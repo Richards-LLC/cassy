@@ -6658,6 +6658,9 @@ impl CasCore {
             message: Cow::from(format!("Task not found: {e}")),
             data: None,
         })?;
+        if let Some(rebound) = self.rebind_inherited_start_before_park(task_store.as_ref(), &task) {
+            task = rebound;
+        }
 
         if super::super::repeat_review::settle(&self.cas_root, &task.id)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?.is_some()

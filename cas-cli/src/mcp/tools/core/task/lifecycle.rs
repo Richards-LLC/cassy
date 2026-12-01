@@ -2536,6 +2536,9 @@ impl CasCore {
             tasks.retain(|task| project_scope.shows(task));
         }
 
+        let deliveries = crate::factory_delivery_wake::DispatchDeliveries::load(&self.cas_root);
+        tasks.retain(|task| deliveries.submitted(task).is_none());
+
         // Apply sorting. cas-06f9 (GH #104): unspecified means priority order
         // here, not creation order — this is the "what should I pick up next"
         // surface, and incidental ordering combined with the cap below is what

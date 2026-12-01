@@ -135,10 +135,119 @@ fn contained_tip(project: &Path, sha: &str, target: &str) -> Option<String> {
     })
 }
 
+pub(crate) const SUBMITTED: &str = "DELIVERY_ALREADY_SUBMITTED";
+
+struct DeliveryTip<'a> {
+    branch: Option<&'a str>,
+    sha: String,
+}
+
+fn dispatch_tip<'a>(root: &Path, task: &'a Task) -> Option<DeliveryTip<'a>> {
+    use crate::git_evidence::{git_commit_is_ancestor, resolve_branch_sha};
+
+    if task.is_terminal() || task.task_type == cas_types::TaskType::Epic {
+        return None;
+    }
+    let delivery = &task.deliverables;
+    let start = delivery.factory_branch_start.as_ref().filter(|start| {
+        delivery.work_target.as_ref() == Some(&start.work_target)
+            && task.assignee.as_deref().is_none_or(|assignee| assignee == start.assignee)
+    });
+    if delivery.factory_branch_anchor.is_none() && start.is_none() {
+        return None;
+    }
+    let project = root.parent().unwrap_or(root);
+    if delivery.work_target.as_ref().is_some_and(|target| {
+        !crate::mcp::tools::core::task::repo_context::repo_answers_to(project, &target.repo_selector)
+    }) {
+        return None;
+    }
+    if let Some(sha) = delivery.factory_branch_anchor.as_deref() {
+        let branch = delivery.parked_branch.as_deref().or(start.map(|start| start.branch.as_str()))
+            .or(task.branch.as_deref());
+        return full_sha(sha).then(|| DeliveryTip { branch, sha: sha.to_string() });
+    }
+    let start = start?;
+    let branch = start.branch.as_str();
+    if !crate::mcp::tools::core::workflow::task_delivery_branch_matches(branch, &start.assignee, &task.id)
+        || !full_sha(&start.base_sha)
+    {
+        return None;
+    }
+    let sha = resolve_branch_sha(project, &format!("refs/remotes/origin/{branch}^{{commit}}"))?;
+    if !full_sha(&sha) || sha == start.base_sha || !git_commit_is_ancestor(project, &start.base_sha, &sha)
+        || delivery.historical_factory_branch_anchors.iter().any(|old| {
+            full_sha(old) && git_commit_is_ancestor(project, &sha, old)
+        })
+        || close_ops::task_attribution::commit_claims_another_task(
+            project, &sha, &close_ops::task_commit_identity(task, None),
+        )
+    {
+        return None;
+    }
+    Some(DeliveryTip { branch: Some(branch), sha })
+}
+
+pub(crate) struct DispatchDeliveries<'a> {
+    root: &'a Path,
+    prs: Vec<crate::cloud::peers_detail::PeerPr>,
+}
+
+pub(crate) enum SubmittedDelivery<'a> {
+    Landed { sha: String, target: String },
+    PullRequest(&'a crate::cloud::peers_detail::PeerPr),
+}
+
+impl SubmittedDelivery<'_> {
+    pub(crate) fn refusal(&self, task_id: &str) -> String {
+        match self {
+            Self::Landed { sha, target } => format!(
+                "{SUBMITTED}: {task_id} already landed at {sha} on {target}; reconcile the delivery instead of spawning."
+            ),
+            Self::PullRequest(pr) => {
+                let state = if pr.in_merge_queue { "queued" } else { "open" };
+                format!("{SUBMITTED}: {task_id} already has {state} PR #{} for {} at {}; nothing was reassigned.",
+                    pr.number, pr.branch, pr.head_sha)
+            }
+        }
+    }
+
+    pub(crate) fn data(&self, task_id: &str) -> Value {
+        match self {
+            Self::Landed { sha, target } => json!({"code": SUBMITTED, "task_id": task_id, "commit": sha, "target": target}),
+            Self::PullRequest(pr) => json!({"code": SUBMITTED, "task_id": task_id, "pr_number": pr.number, "commit": pr.head_sha}),
+        }
+    }
+}
+
+impl<'a> DispatchDeliveries<'a> {
+    pub(crate) fn load(root: &'a Path) -> Self {
+        Self { root, prs: crate::cloud::peers_detail::local_open_prs(root) }
+    }
+
+    pub(crate) fn submitted(&self, task: &Task) -> Option<SubmittedDelivery<'_>> {
+        let tip = dispatch_tip(self.root, task)?;
+        let project = self.root.parent().unwrap_or(self.root);
+        if let Ok(target) = delivery_target(self.root, task)
+            && contained(project, &tip.sha, &target)
+        {
+            return Some(SubmittedDelivery::Landed { sha: tip.sha, target });
+        }
+        self.prs.iter().find(|pr| {
+            pr.state == "OPEN" && pr.head_sha == tip.sha && match tip.branch {
+                Some(branch) => pr.branch == branch.strip_prefix("origin/").unwrap_or(branch),
+                None => task.assignee.as_deref().is_some_and(|worker| {
+                    crate::mcp::tools::core::workflow::task_delivery_branch_matches(&pr.branch, worker, &task.id)
+                }),
+            }
+        }).map(SubmittedDelivery::PullRequest)
+    }
+}
+
 /// Automatic post-merge verifiers the reconcile pass keeps running at once.
 const RECONCILE_IN_FLIGHT: usize = 4;
 
-/// GH #2282: close parked deliveries that already landed on their recorded
+/// GH #2282: close deliveries that already landed on their recorded
 /// target outside `worktree_merge`: a PR into any branch, a manual merge or a
 /// promotion. The ordinary close reuses an approval; with no verdict it
 /// dispatches the post-merge verifier, at most [`RECONCILE_IN_FLIGHT`] at
@@ -156,22 +265,30 @@ pub(crate) async fn reconcile_contained(root: &Path, session: &str) -> Result<()
     let active = |id: &str| cas_store::get_latest_verification_dispatch(root, id).ok().flatten().is_some_and(|dispatch|
         matches!(dispatch.state, VerificationDispatchState::Pending | VerificationDispatchState::Claimed)
             && dispatch.deadline_at > chrono::Utc::now());
-    let parked = crate::store::open_task_store_local(root)?.list(Some(TaskStatus::AwaitingMerge))?;
+    let tasks = crate::store::open_task_store_local(root)?;
+    let parked = tasks.list(Some(TaskStatus::AwaitingMerge))?;
     let mut in_flight = parked.iter().filter(|task| active(&task.id)).count();
     let verifications = crate::store::open_verification_store(root)?;
     let mut core = None;
     let mut stranded = Vec::new();
-    for task in parked {
-        let Some(anchor) = task.deliverables.factory_branch_anchor.as_deref().filter(|sha| full_sha(sha)) else { continue };
+    for task in parked.into_iter().chain(tasks.list(Some(TaskStatus::Open))?) {
+        let open = task.status == TaskStatus::Open;
         if task.task_type == cas_types::TaskType::Epic || task.deliverables.merge_conflicted
-            || task.deliverables.green_merge_commit.is_some() || active(&task.id)
-            || !crate::mcp::tools::core::task::task_owned_by_project(&task, root, project_id.as_deref())
+            || task.deliverables.green_merge_commit.is_some()
         {
             continue;
         }
+        let Some(tip) = (if open { dispatch_tip(root, &task) } else {
+            task.deliverables.factory_branch_anchor.as_deref().filter(|sha| full_sha(sha))
+                .map(|sha| DeliveryTip { branch: None, sha: sha.to_string() })
+        }) else { continue };
+        if active(&task.id) || !crate::mcp::tools::core::task::task_owned_by_project(&task, root, project_id.as_deref()) {
+            continue;
+        }
+        let anchor = tip.sha.as_str();
         let Ok(target) = delivery_target(root, &task) else { continue };
         let Some(landed) = contained_tip(project, anchor, &target) else {
-            if let Some((trunk, why)) = retired_target(root, project, &task, &target) {
+            if !open && let Some((trunk, why)) = retired_target(root, project, &task, &target) {
                 stranded.push((task.id.clone(), anchor.to_string(), target, trunk, why));
             }
             continue
@@ -186,6 +303,19 @@ pub(crate) async fn reconcile_contained(root: &Path, session: &str) -> Result<()
             Some(core) => core,
             None => core.insert(reconcile_core(root, &supervisor)?),
         };
+        if open {
+            let mut parked = task.clone();
+            parked.status = TaskStatus::AwaitingMerge;
+            parked.deliverables.mint_or_append(anchor);
+            parked.deliverables.parked_branch = tip.branch.map(str::to_string);
+            parked.pending_verification = false;
+            parked.pending_worktree_merge = false;
+            parked.updated_at = chrono::Utc::now();
+            if let Err(error) = crate::store::open_task_store(root)?.update_if_current(&parked, &task) {
+                tracing::debug!(task_id = %task.id, %error, "contained delivery park deferred");
+                continue;
+            }
+        }
         let outcome = close_ops::as_contained_reconcile_close(core.close_after_published_merge(
             &task.id, &landed, cas_types::MergeCiAdmission::Advisory, None,
         )).await;

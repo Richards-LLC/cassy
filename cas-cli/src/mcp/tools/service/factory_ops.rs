@@ -2989,6 +2989,12 @@ impl CasService {
                     ),
                 )
             })?;
+            let deliveries = crate::factory_delivery_wake::DispatchDeliveries::load(&self.inner.cas_root);
+            if let Some(delivery) = deliveries.submitted(&task) {
+                let mut error = Self::error(ErrorCode::INVALID_REQUEST, delivery.refusal(task_id));
+                error.data = Some(delivery.data(task_id));
+                return Err(error);
+            }
             if let Some(requested) = req.branch.as_deref() {
                 let epic = task_store.get_parent_epic(task_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;

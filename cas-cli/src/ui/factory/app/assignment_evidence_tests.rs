@@ -15,6 +15,41 @@ fn active_ready_epic(stores: &DirectorStores, task_id: &str) {
     )).unwrap();
 }
 
+#[test]
+fn cas_5b43_stall_assignment_ignores_submitted_head_not_other_work_on_reused_branch() {
+    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let cas = crate::store::init_cas_dir(dir.path()).unwrap();
+    let stores = DirectorStores::open(&cas).unwrap();
+    let branch = "factory/reused-worker";
+    let now = Utc::now();
+    for (id, sha) in [("cas-queued", "a".repeat(40)), ("cas-next", "b".repeat(40))] {
+        let mut task = Task::new(id.into(), id.into());
+        task.deliverables.factory_branch_anchor = Some(sha);
+        task.deliverables.parked_branch = Some(branch.into());
+        stores.task_store.add(&task).unwrap();
+    }
+    active_ready_epic(&stores, "cas-queued");
+    stores.task_store.add_dependency(&Dependency::new(
+        "cas-next".into(), "cas-active".into(), DependencyType::ParentChild,
+    )).unwrap();
+    crate::cloud::peers_detail::save_pr_snapshot(&cas, vec![crate::cloud::peers_detail::PeerPr {
+        url: None, head_sha: "a".repeat(40), branch: branch.into(), number: 2682,
+        state: "OPEN".into(), in_merge_queue: true,
+    }], now);
+
+    let mut app = FactoryApp::for_test();
+    app.current_epic_id = Some("cas-active".into());
+    let data = DirectorData::load_fast(&cas).unwrap();
+    let assignment = assignment_evidence::AssignmentRequest::new(cas, &data, "fixture", "supervisor")
+        .unwrap().read();
+    assert!(matches!(
+        app.supervisor_actionable_from_ownership(&data, &Default::default(), Some(&HashSet::new()), now, &assignment),
+        Some(super::super::director::SupervisorActionableState::AssignReadyWork { task_ids, .. })
+            if task_ids == ["cas-next".to_string()]
+    ));
+}
+
 #[tokio::test]
 async fn cas_7806_stall_assignment_respects_peer_splits_and_live_claims() {
     let server = MockServer::start().await;

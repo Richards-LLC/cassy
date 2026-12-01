@@ -1,0 +1,5 @@
+title: Already submitted deliveries must not be dispatched again
+statement: After a worker lease expires, leave its task Open with a recorded delivery start. Confirm an open or queued delivery PR is omitted from dispatch lists and idle-supervisor nudges, and an explicit spawn refuses without replacing the assignee. Land the delivery on its recorded target and confirm Cassy reconciles it through ordinary verification and close. Another task on a reused branch must remain dispatchable when its tip does not match the PR.
+tasks: [cas-5b43]
+fixed_by: [cas-5b43]
+journeys: [FACTORY-SUPERVISE, FACTORY-SPAWN, FACTORY-CLOSE]

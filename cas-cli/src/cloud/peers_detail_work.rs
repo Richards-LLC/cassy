@@ -84,6 +84,13 @@ fn read_snapshot(root: &Path) -> Option<String> {
         .flatten()
 }
 
+pub(crate) fn local_open_prs(root: &Path) -> Vec<PeerPr> {
+    read_snapshot(root)
+        .and_then(|raw| serde_json::from_str::<PrSnapshot>(&raw).ok())
+        .filter(|snapshot| ObservationStatus::observed(snapshot.observed_at, Utc::now()).state == "ready")
+        .map_or_else(Vec::new, |snapshot| snapshot.prs)
+}
+
 /// Called only from the CI watcher's existing blocking job. Retain actual PR
 /// URLs/head/queue evidence, without adding any remote request to the poll.
 pub(crate) fn save_pr_snapshot(root: &Path, mut prs: Vec<PeerPr>, now: DateTime<Utc>) {

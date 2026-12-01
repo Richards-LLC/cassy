@@ -12649,7 +12649,7 @@ impl FactoryDaemon {
                                 &worker_name,
                             );
                             if let (Some(request_id), Err(error)) = (request_id, assignment)
-                                && crate::gates::codes_in(&error).contains(&"G-172")
+                                && crate::ui::factory::app::render_and_ops::epic_workers::preassignment_refuses_spawn(&error)
                             {
                                 self.fail_unbound_spawn(request_id, &worker_name, Some(tid), &error);
                                 return;
@@ -12749,7 +12749,7 @@ impl FactoryDaemon {
                                 &worker_name,
                             );
                             if let (Some(request_id), Err(error)) = (request_id, assignment)
-                                && crate::gates::codes_in(&error).contains(&"G-172")
+                                && crate::ui::factory::app::render_and_ops::epic_workers::preassignment_refuses_spawn(&error)
                             {
                                 self.fail_unbound_spawn(request_id, &worker_name, Some(tid), &error);
                                 return;

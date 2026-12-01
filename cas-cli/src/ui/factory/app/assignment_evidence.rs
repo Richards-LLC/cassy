@@ -132,6 +132,7 @@ impl AssignmentRequest {
                 }
             }
         }
+        let deliveries = crate::factory_delivery_wake::DispatchDeliveries::load(&self.cas_dir);
         let checked = self
             .task_ids
             .iter()
@@ -140,6 +141,7 @@ impl AssignmentRequest {
                     task.status == cas_types::TaskStatus::Open
                         && task.assignee.is_none()
                         && task.task_type != cas_types::TaskType::Gate
+                        && deliveries.submitted(&task).is_none()
                 })
             })
             .cloned()

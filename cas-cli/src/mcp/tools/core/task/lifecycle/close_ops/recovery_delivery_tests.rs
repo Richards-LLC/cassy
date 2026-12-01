@@ -2785,6 +2785,74 @@ async fn develop_to_staging_promotion_reconciles_only_once_contained_gh2282() {
     approve_dispatched(&supervisor, tasks.as_ref(), &git(repo, &["rev-parse", "staging"])).await;
 }
 
+#[tokio::test]
+async fn cas_5b43_open_delivery_stays_out_of_dispatch_and_reconciles_when_landed() {
+    use crate::mcp::tools::types::{TaskAvailableRequest, TaskReadyBlockedRequest};
+
+    let mut env = TestEnvGuard::temp_home();
+    let (fixture, supervisor, tasks) = parked_for(&mut env, "develop").await;
+    let repo = fixture.dir.path();
+    let root = repo.join(".cas");
+    let mut task = tasks.get(TASK).unwrap();
+    task.status = TaskStatus::Open;
+    task.deliverables.factory_branch_anchor = None;
+    task.deliverables.parked_branch = None;
+    tasks.update(&task).unwrap();
+    let agents = open_agent_store(&root).unwrap();
+    agents.release_lease_for_task(TASK, "fixture stale lease").unwrap();
+    let mut old_worker = agents.get("recovery-session").unwrap();
+    old_worker.status = cas_types::AgentStatus::Shutdown;
+    agents.update(&old_worker).unwrap();
+
+    let listed = || async {
+        let ready = supervisor.cas_task_ready(Parameters(serde_json::from_value::<TaskReadyBlockedRequest>(
+            serde_json::json!({}),
+        ).unwrap())).await.unwrap();
+        let available = supervisor.cas_tasks_available(Parameters(serde_json::from_value::<TaskAvailableRequest>(
+            serde_json::json!({}),
+        ).unwrap())).await.unwrap();
+        [text(ready).contains(TASK), text(available).contains(TASK)]
+    };
+    assert_eq!(listed().await, [true, true]);
+
+    let peer_pr = |in_merge_queue| crate::cloud::peers_detail::PeerPr {
+        url: None, head_sha: fixture.final_tip.clone(), branch: BRANCH.into(),
+        number: 2682, state: "OPEN".into(), in_merge_queue,
+    };
+    for in_merge_queue in [false, true] {
+        crate::cloud::peers_detail::save_pr_snapshot(&root, vec![peer_pr(in_merge_queue)], chrono::Utc::now());
+        assert_eq!(listed().await, [false, false]);
+    }
+
+    let core = CasCore::with_daemon(root.clone(), None, None);
+    #[cfg(feature = "mcp-proxy")]
+    let service = crate::mcp::CasService::new(core, None);
+    #[cfg(not(feature = "mcp-proxy"))]
+    let service = crate::mcp::CasService::new(core);
+    let spawn = || async {
+        service.factory_spawn_workers_in(
+            &crate::ops::fleet::FleetContext::operator("reconcile-fixture"),
+            serde_json::from_value(serde_json::json!({
+                "action": "spawn_workers", "task_id": TASK, "count": 1, "force": true,
+            })).unwrap(),
+        ).await.unwrap_err().data.unwrap()
+    };
+    assert_eq!(spawn().await["pr_number"], 2682);
+    assert!(crate::ui::factory::assign_task_to_new_worker_with_review(
+        &root, TASK, "replacement-worker",
+    ).is_err());
+    let persisted = tasks.get(TASK).unwrap();
+    assert_eq!(persisted.status, TaskStatus::Open);
+    assert_eq!(persisted.assignee.as_deref(), Some(WORKER));
+
+    crate::cloud::peers_detail::save_pr_snapshot(&root, Vec::new(), chrono::Utc::now());
+    merge_into(repo, "develop", BRANCH, "Merge submitted worker delivery");
+    assert_eq!(listed().await, [false, false]);
+    assert_eq!(spawn().await["commit"], fixture.final_tip);
+    crate::factory_delivery_wake::reconcile_contained(&root, "reconcile-fixture").await.unwrap();
+    approve_dispatched(&supervisor, tasks.as_ref(), &git(repo, &["rev-parse", "develop"])).await;
+}
+
 /// GH2240: a peer fast-forwarded a never-parked delivery into the target and
 /// the worker's checkout is not on this machine. The supervisor's close and
 /// its direct verdict must bind that delivery, never the supervisor's own

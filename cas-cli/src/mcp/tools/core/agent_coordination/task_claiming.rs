@@ -970,6 +970,7 @@ impl CasCore {
                 })
                 .count()
         };
+        let deliveries = crate::factory_delivery_wake::DispatchDeliveries::load(&self.cas_root);
         let mut available: Vec<_> = ready_tasks
             .iter()
             .filter(|t| {
@@ -977,6 +978,7 @@ impl CasCore {
                     || project_scope.shows(t)
             })
             .filter(|t| !claimed_ids.contains(t.id.as_str()))
+            .filter(|task| deliveries.submitted(task).is_none())
             .collect();
 
         // cas-61d3 (GH #111): `sort`/`sort_order` are accepted by this action's

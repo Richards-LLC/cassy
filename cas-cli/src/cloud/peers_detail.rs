@@ -15,7 +15,7 @@ use crate::types::{LeaseStatus, TaskLease};
 #[path = "peers_detail_work.rs"]
 mod work;
 pub use work::{ObservationStatus, PeerPr, PeerSplit, PeerTask, PeerWork, WaitingMerge};
-pub(crate) use work::{presence_agent, save_pr_snapshot};
+pub(crate) use work::{local_open_prs, presence_agent, save_pr_snapshot};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PeerClaim {

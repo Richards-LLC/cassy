@@ -1890,6 +1890,10 @@ pub(crate) fn assign_task_to_new_worker_with_review(
         }
     };
 
+    let deliveries = crate::factory_delivery_wake::DispatchDeliveries::load(cas_dir);
+    if let Some(delivery) = deliveries.submitted(&task) {
+        return Err(delivery.refusal(task_id));
+    }
     if matches!(
         task.status,
         cas_types::TaskStatus::Closed | cas_types::TaskStatus::Cancelled
@@ -1934,6 +1938,10 @@ pub(crate) fn assign_task_to_new_worker_with_review(
     } else { task };
     assign_unassigned_task(&*store, task, task_id, worker_name)
         .then_some(review).ok_or_else(|| format!("the pre-assignment did not persist for task {task_id}"))
+}
+
+pub(crate) fn preassignment_refuses_spawn(error: &str) -> bool {
+    error.starts_with(crate::factory_delivery_wake::SUBMITTED) || crate::gates::codes_in(error).contains(&"G-172")
 }
 
 /// A block belongs to the worker that made it. Once its task is reopened for
@@ -3539,7 +3547,7 @@ impl FactoryApp {
         let review = if let Some(id) = task_id.as_deref().filter(|_| !queued_spawn) {
             match assign_task_to_new_worker_with_review(self.cas_dir(), id, &worker_name) {
                 Ok(review) => Ok(review),
-                Err(error) if crate::gates::codes_in(&error).contains(&"G-172") => anyhow::bail!("{error}"),
+                Err(error) if preassignment_refuses_spawn(&error) => anyhow::bail!("{error}"),
                 Err(error) => Err(error),
             }
         } else { Ok(None) };

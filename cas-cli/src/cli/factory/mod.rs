@@ -840,6 +840,13 @@ pub enum FactoryCommands {
         #[arg(long)]
         request: std::path::PathBuf,
     },
+    /// Run a command with the disposable database provisioned for this task.
+    DbRun {
+        #[arg(long, value_name = "TASK_ID")]
+        task: String,
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<std::ffi::OsString>,
+    },
     /// Internal capped runner installed by the worker PreToolUse guard.
     #[command(
         hide = true,
@@ -1425,6 +1432,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 let root = cas_root.ok_or_else(|| anyhow::anyhow!("test receipt requires a Cassy project"))?;
                 println!("{}", crate::factory_worker_check::record_supervisor_test_from_cli(root, task_id, &request)?);
                 Ok(())
+            }
+            FactoryCommands::DbRun { task, command } => {
+                let root = cas_root.ok_or_else(|| anyhow::anyhow!("db-run requires a Cassy project"))?;
+                crate::db_branch::run_with_branch(root, task, command)
             }
             FactoryCommands::WorkerCheck {
                 cas_root,

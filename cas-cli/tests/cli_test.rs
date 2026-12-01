@@ -24,6 +24,132 @@ fn cas_cmd(root: &std::path::Path) -> Command {
     cmd
 }
 
+#[cfg(unix)]
+#[test]
+fn factory_db_run_requires_a_complete_active_branch_file() {
+    use cas::db_branch::{self, DbBranchRecord, DbBranchState, NeonBranchInfo};
+
+    const TASK: &str = "cas-017d";
+    const DISPOSABLE: &str = "postgresql://owner:fake'raw$raw@disposable.invalid/test?sslmode=require&channel_binding=require";
+    const INHERITED: &str = "postgresql://owner:fake@inherited.invalid/main";
+    const DOTENV: &str = "postgresql://owner:fake@checkout.invalid/main";
+    let temp = TempDir::new().unwrap();
+    let worktree = temp.path();
+    let cas_root = worktree.join(".cas");
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(worktree)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let branch = NeonBranchInfo {
+        id: "br-disposable".into(),
+        name: db_branch::branch_name(TASK, 1),
+        is_default: false,
+    };
+    let env_file = db_branch::write_env_file(worktree, TASK, &branch, DISPOSABLE).unwrap();
+    let now = chrono::Utc::now();
+    let mut record = DbBranchRecord {
+        task_id: TASK.into(),
+        name: branch.name,
+        branch_id: branch.id,
+        project_id: "proj-test".into(),
+        parent_id: "br-dev".into(),
+        parent_name: "dev".into(),
+        worktree: worktree.into(),
+        env_file: env_file.clone(),
+        created_at: now,
+        expires_at: now + chrono::Duration::hours(1),
+        state: DbBranchState::Live,
+        deleted_at: None,
+        last_attempt_at: None,
+        last_error: None,
+    };
+    db_branch::save(&cas_root, TASK, std::slice::from_ref(&record)).unwrap();
+    std::fs::write(cas_root.join("config.toml"), "").unwrap();
+    std::fs::write(
+        worktree.join(".env"),
+        format!("DATABASE_URL='{DOTENV}'\nDIRECT_URL='{DOTENV}'\n"),
+    )
+    .unwrap();
+
+    let marker = worktree.join("child-started");
+    let invoke = |inherit| {
+        let mut cmd = cas_cmd(worktree);
+        if inherit {
+            cmd.env("DATABASE_URL", INHERITED)
+                .env("DIRECT_URL", INHERITED);
+        } else {
+            cmd.env_remove("DATABASE_URL").env_remove("DIRECT_URL");
+        }
+        cmd.current_dir(worktree)
+            .env("EXPECTED_DISPOSABLE", DISPOSABLE)
+            .args([
+                "factory",
+                "db-run",
+                "--task",
+                TASK,
+                "--",
+                "sh",
+                "-c",
+                r#"
+                touch child-started
+                if [ -z "${DATABASE_URL:-}" ] || [ -z "${DIRECT_URL:-}" ]; then . ./.env; fi
+                [ "$DATABASE_URL" = "$EXPECTED_DISPOSABLE" ] || exit 91
+                [ "$DIRECT_URL" = "$EXPECTED_DISPOSABLE" ] || exit 92
+                exit 29
+            "#,
+            ])
+            .output()
+            .unwrap()
+    };
+    let valid = invoke(true);
+    assert_eq!(valid.status.code(), Some(29), "{valid:?}");
+    std::fs::remove_file(&marker).unwrap();
+
+    let valid_env = std::fs::read_to_string(&env_file).unwrap();
+    let without = |key: &str| {
+        valid_env
+            .lines()
+            .filter(|line| !line.starts_with(key))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let no_direct = without("DIRECT_URL=");
+    let assert_refused = |case: &str, inherit| {
+        assert!(!invoke(inherit).status.success(), "{case}");
+        assert!(!marker.exists(), "child started for {case}");
+    };
+    for (case, contents, inherit) in [
+        ("missing DIRECT_URL", no_direct.clone(), true),
+        ("missing DATABASE_URL", without("DATABASE_URL="), false),
+        (
+            "different endpoints",
+            format!("{no_direct}\nDIRECT_URL='{INHERITED}'\n"),
+            true,
+        ),
+        (
+            "shell expansion",
+            format!("{no_direct}\nDIRECT_URL=$DATABASE_URL\n"),
+            true,
+        ),
+        (
+            "invalid PostgreSQL URL",
+            valid_env.replace("postgresql://", "https://"),
+            true,
+        ),
+    ] {
+        std::fs::write(&env_file, contents).unwrap();
+        assert_refused(case, inherit);
+    }
+    std::fs::write(&env_file, valid_env).unwrap();
+    record.state = DbBranchState::Deleted;
+    db_branch::save(&cas_root, TASK, &[record]).unwrap();
+    assert_refused("stale environment for a deleted branch", true);
+}
+
 #[test]
 fn rule_refs_lists_tracked_sites_and_reports_malformed_markers_cas_4f87() {
     let repo = TempDir::new().unwrap();

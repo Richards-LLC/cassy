@@ -51,7 +51,7 @@ coordination action=message target=operator kind=secret summary=STRIPE_KEY messa
   factory action=server_start command="npm run dev" cwd=<path> port=3000 shared=true
   ```
 
-- **`db_branch_create` / `db_branch_show` / `db_branch_delete`** (supervisor only): when a worker needs a database, it asks with a blocker. `factory action=db_branch_create task_id=<task> [branch=<dev|staging|id>] [target=<worker>]` creates a Neon branch from the `neon-database` skill's parent (never production) and writes `DATABASE_URL` to `.env.cas-db` in the worker's worktree; the connection string is never shown. Closing the task deletes the branch; each task gets at most 3, with a 72-hour TTL. Workers cannot run `neonctl` or Vercel tools and never receive `NEON_API_KEY` or `VERCEL_TOKEN`; `factory.worker_denied_clis`, `factory.worker_denied_mcp_tools` and `factory.worker_credential_env` adjust that.
+- **`db_branch_create` / `db_branch_show` / `db_branch_delete`** (supervisor only): when a worker needs a database, it asks with a blocker. `factory action=db_branch_create task_id=<task> [branch=<dev|staging|id>] [target=<worker>]` creates a Neon branch from the `neon-database` skill's parent (never production) and writes both datasource URLs to a private `.env.cas-db` in the worker's worktree. From that worktree root, the worker runs `cas factory db-run --task <task-id> -- <command>`. Closing the task deletes the branch; each task gets at most 3, with a 72-hour TTL. Workers cannot run `neonctl` or Vercel tools and never receive `NEON_API_KEY` or `VERCEL_TOKEN`; `factory.worker_denied_clis`, `factory.worker_denied_mcp_tools` and `factory.worker_credential_env` adjust that.
 
 ### Worker controls
 

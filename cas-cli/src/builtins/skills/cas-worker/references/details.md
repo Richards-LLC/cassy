@@ -40,8 +40,10 @@ Fields are `phase`, `receipts`, `files_touched`, `decisions` and `next_step`;
 ## Credentials and routing
 
 For a database branch, ask the supervisor with `blocker=true`, task ID and
-reason. The supervisor writes `DATABASE_URL` to `.env.cas-db`; source it without
-printing or committing it.
+reason. The supervisor provisions `.env.cas-db` with both datasource URLs.
+From the provisioned worktree root, run `cas factory db-run --task <task-id> -- <command> [args...]`.
+The command starts only with matching URLs from the task's active branch file.
+Keep the credentials private. If the file is rejected, ask the supervisor for a fresh branch.
 For an assigned QA-pass task, load `verification` and record your verdict with
 `verification action=qa_record task_id=<delivery-id>` and the round's ledger;
 that closes the QA task. `server_start`/`server_list`/`server_stop` (owned

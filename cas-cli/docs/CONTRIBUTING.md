@@ -1841,9 +1841,12 @@ The existing protected-operator-token policy removes inherited `NEON_API_KEY`
 and `VERCEL_TOKEN` from workers by default, even though `supervisor_only_env`
 is empty. Explicit project credential grants can authorize these names;
 `supervisor_only_env` still wins over grants. Changing a CLI/tool denial list
-does not grant a credential. Workers retain their own `.env.cas-db` and its
-`DATABASE_URL`; the supervisor provisions that disposable task branch with
-`factory action=db_branch_create`. Supervisors retain Neon CLI/MCP access and
+does not grant a credential. The supervisor provisions a disposable task branch
+with `factory action=db_branch_create`. From the provisioned worktree root, use
+`cas factory db-run --task <task-id> -- <command>` to set `DATABASE_URL` and
+`DIRECT_URL` for the child from its active `.env.cas-db` file. The runner rejects
+incomplete, mismatched or stale files before launching the child.
+Supervisors retain Neon CLI/MCP access and
 their credentials. An explicit CLI/tool list replaces its stock defaults,
 including an empty list to disable that check.
 

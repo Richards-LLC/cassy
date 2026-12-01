@@ -18,7 +18,10 @@
 //! [`NeonBranchApi`] so tests drive it with a stub; [`NeonCli`] is the live
 //! client. The MCP surface is in `mcp::tools::service::db_branch_ops`.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result as AnyResult, ensure};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -533,9 +536,7 @@ pub fn write_env_file(
 ) -> Result<PathBuf, String> {
     ensure_git_excluded(worktree)?;
     let path = worktree.join(ENV_FILE);
-    // POSIX shell quoting also parses as dotenv: keep URL query separators,
-    // dollars and apostrophes literal when the worker sources this file.
-    let connection = format!("'{}'", connection.replace('\'', "'\\''"));
+    let connection = quote_db_url(connection);
     let body = format!(
         "# Disposable Neon branch for {task_id} (cas-0033). It is deleted when the task closes.\n\
          DATABASE_URL={connection}\n\
@@ -564,6 +565,102 @@ pub fn write_env_file(
     std::io::Write::write_all(&mut file, body.as_bytes())
         .map_err(|error| format!("write {}: {error}", path.display()))?;
     Ok(path)
+}
+
+fn quote_db_url(connection: &str) -> String {
+    format!("'{}'", connection.replace('\'', "'\\''"))
+}
+
+fn parse_db_url(value: &str) -> Option<String> {
+    let connection = value
+        .strip_prefix('\'')?
+        .strip_suffix('\'')?
+        .replace("'\\''", "'");
+    let url = url::Url::parse(&connection).ok()?;
+    (quote_db_url(&connection) == value
+        && !connection.contains(|ch: char| ch.is_whitespace() || ch.is_control())
+        && matches!(url.scheme(), "postgres" | "postgresql")
+        && url.host().is_some()
+        && url.path().len() > 1)
+        .then_some(connection)
+}
+
+pub(crate) fn run_with_branch(cas_root: &Path, task_id: &str, args: &[OsString]) -> AnyResult<()> {
+    let worktree = std::env::current_dir()?.canonicalize()?;
+    let path = worktree.join(ENV_FILE);
+    let instructions =
+        "Run from the provisioned worktree root or ask the supervisor for a fresh database branch.";
+    ensure!(
+        std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file()),
+        "Missing regular {ENV_FILE}. {instructions}"
+    );
+    let body = std::fs::read_to_string(&path).context("Could not read .env.cas-db")?;
+    let mut values = std::collections::BTreeMap::new();
+    for line in body
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+    {
+        let (key, value) = line
+            .split_once('=')
+            .context("Invalid .env.cas-db assignment")?;
+        ensure!(
+            matches!(
+                key,
+                "DATABASE_URL" | "DIRECT_URL" | "CAS_DB_BRANCH" | "CAS_DB_BRANCH_ID"
+            ) && values.insert(key, value).is_none(),
+            "Unexpected or duplicate .env.cas-db assignment"
+        );
+    }
+    let connection = values
+        .get("DATABASE_URL")
+        .zip(values.get("DIRECT_URL"))
+        .filter(|(database, direct)| database == direct)
+        .and_then(|(database, _)| parse_db_url(database))
+        .context(".env.cas-db must contain matching DATABASE_URL and DIRECT_URL PostgreSQL URLs")?;
+    let branch = values
+        .get("CAS_DB_BRANCH")
+        .context("Missing CAS_DB_BRANCH in .env.cas-db")?;
+    let branch_id = values
+        .get("CAS_DB_BRANCH_ID")
+        .context("Missing CAS_DB_BRANCH_ID in .env.cas-db")?;
+    let now = Utc::now();
+    ensure!(
+        load(cas_root, task_id).iter().any(|record| {
+            record.state == DbBranchState::Live
+                && record.expires_at > now
+                && record.task_id == task_id
+                && record.name == *branch
+                && record.branch_id == *branch_id
+                && record
+                    .worktree
+                    .canonicalize()
+                    .is_ok_and(|dir| dir == worktree)
+        }),
+        "No active database branch for this task and worktree. {instructions}"
+    );
+
+    let (program, arguments) = args
+        .split_first()
+        .context("Specify a database command after --")?;
+    let mut command = std::process::Command::new(program);
+    command
+        .args(arguments)
+        .env("DATABASE_URL", &connection)
+        .env("DIRECT_URL", &connection)
+        .env("CAS_DB_BRANCH", branch)
+        .env("CAS_DB_BRANCH_ID", branch_id);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(command.exec()).context("Could not launch the database command")
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command
+            .status()
+            .context("Could not launch the database command")?;
+        std::process::exit(status.code().unwrap_or(1));
+    }
 }
 
 /// Remove the env file if it still names this branch.

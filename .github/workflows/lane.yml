@@ -286,7 +286,8 @@ jobs:
           env.LEGACY_SCOPED == 'true'
         run: >-
           echo "No Rust tests ran here: the impact jobs run this delivery's
-          selected tests and the merge-queue full suite owns the rest."
+          selected tests; the merge queue selects against its base, and the
+          full set runs on version-bump PRs and weekly."
           >> "$GITHUB_STEP_SUMMARY"
 
   scoped-validation:
@@ -371,7 +372,7 @@ jobs:
           if [[ "$PR_COVERED" == "true" ]]; then
             echo "Skipped: a pull request event is validating this exact head SHA." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Skipped: CAS_LANE_SLIM; the impact jobs run this delivery's selected Rust tests and the merge-queue full suite owns the rest." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipped: CAS_LANE_SLIM; the impact jobs run this delivery's selected Rust tests; the merge queue selects against its base, and the full set runs on version-bump PRs and weekly." >> "$GITHUB_STEP_SUMMARY"
           fi
 
   # cas-2e1b: the train's impact selector (scripts/ci-test-impact.py), scoped

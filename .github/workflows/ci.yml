@@ -91,6 +91,7 @@ jobs:
       contents: read
       actions: write
     outputs:
+      full-set: ${{ steps.classify-diff.outputs.full-set }}
       comparison-base: ${{ steps.classify-diff.outputs.comparison-base }}
       class: ${{ steps.classify-diff.outputs.class }}
       docs-only: ${{ steps.classify-diff.outputs.class == 'docs-only' }}
@@ -510,7 +511,7 @@ jobs:
           env.LEGACY_SCOPED == 'true' && (vars.CAS_LANE_SLIM == 'true' && needs.ci-diff.outputs.rust-unaffected != 'true')
         run: >-
           echo "No Rust tests ran here: worker focused-test receipts at this
-          SHA (checked at park) and the merge-queue full suite own them."
+          SHA (checked at park) and the merge queue own them."
           >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report sccache stats
@@ -739,7 +740,7 @@ jobs:
           if [[ "$PR_COVERED" == "true" ]]; then
             echo "Skipped: a pull request event is validating this exact head SHA." >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$LANE_SLIM" == "true" && "$GITHUB_EVENT_NAME" == "push" ]]; then
-            echo "Skipped: CAS_LANE_SLIM; worker focused-test receipts (checked at park) and the merge-queue full suite own Rust." >> "$GITHUB_STEP_SUMMARY"
+            echo "Skipped: CAS_LANE_SLIM; worker focused-test receipts (checked at park) and the merge queue own Rust." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Skipped: diff class '$DIFF_CLASS' is Rust-unaffected." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -804,7 +805,7 @@ jobs:
           requires-artifact: preflight-cli
           job-name: Fast Validation — preflight (no test suite)
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
 
@@ -901,7 +902,7 @@ jobs:
           && success() && needs.ci-diff.outputs.run-fast-validation == 'true') }}
         env:
           BASE_SHA: ${{ steps.classify-diff.outputs.comparison-base }}
-          FULL_SET: ${{ inputs.full-set }}
+          FULL_SET: ${{ steps.classify-diff.outputs.full-set }}
         run: |
           export CAS_TEST_BINARY="$RUNNER_TEMP/preflight-cli/cas"
           test -x "$CAS_TEST_BINARY"
@@ -930,7 +931,7 @@ jobs:
           job: fast-validation-preflight
           job-name: Fast Validation — preflight (no test suite)
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           status: ${{ job.status }}
@@ -978,7 +979,7 @@ jobs:
           job: fast-validation-light
           job-name: Fast Validation — CI tiers, Commander web and Slack bridge
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
 
@@ -990,13 +991,13 @@ jobs:
         with:
           full-tier: 'true'
           base-sha: ${{ needs.ci-diff.outputs.comparison-base }}
-          full-set: ${{ inputs.full-set }}
+          full-set: ${{ needs.ci-diff.outputs.full-set }}
 
       - name: Test release publication guards
         if: "${{ steps.job-receipt.outputs.reused != 'true' && env.CI_TIERS_NEEDED == 'true' && !cancelled() && steps.ci-tiers-scripts.outcome == 'success' }}"
         env:
           BASE_SHA: ${{ needs.ci-diff.outputs.comparison-base }}
-          FULL_SET: ${{ inputs.full-set }}
+          FULL_SET: ${{ needs.ci-diff.outputs.full-set }}
         run: |
           if ! python3 -c 'import yaml' 2>/dev/null; then
             python3 -m venv "$RUNNER_TEMP/ci-tiers-venv"
@@ -1082,7 +1083,7 @@ jobs:
           job: fast-validation-light
           job-name: Fast Validation — CI tiers, Commander web and Slack bridge
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           status: ${{ job.status }}
@@ -1134,7 +1135,7 @@ jobs:
           job: fast-validation-journeys-${{ matrix.shard }}
           job-name: Fast Validation — Commander journeys ${{ matrix.shard }}/2
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
 
@@ -1181,7 +1182,7 @@ jobs:
           job: fast-validation-journeys-${{ matrix.shard }}
           job-name: Fast Validation — Commander journeys ${{ matrix.shard }}/2
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           status: ${{ job.status }}
@@ -1233,7 +1234,7 @@ jobs:
           job: fast-validation-suite-build
           job-name: Fast Validation — suite archive build
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           requires-artifact: fast-validation-suite-archive
@@ -1242,6 +1243,7 @@ jobs:
         uses: ./.github/actions/classify-required-diff
         with:
           full-set: ${{ inputs.full-set }}
+          rust-archive: 'true'
           base-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
 
       - name: Report Rust short-circuit
@@ -1289,15 +1291,20 @@ jobs:
       # symbolised trace reproduces locally, where the normal `dev` profile
       # (debug = 1) still applies. Only archive production and its advisory
       # main cache producer share this profile.
+      # cas-11e9: a queue entry archives only the packages its diff against
+      # the queue base selects; shards run every test in the archive.
       - name: Build full suite archive
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') }}"
+        env:
+          RUST_ARCHIVE: ${{ steps.classify-diff.outputs.rust-archive }}
         run: &suite-archive-command |
           if [[ -f scripts/cas-test-targets.py ]]; then
             python3 scripts/cas-test-targets.py cas-cli --check
           fi
           mkdir -p target/suite-build
           set -o pipefail
-          cargo nextest archive --workspace --archive-file fast-validation-suite.tar.zst 2>&1 | tee target/suite-build/build.log
+          read -ra selection <<< "${RUST_ARCHIVE:---workspace}"
+          cargo nextest archive "${selection[@]}" --archive-file fast-validation-suite.tar.zst 2>&1 | tee target/suite-build/build.log
 
       # The archive carries test executables, but integration tests that spawn
       # `cas` resolve it from target/debug/. Package that runner separately:
@@ -1344,7 +1351,7 @@ jobs:
           job: fast-validation-suite-build
           job-name: Fast Validation — suite archive build
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           status: ${{ job.status }}
@@ -1441,7 +1448,7 @@ jobs:
           job: fast-validation-suite-shards-${{ matrix.shard }}
           job-name: Fast Validation — suite shard ${{ matrix.shard }}/3
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
 
@@ -1568,7 +1575,7 @@ jobs:
           job: fast-validation-suite-shards-${{ matrix.shard }}
           job-name: Fast Validation — suite shard ${{ matrix.shard }}/3
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           status: ${{ job.status }}
@@ -1604,7 +1611,7 @@ jobs:
           job: fast-validation-docs
           job-name: Fast Validation — doctests
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
 
@@ -1654,16 +1661,18 @@ jobs:
           job: fast-validation-docs
           job-name: Fast Validation — doctests
           binding: >-
-            {"full_set": "${{ inputs.full-set }}", "selection": ${{ inputs.full-set && 'null' || toJSON(needs.ci-diff.outputs) }},
+            {"full_set": "${{ inputs.full-set }}", "selection": ${{ needs.ci-diff.outputs.full-set == 'true' && 'null' || toJSON(needs.ci-diff.outputs) }},
             "main_baseline": "${{ needs.ci-diff.outputs.main-baseline }}",
             "runner_mode": "${{ runner.environment }}"}
           status: ${{ job.status }}
 
 
   # The repository ruleset requires this exact check name. On merge_group it
-  # reports success only after preflight, all exhaustive nextest shards, and
-  # doctests pass. On a main PR it is a cheap hosted admission receipt; the
-  # canonical merged tree receives the exhaustive validation before it lands.
+  # reports success only after preflight, every nextest shard of the selected
+  # archive, and doctests pass. On a main PR it is a cheap hosted admission
+  # receipt; the canonical merged tree is validated before it lands. cas-11e9:
+  # a queue entry selects against its queue base, which is already proven;
+  # a cas-cli version bump and the weekly schedule run the true full set.
   fast-validation:
     name: ${{ inputs.full-set && 'Full-set gate' || 'Fast Validation' }}
     if: >-
@@ -1817,6 +1826,15 @@ jobs:
           echo "::notice title=Fast Validation deduplicated::Skipped the main-push suite because merge-queue run $VALIDATING_RUN_ID already validated this exact tree: $PRIOR_RUN_URL"
           echo "Fast Validation reused successful merge-queue run [$VALIDATING_RUN_ID]($PRIOR_RUN_URL)." >> "$GITHUB_STEP_SUMMARY"
 
+      # cas-11e9: a docs-only queue entry runs no Rust. It stands on its
+      # queue base's successful receipt, or on the entry ahead, which lands first.
+      - name: Reuse the queue base's Rust receipt
+        if: github.event_name == 'merge_group' && needs.ci-diff.outputs.class == 'docs-only'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        run: python3 scripts/ci_tiers/queue-selection.py base-receipt "$QUEUE_BASE_SHA"
+
       - id: merge-queue-tree
         name: Compute successful merge-queue tree receipt
         if: github.event_name == 'merge_group'
@@ -1838,12 +1856,12 @@ jobs:
           if-no-files-found: error
 
       - uses: actions/download-artifact@v7
-        if: inputs.full-set && !cancelled() && needs.ci-diff.outputs.run-fast-validation == 'true'
+        if: needs.ci-diff.outputs.full-set == 'true' && !cancelled() && needs.ci-diff.outputs.run-fast-validation == 'true'
         with:
           pattern: full-gate-job-*
           path: target/full-gate/jobs
       - name: Record full-set receipt and wall clock
-        if: inputs.full-set && !cancelled() && needs.ci-diff.outputs.run-fast-validation == 'true'
+        if: needs.ci-diff.outputs.full-set == 'true' && !cancelled() && needs.ci-diff.outputs.run-fast-validation == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           NEEDS_JSON: ${{ toJSON(needs) }}
@@ -1856,7 +1874,7 @@ jobs:
             --publication-status "$PUBLICATION_RESULT" --gate-status "$GATE_RESULT" \
             --started-at "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)"
       - name: Publish complete full-set receipt
-        if: inputs.full-set && !cancelled() && needs.ci-diff.outputs.run-fast-validation == 'true'
+        if: needs.ci-diff.outputs.full-set == 'true' && !cancelled() && needs.ci-diff.outputs.run-fast-validation == 'true'
         uses: actions/upload-artifact@v6
         with:
           name: full-gate-receipt

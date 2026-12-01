@@ -9,6 +9,11 @@
    runner route, Markdown filter, parser provisioning) and the shared rustup
    helper.
 
+`queue-selection.py` (cas-11e9) selects a merge-queue entry's tests against its
+`merge_group` base: the comparison base (empty for a cas-cli version bump, the
+true full set), the Rust archive packages, and the queue receipt a docs-only
+entry reuses. `test-policy.py` runs it through the real classifier body.
+
 `policy.py` supplies parsed YAML/JSON selectors to those fixtures. The policy
 and prose pin registries are retired. GitHub's required-status ruleset enforces
 queue admission; the suites exercise actual command behavior.

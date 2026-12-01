@@ -76,12 +76,24 @@ jobs:
           esac
           ./scripts/check-cassy-actions-runner-isolation.sh
 
-      # A pickup after the hosted job's takeover deadline does no work.
+      # cas-11e9: the same queue-base selection as ci.yml's archive build.
+      - id: classify-diff
+        uses: ./.github/actions/classify-required-diff
+        with:
+          full-set: true
+          rust-archive: 'true'
+          base-sha: ${{ github.event.merge_group.base_sha }}
+
+      # A pickup after the hosted job's takeover deadline does no work, nor
+      # does an entry that selects no Rust: the hosted job adopts nothing then.
       - name: Skip a late heavy-slot pickup
         id: late
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/heavy-suite-archive.sh late
+          RUST_UNAFFECTED: ${{ steps.classify-diff.outputs.rust-unaffected }}
+        run: |
+          if [[ "$RUST_UNAFFECTED" == true ]]; then echo 'skip=true' >> "$GITHUB_OUTPUT"; exit 0; fi
+          ./scripts/heavy-suite-archive.sh late
 
       - name: Set up shared self-hosted Rust toolchain
         if: steps.late.outputs.skip != 'true'
@@ -112,13 +124,16 @@ jobs:
 
       - name: Build full suite archive
         if: steps.late.outputs.skip != 'true'
+        env:
+          RUST_ARCHIVE: ${{ steps.classify-diff.outputs.rust-archive }}
         run: |
           if [[ -f scripts/cas-test-targets.py ]]; then
             python3 scripts/cas-test-targets.py cas-cli --check
           fi
           mkdir -p target/suite-build
           set -o pipefail
-          cargo nextest archive --workspace --archive-file fast-validation-suite.tar.zst 2>&1 | tee target/suite-build/build.log
+          read -ra selection <<< "${RUST_ARCHIVE:---workspace}"
+          cargo nextest archive "${selection[@]}" --archive-file fast-validation-suite.tar.zst 2>&1 | tee target/suite-build/build.log
 
       - name: Package CLI runner
         if: steps.late.outputs.skip != 'true'

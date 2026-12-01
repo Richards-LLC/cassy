@@ -1,0 +1,6 @@
+title: Vitest package fallback fails outside test assertions
+statement: Worker-check reports the child status when the JSON is missing or unreadable, and retains a passing JSON verdict when the child fails without recording a passing receipt.
+found: GitHub issue 2548 reported a refused package fallback with a saved passing JSON verdict and no inner process status.
+tasks: [cas-02a7e]
+fixed_by: [cas-02a7e]
+journeys: [FACTORY-CLOSE]

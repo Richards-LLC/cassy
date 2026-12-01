@@ -3547,6 +3547,15 @@ queue check and repair-publication step must pass. The outer `Fast Validation`
 context passes only when the graph succeeds. Complete native logs and repair
 issues preserve the first failure without retries or test exclusions.
 
+Each queue entry selects against its `merge_group` base (cas-11e9,
+`scripts/ci_tiers/queue-selection.py`). Nothing reaches `main` without the
+queue, so the base is already proven. A Rust diff archives the impacted crates
+and their reverse dependencies (lane CI's impact plan, whole packages); web
+journeys and the Slack bridge run when their inputs changed since the base. A
+docs-only entry runs no Rust and passes on its base's successful queue receipt,
+or on the entry ahead of it. A cas-cli version bump, a run with no queue base,
+and the weekly schedule run the true full set.
+
 Each job publishes an exact-tree receipt through `.github/actions/full-gate-job`
 and `scripts/full-gate-receipts.py`. Requeues may reuse only a completed producer
 workflow's successful job with the same tree, job identity, effective selection,
@@ -3556,7 +3565,8 @@ The full-set collector still requires every selected job and repair publication;
 a per-job receipt alone never authorizes release publication.
 
 Workers run capped compile checks and named tests; missing local receipts warn at
-park. The full suite runs once on the landing tree in the merge queue. Ordinary
+park. The merge queue validates the landing tree against its queue base; the
+true full set runs on version bumps and weekly. Ordinary
 lane CI and pre-merge verification remain delivery gates.
 
 Factory pushes start in `.github/workflows/lane.yml` (cas-32e9), also named
@@ -4352,7 +4362,7 @@ builds reuse their private Cargo target without a compiler-cache daemon.
 Standing operator policy: factory/* pushes and epic-targeted PRs run
 import/dependency-selected tests in Scoped Validation. Protected-default PRs run
 the required Fast Validation admission lane and an advisory macOS notice. The release
-merge queue runs the complete workspace suite on its synthetic tree once. Only
+merge queue runs the tests its synthetic tree selects against the queue base. Only
 at this queue stage, `scripts/ci-queue-flakes.py run` executes each native shard
 once with retries disabled. Every nonzero exit fails the shard, including cleanup
 errors after a passing test summary. The queue never excludes tests based on

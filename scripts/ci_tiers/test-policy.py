@@ -141,6 +141,100 @@ class PolicyTests(unittest.TestCase):
                          'fast-validation-docs', 'fast-validation'}.issubset(dispatch))
         self.assertNotIn('scoped-validation-fast', dispatch)
 
+    def test_queue_entry_selects_against_its_queue_base_cas_11e9(self):
+        """cas-11e9: #2654, a one-file docs PR, ran all six shards, and web
+        inputs changed since the last release ran journeys on every entry.
+        Each entry now selects by its diff against the queue base."""
+        git = lambda *args: subprocess.run(['git', *args], cwd=self.root, check=True,
+                                           capture_output=True, text=True).stdout.strip()
+        def put(path, text):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(text)
+        for script in ('classify-ci-diff.sh', 'classify-web-inputs.py', 'classify-fast-admission.sh',
+                       'ci-test-impact.py', 'rust_test_source.py', 'ci_tiers/queue-selection.py'):
+            put(f'scripts/{script}', (policy.ROOT / 'scripts' / script).read_text())
+            (self.root / 'scripts' / script).chmod(0o755)
+        put('Cargo.toml', '[workspace]\nmembers = [\n    "cas-cli",\n    "crates/leaf",\n    "crates/other",\n]\n')
+        manifest = '[package]\nname = "cas"\nversion = "{}"\n\n[dependencies]\nleaf = {{ path = "../crates/leaf" }}\n'
+        put('cas-cli/Cargo.toml', manifest.format('0.1.0'))
+        put('cas-cli/tests/smoke.rs', '#[test]\nfn smoke() {}\n')
+        for name in ('leaf', 'other'):
+            put(f'crates/{name}/Cargo.toml', f'[package]\nname = "{name}"\nversion = "0.1.0"\n')
+            put(f'crates/{name}/src/lib.rs', '')
+        put('hub-web/src/app.ts', 'export {}\n')
+        put('docs/guide.md', '# Guide\n')
+        git('init', '-q', '-b', 'main'); git('add', '-A')
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'release'); git('tag', 'v0.1.0')
+        # Web changed after the release; the old release-tag base ran journeys for every later entry.
+        put('hub-web/src/app.ts', 'export const landed = 1\n')
+        git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'web lands')
+        queue_base = git('rev-parse', 'HEAD')
+        body = policy.load(policy.ROOT / '.github/actions/classify-required-diff/action.yml')['runs']['steps'][0]['run']
+        jobs = self.ci()['jobs']
+        build = next(s for s in jobs['fast-validation-suite-build']['steps'] if s.get('name') == 'Build full suite archive')
+        heavy = policy.load(self.root / '.github/workflows/full-validation.yml')['jobs']['suite-archive-heavy']
+        self.assertEqual(next(s for s in heavy['steps'] if s.get('name') == 'Build full suite archive')['env'], build['env'])
+        bin_dir = self.root / 'fake-bin'; bin_dir.mkdir()
+        (bin_dir / 'cargo').write_text('#!/bin/sh\nprintf "%s\\n" "$*" > "$CALLS"\n'); (bin_dir / 'cargo').chmod(0o755)
+        cases = {
+            'rust': ('crates/leaf/src/lib.rs', 'pub fn f() {}\n',
+                {'class': 'rust-touched', 'rust-unaffected': 'false', 'web-check-needed': 'false',
+                 'journeys-check-needed': 'false', 'full-set': 'false', 'rust-archive': '-p cas -p leaf'}),
+            'web': ('hub-web/src/app.ts', 'export const next = 2\n',
+                {'class': 'hub-web-only', 'rust-unaffected': 'true', 'web-check-needed': 'true',
+                 'journeys-check-needed': 'true', 'full-set': 'false'}),
+            'docs-only': ('docs/guide.md', '# Guide\n\nMore.\n',
+                {'class': 'docs-only', 'rust-unaffected': 'true', 'web-check-needed': 'false',
+                 'journeys-check-needed': 'false', 'full-set': 'false'}),
+            'version-bump': ('cas-cli/Cargo.toml', manifest.format('0.2.0'),
+                {'class': 'rust-touched', 'rust-unaffected': 'false', 'web-check-needed': 'true',
+                 'journeys-check-needed': 'true', 'full-set': 'true', 'comparison-base': '',
+                 'rust-archive': '--workspace'}),
+        }
+        for case, (path, text, expected) in cases.items():
+            with self.subTest(case=case):
+                git('checkout', '-q', '-B', case, queue_base)
+                put(path, text)
+                git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', case)
+                output = self.root / f'{case}.output'
+                result = self.run_body(body, {'FULL_SET': 'true', 'RUST_ARCHIVE_SELECTION': 'true',
+                                              'QUEUE_BASE': queue_base, 'FULL_VALIDATION': 'false',
+                                              'BASE_SHA': queue_base, 'GITHUB_OUTPUT': str(output)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                values = dict(line.split('=', 1) for line in output.read_text().splitlines())
+                expected.setdefault('comparison-base', queue_base)
+                self.assertEqual({key: values[key] for key in expected}, expected)
+                if case == 'rust':
+                    calls = self.root / 'cargo.calls'
+                    result = self.run_body(build['run'], {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'CALLS': str(calls),
+                                                          'RUST_ARCHIVE': values['rust-archive']})
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(calls.read_text().split(), ['nextest', 'archive', '-p', 'cas', '-p', 'leaf',
+                                                                 '--archive-file', 'fast-validation-suite.tar.zst'])
+        # A docs-only entry runs no Rust and stands on its base's queue receipt.
+        gate = next(s for s in jobs['fast-validation']['steps'] if s.get('name') == "Reuse the queue base's Rust receipt")
+        queue = {'github.event_name': 'merge_group', 'needs.ci-diff.outputs.class': 'docs-only'}
+        self.assertTrue(self.gh_expr(gate['if'], queue))
+        self.assertFalse(self.gh_expr(gate['if'], {**queue, 'needs.ci-diff.outputs.class': 'rust-touched'}))
+        (bin_dir / 'gh').write_text('#!/bin/sh\ncase "$2" in */artifacts*) printf "%s" "$ARTIFACTS" ;;\n'
+            '*) printf "{\\"event\\":\\"merge_group\\",\\"status\\":\\"completed\\",\\"conclusion\\":\\"%s\\",\\"html_url\\":\\"https://ci/7\\"}" "$CONCLUSION" ;; esac\n')
+        (bin_dir / 'gh').chmod(0o755)
+        receipt = json.dumps({'artifacts': [{'name': 'merge-queue-validated-tree-' + git('rev-parse', f'{queue_base}^{{tree}}'),
+                                             'expired': False, 'workflow_run': {'id': 7}}]})
+        empty = json.dumps({'artifacts': []})
+        release = git('rev-parse', 'v0.1.0')
+        for label, artifacts, conclusion, main, passes in [
+                ('base receipt', receipt, 'success', queue_base, True),
+                ('base run failed', receipt, 'failure', queue_base, False),
+                ('landed base without receipt', empty, 'success', queue_base, False),
+                ('entry ahead still running', empty, 'success', release, True)]:
+            with self.subTest(label=label):
+                git('update-ref', 'refs/remotes/origin/main', main)
+                result = self.run_body(gate['run'], {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'GITHUB_REPOSITORY': 'o/r',
+                                                     'ARTIFACTS': artifacts, 'CONCLUSION': conclusion,
+                                                     'QUEUE_BASE_SHA': queue_base})
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
+
     def test_light_job_keeps_each_folded_lane_gate_and_red_lanes_do_not_hide_later_ones_cas_9037(self):
         """CI tiers, Commander web and Slack bridge share one hosted job; each still
         runs exactly when its own input says so, and after an earlier lane went red."""

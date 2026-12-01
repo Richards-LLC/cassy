@@ -2,7 +2,12 @@ name: Classify required CI diff
 description: Fail-closed classification for required CI jobs.
 inputs:
   full-set:
-    description: Run the complete merge-queue graph against the last release.
+    description: >-
+      Merge-queue graph: select against the queue base (cas-11e9). No queue
+      base or a cas-cli version bump runs the true full set.
+    default: "false"
+  rust-archive:
+    description: Select the queue's Rust suite archive packages (output rust-archive).
     default: "false"
   base-sha:
     description: Commit on the base side of the comparison.
@@ -12,6 +17,12 @@ inputs:
     required: false
     default: ""
 outputs:
+  full-set:
+    description: Whether this queue graph runs the true full set (no comparison base).
+    value: ${{ steps.classify.outputs.full-set }}
+  rust-archive:
+    description: Package arguments for `cargo nextest archive`.
+    value: ${{ steps.classify.outputs.rust-archive }}
   comparison-base:
     description: Resolved merge base shared by change-scoped checks.
     value: ${{ steps.classify.outputs.comparison-base }}
@@ -28,7 +39,7 @@ outputs:
     description: Whether the Commander web build and tests must run.
     value: ${{ steps.classify.outputs.web-check-needed }}
   journeys-check-needed:
-    description: Whether Commander inputs changed since the cumulative base.
+    description: Whether Commander inputs changed since the comparison base.
     value: ${{ steps.classify.outputs.journeys-check-needed }}
   main-baseline:
     description: Main commit against which this tree was validated.
@@ -55,6 +66,7 @@ runs:
       shell: bash
       env:
         FULL_SET: ${{ inputs.full-set }}
+        RUST_ARCHIVE_SELECTION: ${{ inputs.rust-archive }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         FULL_VALIDATION: ${{ startsWith(github.ref, 'refs/heads/precheck/') }}
@@ -70,8 +82,12 @@ runs:
           main_baseline="$(git rev-parse "origin/${DEFAULT_BRANCH:-main}" 2>/dev/null || true)"
         fi
         if [[ "${FULL_SET:-false}" == true ]]; then
-          release_tag="$(git describe --tags --match 'v[0-9]*' --abbrev=0 "$main_baseline" 2>/dev/null || true)"
-          if [[ -n "$release_tag" ]]; then merge_base="$(git rev-parse "$release_tag^{commit}")"; fi
+          # The queue base is already proven, so an entry selects by its own
+          # diff; an empty base (version bump, no queue) is the true full set.
+          if ! merge_base="$(python3 scripts/ci_tiers/queue-selection.py base "$QUEUE_BASE")"; then
+            echo "::warning title=CI diff base::Queue selection failed; running the full set"
+            merge_base=''
+          fi
         elif [[ "${FULL_VALIDATION:-false}" == true ]]; then
           # A hosted queue precheck proves the full job set at any SHA.
           # An empty comparison deliberately retains conservative coverage below.
@@ -79,7 +95,8 @@ runs:
         elif ! merge_base="$(scripts/resolve-ci-base.sh "$BASE_SHA" "$ZERO_BASE_REF")"; then
           echo "::warning title=CI diff base::Unknown or untrusted task parent; running Rust tier"
           merge_base=''
-        elif ! class="$(scripts/classify-ci-diff.sh "$merge_base" HEAD)"; then
+        fi
+        if [[ -n "$merge_base" ]] && ! class="$(scripts/classify-ci-diff.sh "$merge_base" HEAD)"; then
           echo "::warning title=CI diff class::Classifier failed; running Rust tier"
           class=rust-touched
         fi
@@ -107,11 +124,6 @@ runs:
             web_check_needed=false
             ;;
         esac
-
-        if [[ "${FULL_SET:-false}" == true ]]; then
-          class=rust-touched
-          rust_unaffected=false
-        fi
 
         # Web tests read hub-web/ plus named repo-level inputs (the journey
         # catalog, scripts/visual-qa.mjs, design tokens);
@@ -154,7 +166,19 @@ runs:
         fi
 
         journeys_check_needed="$web_check_needed"
-        if [[ "${FULL_SET:-false}" == true ]]; then web_check_needed=true; fi
+
+        full_set=false
+        rust_archive=--workspace
+        if [[ "${FULL_SET:-false}" == true && -z "$merge_base" ]]; then full_set=true; fi
+        # Only the queue scopes the archive; every other event archives the workspace.
+        if [[ "${RUST_ARCHIVE_SELECTION:-false}" == true && "${FULL_SET:-false}" == true \
+            && -n "$merge_base" && "$rust_unaffected" != true ]]; then
+          if ! rust_archive="$(python3 scripts/ci_tiers/queue-selection.py rust "$merge_base")"; then
+            echo "::warning title=CI Rust selection::Impact plan failed; archiving the workspace"
+            rust_archive=--workspace
+          fi
+        fi
+        printf 'full-set=%s\nrust-archive=%s\n' "$full_set" "$rust_archive" >> "$GITHUB_OUTPUT"
         printf 'journeys-check-needed=%s\nmain-baseline=%s\n' "$journeys_check_needed" "$main_baseline" >> "$GITHUB_OUTPUT"
         printf 'comparison-base=%s\n' "$merge_base" >> "$GITHUB_OUTPUT"
         printf 'class=%s\n' "$class" >> "$GITHUB_OUTPUT"

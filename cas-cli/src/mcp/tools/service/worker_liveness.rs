@@ -179,6 +179,51 @@ pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)>
     Some((start, String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// Byte offset of the newest complete JSONL record that satisfies `matches`
+/// (cas-2290). Reads backward in `TAIL_BYTES` chunks and stops at the first hit,
+/// so a turn start far outside the tail window is found at the cost of the
+/// turn, not the file, and memory stays at two chunks. Malformed JSON (a line
+/// still being written) and a line longer than a chunk (a tool result, never a
+/// turn boundary) are skipped; `None` when nothing matches.
+pub(crate) fn rfind_record_offset(
+    path: &Path,
+    mut matches: impl FnMut(&Value) -> bool,
+) -> Option<u64> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut pos = file.metadata().ok()?.len();
+    // Bytes of the line that straddles the chunk boundary (its right part).
+    let mut carry = Vec::new();
+    // The rest of a line that outgrew a chunk is not a record.
+    let mut skip_line = false;
+    while pos > 0 {
+        let size = pos.min(TAIL_BYTES);
+        pos -= size;
+        file.seek(SeekFrom::Start(pos)).ok()?;
+        let mut buf = vec![0; size as usize];
+        file.read_exact(&mut buf).ok()?;
+        buf.append(&mut carry);
+        let mut end = buf.len();
+        while let Some(newline) = buf[..end].iter().rposition(|byte| *byte == b'\n') {
+            let line = &buf[newline + 1..end];
+            end = newline;
+            if std::mem::take(&mut skip_line) {
+                continue;
+            }
+            if serde_json::from_slice::<Value>(line).is_ok_and(|value| matches(&value)) {
+                return Some(pos + newline as u64 + 1);
+            }
+        }
+        if end > TAIL_BYTES as usize {
+            skip_line = true;
+        } else {
+            carry = buf[..end].to_vec();
+        }
+    }
+    // The first line has no newline before it.
+    (!skip_line && serde_json::from_slice::<Value>(&carry).is_ok_and(|value| matches(&value)))
+        .then_some(0)
+}
+
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {
     let at = value
         .get("timestamp")

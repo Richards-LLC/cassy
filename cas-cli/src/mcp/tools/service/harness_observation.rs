@@ -31,7 +31,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::BufRead;
+use std::io::{BufRead, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -351,7 +351,16 @@ fn scan_codex_turns(
     latest: bool,
 ) -> HarnessObservations {
     let mut observations = HarnessObservations::default();
-    for_each_turn_jsonl(path, latest, |value| {
+    // A long turn pushes its start out of the tail window (cas-2290), so read
+    // the latest turn from its own start; a rollout with no start stays tail-only.
+    let turn_start = latest
+        .then(|| {
+            super::worker_liveness::rfind_record_offset(path, |value| {
+                codex_turn_start_id(value).is_some() && json_timestamp(value).is_some()
+            })
+        })
+        .flatten();
+    let visit = |value: &Value| {
         let Some(at) = json_timestamp(value) else {
             return;
         };
@@ -398,7 +407,11 @@ fn scan_codex_turns(
                 latest,
             );
         }
-    });
+    };
+    match turn_start {
+        Some(offset) => for_each_jsonl_from(path, offset, visit),
+        None => for_each_turn_jsonl(path, latest, visit),
+    }
     discard_reaction_before_wake(&mut observations);
     discard_completion_before_wake(&mut observations);
     observations
@@ -554,10 +567,17 @@ fn for_each_turn_jsonl(path: &Path, latest: bool, visit: impl FnMut(&Value)) {
     }
 }
 
-fn for_each_jsonl(path: &Path, mut visit: impl FnMut(&Value)) {
-    let Ok(file) = std::fs::File::open(path) else {
+fn for_each_jsonl(path: &Path, visit: impl FnMut(&Value)) {
+    for_each_jsonl_from(path, 0, visit);
+}
+
+fn for_each_jsonl_from(path: &Path, offset: u64, mut visit: impl FnMut(&Value)) {
+    let Ok(mut file) = std::fs::File::open(path) else {
         return;
     };
+    if file.seek(SeekFrom::Start(offset)).is_err() {
+        return;
+    }
     for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -991,5 +1011,51 @@ mod tests {
         let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
         assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
         assert!(got.reaction.is_none());
+    }
+
+    #[test]
+    fn latest_codex_turn_start_survives_a_rollout_larger_than_the_tail_window() {
+        let temp = tempfile::tempdir().unwrap();
+        let rollout = temp.path().join("rollout.jsonl");
+        let event = |at: &str, kind: &str, turn: &str| {
+            format!(r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"{kind}","turn_id":"{turn}"}}}}"#)
+        };
+        let output = |size: usize| {
+            format!(
+                r#"{{"timestamp":"2026-07-31T20:05:00Z","type":"response_item","payload":{{"type":"function_call_output","output":"{}"}}}}"#,
+                "x".repeat(size)
+            )
+        };
+        // Output that merely quotes a start record is not a turn boundary.
+        let quoted = r#"{"timestamp":"2026-07-31T20:06:00Z","type":"response_item","payload":{"type":"function_call_output","output":"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}"}}"#;
+        let assistant = r#"{"timestamp":"2026-07-31T20:07:00Z","type":"response_item","payload":{"type":"message","role":"assistant"}}"#;
+        // Both turn starts and the first end sit beyond the 256 KiB window.
+        let mut lines = vec![
+            event("2026-07-31T20:00:00Z", "task_started", "old"),
+            event("2026-07-31T20:00:10Z", "task_complete", "old"),
+            event("2026-07-31T20:01:02Z", "task_started", "active"),
+            output(300_000),
+            output(700_000),
+            quoted.to_string(),
+            output(300_000),
+            assistant.to_string(),
+        ];
+        write_lines(&rollout, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
+        assert_eq!(got.reaction.unwrap().at, ts("2026-07-31T20:07:00Z"));
+        assert!(got.completion.is_none(), "the active turn is not complete");
+
+        // A turn that ended long ago keeps its real start and is not current;
+        // a truncated record still being written is no boundary.
+        lines.push(event("2026-07-31T20:08:00Z", "task_complete", "active"));
+        lines.push(output(300_000));
+        write_lines(&rollout, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let mut file = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
+        let partial = event("2026-07-31T20:09:00Z", "task_started", "partial");
+        write!(file, "{}", &partial[..partial.len() - 2]).unwrap();
+        let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
+        assert_eq!(got.completion.unwrap().at, ts("2026-07-31T20:08:00Z"));
     }
 }

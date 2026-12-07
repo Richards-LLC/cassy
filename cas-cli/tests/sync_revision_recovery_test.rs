@@ -317,6 +317,10 @@ async fn same_anchor_close_review_or_hold_is_adopted_and_local_note_is_delivered
             if cloud.is_terminal() {
                 cloud.closed_at = Some(cloud.updated_at);
                 cloud.close_reason = Some("Lead completed this exact delivery".into());
+            }
+            if status == TaskStatus::Closed {
+                // Cancellation leaves the park and intentionally clears merge
+                // authority in the store; only a completed merge carries it.
                 cloud.deliverables.green_merge_commit = Some("c".repeat(40));
             }
             let expected = cloud.clone();
@@ -337,6 +341,14 @@ async fn same_anchor_close_review_or_hold_is_adopted_and_local_note_is_delivered
             let remote = fixture.remote.lock().unwrap();
             assert_eq!(remote.0.status, status);
             assert_eq!(remote.0.review_dispatch_id, expected.review_dispatch_id);
+            assert_eq!(
+                remote.0.deliverables.green_merge_commit,
+                expected.deliverables.green_merge_commit
+            );
+            assert_eq!(
+                remote.0.deliverables.factory_branch_anchor,
+                expected.deliverables.factory_branch_anchor
+            );
             assert!(remote.0.notes.contains(note));
             assert!(remote.0.notes.contains("lead reviewed this delivery"));
             assert_eq!(remote.1, 9);

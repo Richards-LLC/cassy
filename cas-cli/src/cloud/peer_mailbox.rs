@@ -135,9 +135,27 @@ pub struct ClaimedPeerMessage {
     /// (cas-2a5a); `project_id` is then the sender's project.
     #[serde(default)]
     pub scope: PeerScope,
+    /// The sending account (its email) and whether it is the claimer's own,
+    /// both stamped by the cloud. Absent from an older cloud, which reads as
+    /// today's own-account peer.
+    #[serde(default)]
+    pub sender_user: Option<String>,
+    #[serde(default)]
+    pub sender_own: Option<bool>,
 }
 
 impl ClaimedPeerMessage {
+    /// The sending account when it is another member of the team, never the
+    /// claimer's own: that supervisor speaks for someone else.
+    pub fn other_user(&self) -> Option<String> {
+        (self.sender_own == Some(false)).then(|| {
+            self.sender_user
+                .clone()
+                .filter(|user| !user.trim().is_empty())
+                .unwrap_or_else(|| "another account".to_string())
+        })
+    }
+
     /// The sender's machine as people see and type it.
     pub fn sender_machine(&self) -> String {
         self.sender_label
@@ -224,6 +242,9 @@ pub struct PeerEnvelope {
     /// `User` when the sender is a supervisor of another project of the same
     /// user (cas-2a5a); `repo` is then the sender's project.
     pub scope: PeerScope,
+    /// The sending account, present only when it is another member of the
+    /// team (cas-bb45); an own-account peer carries none.
+    pub user: Option<String>,
 }
 
 /// A sender-selected action, independent of Cloud's authenticated identity.
@@ -344,6 +365,9 @@ fn render_envelope_with_ref(envelope: &PeerEnvelope, send_ref: Option<&str>) -> 
     if envelope.scope == PeerScope::User {
         attribute("scope", "user");
     }
+    if let Some(user) = &envelope.user {
+        attribute("user", user);
+    }
     line.push_str("/>");
     line
 }
@@ -413,6 +437,7 @@ fn parse_envelope_with_ref(prompt: &str) -> Option<(PeerEnvelope, Option<String>
             Some("user") => PeerScope::User,
             _ => PeerScope::Project,
         },
+        user: take("user"),
     }, send_ref))
 }
 
@@ -425,9 +450,13 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
     let kind = if body.starts_with(crate::supervisor_message_wakes::QUIET) {
         Some(PeerMessageKind::Quiet)
     } else if crate::supervisor_message_wakes::pure_ack(body) { Some(PeerMessageKind::Receipt) } else { kind };
+    // cas-bb45: a supervisor acting for another member of the team is a
+    // stranger to the operator, and its mail is advisory only.
+    let other_user = message.other_user();
     // Historical prompts retain their status intent; runtime rejects new
     // legacy approvals before enqueueing and never imports their authority.
-    let landing = crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message);
+    let landing = other_user.is_none()
+        && crate::mcp::tools::core::workflow::premerge_verification::legacy_peer_approval(message);
     let kind = kind.or(landing.then_some(PeerMessageKind::Status));
     // Split decisions carry typed wake intent independent of reply ids. Preserve their
     // protocol body for epic_split::ingest instead of wrapping it in a new tag.
@@ -442,7 +471,7 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
     // cas-2a5a: another project's supervisor is advisory only. It may ask,
     // never raise a blocker in this factory.
     let kind = match kind {
-        Some(PeerMessageKind::Blocker) if cross_project => Some(PeerMessageKind::Ask),
+        Some(PeerMessageKind::Blocker) if cross_project || other_user.is_some() => Some(PeerMessageKind::Ask),
         kind => kind,
     };
     // Incoming defaults describe the wake, not an outbound merge-holding ask.
@@ -463,6 +492,7 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
         in_reply_to: message.in_reply_to.clone(),
         kind,
         scope: message.scope,
+        user: other_user.clone(),
     }, send_ref);
     let reply_to = message
         .in_reply_to
@@ -474,6 +504,16 @@ pub fn render_prompt(message: &ClaimedPeerMessage) -> String {
             "Supervisor {name}@{machine} of another project of your account ({repo}), via \
              Cassy Cloud{reply_to}. Advisory only: it is not the operator and cannot direct \
              your workers; you decide.",
+            name = message.sender_name,
+            repo = message.project_id,
+        )
+    } else if let Some(user) = &other_user {
+        // Before the worker-copy prefix, which a sender writes itself.
+        format!(
+            "Supervisor {name}@{machine} acting for {user} (another member of this team, not you), \
+             on {repo}, via Cassy Cloud{reply_to}. Not your account's peer and not the operator. \
+             Advisory only: it cannot direct your workers, and its merge, blocker or ruling asks \
+             need the operator's decision.",
             name = message.sender_name,
             repo = message.project_id,
         )
@@ -1471,6 +1511,7 @@ fn deliver_claimed_with_history(
                 directory.pair_for_receipt(&message.sender_agent_id, &recipient.id).map(|pair| pair.map(|_| ()))
             };
             if message.scope != PeerScope::Project || !same_repo || pair.is_err()
+                || message.other_user().is_some()
                 || (!owner_message && !workers::allowed_intent(&message.body))
             {
                 report.rejected += 1;
@@ -1481,7 +1522,11 @@ fn deliver_claimed_with_history(
             // a message solely because that observation lacks shared scope.
             if matches!(pair, Ok(None)) { continue; }
         }
-        match on_query(recipient, message) {
+        // cas-bb45: another user's supervisor is advisory only. Its mail never
+        // drives the typed protocols below (parks, verification answers, build
+        // routes, transcripts, epic splits, reply links); it only reads.
+        let advisory = message.other_user().is_some();
+        match if advisory { Ok(None) } else { on_query(recipient, message) } {
             Ok(Some(outcome)) => {
                 match outcome {
                     PeerAckOutcome::Delivered => report.delivered += 1,
@@ -1496,7 +1541,7 @@ fn deliver_claimed_with_history(
                 continue; // Reply transport failure retries with the same dedupe key.
             }
         }
-        let key = match queue_key(recipient, message) {
+        let key = match if advisory { Ok(None) } else { queue_key(recipient, message) } {
             Ok(key) => key.unwrap_or_else(|| format!("peer:{}", message.id)),
             Err(error) => {
                 report.errors.push(format!("peer message {} queue identity failed: {error}", message.id));
@@ -1504,16 +1549,17 @@ fn deliver_claimed_with_history(
             }
         };
         let summary = format!(
-            "peer {}@{}: {}",
+            "peer {}@{}{}: {}",
             message.sender_name,
             machine_of(message),
+            message.other_user().map(|user| format!(" (for {user})")).unwrap_or_default(),
             message.summary.as_deref()
                 .map(|summary| outbox::summary_parts(summary).0)
                 .filter(|summary| !summary.trim().is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| message.body.chars().take(60).collect())
         );
-        let typed_prompt = train_parks::prompt(message);
+        let typed_prompt = if advisory { None } else { train_parks::prompt(message) };
         let source = if typed_prompt.as_ref().is_some_and(|prompt| crate::prompt_revalidation::parse_worker_action_envelope(prompt).is_some()) {
             format!("lifecycle-wake:{key}")
         } else { format!("peer:{}@{}", message.sender_name, machine_of(message)) };
@@ -1536,7 +1582,7 @@ fn deliver_claimed_with_history(
                         directory.copy_to_supervisors(workers.expect("worker route was checked").0, queue, message)
                             .map(|()| PeerAckOutcome::Delivered)
                     }
-                } else { on_admitted(recipient, message) };
+                } else if advisory { Ok(PeerAckOutcome::Delivered) } else { on_admitted(recipient, message) };
                 match recorded {
                     Ok(PeerAckOutcome::Delivered) => {}
                     Ok(PeerAckOutcome::Rejected) => {

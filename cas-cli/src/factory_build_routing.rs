@@ -1480,7 +1480,7 @@ mod tests {
                 id: "original-42950a15".into(), project_id: REPO.into(), recipient_agent_id: String::new(),
                 sender_agent_id: sender.into(), sender_name: sender.into(), sender_machine_id: None, sender_session: None,
                 body, summary: None, in_reply_to: in_reply_to.map(Into::into), created_at: Utc::now().to_rfc3339(),
-                attempts: 0, sender_label: None, scope: PeerScope::Project,
+                attempts: 0, sender_label: None, sender_user: None, sender_own: None, scope: PeerScope::Project,
             };
             if case != "unsynced" {
                 // The receiver holds the task, but staffing it fails here.

@@ -1025,6 +1025,7 @@ mod tests {
             in_reply_to: None,
             kind: Some(crate::cloud::peer_mailbox::PeerMessageKind::Ask),
             scope: crate::cloud::peer_mailbox::PeerScope::Project,
+            user: None,
         };
         let id = queue
             .enqueue_with_session(

@@ -721,8 +721,15 @@ pub fn render_peer_report(report: &PeerReport, width: usize, ascii: bool) -> Str
                 if report.hidden_peers == 1 { "" } else { "s" }
             ));
         }
-        for detail in &report.peers {
+        // cas-bb45: another user's supervisors come last, under their own heading.
+        let mut peers: Vec<_> = report.peers.iter().collect();
+        peers.sort_by_key(|detail| detail.supervisor.own == Some(false));
+        let mut other_users = false;
+        for detail in peers {
             let peer = &detail.supervisor;
+            if peer.own == Some(false) && !std::mem::replace(&mut other_users, true) {
+                line("Other users' supervisors (a teammate's, not yours):".into());
+            }
             line(format!("[{}] Owner {}", detail.outcome, detail.owner));
             line(format!("  Account {}", peers::owner_label(peer)));
             line(format!("  Machine {}", peer.machine));

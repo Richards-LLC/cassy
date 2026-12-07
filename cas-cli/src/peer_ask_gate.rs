@@ -113,6 +113,12 @@ pub(crate) fn merge_refusal_with_overrides(
     if subject.task_id.is_none() && subject.pr.is_none() && !subject.any_pr {
         return None;
     }
+    if let Some(refusal) = subject.task_id.as_deref().and_then(|id| {
+        let task = crate::store::open_task_store(cas_root).ok()?.get(id).ok()?;
+        foreign_delivery_refusal(cas_root, supervisor_agent_id, &task)
+    }) {
+        return Some(refusal);
+    }
     let asks = crate::cloud::peer_mailbox::open_asks(cas_root, supervisor_agent_id, ASK_WINDOW_SECS);
     for ask in asks.iter().filter(|ask| holds_subject(&ask.body, subject)) {
         if let Some((task_id, reason)) = override_reason(cas_root, ask) {
@@ -137,6 +143,68 @@ pub(crate) fn merge_refusal_with_overrides(
         ));
     }
     None
+}
+
+/// The account behind `assignee` when it is another member of the team: an
+/// agent this machine never registered, which Cassy Cloud lists under a
+/// different user than `self_id`'s. Unknown means not foreign (cas-bb45).
+pub(crate) fn foreign_owner(
+    agents: &[crate::cloud::AgentInfo],
+    assignee: &str,
+    self_id: &str,
+) -> Option<String> {
+    let viewer = crate::cloud::peers::viewer_user_id(agents, Some(self_id), || None)?;
+    let agent = agents.iter().find(|agent| agent.id.eq_ignore_ascii_case(assignee))
+        .or_else(|| agents.iter().find(|agent| agent.name.eq_ignore_ascii_case(assignee)))?;
+    let user = agent.user_id.as_deref().filter(|user| *user != viewer)?;
+    Some(agent.metadata.get(crate::cloud::peers::META_OWNER).cloned()
+        .unwrap_or_else(|| format!("user {}", user.chars().take(8).collect::<String>())))
+}
+
+fn live_foreign_owner(cas_root: &Path, self_id: &str, assignee: &str) -> Option<String> {
+    let local = crate::store::open_agent_store(cas_root).ok()?;
+    if crate::mcp::tools::core::task::resolve_agent_identity(local.as_ref(), assignee).is_some() {
+        return None;
+    }
+    let config = crate::cloud::CloudConfig::load_from_cas_dir(cas_root).ok()?;
+    if !config.is_logged_in() {
+        return None;
+    }
+    let agents = crate::cloud::CloudCoordinator::new(config).ok()?
+        .with_timeout(crate::cloud::peers::DISCOVERY_TIMEOUT)
+        .with_canonical_id(crate::cloud::resolve_canonical_id(cas_root))
+        .list_agent_infos().ok()?;
+    foreign_owner(&agents, assignee, self_id)
+}
+
+/// Merging or adopting the delivery of another team member's agent needs the
+/// operator's decision, however a peer's ask framed it (cas-bb45). The
+/// decision is the operator's recovery decision for the task's epic, which
+/// now names this waiver; the supervisor cannot write one.
+pub(crate) fn foreign_delivery_refusal(cas_root: &Path, self_id: &str, task: &cas_types::Task) -> Option<String> {
+    foreign_delivery_refusal_with(cas_root, task, |assignee| live_foreign_owner(cas_root, self_id, assignee))
+}
+
+fn foreign_delivery_refusal_with(
+    cas_root: &Path,
+    task: &cas_types::Task,
+    owner: impl FnOnce(&str) -> Option<String>,
+) -> Option<String> {
+    let assignee = task.assignee.as_deref()?;
+    let assignee = assignee.strip_prefix("factory/").unwrap_or(assignee);
+    let user = owner(assignee)?;
+    let store = crate::store::open_task_store(cas_root).ok()?;
+    if crate::recovery_decision::waived(cas_root, store.as_ref(), &task.id, "G-95") {
+        return None;
+    }
+    Some(format!(
+        "🚫 ANOTHER USER'S DELIVERY: task {} was delivered by {assignee}, an agent of {user}, \
+         another member of this team, not your account. Merging or adopting it needs the \
+         operator's decision, whatever a peer asked. The operator records it from their own \
+         terminal with `cas task recovery-decision --scope <epic of {}> --note \"...\"` (the \
+         task must belong to that epic); then retry.",
+        task.id, task.id,
+    ))
 }
 
 /// A supervisor's raw `gh pr merge`: every merge in `command` resolves to
@@ -308,6 +376,28 @@ mod tests {
         (env, temp, root, conn)
     }
 
+    #[test]
+    fn another_users_delivery_needs_the_operators_decision_cas_bb45() {
+        let (_env, _temp, root, _conn) = fixture();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let mut epic = cas_types::Task::new("cas-bb45-epic".into(), "epic".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        let mut task = cas_types::Task::new("cas-bb45-task".into(), "delivery".into());
+        task.assignee = Some("factory/daring-kestrel-83".into());
+        tasks.add(&epic).unwrap();
+        tasks.add(&task).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(
+            task.id.clone(), epic.id.clone(), cas_types::DependencyType::ParentChild,
+        )).unwrap();
+        let realbuddy = |agent: &str| (agent == "daring-kestrel-83").then(|| "realbuddy@example.com".to_string());
+
+        assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_some());
+        assert!(foreign_delivery_refusal_with(&root, &task, |_| None).is_none());
+
+        crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
+        assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_none());
+    }
+
     fn pr_merge(root: &std::path::Path, sender: &str, pr: u64) -> Option<String> {
         merge_refusal(root, sender, "cosmic-shark-29", None, &MergeSubject { pr: Some(pr), ..Default::default() })
     }
@@ -357,7 +447,7 @@ mod tests {
                 id: "reply-7435".into(), sender_name: "lively-cheetah-57".into(),
                 sender_agent_id: "peer-agent".into(), machine: "prowl".into(),
                 session: None, repo: "cassy".into(), in_reply_to: None,
-                kind: Some(PeerMessageKind::Answer), scope: PeerScope::Project,
+                kind: Some(PeerMessageKind::Answer), scope: PeerScope::Project, user: None,
             };
             match case {
                 "explicit" => reply.in_reply_to = Some("ask-7435".into()),
@@ -448,6 +538,7 @@ mod tests {
                 in_reply_to: None,
                 kind,
                 scope: PeerScope::Project,
+                user: None,
             };
             conn.execute(
                 "INSERT INTO prompt_queue (source, target, prompt, created_at) VALUES (?1, ?2, ?3, datetime('now', ?4))",

@@ -1020,7 +1020,14 @@ async fn tool_defaults_bound_output_and_full_flags_recover_detail_cas_06b1() {
         } else {
             service.factory(Parameters(serde_json::from_value(args.clone()).unwrap())).await.unwrap()
         });
-        assert!(brief.len() < 1_500, "{action}: {} bytes", brief.len());
+        // cas-cce1: worker_status prints every live worker whole; only the
+        // text around that roster is bounded.
+        let bounded = if action == "worker_status" {
+            let start = brief.find("Workers (20):").unwrap_or_else(|| panic!("live roster cut: {brief}"));
+            for index in 0..20 { assert!(brief.contains(&format!("worker-{index}-")), "{brief}"); }
+            &brief[start + brief[start..].find("\n\n").expect("roster end") + 2..]
+        } else { &brief[..] };
+        assert!(bounded.len() < 1_500, "{action}: {} bytes", bounded.len());
         let handle = if action == "epic_status" {
             format!("{tool} action={action} id={} full=true", epic.id)
         } else { format!("{tool} action={action} full=true") };

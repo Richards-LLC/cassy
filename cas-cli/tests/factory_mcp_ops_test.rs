@@ -3909,6 +3909,51 @@ async fn test_worker_status_shows_agents() {
     assert!(text.contains("effort: high"), "Should show effort: {text}");
 }
 
+/// cas-cce1: the default view is byte-bounded, and the dead rows printed ahead
+/// of the roster used the whole budget: eight live workers vanished while six
+/// dead ones listed. Live rows with their task come first and are never cut;
+/// dead rows collapse to one line below them.
+#[tokio::test]
+async fn test_worker_status_default_view_lists_every_live_worker_before_dead_rows() {
+    let _guard = EnvGuard::set(&[]);
+    let env = FactoryTestEnv::new();
+    env.register_supervisor("sup-1");
+    let tasks = env.task_store();
+    let mut task_ids = Vec::new();
+    for n in 0..8 {
+        let name = format!("live-worker-{n}");
+        let mut meta = HashMap::new();
+        meta.insert("clone_path".to_string(), format!("/tmp/worktree/{name}"));
+        env.register_worker_with_metadata(&name, meta);
+        let id = tasks.generate_id().expect("id");
+        let mut task = Task::new(id.clone(), format!("Task for {name}"));
+        task.status = TaskStatus::InProgress;
+        task.assignee = Some(name);
+        tasks.add(&task).expect("add task");
+        task_ids.push(id);
+    }
+    for n in 0..10 {
+        env.register_worker_with_status(&format!("dead-worker-{n}"), AgentStatus::Stale);
+    }
+
+    let text = get_text(
+        &env.service
+            .factory_request(Parameters(factory_req("worker_status")))
+            .await
+            .expect("worker_status"),
+    );
+
+    for (n, id) in task_ids.iter().enumerate() {
+        let row = worker_status_block(&text, &format!("live-worker-{n}"))
+            .unwrap_or_else(|| panic!("live-worker-{n} missing from the default view: {text}"));
+        assert!(row.contains(&format!("task: {id} (in progress)")), "{row}");
+    }
+    let roster = text.find("Workers (8):").expect("live roster");
+    let not_live = text.find("Not live (10): ").expect("collapsed dead rows");
+    assert!(roster < not_live, "dead rows must sit below the live roster: {text}");
+    assert_eq!(text.matches("dead-worker-").count(), 10, "one collapsed line, not rows: {text}");
+}
+
 /// cas-fa38: a headless knowledge-build child used to inherit the parent
 /// worker name/factory session and create another Active row. Even after the
 /// worktree disappeared, every row rendered independently with a fresh-looking

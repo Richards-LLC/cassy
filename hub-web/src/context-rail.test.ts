@@ -14,7 +14,7 @@ function reply(id: number, kind: OperatorTurnKind, message: string, attachments?
 }
 
 function mountShell(): HTMLElement {
-  document.body.innerHTML = conversationShellMarkup({ selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", machineId: "atlas-linux", loaded: true, paired: true });
+  document.body.innerHTML = conversationShellMarkup({ selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", loaded: true, paired: true });
   return document.querySelector<HTMLElement>(".conversation-context")!;
 }
 const section = (rail: HTMLElement, name: string) => rail.querySelector<HTMLElement>(`[data-section="${name}"]`)!;

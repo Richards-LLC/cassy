@@ -3,7 +3,7 @@
  * Scheme: light by default, dark under prefers-color-scheme: dark; html[data-scheme="light"|"dark"] forces one.
  * Colourway: the first by default; html[data-colourway="<key>"] names another.
  * Sync and check: node hub-web/scripts/sync-cassy-tokens.mjs (cassy hub-web/DESIGN.md "Shared tokens").
- * cassy-tokens-sha256: df79c42064e48199a07b46fe3fff683ba6d175cbff23e659ae3139aa0b8e463c
+ * cassy-tokens-sha256: 06456559028cd6f4c462ae2e499d2f918b9dfd6a1a97e970a19877315d83c91c
  */
 html {
   --light-needs: #F4B740;
@@ -281,6 +281,7 @@ html {
   --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
   --color-verdict: var(--light-link);
   --color-action: var(--light-action);
+  --color-on-action: var(--light-on-action);
   --color-focus: var(--light-action);
   --bg-terminal: var(--dark-sunken);
   --canvas: transparent;
@@ -290,9 +291,6 @@ html {
   --ink: var(--light-ink);
   --ink-mid: var(--light-ink2);
   --ink-soft: var(--light-ink2);
-  --accent: var(--light-action);
-  --accent-fg: var(--light-on-action);
-  --accent-soft: var(--light-select);
   --you-bg: var(--light-action);
   --you-fg: var(--light-on-action);
   --you-bubble-bg: var(--light-you);
@@ -409,6 +407,7 @@ html {
     --tint-crit: color-mix(in srgb, var(--dark-danger) 14%, var(--tint-base));
     --color-verdict: var(--dark-link);
     --color-action: var(--dark-action);
+    --color-on-action: var(--dark-on-action);
     --color-focus: var(--dark-action);
     --bg-terminal: var(--dark-sunken);
     --canvas: transparent;
@@ -418,9 +417,6 @@ html {
     --ink: var(--dark-ink);
     --ink-mid: var(--dark-ink2);
     --ink-soft: var(--dark-ink2);
-    --accent: var(--dark-action);
-    --accent-fg: var(--dark-on-action);
-    --accent-soft: var(--dark-select);
     --you-bg: var(--dark-action);
     --you-fg: var(--dark-on-action);
     --you-bubble-bg: var(--dark-you);
@@ -537,6 +533,7 @@ html[data-scheme="light"] {
   --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
   --color-verdict: var(--light-link);
   --color-action: var(--light-action);
+  --color-on-action: var(--light-on-action);
   --color-focus: var(--light-action);
   --bg-terminal: var(--dark-sunken);
   --canvas: transparent;
@@ -546,9 +543,6 @@ html[data-scheme="light"] {
   --ink: var(--light-ink);
   --ink-mid: var(--light-ink2);
   --ink-soft: var(--light-ink2);
-  --accent: var(--light-action);
-  --accent-fg: var(--light-on-action);
-  --accent-soft: var(--light-select);
   --you-bg: var(--light-action);
   --you-fg: var(--light-on-action);
   --you-bubble-bg: var(--light-you);
@@ -664,6 +658,7 @@ html[data-scheme="dark"] {
   --tint-crit: color-mix(in srgb, var(--dark-danger) 14%, var(--tint-base));
   --color-verdict: var(--dark-link);
   --color-action: var(--dark-action);
+  --color-on-action: var(--dark-on-action);
   --color-focus: var(--dark-action);
   --bg-terminal: var(--dark-sunken);
   --canvas: transparent;
@@ -673,9 +668,6 @@ html[data-scheme="dark"] {
   --ink: var(--dark-ink);
   --ink-mid: var(--dark-ink2);
   --ink-soft: var(--dark-ink2);
-  --accent: var(--dark-action);
-  --accent-fg: var(--dark-on-action);
-  --accent-soft: var(--dark-select);
   --you-bg: var(--dark-action);
   --you-fg: var(--dark-on-action);
   --you-bubble-bg: var(--dark-you);
@@ -728,6 +720,7 @@ html[data-scheme="dark"] {
     --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
     --color-verdict: var(--light-link);
     --color-action: var(--light-action);
+    --color-on-action: var(--light-on-action);
     --color-focus: var(--light-action);
     --bg-terminal: var(--light-sunken);
     --canvas: transparent;
@@ -737,9 +730,6 @@ html[data-scheme="dark"] {
     --ink: var(--light-ink);
     --ink-mid: var(--light-ink2);
     --ink-soft: var(--light-ink2);
-    --accent: var(--light-action);
-    --accent-fg: var(--light-on-action);
-    --accent-soft: var(--light-select);
     --you-bg: var(--light-action);
     --you-fg: var(--light-on-action);
     --you-bubble-bg: var(--light-you);

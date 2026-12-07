@@ -202,10 +202,10 @@ a dark well reads the dark roles in either scheme.
 | ink | `--ink`, `--text-hi`, `--sup-fg`, `--tray-chip-fg`, `--pin-chip-fg`, `--crit-tint-fg` |
 | ink2 | `--ink-mid`, `--ink-soft`, `--text-mid` |
 | off | `--state-off`, `--color-series-neutral` |
-| action | `--color-action`, `--color-focus`, `--accent` (outside a machine), `--you-bg` |
-| on-action | `--you-fg`, `--accent-fg` |
+| action | `--color-action`, `--color-focus`, `--you-bg` |
+| on-action | `--color-on-action`, `--you-fg` |
 | link | `--color-verdict` |
-| select | `--bg-active`, `--accent-soft` |
+| select | `--bg-active` |
 | you / on-you | `--you-bubble-bg` / `--you-bubble-fg` |
 | needs | `--ask-bg`, `--ask-deep`, `--ask-tint`, `--ask-tint-deep` |
 | on-needs | `--ask-fg`, `--ask-tint-fg`, `--tray-focus` |
@@ -219,7 +219,7 @@ a dark well reads the dark roles in either scheme.
 | --- | --- | --- |
 | Radius | `--radius-container` 16px, `--radius-control` 10px, `--radius-tag` 6px, `--radius-pill` | `--radius-card` (now control), `--radius-pane` and `--radius-surface` (now container), `--radius-sheet`, `--radius-inline`, `--glass-radius` |
 | Shadow | `--shadow-overlay`, on overlays only | every `--lift*`, `--look-shadow-*`, `--overlay-shadow-color` |
-| Glass | none | every `--look-*` and `--glass-*` (fills, gradients, blur, aurora), `--tray-chip-hover`, and the per-machine `--sup-bg`, `--sup-fg`, `--accent-soft` |
+| Glass | none | every `--look-*` and `--glass-*` (fills, gradients, blur, aurora), `--tray-chip-hover`, and the per-machine `--sup-bg`, `--sup-fg` |
 
 Measured pairs: ink, ink2, link, needs-ink, ok and danger at 4.5:1 on canvas, mark, surface,
 sunken and select; on-action on action and on every machine accent, on-you on you, on-needs on

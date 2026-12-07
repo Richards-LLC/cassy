@@ -1,7 +1,7 @@
 .release-firework {
-  --firework-gold: #f5a623;
-  --firework-coral: #f14b78;
-  --firework-cyan: #12aeb6;
+  --firework-gold: var(--ask-bg);
+  --firework-coral: var(--crit-bg);
+  --firework-cyan: var(--color-verdict);
   --firework-radius: clamp(100px, 34vmin, 190px);
   --firework-launch: 780ms;
   position: fixed;

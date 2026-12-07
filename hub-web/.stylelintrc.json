@@ -1,11 +1,12 @@
 {
   "rules": {
     "property-disallowed-list": ["backdrop-filter", "-webkit-backdrop-filter"],
+    "color-no-hex": true,
+    "color-named": "never",
+    "function-disallowed-list": ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch"],
     "declaration-property-value-disallowed-list": {
       "/.*/": ["/gradient\\(/i"],
       "/^(?!--)/": [
-        "/#[0-9a-f]{3,8}\\b/i",
-        "/\\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\\(/i",
         "/var\\(--font-display/",
         "/(?<!sans-)\\bserif\\b/i"
       ],
@@ -20,5 +21,8 @@
       ],
       "/^(?:-webkit-)?box-shadow$/": ["none", "/^var\\(--shadow-[\\w-]+\\)$/"]
     }
-  }
+  },
+  "overrides": [
+    { "files": ["src/tokens.css"], "rules": { "color-no-hex": null, "function-disallowed-list": null } }
+  ]
 }

@@ -305,6 +305,7 @@ html {
   --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
   --color-verdict: var(--light-link);
   --color-action: var(--light-action);
+  --color-on-action: var(--light-on-action);
   --color-focus: var(--light-action);
   --bg-terminal: var(--dark-sunken);
   --canvas: transparent;
@@ -314,9 +315,6 @@ html {
   --ink: var(--light-ink);
   --ink-mid: var(--light-ink2);
   --ink-soft: var(--light-ink2);
-  --accent: var(--light-action);
-  --accent-fg: var(--light-on-action);
-  --accent-soft: var(--light-select);
   --you-bg: var(--light-action);
   --you-fg: var(--light-on-action);
   --you-bubble-bg: var(--light-you);
@@ -434,6 +432,7 @@ html {
     --tint-crit: color-mix(in srgb, var(--dark-danger) 14%, var(--tint-base));
     --color-verdict: var(--dark-link);
     --color-action: var(--dark-action);
+    --color-on-action: var(--dark-on-action);
     --color-focus: var(--dark-action);
     --bg-terminal: var(--dark-sunken);
     --canvas: transparent;
@@ -443,9 +442,6 @@ html {
     --ink: var(--dark-ink);
     --ink-mid: var(--dark-ink2);
     --ink-soft: var(--dark-ink2);
-    --accent: var(--dark-action);
-    --accent-fg: var(--dark-on-action);
-    --accent-soft: var(--dark-select);
     --you-bg: var(--dark-action);
     --you-fg: var(--dark-on-action);
     --you-bubble-bg: var(--dark-you);
@@ -563,6 +559,7 @@ html[data-scheme="light"] {
   --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
   --color-verdict: var(--light-link);
   --color-action: var(--light-action);
+  --color-on-action: var(--light-on-action);
   --color-focus: var(--light-action);
   --bg-terminal: var(--dark-sunken);
   --canvas: transparent;
@@ -572,9 +569,6 @@ html[data-scheme="light"] {
   --ink: var(--light-ink);
   --ink-mid: var(--light-ink2);
   --ink-soft: var(--light-ink2);
-  --accent: var(--light-action);
-  --accent-fg: var(--light-on-action);
-  --accent-soft: var(--light-select);
   --you-bg: var(--light-action);
   --you-fg: var(--light-on-action);
   --you-bubble-bg: var(--light-you);
@@ -691,6 +685,7 @@ html[data-scheme="dark"] {
   --tint-crit: color-mix(in srgb, var(--dark-danger) 14%, var(--tint-base));
   --color-verdict: var(--dark-link);
   --color-action: var(--dark-action);
+  --color-on-action: var(--dark-on-action);
   --color-focus: var(--dark-action);
   --bg-terminal: var(--dark-sunken);
   --canvas: transparent;
@@ -700,9 +695,6 @@ html[data-scheme="dark"] {
   --ink: var(--dark-ink);
   --ink-mid: var(--dark-ink2);
   --ink-soft: var(--dark-ink2);
-  --accent: var(--dark-action);
-  --accent-fg: var(--dark-on-action);
-  --accent-soft: var(--dark-select);
   --you-bg: var(--dark-action);
   --you-fg: var(--dark-on-action);
   --you-bubble-bg: var(--dark-you);
@@ -735,86 +727,6 @@ html[data-scheme="dark"] {
   }
 }
 
-/* 0: indigo */
-.machine-accent-0 {
-  --accent: #2E3A9F;
-}
-@media (prefers-color-scheme: dark) {
-  .machine-accent-0 {
-    --accent: #A9B3FF;
-  }
-}
-html[data-scheme="light"] .machine-accent-0 {
-  --accent: #2E3A9F;
-}
-html[data-scheme="dark"] .machine-accent-0 {
-  --accent: #A9B3FF;
-}
-
-/* 1: green */
-.machine-accent-1 {
-  --accent: #226845;
-}
-@media (prefers-color-scheme: dark) {
-  .machine-accent-1 {
-    --accent: #5FC492;
-  }
-}
-html[data-scheme="light"] .machine-accent-1 {
-  --accent: #226845;
-}
-html[data-scheme="dark"] .machine-accent-1 {
-  --accent: #5FC492;
-}
-
-/* 2: violet */
-.machine-accent-2 {
-  --accent: #5B3E8C;
-}
-@media (prefers-color-scheme: dark) {
-  .machine-accent-2 {
-    --accent: #C0A3F0;
-  }
-}
-html[data-scheme="light"] .machine-accent-2 {
-  --accent: #5B3E8C;
-}
-html[data-scheme="dark"] .machine-accent-2 {
-  --accent: #C0A3F0;
-}
-
-/* 3: teal */
-.machine-accent-3 {
-  --accent: #1C6570;
-}
-@media (prefers-color-scheme: dark) {
-  .machine-accent-3 {
-    --accent: #5EC6CC;
-  }
-}
-html[data-scheme="light"] .machine-accent-3 {
-  --accent: #1C6570;
-}
-html[data-scheme="dark"] .machine-accent-3 {
-  --accent: #5EC6CC;
-}
-
-/* 4: rose */
-.machine-accent-4 {
-  --accent: #9A2F6B;
-}
-@media (prefers-color-scheme: dark) {
-  .machine-accent-4 {
-    --accent: #F29CC8;
-  }
-}
-html[data-scheme="light"] .machine-accent-4 {
-  --accent: #9A2F6B;
-}
-html[data-scheme="dark"] .machine-accent-4 {
-  --accent: #F29CC8;
-}
-
 .terminal-mount:not(.conversation-active), .transcript, .terminal-search input, .attention-payload pre,
 .connection-log pre {
   color-scheme: dark;
@@ -837,6 +749,7 @@ html[data-scheme="dark"] .machine-accent-4 {
   --tint-crit: color-mix(in srgb, var(--dark-danger) 14%, var(--tint-base));
   --color-verdict: var(--dark-link);
   --color-action: var(--dark-action);
+  --color-on-action: var(--dark-on-action);
   --color-focus: var(--dark-action);
 }
 
@@ -862,6 +775,7 @@ html[data-scheme="dark"] .machine-accent-4 {
     --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
     --color-verdict: var(--light-link);
     --color-action: var(--light-action);
+    --color-on-action: var(--light-on-action);
     --color-focus: var(--light-action);
     --bg-terminal: var(--light-sunken);
     --canvas: transparent;
@@ -871,9 +785,6 @@ html[data-scheme="dark"] .machine-accent-4 {
     --ink: var(--light-ink);
     --ink-mid: var(--light-ink2);
     --ink-soft: var(--light-ink2);
-    --accent: var(--light-action);
-    --accent-fg: var(--light-on-action);
-    --accent-soft: var(--light-select);
     --you-bg: var(--light-action);
     --you-fg: var(--light-on-action);
     --you-bubble-bg: var(--light-you);
@@ -899,21 +810,6 @@ html[data-scheme="dark"] .machine-accent-4 {
     --crit-tint: var(--light-surface);
     --crit-tint-fg: var(--light-ink);
   }
-  .machine-accent-0, html[data-scheme] .machine-accent-0 {
-    --accent: #2E3A9F;
-  }
-  .machine-accent-1, html[data-scheme] .machine-accent-1 {
-    --accent: #226845;
-  }
-  .machine-accent-2, html[data-scheme] .machine-accent-2 {
-    --accent: #5B3E8C;
-  }
-  .machine-accent-3, html[data-scheme] .machine-accent-3 {
-    --accent: #1C6570;
-  }
-  .machine-accent-4, html[data-scheme] .machine-accent-4 {
-    --accent: #9A2F6B;
-  }
   .terminal-mount:not(.conversation-active), .transcript, .terminal-search input, .attention-payload pre,
   .connection-log pre {
     color-scheme: light;
@@ -936,6 +832,7 @@ html[data-scheme="dark"] .machine-accent-4 {
     --tint-crit: color-mix(in srgb, var(--light-danger) 6%, var(--tint-base));
     --color-verdict: var(--light-link);
     --color-action: var(--light-action);
+    --color-on-action: var(--light-on-action);
     --color-focus: var(--light-action);
   }
 }

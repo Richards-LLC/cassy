@@ -145,7 +145,7 @@ components:
   raw-output: { backgroundColor: "{colors.terminal}", typography: "{typography.terminal}" }
 maps:
   primary: "--color-action"
-  on-primary: "--accent-fg"
+  on-primary: "--color-on-action"
   bg: "--bg-root"
   hover: "--bg-hover"
   surface: "--bg-panel"
@@ -210,14 +210,14 @@ Commander supports Chrome and Edge 122+, Firefox 125+, and Safari 17.4+ on macOS
 - **Status.** `--state-ok`, `--state-warn` (amber ink), `--state-crit`, `--state-idle` and `--state-off`. `--state-idle` and `--state-off` are dots, measured at 3:1, never text: an offline label is `--ink-mid`. A message known **not sent** is critical (`--crit-bg` outline, glyph and label); one only **not confirmed** is caution (`--warn-text`), in the thread and on the dismissed-messages chip; a settled record drops to `--ink-mid`.
 - **Amber means needs you.** An open question is a flat `--ask-bg` card in `--ask-fg`, body and tray alike, in both schemes and every colourway; its answer chips are `--bg-panel` with ink. A blocker is a `--crit-tint` panel in ink.
 - **Bubbles.** Supervisor bubbles are `--sup-bg` (the panel tone). The operator's bubble is `--you-bubble-bg`, the accent's pale `you` tone, in `--you-bubble-fg`.
-- **Machine accents.** `.machine-accent-0…4` (indigo, green, violet, teal, rose; `hub-web/src/machine-accent.ts`, append only) set `--accent` alone and colour only each machine's avatar. `on-action` is measured on all five.
+- **Every colour is a theme colour.** A theme writes the 30 role values, so every colour Commander paints is a role or derives from one: avatars, count badges and the empty-thread monogram are `--color-action` with `--color-on-action`, syntax colours are `--color-verdict`, `--state-ok` and `--warn-text`, and a machine is told apart by its initial, never a hue of its own. `stylelint` refuses a hex, named or function colour in any declaration outside `tokens.css`, and `npm run lint:colours` refuses one in a TypeScript string, a raw colour in `tokens.css` that is not a role, the needs-you rail or a shadow preset, and the retired `--accent`, `--accent-fg` and `--accent-soft`. The exceptions are named, with their reasons, in `hub-web/scripts/lint-colours.mjs`: the Claude provider mark, terminal colours that arrive with a transcript, and the neutral shadow presets.
 - **Dark wells.** `--bg-terminal` is the colourway's dark `sunken` in both schemes. The generated dark-well scope (Raw output transcript, search and log `pre`, attention payloads) supplies the dark roles so light ink never lands on the terminal colour.
-- **Print is the light set.** Backgrounds are not printed, so the generated `@media print` block resets every role, the dark wells and the machine accents to light (`--bg-terminal` becomes `--light-sunken`) and sets `color-scheme: light`, whatever the scheme on screen. Syntax colours in `code-frame.css` keep their dark roles to `@media screen`, and Raw output transcript cells, which paint the emulator's own dark-well ink inline, take `--text-hi` and no ground in print, so ink and well agree with or without background graphics. HUB-J10 prints from dark and light and compares the ink.
+- **Print is the light set.** Backgrounds are not printed, so the generated `@media print` block resets every role and the dark wells to light (`--bg-terminal` becomes `--light-sunken`) and sets `color-scheme: light`, whatever the scheme on screen. Syntax colours derive from the roles, so they print light with the rest, and Raw output transcript cells, which paint the emulator's own dark-well ink inline, take `--text-hi` and no ground in print, so ink and well agree with or without background graphics. HUB-J10 prints from dark and light and compares the ink.
 - **Washes.** `--tint-warn` and `--tint-crit` mix the status colour over `--tint-base`, which is transparent and becomes `--bg-panel` under more contrast or reduced transparency.
 
 ### Shared tokens
 
-`hub-web/scripts/build-cassy-tokens.mjs` (run by `npm run tokens` and the build) writes `hub-web/public/cassy-tokens.css`: the custom-property blocks of `tokens.css`, with no component rules, machine accents or dark wells, under a `cassy-tokens-sha256:` header. The hub serves it at `/commander/cassy-tokens.css`. Explorer vendors it with `node hub-web/scripts/sync-cassy-tokens.mjs --to app/cassy-tokens.css` (`--check` in CI: exit 1 when edited or behind, 2 when the source hash is broken). It is also the palette every report and HTML document in this repo pastes (root `DESIGN.md`). `cassy-tokens.test.ts` pins that it is current, token-only and hash-intact. Change a token in `hub-web/design-tokens.json`, then run `npm run tokens`; never edit the artifact.
+`hub-web/scripts/build-cassy-tokens.mjs` (run by `npm run tokens` and the build) writes `hub-web/public/cassy-tokens.css`: the custom-property blocks of `tokens.css`, with no component rules or dark wells, under a `cassy-tokens-sha256:` header. The hub serves it at `/commander/cassy-tokens.css`. Explorer vendors it with `node hub-web/scripts/sync-cassy-tokens.mjs --to app/cassy-tokens.css` (`--check` in CI: exit 1 when edited or behind, 2 when the source hash is broken). It is also the palette every report and HTML document in this repo pastes (root `DESIGN.md`). `cassy-tokens.test.ts` pins that it is current, token-only and hash-intact. Change a token in `hub-web/design-tokens.json`, then run `npm run tokens`; never edit the artifact.
 
 ## Typography
 
@@ -339,7 +339,7 @@ Three kinds, distinguishable without reading them:
 An avatar names who is working, and the model's provider is that identity.
 
 - **Provider mark.** Sessions and workers that report a harness show its provider's mark: Claude (Claude Code), OpenAI (Codex, including the Sol and Luna models) and Grok, as clean single-colour SVG on a `--bg-panel` disc. Sizes: `--avatar-size` 42px with a `--avatar-mark` 24px mark in conversation rows and project cards; `--avatar-lane-size` 32px with an 18px mark in Team lanes and worker cards. Marks are `aria-hidden`; the harness is spoken in the row's name.
-- **Fallback.** An unknown or unsupported harness shows its name's first two letters in `--font-ui` 600 (OpenCode → "OC"); a session with no harness shows the machine monogram on its machine accent. Never a single tiny glyph (✳, `>_`) in a dark circle.
+- **Fallback.** An unknown or unsupported harness shows its name's first two letters in `--font-ui` 600 (OpenCode → "OC"); a session with no harness shows the machine monogram on the action colour. Never a single tiny glyph (✳, `>_`) in a dark circle.
 - **Status dot.** `--status-dot` 10px at the avatar's lower right with a 2px ring of the surface behind it. Its colour is the state, per the operator's ruling of 2026-11-01, and its shape repeats it: working and idle are discs, needs you is a square, offline is a dashed ring, and an offline machine's dot is dashed too. Each dot clears 3:1 against `--bg-raised`, has a state name for assistive technology and hover, and is never the only carrier of the state: the row text or a status pill says it too.
   - **Working:** a solid `--state-ok` green circle; solid `CanvasText` in forced colours.
   - **Idle:** a solid muted green `--state-idle` circle (3.76:1 light, 3.73:1 dark); a hollow square with `Canvas` fill and `CanvasText` outline in forced colours, distinct from both circles even if system colours coincide. A live supervisor never gets a gray dot.
@@ -398,7 +398,7 @@ The lockup at the top of the list is `button#app-switcher-toggle` ("Cassy Cloud 
 
 - ❌ Never reintroduce a look switch (`data-look`, `?look=`).
 - ✅ Use the accent only for actions, links, the selection and focus; amber only for what needs the operator.
-- ❌ Never use the accent, a machine accent or `--bg-hover` to mean status, never give a colourway an amber or orange accent, and never make a fact a pill.
+- ❌ Never use the accent or `--bg-hover` to mean status, never give a colourway an amber or orange accent, and never make a fact a pill.
 - ✅ Keep text on one of the measured fields (`--bg-root`, `--bg-hover`, `--bg-panel`, `--bg-raised`, `--bg-active`); give a new dark background the generated dark-well scope.
 - ❌ Never wire ANSI colours to application tokens.
 - ❌ Never hand-edit or commit `hub-web/dist` on a factory lane. Journey tooling builds a scratch production snapshot bound to the committed source tip and records its content hash. The integration owner generates the committed release bundle from merged sources. Run `scripts/journey-eval.sh <task-artifact-dir>`; it builds the scratch snapshot.

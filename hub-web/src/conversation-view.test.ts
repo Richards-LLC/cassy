@@ -111,18 +111,17 @@ describe("ConversationView (Pebble thread)", () => {
     for (const callback of frames.splice(0)) callback(0);
     expect(update).toHaveBeenCalledTimes(2);
   });
-  it("paints operator pebbles right, supervisor pebbles in the accent scope, grouped corners and one time per group", () => {
+  it("paints operator pebbles right, supervisor pebbles left, grouped corners and one time per group", () => {
     // Read on the day these turns were sent: a same-day time is the clock alone (cas-e829).
     vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(at(12, 0));
     const history = new ConversationHistory();
-    const view = new ConversationView(document, history, { supervisor: "atlas-sup", machine: "Atlas", project: "cas-src", accentClass: "machine-accent-0" });
+    const view = new ConversationView(document, history, { supervisor: "atlas-sup", machine: "Atlas", project: "cas-src" });
     document.body.replaceChildren(view.element);
     history.submit("a", "atlas-sup", "Merge the lanes.", at(9, 41));
     history.acknowledge({ client_ref: "a", notification_id: 41, target: "atlas-sup", stamped: true });
     history.reply(reply(1, "answer", "On it.", 41), at(9, 44));
     history.reply(reply(2, "receipt", "Both lanes are on the epic branch.", 41), at(9, 47));
     view.update();
-    expect(view.element.classList.contains("machine-accent-0")).toBe(true);
     const groups = view.element.querySelectorAll(".msgs > .turn");
     expect(groups).toHaveLength(2);
     expect(groups[0]?.className).toBe("turn you");

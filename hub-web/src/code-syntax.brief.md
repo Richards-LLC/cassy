@@ -28,7 +28,7 @@ Design: hub-web/DESIGN.md; component syntax roles proposed below. Existing label
 
 ## Syntax palette proposal
 
-Per supervisor direction DESIGN.md is unchanged. The existing code-frame well and type use its tokens. Component-scoped syntax roles in code-frame.css are independent of application severity: keyword #5B3FE0 / #C4B5FD, string #14635F / #81D8CB, literal #854321 / #DCB590; comment reuses ink-mid. Forced colors use CanvasText. Colors are tested against the real rendered well in both schemes; this proposal is explicit rather than a new undocumented global palette.
+Component-scoped syntax roles in code-frame.css take the theme's measured text colours, so every theme keeps them readable on the frame's surface: keyword is `--color-verdict`, string `--state-ok`, literal `--warn-text`, and comment reuses ink-mid. The fixed violet, teal and warm hues they replaced could fall under 4.5:1 on a theme's own surface. Forced colors use CanvasText. Colors are tested against the real rendered well in both schemes.
 
 ## Measured budgets and constraints
 

@@ -45,8 +45,6 @@ export const REPORT_CARD_ATTACHMENTS: ArtifactRef[] = [
 // The Pebble list from docs/design/hub-messaging/round-3/list.html: three
 // machines across six projects, Atlas and Studio Mac each on two projects, the
 // selected Atlas row waiting on the operator, Studio Mac carrying two unread.
-// Machine ids are chosen so machine-accent.ts lands them on indigo, green and
-// violet in that order (see machine-accent.test.ts).
 export const FIXTURE_MACHINES = [
   { id: 'atlas-linux', label: 'Atlas · Linux', address: 'atlas.test', connection: 'Connected', connected: true, lastSeen: 'Last seen just now', runtime: '3.26.0' },
   { id: 'studio-mac', label: 'Studio Mac · macOS', address: 'studio.test', connection: 'Connected', connected: true, lastSeen: 'Last seen just now', runtime: '3.26.0' },
@@ -137,8 +135,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   const loading = state === 'conversations-loading';
   // First run: the catalog is loaded and empty, so the welcome offers pairing.
   const unpaired = state === 'conversations-unpaired';
-  // The evidence state opens the Studio Mac thread so the supervisor pebbles
-  // take the second accent; the empty state opens Bench (third accent) as in
+  // The evidence state opens the Studio Mac thread; the empty state opens Bench as in
   // empty.html.
   const machine = state === 'conversation-evidence'
     ? { id: 'studio-mac', label: 'Studio Mac', host: 'Studio Mac · macOS', projectDir: '/projects/gabber-studio', project: 'gabber-studio' }
@@ -154,7 +151,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
       : state === 'conversation-sessions' || state === 'conversation-earlier'
         ? { id: 'atlas-linux', label: 'Atlas', host: 'Atlas · Linux', projectDir: '/projects/gabber-studio', project: 'gabber-studio' }
       : { id: 'atlas-linux', label: 'Atlas', host: 'Atlas · Linux', projectDir: '/projects/cas-src', project: 'cas-src' };
-  app.innerHTML = conversationShellMarkup({ selected, supervisor, connectionLabel: state === "conversation" ? "Live" : undefined, projectDir: machine.projectDir, harness: "claude", model: "claude-opus-5-5", effort: "high", host: machine.host, machineId: machine.id, loaded: !loading, paired: !loading && !unpaired, explorerHref: explorerUrl(DEFAULT_EXPLORER_ORIGIN, selected ? "github.com/richards-llc/cassy" : null) });
+  app.innerHTML = conversationShellMarkup({ selected, supervisor, connectionLabel: state === "conversation" ? "Live" : undefined, projectDir: machine.projectDir, harness: "claude", model: "claude-opus-5-5", effort: "high", host: machine.host, loaded: !loading, paired: !loading && !unpaired, explorerHref: explorerUrl(DEFAULT_EXPLORER_ORIGIN, selected ? "github.com/richards-llc/cassy" : null) });
   // cas-b452: Atlas's pairing was revoked with its conversation open; its rows stay listed, reading Needs pairing.
   const needsPairing = state === 'conversation-needs-pairing';
   const lanes = state === 'conversations-lanes';

@@ -415,11 +415,15 @@ impl ReviewedDelivery {
             // that landed inside a walked batch shares its landing with sibling
             // members and rebuilt output, so no clean merge of this candidate
             // exists; the batch receipt that binds its anchor is its proof of
-            // landing (cas-47c2c).
+            // landing, provided the whole reviewed source is on the target
+            // (cas-47c2c).
             self.premerge_source_is_contained(repo, task, target, &reference)
-                || task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor|
-                    git_commit_is_ancestor(repo, anchor, &reference)
-                        && self.batch_receipt_covers(root, repo, task, target, anchor))
+                || self.candidate.as_ref().zip(task.deliverables.factory_branch_anchor.as_deref())
+                    .is_some_and(|(candidate, anchor)|
+                        candidate.task_id == task.id
+                            && git_commit_is_ancestor(repo, anchor, &candidate.source_sha)
+                            && git_commit_is_ancestor(repo, &candidate.source_sha, &reference)
+                            && self.batch_receipt_covers(root, repo, task, target, anchor))
         } else {
             // Preserve an explicit canonical squash receipt only when its full
             // tree equals this exact verified head and it is on the authoritative

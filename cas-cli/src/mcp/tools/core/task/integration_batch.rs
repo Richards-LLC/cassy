@@ -5,8 +5,8 @@ use std::process::Command;
 
 use super::lifecycle::close_ops::{
     DeliveryContentPresence, commit_is_merged_into_parent, delivery_content_presence_in_parent,
-    effective_close_work_target, resolve_close_gate_repo_root, resolve_close_parent_branch,
-    resolve_task_commit_receipt_sha, squash_text_paths_survive,
+    effective_close_work_target, regenerated_artifact_drop_note, resolve_close_gate_repo_root,
+    resolve_close_parent_branch, resolve_task_commit_receipt_sha, squash_text_paths_survive,
 };
 use crate::git_evidence::measurement::CommandExt as _;
 use crate::mcp::CasCore;
@@ -179,24 +179,36 @@ impl CasCore {
                     .into(),
             );
         }
-        if !ancestor(&repo, head, &tip)
-            || !matches!(
-                delivery_content_presence_in_parent(&repo, head, &tip, &[task.id.as_str()]),
-                DeliveryContentPresence::Present { .. }
-                    | DeliveryContentPresence::Superseded { .. }
-            )
-        {
+        // The batch rebuilds hub-web/dist under new hashes (cas-47c2c): a drop
+        // of only regenerated artifacts beside delivered source is containment.
+        let carried = ancestor(&repo, head, &tip)
+            && match delivery_content_presence_in_parent(&repo, head, &tip, &[task.id.as_str()]) {
+                DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. } => true,
+                DeliveryContentPresence::Dropped { paths } => {
+                    regenerated_artifact_drop_note(&repo, head, &paths).is_some()
+                }
+                DeliveryContentPresence::Unknown { .. } => false,
+            };
+        if !carried {
             return Err("INTEGRATION BATCH REJECTED: pinned batch must contain the parked anchor and its delivery content".into());
         }
         let live_target = revision(&repo, &format!("origin/{target}"))
             .or_else(|| revision(&repo, &target))
             .ok_or("INTEGRATION BATCH REJECTED: target cannot be resolved")?;
-        let base = git(&repo, &["merge-base", &live_target, &tip])
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .map(|text| text.trim().to_string())
-            .ok_or("INTEGRATION BATCH REJECTED: batch has no target merge base")?;
-        final_delta(&repo, &base, &tip)
-            .ok_or("INTEGRATION BATCH REJECTED: batch delta is empty or unknowable")?;
+        // A batch the target already contains is proven by reachability, so no
+        // squash has to match a delta: its first parent is the evidence base.
+        let base = if ancestor(&repo, &tip, &live_target) {
+            revision(&repo, &format!("{tip}^1"))
+                .ok_or("INTEGRATION BATCH REJECTED: landed batch has no first parent")?
+        } else {
+            let base = git(&repo, &["merge-base", &live_target, &tip])
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .map(|text| text.trim().to_string())
+                .ok_or("INTEGRATION BATCH REJECTED: batch has no target merge base")?;
+            final_delta(&repo, &base, &tip)
+                .ok_or("INTEGRATION BATCH REJECTED: batch delta is empty or unknowable")?;
+            base
+        };
         Ok(Some(IntegrationBatchEvidence {
             branch: branch.into(),
             tip,

@@ -14589,7 +14589,7 @@ pub(super) fn artifact_left_to_regeneration_rule(
 /// match one branch verbatim. The delivery still has to carry source, and every
 /// source path it delivered was proven present (it is not in `dropped`).
 /// Returns the decision note, or `None` when the drop must stand.
-fn regenerated_artifact_drop_note(
+pub(crate) fn regenerated_artifact_drop_note(
     repo_path: &std::path::Path,
     anchor: &str,
     dropped: &[String],
@@ -14610,6 +14610,30 @@ fn regenerated_artifact_drop_note(
         dropped.join(", "),
         source.join(", "),
     ))
+}
+
+/// cas-47c2c: a batch rebuilds `hub-web/dist` under new content hashes, so the
+/// delivery's own chunk files are "dropped" beside whatever source it also lost.
+/// No target commit touched those chunks, so a reviewed-drop could never cover
+/// them. Measure only the source: the artifacts are set aside with an audit note
+/// when real dropped source remains. A pure-artifact drop is left whole for
+/// [`regenerated_artifact_drop_note`], which also requires delivered source.
+fn without_regenerated_artifacts(
+    repo_path: &std::path::Path,
+    paths: Vec<String>,
+) -> (Option<String>, Vec<String>) {
+    let (artifacts, source): (Vec<_>, Vec<_>) = paths
+        .iter()
+        .cloned()
+        .partition(|path| regenerable_build_artifact(repo_path, path));
+    if artifacts.is_empty() || source.is_empty() {
+        return (None, paths);
+    }
+    let note = format!(
+        "{} regenerated build artifact path(s) are rebuilt by the target and not measured as dropped content (cas-47c2c)",
+        artifacts.len()
+    );
+    (Some(note), source)
 }
 
 
@@ -15441,6 +15465,7 @@ fn anchored_delivery_content_gate_unbounded(
                     with_ledger(note)
                 )));
             }
+            let (artifact_note, paths) = without_regenerated_artifacts(repo_path, paths);
             match validated_delivery_drop_review(
                 repo_path,
                 anchor,
@@ -15449,6 +15474,10 @@ fn anchored_delivery_content_gate_unbounded(
                 supervisor_override_reason,
             ) {
                 Ok(Some(review)) => {
+                    let review = match artifact_note {
+                        Some(note) => format!("{review}; {note}"),
+                        None => review,
+                    };
                     return Some(MergeStateGateOutcome::ProceedWithNote(format!(
                         "DECISION: reviewed delivery content supersession accepted for task {task_id}; {}",
                         with_ledger(review)
@@ -20074,6 +20103,7 @@ pub(crate) fn validate_task_commit_receipt(
             } else if let Some(note) = regenerated_artifact_drop_note(repo_path, &full_receipt, &paths) {
                 Some(format!(" Regenerated build artifacts: {note}."))
             } else {
+                let (artifact_note, paths) = without_regenerated_artifacts(repo_path, paths);
                 let review = validated_delivery_drop_review(
                     repo_path,
                     &full_receipt,
@@ -20087,7 +20117,10 @@ pub(crate) fn validate_task_commit_receipt(
                         paths.join(", ")
                     ));
                 }
-                review.map(|review| format!(" Explicit reviewed-drop authorization: {review}."))
+                review.map(|review| format!(
+                    " Explicit reviewed-drop authorization: {review}.{}",
+                    artifact_note.map(|note| format!(" {note}.")).unwrap_or_default()
+                ))
             }
         }
         DeliveryContentPresence::Unknown { reason } => {
@@ -37758,6 +37791,62 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
                 assert!(message.contains("DELIVERY CONTENT DROPPED"), "{message}")
             }
             other => panic!("a bundle-only drop has no source proof: {other:?}"),
+        }
+    }
+
+    /// cas-47c2c: a batch's dist rebuild re-hashes the delivery's own chunk
+    /// files, which no target commit ever touched. Beside dropped source they
+    /// are not measured, so a reviewed-drop covers just the source it names; the
+    /// source itself stays refused until a review names its superseding commit.
+    #[test]
+    fn reviewed_drop_ignores_regenerated_chunks_beside_dropped_source_cas_47c2c() {
+        let dir = init_factory_repo("worker");
+        let p = dir.path();
+        git(p, &["checkout", "-q", "main"]);
+        std::fs::create_dir_all(p.join("hub-web/src")).unwrap();
+        std::fs::create_dir_all(p.join("hub-web/dist")).unwrap();
+        std::fs::write(p.join("hub-web/src/a.ts"), "export const a = 0;\n").unwrap();
+        git(p, &["add", "hub-web"]);
+        git(p, &["commit", "-q", "-m", "build: seed Commander"]);
+        git(p, &["checkout", "-q", "-B", "factory/worker", "main"]);
+        std::fs::write(p.join("hub-web/src/a.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(p.join("hub-web/dist/chunk-OLD.js"), "var a=1;\n").unwrap();
+        git(p, &["add", "hub-web"]);
+        git(p, &["commit", "-q", "-m", "cas-test1: a with its bundle chunk"]);
+        let anchor = rev_parse_local(p, "HEAD");
+        git(p, &["checkout", "-q", "main"]);
+        git(p, &["merge", "-q", "--no-ff", "-s", "ours", "factory/worker", "-m", "merge (dropped)"]);
+        std::fs::write(p.join("hub-web/src/a.ts"), "export const a = 2;\n").unwrap();
+        git(p, &["add", "hub-web"]);
+        git(p, &["commit", "-q", "-m", "feat: a moves past the delivery"]);
+        let superseding = rev_parse_local(p, "HEAD");
+
+        let mut task = worker_task("worker");
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        let req = base_req(&task.id);
+        let judge = |reason: Option<String>| {
+            let mut window = window_at(0, "cas-47c2c");
+            window.identity.task_id = Some(task.id.clone());
+            window.supervisor_override_reason = reason;
+            run_factory_branch_merge_gate_with_attribution(
+                &task, &req, "main", p,
+                TaskCommitAttribution { receipt: None, window: Some(&window) },
+            )
+        };
+
+        match judge(None) {
+            MergeStateGateOutcome::Reject(message) => {
+                assert!(message.lines().any(|line| line == "Dropped path(s): hub-web/src/a.ts"), "{message}");
+                assert!(!message.contains("chunk-OLD"), "{message}");
+            }
+            other => panic!("dropped source must be refused without a review: {other:?}"),
+        }
+        match judge(Some(format!("reviewed-drop: {superseding} -- a.ts moved on"))) {
+            MergeStateGateOutcome::ProceedWithNote(note) => {
+                assert!(note.contains(&superseding) && note.contains("1 regenerated build artifact path(s)"), "{note}");
+            }
+            other => panic!("a review of the source alone must cover the delivery: {other:?}"),
         }
     }
 

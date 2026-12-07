@@ -84,8 +84,11 @@ fn fixture(env: &mut TestEnvGuard) -> (tempfile::TempDir, CasCore, CasCore, Stri
     (temp, worker, supervisor, head)
 }
 async fn stage(core: CasCore, head: &str) -> Result<String, String> {
+    stage_task(core, TASK, head).await
+}
+async fn stage_task(core: CasCore, id: &str, head: &str) -> Result<String, String> {
     let request = serde_json::from_value(
-        serde_json::json!({"action":"update", "id":TASK, "merged_into":format!("batch/X@{head}")}),
+        serde_json::json!({"action":"update", "id":id, "merged_into":format!("batch/X@{head}")}),
     )
     .map_err(|err| err.to_string())?;
     CasService::new(core, None)
@@ -95,8 +98,11 @@ async fn stage(core: CasCore, head: &str) -> Result<String, String> {
         .map_err(|err| err.to_string())
 }
 async fn close(core: CasCore, receipt: Option<&str>) -> String {
+    close_task(core, TASK, receipt).await
+}
+async fn close_task(core: CasCore, id: &str, receipt: Option<&str>) -> String {
     let request = serde_json::from_value(
-        serde_json::json!({"action":"close", "id":TASK, "commit_receipt":receipt}),
+        serde_json::json!({"action":"close", "id":id, "commit_receipt":receipt}),
     )
     .unwrap();
     match CasService::new(core, None).task(Parameters(request)).await {
@@ -428,4 +434,74 @@ async fn cas_dbab_merged_into_prefers_origin_over_stale_local_batch() {
         Some(tip.as_str()),
         "{result}"
     );
+}
+
+/// cas-47c2c: a batch carrying two members rebuilt `hub-web/dist` under new
+/// content hashes and then landed. Each member's own chunk file is gone from
+/// the target, yet staging and closing must accept the batch as containing it.
+#[tokio::test]
+async fn cas_47c2c_landed_batch_with_rebuilt_dist_closes_both_members() {
+    const SECOND: &str = "cas-b402";
+    let mut env = TestEnvGuard::temp_home();
+    let (temp, worker, supervisor, _) = fixture(&mut env);
+    let repo = temp.path();
+    let tasks = open_task_store(&repo.join(".cas")).unwrap();
+    let write = |path: &str, body: &str| {
+        std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+        std::fs::write(repo.join(path), body).unwrap();
+    };
+
+    // Each member delivers source plus a bundle chunk under its pre-rebuild hash.
+    git(repo, &["checkout", "-q", "factory/test-agent"]);
+    write("src/two.rs", "pub fn two() { /* rebuilt */ }\n");
+    write("hub-web/dist/chunk-a-OLD.js", "member one bundle\n");
+    git(repo, &["add", "src", "hub-web"]);
+    git(repo, &["commit", "-q", "-m", &format!("{TASK}: rebuild bundle")]);
+    let one = git(repo, &["rev-parse", "HEAD"]);
+    let mut first = tasks.get(TASK).unwrap();
+    first.deliverables.factory_branch_anchor = Some(one);
+    tasks.update(&first).unwrap();
+
+    git(repo, &["checkout", "-q", "-b", "factory/second-agent", "main"]);
+    write("src/three.rs", "pub fn three() {}\n");
+    write("hub-web/dist/chunk-b-OLD.js", "member two bundle\n");
+    git(repo, &["add", "src", "hub-web"]);
+    git(repo, &["commit", "-q", "-m", &format!("{SECOND}: second member")]);
+    let two = git(repo, &["rev-parse", "HEAD"]);
+    let mut second = Task::new(SECOND.into(), "Second batch delivery".into());
+    second.assignee = Some("test-agent".into());
+    second.status = TaskStatus::AwaitingMerge;
+    second.deliverables.factory_branch_anchor = Some(two);
+    second.deliverables.parked_branch = Some("factory/second-agent".into());
+    tasks.add(&second).unwrap();
+    tasks
+        .add_dependency(&cas::types::Dependency::new(
+            SECOND.into(),
+            "cas-be01".into(),
+            cas::types::DependencyType::ParentChild,
+        ))
+        .unwrap();
+
+    // The batch merges both members, rebuilds dist from merged source, then lands.
+    git(repo, &["branch", "-D", "batch/X"]);
+    git(repo, &["checkout", "-q", "-b", "batch/X", "main"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "batch: member one", "factory/test-agent"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "batch: member two", "factory/second-agent"]);
+    git(repo, &["rm", "-q", "hub-web/dist/chunk-a-OLD.js", "hub-web/dist/chunk-b-OLD.js"]);
+    write("hub-web/dist/chunk-NEW.js", "rebuilt from merged source\n");
+    git(repo, &["add", "hub-web"]);
+    git(repo, &["commit", "-q", "-m", "build: rebuild Commander bundle"]);
+    let batch_tip = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "Merge batch X", "batch/X"]);
+    git(repo, &["checkout", "-q", "factory/test-agent"]);
+
+    for id in [TASK, SECOND] {
+        let staged = stage_task(supervisor.clone(), id, &batch_tip).await;
+        assert!(staged.is_ok(), "{id}: {staged:?}");
+        let text = close_task(worker.clone(), id, None).await;
+        let task = tasks.get(id).unwrap();
+        assert_eq!(task.status, TaskStatus::Closed, "{id}: {text}");
+        assert!(task.deliverables.integration_batch.is_some(), "{id} closed through the staged batch");
+    }
 }

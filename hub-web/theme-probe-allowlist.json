@@ -1,3 +1,27 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "paints": [
+        "--light-needs", "--light-needs-ink", "--light-needs-mark", "--light-ok", "--light-danger", "--light-idle",
+        "--dark-needs", "--dark-needs-ink", "--dark-needs-mark", "--dark-ok", "--dark-danger", "--dark-idle",
+        "--tint-warn", "--tint-crit", "#2A1A05"
+      ],
+      "reason": "Status colours (needs you, ok, danger, idle) and the needs-you card's ink (--ask-rail-ink, which only the card's own rule sets, so it is written out here) are held outside every theme, so a status never changes meaning (docs/design/hub-web/agent-themes.md, section 9; scripts/lint-colours.mjs TOKEN_EXCEPTIONS). An element painting exactly one of them is not compared."
+    },
+    {
+      "selector": ".provider-mark path, .launch-mark path",
+      "properties": ["color"],
+      "reason": "Provider marks are the provider's own brand colours."
+    },
+    {
+      "selector": ".transcript-line span",
+      "properties": ["color"],
+      "reason": "Terminal ANSI colours arrive with the transcript text, not from the interface."
+    },
+    {
+      "selector": ".appearance-chip",
+      "properties": ["background"],
+      "reason": "A swatch shows the colours of the colourway or theme it names, not the current theme's."
+    }
+  ]
 }

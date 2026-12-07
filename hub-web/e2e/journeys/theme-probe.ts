@@ -4,7 +4,9 @@
 // element paints. An element that paints a colour, a fill, a border, a radius,
 // a shadow or a typeface in the default look and paints the same one under the
 // probe theme ignores the theme, and is named by selector. The only exceptions
-// are the entries of theme-probe-allowlist.json, each with its reason.
+// are the entries of theme-probe-allowlist.json, each with its reason: an element
+// by selector (provider marks, transcript colours) or a colour by token (the status
+// colours, which no theme moves).
 import type { Page } from "@playwright/test";
 import type { ViewName } from "../../fixtures/fixture-names";
 import allowlist from "../../theme-probe-allowlist.json" with { type: "json" };
@@ -25,11 +27,18 @@ interface Look {
   borders: string[];
   radius: string;
   shadow: string;
-  /** Indexes of the allowlist entries whose selector matches this element. */
+  /** Whether it paints a fill, a border or a shadow, held colours included. */
+  painted: boolean;
+  /** Indexes of the selector entries of the allowlist that match this element. */
   allowed: number[];
 }
 
-export const exceptions = allowlist.entries as ReadonlyArray<{ selector: string; reason: string; properties?: readonly Group[] }>;
+type Exception = { reason: string } & ({ selector: string; properties?: readonly Group[] } | { paints: readonly string[] });
+export const exceptions = allowlist.entries as ReadonlyArray<Exception>;
+export const exceptionName = (entry: Exception) => "selector" in entry ? entry.selector : entry.paints.join(", ");
+const byElement = exceptions.filter((entry): entry is Exception & { selector: string; properties?: readonly Group[] } => "selector" in entry);
+/** Custom properties (or colours) that no theme moves; a paint of exactly one of them is not compared. */
+const heldTokens = exceptions.flatMap(entry => "paints" in entry ? entry.paints : []);
 
 /**
  * The typeface and the pill radius are compared only once the probe theme turns
@@ -87,14 +96,30 @@ export const PARTS: Readonly<Record<string, { selector: string; view: ViewName }
 };
 
 /** Reads every visible element's painted look; runs in the page. The result lines up with document order. */
-function readLooks(selectors: string[]): (Look | null)[] {
+function readLooks([selectors, tokens]: readonly [string[], string[]]): (Look | null)[] {
   const sides = ["Top", "Right", "Bottom", "Left"] as const;
   const clear = (colour: string) => colour === "transparent" || /^(?:rgba?|color)\(.*(?:,\s*0|\/\s*0%?)\)$/.test(colour);
+  const held = new Set(tokens.map(token => {
+    const swatch = document.body.appendChild(document.createElement("i"));
+    swatch.style.backgroundColor = token.startsWith("--") ? `var(${token})` : token;
+    const colour = getComputedStyle(swatch).backgroundColor;
+    swatch.remove();
+    return colour;
+  }));
+  const free = (colour: string) => held.has(colour) ? "" : colour;
+  /** A shape that fills no area (a line, an open path) paints no fill, whatever its fill property says. */
+  const fills = (element: Element) => !(element instanceof SVGGeometryElement) || (() => {
+    const box = element.getBBox();
+    for (let x = 0; x < 9; x += 1) for (let y = 0; y < 9; y += 1) {
+      if (element.isPointInFill(new DOMPoint(box.x + box.width * (x + 0.5) / 9, box.y + box.height * (y + 0.5) / 9))) return true;
+    }
+    return false;
+  })();
   return [...document.querySelectorAll("*")].map((element): Look | null => {
     if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || element.closest("head")) return null;
     const style = getComputedStyle(element);
     const own = [...element.childNodes].some(node => node.nodeType === Node.TEXT_NODE && /\S/.test(node.nodeValue ?? ""))
-      || (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) && element.value !== "";
+      || (element instanceof HTMLInputElement && !/^(?:checkbox|radio|range|color|file|hidden|image)$/.test(element.type) || element instanceof HTMLTextAreaElement) && element.value !== "";
     const shape = element instanceof SVGElement && /^(?:path|rect|circle|ellipse|line|polyline|polygon|text|use)$/.test(element.localName);
     // A gradient is as themed as its stops.
     const paint = (value: string) => {
@@ -103,21 +128,23 @@ function readLooks(selectors: string[]): (Look | null)[] {
       return stops.length ? `${value} ${stops.join(" ")}` : value;
     };
     const gradient = style.backgroundImage.includes("gradient") ? style.backgroundImage : "";
+    const edges = sides.map(side => {
+      const edge = style[`border${side}Style` as "borderTopStyle"], width = parseFloat(style[`border${side}Width` as "borderTopWidth"]);
+      const colour = style[`border${side}Color` as "borderTopColor"];
+      return edge === "none" || edge === "hidden" || !(width > 0) || clear(colour) ? "" : colour;
+    });
     return {
       tag: element.tagName,
       own,
-      color: own && !clear(style.color) ? style.color : "",
+      color: own && !clear(style.color) ? free(style.color) : "",
       font: own ? style.fontFamily : "",
-      fill: shape && style.fill !== "none" ? paint(style.fill) : "",
-      stroke: shape && style.stroke !== "none" ? paint(style.stroke) : "",
-      background: clear(style.backgroundColor) && !gradient ? "" : `${style.backgroundColor} ${gradient}`,
-      borders: sides.map(side => {
-        const edge = style[`border${side}Style` as "borderTopStyle"], width = parseFloat(style[`border${side}Width` as "borderTopWidth"]);
-        const colour = style[`border${side}Color` as "borderTopColor"];
-        return edge === "none" || edge === "hidden" || !(width > 0) || clear(colour) ? "" : colour;
-      }),
+      fill: shape && style.fill !== "none" && fills(element) ? free(paint(style.fill)) : "",
+      stroke: shape && style.stroke !== "none" ? free(paint(style.stroke)) : "",
+      background: clear(style.backgroundColor) && !gradient ? "" : gradient ? `${style.backgroundColor} ${gradient}` : free(style.backgroundColor),
+      borders: edges.map(free),
       radius: style.borderRadius,
       shadow: style.boxShadow,
+      painted: !clear(style.backgroundColor) || gradient !== "" || edges.some(Boolean) || style.boxShadow !== "none",
       allowed: selectors.flatMap((selector, index) => element.matches(selector) ? [index] : []),
     };
   });
@@ -161,8 +188,8 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
       function done() { observer.disconnect(); resolve(); }
     });
   });
-  for (const entry of exceptions) if (!entry.reason.trim()) throw new Error(`theme-probe-allowlist.json: "${entry.selector}" has no reason`);
-  return page.evaluate(readLooks, exceptions.map(entry => entry.selector));
+  for (const entry of exceptions) if (!entry.reason.trim()) throw new Error(`theme-probe-allowlist.json: "${exceptionName(entry)}" has no reason`);
+  return page.evaluate(readLooks, [byElement.map(entry => entry.selector), heldTokens] as const);
 }
 
 type Offence = { index: number; unchanged: string[] };
@@ -177,14 +204,13 @@ export function unresponsive(base: (Look | null)[], themed: (Look | null)[]): Of
     const b = themed[index];
     if (!a || !b) return;
     const same = (group: Group, ...pairs: [string, string][]) =>
-      pairs.filter(([was, now]) => was !== "" && was === now && !a.allowed.some(entry => !exceptions[entry].properties || exceptions[entry].properties!.includes(group)))
+      pairs.filter(([was, now]) => was !== "" && was === now && !a.allowed.some(entry => !byElement[entry].properties || byElement[entry].properties!.includes(group)))
         .map(([, now]) => `${group} ${now}`);
-    const painted = a.background !== "" || a.borders.some(Boolean) || a.shadow !== "none";
     const unchanged = [
       ...same("color", [a.color, b.color], [a.fill, b.fill], [a.stroke, b.stroke]),
       ...same("background", [a.background, b.background]),
       ...same("border", ...SIDES.map((_, side): [string, string] => [a.borders[side], b.borders[side]])),
-      ...same("radius", [painted && radiusFollowsTokens(a.radius) ? a.radius : "", b.radius]),
+      ...same("radius", [a.painted && radiusFollowsTokens(a.radius) ? a.radius : "", b.radius]),
       ...same("font", [FONT_TURNED ? a.font : "", b.font]),
       ...same("shadow", [a.shadow === "none" ? "" : a.shadow, b.shadow]),
     ];

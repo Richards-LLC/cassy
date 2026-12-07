@@ -47,13 +47,21 @@ dependency, verify on upgrade) · 🔧 fix shipped or follow-up task filed (id n
 
 ## Version status
 
-- **Cassy validated against:** Grok Build **1.0.40**
-  (`grok 1.0.40 (eb1a2256660d) [stable]`), verified live 2026-09-23 through
-  the complete isolated `PtyConfig::grok` worker matrix, including the urgent
-  interrupt redirect, and recorded in the typed
-  `grok-build-1.0.40-2026-09-23` conformance receipt. The prior
-  `grok-build-1.0.5-2026-08-25` and `grok-build-0.2.114-2026-07-30` receipts
-  remain historical evidence.
+- **Cassy support policy (2026-12-07, cas-150e):** Grok Build **1.0.40 or newer** is
+  usable. The `grok-build-1.0.40-2026-09-23` typed receipt
+  (`grok 1.0.40 (eb1a2256660d) [stable]`, complete isolated `PtyConfig::grok` worker
+  matrix including the urgent interrupt redirect) is the validated **floor**, not an exact
+  pin. A newer binary stays `capability=Available` and `cas factory preflight` reports it
+  as version drift (validated versus live) until someone reruns the matrix and renews the
+  receipt; a binary older than the floor, a missing binary or an auth failure is
+  `Unavailable`. The prior `grok-build-1.0.5-2026-08-25` and
+  `grok-build-0.2.114-2026-07-30` receipts remain historical evidence. No live matrix was
+  rerun for this change, so nothing newer than 1.0.40 is claimed as validated.
+- **Grok Build 2.0 unified channel: out of scope.** The installed binary is **1.0.106**
+  (`grok update --check`: latest 1.0.106, stable channel, 2026-12-07) and its `grok update`
+  offers only `--stable`, `--alpha` and `--version`; there is no unified-channel switch to
+  take. Cassy neither moves hosts to 2.0.x nor validates it. A host that does move passes
+  the same floor as drift and is unvalidated until its own matrix run.
 - **2026-09-23 operator decision:** Defer the audit gaps for MCP discovery health, busy-worker message delivery, compaction survival, consent popups, background liveness, and memory; these are not tracked.
 - **Locally installed stable:** **1.0.106** (`grok 1.0.106 (f5c6f2a85b5a) [stable]`,
   checked 2026-12-07 4:31 PM ET; `grok version --json` and `grok inspect --json` report

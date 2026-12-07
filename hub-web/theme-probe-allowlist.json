@@ -1,0 +1,65 @@
+{
+  "entries": [
+    {
+      "paints": ["--light-needs", "--light-needs-ink", "--light-needs-mark", "--light-ok", "--light-danger", "--light-idle", "--dark-needs", "--dark-needs-ink", "--dark-needs-mark", "--dark-ok", "--dark-danger", "--dark-idle", "--tint-warn", "--tint-crit", "#2A1A05"],
+      "reason": "Status colours (needs you, ok, danger, idle) and the needs-you card's ink (--ask-rail-ink, which only the card's own rule sets, so it is written out here) are held outside every theme, so a status never changes meaning (docs/design/hub-web/agent-themes.md, section 9; scripts/lint-colours.mjs TOKEN_EXCEPTIONS). An element painting exactly one of them is not compared."
+    },
+    {
+      "selector": ".provider-mark path, .launch-mark path",
+      "properties": ["color"],
+      "reason": "Provider marks are the provider's own brand colours."
+    },
+    {
+      "selector": ".transcript-line span",
+      "properties": ["color"],
+      "reason": "Terminal ANSI colours arrive with the transcript text, not from the interface."
+    },
+    {
+      "selector": ".appearance-chip",
+      "properties": ["background"],
+      "reason": "A swatch shows the colours of the colourway or theme it names, not the current theme's."
+    },
+    {
+      "selector": ".conversation-unread",
+      "properties": ["background"],
+      "until": "cas-6a77",
+      "view": "theme-specimen",
+      "reason": "The unread badge paints a fixed machine hue (--accent) instead of the theme's action colour; slice 1 retires it."
+    },
+    {
+      "selector": ".conversation-avatar",
+      "properties": ["background"],
+      "until": "cas-6a77",
+      "view": "theme-specimen",
+      "reason": "The row avatar paints a fixed per-machine hue (--accent); slice 1 retires it."
+    },
+    {
+      "selector": ".thread .empty .mono",
+      "properties": ["background"],
+      "until": "cas-6a77",
+      "view": "conversation-empty",
+      "reason": "The empty-thread monogram paints --accent; slice 1 retires it."
+    },
+    {
+      "selector": ".conversation-loading > .dots > i",
+      "properties": ["background"],
+      "until": "cas-6a77",
+      "view": "conversation-opening",
+      "reason": "The opening dots paint --accent; slice 1 retires it."
+    },
+    {
+      "selector": ".release-firework-spark",
+      "properties": ["background"],
+      "until": "cas-6a77",
+      "view": "release-firework",
+      "reason": "The firework sparks paint fixed gold, coral and cyan; slice 1 derives them from theme roles."
+    },
+    {
+      "selector": ".syntax-keyword, .syntax-string, .syntax-literal",
+      "properties": ["color"],
+      "until": "cas-6a77",
+      "view": "conversation-code-frames",
+      "reason": "The code frame's syntax colours are fixed hexes; slice 1 derives them from theme roles."
+    }
+  ]
+}

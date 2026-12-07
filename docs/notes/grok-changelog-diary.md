@@ -1,9 +1,10 @@
 # Grok Build Changelog Diary — Cassy Response Ledger
 
 A living, **newest-first** ledger of xAI Grok Build CLI releases and how Cassy
-responded to each. Sibling to `claude-code-changelog-diary.md` and
-`codex-changelog-diary.md` — Cassy supports three harnesses (`cli=claude` /
-`cli=codex` / `cli=grok`, EPIC cas-8888), so we track Grok drift too.
+responded to each. Sibling to `claude-code-changelog-diary.md`,
+`codex-changelog-diary.md` and `antigravity-changelog-diary.md` — Cassy supports three
+harnesses (`cli=claude` / `cli=codex` / `cli=grok`, EPIC cas-8888), so we track Grok drift too.
+(Antigravity is tracked ahead of support, not yet a harness.)
 
 Grok ships a local changelog at `~/.grok/CHANGELOG.md` (and a flat item list at
 `~/.grok/CHANGELOG.json` for the current install). Unlike Claude Code (upstream

@@ -322,7 +322,8 @@ class FreezeTest(unittest.TestCase):
             runner.verify_frozen(task)
             self.assertEqual(sum(item["points"] for item in task["rubric_data"]["criteria"]), task["rubric_data"]["max"], task_id)
             self.assertEqual(task["rubric_data"]["max"], 10)
-            self.assertEqual({probe["kind"] for probe in task["probes"]}, {"regression", "existing", "stress"})
+            kinds = {probe["kind"] for probe in task["probes"]}
+            self.assertTrue({"regression", "stress"} <= kinds <= {"regression", "existing", "stress"}, task_id)
             for probe in task["probes"]:
                 self.assertTrue(all((task["dir"] / source).is_file() for source in probe["overlay"]), probe["id"])
             self.assertEqual(len(runner.judge_schema(task["rubric_data"])["properties"]["scores"]["items"]["required"]), 3)

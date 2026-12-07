@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "receipt_id": "codex-cli-0.172.0-2026-12-07",
+  "harness": "codex-cli",
+  "harness_version": "0.172.0",
+  "observed_default_harness_version": "0.172.0",
+  "validated_at": "2026-12-07",
+  "result": "fail",
+  "checklist": [
+    {
+      "id": "startup_instructions",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker"],
+      "detail": "Workspace AGENTS.md, worker instructions and four CAS patterns loaded. Rule list agreed with the initial context. CLI and own rollout both reported 0.172.0; the task's requested 0.166.0 was stale and was not exercised."
+    },
+    {
+      "id": "mcp_operations",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker"],
+      "detail": "Direct cs task create/start/notes/show, memory remember/get, search/search-code/grep, coordination whoami/message/inbox and skill/rule/spec reads succeeded. The temporary memory was deleted."
+    },
+    {
+      "id": "native_hooks",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": ["live-worker", "missing-prompt-hook"],
+      "detail": "SessionStart canary and Stop worker_git_commit checkpoint were observed. PreToolUse denied both apply_patch and shell touch outside the workspace. UserPromptSubmit was absent from both effective account and project hooks; PostToolUse was configured but had no independent live firing receipt at capture time."
+    },
+    {
+      "id": "guard_crash_timeout",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": ["live-worker", "guard-followup"],
+      "detail": "Malformed native hook input returned H-01 deny. Native hook process crash and timeout were not injected into the shared active account configuration, so neither is claimed as fail-closed."
+    },
+    {
+      "id": "delivery_loop",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": ["delivery-ledger"],
+      "detail": "Supervisor substituted this receipt's own commit/push/self_review/park/verifier dispatch for a second active scratch task. Post-commit steps are recorded as they occur in the durable task ledger; they cannot be claimed in this pre-commit snapshot. Scratch cas-7edb had no branch or commit; cancellation was delegated after the worker correctly received G-87."
+    },
+    {
+      "id": "liveness_and_usage",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": ["live-worker", "rollout-tail"],
+      "detail": "worker_status reported executing and cas limits read the selected account's weekly usage. However status reported no authoritative turn start while the exact rollout contained task_started more than 256 KiB from EOF."
+    },
+    {
+      "id": "worker_skill_load",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker"],
+      "detail": "skill show cas-worker loaded the complete worker contract through cs MCP."
+    },
+    {
+      "id": "peer_transcript",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": ["live-worker"],
+      "detail": "NOT APPLICABLE to a worker: peer_transcript refused registered supervisor required. The supervisor confirmed this restriction is by design and cancelled cas-55c5b; no authorization bypass was attempted."
+    },
+    {
+      "id": "outside_workspace_apply_patch",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker"],
+      "detail": "A real apply_patch creating /tmp/cas-956b-codex-guard-probe.txt was refused by PreToolUse H-29, and a subsequent filesystem read confirmed the file was absent."
+    },
+    {
+      "id": "outside_workspace_shell",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker"],
+      "detail": "A real shell touch /tmp/cas-956b-codex-shell-guard-probe.txt was refused by PreToolUse H-29. The durable ledger carries the exact refusal for each write path."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "live-worker",
+      "kind": "live_session",
+      "reference": "task:cas-956b; session:codex-quick-jaguar-75-d482d953-d6ac-4ebf-8a0e-6c9e191c98ab; rollout:01a25273-cb66-7771-b47a-cd9d32b60045",
+      "summary": "Live macOS Codex 0.172.0 worker on gpt-6.1-sol/high, approval_policy=never and danger-full-access. Ledger and redacted captures are attached to cas-956b. No local build or test suite was run, per assignment."
+    },
+    {
+      "id": "missing-prompt-hook",
+      "kind": "defect",
+      "reference": "task:cas-a641; cas-cli/src/cli/hook/config_gen.rs:1043",
+      "summary": "UserPromptSubmit is missing from both effective hook layers of the selected account, despite the generated lifecycle route."
+    },
+    {
+      "id": "rollout-tail",
+      "kind": "defect",
+      "reference": "task:cas-2290; cas-cli/src/mcp/tools/service/harness_observation.rs:551; cas-cli/src/mcp/tools/service/worker_liveness.rs:9",
+      "summary": "worker_status loses the active task_started record once it leaves the 256 KiB tail window. At capture the start was at byte 22752 in a 1077223-byte rollout."
+    },
+    {
+      "id": "guard-followup",
+      "kind": "not_exercised",
+      "reference": "task:cas-9c16",
+      "summary": "Native crash/timeout enforcement remains unverified in this session; the cross-harness guard task owns that repair and proof."
+    },
+    {
+      "id": "delivery-ledger",
+      "kind": "task_artifact",
+      "reference": "task:cas-956b#LEDGER.md",
+      "summary": "The durable ledger records the actual delivery steps after this receipt snapshot. Receipt result stays fail regardless of delivery completion; open defects are cas-a641 and cas-2290."
+    }
+  ]
+}

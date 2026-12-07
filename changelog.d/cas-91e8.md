@@ -1,0 +1,3 @@
+### Added — Commander themes
+
+- **Agents get one path for painting a scene, and a second example** — Was: the `cas-commander-themes` skill said nothing about scenes, so an agent had only the vocabulary's one example, a claw clip blowing across a windy sky, to copy. Now: the skill has a short "Paint a live scene" section with the contract as a table (frame, sandbox, state, still frame, lite mode on a phone, pause, heartbeat and CPU budget) and a skeleton to copy, and the vocabulary offers a second example, `example_with_weather`: a person with a red umbrella walking into rain and hopping puddles, drawn on a canvas. Both examples preview and set through the theme tool, show a still frame under reduced motion and a lighter draw on a phone, and stay inside the frame budget.

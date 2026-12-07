@@ -30,6 +30,7 @@ const KEPT: &[&str] = &[
     "EnterWorktree",
     "read_file",
     "grep",
+    "glob",
     "list_dir",
     "view_file",
 ];

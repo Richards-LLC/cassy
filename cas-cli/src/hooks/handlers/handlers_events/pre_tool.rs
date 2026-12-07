@@ -9209,6 +9209,7 @@ mod workspace_contract_tests {
             ("Claude Grep", "Grep", json!({ "path": outside, "pattern": "x" })),
             ("Grok read_file", "read_file", json!({ "target_file": outside })),
             ("Grok grep", "grep", json!({ "path": outside, "pattern": "x" })),
+            ("Grok glob", "glob", json!({ "path": outside, "pattern": "*.rs" })),
             ("a Cassy tool", "cas__search", json!({ "path": outside })),
         ] {
             let (refused, outcome) = decide(tool, input);

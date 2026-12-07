@@ -1,4 +1,4 @@
-# Reconcile rejected task revisions during sync
+## Core Concepts
 
 Cloud sync can recover a parked task whose base revision predates a teammate's
 notes, even when the local incremental pull cursor has passed that Cloud row.

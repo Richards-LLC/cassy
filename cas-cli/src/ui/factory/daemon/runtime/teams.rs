@@ -3469,6 +3469,10 @@ mod tests {
                 pre_command, "cas hook PreToolUse",
                 "{role} PreToolUse must invoke `cas hook PreToolUse` via shell-form command"
             );
+            assert_eq!(
+                pre["hooks"][0]["onFailure"], "block",
+                "{role} PreToolUse guard must fail closed (cas-9c16)"
+            );
             let matcher = pre
                 .get("matcher")
                 .and_then(|v| v.as_str())

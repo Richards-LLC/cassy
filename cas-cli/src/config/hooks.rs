@@ -231,7 +231,7 @@ pub struct PreToolUseHookConfig {
     pub enabled: bool,
 
     /// Timeout in milliseconds. The generated guard never waits less than
-    /// [`PRE_TOOL_GUARD_TIMEOUT_SECS`] (see [`Self::guard_timeout_secs`]).
+    /// `PRE_TOOL_GUARD_TIMEOUT_SECS` (see `guard_timeout_secs`).
     #[serde(default = "default_pre_tool_use_timeout")]
     pub timeout: u32,
 

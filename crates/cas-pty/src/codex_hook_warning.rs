@@ -244,6 +244,11 @@ fn probe_in(
     }
 }
 
+/// `codex --version` from the process PATH, or `None` when it is absent or fails.
+pub(crate) fn installed_codex_version() -> Option<String> {
+    probe(Path::new("codex"), Duration::from_secs(2)).map(|version| version.trim().to_string())
+}
+
 pub(crate) fn warn_at_launch(config: &PtyConfig) {
     let path = config
         .env

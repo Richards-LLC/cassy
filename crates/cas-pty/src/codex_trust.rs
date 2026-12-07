@@ -161,21 +161,28 @@ struct HookTrustEntry {
 /// against the upstream `NormalizedHookIdentity` implementation: SHA-256 of
 /// canonical JSON for `{ event_name, matcher, hooks: [handler] }`. Events that
 /// ignore matchers omit the `matcher` key (Codex 0.163 `hooks/list`, cas-d0fe).
+/// `on_failure_block` adds `"onFailure": "block"` to the handler identity, which
+/// Codex 0.173+ hashes and older releases ignore (see [`handler_blocks_on_failure`]).
 fn codex_command_hook_hash(
     event_name: &str,
     matcher: &str,
     command: &str,
     timeout: u64,
     runs_async: bool,
+    on_failure_block: bool,
 ) -> String {
+    let mut handler = serde_json::json!({
+        "type": "command",
+        "command": command,
+        "timeout": timeout,
+        "async": runs_async,
+    });
+    if on_failure_block {
+        handler["onFailure"] = "block".into();
+    }
     let mut identity = serde_json::json!({
         "event_name": event_name,
-        "hooks": [{
-            "type": "command",
-            "command": command,
-            "timeout": timeout,
-            "async": runs_async,
-        }],
+        "hooks": [handler],
     });
     if !event_ignores_matcher(event_name) {
         identity["matcher"] = matcher.into();
@@ -185,6 +192,63 @@ fn codex_command_hook_hash(
     // the two hashes returned by the real CLI.
     let bytes = serde_json::to_vec(&identity).expect("JSON hook identity serializes");
     format!("sha256:{:x}", Sha256::digest(bytes))
+}
+
+/// First Codex release whose command handlers honor `onFailure` (0.173.0,
+/// openai/codex PR #62831). Live `hooks/list` (cas-9c16): 0.166.0 ignores the
+/// key and hashes without it; 0.174.0 hashes the handler with `"onFailure":"block"`.
+const CODEX_ON_FAILURE_FIRST_VERSION: [u64; 3] = [0, 173, 0];
+
+fn version_honors_on_failure(version: &str) -> bool {
+    let Some(token) = version
+        .split_whitespace()
+        .find(|token| token.starts_with(|c: char| c.is_ascii_digit()))
+    else {
+        return false;
+    };
+    let mut parsed = [0u64; 3];
+    for (slot, part) in parsed.iter_mut().zip(
+        token
+            .split(['.', '-', '+'])
+            .map_while(|part| part.parse::<u64>().ok()),
+    ) {
+        *slot = part;
+    }
+    parsed >= CODEX_ON_FAILURE_FIRST_VERSION
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCED_HONORS_ON_FAILURE: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+fn forced_honors_on_failure() -> Option<bool> {
+    FORCED_HONORS_ON_FAILURE.with(std::cell::Cell::get)
+}
+
+#[cfg(not(test))]
+fn forced_honors_on_failure() -> Option<bool> {
+    None
+}
+
+/// Whether the `codex` that will run this handler honors `onFailure`. Probed on
+/// every call so a Codex upgrade under a long-lived daemon is seen at once.
+fn installed_codex_honors_on_failure() -> bool {
+    forced_honors_on_failure().unwrap_or_else(|| {
+        crate::codex_hook_warning::installed_codex_version()
+            .is_some_and(|version| version_honors_on_failure(&version))
+    })
+}
+
+/// Whether Codex counts `handler`'s fail-closed setting in its trust identity.
+/// Always writing `onFailure` keeps the committed `.codex/hooks.json` identical
+/// on every machine; only the hash follows the installed Codex, because counting
+/// the key on a Codex that ignores it leaves the guard untrusted.
+fn handler_blocks_on_failure(handler: &serde_json::Value) -> bool {
+    handler.get("onFailure").and_then(serde_json::Value::as_str) == Some("block")
+        && installed_codex_honors_on_failure()
 }
 
 fn cas_hook_trust_entries(hooks_path: &Path) -> io::Result<Vec<HookTrustEntry>> {
@@ -279,6 +343,7 @@ fn cas_hook_trust_entries_from(
                         expected_command,
                         timeout,
                         runs_async,
+                        handler_blocks_on_failure(handler),
                     ),
                 });
                 break;
@@ -815,8 +880,14 @@ fn hook_file_readiness(
                     "{}:{event_key}:{group_index}:{handler_index}",
                     hooks_path.display()
                 );
-                let hash =
-                    codex_command_hook_hash(&event_key, matcher, command, timeout, runs_async);
+                let hash = codex_command_hook_hash(
+                    &event_key,
+                    matcher,
+                    command,
+                    timeout,
+                    runs_async,
+                    handler_blocks_on_failure(handler),
+                );
                 let entry = state.and_then(|state| state.get(&key));
                 let trust = if entry
                     .and_then(|entry| entry.get("enabled"))
@@ -1482,11 +1553,12 @@ mod tests {
                 "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
                 3,
                 false,
+                false,
             ),
             "sha256:1acc1fe9f8d33d69fb3a16be30738b902dac8e20155fdb9a6490b2a52545ca77"
         );
         assert_eq!(
-            codex_command_hook_hash("post_tool_use", "^Bash$", "cas hook PostToolUse", 3, false),
+            codex_command_hook_hash("post_tool_use", "^Bash$", "cas hook PostToolUse", 3, false, false),
             "sha256:94c125201a0019ec158d7abb96cd3fc0d8282bb499aa506f202ce794748cdb2b"
         );
         // cas-d0fe: recorded from `codex app-server` hooks/list with codex-cli
@@ -1494,7 +1566,7 @@ mod tests {
         // without the key, even though hooks.json spelled `"matcher": ""`.
         let canary = "/usr/bin/python3 -I /mnt/rewind/cas/scratch/d0fe-canary.V68n7o/bin/hook.py";
         assert_eq!(
-            codex_command_hook_hash("stop", "", &format!("{canary} Stop"), 30, false),
+            codex_command_hook_hash("stop", "", &format!("{canary} Stop"), 30, false, false),
             "sha256:bff64b2c90c0cb52b8a199adffcc99cf6fe22551237a209f8a9878d1330d42ea"
         );
         assert_eq!(
@@ -1503,10 +1575,53 @@ mod tests {
                 "",
                 &format!("{canary} UserPromptSubmit"),
                 30,
-                false
+                false,
+                false,
             ),
             "sha256:b40740aab62ccfbbeee73a15cec823c1a1b2f46862ebfc4f2ad742fac8791f2d"
         );
+        // cas-9c16: `codex app-server` hooks/list on codex-cli 0.174.0 for the
+        // PreToolUse guard written with `"onFailure": "block"`.
+        assert_eq!(
+            codex_command_hook_hash(
+                "pre_tool_use",
+                "^(Bash|apply_patch)$",
+                "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
+                120,
+                false,
+                true,
+            ),
+            "sha256:4432d2b5670628d400058cb21706d3c7e752195e8ada75218c95b01cddee46bd"
+        );
+    }
+
+    /// cas-9c16: `.codex/hooks.json` always carries `onFailure: "block"`, but
+    /// Codex 0.166.0 ignores it and hashes the handler without it, so counting
+    /// it there would leave the guard untrusted and not running at all.
+    #[test]
+    fn guard_trust_hash_counts_on_failure_only_on_a_codex_that_honors_it_cas_9c16() {
+        let hooks = r#"{"hooks":{
+  "PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}],
+  "PreToolUse":[{"matcher":"^(Bash|apply_patch)$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120,"onFailure":"block"}]}]
+}}"#;
+        let pre_tool_hash = |honors: bool| {
+            FORCED_HONORS_ON_FAILURE.with(|forced| forced.set(Some(honors)));
+            let entries = cas_hook_trust_entries_from(Path::new("/h/hooks.json"), hooks).unwrap();
+            FORCED_HONORS_ON_FAILURE.with(|forced| forced.set(None));
+            entries[0].hash.clone()
+        };
+        assert_eq!(
+            pre_tool_hash(true),
+            "sha256:4432d2b5670628d400058cb21706d3c7e752195e8ada75218c95b01cddee46bd"
+        );
+        assert_eq!(
+            pre_tool_hash(false),
+            "sha256:06a6a2b38e68da7193b1f3d10f21ca73dde9bc974cd5020e0164fd23d5af0253"
+        );
+        assert!(!version_honors_on_failure("codex-cli 0.166.0"));
+        assert!(version_honors_on_failure("codex-cli 0.173.0"));
+        assert!(version_honors_on_failure("codex-cli 0.174.0 (abc1234)"));
+        assert!(!version_honors_on_failure("not a version"));
     }
 
     fn readiness_fixture(dir: &TempDir, stop_hash: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -1531,6 +1646,7 @@ mod tests {
             "^(Bash|apply_patch)$",
             "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
             120,
+            false,
             false,
         );
         let config = home.join("config.toml");
@@ -1630,6 +1746,7 @@ mod tests {
             "",
             "CAS_HOOK_HARNESS=codex cas hook Stop",
             60,
+            false,
             false,
         );
         let (config, home, cwd) = readiness_fixture(&dir, &stop);

@@ -1021,6 +1021,9 @@ struct CodexHandlerSpec {
     /// `None` writes no `matcher` key (events whose matcher Codex ignores).
     matcher: Option<String>,
     timeout: u64,
+    /// Write `onFailure: "block"`: a failed or timed-out handler denies the tool
+    /// instead of letting it run. Codex 0.173+ reads it; older Codex ignores it.
+    fail_closed: bool,
 }
 
 fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
@@ -1030,12 +1033,14 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
             command: "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
             matcher: Some(codex_hook_matcher("PreToolUse", layer)),
             timeout: cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS,
+            fail_closed: true,
         },
         CodexHandlerSpec {
             event: "PostToolUse",
             command: "cas hook PostToolUse",
             matcher: Some(codex_hook_matcher("PostToolUse", layer)),
             timeout: 3,
+            fail_closed: false,
         },
     ];
     if layer == CodexHookLayer::User {
@@ -1044,18 +1049,21 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
             command: "CAS_HOOK_HARNESS=codex cas hook UserPromptSubmit",
             matcher: None,
             timeout: 3,
+            fail_closed: false,
         });
         specs.push(CodexHandlerSpec {
             event: "SessionStart",
             command: "CAS_HOOK_HARNESS=codex cas hook SessionStart",
             matcher: Some("startup|resume|clear|compact".to_string()),
             timeout: CODEX_SESSION_START_TIMEOUT_SECS,
+            fail_closed: false,
         });
         specs.push(CodexHandlerSpec {
             event: "Stop",
             command: "CAS_HOOK_HARNESS=codex cas hook Stop",
             matcher: None,
             timeout: CODEX_STOP_TIMEOUT_SECS,
+            fail_closed: false,
         });
     }
     specs
@@ -1064,8 +1072,9 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
 /// Install Cassy's command guards, task-anchor hook and (user layer only)
 /// lifecycle handlers using Codex's native `hooks.json` schema.
 ///
-/// PreToolUse gets a generous response budget; PostToolUse remains three
-/// seconds. Codex timeout units are seconds, unlike Claude's settings. Existing
+/// PreToolUse gets a generous response budget and `onFailure: "block"` (Codex
+/// 0.173+; older Codex ignores the key) so a failed guard denies the tool;
+/// PostToolUse remains three seconds and fail-open. Codex timeout units are seconds, unlike Claude's settings. Existing
 /// non-Cassy hook groups are preserved, while older Cassy entries are converged to these exact matchers and
 /// handlers.
 fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow::Result<bool> {
@@ -1112,13 +1121,15 @@ fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow
                 .and_then(|h| h.as_array())
                 .is_some_and(Vec::is_empty)
         });
-        let mut group = serde_json::json!({
-            "hooks": [{
-                "type": "command",
-                "command": command,
-                "timeout": spec.timeout
-            }]
+        let mut handler = serde_json::json!({
+            "type": "command",
+            "command": command,
+            "timeout": spec.timeout
         });
+        if spec.fail_closed {
+            handler["onFailure"] = "block".into();
+        }
+        let mut group = serde_json::json!({ "hooks": [handler] });
         if let Some(matcher) = spec.matcher {
             group["matcher"] = matcher.into();
         }

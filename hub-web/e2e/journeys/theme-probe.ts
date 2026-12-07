@@ -197,13 +197,14 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
     });
     await settle();
     // A preview loads when it first scrolls into view, and a larger theme pushes it out of view: bring each into view so both looks load the same previews.
+    // The thread that was at its end goes back to its end, which a loaded preview has moved.
     const scrolled = new Map<Element, number>();
     for (const preview of document.querySelectorAll("commander-media-preview")) {
-      for (let box = preview.parentElement; box; box = box.parentElement) if (box.scrollHeight > box.clientHeight && !scrolled.has(box)) scrolled.set(box, box.scrollTop);
+      for (let box = preview.parentElement; box; box = box.parentElement) if (box.scrollHeight > box.clientHeight && !scrolled.has(box)) scrolled.set(box, box.scrollTop + box.clientHeight >= box.scrollHeight - 1 ? Infinity : box.scrollTop);
       preview.scrollIntoView({ block: "center" });
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-    for (const [box, top] of scrolled) box.scrollTop = top;
+    for (const [box, top] of scrolled) box.scrollTop = top === Infinity ? box.scrollHeight : top;
     await settle();
   });
   for (const entry of exceptions) if (!entry.reason.trim()) throw new Error(`theme-probe-allowlist.json: "${exceptionName(entry)}" has no reason`);

@@ -293,7 +293,8 @@ fn a_skin_is_kept_as_sent_and_held_to_the_table() {
     }
     // Each skin is within its limit, but together they outweigh the theme's.
     let heavy = |part: &str| (part.to_owned(), json!({"skin": {"sprites": {"tile": svg(15_000)}}}));
-    let together = patched(json!({"parts": ["button", "chip", "badge.unread"].map(heavy).into_iter().collect::<serde_json::Map<_, _>>()}));
+    let parts: serde_json::Map<String, Value> = ["button", "chip", "badge.unread"].map(heavy).into_iter().collect();
+    let together = patched(json!({ "parts": parts }));
     let refusal = solve(&together).unwrap_err();
     assert_eq!(refusal.code, RefusalCode::ImageRefused);
 }
@@ -357,4 +358,13 @@ fn the_table_agrees_with_its_checker_and_its_vocabulary() {
             assert_eq!(takes, definition.get("trigger").is_some() || named, "{moment} on {part}");
         }
     }
+}
+
+/// The demo theme the docs and captures show solves to the fixture the specimen page serves, so the two cannot drift.
+#[test]
+fn the_demo_skin_theme_solves_to_the_fixture_the_captures_serve() {
+    let spec: ThemeSpec = serde_json::from_str(include_str!("../../../hub-web/fixtures/skin-demo-spec.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("../../../hub-web/fixtures/solved-skin-demo.json")).unwrap();
+    let solved = solve(&spec).unwrap_or_else(|refusal| panic!("{refusal}")).theme;
+    assert_eq!(json!(solved), fixture);
 }

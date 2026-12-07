@@ -69,10 +69,12 @@ case "$1 $2" in
     jq -n --argjson draft "$(test -f "$state/draft" && echo true || echo false)" \
       --argjson admitted "$(test -f "$state/admitted" && echo true || echo false)" \
       --argjson queue "${FAKE_QUEUE_ENABLED:-true}" \
+      --argjson auto "${FAKE_AUTO_MERGE:-false}" \
       --argjson required "${FAKE_REQUIRED_CHECKS:-[\"Fast Validation\"]}" '
         {data: {repository: {pullRequest: {
           state: (if $admitted and ($queue | not) then "MERGED" else "OPEN" end),
-          isDraft: $draft, isMergeQueueEnabled: $queue, autoMergeRequest: null,
+          isDraft: $draft, isMergeQueueEnabled: $queue,
+          autoMergeRequest: (if $auto and ($admitted | not) then {enabledAt: "2026-12-07T00:00:00Z"} else null end),
           mergeQueueEntry: (if $admitted and $queue then {state: "QUEUED"} else null end),
           baseRef: {refUpdateRule: null, rules: {pageInfo: {hasNextPage: false}, nodes:
             (if $required == [] then [{parameters: null}] else
@@ -352,6 +354,13 @@ draft_head="$(git -C "$tmp/draft" rev-parse release/v9.99.3)"
 head_checks="api repos/example/repo/commits/$draft_head/check-runs?per_page=100 --paginate --slurp"
 admission="$(grep -E "^pr (create|ready|merge) |^api repos/example/repo/commits/$draft_head/" "$FAKE_GH_LOG" || true)"
 check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "$head_checks" "$head_checks" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: reused draft waits for a green required check on its exact head, then merges as admin'
+
+fixture "$tmp/auto-merge-no-queue"
+echo 77 >"$FAKE_GH_STATE/pr"
+status=0
+FAKE_QUEUE_ENABLED=false FAKE_AUTO_MERGE=true FAKE_UPDATE_RESTRICTED=1 run "$tmp/auto-merge-no-queue" --version 9.99.5 --notes "$tmp/notes.md" >"$tmp/auto-merge-no-queue.log" 2>&1 || status=$?
+auto_head="$(git -C "$tmp/auto-merge-no-queue" rev-parse release/v9.99.5)"
+check '[[ "$status" == 0 ]] && grep -Fq "api repos/example/repo/commits/$auto_head/" "$FAKE_GH_LOG" && [[ "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $auto_head" ]]' 'an auto-merge request without a merge queue is not admission: the required head is checked and merged as admin'
 
 fixture "$tmp/required-check-failure"
 status=0

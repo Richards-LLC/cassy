@@ -1126,7 +1126,10 @@ export class HubDouble {
     const held = this.sceneTickets.get(ticket ?? "");
     const html = this.options.theme && machineId === this.options.theme.machine && held && held.id === decodeURIComponent(id ?? "") ? this.options.theme.scene(held.id) : undefined;
     if (html === undefined || !held || !["scene", "wrapper"].includes(document ?? "") ||
-      (document === "wrapper" && route.request().headers()["sec-fetch-dest"] !== "iframe")) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
+      // Playwright intercepts before Chromium adds Fetch Metadata headers.
+      // Model Sec-Fetch-Dest: iframe from the actual navigation/frame context;
+      // real HTTP coverage in scene-sandbox.spec.ts checks the browser header.
+      (document === "wrapper" && !(route.request().isNavigationRequest() && route.request().frame().parentFrame()))) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
     return route.fulfill({
       status: 200,
       headers: {

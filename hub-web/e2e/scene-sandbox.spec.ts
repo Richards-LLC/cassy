@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 import { runtime } from "./journeys/hub-double-runtime";
@@ -126,10 +126,10 @@ test("the same scene without the policy reaches the network", async ({ page }) =
 });
 
 /** Static production wrapper bytes, real HTTP headers and the full ancestor chain. */
-async function wrappedScene(contained: boolean, attack: string, local = false) {
+async function wrappedScene(containment: "path" | "origin" | "none", attack: string, local = false) {
   const hits: string[] = [];
   let controllerOrigin = "", hubOrigin = "";
-  const receiver = createServer((request, response) => {
+  const receive: RequestListener = (request, response) => {
     hits.push(request.url!);
     response.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><script>
       addEventListener("message", event => {
@@ -141,7 +141,8 @@ async function wrappedScene(contained: boolean, attack: string, local = false) {
           port.start();
         }
       });</script>`);
-  });
+  };
+  const receiver = createServer(receive);
   const foreignOrigin = await listen(receiver);
   const controllerHtml = () => `<!doctype html><iframe id="f" sandbox="allow-scripts allow-same-origin" src="${hubOrigin}/v1/scenes/t/id/wrapper"></iframe><script>
     window.reports = [];
@@ -154,17 +155,18 @@ async function wrappedScene(contained: boolean, attack: string, local = false) {
   </script>`;
   const controller = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(controllerHtml()));
   if (!local) controllerOrigin = await listen(controller);
-  const script = contained ? runtime.sceneWrapperScript : runtime.sceneWrapperScript.replace('policy.content = "frame-src " + sceneUrl.href;', 'policy.content = "frame-src *";');
+  const script = containment === "path" ? runtime.sceneWrapperScript : runtime.sceneWrapperScript.replace('policy.content = "frame-src " + sceneUrl.href;', 'policy.content = "frame-src *";');
   const wrapper = runtime.sceneWrapperTemplate.replace("{bootstrap}", script);
   const hub = createServer((request, response) => {
     if (request.url === "/" && local) return void response.writeHead(200, { "content-type": "text/html" }).end(controllerHtml());
     if (request.url === "/v1/scenes/t/id/wrapper" && request.headers["sec-fetch-dest"] === "iframe") {
       const policy = sceneWrapperCsp(controllerOrigin, runtime.hash(script));
-      return void response.writeHead(200, { "content-type": "text/html", "content-security-policy": contained ? policy : policy.replace("frame-src 'self'", "frame-src *") }).end(wrapper);
+      return void response.writeHead(200, { "content-type": "text/html", "content-security-policy": containment !== "none" ? policy : policy.replace("frame-src 'self'", "frame-src *") }).end(wrapper);
     }
+    if (request.url === "/v1/scenes/other/id/scene" || request.url?.startsWith("/seen/")) return void receive(request, response);
     if (request.url === "/v1/scenes/t/id/scene") return void response.writeHead(200, {
       "content-type": "text/html", "content-security-policy": sceneCsp(runtime.visualPageCsp, `${controllerOrigin} 'self'`),
-    }).end(attack.replaceAll("FOREIGN", foreignOrigin));
+    }).end(attack.replaceAll("FOREIGN", foreignOrigin).replaceAll("HUB", hubOrigin));
     response.writeHead(404).end();
   });
   hubOrigin = await listen(hub);
@@ -176,7 +178,7 @@ async function wrappedScene(contained: boolean, attack: string, local = false) {
 
 test("the static wrapper confines an opaque scene and refuses parent, top, foreign ancestors and direct loads", async ({ page }) => {
   for (const local of [false, true]) {
-    const fixture = await wrappedScene(true, `<!doctype html><p id="scene">Scene</p><script>
+    const fixture = await wrappedScene("path", `<!doctype html><p id="scene">Scene</p><script>
       let parentBlocked = false, topBlocked = false, readBlocked = false;
       try { parent.location.href = "FOREIGN/parent"; } catch { parentBlocked = true; }
       try { top.location.href = "FOREIGN/top"; } catch { topBlocked = true; }
@@ -198,11 +200,24 @@ test("the static wrapper confines an opaque scene and refuses parent, top, forei
   }
 });
 
-test("removing wrapper containment lets the load-handler navigation receive the real hello and signal", async ({ page }) => {
-  const fixture = await wrappedScene(false, '<!doctype html><script>addEventListener("load", () => { location.href = "FOREIGN/destination"; });</script>');
-  try {
-    await page.goto(fixture.controllerOrigin);
-    await expect.poll(() => fixture.hits).toEqual(expect.arrayContaining(["/destination", "/seen/hello", "/seen/signal"]));
-    await expect.poll(() => page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toContainEqual({ scene: "pong", frames: 60, work: 0 });
-  } finally { await fixture.close(); }
+test("the wrapper blocks foreign and same-origin navigation before hello or signals, which arrive without containment", async ({ page }) => {
+  for (const destination of ["FOREIGN/destination", "HUB/v1/scenes/other/id/scene"]) {
+    // For the same-origin control, remove only the exact-path meta pin:
+    // the HTTP frame-src 'self' policy remains in force in both runs.
+    for (const containment of ["path", destination.startsWith("HUB") ? "origin" : "none"] as const) {
+      const fixture = await wrappedScene(containment, `<!doctype html><script>addEventListener("load", () => { location.href = "${destination}"; });</script>`);
+      try {
+        await page.goto(fixture.controllerOrigin);
+        if (containment === "path") {
+          await expect(page.frameLocator("#f").locator("iframe")).toHaveCount(0);
+          expect(fixture.hits, "navigation was refused before reaching either receiver").toEqual([]);
+          expect(await page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toEqual([]);
+        } else {
+          const path = destination.startsWith("HUB") ? "/v1/scenes/other/id/scene" : "/destination";
+          await expect.poll(() => fixture.hits).toEqual(expect.arrayContaining([path, "/seen/hello", "/seen/signal"]));
+          await expect.poll(() => page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toContainEqual({ scene: "pong", frames: 60, work: 0 });
+        }
+      } finally { await fixture.close(); }
+    }
+  }
 });

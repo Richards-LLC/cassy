@@ -5,8 +5,8 @@
 <title>Blustery day</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--sky-a:#b4d2ea;--sky-b:#eef4f9;--cloud:#fff;--far:#8eacc0;--mid:#86ab92;--grass:#74a37f;--tuft:#5f8c6b;--streak:#fff;--coat:#e8735c;--hair:#2b2530;--leg:#37506a;--leaf:#d6a64a;--clip:#7fa6c8;--clip-b:#aac5dd;--clip-edge:#2f6a9a;--glint:#fff}
-:root.dark{--sky-a:#0e1823;--sky-b:#22364b;--cloud:#3b5066;--far:#243a4d;--mid:#1c3128;--grass:#17271f;--tuft:#24402f;--streak:#9fb8cc;--hair:#6a6385;--leg:#51708f;--leaf:#a78437;--clip-edge:#cfe3f4;--clip:#6f98bd}
+:root{--sky-a:#b4d2ea;--sky-b:#eef4f9;--cloud:#fff;--far:#bfd2df;--mid:#bcd6c4;--grass:#b8d3c0;--tuft:#93bba0;--streak:#fff;--coat:#e8735c;--hair:#2b2530;--leg:#37506a;--leaf:#d6a64a;--clip:#7fa6c8;--clip-b:#aac5dd;--clip-edge:#2f6a9a;--glint:#fff}
+:root.dark{--sky-a:#0e1823;--sky-b:#22364b;--cloud:#3b5066;--far:#243a4d;--mid:#1c3128;--grass:#17271f;--tuft:#24402f;--streak:#3a556e;--hair:#6a6385;--leg:#51708f;--leaf:#a78437;--clip-edge:#cfe3f4;--clip:#6f98bd}
 html,body{margin:0;height:100%;overflow:hidden}
 body{background:linear-gradient(var(--sky-a),var(--sky-b))}
 svg{display:block;width:100%;height:100%;overflow:visible}
@@ -49,6 +49,8 @@ html.ready .scarf,html.ready .tail{animation:flutter .22s ease-in-out infinite a
 html.ready.lite .clip{animation:fly-lite 12s linear infinite}
 html.ready.lite .runner{animation:chase-lite 12s linear infinite}
 html.still *{animation:none!important}
+/* The still frame on a wide window keeps the chase to the right, clear of the list and thread text. */
+html.still:not(.lite) .clip{transform:translate(124px,50px)}html.still:not(.lite) .runner{transform:translate(113px,83px)}
 html.paused *{animation-play-state:paused!important}
 html.lite .cloud-b,html.lite .cloud-c,html.lite .streak,html.lite .leaf,html.lite .tree,html.lite .night{display:none}
 

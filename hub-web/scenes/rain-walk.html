@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 html,body{margin:0;height:100%;overflow:hidden}
-body{background:linear-gradient(#a6bacb,#dde6ee)}
+body{background:linear-gradient(#b4c6d6,#dde6ee)}
 html.dark body{background:linear-gradient(#090f17,#1b2a3a)}
 canvas{display:block;width:100%;height:100%}
 </style>
@@ -30,8 +30,8 @@ canvas{display:block;width:100%;height:100%}
   function pick(list) { return list[Math.floor(rnd() * list.length)]; }
   function pal() {
     return S.dark
-      ? { far: "#142030", houses: ["#1f2b3a", "#243040", "#1d2f35", "#2b2536"], roof: "#111924", lit: "rgba(255,206,120,.6)", road: ["#141d28", "#0b1118"], curb: "#27364a", rain: "rgba(184,210,232,.42)", puddle: "rgba(110,140,172,.30)", ring: "190,215,235", cloud: "rgba(5,9,14,.4)" }
-      : { far: "#9fb2c3", houses: ["#c6aaa3", "#c3b89b", "#a8bca8", "#aab2cb"], roof: "#6d7d8d", lit: "rgba(255,244,214,.55)", road: ["#95a2ae", "#7b8896"], curb: "#b9c4ce", rain: "rgba(58,84,110,.5)", puddle: "rgba(224,236,247,.55)", ring: "245,250,255", cloud: "rgba(112,130,148,.3)" };
+      ? { far: "#142030", houses: ["#1f2b3a", "#243040", "#1d2f35", "#2b2536"], roof: "#111924", lit: "rgba(255,206,120,.42)", road: ["#141d28", "#0b1118"], curb: "#27364a", rain: "rgba(184,210,232,.42)", puddle: "rgba(110,140,172,.30)", ring: "190,215,235", cloud: "rgba(5,9,14,.4)" }
+      : { far: "#cbd7e1", houses: ["#e2cdc8", "#ded5c0", "#cddbcd", "#ced4e6"], roof: "#c0ccd8", lit: "rgba(255,244,214,.55)", road: ["#cdd7e0", "#bcc8d3"], curb: "#d6dee6", rain: "rgba(78,104,130,.42)", puddle: "rgba(240,246,252,.6)", ring: "250,252,255", cloud: "rgba(150,168,184,.28)" };
   }
 
   function fit() {
@@ -42,7 +42,7 @@ canvas{display:block;width:100%;height:100%}
     g.setTransform(dpr, 0, 0, dpr, 0, 0); b.setTransform(dpr, 0, 0, dpr, 0, 0);
     u = Math.max(4.6, Math.min(W, H * 1.7) / 160 * (S.lite ? 1.8 : 1));
     gy = H * 0.84;
-    puddles = S.lite ? [W * 0.58] : [W * 0.26, W * 0.66];
+    puddles = S.lite ? [W * 0.58] : [W * 0.26, W * 0.55, W * 0.84];
     seed = 5; drops = [];
     for (var i = 0, n = Math.max(30, Math.min(260, Math.round(W * H / (S.lite ? 7500 : 5000)))); i < n; i++) {
       var near = rnd() < 0.45;
@@ -61,13 +61,13 @@ canvas{display:block;width:100%;height:100%}
     for (i = -1; i < W; i += n) {
       n = (5 + rnd() * 6) * u; var h = (9 + rnd() * 17) * u;
       b.fillStyle = p.far; b.fillRect(i, gy - h, n, h);
-      for (j = 0; j < 14; j++) { if (rnd() < 0.24 && S.dark) { b.fillStyle = p.lit; b.fillRect(i + (0.7 + (j % 3) * 2.1) * u, gy - h + (1 + Math.floor(j / 3) * 3) * u, 1.1 * u, 1.5 * u); } }
+      for (j = 0; j < 14; j++) { if (rnd() < 0.3 && S.dark && i > W * 0.5) { b.fillStyle = p.lit; b.fillRect(i + (0.7 + (j % 3) * 2.1) * u, gy - h + (1 + Math.floor(j / 3) * 3) * u, 1.1 * u, 1.5 * u); } }
     }
     for (i = -2 * u; i < W; i += n + (1 + rnd() * 5) * u) {
       n = (7 + rnd() * 5) * u; var hh = (5 + rnd() * 4) * u;
       b.fillStyle = pick(p.houses); b.fillRect(i, gy - hh, n, hh);
       b.fillStyle = p.roof; b.beginPath(); b.moveTo(i - 0.6 * u, gy - hh); b.lineTo(i + n / 2, gy - hh - 3.2 * u); b.lineTo(i + n + 0.6 * u, gy - hh); b.fill();
-      for (j = 0; j < 2; j++) { b.fillStyle = S.dark && rnd() < 0.7 ? p.lit : "rgba(40,58,78,.28)"; b.fillRect(i + (1.4 + j * 3.6) * u, gy - hh + 1.6 * u, 1.8 * u, 2.1 * u); }
+      for (j = 0; j < 2; j++) { b.fillStyle = S.dark && i > W * 0.5 && rnd() < 0.6 ? p.lit : "rgba(40,58,78,.28)"; b.fillRect(i + (1.4 + j * 3.6) * u, gy - hh + 1.6 * u, 1.8 * u, 2.1 * u); }
     }
     var road = b.createLinearGradient(0, gy, 0, H); road.addColorStop(0, p.road[0]); road.addColorStop(1, p.road[1]);
     b.fillStyle = road; b.fillRect(0, gy - 0.4 * u, W, H);
@@ -189,10 +189,11 @@ canvas{display:block;width:100%;height:100%}
     bits.forEach(function (q) { g.beginPath(); g.arc(q.x, q.y, 0.3 * u, 0, 7); g.fill(); });
   }
 
-  // The one still frame: just after she lands in the first puddle, the splash in the air.
+  // The one still frame: just after she lands in the last puddle, the splash in the air.
   function still() {
-    seed = 9; clock = 0.4; x = puddles[0] + 2 * u; rings = []; bits = [];
-    splash(puddles[0]); rings[0].age = 0.3; rings[1].age = 0.12;
+    var at = puddles[puddles.length - 1];
+    seed = 9; clock = 0.4; x = at + 2 * u; rings = []; bits = [];
+    splash(at); rings[0].age = 0.3; rings[1].age = 0.12;
     for (var i = 0; i < 14; i++) rings.push({ x: rnd() * W, y: gy + (0.4 + rnd() * 0.5) * (H - gy), age: rnd() * 0.6, k: 0.5 });
     moveBits(0.2);
     frame(true);

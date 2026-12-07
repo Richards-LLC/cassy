@@ -5252,6 +5252,7 @@ journeys:
   - hub-web/src/theme-css.ts
   - hub-web/src/theme-chip.ts
   - hub-web/src/theme-surface.ts
+  - hub-web/src/theme-skin.ts
   - hub-web/src/scene-layer.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css

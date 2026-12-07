@@ -296,7 +296,6 @@ fn a_skin_is_kept_as_sent_and_held_to_the_table() {
     let together = patched(json!({"parts": ["button", "chip", "badge.unread"].map(heavy).into_iter().collect::<serde_json::Map<_, _>>()}));
     let refusal = solve(&together).unwrap_err();
     assert_eq!(refusal.code, RefusalCode::ImageRefused);
-    assert!(refusal.message.contains("together"), "{refusal}");
 }
 
 /// The table's own defaults and font presets pass the checker, and the

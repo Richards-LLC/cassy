@@ -67,6 +67,24 @@ Only values that would make Commander unreadable, unusable or break its layout a
 
 `parts` overrides one part for just its own elements, so the rest of the page keeps the global look: `{"parts": {"badge.unread": {"radius.tag": 0}}}` squares only the unread count. A part's knob beats the same knob in `surface`. The motion knobs are the exception and are set in `surface` only. A `surface` radius knob also beats the legacy `radius` field, and a motion knob replaces the pace's duration, while pace `still` and reduced motion still hold motion at zero. Preview shows the result in all four captures, so look at the parts you touched.
 
+## Skin a part
+
+A part in `parts` may also carry `skin` for its own look, sprites and motion, beyond the knobs. Every part takes all of it; the vocabulary's `skin` entry lists the colour roles, fills, sprite slots, motion properties and moments, and the vocabulary's `example_with_skin` is a working one.
+
+```json
+{"parts": {"project-card": {"skin": {
+  "colors": {"surface": ["#FBF7EE", "#1F2A2B"]},
+  "fill": {"gradient": {"kind": "linear", "angle": 160, "stops": [{"at": 0, "color": "#FFFFFF80"}, {"at": 100, "color": "#FFFFFF00"}]}},
+  "sprites": {"seal": "data:image/svg+xml,..."},
+  "motion": {"enter": {"keyframes": [{"at": 0, "opacity": 0, "y": 10}, {"at": 100, "opacity": 1, "y": 0}], "duration": 300}}}}}}
+```
+
+- Colours: a role and `#RRGGBB` or `[light, dark]`; it changes that part alone. Fill: a gradient and/or a pattern drawn behind the content.
+- Sprites: a still image as a `data:` address, placed by a named slot (a corner, an edge strip, a tile, a mascot, a seal, a cursor). Each is at most 16 KiB and all together 40 KiB; an address on the network is refused as `image_refused`.
+- Motion: keyframes of opacity, x, y, scale and rotate for a named moment (`enter`, `idle`, `hover`, `press`, and `new-message` or `success` on the parts that name them). There is no `exit`.
+- Text stays readable: ink must read at 4.5 to 1 on every colour the skin paints, or the preview is refused as `contrast_unsolvable`. Check a picture behind text in the captures yourself.
+- Reduced motion and the device's Calm switch stop every moment and turn `enter` into a fade. A skin Commander cannot use is dropped whole and the part keeps the global look.
+
 ## Paint with CSS
 
 The page is solid canvas until your CSS draws on it. Your CSS is applied after Commander's own styles, so it can restyle anything; the vocabulary's `css` entry lists the stable selectors and the token custom properties to colour with. Use the tokens (`var(--bg-active)`, `var(--color-action)`) and not literal colours, so both schemes stay solved. Scope a rule to one scheme with `html[data-scheme="dark"]`.

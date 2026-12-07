@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { KNOBS, PARTS, knobText, parseParts, parseSurface, partsCss, surfaceProperties } from "./theme-surface";
 import { allowedProperty } from "./theme-paint";
+import table from "../surface-tokens.json";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = (suffix: string) => readdirSync(here).filter(name => name.endsWith(suffix) && !name.endsWith(".test.ts")).map(name => readFileSync(join(here, name), "utf8")).join("\n");
@@ -94,4 +95,8 @@ it("names only parts whose elements exist, and the generated tokens reach every 
 it("lists every knob and part in the design doc's inventory", () => {
   const doc = readFileSync(join(here, "../../docs/design/hub-web/agent-themes.md"), "utf8");
   for (const name of [...Object.keys(KNOBS), ...Object.keys(PARTS)]) expect(doc, `agent-themes.md section 1a lists ${name}`).toContain(`\`${name}\``);
+  const { colors, sprites, motion, patterns } = table.skin;
+  for (const name of [...Object.keys(colors), ...Object.keys(sprites.slots), ...Object.keys(motion.moments), ...Object.keys(motion.props), ...Object.keys(patterns), ...Object.keys(table.parts).flatMap(part => Object.keys((table.parts as Record<string, { moments?: object }>)[part].moments ?? {}))]) {
+    expect(doc, `agent-themes.md section 1b lists the skin hook ${name}`).toContain(`\`${name}\``);
+  }
 });

@@ -105,42 +105,69 @@ Colour was half a look. Every Commander component now draws its corners, edges, 
 
 Every part, the elements it selects and the depth level it draws with. A part may set every knob except the surface-only ones; the knobs a part's elements read are the ones above, so this table is the component to token map:
 
-| Part | Selector | Depth | Covers |
-| --- | --- | --- | --- |
-| `list` | `.conversation-sidebar` | none | The conversation list column. |
-| `list-row` | `.conversation-row` | none | One conversation in the list. |
-| `project-card` | `.project-card` | raised | A project's card in the list. |
-| `badge.unread` | `.conversation-unread` | none | The unread count on a row. |
-| `chip.status` | `.status-chip` | none | Status labels on cards, rows and the team. |
-| `chip` | `.chip` | control | Filter, machine and project chips. |
-| `button` | `.btn` | control | Every button. |
-| `icon-button` | `.icon-button, .btn-icon` | control | Icon-only buttons. |
-| `header` | `.conversation-heading` | raised | The open conversation's header panel. |
-| `context-rail` | `.conversation-context` | raised | The context rail. |
-| `thread` | `.thread` | none | The whole message column. |
-| `bubble.supervisor` | `.thread .turn:not(.you) .bub` | raised | The supervisor's messages. |
-| `bubble.operator` | `.thread .turn.you .bub` | raised | Your messages. |
-| `composer` | `.conversation-composer` | raised | The composer panel. |
-| `field` | `.field-control` | none | Labelled form fields. |
-| `ask` | `.obj.t-a, .pinned-ask` | raised | Needs-you question cards. Their colours stay fixed; their shape and type are yours. |
-| `attention` | `.attention-item` | raised | Attention timeline items. |
-| `work-row` | `.work-row` | none | Work steps in the thread and the worker timeline. |
-| `code-frame` | `.code-frame` | raised | Code and diff frames. |
-| `rich-content` | `.rich-media, .rich-diagram, .rich-attachment, .rich-diff` | raised | Images, diagrams, attachments and diffs in replies. |
-| `palette` | `.command-palette` | none | The command palette. |
-| `dialog` | `dialog` | none | Every dialog. |
-| `sheet` | `.launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet` | none | Full sheets: new session, accounts, appearance, quality. |
-| `menu` | `.accounts-menu, .fleet-ops-menu-items` | none | Pop-up menus. |
-| `toast` | `#toast` | none | The toast. |
-| `emoji-picker` | `.emoji-picker` | none | The emoji picker. |
-| `image-viewer` | `.image-viewer` | none | The image viewer. |
-| `team` | `.team-panel` | raised | The Team panel and its lanes. |
-| `release-firework` | `.release-firework` | none | The release celebration. |
-| `theme-chip` | `.theme-chip` | control | The look control in the list header. |
+| Part | Selector | Depth | Skin moments beyond enter, idle, hover and press | Covers |
+| --- | --- | --- | --- | --- |
+| `list` | `.conversation-sidebar` | none | none | The conversation list column. |
+| `list-row` | `.conversation-row` | none | `new-message` | One conversation in the list. |
+| `project-card` | `.project-card` | raised | none | A project's card in the list. |
+| `badge.unread` | `.conversation-unread` | none | none | The unread count on a row. |
+| `chip.status` | `.status-chip` | none | none | Status labels on cards, rows and the team. |
+| `chip` | `.chip` | control | none | Filter, machine and project chips. |
+| `button` | `.btn` | control | none | Every button. |
+| `icon-button` | `.icon-button, .btn-icon` | control | none | Icon-only buttons. |
+| `header` | `.conversation-heading` | raised | none | The open conversation's header panel. |
+| `context-rail` | `.conversation-context` | raised | none | The context rail. |
+| `thread` | `.thread` | none | none | The whole message column. |
+| `bubble.supervisor` | `.thread .turn:not(.you) .bub` | raised | `new-message` | The supervisor's messages. |
+| `bubble.operator` | `.thread .turn.you .bub` | raised | `new-message` | Your messages. |
+| `composer` | `.conversation-composer` | raised | none | The composer panel. |
+| `field` | `.field-control` | none | none | Labelled form fields. |
+| `ask` | `.obj.t-a, .pinned-ask` | raised | none | Needs-you question cards. Their colours stay fixed; their shape and type are yours. |
+| `attention` | `.attention-item` | raised | none | Attention timeline items. |
+| `work-row` | `.work-row` | none | none | Work steps in the thread and the worker timeline. |
+| `code-frame` | `.code-frame` | raised | none | Code and diff frames. |
+| `rich-content` | `.rich-media, .rich-diagram, .rich-attachment, .rich-diff` | raised | none | Images, diagrams, attachments and diffs in replies. |
+| `palette` | `.command-palette` | none | none | The command palette. |
+| `dialog` | `dialog` | none | none | Every dialog. |
+| `sheet` | `.launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet` | none | none | Full sheets: new session, accounts, appearance, quality. |
+| `menu` | `.accounts-menu, .fleet-ops-menu-items` | none | none | Pop-up menus. |
+| `toast` | `#toast` | none | `success` | The toast. |
+| `emoji-picker` | `.emoji-picker` | none | none | The emoji picker. |
+| `image-viewer` | `.image-viewer` | none | none | The image viewer. |
+| `team` | `.team-panel` | raised | none | The Team panel and its lanes. |
+| `release-firework` | `.release-firework` | none | none | The release celebration. |
+| `theme-chip` | `.theme-chip` | control | none | The look control in the list header. |
+| `crown` | `.project-card-crown, .team-crown` | none | none | The crown line: which session holds a project. |
+| `empty-state` | `.conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot` | none | none | Empty states: no conversations, no attention, no sessions. |
+| `progress` | `.release-progress` | none | none | A release's progress block. |
+| `loading` | `.conversation-loading, .conversation-skeleton, .launch-skeleton` | none | none | Loading states: opening a conversation, the list and the launch sheet filling in. |
 
 Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-themes` skill) is generated from or points at the same table.
 
 **Demo.** `hub-web/fixtures/solved-print-shop.json` turns the knobs the other way: square everything, 3px edges, hard shadows, a typewriter interface with slab titles, wide tracking, heavy weights, loose density, no hover motion, and a roomier, larger composer. `docs/design/hub-web/captures/surface/print-shop-{desktop,phone}-{light,dark}.png` are the specimen under it (1280×800 and 390×844); `default-{desktop,phone}-light.png` are the same page with no theme. Regenerate them with the specimen's `?fixture=theme-specimen&theme=served` address and that fixture served as `preview-theme.json`.
+
+## 1b. Component skins
+
+A part may carry one more key, `skin`: its own colours, a fill, sprites and motion, beyond the global tokens. Every part in the table of section 1a exposes all of it; the vocabulary lives in `hub-web/surface-tokens.json` (`skin`, and each part's `moments`), is checked by `cas-cli/src/theme/skin.rs` and `hub-web/src/theme-skin.ts` (`parseSkin`) and is read to agents by the `theme` tool. `hub-web/fixtures/skin-demo-spec.json` is a theme that uses all three on eleven parts.
+
+```json
+{ "parts": { "project-card": { "skin": {
+  "colors": { "surface": ["#FBF7EE", "#1F2A2B"] },
+  "fill": { "gradient": { "kind": "linear", "angle": 160, "stops": [{ "at": 0, "color": ["#FFFFFF80", "#00000040"] }, { "at": 100, "color": ["#FFFFFF00", "#00000000"] }] } },
+  "sprites": { "seal": "data:image/svg+xml,...", "corner-br": "data:image/svg+xml,..." },
+  "motion": { "enter": { "keyframes": [{ "at": 0, "opacity": 0, "y": 10 }, { "at": 100, "opacity": 1, "y": 0 }], "duration": 300, "easing": "gentle" } }
+} } } }
+```
+
+| Hook | What a theme gives | Placed by |
+| --- | --- | --- |
+| Skin | `colors` (a role, `#RRGGBB` or `[light, dark]`: `surface`, `sunken`, `mark`, `select`, `line`, `edge`, `ink`, `ink2`, `action`, `on-action`, `you`, `on-you`), rebound on that part alone; `fill` (a `linear`, `radial` or `conic` gradient of 2 to 6 stops, and/or a pattern: `stripes`, `dots`, `grid` or `checks`, 4 to 64px) | the part's own selector |
+| Sprites | `sprites`, a still PNG, JPEG, WebP or SVG as a `data:` address, 16 KiB each and 40 KiB together | the slots `mascot`, `seal`, `corner-tl`, `corner-tr`, `corner-bl`, `corner-br`, `edge-top`, `edge-bottom`, `tile`, `cover` and `cursor` |
+| Motion | `motion`, keyframes of `opacity`, `x`, `y` (px), `scale` and `rotate` (deg), 2 to 8 frames, 40 to 800 ms (1 to 8 s for a loop), an easing from the table, repeat up to 3 | the moments `enter`, `idle`, `hover`, `press` on every part, and `new-message`, `success` on the parts that name them (the column of the part table) |
+
+**Rails.** A skin changes no layout (it paints behind the content and moves only the compositor's properties) and loads nothing: a sprite is stored with the theme, an address on the network or a path is refused as `image_refused`, as is a sprite over its size. Ink must read on what a skin paints: the shipped contrast pairs are checked with the part's own colours, and ink is checked against every gradient stop and pattern colour laid over the part's surface (alpha included), in both schemes. A picture behind text is measured by the preview's captures. The skin is refused as `contrast_unsolvable` when ink reads below 4.5 to 1. The page's CSP does not change: images are `data:` addresses and the stylesheet is built from table text. A skin that fails the check on the device is dropped whole, and the part keeps the global tokens; the theme still loads. Under forced colours a skin is not painted.
+
+**Motion yields.** A skin moves only when the system's reduced-motion setting and the device's "Calm" switch (Appearance, Motion; `html[data-calm]`, kept per device) both allow it. Under either, every moment stops and a part's `enter` becomes a 200 ms fade. There is no `exit` moment: a part leaves the page at once, and CSS cannot play a leave.
 
 ## 2. OKLCH contrast solver contract
 

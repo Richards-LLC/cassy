@@ -59,7 +59,7 @@ it("paints a skin only where colour is the theme's to set and moves it only wher
   expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\n@keyframes sk-button-enter \{ 0% \{ opacity: 0; translate: 0px 12px; scale: 0.9; \} 100% \{ opacity: 1; translate: 0px 0px; scale: 1; \} \}/);
   expect(css).toContain(":root:not([data-calm]) :is(.btn):hover { --sk-hover: sk-button-hover 120ms cubic-bezier(0.2, 0, 0, 1) 1 both; }");
   expect(css).toContain("--sk-idle: sk-button-idle 3000ms cubic-bezier(0.2, 0, 0, 1) infinite none;");
-  expect(css).toContain(`${scope} { --sk-fade: skin-fade 200ms linear 1 both; }\n:root[data-calm] :is(.btn) { animation: var(--sk-fade); }`);
+  expect(css).toContain(`${scope} { --sk-fade: skin-fade 200ms linear 1 both; }\n:root[data-calm] :is(.btn) { animation: var(--sk-fade); }\n@media (prefers-reduced-motion: reduce) { ${scope} { animation: var(--sk-fade); } }`);
   expect(css).not.toMatch(/margin|padding|\bwidth|\bheight|display|[^-]position:|@import/);
   expect([...css.matchAll(/url\(([^)]*)\)/g)].every(found => found[1].startsWith('"data:image/'))).toBe(true);
   // A skin without an enter moment has no fade; a part without motion writes none.

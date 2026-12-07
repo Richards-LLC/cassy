@@ -101,6 +101,10 @@ export const PARTS: Readonly<Record<string, { selector: string; view: ViewName }
   "team": { selector: ".team-panel", view: "team-tab" },
   "release-firework": { selector: ".release-firework", view: "release-firework" },
   "theme-chip": { selector: ".theme-chip", view: "theme-specimen" },
+  "crown": { selector: ".project-card-crown, .team-crown", view: "team-tab" },
+  "empty-state": { selector: ".conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot", view: "conversations-unpaired" },
+  "progress": { selector: ".release-progress", view: "team-tab" },
+  "loading": { selector: ".conversation-loading, .conversation-skeleton, .launch-skeleton", view: "conversation-opening" },
 };
 
 /** Reads every visible element's painted look; runs in the page. The result lines up with document order. */

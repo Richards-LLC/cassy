@@ -42,6 +42,8 @@ WEB_INPUTS = (
     'docs/qa/journeys.yaml',
     # Read by hub-web/scripts/generate-tokens.mjs and src/tokens.test.ts.
     'docs/design/design-tokens.json',
+    # Read by hub-web/src/theme-surface.test.ts: the inventory of knobs, parts and skin hooks.
+    'docs/design/hub-web/agent-themes.md',
     # Imported by hub-web/scripts/visual-qa.mjs and the real-hub journeys.
     'scripts/visual-qa.mjs',
     # Run inside the CI Commander step.

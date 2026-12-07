@@ -241,7 +241,7 @@ export function skinRules(part: string, skin: Skin): SkinRules {
     }
   }
   const fade = skin.motion?.enter
-    ? `${scope} { --sk-fade: skin-fade 200ms linear 1 both; }\n:root[data-calm] :is(${selector}) { animation: var(--sk-fade); }\n`
+    ? `${scope} { --sk-fade: skin-fade 200ms linear 1 both; }\n:root[data-calm] :is(${selector}) { animation: var(--sk-fade); }\n@media (prefers-reduced-motion: reduce) { ${scope} { animation: var(--sk-fade); } }\n`
     : "";
   return { paint: declarations.length ? `${scope} { ${declarations.join(" ")} }\n` : "", motion, fade };
 }

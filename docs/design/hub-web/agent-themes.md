@@ -76,7 +76,7 @@ A **theme spec** is what an agent or the Appearance sheet sends. A **solved them
 | `revert` | `to` = `previous` (default) or `default` | `revision`, plus what is now current |
 | `save` | optional `preview_id` to save a local preview, otherwise the current custom theme. Optional `name` and `description` | The active team's Cloud entry with its name, description, author, machine and timestamps. Saving the same name replaces the entry's spec and metadata. |
 | `list` | none | The active team's Cloud entries, ordered by name, with the description and other metadata for each entry. |
-| `celebrate` | `show`: a firework show, or the name of a preset | `seq`, the checked show with every default filled, its `duration_ms` and how many Commander hubs were told. Not a theme: it changes nothing that persists. |
+| `celebrate` | `show`: a firework show, or the name of a preset | `seq`, `name`, `author`, `fired_at`, `shells`, `duration_ms` and `hub_running` (false: no hub is running here, so nothing played). Not a theme: it changes nothing a page keeps. |
 | `apply_from_library` | `name` to preview. After viewing the captures, call again with `name`, `preview_id` and `intent`. | The first call returns the local preview and library metadata. The second applies through `set` when the current library spec still solves to the matching local preview. |
 
 - **Roles.** Any session can call `read` and `preview`. Supervisors and interactive sessions can call `set`, `revert` and `celebrate`. Factory workers get `role_refused`.

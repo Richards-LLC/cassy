@@ -290,6 +290,10 @@ pub fn strip_cas_hooks(settings: &mut serde_json::Value) -> bool {
 /// - PostToolUse and Stop should run on every matching event
 ///
 /// Users can manually add `"once": true` to specific hooks if desired.
+///
+/// Grok reads this same file. It reports `field 'async' is not supported` as a
+/// hook load error for the `async: true` observers and runs them synchronously;
+/// that noise is accepted (cas-9c16), since Claude Code honors the field.
 pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_json::Value {
     // Build hooks config, only including enabled hooks
     let mut hooks = serde_json::Map::new();

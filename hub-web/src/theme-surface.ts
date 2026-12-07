@@ -4,10 +4,13 @@
 // so nothing here names a knob. Every value is re-checked against its bounds, and
 // only table text reaches a stylesheet, never text from the hub.
 import table from "../surface-tokens.json";
+import { MAX_SPRITE_BYTES_TOGETHER, parseSkin, skinRules, skinWeight, type Skin } from "./theme-skin";
 
 export type SurfaceValue = number | string;
 export type SurfaceMap = Readonly<Record<string, SurfaceValue>>;
-export type PartsMap = Readonly<Record<string, SurfaceMap>>;
+/** One part's knobs and, beside them, its skin (theme-skin.ts). */
+export type PartSettings = { readonly skin?: Skin } & Readonly<Record<string, SurfaceValue | Skin | undefined>>;
+export type PartsMap = Readonly<Record<string, PartSettings>>;
 
 interface Knob {
   kind: "int" | "number" | "weight" | "enum" | "font";
@@ -22,7 +25,7 @@ interface Knob {
 }
 
 export const KNOBS: Readonly<Record<string, Knob>> = table.knobs as Record<string, Knob>;
-export const PARTS: Readonly<Record<string, { selector: string; about: string }>> = table.parts;
+export const PARTS: Readonly<Record<string, { selector: string; about: string; moments?: Readonly<Record<string, string>> }>> = table.parts;
 export const ICON_STROKES: readonly number[] = table.icons.strokes;
 export const OVERLAYS: Readonly<Record<string, { shadow: string; backdrop: string }>> = table.overlay;
 export const PACES: Readonly<Record<string, readonly [chrome: number, reveal: number]>> = table.paces as unknown as Record<string, [number, number]>;
@@ -71,10 +74,25 @@ export function parseSurface(value: unknown, part = false): SurfaceMap | undefin
   return entries.every(([name, v]) => knobText(name, v) !== undefined && (!part || KNOBS[name].parts)) ? value as SurfaceMap : undefined;
 }
 
-/** Every named part with allowed knobs, or undefined when any is not. */
+/**
+ * Every named part with allowed knobs, or undefined when any is not. A skin this
+ * build cannot read, or one past the theme's sprite budget, is left off its part:
+ * the part keeps the global tokens and nothing else changes.
+ */
 export function parseParts(value: unknown): PartsMap | undefined {
   if (!isRecord(value)) return undefined;
-  return Object.entries(value).every(([name, knobs]) => Object.hasOwn(PARTS, name) && parseSurface(knobs, true) !== undefined) ? value as PartsMap : undefined;
+  const parts: Record<string, PartSettings> = {};
+  let sprites = 0;
+  for (const [name, settings] of Object.entries(value)) {
+    if (!Object.hasOwn(PARTS, name) || !isRecord(settings)) return undefined;
+    const { skin, ...knobs } = settings;
+    if (parseSurface(knobs, true) === undefined) return undefined;
+    const parsed = skin === undefined ? undefined : parseSkin(name, skin);
+    const kept = parsed && sprites + skinWeight(parsed) <= MAX_SPRITE_BYTES_TOGETHER ? parsed : undefined;
+    if (kept) sprites += skinWeight(kept);
+    parts[name] = { ...knobs as SurfaceMap, ...(kept ? { skin: kept } : {}) };
+  }
+  return parts;
 }
 
 /** The custom properties a surface writes on the page. */
@@ -83,15 +101,23 @@ export function surfaceProperties(surface: SurfaceMap | undefined): [string, str
 }
 
 /**
- * One rule per part that rebinds the same tokens on the part's own elements. The
- * derived tokens (`--fs-*`, `--space-*`, heights) are declared again on every part
- * in tokens.css, so a scale or density set here re-resolves inside the part.
+ * One rule per part that rebinds the same tokens on the part's own elements, then
+ * the parts' skins. The derived tokens (`--fs-*`, `--space-*`, heights) are declared
+ * again on every part in tokens.css, so a scale or density set here re-resolves
+ * inside the part. A skin paints only where forced colours are off, and moves only
+ * where reduced motion allows (theme-skin.ts).
  */
 export function partsCss(parts: PartsMap | undefined): string {
-  return Object.entries(parts ?? {}).map(([part, knobs]) => {
-    const body = surfaceProperties(knobs).map(([property, text]) => `${property}: ${text};`);
+  const entries = Object.entries(parts ?? {});
+  const knobRules = entries.map(([part, { skin: _skin, ...knobs }]) => {
+    const body = surfaceProperties(knobs as SurfaceMap).map(([property, text]) => `${property}: ${text};`);
     // Text takes its family from the element, not from the token, so the part states it.
     if (Object.hasOwn(knobs, "type.ui")) body.push("font-family: var(--font-ui);");
     return body.length ? `${PARTS[part].selector} { ${body.join(" ")} }\n` : "";
   }).join("");
+  const skins = entries.flatMap(([part, { skin }]) => skin ? [skinRules(part, skin)] : []);
+  if (!skins.length) return knobRules;
+  const join = (pick: (rules: (typeof skins)[number]) => string) => skins.map(pick).join("");
+  const moving = join(rules => rules.motion);
+  return `${knobRules}@media (forced-colors: none) {\n${join(rules => rules.paint)}${moving ? `@media (prefers-reduced-motion: no-preference) {\n${moving}}\n` : ""}${join(rules => rules.fade)}}\n`;
 }

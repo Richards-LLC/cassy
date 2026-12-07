@@ -8,7 +8,7 @@ export { parseSolvedTheme };
 
 export function applyTheme(root: HTMLElement, theme: SolvedTheme, plain = false): void {
   for (const [name, value] of Object.entries(themeProperties(theme))) root.style.setProperty(name, value);
-  // Parts and the theme's own CSS; `plain` leaves out the theme's CSS, as the rendered-contrast check needs.
+  // Parts and the theme's own CSS; `plain` leaves out the theme's CSS and the parts' skins, as the rendered-contrast check needs: it blames whatever they paint behind the text.
   if (!plain) paintThemeCss(themeLook(theme));
-  else paintThemeCss(themeLook({ ...theme, css: undefined }));
+  else paintThemeCss(themeLook({ ...theme, css: undefined, parts: theme.parts && Object.fromEntries(Object.entries(theme.parts).map(([part, { skin: _skin, ...knobs }]) => [part, knobs])) }));
 }

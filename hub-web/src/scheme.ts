@@ -17,6 +17,7 @@ export const COLOURWAYS = [
 ] as const;
 export type Colourway = typeof COLOURWAYS[number]["key"];
 const COLOURWAY_KEY = "commander.colourway";
+const CALM_KEY = "commander.calm";
 let colourway: Colourway = COLOURWAYS[0].key;
 export const isColourway = (value: unknown): value is Colourway => COLOURWAYS.some(({ key }) => key === value);
 export const DEFAULT_COLOURWAY: Colourway = COLOURWAYS[0].key;
@@ -96,6 +97,7 @@ export function applyScheme(): Scheme {
     preference = stored === "light" || stored === "dark" ? stored : "system";
     const storedColourway = localStorage.getItem(COLOURWAY_KEY);
     colourway = isColourway(storedColourway) ? storedColourway : COLOURWAYS[0].key;
+    document.documentElement.toggleAttribute("data-calm", localStorage.getItem(CALM_KEY) === "on");
   } catch {
     preference = "system";
   }
@@ -123,6 +125,16 @@ export function setColourway(next: Colourway): void {
 /** Paint an agent theme's allow-listed properties over the chosen colourway. */
 export function setCustomTheme(properties: ThemeProperties, crossfade = false, look?: ThemeLook): void {
   repaint(() => { paintCustom(properties, true, look); }, crossfade);
+}
+
+/** This device's calm switch: a theme's motion becomes a fade (theme-skin.ts). */
+export function calmPreference(): boolean {
+  return document.documentElement.hasAttribute("data-calm");
+}
+
+export function setCalm(on: boolean): void {
+  document.documentElement.toggleAttribute("data-calm", on);
+  try { localStorage.setItem(CALM_KEY, on ? "on" : "off"); } catch { /* Calm lasts for this page. */ }
 }
 
 export function colourwayPreference(): Colourway {

@@ -68,13 +68,14 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   if (!radii.every(px => allowedProperty("--radius-tag", `${px}px`) && Number.isInteger(px))) return undefined;
   const { css, background, surface, parts, scene } = value;
   if (surface !== undefined && !parseSurface(surface)) return undefined;
-  if (parts !== undefined && !parseParts(parts)) return undefined;
+  const readParts = parts === undefined ? undefined : parseParts(parts);
+  if (parts !== undefined && !readParts) return undefined;
   if (css !== undefined && (typeof css !== "string" || css.length > 100_000)) return undefined;
   if (scene !== undefined && (typeof scene !== "string" || scene.length > 100_000)) return undefined;
   if (background !== undefined && !(isRecord(background) && typeof background.id === "string" && /^[0-9a-f]{16}$/.test(background.id) && typeof background.media_type === "string")) return undefined;
   return {
     ...(surface === undefined ? {} : { surface: surface as SurfaceMap }),
-    ...(parts === undefined ? {} : { parts: parts as PartsMap }),
+    ...(readParts === undefined ? {} : { parts: readParts }),
     ...(css === undefined ? {} : { css }),
     ...(scene === undefined ? {} : { scene }),
     ...(background === undefined ? {} : { background: { id: background.id as string, media_type: background.media_type as string } }),

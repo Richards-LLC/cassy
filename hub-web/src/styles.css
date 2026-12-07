@@ -3,12 +3,16 @@
 
 @layer {
   @media (prefers-reduced-motion: reduce) {
-    html[data-theme-css], html[data-theme-css] *, html[data-theme-css]::before, html[data-theme-css]::after, html[data-theme-css] *::before, html[data-theme-css] *::after { animation: none !important; transition: none !important; }
+    html[data-theme-css], html[data-theme-css] *, html[data-theme-css]::before, html[data-theme-css]::after, html[data-theme-css] *::before, html[data-theme-css] *::after { animation: var(--sk-fade, none) !important; transition: none !important; }
   }
   html[data-theme-pace="still"], html[data-theme-pace="still"] *, html[data-theme-pace="still"]::before, html[data-theme-pace="still"]::after, html[data-theme-pace="still"] *::before, html[data-theme-pace="still"] *::after { animation: none !important; transition: none !important; }
   html[data-theme-hidden], html[data-theme-hidden] *, html[data-theme-hidden]::before, html[data-theme-hidden]::after, html[data-theme-hidden] *::before, html[data-theme-hidden] *::after { animation-play-state: paused !important; }
   html[data-theme-ink="hidden"] *, html[data-theme-ink="hidden"] *::before, html[data-theme-ink="hidden"] *::after, html[data-theme-ink="hidden"] *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; }
 }
+
+/* A skinned part with an enter moment fades in under reduced motion or calm instead (theme-skin.ts sets --sk-fade on that part only; the rail above reads it). */
+@property --sk-fade { syntax: "*"; inherits: false; }
+@keyframes skin-fade { from { opacity: 0; } to { opacity: 1; } }
 
 * { box-sizing: border-box; }
 

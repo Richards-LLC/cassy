@@ -470,6 +470,9 @@ const SCENE_PANELS: &str = ".conversation-context, .conversation-context > *, .c
 }
 ";
 
+/// A small paper-seal sprite for `example_with_skin`: a still SVG as a `data:` address.
+const SKIN_SEAL: &str = "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%2710.5%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.5%27%20stroke-dasharray=%272%202%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%277%27%20fill=%27%232F6F73%27%20fill-opacity=%27.18%27/%3E%3Cpath%20d=%27M12%206.5l1.6%203.4%203.7.5-2.7%202.6.7%203.7L12%2014.9%208.7%2016.7l.7-3.7L6.7%2010.4l3.7-.5z%27%20fill=%27%232F6F73%27/%3E%3C/svg%3E";
+
 /// Where each role paints, the bounds a spec must keep, and the pairs the
 /// solver guarantees, so a spec can be written without guessing.
 fn vocabulary() -> Value {
@@ -512,7 +515,7 @@ fn vocabulary() -> Value {
             "roles": "optional overrides per scheme (light, dark) of the roles above; each is re-solved for contrast and every move is reported",
             "radius": "whole px: container, control and tag, held to the radius.* ranges in `surface`; a surface radius knob replaces the field",
             "surface": "optional {knob: value} for the surface beyond colour: shape, type, density, depth, motion and icons; see `surface` for every knob, its range and default",
-            "parts": "optional {part: {knob: value}}: the same knobs on one named part, such as a badge, the buttons or the composer; see `surface` for the part names",
+            "parts": "optional {part: {knob: value}}: the same knobs on one named part, such as a badge, the buttons or the composer; see `surface` for the part names. A part may also carry `skin`: its own colours, fill, sprites and motion; see `surface` and example_with_skin",
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
@@ -559,6 +562,25 @@ fn vocabulary() -> Value {
             "surface": {"border.width": 3, "radius.container": 0, "radius.control": 0, "radius.tag": 0, "radius.pill": 0, "shadow.raised": "hard", "shadow.control": "hard", "type.ui": "typewriter", "type.weight.regular": 500},
             "parts": {"badge.unread": {"radius.tag": 4}, "composer": {"density": 1.2}},
         },
+        "example_with_skin": {
+            "name": "Paper stage",
+            "seeds": {"canvas": "#F3EEE4", "accent": "#2F6F73"},
+            "parts": {
+                "project-card": {"skin": {
+                    "fill": {"gradient": {"kind": "linear", "angle": 160, "stops": [{"at": 0, "color": ["#FFFFFF80", "#00000040"]}, {"at": 100, "color": ["#FFFFFF00", "#00000000"]}]}},
+                    "sprites": {"seal": SKIN_SEAL},
+                    "motion": {
+                        "enter": {"keyframes": [{"at": 0, "opacity": 0, "y": 10}, {"at": 100, "opacity": 1, "y": 0}], "duration": 300, "easing": "gentle"},
+                        "hover": {"keyframes": [{"at": 0, "y": 0}, {"at": 100, "y": -3}], "duration": 160, "easing": "snappy"},
+                    },
+                }},
+                "button": {"skin": {
+                    "colors": {"action": ["#2A5F63", "#8FCBCF"], "on-action": ["#FFFFFF", "#06201F"]},
+                    "motion": {"press": {"keyframes": [{"at": 0, "scale": 1}, {"at": 100, "scale": 0.96}], "duration": 80, "easing": "snappy"}},
+                }},
+                "toast": {"skin": {"motion": {"success": {"keyframes": [{"at": 0, "scale": 0.92}, {"at": 60, "scale": 1.03}, {"at": 100, "scale": 1}], "duration": 360, "easing": "springy"}}}},
+            },
+        },
         "example_with_css": {
             "name": "Rose waves",
             "seeds": {"canvas": "#F6E8EC", "accent": "#C2416B"},
@@ -603,6 +625,15 @@ mod tests {
         Author { name: "agile-hawk-33".into(), role: role.into() }
     }
 
+    /// What a finished capture run hands back: the four captures capture.rs plans, one per viewport and scheme.
+    fn shots(unreadable: Vec<PairCheck>) -> Shots {
+        let captures = capture::Viewport::ALL
+            .into_iter()
+            .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")) }))
+            .collect();
+        Shots { captures, unreadable }
+    }
+
     fn forest() -> Value {
         json!({
             "name": "Harbour",
@@ -632,7 +663,7 @@ mod tests {
             spec["css"] = json!(ROSE_WAVES);
             spec
         };
-        let looked = |unreadable: Vec<PairCheck>| move |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable });
+        let looked = |unreadable: Vec<PairCheck>| move |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(unreadable));
 
         assert_eq!(code(themes.set(agent("supervisor"), SetRequest { spec: true, ..requested("") }, at(0))), RefusalCode::PreviewRequired);
         assert_eq!(code(themes.set(agent("supervisor"), requested("0123456789abcdef"), at(0))), RefusalCode::PreviewRequired);
@@ -666,6 +697,7 @@ mod tests {
         assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(35))), RefusalCode::PreviewRequired);
         let seen = themes.preview_with(waves(), at(36), looked(Vec::new())).unwrap();
         assert_eq!(seen.preview_id, unseen.preview_id);
+        assert_eq!(seen.captures.as_ref().map(Vec::len), Ok(4));
         assert_eq!(code(themes.set(agent("worker"), requested(&seen.preview_id), at(37))), RefusalCode::RoleRefused);
         let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(37)).unwrap();
         assert_eq!(set["seen_captures"], true);
@@ -677,7 +709,7 @@ mod tests {
     #[test]
     fn vocabulary_examples_solve() {
         let vocabulary = vocabulary();
-        for example in ["example", "example_with_css", "example_with_surface"] {
+        for example in ["example", "example_with_css", "example_with_surface", "example_with_skin"] {
             let spec: ThemeSpec = serde_json::from_value(vocabulary[example].clone()).unwrap();
             solve(&spec).unwrap_or_else(|refusal| panic!("{example}: {refusal}"));
         }
@@ -690,7 +722,7 @@ mod tests {
     #[test]
     fn the_example_scenes_preview_as_written_and_are_never_set_unseen() {
         let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
-        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable: Vec::new() });
+        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
 
         for (key, scene) in [("example_with_scene", BLUSTERY_DAY_SCENE), ("example_with_weather", RAIN_WALK_SCENE)] {
             let temp = tempfile::tempdir().unwrap();
@@ -744,7 +776,7 @@ mod tests {
     fn a_still_background_image_is_kept_by_the_hub() {
         let temp = tempfile::tempdir().unwrap();
         let themes = Themes::new(&temp.path().join("hub"));
-        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable: Vec::new() });
+        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
         let image = temp.path().join("dusk.jpg");
         let with = |bytes: &[u8], shown: bool| {
             std::fs::write(&image, bytes).unwrap();

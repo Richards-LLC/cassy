@@ -1,0 +1,561 @@
+{
+  "name": "Paper stage",
+  "seeds": {
+    "canvas": "#F3EEE4",
+    "accent": "#2F6F73"
+  },
+  "radius": {
+    "container": 14,
+    "control": 8,
+    "tag": 4
+  },
+  "shadow": "soft",
+  "motion": {
+    "pace": "standard",
+    "easing": "gentle",
+    "effects": [
+      "crossfade"
+    ]
+  },
+  "parts": {
+    "project-card": {
+      "skin": {
+        "fill": {
+          "gradient": {
+            "kind": "linear",
+            "angle": 160,
+            "stops": [
+              {
+                "at": 0,
+                "color": [
+                  "#FFFFFF80",
+                  "#00000040"
+                ]
+              },
+              {
+                "at": 60,
+                "color": [
+                  "#FFFFFF20",
+                  "#00000010"
+                ]
+              },
+              {
+                "at": 100,
+                "color": [
+                  "#FFFFFF00",
+                  "#00000000"
+                ]
+              }
+            ]
+          }
+        },
+        "sprites": {
+          "seal": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%2710.5%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.5%27%20stroke-dasharray=%272%202%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%277%27%20fill=%27%232F6F73%27%20fill-opacity=%27.18%27/%3E%3Cpath%20d=%27M12%206.5l1.6%203.4%203.7.5-2.7%202.6.7%203.7L12%2014.9%208.7%2016.7l.7-3.7L6.7%2010.4l3.7-.5z%27%20fill=%27%232F6F73%27/%3E%3C/svg%3E",
+          "corner-br": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2028%2028%27%3E%3Cpath%20d=%27M26%202v17q0%207-7%207H2%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.6%27%20stroke-linecap=%27round%27/%3E%3Ccircle%20cx=%2719%27%20cy=%2719%27%20r=%271.8%27%20fill=%27%23D45D87%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "enter": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "y": 10,
+                "scale": 0.98
+              },
+              {
+                "at": 100,
+                "opacity": 1,
+                "y": 0,
+                "scale": 1
+              }
+            ],
+            "duration": 300,
+            "easing": "gentle"
+          },
+          "hover": {
+            "keyframes": [
+              {
+                "at": 0,
+                "y": 0
+              },
+              {
+                "at": 100,
+                "y": -3
+              }
+            ],
+            "duration": 160,
+            "easing": "snappy"
+          }
+        }
+      }
+    },
+    "list-row": {
+      "skin": {
+        "fill": {
+          "pattern": {
+            "name": "dots",
+            "color": [
+              "#FFFFFF70",
+              "#00000030"
+            ],
+            "size": 14
+          }
+        },
+        "sprites": {
+          "corner-tr": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2028%2028%27%3E%3Cpath%20d=%27M26%2026V9Q26%202%2019%202H2%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.6%27%20stroke-linecap=%27round%27/%3E%3Ccircle%20cx=%2719%27%20cy=%279%27%20r=%271.8%27%20fill=%27%23D45D87%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "new-message": {
+            "keyframes": [
+              {
+                "at": 0,
+                "scale": 1
+              },
+              {
+                "at": 40,
+                "scale": 1.025
+              },
+              {
+                "at": 100,
+                "scale": 1
+              }
+            ],
+            "duration": 520,
+            "easing": "gentle",
+            "repeat": 2
+          },
+          "hover": {
+            "keyframes": [
+              {
+                "at": 0,
+                "x": 0
+              },
+              {
+                "at": 100,
+                "x": 3
+              }
+            ],
+            "duration": 140,
+            "easing": "snappy"
+          }
+        }
+      }
+    },
+    "bubble.supervisor": {
+      "skin": {
+        "fill": {
+          "gradient": {
+            "kind": "linear",
+            "angle": 135,
+            "stops": [
+              {
+                "at": 0,
+                "color": [
+                  "#FFFFFF60",
+                  "#00000030"
+                ]
+              },
+              {
+                "at": 100,
+                "color": [
+                  "#FFFFFF00",
+                  "#00000000"
+                ]
+              }
+            ]
+          }
+        },
+        "sprites": {
+          "corner-tl": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2028%2028%27%3E%3Cpath%20d=%27M2%2026V9Q2%202%209%202h17%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.6%27%20stroke-linecap=%27round%27/%3E%3Ccircle%20cx=%279%27%20cy=%279%27%20r=%271.8%27%20fill=%27%23D45D87%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "new-message": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "scale": 0.92,
+                "y": 6
+              },
+              {
+                "at": 60,
+                "opacity": 1,
+                "scale": 1.03,
+                "y": 0
+              },
+              {
+                "at": 100,
+                "scale": 1
+              }
+            ],
+            "duration": 360,
+            "easing": "springy"
+          }
+        }
+      }
+    },
+    "bubble.operator": {
+      "skin": {
+        "colors": {
+          "you": [
+            "#D4EEF0",
+            "#0F4B50"
+          ],
+          "on-you": [
+            "#1B1812",
+            "#F1ECE2"
+          ]
+        },
+        "sprites": {
+          "corner-br": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2028%2028%27%3E%3Cpath%20d=%27M26%202v17q0%207-7%207H2%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.6%27%20stroke-linecap=%27round%27/%3E%3Ccircle%20cx=%2719%27%20cy=%2719%27%20r=%271.8%27%20fill=%27%23D45D87%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "new-message": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "x": 18
+              },
+              {
+                "at": 100,
+                "opacity": 1,
+                "x": 0
+              }
+            ],
+            "duration": 280,
+            "easing": "gentle"
+          }
+        }
+      }
+    },
+    "button": {
+      "skin": {
+        "colors": {
+          "action": [
+            "#2A5F63",
+            "#8FCBCF"
+          ],
+          "on-action": [
+            "#FFFFFF",
+            "#06201F"
+          ]
+        },
+        "sprites": {
+          "cursor": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%2724%27%20height=%2724%27%20viewBox=%270%200%2024%2024%27%3E%3Cpath%20d=%27M2%202l8%2020%203-8%208-3z%27%20fill=%27%23D45D87%27%20stroke=%27white%27%20stroke-width=%271.4%27%20stroke-linejoin=%27round%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "hover": {
+            "keyframes": [
+              {
+                "at": 0,
+                "scale": 1
+              },
+              {
+                "at": 100,
+                "scale": 1.04
+              }
+            ],
+            "duration": 140,
+            "easing": "snappy"
+          },
+          "press": {
+            "keyframes": [
+              {
+                "at": 0,
+                "scale": 1
+              },
+              {
+                "at": 100,
+                "scale": 0.96
+              }
+            ],
+            "duration": 80,
+            "easing": "snappy"
+          }
+        }
+      }
+    },
+    "badge.unread": {
+      "skin": {
+        "colors": {
+          "action": [
+            "#2A5F63",
+            "#8FCBCF"
+          ],
+          "on-action": [
+            "#FFFFFF",
+            "#06201F"
+          ]
+        },
+        "motion": {
+          "idle": {
+            "keyframes": [
+              {
+                "at": 0,
+                "scale": 1
+              },
+              {
+                "at": 50,
+                "scale": 1.12
+              },
+              {
+                "at": 100,
+                "scale": 1
+              }
+            ],
+            "duration": 2400,
+            "easing": "gentle"
+          }
+        }
+      }
+    },
+    "composer": {
+      "skin": {
+        "fill": {
+          "pattern": {
+            "name": "stripes",
+            "color": [
+              "#FFFFFF50",
+              "#00000020"
+            ],
+            "size": 16
+          }
+        },
+        "sprites": {
+          "edge-top": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2010%27%3E%3Cpath%20d=%27M0%200h40v2c-5%200-5%207-10%207S25%202%2020%202%2015%209%2010%209%205%202%200%202z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.35%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "enter": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "y": 10,
+                "scale": 0.98
+              },
+              {
+                "at": 100,
+                "opacity": 1,
+                "y": 0,
+                "scale": 1
+              }
+            ],
+            "duration": 300,
+            "easing": "gentle"
+          }
+        }
+      }
+    },
+    "empty-state": {
+      "skin": {
+        "fill": {
+          "pattern": {
+            "name": "dots",
+            "color": [
+              "#FFFFFF70",
+              "#00000030"
+            ],
+            "size": 18
+          }
+        },
+        "sprites": {
+          "mascot": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2064%2048%27%3E%3Cpath%20d=%27M4%2030h56l-9%2014H13z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3Cpath%20d=%27M32%204v26%27%20stroke=%27%232F6F73%27%20stroke-width=%272%27/%3E%3Cpath%20d=%27M34%206l18%2021H34z%27%20fill=%27%23D45D87%27%20fill-opacity=%27.4%27/%3E%3Cpath%20d=%27M30%2010L16%2027h14z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3C/svg%3E",
+          "tile": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2040%27%3E%3Ccircle%20cx=%278%27%20cy=%278%27%20r=%271.5%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3Ccircle%20cx=%2728%27%20cy=%2724%27%20r=%271.5%27%20fill=%27%23D45D87%27%20fill-opacity=%27.3%27/%3E%3Cpath%20d=%27M30%206l1%202%202%201-2%201-1%202-1-2-2-1%202-1z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.25%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "enter": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "y": 10,
+                "scale": 0.98
+              },
+              {
+                "at": 100,
+                "opacity": 1,
+                "y": 0,
+                "scale": 1
+              }
+            ],
+            "duration": 300,
+            "easing": "gentle"
+          },
+          "idle": {
+            "keyframes": [
+              {
+                "at": 0,
+                "y": 0
+              },
+              {
+                "at": 50,
+                "y": -4
+              },
+              {
+                "at": 100,
+                "y": 0
+              }
+            ],
+            "duration": 4000,
+            "easing": "gentle"
+          }
+        }
+      }
+    },
+    "crown": {
+      "skin": {
+        "fill": {
+          "gradient": {
+            "kind": "radial",
+            "stops": [
+              {
+                "at": 0,
+                "color": [
+                  "#FFFFFF70",
+                  "#00000030"
+                ]
+              },
+              {
+                "at": 100,
+                "color": [
+                  "#FFFFFF00",
+                  "#00000000"
+                ]
+              }
+            ]
+          }
+        },
+        "sprites": {
+          "seal": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%2710.5%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.5%27%20stroke-dasharray=%272%202%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%277%27%20fill=%27%232F6F73%27%20fill-opacity=%27.18%27/%3E%3Cpath%20d=%27M12%206.5l1.6%203.4%203.7.5-2.7%202.6.7%203.7L12%2014.9%208.7%2016.7l.7-3.7L6.7%2010.4l3.7-.5z%27%20fill=%27%232F6F73%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "idle": {
+            "keyframes": [
+              {
+                "at": 0,
+                "rotate": -3
+              },
+              {
+                "at": 50,
+                "rotate": 3
+              },
+              {
+                "at": 100,
+                "rotate": -3
+              }
+            ],
+            "duration": 3200,
+            "easing": "gentle"
+          }
+        }
+      }
+    },
+    "toast": {
+      "skin": {
+        "fill": {
+          "gradient": {
+            "kind": "linear",
+            "angle": 90,
+            "stops": [
+              {
+                "at": 0,
+                "color": [
+                  "#FFFFFF60",
+                  "#00000030"
+                ]
+              },
+              {
+                "at": 100,
+                "color": [
+                  "#FFFFFF00",
+                  "#00000000"
+                ]
+              }
+            ]
+          }
+        },
+        "sprites": {
+          "seal": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%2710.5%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.5%27%20stroke-dasharray=%272%202%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%277%27%20fill=%27%232F6F73%27%20fill-opacity=%27.18%27/%3E%3Cpath%20d=%27M12%206.5l1.6%203.4%203.7.5-2.7%202.6.7%203.7L12%2014.9%208.7%2016.7l.7-3.7L6.7%2010.4l3.7-.5z%27%20fill=%27%232F6F73%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "enter": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "x": 18
+              },
+              {
+                "at": 100,
+                "opacity": 1,
+                "x": 0
+              }
+            ],
+            "duration": 280,
+            "easing": "gentle"
+          },
+          "success": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "scale": 0.92,
+                "y": 6
+              },
+              {
+                "at": 60,
+                "opacity": 1,
+                "scale": 1.03,
+                "y": 0
+              },
+              {
+                "at": 100,
+                "scale": 1
+              }
+            ],
+            "duration": 360,
+            "easing": "springy"
+          }
+        }
+      }
+    },
+    "sheet": {
+      "skin": {
+        "fill": {
+          "pattern": {
+            "name": "grid",
+            "color": [
+              "#FFFFFF40",
+              "#00000018"
+            ],
+            "size": 24
+          }
+        },
+        "sprites": {
+          "edge-top": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2010%27%3E%3Cpath%20d=%27M0%200h40v2c-5%200-5%207-10%207S25%202%2020%202%2015%209%2010%209%205%202%200%202z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.35%27/%3E%3C/svg%3E"
+        },
+        "motion": {
+          "enter": {
+            "keyframes": [
+              {
+                "at": 0,
+                "opacity": 0,
+                "y": 10,
+                "scale": 0.98
+              },
+              {
+                "at": 100,
+                "opacity": 1,
+                "y": 0,
+                "scale": 1
+              }
+            ],
+            "duration": 300,
+            "easing": "gentle"
+          }
+        }
+      }
+    }
+  }
+}

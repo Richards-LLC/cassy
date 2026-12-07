@@ -4710,7 +4710,11 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
-  - hub-web/src/release-firework.css
+  - hub-web/src/firework-pattern.ts
+  - hub-web/src/firework-paint.ts
+  - hub-web/src/firework-show.ts
+  - hub-web/src/firework-show.css
+  - hub-web/firework-show.json
   - hub-web/src/project-lanes.ts
   - hub-web/src/supervisor-version.brief.md
   - hub-web/src/app-switcher.ts

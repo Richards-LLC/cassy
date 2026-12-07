@@ -153,7 +153,7 @@ impl SyncQueue {
                     last_error=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_error END,
                     last_outcome=CASE
                         WHEN last_reason='revision_conflict' AND entity_type='task'
-                            AND json_extract(?2, '$.status')='awaiting_merge' THEN 'reconciled'
+                            AND json_extract(payload, '$.status')='awaiting_merge' THEN 'reconciled'
                         WHEN last_reason='revision_conflict' THEN NULL ELSE last_outcome END,
                     last_reason=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_reason END
                  WHERE id=?1",

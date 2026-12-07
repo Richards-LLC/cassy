@@ -5,7 +5,7 @@ mod common;
 
 use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncQueue, TeamProject};
 use cas::store::{self, TaskStore};
-use cas::types::{Task, TaskStatus};
+use cas::types::{Priority, Task, TaskStatus};
 use common::TEST_TEAM;
 use std::sync::{Arc, Mutex};
 use wiremock::{
@@ -84,6 +84,13 @@ impl Fixture {
         cloud.notes = "[2026-11-22 16:00] merge owner's independent note".into();
         if cloud.is_terminal() {
             cloud.closed_at = Some(cloud.updated_at);
+            // This fixture's negative controls close a different delivery.
+            // Completion of this builder's own anchor is covered separately.
+            cloud.deliverables.record_park(
+                Some("factory/other-worker"),
+                Some(&"b".repeat(40)),
+                Some("other-worker"),
+            );
         }
         let remote = Arc::new(Mutex::new((cloud, 8)));
         let writing = Arc::clone(&remote);
@@ -194,6 +201,14 @@ impl Fixture {
             )
             .unwrap()
     }
+
+    fn append_local_note(&self, note: &str) {
+        let config = CloudConfig::load_from_cas_dir(self.root.path()).unwrap();
+        store::SyncingTaskStore::new(Arc::clone(&self.tasks), Arc::clone(&self.queue))
+            .with_cloud_config(Arc::new(config))
+            .append_note("cas-revision-park", note)
+            .unwrap();
+    }
 }
 
 #[tokio::test]
@@ -280,6 +295,124 @@ async fn stale_park_crosses_consumed_cursor_and_delivers_in_one_sync() {
                 Some("factory/parking-worker")
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn same_anchor_close_review_or_hold_is_adopted_and_local_note_is_delivered() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for team in [true, false] {
+        for status in [
+            TaskStatus::Closed,
+            TaskStatus::Cancelled,
+            TaskStatus::AwaitingMerge,
+            TaskStatus::Blocked,
+        ] {
+            let fixture = Fixture::new(team, true, Some(TaskStatus::Open)).await;
+            let mut cloud = fixture.tasks.get("cas-revision-park").unwrap();
+            cloud.status = status;
+            cloud.updated_at = "2026-11-22T16:00:00Z".parse().unwrap();
+            cloud.notes = "[2026-11-22 16:00] lead reviewed this delivery".into();
+            cloud.review_dispatch_id = Some("vdispatch-same-anchor".into());
+            if cloud.is_terminal() {
+                cloud.closed_at = Some(cloud.updated_at);
+                cloud.close_reason = Some("Lead completed this exact delivery".into());
+                cloud.deliverables.green_merge_commit = Some("c".repeat(40));
+            }
+            let expected = cloud.clone();
+            fixture.remote.lock().unwrap().0 = cloud;
+            // The builder's later row clock must not hide a same-delivery
+            // decision carried by the newer Cloud revision.
+            let note = "[2026-11-22 16:30] builder's note after the lead decision";
+            fixture.append_local_note(note);
+            let result = fixture.sync();
+            let received = fixture.tasks.get("cas-revision-park").unwrap();
+            assert_eq!(received.status, status, "team={team}: {result:?}");
+            assert_eq!(received.review_dispatch_id, expected.review_dispatch_id);
+            assert_eq!(received.closed_at, expected.closed_at);
+            assert_eq!(
+                received.deliverables.green_merge_commit,
+                expected.deliverables.green_merge_commit
+            );
+            let remote = fixture.remote.lock().unwrap();
+            assert_eq!(remote.0.status, status);
+            assert_eq!(remote.0.review_dispatch_id, expected.review_dispatch_id);
+            assert!(remote.0.notes.contains(note));
+            assert!(remote.0.notes.contains("lead reviewed this delivery"));
+            assert_eq!(remote.1, 9);
+            assert!(fixture.queue.list_all(100).unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn replayed_park_preserves_cloud_body_edits_and_existing_execution_state() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for team in [true, false] {
+        let fixture = Fixture::new(team, true, Some(TaskStatus::Open)).await;
+        let mut cloud = fixture.remote.lock().unwrap().0.clone();
+        cloud.title = "Lead edited the title".into();
+        cloud.description = "Lead edited the description".into();
+        cloud.assignee = Some("lead-assigned-worker".into());
+        cloud.priority = Priority::CRITICAL;
+        cloud.labels = vec!["lead-label".into()];
+        cloud.execution_note = Some("characterization-first".into());
+        cloud.review_dispatch_id = Some("vdispatch-lead-edit".into());
+        cloud.deliverables.files_changed = vec!["lead-proof.json".into()];
+        // Exercise both the lifecycle-timestamp skip and the delivery skip.
+        if !team {
+            cloud.updated_at = "2026-11-22T16:00:00Z".parse().unwrap();
+        }
+        let expected = cloud.clone();
+        fixture.remote.lock().unwrap().0 = cloud;
+        let state = serde_json::json!({"merge_hold": {
+            "owner":"lead", "reason":"External review", "until":"2026-11-22T18:00:00Z",
+            "supervisor":"lead", "anchor":"a".repeat(40)
+        }});
+        // Execution state is a separate local table, absent from Task's wire
+        // schema. Recovery must leave that existing authority untouched.
+        fixture
+            .tasks
+            .patch_execution_state("cas-revision-park", &state)
+            .unwrap();
+        let note = "[2026-11-22 16:30] builder note to preserve";
+        fixture.append_local_note(note);
+        fixture.sync();
+        let remote = fixture.remote.lock().unwrap();
+        let received = fixture.tasks.get("cas-revision-park").unwrap();
+        for task in [&received, &remote.0] {
+            assert_eq!(task.status, TaskStatus::AwaitingMerge);
+            assert_eq!(task.title, expected.title);
+            assert_eq!(task.description, expected.description);
+            assert_eq!(task.assignee, expected.assignee);
+            assert_eq!(task.priority, expected.priority);
+            assert_eq!(task.labels, expected.labels);
+            assert_eq!(task.execution_note, expected.execution_note);
+            assert_eq!(task.review_dispatch_id, expected.review_dispatch_id);
+            assert_eq!(
+                task.deliverables.files_changed,
+                expected.deliverables.files_changed
+            );
+            assert_eq!(
+                task.deliverables.factory_branch_anchor.as_deref(),
+                Some("a".repeat(40).as_str())
+            );
+            assert_eq!(
+                task.deliverables.parked_branch.as_deref(),
+                Some("factory/parking-worker")
+            );
+            assert!(task.notes.contains(note));
+            assert!(task.notes.contains("merge owner's independent note"));
+        }
+        assert_eq!(remote.1, 9);
+        assert!(fixture.queue.list_all(100).unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .tasks
+                .get_execution_state("cas-revision-park")
+                .unwrap(),
+            Some(state)
+        );
     }
 }
 

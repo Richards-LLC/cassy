@@ -2221,13 +2221,14 @@ impl CloudSyncer {
             if local.status == TaskStatus::AwaitingMerge
                 && incoming_is_owner && !origins_differ
                 && self.queue.task_has_revision_conflict(&task.id)?
-                && !local.lifecycle_matches(&task)
-                && !(matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
-                    && task.deliverables.delivery_cycle <= local.deliverables.delivery_cycle
-                    && !has_explicit_remote_reopen(&local, &task))
+                && (task.deliverables.delivery_cycle > local.deliverables.delivery_cycle
+                    || has_explicit_remote_reopen(&local, &task)
+                    || (task.deliverables.factory_branch_anchor != local.deliverables.factory_branch_anchor
+                        && (task.deliverables.factory_branch_anchor.is_some()
+                            || !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress))))
             {
-                // A newer revision can carry a competing close, cancel or
-                // rework decision. It is not permission to replay our park.
+                // Only a different delivery or explicit rework conflicts with
+                // this park. A close, review or hold for this delivery can land.
                 self.record_task_lifecycle_conflict(&local, &task, "revision_lifecycle_conflict")?;
                 return Ok(UpsertResult::Skipped("revision_lifecycle_conflict"));
             }
@@ -2340,9 +2341,25 @@ impl CloudSyncer {
         // a concurrent mutation. It is not a settled local-wins decision and
         // must stay an explicit conflict until that authority permits a pull.
         if can_reconcile {
-            let mut merged = local.clone();
+            let replay_park = local.status == TaskStatus::AwaitingMerge
+                && self.queue.task_has_revision_conflict(&remote.id)?;
+            let mut merged = if replay_park { remote.clone() } else { local.clone() };
+            if replay_park && matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress) {
+                // Replay only the builder's park onto the current Cloud body.
+                // Assignment, content and review fields stay remote.
+                merged.status = local.status;
+                merged.branch = local.branch.clone();
+                merged.pending_verification = local.pending_verification;
+                merged.pending_worktree_merge = local.pending_worktree_merge;
+                merged.deliverables.factory_branch_anchor = local.deliverables.factory_branch_anchor.clone();
+                merged.deliverables.parked_branch = local.deliverables.parked_branch.clone();
+                merged.deliverables.parked_close_reason = local.deliverables.parked_close_reason.clone();
+                merged.deliverables.delivery_cycle = local.deliverables.delivery_cycle;
+            }
             merged.notes = merge_task_notes(&local.notes, &remote.notes);
-            if merged.notes != local.notes && store.update_from_sync(&merged, &local)?.is_none() {
+            if (replay_park || merged.notes != local.notes)
+                && store.update_from_sync(&merged, &local)?.is_none()
+            {
                 self.queue.park_revision_conflicts(EntityType::Task, &remote.id, self.config.max_retries)?;
                 result.errors.push(format!("revision_reconciliation_required: task {}; local row changed during notes reconciliation", remote.id));
                 return Ok(());

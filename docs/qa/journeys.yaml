@@ -5235,6 +5235,7 @@ journeys:
   - hub-web/src/theme-paint.ts
   - hub-web/src/theme-css.ts
   - hub-web/src/theme-chip.ts
+  - hub-web/src/theme-surface.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css
   - hub-web/src/appearanceFonts.ts

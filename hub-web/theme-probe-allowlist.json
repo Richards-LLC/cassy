@@ -10,6 +10,11 @@
       "reason": "Provider marks are the provider's own brand colours."
     },
     {
+      "selector": ".emoji-text",
+      "properties": ["font"],
+      "reason": "Emoji are drawn by the system's colour-emoji face; no theme typeface has those glyphs."
+    },
+    {
       "selector": ".transcript-line span",
       "properties": ["color"],
       "reason": "Terminal ANSI colours arrive with the transcript text, not from the interface."

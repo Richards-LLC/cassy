@@ -6,7 +6,6 @@
       "/^(?!--)/": [
         "/#[0-9a-f]{3,8}\\b/i",
         "/\\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\\(/i",
-        "/var\\(--font-display/",
         "/(?<!sans-)\\bserif\\b/i"
       ],
       "/^border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius$/": ["/[\\d.]+(?:px|rem|em|%|ch|vw|vh|vmin|vmax)/i"],
@@ -16,7 +15,7 @@
       "/^border-(?:left|inline-start)(?:-width|-color|-style)?$/": [
         "0",
         "none",
-        "/^var\\(--line-width\\) solid (?:var\\(--line-(?:subtle|strong)\\)|CanvasText)$/"
+        "/^var\\(--line-width\\) var\\(--line-style\\) (?:var\\(--line-(?:subtle|strong)\\)|CanvasText)$/"
       ],
       "/^(?:-webkit-)?box-shadow$/": ["none", "/^var\\(--shadow-[\\w-]+\\)$/"]
     }

@@ -189,12 +189,23 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
   await page.evaluate(async () => {
     await document.fonts.ready;
     // Late chunks (diagrams, highlighting) add elements; wait for the tree to stop changing.
-    await new Promise<void>(resolve => {
+    const settle = () => new Promise<void>(resolve => {
       let timer = setTimeout(done, 250);
       const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, 250); });
       observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
       function done() { observer.disconnect(); resolve(); }
     });
+    await settle();
+    // A preview loads when it first scrolls into view, and a larger theme pushes it out of view: bring each into view so both looks load the same previews.
+    // The thread that was at its end goes back to its end, which a loaded preview has moved.
+    const scrolled = new Map<Element, number>();
+    for (const preview of document.querySelectorAll("commander-media-preview")) {
+      for (let box = preview.parentElement; box; box = box.parentElement) if (box.scrollHeight > box.clientHeight && !scrolled.has(box)) scrolled.set(box, box.scrollTop + box.clientHeight >= box.scrollHeight - 1 ? Infinity : box.scrollTop);
+      preview.scrollIntoView({ block: "center" });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    for (const [box, top] of scrolled) box.scrollTop = top === Infinity ? box.scrollHeight : top;
+    await settle();
   });
   for (const entry of exceptions) if (!entry.reason.trim()) throw new Error(`theme-probe-allowlist.json: "${exceptionName(entry)}" has no reason`);
   return page.evaluate(readLooks, [byElement.map(entry => entry.selector), heldTokens] as const);
@@ -205,7 +216,8 @@ type Offence = { index: number; unchanged: string[] };
 /** The elements that paint something in `base` and paint the same thing in `themed`; `strict` ignores the transitional entries. */
 export function unresponsive(base: (Look | null)[], themed: (Look | null)[], strict = false): Offence[] {
   if (base.length !== themed.length || base.some((look, index) => look?.tag !== themed[index]?.tag)) {
-    throw new Error("the specimen renders different elements under the probe theme; the comparison needs one tree");
+    const at = base.findIndex((look, index) => look?.tag !== themed[index]?.tag);
+    throw new Error(`the specimen renders different elements under the probe theme (${base.length} against ${themed.length}${at < 0 ? "" : `, first at ${at}: ${base[at]?.tag} against ${themed[at]?.tag}`}); the comparison needs one tree`);
   }
   const offences: Offence[] = [];
   base.forEach((a, index) => {

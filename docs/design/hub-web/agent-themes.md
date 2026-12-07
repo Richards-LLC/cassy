@@ -39,19 +39,107 @@ A **theme spec** is what an agent or the Appearance sheet sends. A **solved them
 | `name` | text | 1 to 40 characters, no newlines |
 | `seeds.canvas`, `seeds.accent` | `#RRGGBB` | Required. If accent chroma is 0.05 or more, its OKLCH hue may not fall between 45° and 100°, because amber means "needs you" ([DESIGN.md Colors](../../../hub-web/DESIGN.md#colors)). |
 | `roles.light` / `roles.dark` | any of the 15 colourway roles: `canvas mark surface sunken line edge ink ink2 off action on-action link select you on-you` | Optional. Each override is re-solved (section 2). |
-| `radius.container`, `.control`, `.tag` | whole px | container 8 to 20, control 4 to 12, tag 2 to 8, with container > control > tag. The pill stays 999px, because only something you can press is round. |
+| `radius.container`, `.control`, `.tag` | whole px | The `radius.*` ranges of section 1a (container 0 to 32, control 0 to 24, tag 0 to 16), in any order. The pill is `surface["radius.pill"]`. |
 | `shadow` | `none`, `soft`, `standard`, `firm` | A preset sets `--shadow-overlay` and `--overlay-backdrop` from a fixed table. Strata's one shadow stays the only shadow. |
-| `motion.pace` | `still` (0/0 ms), `brisk` (80/140 ms), `standard` (120/200 ms) | chrome/reveal durations. Nothing goes over 200 ms, the house limit. |
-| `motion.easing` | `standard` = (0.2, 0, 0, 1); `gentle` = (0.4, 0, 0.2, 1) | |
+| `motion.pace` | `still` (0/0 ms), `brisk` (80/140 ms), `standard` (120/200 ms) | chrome/reveal durations. `surface["motion.chrome"]` and `["motion.reveal"]` replace them (section 1a); `still` and reduced motion still hold both at 0. |
+| `motion.easing` | `standard` = (0.2, 0, 0, 1); `gentle` = (0.4, 0, 0.2, 1); `snappy` = (0.1, 0.9, 0.2, 1); `springy` = (0.34, 1.56, 0.64, 1); `linear` | The curves live in `easings` of `hub-web/surface-tokens.json`. |
 | `motion.effects` | subset of `["crossfade"]` | Adding an effect requires a DESIGN.md decision. |
+| `surface`, `parts` | `{knob: value}` and `{part: {knob: value}}` | Optional. Every other look beyond colour: shape, type, density, depth, motion and icons (section 1a). |
 | `css` | CSS text | Optional, up to 100,000 characters. It may not load a file (section 4). |
 | `background_image` | absolute path on the agent's machine | Optional, and only with `css`. A still PNG, JPEG or WebP of up to 16 MB (section 4). |
 
-**Solved theme:** `{ solver: 1, name, light: {15 roles: hex}, dark: {15 roles: hex}, radius, shadow, motion, css?, background?: {id, media_type} }`. Token values are hex, whole px or enums, and nothing else; `css` is the spec's text as sent, and `background.id` names the image the hub kept. Status colours (`needs`, `ok`, `danger`, …), machine accents, type, space and layout are not part of a theme.
+**Solved theme:** `{ solver: 1, name, light: {15 roles: hex}, dark: {15 roles: hex}, radius, shadow, motion, surface?, parts?, css?, background?: {id, media_type} }`. Token values are hex, whole px, numbers, enums and font names, and nothing else; `surface` and `parts` are the spec's, checked against the table; `css` is the spec's text as sent, and `background.id` names the image the hub kept. Status colours (`needs`, `ok`, `danger`, …), machine accents and layout sizes are not part of a theme.
 
-**How a client applies it.** Commander keeps an adopted stylesheet with a single rule, `html[data-theme="custom"]`. It writes each allow-listed property name with `style.setProperty`: `--light-*`, `--dark-*`, `--radius-container|control|tag`, `--shadow-overlay`, `--overlay-backdrop` and `--theme-motion-*`. The browser re-checks each value's shape and never parses style text for the tokens. The theme's `css` goes into a second adopted sheet (section 4). This is the same mechanism as `html[data-colourway]`, so the scheme blocks, print set, more-contrast and forced-colours rules in `tokens.css` keep working unchanged.
+**How a client applies it.** Commander keeps an adopted stylesheet with a single rule, `html[data-theme="custom"]`. It writes each allow-listed property name with `style.setProperty`: `--light-*`, `--dark-*`, `--radius-container|control|tag`, `--shadow-overlay`, `--overlay-backdrop`, `--theme-motion-*` and the surface knobs of section 1a. The browser re-checks each value's shape and never parses style text for the tokens. The theme's `css` goes into a second adopted sheet (section 4). This is the same mechanism as `html[data-colourway]`, so the scheme blocks, print set, more-contrast and forced-colours rules in `tokens.css` keep working unchanged.
 
 **Built-in colourways are themes too.** The current choice is either `{ colourway: "moss" }` or `{ custom: <solved theme> }`. The colourway choice moves from `localStorage` into the same synced state. `localStorage` remains only as a boot cache so the page doesn't flash. Scheme (system, light, dark) stays per device: a theme always carries both schemes.
+
+## 1a. Surface beyond colour
+
+Colour was half a look. Every Commander component now draws its corners, edges, type, spacing, depth, motion and icon strokes from tokens, and a theme may turn all of them. `hub-web/surface-tokens.json` is the one table: the knobs and their bounds, the font presets, the elevation presets, the paces, easings and icon strokes, and the named parts. `hub-web/scripts/generate-tokens.mjs` writes the derived tokens from it, `hub-web/src/theme-surface.ts` checks and writes a theme's values, `cas-cli/src/theme/surface.rs` refuses a bad spec and tells an agent the vocabulary. No other file lists a knob or a part; adding one is a change to that table.
+
+```json
+{
+  "surface": { "radius.pill": 0, "border.width": 3, "type.ui": "typewriter", "density": 1.2, "shadow.raised": "hard" },
+  "parts": { "badge.unread": { "radius.tag": 12 }, "composer": { "density": 1.4, "type.scale": 1.2 } }
+}
+```
+
+`surface` is global. `parts` rebinds the same tokens on one part's own elements, so the rest of the page keeps the global look; the derived tokens (`--fs-*`, `--space-*`, control heights) are declared again on every part, so a scale or a density set on a part re-resolves inside it. A part's knob beats the surface's, and a surface knob beats the legacy field it names (`radius`, `motion`). The motion knobs are surface-only. A theme with neither field stores neither, so existing themes do not change.
+
+**What is refused.** A bound exists only to keep Commander usable: type that stays readable (scale 0.92 to 1.5, weights 300 to 900, leading 1.2 to 2), hit targets that stay tappable (density 0.8 to 1.5 on spacing, with control heights floored at 28px and 44px on touch), a focus ring that stays visible (2 to 6px), a hairline that stays a line (1 to 4px), motion held at 0 by `still` and reduced motion, and no symbol or icon font in place of words (more than six families, or a name that is not a family, is refused too). A refusal is `out_of_bounds`, names the knob, quotes the value and says what is allowed. Radius 0, dashed borders, hard shadows, a monospace interface and a 999px pill are taste, and pass.
+
+**What reaches a stylesheet.** Only table text: a number inside its bounds, an enum key mapped to its table value, a font name matching the table's pattern. The hub's text never becomes style text, and the boot cache (`theme-bootstrap.js`) applies the same shapes as `theme-paint.ts`; `theme.test.ts` runs both on the same inputs.
+
+**Lint.** `npm run lint:css` (stylelint) refuses a literal radius, shadow or transition in component CSS. `npm run lint:surface` refuses a literal font size, line height, family, weight, tracking, spacing, border width or style, or animation duration, and `npm run lint:markup` refuses an icon `stroke-width` not in the table. Each takes a named, counted exception (a CSS triangle, a 16px input floor, a decorative loop) and fails when the count drifts either way.
+
+**Inventory.** Every knob, what it writes and what it reaches:
+
+| Knob | Writes | Range (default) | Reaches |
+| --- | --- | --- | --- |
+| `radius.container` | `--radius-container` | 0 to 32px (16px) | Panels, cards, dialogs, sheets, the composer and code frames. |
+| `radius.control` | `--radius-control` | 0 to 24px (10px) | List rows, menu items, wells nested in a card. |
+| `radius.tag` | `--radius-tag` | 0 to 16px (6px) | Facts that cannot be pressed (status labels, counts, key hints, fields). |
+| `radius.pill` | `--radius-pill` | 0 to 999px (999px) | Everything you can press (buttons, chips). 0 makes every button square. |
+| `border.width` | `--line-width` | 1 to 4px (1px) | Hairlines, card edges and control outlines. |
+| `border.rule` | `--state-rule-width` | 1 to 6px (2px) | The heavier rules: critical edges and the open row's edge. |
+| `border.style` | `--line-style` | solid, dashed, dotted, double (solid) | How every hairline and control outline is drawn. |
+| `focus.width` | `--focus-ring-width` | 2 to 6px (2px) | The keyboard focus ring. It never goes under 2px. |
+| `type.scale` | `--type-scale` | 0.92 to 1.5 (1) | Multiplies every text size (12 to 21px steps). Below 0.92 text stops being readable. |
+| `type.leading` | `--line-ui` | 1.2 to 2 (1.43) | Line height of interface text. |
+| `type.tracking` | `--tracking-label` | -0.02 to 0.2em (0.08em) | Letter spacing of the small uppercase eyebrow labels. |
+| `type.weight.regular` | `--weight-regular` | 300 to 900 (400) | Body text weight, in steps of 100. |
+| `type.weight.medium` | `--weight-medium` | 300 to 900 (500) | The emphasised weight (names, counts), in steps of 100. |
+| `type.weight.semibold` | `--weight-semibold` | 300 to 900 (600) | The heading weight, in steps of 100. |
+| `type.ui` | `--font-ui` | preset or up to 6 families (inter) | The interface face. A preset name, or up to six family names; Inter follows as the fallback. |
+| `type.mono` | `--font-mono` | preset or up to 6 families (jetbrains-mono) | Identifiers, codenames, paths, code and raw output. Same forms as type.ui. |
+| `type.display` | `--font-display` | preset or up to 6 families (inter) | Titles: the wordmark, the list title and the connection verdict. Same forms as type.ui. |
+| `density` | `--density` | 0.8 to 1.5 (1) | Multiplies every gap, padding, margin and control height. Hit targets keep their floor (28px, 44px on touch). |
+| `shadow.raised` | `--shadow-raised` | none, soft, standard, firm, hard (none) | Panels, cards, bubbles and code frames. Overlays use the top-level shadow. |
+| `shadow.control` | `--shadow-control` | none, soft, standard, firm, hard (none) | Buttons and chips. |
+| `motion.chrome` (surface only) | `--theme-motion-chrome` | 0 to 400ms (120ms) | Hover and focus changes. Replaces the pace's value. Reduced motion and pace still hold it at 0. |
+| `motion.reveal` (surface only) | `--theme-motion-reveal` | 0 to 800ms (200ms) | Dialogs, sheets and disclosures opening. Replaces the pace's value. |
+| `icon.weight` | `--icon-weight` | 0.6 to 2 (1) | Multiplies the stroke of every line icon (1.5 to 2.3 units at 1). |
+
+
+Every part, the elements it selects and the depth level it draws with. A part may set every knob except the surface-only ones; the knobs a part's elements read are the ones above, so this table is the component to token map:
+
+| Part | Selector | Depth | Covers |
+| --- | --- | --- | --- |
+| `list` | `.conversation-sidebar` | none | The conversation list column. |
+| `list-row` | `.conversation-row` | none | One conversation in the list. |
+| `project-card` | `.project-card` | raised | A project's card in the list. |
+| `badge.unread` | `.conversation-unread` | none | The unread count on a row. |
+| `chip.status` | `.status-chip` | none | Status labels on cards, rows and the team. |
+| `chip` | `.chip` | control | Filter, machine and project chips. |
+| `button` | `.btn` | control | Every button. |
+| `icon-button` | `.icon-button, .btn-icon` | control | Icon-only buttons. |
+| `header` | `.conversation-heading` | raised | The open conversation's header panel. |
+| `context-rail` | `.conversation-context` | raised | The context rail. |
+| `thread` | `.thread` | none | The whole message column. |
+| `bubble.supervisor` | `.thread .turn:not(.you) .bub` | raised | The supervisor's messages. |
+| `bubble.operator` | `.thread .turn.you .bub` | raised | Your messages. |
+| `composer` | `.conversation-composer` | raised | The composer panel. |
+| `field` | `.field-control` | none | Labelled form fields. |
+| `ask` | `.obj.t-a, .pinned-ask` | raised | Needs-you question cards. Their colours stay fixed; their shape and type are yours. |
+| `attention` | `.attention-item` | raised | Attention timeline items. |
+| `work-row` | `.work-row` | none | Work steps in the thread and the worker timeline. |
+| `code-frame` | `.code-frame` | raised | Code and diff frames. |
+| `rich-content` | `.rich-media, .rich-diagram, .rich-attachment, .rich-diff` | raised | Images, diagrams, attachments and diffs in replies. |
+| `palette` | `.command-palette` | none | The command palette. |
+| `dialog` | `dialog` | none | Every dialog. |
+| `sheet` | `.launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet` | none | Full sheets: new session, accounts, appearance, quality. |
+| `menu` | `.accounts-menu, .fleet-ops-menu-items` | none | Pop-up menus. |
+| `toast` | `#toast` | none | The toast. |
+| `emoji-picker` | `.emoji-picker` | none | The emoji picker. |
+| `image-viewer` | `.image-viewer` | none | The image viewer. |
+| `team` | `.team-panel` | raised | The Team panel and its lanes. |
+| `release-firework` | `.release-firework` | none | The release celebration. |
+| `theme-chip` | `.theme-chip` | control | The look control in the list header. |
+
+Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-themes` skill) is generated from or points at the same table.
+
+**Demo.** `hub-web/fixtures/solved-print-shop.json` turns the knobs the other way: square everything, 3px edges, hard shadows, a typewriter interface with slab titles, wide tracking, heavy weights, loose density, no hover motion, and a roomier, larger composer. `docs/design/hub-web/captures/surface/print-shop-{desktop,phone}-{light,dark}.png` are the specimen under it (1280×800 and 390×844); `default-{desktop,phone}-light.png` are the same page with no theme. Regenerate them with the specimen's `?fixture=theme-specimen&theme=served` address and that fixture served as `preview-theme.json`.
 
 ## 2. OKLCH contrast solver contract
 
@@ -154,9 +242,9 @@ The `crossfade` effect uses `document.startViewTransition` only when reduced mot
 ## 9. Refused, on purpose
 
 - CSS that loads a file, images that move, and CSS or an image that leaves a line of text unreadable on the rendered page.
-- Fonts, type scale, spacing, layout sizes, and the 999px pill.
+- Anything the table does not bound for usability: type below 0.92 of scale, a focus ring under 2px, hit targets under their floor, symbol or icon fonts, and layout sizes.
 - Status colours, machine accents, and amber or orange accents.
-- Token durations over 200 ms, and any way to turn reduced motion off, to move while the pace is `still`, or to repaint the needs-you card or a status colour.
+- Motion over 800 ms, and any way to turn reduced motion off, to move while the pace is `still`, or to repaint the needs-you card or a status colour.
 - An agent `set` without a preview; worker sets; mood sets without opt-in, faster than every 5 minutes, or while the operator holds the theme.
 - An agent writing another machine's hub, or another person's Commander.
 

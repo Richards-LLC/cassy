@@ -1,5 +1,6 @@
 // cas-4427: Commander ships its own Inter and JetBrains Mono. tokens.css names
-// them first in --font-ui and --font-mono; without bundled faces every host
+// them first in --font-ui-base and --font-mono-base (the faces a theme's type.ui
+// and type.mono replace); without bundled faces every host
 // rendered its own fallback (DejaVu on hosted CI, Noto Sans on the supervisor
 // host), and journeys failed on font metrics alone.
 import { existsSync, readFileSync } from "node:fs";
@@ -13,8 +14,8 @@ const prop = (face: string, name: string) => new RegExp(`${name}:\\s*([^;]+);`).
 describe("bundled UI and mono fonts", () => {
   it("declares Inter and JetBrains Mono as the families the tokens name, self-hosted with font-display: swap", () => {
     const tokens = readFileSync(src("./tokens.css"), "utf8");
-    expect(tokens).toMatch(/--font-ui: Inter,/);
-    expect(tokens).toMatch(/--font-mono: "JetBrains Mono",/);
+    expect(tokens).toMatch(/--font-ui-base: Inter,/);
+    expect(tokens).toMatch(/--font-mono-base: "JetBrains Mono",/);
     const declared = faces();
     expect(declared.map((face) => prop(face, "font-family"))).toEqual(["Inter", '"JetBrains Mono"']);
     for (const face of declared) {

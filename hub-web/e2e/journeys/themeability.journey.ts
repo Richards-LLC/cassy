@@ -48,6 +48,15 @@ test("HUB-J10 the probe names an element that keeps its own colour", async ({ pa
   expect(named.filter(line => /conversation-unread.*background/.test(line))).not.toEqual([]);
 });
 
+test("HUB-J10 a part's own knob reaches that part's elements and no others", async ({ page }) => {
+  await specimenLooks(page, specimenUrl("theme-specimen", "light", true), true);
+  const radii = await page.evaluate(() => ({
+    badge: getComputedStyle(document.querySelector(".conversation-unread")!).borderRadius,
+    field: getComputedStyle(document.querySelector(".conversation-search input")!).borderRadius,
+  }));
+  expect(radii, "the unread badge takes its part's tag radius; a field keeps the surface's").toEqual({ badge: "2px", field: "16px" });
+});
+
 // An entry that excuses an element until a task fixes it must go when it does: render its view with the
 // excuses off and require the element still to ignore the theme.
 for (const view of new Set(transitional.map(entry => entry.view))) {

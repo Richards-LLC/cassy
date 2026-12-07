@@ -1,0 +1,43 @@
+{
+  "solver": 1,
+  "name": "Print shop",
+  "light": {
+    "canvas": "#F3EFE4", "mark": "#E7E2D3", "surface": "#FFFFFF", "sunken": "#E9E4D6", "line": "#8A8472",
+    "edge": "#111111", "ink": "#111111", "ink2": "#3B3A35", "off": "#5C5A52", "action": "#0A3BD6",
+    "on-action": "#FFFFFF", "link": "#0A2FB0", "select": "#FFE14D", "you": "#FFE14D", "on-you": "#111111"
+  },
+  "dark": {
+    "canvas": "#111111", "mark": "#1B1B1B", "surface": "#1F1F1F", "sunken": "#0A0A0A", "line": "#6B6B6B",
+    "edge": "#F2F2F2", "ink": "#F5F5F5", "ink2": "#CFCFCF", "off": "#A8A8A8", "action": "#FFE14D",
+    "on-action": "#111111", "link": "#FFE14D", "select": "#4A3F00", "you": "#4A3F00", "on-you": "#F5F5F5"
+  },
+  "radius": { "container": 0, "control": 0, "tag": 0 },
+  "shadow": "firm",
+  "motion": { "pace": "brisk", "easing": "snappy", "effects": [] },
+  "surface": {
+    "radius.pill": 0,
+    "border.width": 3,
+    "border.rule": 6,
+    "border.style": "solid",
+    "focus.width": 4,
+    "type.scale": 1.12,
+    "type.leading": 1.55,
+    "type.tracking": 0.14,
+    "type.weight.regular": 500,
+    "type.weight.medium": 700,
+    "type.weight.semibold": 900,
+    "type.ui": "typewriter",
+    "type.mono": "mono",
+    "type.display": "slab",
+    "density": 1.2,
+    "shadow.raised": "hard",
+    "shadow.control": "hard",
+    "icon.weight": 1.6,
+    "motion.chrome": 0
+  },
+  "parts": {
+    "badge.unread": { "radius.tag": 12 },
+    "chip.status": { "type.ui": "grotesk", "type.weight.semibold": 700, "border.style": "dashed" },
+    "composer": { "density": 1.4, "type.scale": 1.2, "border.width": 4 }
+  }
+}

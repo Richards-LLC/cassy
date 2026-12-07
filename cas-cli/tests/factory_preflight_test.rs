@@ -296,7 +296,7 @@ fn human_cli_reports_ready_and_leaves_home_cas_state_unchanged() {
     let bin = TempDir::new().unwrap();
     cas::test_paths::warm_stub(
         &bin.path().join("claude"),
-        "#!/bin/sh\nprintf 'Claude Code 2.1.280\\n'\n",
+        "#!/bin/sh\nprintf 'Claude Code 2.1.337\\n'\n",
     );
     cas::test_paths::warm_stub(
         &bin.path().join("codex"),

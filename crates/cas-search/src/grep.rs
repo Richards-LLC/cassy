@@ -197,9 +197,20 @@ impl GrepSearch {
         let mut results = Vec::new();
         let limit = opts.limit;
 
+        // Hidden files stay searchable, but `.git` holds object stores and
+        // merge scratch copies of the source (`.git/cas-merge/...`) that would
+        // fill the limit; skip it unless the glob names a `.git` component.
+        let names_git = opts
+            .glob
+            .as_deref()
+            .is_some_and(|glob| glob.split('/').any(|part| part == ".git"));
+
         // Build file walker with gitignore support
         let mut walker_builder = WalkBuilder::new(&self.root);
         walker_builder
+            .filter_entry(move |entry| {
+                names_git || entry.depth() == 0 || entry.file_name() != ".git"
+            })
             .hidden(false)
             .ignore(true)
             .git_ignore(true)
@@ -366,6 +377,34 @@ mod tests {
 
         assert_eq!(results.len(), 1);
         assert!(results[0].file_path.contains("foo"));
+    }
+
+    #[test]
+    fn test_grep_skips_dot_git_scratch_copies_unless_named() {
+        let dir = TempDir::new().unwrap();
+        let scratch = dir.path().join(".git/cas-merge/x/src");
+        fs::create_dir_all(&scratch).unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/real.rs"), "fn needle() {}\n").unwrap();
+        fs::write(scratch.join("real.rs"), "fn needle() {}\n").unwrap();
+
+        let grep = GrepSearch::new(dir.path());
+        let search = |glob: Option<&str>| {
+            grep.search(&GrepOptions {
+                pattern: "needle".to_string(),
+                glob: glob.map(String::from),
+                ..Default::default()
+            })
+            .unwrap()
+        };
+
+        let results = search(None);
+        assert_eq!(results.len(), 1, "{results:?}");
+        assert_eq!(results[0].file_path, "src/real.rs");
+
+        let named = search(Some(".git/**/*.rs"));
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert!(named[0].file_path.starts_with(".git/cas-merge/"));
     }
 
     #[test]

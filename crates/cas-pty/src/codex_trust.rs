@@ -602,6 +602,78 @@ pub fn prepare_cas_tool_hooks_in(
     prepare_cas_tool_hooks(config, hooks, true, identity)
 }
 
+/// Converge an integrated account's lifecycle hooks before trusting its written
+/// definitions. Project layers must keep using `prepare_cas_tool_hooks_in` so
+/// lifecycle events run once. Custom handlers and their positions stay intact.
+pub fn prepare_cas_user_hooks_in(
+    config: &Path,
+    hooks: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
+    if !has_cas_tool_hooks(hooks)? {
+        return Ok(false);
+    }
+    let changed = update_codex_file_locked(
+        hooks,
+        |existing| {
+            let mut value = parse_hooks_json(hooks, existing)?;
+            let events = value["hooks"].as_object_mut().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "hooks must be an object")
+            })?;
+            let mut changed = false;
+            for spec in CAS_CODEX_HOOKS.iter().filter(|spec| !spec.required) {
+                let groups = events
+                    .entry(spec.event)
+                    .or_insert_with(|| serde_json::json!([]))
+                    .as_array_mut()
+                    .ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("hooks.{} must be an array", spec.event),
+                        )
+                    })?;
+                let legacy = format!("cas hook {}", spec.event);
+                let mut present = false;
+                for handler in groups
+                    .iter_mut()
+                    .filter_map(|group| {
+                        group
+                            .get_mut("hooks")
+                            .and_then(serde_json::Value::as_array_mut)
+                    })
+                    .flatten()
+                {
+                    let command = handler["command"].as_str();
+                    if command == Some(legacy.as_str()) {
+                        handler["command"] = spec.command.into();
+                        changed = true;
+                        present = true;
+                    } else if command == Some(spec.command) {
+                        present = true;
+                    }
+                }
+                if !present {
+                    let timeout = match spec.event {
+                        "SessionStart" => 30,
+                        "Stop" => 60,
+                        _ => 3,
+                    };
+                    let mut group = serde_json::json!({"hooks": [{"type": "command", "command": spec.command, "timeout": timeout}]});
+                    if spec.event == "SessionStart" {
+                        group["matcher"] = "startup|resume|clear|compact".into();
+                    }
+                    groups.push(group);
+                    changed = true;
+                }
+            }
+            Ok(changed.then(|| serde_json::to_string_pretty(&value).unwrap() + "\n"))
+        },
+        |read_back| parse_hooks_json(hooks, read_back).map(|_| ()),
+        |updated| parse_hooks_json(hooks, updated).map(|_| ()),
+    )?;
+    Ok(prepare_cas_tool_hooks_in(config, hooks, identity)? || changed)
+}
+
 /// `upgrade_budget=false` trusts the file as it stands and never writes it.
 fn prepare_cas_tool_hooks(
     config: &Path,

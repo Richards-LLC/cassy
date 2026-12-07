@@ -155,7 +155,7 @@ impl Backend for Codex {
         trust?;
         if let Some(home) = account_home.or_else(cas_pty::codex_home) {
             let config = home.join("config.toml");
-            cas_pty::prepare_cas_tool_hooks_in(&config, &home.join("hooks.json"), &identity)?;
+            cas_pty::prepare_cas_user_hooks_in(&config, &home.join("hooks.json"), &identity)?;
             // Codex 0.162 loads a linked worktree's hooks from its main
             // checkout; trust every file a supported version may load.
             cas_pty::prepare_codex_project_hooks_in(&config, cwd, &identity)?;
@@ -464,6 +464,7 @@ mod tests {
 
     #[test]
     fn alternate_codex_home_trusts_project_and_home_hook_paths() {
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let root = std::env::temp_dir().join(format!(
             "cas-mux-alt-codex-home-{}-{}",
             std::process::id(),
@@ -478,7 +479,7 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
             home.join("hooks.json"),
-            r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":3}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse"}]}]}}"#,
+            r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":3}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse"}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"operator audit","timeout":5}]}]}}"#,
         )
         .unwrap();
 
@@ -495,6 +496,26 @@ mod tests {
         assert!(config.contains(&hooks));
         assert!(config.contains(":pre_tool_use:0:0"));
         assert!(config.contains(":post_tool_use:0:0"));
+        let user_hooks: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.join("hooks.json")).unwrap()
+        ).unwrap();
+        assert_eq!(user_hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "operator audit");
+        assert_eq!(user_hooks["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"], "CAS_HOOK_HARNESS=codex cas hook UserPromptSubmit");
+        assert!(config.contains(":user_prompt_submit:1:0"));
+        assert!(!config.contains(":user_prompt_submit:0:0"), "never approve an operator hook");
+        let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::Legacy);
+        let readiness = cas_pty::codex_launch_readiness(&home.join("config.toml"), &home, &worktree, &identity).unwrap();
+        assert!(readiness.hooks.iter().filter(|hook| hook.cas_owned).all(|hook| hook.trust == cas_pty::CodexHookTrust::Trusted));
+        assert_eq!(readiness.foreign_needing_review().len(), 2);
+        let project_hooks: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(worktree.join(".codex/hooks.json")).unwrap()
+        ).unwrap();
+        assert_eq!(project_hooks["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 1, "project hooks must not acquire another lifecycle handler");
+        let hooks_before = std::fs::read(home.join("hooks.json")).unwrap();
+        env.set("CODEX_HOME", &home);
+        CODEX.prepare_workdir(&worktree, None).unwrap();
+        assert_eq!(std::fs::read_to_string(home.join("config.toml")).unwrap(), config);
+        assert_eq!(std::fs::read(home.join("hooks.json")).unwrap(), hooks_before);
         for hooks in [home.join("hooks.json"), worktree.join(".codex/hooks.json")] {
             let value: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(hooks).unwrap()).unwrap();

@@ -962,8 +962,11 @@ fn configure_codex_dir_excluding(codex_dir: &Path, layer: CodexHookLayer, skip_c
 pub(crate) fn provision_codex_project_excluding(project_root: &Path, skip_config: bool, skip_hooks: bool) -> anyhow::Result<bool> {
     if !skip_config && !skip_hooks { return provision_codex_project(project_root); }
     let configured = configure_codex_project_files(project_root, skip_config, skip_hooks)?;
+    let mut user_changed = false;
     if !skip_hooks {
         let home = cas_pty::codex_home().ok_or_else(|| anyhow::anyhow!("could not resolve Codex home"))?;
+        let identity = cas_pty::CodexHookIdentity::for_worker();
+        user_changed = prepare_codex_user_hooks(&home.join("config.toml"), &home.join("hooks.json"), &identity)?;
         match cas_pty::ensure_project_trusted_in(&home.join("config.toml"), project_root)? {
             cas_pty::CodexTrustOutcome::Skipped(reason) => anyhow::bail!("Codex project trust could not be verified: {reason}"),
             _ => {}
@@ -971,10 +974,28 @@ pub(crate) fn provision_codex_project_excluding(project_root: &Path, skip_config
         trust_codex_hooks(
             &home.join("config.toml"),
             &project_root.join(".codex/hooks.json"),
-            &cas_pty::CodexHookIdentity::for_worker(),
+            &identity,
         )?;
     }
-    Ok(configured)
+    Ok(configured || user_changed)
+}
+
+/// Converge the user-level CAS hooks under `identity`; like [`trust_codex_hooks`],
+/// a Codex whose version cannot be read leaves them for the launch to settle.
+fn prepare_codex_user_hooks(
+    config_path: &Path,
+    hooks_path: &Path,
+    identity: &cas_pty::CodexHookIdentity,
+) -> anyhow::Result<bool> {
+    if let Err(error) = identity.hashing() {
+        tracing::warn!(
+            %error,
+            hooks = %hooks_path.display(),
+            "Codex user hooks not converged; the first Codex worker launch settles them"
+        );
+        return Ok(false);
+    }
+    Ok(cas_pty::prepare_cas_user_hooks_in(config_path, hooks_path, identity)?)
 }
 
 /// Pre-register Cassy's Codex hook trust for `hooks_path` under `identity`.
@@ -1020,6 +1041,8 @@ fn provision_codex_project_with_config(
     identity: &cas_pty::CodexHookIdentity,
 ) -> anyhow::Result<bool> {
     let configured = configure_codex_mcp_server(project_root)?;
+    let user_hooks = user_config_path.with_file_name("hooks.json");
+    let user_changed = prepare_codex_user_hooks(user_config_path, &user_hooks, identity)?;
     match cas_pty::ensure_project_trusted_in(user_config_path, project_root)? {
         cas_pty::CodexTrustOutcome::Added(_) | cas_pty::CodexTrustOutcome::AlreadyPresent => {}
         cas_pty::CodexTrustOutcome::Skipped(reason) => {
@@ -1028,7 +1051,7 @@ fn provision_codex_project_with_config(
     }
     let hooks_path = project_root.join(".codex/hooks.json");
     trust_codex_hooks(user_config_path, &hooks_path, identity)?;
-    Ok(configured)
+    Ok(configured || user_changed)
 }
 
 /// Configure and trust the user-level Codex installation. User-level hooks do
@@ -1248,6 +1271,8 @@ mod codex_provision_tests {
         let user_home = TempDir::new().unwrap();
         let user_config = user_home.path().join("config.toml");
         std::fs::write(&user_config, "model = \"gpt-5\"\n# retain this\n").unwrap();
+        let user_hooks = user_home.path().join("hooks.json");
+        std::fs::write(&user_hooks, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}]}}"#).unwrap();
 
         let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::OnFailureAware);
         assert!(
@@ -1274,6 +1299,9 @@ mod codex_provision_tests {
         let post_key = format!("{}:post_tool_use:0:0", hooks_path.display());
         assert!(state.get(&pre_key).is_some());
         assert!(state.get(&post_key).is_some());
+        let user: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&user_hooks).unwrap()).unwrap();
+        assert_eq!(user["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "CAS_HOOK_HARNESS=codex cas hook UserPromptSubmit");
+        assert!(state.get(format!("{}:user_prompt_submit:0:0", user_hooks.display())).is_some());
         assert!(after_first.contains("# retain this"));
 
         assert!(

@@ -1,0 +1,10 @@
+title: A parked task crosses a consumed Cloud cursor without overwriting a competing lifecycle decision
+statement: >-
+  A rejected parked task revision gets one full scoped reconciliation attempt. Foreign
+  notes survive, a safe local park is delivered in the same sync, and an
+  independent merge owner reads its parked branch. Same-delivery close, review
+  or hold decisions and Cloud body edits survive. Different anchors, newer
+  cycles, explicit rework or missing rows stay visible without blind retries
+  or endless full pulls.
+tasks: [cas-6c8b]
+journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]

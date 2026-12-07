@@ -148,7 +148,7 @@ Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-
 
 ## 1b. Component skins
 
-A part may carry one more key, `skin`: its own colours, a fill, sprites and motion, beyond the global tokens. Every part in the table of section 1a exposes all of it; the vocabulary lives in `hub-web/surface-tokens.json` (`skin`, and each part's `moments`), is checked by `cas-cli/src/theme/skin.rs` and `hub-web/src/theme-skin.ts` (`parseSkin`) and is read to agents by the `theme` tool. `hub-web/fixtures/skin-demo-spec.json` is a theme that uses all three on eleven parts.
+A part may carry one more key, `skin`: its own colours, a fill, sprites and motion, beyond the global tokens. Every part in the table of section 1a exposes all of it; the vocabulary lives in `hub-web/surface-tokens.json` (`skin`, and each part's `moments`), is checked by `cas-cli/src/theme/skin.rs` and `hub-web/src/theme-skin.ts` (`parseSkin`) and is read to agents by the `theme` tool. `hub-web/fixtures/skin-demo-spec.json` is a theme ("Paper stage") that uses all three on eleven parts; `docs/design/hub-web/captures/skins/` holds the specimen under it, `skin-demo-{desktop,phone}-{light,dark}.png` (1280×800 and 390×844), one view per skinned part (`skin-{empty-state,team,toast,sheet}-desktop-light.png`) and a short recording, `skin-demo.webm`. Regenerate them with the recipe at the end of section 1a, serving `hub-web/fixtures/solved-skin-demo.json` as `preview-theme.json`.
 
 ```json
 { "parts": { "project-card": { "skin": {

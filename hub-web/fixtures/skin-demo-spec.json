@@ -360,7 +360,7 @@
           }
         },
         "sprites": {
-          "mascot": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2064%2048%27%3E%3Cpath%20d=%27M4%2030h56l-9%2014H13z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3Cpath%20d=%27M32%204v26%27%20stroke=%27%232F6F73%27%20stroke-width=%272%27/%3E%3Cpath%20d=%27M34%206l18%2021H34z%27%20fill=%27%23D45D87%27%20fill-opacity=%27.4%27/%3E%3Cpath%20d=%27M30%2010L16%2027h14z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3C/svg%3E",
+          "corner-br": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2064%2048%27%3E%3Cpath%20d=%27M4%2030h56l-9%2014H13z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3Cpath%20d=%27M32%204v26%27%20stroke=%27%232F6F73%27%20stroke-width=%272%27/%3E%3Cpath%20d=%27M34%206l18%2021H34z%27%20fill=%27%23D45D87%27%20fill-opacity=%27.4%27/%3E%3Cpath%20d=%27M30%2010L16%2027h14z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3C/svg%3E",
           "tile": "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2040%27%3E%3Ccircle%20cx=%278%27%20cy=%278%27%20r=%271.5%27%20fill=%27%232F6F73%27%20fill-opacity=%27.3%27/%3E%3Ccircle%20cx=%2728%27%20cy=%2724%27%20r=%271.5%27%20fill=%27%23D45D87%27%20fill-opacity=%27.3%27/%3E%3Cpath%20d=%27M30%206l1%202%202%201-2%201-1%202-1-2-2-1%202-1z%27%20fill=%27%232F6F73%27%20fill-opacity=%27.25%27/%3E%3C/svg%3E"
         },
         "motion": {
@@ -434,15 +434,15 @@
             "keyframes": [
               {
                 "at": 0,
-                "rotate": -3
+                "y": 0
               },
               {
                 "at": 50,
-                "rotate": 3
+                "y": -2
               },
               {
                 "at": 100,
-                "rotate": -3
+                "y": 0
               }
             ],
             "duration": 3200,

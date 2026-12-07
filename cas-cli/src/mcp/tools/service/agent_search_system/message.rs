@@ -547,7 +547,7 @@ mod provenance_tests {
                 id: "pm_clock".into(), sender_name: "peer-supervisor".into(),
                 sender_agent_id: "remote".into(), machine: "soundwave".into(),
                 session: None, repo: "repo".into(), in_reply_to: None,
-                kind: None, scope: PeerScope::Project,
+                kind: None, scope: PeerScope::Project, user: None,
             });
             let peer = queued_message_provenance_at(&row, now);
             assert!(peer.contains("peer-supervisor peer-supervisor@soundwave via-cloud 300s replay]"), "{peer}");

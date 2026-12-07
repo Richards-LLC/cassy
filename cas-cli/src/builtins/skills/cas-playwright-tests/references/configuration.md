@@ -21,9 +21,14 @@ Adapt this shape inside the existing canonical config; do not add a second gate/
 import { defineConfig } from '@playwright/test';
 import { statePath } from './tests/config/personas';
 
-const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173';
-const apiURL = process.env.E2E_API_URL ?? 'http://127.0.0.1:4180';
-const allowed = new Set(['http://127.0.0.1:4173', 'http://127.0.0.1:4180']);
+// A Cassy worker owns CAS_PORT_BASE..+CAS_PORT_COUNT; never hard-code ports there.
+const portBase = Number(process.env.CAS_PORT_BASE);
+const port = (offset: number, fallback: number) => (portBase ? portBase + offset : fallback);
+const appOrigin = `http://127.0.0.1:${port(0, 4173)}`;
+const apiOrigin = `http://127.0.0.1:${port(1, 4180)}`;
+const baseURL = process.env.E2E_BASE_URL ?? appOrigin;
+const apiURL = process.env.E2E_API_URL ?? apiOrigin;
+const allowed = new Set([appOrigin, apiOrigin]);
 for (const url of [baseURL, apiURL]) {
   if (!allowed.has(new URL(url).origin)) throw new Error('Unapproved test origin');
 }
@@ -101,6 +106,8 @@ Match requests by reviewed origin, method and pathname/search parameters. For ne
 For response sabotage, use `const response = await route.fetch()` then `route.fulfill({ response, json: { ...await response.json(), field: wrong } })` to preserve status/headers and change only the guarded field. For synthetic credentialed cross-origin responses, set `access-control-allow-origin` to the request's validated Origin and `access-control-allow-credentials` to `true`; never use `*`. Use route.fallback() for unhandled requests so context guards still run.
 
 Give each run/shard unique ports and data namespaces. A Playwright lock has no cross-invocation guarantee; use an external lease only when isolation cannot remove shared state.
+
+Fixed ports serialize every worker on a machine: a second worker's hermetic stack waits on the first's app and emulator ports. In a Cassy worker, derive every port (app, API, emulators, mocks) from `CAS_PORT_BASE` as `base + offset`, with the old fixed numbers as the fallback outside a worker, and fail setup when the stack needs more than `CAS_PORT_COUNT` (20) ports. The range is the worker's own and survives a recycle; see [cas-servers](../../cas-servers/SKILL.md).
 
 ## Honest reports
 

@@ -224,10 +224,37 @@ pub(super) fn analyze(
         {
             report.registry.errors_from_diff = validation.problems.clone();
         }
-        if !validation.problems.is_empty() {
+        let mut family_files = std::collections::BTreeSet::new();
+        let mut family_problems = 0;
+        for problem in &validation.problems {
+            if let Some(file) = registry.problem_family_file(problem) {
+                // The working-tree loader reads absolute paths; name the repo-relative file.
+                let file = Path::new(file)
+                    .strip_prefix(repo)
+                    .unwrap_or(Path::new(file));
+                family_files.insert(file.display().to_string());
+                family_problems += 1;
+            }
+        }
+        let journey_problems = validation.problems.len() - family_problems;
+        if journey_problems > 0 {
             report.warnings.push(format!(
-                "Journey registry has {} validation problem(s). Run cas qa journeys --check.",
-                validation.problems.len()
+                "Journey registry has {journey_problems} validation problem(s). Run cas qa journeys --check."
+            ));
+        }
+        if family_problems > 0 {
+            let shown = family_files
+                .iter()
+                .take(3)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = match family_files.len().saturating_sub(3) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            report.warnings.push(format!(
+                "Bug family files have {family_problems} validation problem(s): {shown}{more}. Run cas qa journeys --check."
             ));
         }
     } else if let Some(catalog) = tree.read("docs/qa/journeys.md")? {
@@ -254,6 +281,8 @@ pub(super) fn analyze(
                     name: journey.name.clone().unwrap_or_else(|| journey.id.clone()),
                     status: "live".into(),
                     kind: None,
+                    main: false,
+                    steps: vec![],
                     share_pct: None,
                     basis: None,
                     entry: journey.entry.clone(),

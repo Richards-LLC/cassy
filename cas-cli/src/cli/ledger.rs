@@ -965,6 +965,12 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
     report.scorers = scorers::score(cas_root, &report);
     report.sensors = sensors::local(cas_root, report.from, report.to);
     let actors = crate::store::open_agent_store(cas_root).ok().and_then(|s| s.list(None).ok());
+    let retirements = crate::store::open_event_store(cas_root).ok();
+    // The replay rebuilds an actor from the agent store or its retirement event.
+    let retained = |actor: Option<&str>| actor.is_some_and(|id| {
+        actors.as_deref().is_some_and(|rows| rows.iter().any(|a| a.id == id))
+            || retirements.as_deref().is_some_and(|events| crate::ui::factory::daemon::runtime::retired_agent(events, id).is_some())
+    });
     let superseded: std::collections::BTreeSet<_> = events.iter().filter_map(|e| match &e.payload {
         QualityPayload::Turn { supersedes, .. } => supersedes.as_ref().map(|id| (e.project_id.clone(), id.clone())), _ => None,
     }).collect();
@@ -975,7 +981,7 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
     for e in &events {
         if superseded.contains(&(e.project_id.clone(), e.id.clone())) { continue }
         if matches!(&e.payload, QualityPayload::Turn { notice_kind, .. } if !has_kind(notice_kind)) {
-            let reason = wake_gap_reason(e, actors.as_deref(), noticing.contains(&e.project_id));
+            let reason = wake_gap_reason(e, retained(e.actor.as_deref()), noticing.contains(&e.project_id));
             *report.wake_classification_missing_inputs.entry(reason.into()).or_default() += 1;
         }
     }
@@ -1008,12 +1014,12 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
 /// Why a wake has no notice kind. Only this project's own agents can be looked
 /// up in this project's agent store: another project's actor is never there, so
 /// its absence says nothing. Such a project is judged by what it emits instead.
-fn wake_gap_reason(event: &QualityEvent, local_actors: Option<&[cas_types::Agent]>, project_emits_kinds: bool) -> &'static str {
+/// `actor_retained` is whether the replay can rebuild this wake's actor.
+fn wake_gap_reason(event: &QualityEvent, actor_retained: bool, project_emits_kinds: bool) -> &'static str {
     if !event.project_id.is_empty() {
         return if project_emits_kinds { "foreign_wake_notice_missing" } else { "emitting_project_records_no_notice_kind" };
     }
-    let retained = local_actors.is_some_and(|rows| rows.iter().any(|a| event.actor.as_deref() == Some(a.id.as_str())));
-    if retained { "notice_kind_not_recovered_from_retained_inputs" } else { "actor_identity_not_retained" }
+    if actor_retained { "notice_kind_not_recovered_from_retained_inputs" } else { health::UNRECOVERABLE_WAKE }
 }
 
 /// Where a task stands: `fixed in vX` once a release tag holds its delivery.
@@ -2347,10 +2353,22 @@ mod tests {
             stage: cas_store::CheckStage::Lane, outcome: CheckOutcome::Pass, sha: None, minutes: Some(minutes) },
             ..turn("domdms", None, None, 0, None) };
         let states = |report: &LedgerReport| health::assess(report).into_iter().map(|h| (h.sensor, h.state)).collect::<BTreeMap<_, _>>();
-        let epic = aggregate("v9.99.0".into(), true, None, None, &[run("task_duration:epic", 49696.0), run("task_duration:task", 500.0)]);
-        assert_eq!(states(&epic)["durations"], health::Health::Ok, "an epic runs for weeks");
-        let mut report = aggregate("v9.99.0".into(), true, None, None, &[run("task_duration:task", 49696.0), run("task_duration:epic", 500.0)]);
-        assert_eq!(states(&report)["durations"], health::Health::Broken, "no single task runs for a month");
+        // A task's duration is wall-clock from first claim to close: a bug that sat 11 days is real.
+        for check in ["task_duration:bug", "task_duration:epic"] {
+            let long = aggregate("v9.99.0".into(), true, None, None, &[run(check, 16143.0), run("task_duration:task", 500.0)]);
+            assert_eq!(states(&long)["durations"], health::Health::Ok, "{check} may run for weeks");
+        }
+        let sixty_years = 60.0 * 365.0 * 24.0 * 60.0;
+        let mut report = aggregate("v9.99.0".into(), true, None, None, &[run("task_duration:bug", sixty_years)]);
+        assert_eq!(states(&report)["durations"], health::Health::Broken, "no task is older than the product");
+        let ci = aggregate("v9.99.0".into(), true, None, None, &[run("lane_ci", 15.0 * 24.0 * 60.0)]);
+        assert_eq!(states(&ci)["durations"], health::Health::Broken, "no CI job runs for two weeks");
+
+        // A wake whose actor the replay cannot rebuild is history; one it can rebuild is a fault.
+        for (why, state) in [(health::UNRECOVERABLE_WAKE, health::Health::Ok), ("notice_kind_not_recovered_from_retained_inputs", health::Health::Broken)] {
+            report.wake_classification_missing_inputs = BTreeMap::from([(why.to_owned(), 2)]);
+            assert_eq!(states(&report)["wake_classification"], state, "{why}");
+        }
 
         // The incident: 28 first parks, none counted as merged, and the row read OK.
         let parks = |merged| {
@@ -2368,11 +2386,10 @@ mod tests {
     #[test]
     fn an_actor_from_another_project_is_never_blamed_on_this_projects_agent_store() {
         let wake = |project: &str| turn(project, None, None, 1, None);
-        assert_eq!(wake_gap_reason(&wake("travel-trak"), Some(&[]), false), "emitting_project_records_no_notice_kind");
-        assert_eq!(wake_gap_reason(&wake("travel-trak"), Some(&[]), true), "foreign_wake_notice_missing");
-        assert_eq!(wake_gap_reason(&wake(""), Some(&[]), true), "actor_identity_not_retained");
-        let here = [cas_types::Agent::new("agent-1".into(), "worker".into())];
-        assert_eq!(wake_gap_reason(&wake(""), Some(&here), true), "notice_kind_not_recovered_from_retained_inputs");
+        assert_eq!(wake_gap_reason(&wake("travel-trak"), false, false), "emitting_project_records_no_notice_kind");
+        assert_eq!(wake_gap_reason(&wake("travel-trak"), false, true), "foreign_wake_notice_missing");
+        assert_eq!(wake_gap_reason(&wake(""), false, true), health::UNRECOVERABLE_WAKE);
+        assert_eq!(wake_gap_reason(&wake(""), true, true), "notice_kind_not_recovered_from_retained_inputs");
     }
     #[test]
     fn scorecard_and_the_old_ledger_report_name_read_the_same_release() {

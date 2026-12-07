@@ -4,16 +4,30 @@
 //! impossible, so the number beside it cannot be trusted.
 use std::fmt::Write;
 
+use chrono::{DateTime, TimeZone, Utc};
 use serde::Serialize;
 
 use super::sensors::Sensors;
 use super::{LedgerReport, Measure};
 
-/// Longest duration a single sample may report before it is a sensor fault.
-const IMPOSSIBLE_MINUTES: f64 = 7.0 * 24.0 * 60.0;
+/// Longest a measured process (CI job, merge queue, verifier, release step) may
+/// run before its sample is a sensor fault.
+const IMPOSSIBLE_PROCESS_MINUTES: f64 = 7.0 * 24.0 * 60.0;
 
-/// Epics legitimately run for weeks, so the one-week bound does not judge them.
-const EPIC_DURATION_CHECK: &str = "task_duration:epic";
+/// A task's duration runs from its first claim to its close on the wall clock,
+/// so a task parked for weeks is a real span of any type. The only impossible
+/// one is longer than the product has existed (Cassy's first commit), which is
+/// what a default or zero timestamp produces.
+const TASK_DURATION_PREFIX: &str = "task_duration:";
+
+fn product_age_minutes(now: DateTime<Utc>) -> f64 {
+    let first_commit = Utc.with_ymd_and_hms(2026, 3, 11, 14, 0, 40).single();
+    first_commit.map_or(f64::INFINITY, |at| (now - at).num_seconds() as f64 / 60.0)
+}
+
+/// A wake whose actor is in neither the agent store nor a retirement event has
+/// no retained input the replay could read, so its gap is history, not a fault.
+pub(super) const UNRECOVERABLE_WAKE: &str = "actor_identity_not_retained";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -66,18 +80,22 @@ pub(super) fn assess(report: &LedgerReport) -> Vec<SensorHealth> {
         row("turn_usage", Health::Ok, format!("{} turns measured", t.wakes))
     });
 
-    let unknown_wakes: usize = report.wake_classification_missing_inputs.values().sum();
-    rows.push(if unknown_wakes == 0 {
-        row("wake_classification", Health::Ok, "every wake has a notice kind")
-    } else {
+    let (history, faults): (Vec<_>, Vec<_>) = report.wake_classification_missing_inputs.iter().partition(|(why, _)| why.as_str() == UNRECOVERABLE_WAKE);
+    let unknown_wakes: usize = faults.iter().map(|(_, n)| **n).sum();
+    let history_wakes: usize = history.iter().map(|(_, n)| **n).sum();
+    rows.push(if unknown_wakes > 0 {
         row(
             "wake_classification",
             Health::Broken,
             format!(
                 "{unknown_wakes} wake(s) without a notice kind ({})",
-                report.wake_classification_missing_inputs.iter().map(|(why, n)| format!("{why} {n}")).collect::<Vec<_>>().join(", ")
+                faults.iter().map(|(why, n)| format!("{why} {n}")).collect::<Vec<_>>().join(", ")
             ),
         )
+    } else if history_wakes > 0 {
+        row("wake_classification", Health::Ok, format!("{history_wakes} earlier wake(s) cannot be classified: {UNRECOVERABLE_WAKE}"))
+    } else {
+        row("wake_classification", Health::Ok, "every wake has a notice kind")
     });
 
     let c = &report.spend_coverage;
@@ -104,19 +122,24 @@ pub(super) fn assess(report: &LedgerReport) -> Vec<SensorHealth> {
         row("feature_feedback", Health::Ok, format!("{} feature(s) with verdicts", report.features.len()))
     });
 
+    let task_limit = product_age_minutes(report.to.unwrap_or_else(Utc::now));
     let impossible: Vec<String> = report
         .check_cohorts
         .iter()
-        .filter(|c| c.check_id != EPIC_DURATION_CHECK)
         .filter_map(|c| {
-            let longest = c.row.max_minutes.filter(|m| *m > IMPOSSIBLE_MINUTES)?;
-            Some(format!("{} {}: one sample of {longest:.0} min", c.project, c.check_id))
+            let (limit, bound) = if c.check_id.starts_with(TASK_DURATION_PREFIX) {
+                (task_limit, "older than the product")
+            } else {
+                (IMPOSSIBLE_PROCESS_MINUTES, "over a week")
+            };
+            let longest = c.row.max_minutes.filter(|m| !m.is_finite() || *m > limit)?;
+            Some(format!("{} {}: one sample of {longest:.0} min ({bound})", c.project, c.check_id))
         })
         .collect();
     rows.push(if impossible.is_empty() {
-        row("durations", Health::Ok, "no non-epic sample longer than a week")
+        row("durations", Health::Ok, "no sample longer than its process or the product allows")
     } else {
-        row("durations", Health::Broken, format!("{} (over a week)", impossible.join("; ")))
+        row("durations", Health::Broken, impossible.join("; "))
     });
     rows
 }

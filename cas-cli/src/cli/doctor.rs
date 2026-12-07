@@ -33,6 +33,7 @@ mod git_hooks;
 pub(crate) use git_hooks::verify_git_hooks_path;
 mod journeys;
 mod language_servers;
+mod memory_secrets;
 mod removed_mcp;
 #[cfg(feature = "mcp-proxy")]
 mod provisioned_mcp;
@@ -2710,6 +2711,8 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
             });
         }
     }
+
+    checks.push(memory_secrets::check(&cas_root));
 
     recorder.mark("store open", &checks);
     // Check 4: Search index

@@ -670,7 +670,7 @@ fn strict_by_default() -> bool { true }
 
 /// One evidence file by its `/`-separated path under the task evidence
 /// directory. Empty files carry no artifact: their bytes are the hash.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct SyncedFile {
     name: String,
     sha256: String,
@@ -1144,6 +1144,95 @@ fn materialize_manifest(
     ))
 }
 
+/// A large park keeps its manifest in a published report; the synced note
+/// holds only a reference to it.
+fn expand_report(cas_root: &Path, task: &cas_types::Task, sync: &EvidenceSync) -> Result<EvidenceSync, String> {
+    let reference = sync.report.as_ref().ok_or("evidence manifest has no report")?;
+    let mut loaded = (|| -> anyhow::Result<EvidenceSync> {
+        anyhow::ensure!(reference.path == EVIDENCE_REPORT, "invalid evidence report path");
+        let path = if let Some(id) = &reference.artifact_id {
+            // Use the same authenticated task snapshot as the
+            // manifest, rather than re-reading a stale local row.
+            let artifact = from_notes(&task.notes, id, &task.id)?
+                .ok_or_else(|| anyhow::anyhow!("no synced artifact record {id}"))?;
+            let store = SqliteArtifactStore::open(cas_root)?;
+            let config = crate::config::Config::load(cas_root)?;
+            let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
+            let roots = PublishRoots::new(cas_root, &base, &task.id);
+            fetch(&store, super::cloud_client(cas_root).as_ref(), &roots, artifact,
+                &format!("{id}-{EVIDENCE_REPORT}"))?
+        } else {
+            anyhow::ensure!(!sync.strict, "strict evidence report is not published");
+            evidence_dir(cas_root, task)?.join(&reference.path)
+        };
+        let report: EvidenceReport = serde_json::from_slice(&std::fs::read(path)?)?;
+        anyhow::ensure!(report.manifest.report.is_none(), "nested evidence report");
+        Ok(report.manifest)
+    })().map_err(|error| format!("EVIDENCE NOT SYNCED: report {}: {error}", reference.path))?;
+    loaded.strict |= sync.strict;
+    Ok(loaded)
+}
+
+/// cas-e556: a ledger parked on another machine cites its captures by the
+/// task-relative paths the park published (`EVIDENCE_SYNC`), but this machine
+/// holds them flat as `art-<id>-<name>` (`fetch_task`) or not at all, so the
+/// ledger check refuses "PASS capture is missing". Before the ledger is
+/// judged, place the ledger itself and each capture it cites at its published
+/// path. The manifest names every file by its own path and artifact id, so
+/// same-named captures in different subdirectories stay apart. Best effort and
+/// never overwriting; silent on the machine and directory that published, where
+/// a missing capture is the ledger's own refusal and an older park's bytes
+/// must not revive it.
+pub(crate) fn restore_cited_evidence(cas_root: &Path, task: &cas_types::Task, ledger: &Path) {
+    let Some(mut sync) = task.notes.lines().rev().find_map(|line| {
+        serde_json::from_str::<EvidenceSync>(line.strip_prefix(EVIDENCE_SYNC)?).ok()
+    }) else { return };
+    let dir = ledger.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let Ok(task_dir) = evidence_dir(cas_root, task) else { return };
+    let task_dir = task_dir.as_path();
+    let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok().is_some_and(|a| b.canonicalize().ok() == Some(a));
+    if !same(dir, task_dir)
+        || (Path::new(&sync.root) == task_dir && sync.machine_id == cas_types::Agent::get_or_generate_machine_id())
+    {
+        return;
+    }
+    // The ledger comes first when absent; its cells are read on the next pass.
+    for _ in 0..2 {
+        let mut cited: Vec<String> = match std::fs::read_to_string(ledger) {
+            Ok(body) => crate::qa_ledger::parse(&body, 0).rows.iter()
+                .filter(|row| matches!(row.verdict, crate::qa_ledger::Verdict::Pass | crate::qa_ledger::Verdict::Fail))
+                .filter_map(|row| crate::qa_ledger::evidence_cell_name(dir, &row.evidence_path))
+                .collect(),
+            Err(_) => ledger.file_name().and_then(|name| name.to_str()).map(str::to_owned).into_iter().collect(),
+        };
+        cited.retain(|name| !dir.join(name).is_file());
+        if cited.is_empty() {
+            return;
+        }
+        if sync.report.is_some() {
+            match expand_report(cas_root, task, &sync) {
+                Ok(full) => sync = full,
+                Err(error) => {
+                    tracing::warn!(task_id = %task.id, %error, "cited ledger evidence manifest not loaded");
+                    return;
+                }
+            }
+        }
+        let files: Vec<SyncedFile> = sync.files.iter().filter(|file| cited.contains(&file.name)).cloned().collect();
+        if files.is_empty() {
+            return;
+        }
+        let wanted = EvidenceSync {
+            machine_id: sync.machine_id.clone(), root: sync.root.clone(), files,
+            strict: false, local_only: false, report: None,
+        };
+        if let Err(error) = materialize_manifest(cas_root, task, &wanted) {
+            tracing::warn!(task_id = %task.id, %error, "cited ledger evidence not restored");
+            return;
+        }
+    }
+}
+
 /// Before a pre-merge review, save each committed artifact another machine
 /// published for this task (absent from this ledger) under its published name
 /// in this machine's task evidence directory, which the verifier reads
@@ -1165,31 +1254,8 @@ pub(crate) fn materialize_peer_evidence(cas_root: &Path, task: &cas_types::Task)
         }
         sync.strict |= sealed;
         let restored = (|| {
-            if let Some(reference) = &sync.report {
-                let loaded = (|| -> anyhow::Result<EvidenceSync> {
-                    anyhow::ensure!(reference.path == EVIDENCE_REPORT, "invalid evidence report path");
-                    let path = if let Some(id) = &reference.artifact_id {
-                        // Use the same authenticated task snapshot as the
-                        // manifest, rather than re-reading a stale local row.
-                        let artifact = from_notes(&task.notes, id, &task.id)?
-                            .ok_or_else(|| anyhow::anyhow!("no synced artifact record {id}"))?;
-                        let store = SqliteArtifactStore::open(cas_root)?;
-                        let config = crate::config::Config::load(cas_root)?;
-                        let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
-                        let roots = PublishRoots::new(cas_root, &base, &task.id);
-                        fetch(&store, super::cloud_client(cas_root).as_ref(), &roots, artifact,
-                            &format!("{id}-{EVIDENCE_REPORT}"))?
-                    } else {
-                        anyhow::ensure!(!sync.strict, "strict evidence report is not published");
-                        evidence_dir(cas_root, task)?.join(&reference.path)
-                    };
-                    let report: EvidenceReport = serde_json::from_slice(&std::fs::read(path)?)?;
-                    anyhow::ensure!(report.manifest.report.is_none(), "nested evidence report");
-                    Ok(report.manifest)
-                })().map_err(|error| format!("EVIDENCE NOT SYNCED: report {}: {error}", reference.path))?;
-                let strict = sync.strict;
-                sync = loaded;
-                sync.strict |= strict;
+            if sync.report.is_some() {
+                sync = expand_report(cas_root, task, &sync)?;
             }
             materialize_manifest(cas_root, task, &sync)
         })();
@@ -1842,6 +1908,134 @@ mod tests {
         let begins = server.received_requests().await.unwrap().iter()
             .filter(|request| request.url.path() == "/api/artifacts/begin").count();
         assert_eq!(begins, evidence.len(), "only declared evidence is uploaded");
+    }
+
+    /// cas-e556: a ledger parked on one machine cites two same-named captures
+    /// in different directories. The merge machine holds only the fetched
+    /// artifacts (flat `art-<id>-<leaf>`), yet `cas qa ledger check` and the
+    /// close-time ledger gate admit it with no manual copy, and each capture
+    /// keeps its own bytes. The publishing machine gets no such help: a capture
+    /// deleted there stays refused (the negative control).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn fetched_ledger_evidence_resolves_at_cited_paths_on_the_merge_machine_cas_e556() {
+        use wiremock::matchers::body_partial_json;
+        const A: &[u8] = b"{\"base\":\"a\"}";
+        const B: &[u8] = b"{\"base\":\"b\"}";
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let server = MockServer::start().await;
+        let task = cas_types::Task::new("cas-e556-fixture".into(), "parked elsewhere".into());
+        let publisher = PeerReviewer::new(&server.uri(), task);
+        let row = |id: &str, cited: &str| format!(
+            "| {id} | home | ok [source: a.rs:1] | visible: ok | PASS | fixture | {cited} | - |\n");
+        let ledger = format!("schema: 2\ncovers: cas-e556-fixture\n\
+            cells=2; PASS=2; FAIL=0; NOT EXERCISED=0; NOT A ROUTE=0\nlabels: fixture=2\n\n\
+            | id | cell | expected | observed | verdict | label | evidence path | defect task |\n\
+            | --- | --- | --- | --- | --- | --- | --- | --- |\n{}{}",
+            row("M01", "bases/a/baseline.json"), row("M02", "bases/b/baseline.json"));
+        let evidence: [(&str, &[u8]); 3] = [
+            ("LEDGER.md", ledger.as_bytes()), ("bases/a/baseline.json", A), ("bases/b/baseline.json", B)];
+        for (index, (name, bytes)) in evidence.iter().enumerate() {
+            let leaf = Path::new(name).file_name().unwrap().to_str().unwrap();
+            Mock::given(method("POST")).and(path("/api/artifacts/begin"))
+                .and(body_partial_json(serde_json::json!({"name": leaf, "sha256": format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes))})))
+                .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                    "artifact_id": format!("cloud-{index}"),
+                    "upload_url": format!("{}/blob/{index}", server.uri()), "required_headers": {}})))
+                .mount(&server).await;
+            Mock::given(method("PUT")).and(path(format!("/blob/{index}")))
+                .respond_with(ResponseTemplate::new(200)).mount(&server).await;
+            Mock::given(method("POST")).and(path(format!("/api/artifacts/cloud-{index}/complete")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"url": null})))
+                .mount(&server).await;
+            Mock::given(method("GET")).and(path(format!("/api/artifacts/cloud-{index}/url")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "artifact_id": format!("cloud-{index}"),
+                    "url": format!("{}/blob/{index}", server.uri()), "size_bytes": bytes.len()})))
+                .mount(&server).await;
+            Mock::given(method("GET")).and(path(format!("/blob/{index}")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.to_vec()))
+                .mount(&server).await;
+        }
+        env.set("CAS_ROOT", &publisher.root);
+        for (name, bytes) in &evidence {
+            let file = publisher.evidence_dir().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, bytes).unwrap();
+        }
+        let checked = crate::qa_ledger::check(&publisher.evidence_dir().join("LEDGER.md"), 1);
+        assert!(checked.ok, "{:?}", checked.diagnostics);
+        let (parked, publisher) = tokio::task::spawn_blocking(move || {
+            publish_routed_evidence(&publisher.root, &publisher.task, &publisher.repo).unwrap();
+            let parked = crate::store::open_task_store(&publisher.root).unwrap().get(&publisher.task.id).unwrap();
+            (parked, publisher)
+        }).await.unwrap();
+        let manifest = parked.notes.lines().find_map(|line| {
+            serde_json::from_str::<EvidenceSync>(line.strip_prefix(EVIDENCE_SYNC)?).ok()
+        }).expect("the park records its manifest");
+        let published: Vec<(String, String)> = manifest.files.iter()
+            .map(|file| (file.name.clone(), file.artifact_id.clone().expect("every capture is published"))).collect();
+        assert_eq!(published.len(), evidence.len());
+
+        // The merge machine: `artifact action=fetch` for each id, nothing else.
+        let owner = PeerReviewer::new(&server.uri(), parked.clone());
+        // A synced store keeps proof references as trusted notes only.
+        {
+            let owner_tasks = crate::store::open_task_store(&owner.root).unwrap();
+            for line in parked.notes.lines().filter(|line| line.starts_with(MARKER)) {
+                owner_tasks.append_trusted_note(&owner.task.id, line).unwrap();
+            }
+        }
+        let owner_dir = owner.evidence_dir();
+        assert_ne!(owner_dir, publisher.evidence_dir());
+        env.set("CAS_ROOT", &owner.root);
+        let (owner_root, owner_task) = (owner.root.clone(), owner.task.clone());
+        let ledger_copy = tokio::task::spawn_blocking({
+            let owner_dir = owner_dir.clone();
+            move || {
+                let mut ledger_copy = None;
+                for (name, id) in &published {
+                    let (_, flat) = fetch_task(&owner_root, &owner_task.id, id).unwrap();
+                    assert_eq!(flat.parent(), Some(owner_dir.as_path()), "{name}");
+                    if name == "LEDGER.md" { ledger_copy = Some(flat); }
+                }
+                let ledger_copy = ledger_copy.expect("the ledger was fetched");
+                assert!(!owner_dir.join("bases").exists() && !owner_dir.join("LEDGER.md").exists());
+                // Before the fix, the cited paths held nothing and the ledger was refused.
+                let before = crate::qa_ledger::check(&ledger_copy, 1);
+                assert!(before.diagnostics.iter().any(|d| d.code == "capture"), "{:?}", before.diagnostics);
+
+                let report = crate::cli::qa_ledger::check_task(&owner_root, &ledger_copy, &owner_task);
+                assert!(report.ok, "{:?}", report.diagnostics);
+                for (name, bytes) in [("bases/a/baseline.json", A), ("bases/b/baseline.json", B)] {
+                    assert_eq!(std::fs::read(owner_dir.join(name)).unwrap(), bytes, "{name}");
+                }
+
+                // The merge gate reads the ledger at its canonical path.
+                std::fs::remove_dir_all(owner_dir.join("bases")).unwrap();
+                let gate = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
+                    &owner_root, &owner_task, true);
+                assert!(gate.is_ok(), "{gate:?}");
+                assert!(owner_dir.join("LEDGER.md").is_file());
+                for (name, bytes) in [("bases/a/baseline.json", A), ("bases/b/baseline.json", B)] {
+                    assert_eq!(std::fs::read(owner_dir.join(name)).unwrap(), bytes, "{name}");
+                }
+                ledger_copy
+            }
+        }).await.unwrap();
+        assert!(ledger_copy.is_file());
+
+        // Negative control: the publisher's own missing capture is the ledger's
+        // refusal, never revived from the park's manifest.
+        env.set("CAS_ROOT", &publisher.root);
+        let publisher_root = publisher.root.clone();
+        let missing = publisher.evidence_dir().join("bases/a/baseline.json");
+        tokio::task::spawn_blocking(move || {
+            std::fs::remove_file(&missing).unwrap();
+            let refused = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::ledger_preflight(
+                &publisher_root, &parked, true).unwrap_err();
+            assert!(crate::gates::codes_in(&refused).contains(&"G-52"), "{refused}");
+            assert!(!missing.exists());
+        }).await.unwrap();
     }
 
 }

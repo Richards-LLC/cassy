@@ -215,6 +215,43 @@ fn cas_559c_render_is_bounded_sanitized_and_json_preserves_values() {
     );
 }
 
+#[test]
+fn cas_bb45_another_users_supervisors_are_listed_last_under_their_own_heading() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(dir.path()).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut agents = vec![
+        agent("a-their-sup", "supervisor", "factory-a", "air", REPO, 1),
+        agent("b-my-sup", "supervisor", "factory-b", "prowl", REPO, 1),
+    ];
+    agents[0].user_id = Some("other-user".into());
+    let mut found = peers::repo_peers(&agents, REPO, &[], None, Utc::now());
+    peers::mark_own(&mut found, Some("test-user"));
+    let report = PeerReport {
+        #[cfg(feature = "mcp-proxy")]
+        stakeholder_contacts: serde_json::json!({"state":"unconfigured"}),
+        hidden_peers: 0,
+        overlaps: Vec::new(),
+        limitations: Vec::new(),
+        observed_at: Utc::now(),
+        cloud_presence: None,
+        activation: None,
+        cloud_presence_message: String::new(),
+        mailbox_status: String::new(),
+        epic_splits: Vec::new(),
+        epic_splits_status: ObservationStatus::at("ready", Some(Utc::now()), None),
+        canonical_id: Some(REPO.into()),
+        status: "ready".into(),
+        detail: false,
+        peers: assemble_peer_details(found, &agents, &[], &[], tasks.as_ref(), Some("test-user"), Utc::now()),
+        error: None,
+    };
+    let text = render_peer_report(&report, 80, true);
+    let heading = text.find("Other users' supervisors").expect(&text);
+    assert!(text.find("b-my-sup").unwrap() < heading, "{text}");
+    assert!(text.find("a-their-sup").unwrap() > heading, "{text}");
+}
+
 #[tokio::test]
 async fn cas_559c_list_locks_sends_project_and_surfaces_failure() {
     use wiremock::matchers::{method, path, query_param};

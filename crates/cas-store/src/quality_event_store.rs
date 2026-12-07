@@ -691,7 +691,17 @@ pub fn record_quality_event(cas_dir: &Path, event: &NewQualityEvent) -> Result<b
     let actor = event.actor.as_deref().filter(|actor| is_identifier(actor));
     let title = event.title.as_deref().and_then(sanitize_quality_title);
     let link = event.link.as_deref().and_then(sanitize_quality_link);
-    let payload = serde_json::to_string(&event.payload).map_err(|e| invalid(e.to_string()))?;
+    let mut stored = event.payload.clone();
+    let mut payload = serde_json::to_string(&stored).map_err(|e| invalid(e.to_string()))?;
+    // A turn with hundreds of separate tool calls cannot keep its whole timeline
+    // in one row. It is recorded with that turn's tool time unsplit, never
+    // refused: a refusal repeats on every retry and wedges the writer behind it.
+    if payload.len() > PAYLOAD_MAX_BYTES
+        && let QualityPayload::Turn { spend: Some(spend), .. } = &mut stored
+        && spend.tool_windows_ms.take().is_some()
+    {
+        payload = serde_json::to_string(&stored).map_err(|e| invalid(e.to_string()))?;
+    }
     if payload.len() > PAYLOAD_MAX_BYTES {
         return Err(invalid(format!("payload is {} bytes", payload.len())));
     }

@@ -6,10 +6,11 @@ import { html, setHtml, type SafeHtml } from "./html";
 import { dismissModal, openModal } from "./modal";
 import { colourwayPreference, COLOURWAYS, setScheme, schemePreference, type Colourway, type SchemePreference } from "./scheme";
 import { customActive } from "./theme-paint";
-import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type ThemeController } from "./theme";
+import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEntry, type LibraryPreview, type ThemeController } from "./theme";
+import { PHONE_MEDIA_QUERY } from "./viewport";
 
 /** Everything the sheet needs from the theme controller; fixtures pass a still one. */
-export type AppearanceSource = Pick<ThemeController, "snapshot" | "onChange" | "chooseColourway" | "restoreDefault" | "applyHistory" | "revertPrevious" | "setMoodThemes" | "handBack">;
+export type AppearanceSource = Pick<ThemeController, "snapshot" | "onChange" | "chooseColourway" | "restoreDefault" | "applyHistory" | "revertPrevious" | "setMoodThemes" | "handBack" | "library" | "previewLibrary" | "applyLibrary">;
 
 const SCHEMES: ReadonlyArray<readonly [SchemePreference, string]> = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 const CHIP_ROLES = ["canvas", "surface", "ink", "action", "link"] as const;
@@ -17,6 +18,17 @@ const CHIP_ROLES = ["canvas", "surface", "ink", "action", "link"] as const;
 function chipColours(choice: Choice, scheme: "light" | "dark"): string[] {
   if ("custom" in choice) return CHIP_ROLES.map(role => choice.custom[scheme][role]);
   return CHIP_ROLES.map(role => BUILT_IN[choice.colourway][scheme][role].$value);
+}
+
+const chips = (colours: string[]): SafeHtml => html`<span class="appearance-chips" aria-hidden="true">${colours.map((hex, at) => html`<span class="appearance-chip" data-chip="${hex}" data-role="${CHIP_ROLES[at]}"></span>`)}</span>`;
+
+interface Selection {
+  hub: string;
+  entry: LibraryEntry;
+  request: AbortController;
+  result?: LibraryPreview;
+  error?: string;
+  applying?: boolean;
 }
 
 /** What identifies a control across a rebuild: its marked name, or for a field's choice its group and value. */
@@ -27,15 +39,24 @@ const focusKey = (control: Element | null): string | undefined =>
 export class AppearanceSheet {
   private dialog?: HTMLDialogElement;
   private release?: () => void;
+  private catalog?: LibraryCatalog | null;
+  private loading?: AbortController;
+  private selection?: Selection;
   constructor(private readonly source: AppearanceSource, private readonly doc: Document = document) {}
 
   open(): void {
     const dialog = this.ensureDialog();
+    this.catalog = undefined;
     this.render();
     // A repaint from another browser, or another machine, updates the open sheet in place.
     this.release?.();
-    this.release = this.source.onChange(() => { if (dialog.open) this.render(); });
+    this.release = this.source.onChange(() => {
+      if (!dialog.open) return;
+      if (this.catalog === undefined && !this.loading && this.source.snapshot().hubs) void this.loadLibrary();
+      else this.render();
+    });
     openModal(dialog, { fallbackOpener: "#command-palette-toggle" });
+    if (this.source.snapshot().hubs) void this.loadLibrary();
   }
 
   private ensureDialog(): HTMLDialogElement {
@@ -45,7 +66,14 @@ export class AppearanceSheet {
     dialog.setAttribute("aria-labelledby", "appearance-title");
     dialog.addEventListener("click", event => this.click(event));
     dialog.addEventListener("change", event => this.change(event));
-    dialog.addEventListener("close", () => { this.release?.(); this.release = undefined; });
+    dialog.addEventListener("close", () => {
+      this.release?.();
+      this.release = undefined;
+      this.loading?.abort();
+      this.loading = undefined;
+      this.selection?.request.abort();
+      this.selection = undefined;
+    });
     this.doc.body.append(dialog);
     this.dialog = dialog;
     return dialog;
@@ -60,6 +88,11 @@ export class AppearanceSheet {
     else if (act === "default") void this.source.restoreDefault();
     else if (act === "hand-back") void this.source.handBack();
     else if (act === "apply" && button.dataset.id) void this.source.applyHistory(button.dataset.id);
+    else if (act === "library-retry") void this.loadLibrary();
+    else if (act === "preview" && button.dataset.id) void this.previewLibrary(button.dataset.id);
+    else if (act === "preview-retry" && this.selection) void this.previewLibrary(this.selection.entry.name);
+    else if (act === "preview-back" && this.selection) this.backToLibrary(this.selection);
+    else if (act === "library-apply" && this.selection) void this.applyLibrary(this.selection);
   }
 
   private change(event: Event): void {
@@ -67,6 +100,89 @@ export class AppearanceSheet {
     if (input.name === "appearance-scheme") { setScheme(input.value as SchemePreference); this.render(); }
     else if (input.name === "appearance-colour") void this.source.chooseColourway(input.value as Colourway);
     else if (input.name === "appearance-mood") void this.source.setMoodThemes(input.checked);
+  }
+
+  private async loadLibrary(): Promise<void> {
+    this.loading?.abort();
+    const request = this.loading = new AbortController();
+    this.render();
+    const catalog = await this.source.library(request.signal).catch(() => null);
+    if (this.loading !== request) return;
+    this.catalog = catalog;
+    this.loading = undefined;
+    if (this.dialog?.open) this.render();
+  }
+
+  private async previewLibrary(name: string): Promise<void> {
+    const dialog = this.dialog!;
+    const catalog = this.catalog;
+    const entry = catalog?.themes.find(theme => theme.name === name);
+    if (!catalog || !entry) return;
+    const selection: Selection = { hub: catalog.hub, entry, request: new AbortController() };
+    this.selection = selection;
+    const scheme = this.doc.documentElement.dataset.scheme === "dark" ? "dark" : "light";
+    const viewport = this.doc.defaultView?.matchMedia(PHONE_MEDIA_QUERY).matches ? "phone" : "desktop";
+    this.render();
+    dialog.scrollTop = 0;
+    dialog.querySelector<HTMLElement>('[data-focus="preview-back"]')?.focus();
+    try {
+      selection.result = await this.source.previewLibrary(selection.hub, { action: "preview", name, viewport, scheme }, selection.request.signal);
+    } catch {
+      selection.error = "Couldn’t prepare this theme’s preview.";
+    }
+    if (this.selection === selection && dialog.open) this.render();
+  }
+
+  private backToLibrary(selection: Selection): void {
+    selection.request.abort();
+    this.selection = undefined;
+    this.render();
+    [...this.dialog!.querySelectorAll<HTMLButtonElement>('button[data-act="preview"]')].find(button => button.dataset.id === selection.entry.name)?.focus();
+  }
+
+  private async applyLibrary(selection: Selection): Promise<void> {
+    if (!selection.result?.can_apply || selection.applying) return;
+    selection.applying = true;
+    this.render();
+    this.dialog!.querySelector<HTMLElement>('[data-focus="preview-back"]')?.focus();
+    try {
+      await this.source.applyLibrary(selection.hub, selection.entry.name, selection.result.preview_id);
+      if (this.selection === selection && this.dialog?.open) this.backToLibrary(selection);
+    } catch {
+      selection.applying = false;
+      selection.result = undefined;
+      selection.error = "Couldn’t confirm the theme change. Preview it again to retry.";
+      if (this.selection === selection && this.dialog?.open) this.render();
+    }
+  }
+
+  private libraryMarkup(scheme: "light" | "dark", reachable: boolean): SafeHtml {
+    const entries = this.catalog?.themes;
+    const status = this.loading ? "Loading team themes…" : !reachable ? "Connect to a paired machine to see team themes." : !entries ? "Team themes are unavailable." : "No themes saved to the team library yet.";
+    return html`<section aria-labelledby="appearance-library"><h3 id="appearance-library">Team theme library</h3>
+      ${entries?.length ? html`<ul class="appearance-library" role="list">${entries.map((entry, index) => html`<li>
+        <button class="appearance-swatch" type="button" data-act="preview" data-id="${entry.name}" data-focus="swatch-${entry.name}" aria-label="${entry.name}" ${entry.description ? html`aria-describedby="appearance-description-${index}"` : ""}>
+          ${entry.palette ? chips(entry.palette[scheme]) : ""}
+          <strong>${entry.name}</strong>${entry.description ? html`<span id="appearance-description-${index}" class="appearance-description">${entry.description}</span>` : ""}
+        </button>
+      </li>`)}</ul>` : html`<p class="appearance-reason" role="status">${status}</p>
+        ${reachable && !this.loading && !entries ? html`<div class="appearance-actions"><button type="button" data-act="library-retry" data-focus="library-retry">Retry</button></div>` : ""}`}
+    </section>`;
+  }
+
+  private previewMarkup(selection: Selection): SafeHtml {
+    const { entry, result, error, applying } = selection;
+    const scheme = this.doc.documentElement.dataset.scheme === "dark" ? "dark" : "light";
+    const missing = result?.unavailable ? `A screenshot is unavailable: ${result.unavailable.why}. To fix it, ${result.unavailable.fix}.` : !result?.image ? "A screenshot is unavailable." : "";
+    const status = applying ? "Applying theme…" : error ?? (!result ? "Preparing preview…" : missing);
+    return html`<header class="appearance-heading"><h2 id="appearance-title">Preview ${entry.name}</h2>
+      <button type="button" data-act="preview-back" data-focus="preview-back">Back</button></header>
+      ${result?.image ? html`<img class="appearance-preview-image" src="data:image/png;base64,${result.image}" alt="Commander in ${entry.name}">` : entry.palette ? chips(entry.palette[scheme]) : ""}
+      ${status ? html`<p class="appearance-reason" role="status">${status}</p>` : ""}
+      <div class="appearance-actions">
+        ${result?.can_apply ? html`<button class="primary" type="button" data-act="library-apply" data-focus="library-apply" ${applying ? "disabled" : ""}>Apply theme</button>` :
+          result || error ? html`<button type="button" data-act="preview-retry" data-focus="preview-retry">Retry preview</button>` : ""}
+      </div>`;
   }
 
   /** Rebuild in place and put focus back on the same control. */
@@ -81,12 +197,12 @@ export class AppearanceSheet {
     const entry = (item: AppliedTheme): SafeHtml => {
       const now = snapshot.look?.id === item.id;
       return html`<li class="appearance-entry" data-testid="appearance-entry"${now ? html` aria-current="true"` : ""}>
-        <span class="appearance-chips" aria-hidden="true">${chipColours(item.choice, scheme).map((hex, at) => html`<span class="appearance-chip" data-chip="${hex}" data-role="${CHIP_ROLES[at]}"></span>`)}</span>
+        ${chips(chipColours(item.choice, scheme))}
         <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span></span>
         ${now ? html`<span class="appearance-now">Now</span>` : html`<button type="button" data-act="apply" data-id="${item.id}" data-focus="apply-${item.id}" aria-label="Apply ${choiceName(item.choice)}">Apply</button>`}
       </li>`;
     };
-    setHtml(dialog, html`
+    setHtml(dialog, this.selection ? this.previewMarkup(this.selection) : html`
       <header class="appearance-heading"><h2 id="appearance-title">Appearance</h2><button type="button" data-act="close" data-focus="close" autofocus aria-label="Close appearance">Close</button></header>
       <div class="appearance-verdict" role="status" aria-label="Current theme">
         <p data-testid="appearance-verdict">Theme: ${themeVerdict(snapshot.look)}</p>
@@ -94,6 +210,7 @@ export class AppearanceSheet {
         ${reason ? html`<span id="appearance-revert-reason" class="appearance-reason">${reason}</span>` : ""}
       </div>
       ${reachable ? "" : html`<p class="appearance-local" role="status">Choices apply on this device only.</p>`}
+      ${this.libraryMarkup(scheme, reachable)}
       <div class="appearance-pickers">
         ${fieldMarkup({ kind: "radios", id: "appearance-scheme-field", label: "Scheme", name: "appearance-scheme", options: SCHEMES, value: schemeChoice })}
         ${fieldMarkup({ kind: "radios", id: "appearance-colour-field", label: "Colour", name: "appearance-colour", options: COLOURWAYS.map(({ key, name }) => [key, name] as const), value: colour })}

@@ -1,6 +1,6 @@
 ---
 name: cas-writing-for-agents
-description: Use when creating or editing a skill, AGENTS.md, CLAUDE.md, or an agent-facing reference document.
+description: Use when creating or editing a skill, AGENTS.md, CLAUDE.md, or an agent-facing reference document; not for auditing which existing text earns its place (cas-text-audit).
 license: MIT
 metadata:
   managed_by: cas

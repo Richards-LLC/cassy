@@ -1,6 +1,6 @@
 ---
 name: cas-test-audit
-description: Use when auditing test value, flake history, dead/duplicate coverage or wording pins, or running an approved deletion campaign; not for writing one new test.
+description: Use when auditing test value, flake history, dead/duplicate coverage or wording pins, or running an approved deletion campaign; not for writing one new test or auditing agent docs (cas-text-audit).
 metadata:
   managed_by: cas
 ---

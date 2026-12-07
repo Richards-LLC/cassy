@@ -16,7 +16,7 @@
 - `.githooks/`, `.github/` — Git policy hooks, CI workflows and issue templates.
 - `Cargo.toml`, `package.json`, `rust-toolchain.toml` — workspace, repository tooling and toolchain roots.
 - `README.md`, `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` — onboarding and contributor policies.
-- `DESIGN.md`, `CODING_STANDARDS.md`, `CHANGELOG.md`, `CAS-DEEP-DIVE.md` — design, standards and system references.
+- `DESIGN.md`, `CODING_STANDARDS.md`, `CHANGELOG.md` — design, standards and change history.
 - `changelog.d/` — delivery fragments compiled by `scripts/release_changelog.py`.
 
 ## Workspace / packages
@@ -52,13 +52,14 @@
 - `cas-cli/src/hooks/tool_card.rs`, `crates/cas-types/src/tool_contract.rs` — per-role session-start tool card built from the shared tool contract.
 - `cas-cli/src/claude_lsp.rs`, `cas-cli/src/cli/doctor/language_servers.rs` — language-server plugins enabled in Claude worker settings; doctor row for a missing plugin or server binary.
 - `cas-cli/src/cli/ci_audit.rs`, `cas-cli/src/cli/ci_audit/collect.rs`, `cas-cli/src/cli/ci_audit/detect.rs` — `cas ci audit`: read-only GitHub Actions history collector and nine detectors; skill in `cas-cli/src/builtins/skills/cas-ci-audit/`.
-- `cas-cli/src/cli/fixy_cmd.rs`, `cas-cli/src/fixy/` — `cas fixy`: `sync.rs` pulls assigned tickets as tasks, `writeback.rs` returns status, close note and report, `client.rs` is the API client; skill in `cas-cli/src/builtins/skills/cas-fixy/`.
+- `cas-cli/src/cli/fixy_cmd.rs`, `cas-cli/src/fixy/` — `cas fixy`: `sync.rs` pulls assigned tickets as tasks, `writeback.rs` returns status, close note and report, `client.rs` is the API client; `resource.rs` reads and edits items and their child collections; the `fixy` MCP tool is `cas-cli/src/mcp/tools/service/fixy_ops.rs` with its request type in `cas-cli/src/mcp/tools/types/fixy.rs`; skill in `cas-cli/src/builtins/skills/cas-fixy/`.
+- `cas-cli/src/theme/`, `cas-cli/src/cli/theme_cmd.rs`, `cas-cli/src/mcp/tools/service/theme_ops.rs`, `cas-cli/src/hub/theme_routes.rs` — agent-authored Commander themes: `theme/solver.rs` turns a spec into a contrast-checked theme, `css.rs` refuses unsafe CSS, `render.rs` and `capture.rs` measure and screenshot the result, `store.rs` keeps the choice and history; `cas theme read|revert`, the `theme` MCP tool and the hub routes all call this module; skill in `cas-cli/src/builtins/skills/cas-commander-themes/`, design in `docs/design/hub-web/agent-themes.md`.
 - `cas-cli/src/cli/violet_cmd/draft.rs` — `cas violet draft`: stages a client-channel message on the hub's Dispatch route.
 - `cas-cli/src/cli/release_precheck.rs`, `scripts/release-precheck.py` — exact-SHA prechecks and dispatch recovery.
 - `cas-cli/src/cli/release_automation.rs`, `cas-cli/src/cli/release_adapters.rs` — release inventory, promotion and reconciliation adapters.
 - `cas-cli/src/cli/release_notice_failure.rs`, `cas-cli/src/issue_reconcile.rs` — exhausted release notices and issue reconciliation.
 - `cas-cli/src/recovery_decision.rs`, `cas-cli/src/cli/task_cmd.rs` — operator recovery decisions for contained historical deliveries (`cas task recovery-decision`).
-- `cas-cli/src/hooks/handlers/`, `crates/cas-core/src/hooks/` — hook dispatch and shared schemas; `handlers_tests/demoted_guards.rs` covers warning-only guard admission; `handlers_middle/session_stop/` owns stop handling without session synthesis; pre-tool admission in `cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs`; long foreground supervisor Bash refusal in `handlers_events/supervisor_foreground.rs`; `cas-cli/src/hooks/handlers/handlers_middle/session_stop/reply_evidence.rs` checks supervisor timing claims against clock, ETA and CI receipts.
+- `cas-cli/src/hooks/handlers/`, `crates/cas-core/src/hooks/` — hook dispatch and shared schemas; `handlers_tests/demoted_guards.rs` covers warning-only guard admission; `handlers_middle/session_stop/` owns stop handling without session synthesis; pre-tool admission in `cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs`, whose role gates (supervisor file-extension limits, worker task checks) live in `pre_tool/role_tool_gates.rs`; long foreground supervisor Bash refusal in `handlers_events/supervisor_foreground.rs`; `cas-cli/src/hooks/handlers/handlers_middle/session_stop/reply_evidence.rs` checks supervisor timing claims against clock, ETA and CI receipts.
 - `cas-cli/src/config/`, `cas-cli/src/harness_policy.rs` — runtime settings and harness policy projections.
 - `cas-cli/src/hybrid_search/`, `cas-cli/src/knowledge/`, `cas-cli/src/extraction/` — composed retrieval, distillation and extraction.
 - `cas-cli/src/retrieval_parity/`, `cas-cli/src/daemon/` — retrieval capture/replay and idle maintenance/indexing.
@@ -131,6 +132,8 @@
 - `cas-cli/src/mcp/tools/core/task/source_claim.rs`, `cas-cli/src/cloud/peer_claims.rs`, `cas-cli/src/cloud/epic_split.rs` — source claims and cross-machine work shares.
 - `cas-cli/src/store/`, `cas-cli/src/migration/migrations/`, `cas-cli/src/worktree/` — store decorators, migrations and worktree lifecycle; `m303_entries_purge_session_noise.rs` removes generated session noise from entry and queue stores; `m306_prompt_queue_recipient_seen_wake_line_only.rs` marks rows whose recipient saw only the wake line; `cas-cli/src/migration/migrations/m307_artifact_preview_sources.rs` keeps task-relative source paths for Commander image previews.
 - `crates/cas-store/src/delivery_cycle.rs`, `crates/cas-types/src/delivery.rs` — delivery cycles, anchor lineage and typed delivery data.
+- `cas-cli/src/delivery_identity.rs` — one delivery's effect and surface fingerprint against its current target, shared by the merge gates.
+- `crates/cas-store/src/delivery_reasons.rs`, `cas-cli/src/cli/ledger_delivery_reasons.rs` — append-only record of what a delivery waits on, and the ledger report of minutes per reason.
 - `crates/cas-store/src/prompt_queue_store.rs`, `crates/cas-store/src/prompt_queue_store/` — prompt forwarding, receipt retries and expiry.
 - `crates/cas-store/src/task_store.rs`, `cas-cli/src/cloud/syncer/pull.rs` — conditional task storage and synced-cycle reconciliation.
 - `crates/cas-core/src/memory/`, `crates/cas-core/src/search/temporal/` — memory and temporal search primitives.
@@ -157,6 +160,10 @@
 - `hub-web/src/composer-uploads.ts`, `cas-cli/src/hub/composer_upload.rs` — upload identity and progress.
 - `hub-web/src/pairing-dialog.ts`, `hub-web/src/write-grant.ts`, `hub-web/src/accounts-panel.ts` — pairing, grants and accounts.
 - `hub-web/src/account-meters.ts`, `cas-cli/src/hub/gateway_accounts.rs` — account capacity readings and the read-only gateway account inventory.
+- `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/theme-css.ts`, `hub-web/src/theme-chip.ts`, `hub-web/src/theme-bootstrap.js` — the browser's one theme: strict reader of the hub wire shape, allow-listed property writer, agent CSS sheet, applied-theme chip and pre-paint boot cache.
+- `hub-web/src/appearance-panel.ts`, `hub-web/design-tokens.json`, `hub-web/theme-specimen.html` — Appearance sheet, colour and surface tokens and the specimen page built beside the app by `hub-web/scripts/build.mjs`.
+- `hub-web/src/modal.ts`, `hub-web/src/menu.ts`, `hub-web/src/tabs.ts`, `hub-web/src/field.ts`, `hub-web/src/form-submit.ts`, `hub-web/src/scroll-region.ts` — the one dialog, menu, tablist, labelled-control, form-submit and scroll-region behaviours; `hub-web/src/html.ts` escapes interpolations by default and `hub-web/scripts/lint-markup.mjs` lints markup.
+- `hub-web/src/project-lanes.ts`, `hub-web/src/release-firework.ts`, `hub-web/src/button-system.brief.md` — machine lanes with installed-build and update state, the once-per-release celebration and the button-rank brief.
 - `hub-web/e2e/journeys/`, `hub-web/preview/` — browser journeys, protocol doubles and real-hub fixtures.
 - `slack-bridge/src/router-main.ts`, `slack-bridge/src/daemon-main.ts` — Slack router and user-daemon entrypoints.
 
@@ -164,9 +171,10 @@
 
 - **Tests:** inline Rust modules and `cas-cli/tests/`; process isolation uses `cas-cli/src/test_env_guard.rs`. Workers run capped named nextest filters; the merge queue runs the Rust suite.
 - **Browser proof:** Vitest under `hub-web/src/`, Playwright under `hub-web/e2e/`; affected selection in `scripts/journeys-for-diff.py`.
-- **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/design/`, `docs/qa/`; `docs/analysis/` holds dated analyses (`2026-11-27-factory-efficiency-audit.md` is the factory efficiency baseline) and `docs/spikes/` dated spikes.
+- **Docs:** `cas-cli/docs/ARCHITECTURE.md`, `cas-cli/docs/CONTRIBUTING.md`, `docs/design/`, `docs/qa/`; `docs/audits/` holds dated audits; `docs/analysis/` holds dated analyses (`2026-11-27-factory-efficiency-audit.md` is the factory efficiency baseline) and `docs/spikes/` dated spikes.
 - **Release docs:** `docs/release-notes/`, `docs/release-reports/` — per-version Slack drafts (`<date>-vX.Y.Z-slack.md`, `RUBRIC.md`) and release reports (`vX.Y.Z.{md,html,pdf}`, brief, visual QA).
 - **Generated docs:** `docs/product-overview.d/`, `scripts/doc-fragments.py` — overview and bug-family (`docs/qa/bug-families/<slug>.yaml`) fragments, lane lint and release compilation.
+- **Doc lints:** `scripts/check-doc-identifiers.py` with `scripts/doc-identifiers.json` and `scripts/cli-command-surface.json` checks that paths, commands, tool actions, config keys and gate codes in agent-facing docs exist; `scripts/check-removed-terms.py` bans retired feature names; `scripts/text-ablation.py` with `scripts/text_ablation/` runs blinded prose-ablation trials.
 - **Close timing:** `docs/qa/close-gate-timing.md` — bounded park and close checks and timing evidence.
 - **Release/CI:** `scripts/release.sh` prepares from main using push CI or merge-queue proof for the tip; `.github/workflows/ci.yml` checks the lane, `.github/workflows/full-validation.yml` proves the queue tree, and `.github/workflows/release-prebuild.yml` plus `.github/workflows/release.yml` build and publish that tree.
 - **Suite archives:** `scripts/heavy-suite-archive.sh` and `scripts/test-heavy-suite-archive.sh` hold the heavy-runner archive build and its fixture checks.

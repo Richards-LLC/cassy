@@ -20,6 +20,7 @@ mod gate_allocations;
 mod snapshot_approval;
 mod rule_references;
 mod added_comments;
+mod added_sleeps;
 mod dead_code;
 pub(crate) use super::qa_dispatch::freshest_target_ref;
 mod epic_verdict_cache;
@@ -6710,9 +6711,12 @@ impl CasCore {
                 inline_external_ref, inline_execution_note, operator_decision)
         });
         // This operation is thread-local: scope each poll, never an await
-        // that could resume on another executor thread.
+        // that could resume on another executor thread. The ancestry memo
+        // (cas-9184) is carried between polls and installed within each.
+        let mut ancestry = crate::git_evidence::AncestryMemo::default();
         let mut result = std::future::poll_fn(|cx| {
             let _operation = cas_store::shared_db::connection_operation("close");
+            let _ancestry = ancestry.enter();
             std::future::Future::poll(close.as_mut(), cx)
         }).await;
         if let Err(error) = crate::mcp::tools::core::task::close_refusal::record(&self.cas_root, &id, &result) {
@@ -8404,6 +8408,10 @@ impl CasCore {
                 Err(message) => gate_refusals.push(crate::gates::tag("G-169", message)),
             }
             if let Some(note) = added_comments::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref()) {
+                close_notes.record(&mut task, &note);
+                registry_upkeep_notices.push(note);
+            }
+            if let Some(note) = added_sleeps::at_park(&evidence_repo, &resolved_parent_branch, rule_head.as_deref()) {
                 close_notes.record(&mut task, &note);
                 registry_upkeep_notices.push(note);
             }

@@ -866,6 +866,17 @@ export class HubConnectionSupervisor {
     });
   }
 
+  /** A short-lived URL for a theme's scene, served by this machine under its scene policy (cas-0625); undefined when the theme has none. */
+  themeScene(id: string): Promise<string | undefined> {
+    return withRequestDeadline(async signal => {
+      const { response } = await this.authorizedFetch("POST", `/v1/theme/scene/${encodeURIComponent(id)}`, { signal });
+      const body = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
+      // A frame is only ever pointed at this paired machine's own origin.
+      const url = response.ok && typeof body?.url === "string" ? new URL(body.url, this.machine.baseUrl) : undefined;
+      return url && url.origin === new URL(this.machine.baseUrl).origin ? url.href : undefined;
+    });
+  }
+
   /** The machine's main project folders and launch roots (cas-41b9). */
   async projects(signal?: AbortSignal): Promise<ProjectCatalog> {
     return this.request("GET", "/v1/projects", undefined, signal);
@@ -874,6 +885,14 @@ export class HubConnectionSupervisor {
   /** The machine's theme state and its two writes (cas-cli/src/hub/theme_routes.rs); a refusal is a 422 with a code. */
   theme(signal?: AbortSignal): Promise<unknown> {
     return this.request("GET", "/v1/theme", undefined, signal);
+  }
+
+  themeLibrary(signal: AbortSignal): Promise<unknown> {
+    return this.request("GET", "/v1/theme/library", undefined, signal, 60_000);
+  }
+
+  themeLibraryChoice(body: import("./theme").LibraryRequest, signal?: AbortSignal): Promise<unknown> {
+    return this.request("POST", "/v1/theme/library", body, signal, body.action === "preview" ? 180_000 : 20_000);
   }
 
   themeImage(id: string): Promise<Blob> {
@@ -1008,6 +1027,15 @@ export class HubConnectionSupervisor {
    */
   async writeGrant(session: string, body: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
     return this.request("POST", `/v1/sessions/${encodeURIComponent(session)}/write-grants`, body);
+  }
+
+  /**
+   * Ask this machine for a read-only pairing link (cas-b5c8). Needs pane:input:
+   * the hub mints it only for a verified operator device, audits it, and
+   * returns the link and its QR to this device alone.
+   */
+  async operatorPairing(body: Readonly<Record<string, unknown>>): Promise<Record<string, unknown>> {
+    return this.request("POST", "/v1/operator/pairings", body);
   }
 
   /**

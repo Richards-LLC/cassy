@@ -1,4 +1,5 @@
 //! Commander exposes semantic supervisor commands, never caller-supplied PTY text.
+//! The one exception is `Shell`: the operator's own `!` line (cas-4039).
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +15,37 @@ pub enum SupervisorCommand {
     Exit,
     Finish,
     Standby,
+    /// `! <command>`: the harness's own shell mode, typed as the operator would.
+    Shell,
+}
+
+/// Longest `!` line Commander will type, in bytes.
+const SHELL_INPUT_MAX: usize = 4096;
+
+/// The text after `!`. One plain line, trimmed, never printed by `Debug`: it is
+/// typed into the pane and appears in no log, audit row or receipt.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ShellInput(String);
+
+impl ShellInput {
+    pub fn as_str(&self) -> &str { &self.0 }
+}
+
+impl TryFrom<String> for ShellInput {
+    type Error = String;
+    fn try_from(text: String) -> Result<Self, String> {
+        let text = text.trim();
+        if text.is_empty() { return Err("A ! command needs text after the !.".into()); }
+        if text.len() > SHELL_INPUT_MAX { return Err(format!("A ! command is at most {SHELL_INPUT_MAX} bytes.")); }
+        // Escape would end the bracketed paste the pane frames the line in.
+        if text.chars().any(|ch| ch.is_control() && ch != '\t') { return Err("A ! command is one line of plain text.".into()); }
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl std::fmt::Debug for ShellInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("ShellInput(<redacted>)") }
 }
 
 impl SupervisorCommand {
@@ -85,6 +117,8 @@ pub struct SupervisorCommandReceipt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisorCommandRequest {
     Run { command: SupervisorCommand, confirmed: bool },
+    /// `Run` for `Shell`, which alone carries the operator's text.
+    Shell { input: ShellInput },
     Status,
     /// Cancel queued work or release chooser tracking without writing to the PTY.
     Cancel,

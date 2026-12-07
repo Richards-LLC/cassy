@@ -44,6 +44,9 @@ pub struct Registry {
     pub manual_checks: BTreeMap<String, ManualCheck>,
     pub fixtures: Option<BTreeMap<String, Fixture>>,
     pub bug_families: BTreeMap<String, BugFamily>,
+    /// Family key to the `bug-families/` file it was loaded from; inline families are absent.
+    #[serde(skip)]
+    pub family_files: BTreeMap<String, String>,
     /// GH #1346: project QA safety policy every journey inherits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub safety: Option<Safety>,
@@ -490,6 +493,7 @@ pub(crate) fn load_with(
         let family: BugFamily = serde_yaml::from_str(&contents)
             .with_context(|| format!("invalid bug family YAML in {path}"))?;
         registry.bug_families.insert(key.into(), family);
+        registry.family_files.insert(key.into(), path.clone());
     }
     Ok(Some(registry))
 }
@@ -710,6 +714,12 @@ fn present(value: Option<&str>) -> bool {
 }
 
 impl Registry {
+    /// The `bug-families/` file holding the family a problem is about, if it came from one.
+    pub fn problem_family_file(&self, problem: &Problem) -> Option<&str> {
+        let key = problem.subject.strip_prefix("bug_families.")?;
+        self.family_files.get(key).map(String::as_str)
+    }
+
     /// Resolve shared groups after the journey's direct owners in declared group order.
     pub fn owner_globs<'a>(&'a self, journey: &'a Journey) -> Vec<&'a str> {
         let mut globs = journey.owners.globs();

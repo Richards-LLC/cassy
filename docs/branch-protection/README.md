@@ -27,6 +27,10 @@ cut from is missing, red or cancelled, or when the PR changes anything but versi
 fields, `Cargo.lock`, the changelog and folded fragments, release notes and the generated
 Commander assets. Re-run it once main's run is green.
 
+A pull request from a fork gets no code lane and never a self-hosted runner, so its
+`Fast Validation` fails with "fork PR: Fast Validation did not run; fork code is not run
+on maintainer runners, so a maintainer reviews it" unless the diff is docs-only (cas-e63e9).
+
 `cas setup --project <dir>` and `cas doctor` read the default branch's active queue
 rules and report drift below five parallel builds, away from singleton landing,
 or away from `ALLGREEN`. Origin identity and queue health share one GitHub request per invocation, bounded to five seconds.
@@ -81,7 +85,7 @@ These CI jobs illustrate the required-set boundary. Their triggers decide eligib
 
 | Job (`name:`) | Triggers | Required? |
 | --- | --- | --- |
-| `Fast Validation` | Main-base admission on a release PR (`release/v*` from this repo) and a cheap hosted admission on any other `pull_request`; exhaustive rollup on `merge_group`, push to `main`, schedule, dispatch | **Yes — the full-set wrapper reports the folded gate's result** |
+| `Fast Validation` | Main-base admission on a release PR (`release/v*` from this repo) and a cheap hosted admission on any other same-repository `pull_request` (a fork `pull_request` that changes more than docs fails: fork code is not run on maintainer runners, so a maintainer reviews it); exhaustive rollup on `merge_group`, push to `main`, schedule, dispatch | **Yes — the full-set wrapper reports the folded gate's result** |
 | `Test Compile Guard (compile-only, executes nothing)` | Push to `staging`, schedule, dispatch; never `pull_request`, push to `main` or the full set | **No — must not be required** |
 | `Panic Isolation — …` and `Build Benchmark & Timings …` | Schedule and dispatch only | **No — must not be required** |
 

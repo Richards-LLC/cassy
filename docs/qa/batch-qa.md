@@ -117,14 +117,26 @@ walk task). The receipt then covers every deferred rendered delivery that head
 carries into the production branch, each still checked as above, and the
 ledger must pass each affected journey with a capture from that build. A
 `PRODUCTION_BATCH_QA_REQUIRED` refusal names this command for its candidate
-and states the walk it requires in four fields:
+and states the walk it requires in these fields:
 
 | Field | The walk publishes |
 | --- | --- |
 | `walk_build` | the ledger's single `build:` header |
-| `walk_bundle` | the sweep report, at this path beside the ledger |
+| `walk_bundle` | the base sweep report, at this path beside the ledger |
 | `walk_sweep` | the flags that sweep ran with, against `walk_build` |
-| `walk_journeys` | a PASS row per listed journey citing a capture from that sweep; at least one such row when it reads `none` |
+| `walk_matrix` | the viewports and color schemes every sweep covers: `320x568,390x844,1440x900/light,dark`; a missing frame holds the receipt |
+| `walk_journeys` | the live `main_journeys` of the candidate's registry that a rendered delivery affects and that open at a rendered entry; none when it reads `none` |
+
+The base sweep covers the matrix at rest and at least one PASS row cites one
+of its captures. That row is also the changed-state cell a rendered delivery
+with no selected main journey owes. Each `walk_journeys` entry is swept by its
+own runner call on the same served origin and build, into
+`walk/<journey>/visual-qa` beside the ledger. The call names one state per
+registry step, `step-1` to `step-<steps>`, and the sweep holds each state at
+every `walk_matrix` frame. The ledger passes a row whose id is the journey
+and cites a capture from that sweep. A sweep served from another origin, or
+whose build differs from the base sweep's, is refused as
+`PRODUCTION_BATCH_QA_BUILD_MISMATCH`.
 
 The receipt validates the ledger against the same rule, and so does
 `cas qa ledger check <path> --task <walk task>` before publishing: its

@@ -63,8 +63,11 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         if recorded.is_some() && (record.id != id || record.sha256 != sha256) {
             return Err(drift(&id));
         }
+        let frame_review_evidence = (record.name == "LEDGER.md")
+            .then(|| crate::qa_batch::frame_review::for_ledger(&path));
         artifacts.push(serde_json::json!({
             "task_id":record.task_id, "artifact_id":record.id, "path":path, "sha256":record.sha256,
+            "frame_review_evidence":frame_review_evidence,
         }));
     }
     artifacts.extend(materialize_parent_plan_artifacts(&core.cas_root, task)?);
@@ -127,7 +130,8 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         "task": task_input, "parent": parent_input, "dispatch": dispatch, "review":review,
         "verification_tier": verification_tier,
         "inherited_supervisor_call": inherited,
-        "qa": {"mode": qa.mode, "evidence_gate": qa.evidence_gate, "rendered_surface": rendered_surface, "visual_evidence_present": visual_evidence_present, "visual_waiver": visual_waiver},
+        "qa": {"mode": qa.mode, "evidence_gate": qa.evidence_gate, "rendered_surface": rendered_surface, "visual_evidence_present": visual_evidence_present, "visual_waiver": visual_waiver,
+            "frame_review_evidence": crate::qa_batch::frame_review::for_task(&core.cas_root, &task.id)},
         "supervisor_calls": supervisor_calls,
         "supervisor_decisions": supervisor_decisions,
         "artifacts": artifacts,
@@ -149,7 +153,7 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         evidence_dir.display(),
         input,
     );
-    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently.\n"))
+    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently.\nqa.frame_review_evidence and artifacts[].frame_review_evidence supply optional ledger-bound design/UX annotations and the union of sweep and functional-walk captures, including Frame index entries. Use available frames within this existing independent review against the resolved surface DESIGN.md, its kitchen sink when present, and UX checks on changed screens, including applicable pending, empty and confirmation states. Annotations are author declarations: assess their independence and evidence yourself. Missing, substituted or failing per-frame annotations, unavailable captures and omitted states are advisory: report their counts and findings, without requiring another review or blocking the PASS receipt solely for these coverage gaps. The existing independent review verdict still governs actual delivery defects.\n"))
 }
 
 /// The account spawn_workers would launch (cas-c386). With no eligible home,

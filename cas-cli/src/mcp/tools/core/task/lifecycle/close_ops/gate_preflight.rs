@@ -7,6 +7,17 @@ use crate::config::{QaMode, RegistryEnforcement};
 /// Per-task PRODUCT_OVERVIEW fragments that release prep compiles (cas-4b33).
 const OVERVIEW_FRAGMENT_DIR: &str = "docs/product-overview.d";
 
+/// Whether the task's title or description asks to refresh CODEMAP or
+/// PRODUCT_OVERVIEW. C-42 (`scripts/doc-fragments.py`) reads the same pattern
+/// from a lane's commit messages, so the two agree on what a refresh lane is.
+fn refreshes_generated_docs(task: &Task) -> bool {
+    let pattern = include_str!("../../../../../../../../scripts/generated-docs-refresh.re").trim();
+    regex::RegexBuilder::new(pattern)
+        .case_insensitive(true)
+        .build()
+        .is_ok_and(|re| re.is_match(&task.title) || re.is_match(&task.description))
+}
+
 /// One reply for every refusal of a park attempt. A lone refusal keeps its own
 /// text, which workers and the classifiers that count bounces already read.
 // gate-audit[forward]: G-55 Renders already-tagged policy refusals; no independent check or acceptor.
@@ -185,7 +196,11 @@ impl CasCore {
             if overview_fragments {
                 docs.push(format!("product changes go in `{OVERVIEW_FRAGMENT_DIR}/{id}.md` (or decision note \"no overview: <reason>\")"));
             }
-            docs.push("never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md; release prep regenerates them".into());
+            if refreshes_generated_docs(task) {
+                docs.push("this task refreshes CODEMAP/PRODUCT_OVERVIEW: edit them and name the refresh in the commit message (\"docs: refresh CODEMAP\"), which C-42 reads".into());
+            } else {
+                docs.push("never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md; release prep regenerates them".into());
+            }
             lines.push(format!("Docs: {}.", docs.join("; ")));
         }
         if !task.proof_targets.is_empty() || task.risk.contains(&TaskRisk::BlastRadius) {
@@ -212,3 +227,7 @@ impl CasCore {
         format!("\n\n📋 Close checks (park reports every failure at once):\n- {}", lines.join("\n- "))
     }
 }
+
+#[cfg(test)]
+#[path = "gate_preflight_tests.rs"]
+mod tests;

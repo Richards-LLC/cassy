@@ -1773,7 +1773,7 @@ async fn recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6() {
     }
     if !run_hermetic_recycle_child("recycle_recovers_dead_worker_with_unpushed_commits_cas_35f6") {
         for status in [cas_types::AgentStatus::Stale, cas_types::AgentStatus::Shutdown] {
-            for ownership in ["own", "foreign-session", "unregistered", "completed"] {
+            for ownership in ["own", "own-stuck", "foreign-session", "unregistered", "completed"] {
                 recover_worker(true, Some(status), ownership).await;
             }
         }
@@ -1907,7 +1907,7 @@ async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>, ow
                 record["finished_at"] = chrono::Utc::now().to_rfc3339().into();
                 record["exit_code"] = 0.into();
             }
-            "own" => {}
+            "own" | "own-stuck" => {}
             _ => panic!("unknown fixture ownership"),
         }
         std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
@@ -1955,7 +1955,7 @@ async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>, ow
             .into_iter().filter(|row| row.target == supervisor).map(|row| row.id).collect::<Vec<_>>();
         let before = supervisor_rows();
         daemon.process_pending_spawns().await;
-        if let Some(child) = build.as_mut().filter(|_| ownership != "own") {
+        if let Some(child) = build.as_mut().filter(|_| !ownership.starts_with("own")) {
             assert!(!daemon.pending_spawns.iter().any(|pending| matches!(pending,
                 super::super::PendingSpawn::Recycle { request_id: id, .. } if *id == request_id)));
             assert!(wait_until(Duration::from_secs(15), || shutdown_row_state(&cas, request_id).0.as_deref() == Some(SpawnLifecycleState::Failed.as_str())));
@@ -1975,6 +1975,22 @@ async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>, ow
             assert!(!daemon.spawn_verifications.contains_key(name));
             assert_eq!(supervisor_rows(), before);
             use std::io::Write;
+            if ownership == "own-stuck" {
+                for pending in daemon.pending_spawns.iter_mut() {
+                    if let super::super::PendingSpawn::Recycle { hold_until, .. } = pending {
+                        assert!(hold_until.is_some(), "waiting for a live build started a bounded hold");
+                        *hold_until = Some(Instant::now());
+                    }
+                }
+                daemon.process_pending_spawns().await;
+                assert!(daemon.pending_spawns.is_empty(), "the failed request is not retried");
+                assert!(wait_until(Duration::from_secs(15), || shutdown_row_state(&cas, request_id).0.as_deref() == Some(SpawnLifecycleState::Failed.as_str())));
+                assert!(wait_until(Duration::from_secs(15), || supervisor_rows().len() == before.len() + 1));
+                assert!(child.0.try_wait().unwrap().is_none(), "the stuck build is not stopped");
+                child.0.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
+                assert!(child.0.wait().unwrap().success());
+                return;
+            }
             child.0.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
             assert!(child.0.wait().unwrap().success());
         }

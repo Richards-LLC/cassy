@@ -1,5 +1,5 @@
 import { journeyNow } from "./clock";
-import type { AppliedTheme, Author, Intent, SolvedTheme, ThemeState } from "../../src/theme";
+import type { AppliedTheme, Author, Intent, LibraryEntry, SolvedTheme, ThemeState } from "../../src/theme";
 
 /**
  * One machine's theme store as the journeys see it (cas-cli/src/theme/store.rs,
@@ -25,13 +25,20 @@ export type ThemeAnnouncement = { revision: number; set_at: string | null };
 type State = ThemeState & { last_mood_set_at: string | null };
 
 const refused = (message: string): Answer => ({ status: 422, json: { code: "out_of_bounds", message } });
+const PREVIEW_ID = "ef055a60c84f7244";
+const PREVIEW_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
 
 export class ThemeDouble {
   private state: State = { revision: 0, set_at: null, current: null, owner: "open", mood_themes: false, last_mood_set_at: null, history: [] };
   private readonly listeners = new Set<(announcement: ThemeAnnouncement) => void>();
   private lastMs = 0;
+  private libraryPreviewed = false;
+  private libraryUnavailable?: { why: string; fix: string };
 
-  constructor(readonly machine: string) {}
+  /** `noBrowserFirst`: the first library preview has no screenshot, as on a machine without a headless browser. */
+  constructor(readonly machine: string, private readonly library?: { entries: LibraryEntry[]; candidate: SolvedTheme; noBrowserFirst?: { why: string; fix: string } }) {
+    this.libraryUnavailable = library?.noBrowserFirst;
+  }
 
   /** Calls `listener` with `{revision, set_at}` after every change, as the hub's event stream does. */
   watch(listener: (announcement: ThemeAnnouncement) => void): void {
@@ -40,6 +47,12 @@ export class ThemeDouble {
 
   get current(): AppliedTheme | null { return this.state.current; }
 
+  /** The scene stored with the theme `id` (the hub's ThemeStore::scene). */
+  scene(id: string): string | undefined {
+    const choice = this.state.history.find(item => item.id === id)?.choice;
+    return choice && "custom" in choice ? choice.custom.scene : undefined;
+  }
+
   /** An agent's `theme set`: a solved custom theme, applied under `author`. */
   agentSets(theme: SolvedTheme, author: Author, intent: Intent = "requested"): void {
     this.set({ custom: theme }, `custom:${theme.name}`, author, intent);
@@ -47,9 +60,25 @@ export class ThemeDouble {
 
   answer(method: string, path: string, body: unknown): Answer {
     if (method === "GET" && path === "/v1/theme") return { status: 200, json: this.state };
+    if (path === "/v1/theme/library") return this.libraryAnswer(method, (body ?? {}) as Record<string, unknown>);
     if (method === "POST" && path === "/v1/theme/revert") return this.revert((body as { to?: string } | undefined)?.to === "default" ? "default" : "previous");
     if (method === "PUT" && path === "/v1/theme") return this.write((body ?? {}) as Record<string, unknown>);
     return { status: 404, json: {} };
+  }
+
+  private libraryAnswer(method: string, body: Record<string, unknown>): Answer {
+    if (method === "GET") return { status: 200, json: { themes: this.library?.entries ?? [] } };
+    if (!this.library || method !== "POST" || this.library.candidate.name !== body.name) return { status: 404, json: {} };
+    if (body.action === "preview" && (body.viewport === "desktop" || body.viewport === "phone") && (body.scheme === "light" || body.scheme === "dark")) {
+      const unavailable = this.libraryUnavailable;
+      this.libraryUnavailable = undefined;
+      if (unavailable) return { status: 200, json: { preview_id: PREVIEW_ID, can_apply: false, image: null, captures_unavailable: unavailable } };
+      this.libraryPreviewed = true;
+      return { status: 200, json: { preview_id: PREVIEW_ID, can_apply: true, image: PREVIEW_PNG, captures_unavailable: null } };
+    }
+    if (body.action !== "apply" || body.preview_id !== PREVIEW_ID || !this.libraryPreviewed) return { status: 422, json: { code: "preview_required" } };
+    this.set({ custom: this.library.candidate }, PREVIEW_ID, OPERATOR, "requested");
+    return { status: 200, json: this.state };
   }
 
   private write(body: Record<string, unknown>): Answer {

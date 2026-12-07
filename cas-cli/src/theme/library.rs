@@ -12,12 +12,16 @@ use crate::cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 use super::{Refusal, RefusalCode, ThemeSpec};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+// Twice the largest of the first scene, an SVG woodland and a raster-backed
+// canvas pond, rounded up to 16 KiB. Inline assets count as part of the HTML.
+pub(super) const MAX_LIBRARY_SCENE_BYTES: usize = 32 * 1024;
+pub(super) const MAX_LIBRARY_SPEC_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct LibraryTheme {
     id: String,
-    name: String,
-    description: String,
+    pub name: String,
+    pub description: String,
     author: LibraryAuthor,
     machine: Option<String>,
     created_at: String,
@@ -57,12 +61,26 @@ impl ThemeLibrary {
         let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)
             .map_err(|error| unavailable(format!("could not read Cloud configuration: {error}")))?;
         let team = config.active_team_id();
+        Self::from_config(config, team)
+    }
+
+    pub(crate) fn for_user() -> Result<Self, Refusal> {
+        let config = CloudConfig::load_user()
+            .map_err(|error| unavailable(format!("could not read Cloud configuration: {error}")))?;
+        let team = config.default_team_id.clone().or_else(|| match config.teams.as_slice() {
+            [team] => Some(team.id.clone()),
+            _ => None,
+        });
+        Self::from_config(config, team)
+    }
+
+    fn from_config(config: CloudConfig, team: Option<String>) -> Result<Self, Refusal> {
         let token = config
             .token
             .filter(|token| !token.is_empty())
             .ok_or_else(|| unavailable("run `cas login` to use the team theme library"))?;
         let team = team.ok_or_else(|| {
-            unavailable("link the project to a Cloud team to use its theme library")
+            unavailable("choose a Cloud team to use its theme library")
         })?;
         Self::new(&config.endpoint, token, &team)
     }
@@ -91,8 +109,8 @@ impl ThemeLibrary {
         description: Option<&str>,
         machine: &str,
     ) -> Result<LibraryTheme, Refusal> {
-        require_portable(&spec)?;
         spec.name = library_name(name.unwrap_or(&spec.name))?.to_owned();
+        require_portable(&spec)?;
         let url = self.entry_url(&spec.name);
         let response: ThemeResponse<LibraryTheme> = decode(
             mutation_request("PUT", url.as_str())
@@ -111,6 +129,7 @@ impl ThemeLibrary {
     pub(crate) fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
         let response: ThemeResponse<LibraryThemeSpec> =
             self.read(&self.entry_url(library_name(name)?))?;
+        require_scene_size(&response.theme.spec)?;
         Ok(response.theme)
     }
 
@@ -141,6 +160,33 @@ fn library_name(name: &str) -> Result<&str, Refusal> {
 pub(super) fn require_portable(spec: &ThemeSpec) -> Result<(), Refusal> {
     if spec.background_image.is_some() {
         return Err(local_background());
+    }
+    require_scene_size(spec)
+}
+
+fn require_scene_size(spec: &ThemeSpec) -> Result<(), Refusal> {
+    let Some(scene) = &spec.scene else {
+        return Ok(());
+    };
+    let bytes = scene.len();
+    if bytes > MAX_LIBRARY_SCENE_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::LibrarySpecTooLarge,
+            format!(
+                "scene payload is {bytes} bytes including inline assets; the team library cap is {MAX_LIBRARY_SCENE_BYTES} bytes"
+            ),
+        ));
+    }
+    let bytes = serde_json::to_vec(spec)
+        .map_err(|error| unavailable(format!("could not encode the library theme: {error}")))?
+        .len();
+    if bytes > MAX_LIBRARY_SPEC_BYTES {
+        return Err(Refusal::new(
+            RefusalCode::LibrarySpecTooLarge,
+            format!(
+                "theme spec with its scene is {bytes} bytes of JSON; the team library cap is {MAX_LIBRARY_SPEC_BYTES} bytes"
+            ),
+        ));
     }
     Ok(())
 }
@@ -179,6 +225,24 @@ mod tests {
 
     #[tokio::test]
     async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
+        let first = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../hub-web/scenes/claw-clip.html"
+        ));
+        let scene = first.replace(
+            "</svg>",
+            r#"<image href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PHBhdGggZmlsbD0iI2Q4YjI2NCIgZD0iTTEgOFE4IDAgMTUgMVExNiAxMiAxIDhaIi8+PC9zdmc+" width="1" height="1"/></svg>"#,
+        );
+        let boundary = format!(
+            "{scene}{}",
+            " ".repeat(MAX_LIBRARY_SCENE_BYTES - scene.len())
+        );
+        for scene in [None, Some(scene), Some(boundary)] {
+            round_trip(scene).await;
+        }
+    }
+
+    async fn round_trip(scene: Option<String>) {
         let server = MockServer::start().await;
         let library_path = "/api/teams/team-a/themes";
         let entry_path = "/api/teams/team-a/themes/Rose%20%2F%20%E9%9B%AA";
@@ -200,10 +264,11 @@ mod tests {
             .mount(&server)
             .await;
 
-        let spec: ThemeSpec = serde_json::from_value(json!({
+        let mut spec: ThemeSpec = serde_json::from_value(json!({
             "name": name, "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"},
         }))
         .unwrap();
+        spec.scene = scene;
         entry["spec"] = json!(spec);
         for (status, description, machine) in
             [(201u16, description, "soundwave"), (200, "", "prowl")]
@@ -232,7 +297,6 @@ mod tests {
 
         for (verb, path_value, status) in [
             ("GET", "/api/teams/team-a/themes/missing", 404u16),
-            ("PUT", "/api/teams/team-a/themes/oversized", 413),
             (
                 "GET",
                 "/api/teams/team-b/themes/Rose%20%2F%20%E9%9B%AA",
@@ -248,6 +312,15 @@ mod tests {
                 .await;
         }
 
+        if spec.scene.is_none() {
+            Mock::given(method("PUT"))
+                .and(path("/api/teams/team-a/themes/oversized"))
+                .and(auth())
+                .respond_with(ResponseTemplate::new(413))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
         let endpoint = server.uri();
         tokio::task::spawn_blocking(move || {
             let a = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
@@ -270,21 +343,30 @@ mod tests {
             assert_eq!(listed[0].id, saved.id);
             assert_eq!(listed[0].description, description);
             assert!(json!(listed[0]).get("spec").is_none());
-            assert_eq!(a.get(name).unwrap().spec, spec);
+            let second_machine =
+                ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
+            let loaded = second_machine.get(name).unwrap().spec;
+            assert_eq!(loaded, spec);
+            assert_eq!(
+                super::super::solve(&loaded).unwrap().theme.scene,
+                spec.scene
+            );
             let updated = a.save(spec.clone(), None, None, "prowl").unwrap();
             assert_eq!(
                 (updated.id, updated.description, updated.machine.as_deref()),
                 (saved.id, String::new(), Some("prowl"))
             );
 
-            let mut large = spec;
-            large.css = Some(" ".repeat(65_536));
-            assert_eq!(
-                a.save(large, Some("oversized"), None, "prowl")
-                    .unwrap_err()
-                    .code,
-                RefusalCode::LibrarySpecTooLarge
-            );
+            if spec.scene.is_none() {
+                let mut large = spec;
+                large.css = Some(" ".repeat(65_536));
+                assert_eq!(
+                    a.save(large, Some("oversized"), None, "prowl")
+                        .unwrap_err()
+                        .code,
+                    RefusalCode::LibrarySpecTooLarge
+                );
+            }
             assert_eq!(
                 a.get("missing").unwrap_err().code,
                 RefusalCode::LibraryNotFound
@@ -296,5 +378,70 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn oversized_scenes_are_refused_without_sending_or_storing_anything() {
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let endpoint = server.uri();
+        tokio::task::spawn_blocking(move || {
+            let library = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
+            let base: ThemeSpec = serde_json::from_value(json!({
+                "name": "Too large", "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"},
+            }))
+            .unwrap();
+            let raw = "雪".repeat(MAX_LIBRARY_SCENE_BYTES / 3 + 1);
+            let escaped = "\u{0001}".repeat(MAX_LIBRARY_SCENE_BYTES);
+            let cases = [
+                (
+                    ThemeSpec {
+                        scene: Some(raw.clone()),
+                        ..base.clone()
+                    },
+                    raw.len(),
+                    MAX_LIBRARY_SCENE_BYTES,
+                ),
+                (
+                    ThemeSpec {
+                        scene: Some(escaped),
+                        ..base.clone()
+                    },
+                    0,
+                    MAX_LIBRARY_SPEC_BYTES,
+                ),
+                (
+                    ThemeSpec {
+                        scene: Some("<svg/>".into()),
+                        css: Some(" ".repeat(MAX_LIBRARY_SPEC_BYTES)),
+                        ..base
+                    },
+                    0,
+                    MAX_LIBRARY_SPEC_BYTES,
+                ),
+            ];
+            for (spec, raw_bytes, cap) in cases {
+                let bytes = if raw_bytes == 0 {
+                    serde_json::to_vec(&spec).unwrap().len()
+                } else {
+                    raw_bytes
+                };
+                let refusal = library.save(spec, None, None, "soundwave").unwrap_err();
+                assert_eq!(refusal.code, RefusalCode::LibrarySpecTooLarge);
+                let numbers: Vec<usize> = refusal
+                    .message
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|part| part.parse().ok())
+                    .collect();
+                assert_eq!(numbers, [bytes, cap]);
+            }
+        })
+        .await
+        .unwrap();
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 }

@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
-import { ThemeController, parseThemeState, themeProperties, type AppliedTheme, type SolvedTheme, type ThemeHost } from "./theme";
+import { DEFAULT_LOOK, ThemeController, parseThemeState, themeProperties, type AppliedTheme, type SolvedTheme, type ThemeHost } from "./theme";
+import { paintThemeChip } from "./theme-chip";
+import { COLOURWAYS } from "./scheme";
 import { allowedProperty, customActive, paintCustom, restoreCustom, ROLES, type Role } from "./theme-paint";
 
 const root = document.documentElement;
@@ -27,8 +29,11 @@ function fakeHost(states: Record<string, unknown>) {
     hubs: () => Object.keys(states),
     read: async hub => { calls.push(`read ${hub}`); return states[hub]; },
     image: async (hub, id) => { calls.push(`image ${hub} ${id}`); return new Blob(); },
+    scene: async (hub, id) => { calls.push(`scene ${hub} ${id}`); return `https://${hub}.test/v1/scenes/t/${id}`; },
     write: (hub, body) => write(`write ${JSON.stringify(body)}`, hub),
     revert: (hub, to) => write(`revert ${to}`, hub),
+    library: async () => ({ themes: [] }),
+    libraryChoice: (hub, body) => write(`library ${JSON.stringify(body)}`, hub),
   };
   return { host, calls, states, control };
 }
@@ -39,6 +44,7 @@ afterEach(() => {
   root.removeAttribute("style");
   for (const name of ["theme", "colourway", "scheme"]) delete root.dataset[name];
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 it("reads the hub's nanosecond state strictly and turns a solved theme into allow-listed properties only", () => {
@@ -120,4 +126,41 @@ it("boots the cached theme through theme-bootstrap.js exactly as theme-paint.ts 
     expect({ cssText: root.style.cssText, custom: root.dataset.theme === "custom" }).toEqual(viaModule);
     expect(root.style.cssText).not.toContain("--evil");
   }
+});
+
+it("names an operator's pick \"you\" in the header chip and an unset look \"default\" (cas-ada6)", () => {
+  const chip = document.createElement("div");
+  const picked: AppliedTheme = { id: "moss", choice: { colourway: "moss" }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: EARLY };
+  paintThemeChip(chip, picked, { open: () => {} });
+  expect(chip.hidden).toBe(false);
+  expect(chip.textContent).toContain("Moss");
+  expect(chip.querySelector(".theme-chip-by")?.textContent).toBe("you · manual");
+  for (const unset of [undefined, DEFAULT_LOOK]) {
+    paintThemeChip(chip, unset, { open: () => {} });
+    expect(chip.hidden).toBe(false);
+    expect(chip.querySelector(".theme-chip-by")?.textContent).toBe("default");
+  }
+});
+
+it("puts a theme's scene behind the panels, and any other look, Revert included, takes it away", async () => {
+  const dusk = applied("dusk", "#222222", LATE);
+  Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene: "<!doctype html><title>dusk</title>" });
+  expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene: "<!doctype html><title>dusk</title>" } });
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const { host, calls } = fakeHost({ a: hubState(1, dusk) });
+  const themes = new ThemeController(host);
+  await themes.sync("a");
+  await vi.waitFor(() => expect(document.querySelector("iframe.scene-frame")?.getAttribute("src")).toBe("https://a.test/v1/scenes/t/dusk"));
+  expect(calls).toContain("scene a dusk");
+
+  // A scene that navigates itself is taken away and the header says so, until the look changes.
+  const frame = document.querySelector("iframe.scene-frame")!;
+  frame.dispatchEvent(new Event("load"));
+  frame.dispatchEvent(new Event("load"));
+  expect(document.querySelector("iframe.scene-frame")).toBeNull();
+  expect(themes.snapshot().scenePaused).toBe(true);
+
+  await themes.chooseColourway(COLOURWAYS[0].key);
+  expect(themes.snapshot().scenePaused).toBe(false);
+  expect(document.querySelector("iframe.scene-frame")).toBeNull();
 });

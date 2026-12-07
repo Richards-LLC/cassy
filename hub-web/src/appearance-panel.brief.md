@@ -2,27 +2,29 @@
 
 ## Single idea
 
-The operator can always tell which look Commander is wearing and who put it there, and can take any agent's choice back in one action.
+The operator can compare the team's saved looks by their colours and descriptions, then see how a favourite reads before applying it.
 
 ## Hero form
 
-An annotated timeline. The sheet opens on one verdict line, "Theme: Forest night · agile-hawk-33 · mood" with Revert beside it, then the last ten looks run down a spine, newest first. The current one carries the verdict mark. Each entry's author and intent sit in its margin note, and each has one Apply action. The history is a timeline because the question is "what changed, when, and by whom", and a ledger of unordered swatches cannot answer it.
+The current theme and Revert lead into a gallery of small multiples. Every swatch uses the same five positions so the eye can compare the active scheme's colours across themes. History remains an annotated timeline below the controls, with authors and intent beside each past choice.
 
 ## Emotional register
 
-Calm and accountable. Commander Glass tokens only, in the colourway that is on. Who set a look is always text, never colour alone, and an agent's choice is never styled as more official than the operator's own.
+Calm and accountable. The sheet uses Strata tokens in the active colourway, with the library palettes confined to the swatches. The typography gives each theme a name and leaves room below for its description.
 
 ## Distinctive move
 
-The sheet is the one place a theme is both named and shown. Each timeline entry gets a five-chip strip (canvas, surface, ink, action, link) drawn from that entry's own solved colours, so a look can be recognised before it is applied. Every chip is a plain colour box with a text name beside the strip, so the figure has a text alternative, and none of them carries a gradient or a shadow.
+The gallery repeats the history's five-chip strip (canvas, surface, ink, action, link) across the width of each swatch. Pressing the swatch opens a still Commander specimen from the hub's preview before the Apply button can set the look.
 
 ## Deliberately omitted
 
-No colour picker, no CSS box and no sliders: an agent cannot write CSS and neither can this sheet, so a theme is chosen here and authored by an agent. No live-preview-on-hover, because repainting the page under the pointer would break reading. No "undo" toast in addition to Revert. No Mood-theme explainer paragraph: the toggle's label says what it does and a second line states who holds the theme right now.
+The swatch carries the name and the saved description, with no author badge or repeated Preview label in the grid. Moving focus through the gallery leaves the current conversation's colour and motion alone.
 
 ## State and ownership
 
 `theme.ts` owns the current choice, the per-hub states, apply-once bookkeeping, and the fan-out of manual writes. The sheet is a lazy, body-mounted dialog like Accounts and keeps only its DOM. It renders from `ThemeController.snapshot()` and re-renders on that controller's change callback, so a repaint from another browser while the sheet is open updates it in place. The header chip reads the same snapshot. Scheme (system, light, dark) stays a per-device choice and lives in `scheme.ts`.
+
+The gallery reads the machine-wide Cloud account's default team, or its sole team when no default is set. The same hub supplies the gallery, prepares the preview and confirms the change. The specimen follows the current viewport and scheme and runs with reduced motion.
 
 ## Interface
 

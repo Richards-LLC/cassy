@@ -13152,11 +13152,21 @@ impl FactoryDaemon {
                     };
                     // cas-aea9: a store held by another thread under this
                     // pass's spent budget read nothing; retry next pass.
-                    if waits.as_ref().map_or_else(super::delivery::lost_store_to_contention, |waits| *waits) {
+                    let waiting = matches!(waits, Ok(true));
+                    if waiting && hold_until.is_some_and(|until| Instant::now() >= until) {
+                        anyhow::bail!(
+                            "{name} still owns a live build after the {}s hold; the worker was not stopped",
+                            RECYCLE_OWNER_HOLD.as_secs(),
+                        );
+                    }
+                    if waiting || waits.as_ref().err().is_some_and(super::delivery::lost_store_to_contention) {
                         // Keep the same request pending; the next daemon pass
                         // resumes it once its own producer releases the lease.
                         self.pending_spawns.push_back(PendingSpawn::Recycle {
-                            request_id, name: name.clone(), spec: Some(spec), dead_worker_recovery, stopped, hold_until,
+                            request_id, name: name.clone(), spec: Some(spec), dead_worker_recovery, stopped,
+                            hold_until: if waiting {
+                                hold_until.or_else(|| Some(Instant::now() + RECYCLE_OWNER_HOLD))
+                            } else { hold_until },
                         });
                         return Ok(None);
                     }

@@ -20,6 +20,8 @@ import type { ArtifactRef, OperatorReply, OperatorTurnKind, SessionEndOutcome } 
 import type { WorkEvent } from "./work-events";
 import type { PhaseLine } from "./live-phase";
 import { renderWork, workSignature, type WorkRowsContext } from "./work-rows-view";
+import type { PairingCard } from "./operator-pairing";
+import { renderPairingCard, type PairingCardHandlers } from "./operator-pairing-view";
 import { scrollRegion, type ScrollRegion } from "./scroll-region";
 import {
   cellTone,
@@ -138,6 +140,9 @@ export interface ConversationViewOptions {
   accentClass?: string;
   /** True while the supervisor is executing: paints the working line. */
   working?: () => boolean;
+  /** The pairing link the operator made from Commander for this conversation (cas-b5c8), if any. */
+  pairing?: () => PairingCard | undefined;
+  pairingHandlers?: PairingCardHandlers;
   /** Daemon-owned phase facts; a clock here only changes their display. */
   phase?: () => PhaseLine | undefined;
   /**
@@ -808,7 +813,8 @@ export class ConversationView {
     const work = this.options.work?.();
     if (!reuseModel || !this.model) {
       const events = this.history.visibleEvents();
-      const modelOptions = { working, historyEnd: this.options.historyEnd?.() === true, session: this.history.currentSession, ...(work ? { work } : {}) };
+      const pairing = this.options.pairing?.();
+      const modelOptions = { working, historyEnd: this.options.historyEnd?.() === true, session: this.history.currentSession, ...(work ? { work } : {}), ...(pairing ? { pairing } : {}) };
       // A visual chunk boundary must not split a logical unconfirmed run.
       this.unconfirmedByKey = new Map();
       if (events.some(event => event.kind === "send" && event.value.state === "unconfirmed")) {
@@ -1454,6 +1460,7 @@ export class ConversationView {
       case "session": node.className = "session-divider"; node.textContent = item.label; return;
       case "history-end": node.className = "history-end"; node.dataset.testid = "history-end"; node.textContent = item.label; return;
       case "working": this.renderWorking(node); return;
+      case "pairing": if (this.options.pairingHandlers) renderPairingCard(node, item.card, this.options.pairingHandlers); return;
       case "coalesce": this.renderCoalesce(node, item); return;
       case "group": this.renderGroup(node, item); return;
       case "work": if (rows) renderWork(node, item, rows, this.speakerOf(this.history.currentSession), (before) => this.holdWorkBlock(node, before)); return;
@@ -2033,6 +2040,7 @@ function signatureOf(item: ThreadItem, turnSignature: (turn: ThreadTurn) => stri
     case "session": return `session:${item.label}`;
     case "history-end": return "history-end";
     case "working": return "working";
+    case "pairing": return `pairing:${item.card.url}:${item.card.expired}`;
     case "coalesce": return JSON.stringify([item.count, item.latest, item.time, item.clockAhead === true, item.replies.map((reply) => reply.notification_id)]);
     case "work": return `work:${item.events.length}`;
     case "group": return JSON.stringify([item.side, item.time, item.clockAhead === true, item.turns.map((turn) => [turn.key, turn.first, turn.last, turnSignature(turn)])]);

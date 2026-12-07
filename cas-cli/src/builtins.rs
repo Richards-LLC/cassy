@@ -331,6 +331,7 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
             "builtins/skills/cas-memory-management/references/response-shapes.md"
         ),
     },
+    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("builtins/skills/cas-memory-audit/SKILL.md") },
     BuiltinFile {
         path: "skills/cas-search/SKILL.md",
         content: include_str!("builtins/skills/cas-search.md"),
@@ -1172,6 +1173,7 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("builtins/skills/cas-test-audit/references/ledger.md") },
     BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("builtins/skills/cas-test-audit/scripts/audit.py") },
     BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("builtins/skills/cas-test-audit/scripts/history.py") },
+    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("builtins/skills/cas-text-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("builtins/skills/cas-to-questionnaire/SKILL.md") },
     BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("builtins/skills/cas-image-generate/SKILL.md") },
     BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("builtins/skills/cas-image-generate/references/asset-playbook.md") },
@@ -1253,6 +1255,7 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
             "builtins/skills/cas-memory-management/references/response-shapes.md"
         ),
     },
+    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("builtins/skills/cas-memory-audit/SKILL.md") },
     BuiltinFile {
         path: "skills/cas-search/SKILL.md",
         content: include_str!("builtins/skills/cas-search.md"),
@@ -2077,6 +2080,7 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("builtins/skills/cas-test-audit/references/ledger.md") },
     BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("builtins/skills/cas-test-audit/scripts/audit.py") },
     BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("builtins/skills/cas-test-audit/scripts/history.py") },
+    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("builtins/skills/cas-text-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("builtins/skills/cas-to-questionnaire/SKILL.md") },
     BuiltinFile { path: "skills/cas-to-questionnaire/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-to-questionnaire/agents/openai.yaml") },
     BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("builtins/skills/cas-image-generate/SKILL.md") },
@@ -2375,6 +2379,7 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
             "builtins/skills/cas-memory-management/references/response-shapes.md"
         ),
     },
+    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("builtins/skills/cas-memory-audit/SKILL.md") },
     // cas-cc8c: required-capability parity — a Grok factory session must resolve
     // the search and brainstorm/ideation capabilities from its OWN catalog, not
     // by implicitly inheriting `~/.claude` (which the factory can no longer rely
@@ -2985,6 +2990,7 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("builtins/skills/cas-test-audit/references/ledger.md") },
     BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("builtins/skills/cas-test-audit/scripts/audit.py") },
     BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("builtins/skills/cas-test-audit/scripts/history.py") },
+    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("builtins/skills/cas-text-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("builtins/skills/cas-to-questionnaire/SKILL.md") },
     BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("builtins/skills/cas-image-generate/SKILL.md") },
     BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("builtins/skills/cas-image-generate/references/asset-playbook.md") },

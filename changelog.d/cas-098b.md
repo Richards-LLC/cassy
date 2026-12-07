@@ -1,3 +1,0 @@
-### Added — Tooling
-
-- **A blinded ablation harness for agent-facing text** — Was: whether skills, process docs or domain docs help an agent do a real repo task was argued, not measured, and a keep-or-prune call had no repeatable test behind it. Now: `scripts/text-ablation.py` freezes two real fixed bugs (prompt, rubric and probe tests kept outside the worktree), builds condition commits that differ only in text (full, domain-only, root-only), runs each replicate in a fresh clone with a fresh agent home, audits which text files the agent opened, strips branch names, commit ids, task ids and paths from the diff and build output, has a different model grade it, and applies the pre-registered median rule.

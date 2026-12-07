@@ -187,9 +187,12 @@ pub(crate) fn check_batch_visual_evidence(
     let not_before = crate::qa_evidence::committer_time(repo, head)
         .ok_or_else(|| format!("cannot measure the delivered commit time for {head}"))?;
     let base = base.and_then(|reference| resolve_branch_sha(repo, &format!("{reference}^{{commit}}")));
-    crate::qa_evidence::batch_visual_evidence(dir, not_before, head, base.as_deref())
-        .and_then(|(mut reports, screenshots)| {
-            reports.extend(crate::qa_ledger::check_visual_capture(dir, task, &screenshots)?);
+    let qa = crate::config::Config::load(cas_root).map_err(|error| error.to_string())?.qa();
+    crate::qa_evidence::check_batch_template_scope(dir, head, repo, &qa.registry.path)?;
+    crate::qa_evidence::batch_visual_evidence(dir, not_before, head, base.as_deref(), repo, &qa.registry.path)
+        .and_then(|sweep| {
+            let mut reports = sweep.reports;
+            reports.extend(crate::qa_ledger::check_visual_capture(dir, task, &sweep.captures)?);
             Ok(reports)
         })
         .or_else(|problem| {
@@ -267,6 +270,7 @@ pub(crate) fn ledger_preflight(
     );
     let dir = task_qa_artifacts_dir(cas_root, &paths.base, task);
     let ledger = dir.join("LEDGER.md");
+    crate::artifacts::proof::restore_cited_evidence(cas_root, task, &ledger);
     // Batch proof is owned by the existing shared-receipt gate, not an
     // individual ledger. Uncovered existing ledgers still need a format check.
     if !ledger.exists()

@@ -48,7 +48,11 @@ The `journey-catalog` fast row runs three checks:
 - `python3 scripts/doc-fragments.py lane-guard --base <lane base>` (C-42) when a
   lane changes the overview or the codemap. It refuses a `factory/` lane commit
   that edits `docs/PRODUCT_OVERVIEW.md` or `.claude/CODEMAP.md`; merge commits
-  and the history they bring in do not count.
+  and the history they bring in do not count. A commit whose message matches
+  `scripts/generated-docs-refresh.re` (for example "docs: refresh CODEMAP") is a
+  refresh task's own edit and passes; task start reads the same pattern to drop
+  its "never edit" line for a task whose title or description says to refresh
+  those files.
 
 Each problem prints its code and a `FIX:` line. The bug-case gate (G-168)
 needs the task type, which a lane does not have; park refuses a bug fix on a

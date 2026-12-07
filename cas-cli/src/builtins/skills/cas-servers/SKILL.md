@@ -14,6 +14,12 @@ metadata:
    close your task, or name it explicitly in your handoff.
 3. **One-shot commands do not belong here.** Builds, tests, migrations, scripts that exit on
    their own — run them normally and wait for them.
+4. **Take every port from your range.** A worker's pane has `CAS_PORT_BASE` and `CAS_PORT_COUNT`
+   (20 ports, never shared, kept across a recycle). Give `server_start` a `port` inside it; a
+   port in another worker's range or one a live server of another owner expects is refused,
+   naming the holder and a free port of yours. A fixed port outside the range is shared by
+   every worker on the machine, so a second worker's stack stalls behind the first: make the
+   project derive its ports from `CAS_PORT_BASE` (offset 0, 1, 2 …) instead of waiting.
 
 ## Not for
 

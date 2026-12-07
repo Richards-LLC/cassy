@@ -90,3 +90,6 @@ Use a memory for an enduring fact, preference, lesson, or local constraint;
 tasks, knowledge pages, and specs cover the rest. The decision table and the
 `update` / `archive` / `unarchive` / validity-window lifecycle live in
 [lifecycle-and-storage.md](references/lifecycle-and-storage.md).
+
+To review the memories already stored for outdated, duplicate or ephemeral
+entries, use [cas-memory-audit](../cas-memory-audit/SKILL.md).

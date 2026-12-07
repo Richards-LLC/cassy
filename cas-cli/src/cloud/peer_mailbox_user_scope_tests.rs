@@ -161,7 +161,7 @@ impl FakeUserScopeCloud {
                 in_reply_to: stored.send.in_reply_to.clone(),
                 created_at: "2026-10-16T13:30:00Z".into(),
                 attempts: 1,
-                sender_label: None,
+                sender_label: None, sender_user: None, sender_own: None,
                 scope: stored.send.scope,
             });
         }

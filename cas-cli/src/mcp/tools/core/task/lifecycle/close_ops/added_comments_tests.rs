@@ -26,18 +26,22 @@ diff --git a/web.ts b/web.ts
 ";
 
 async fn park_notes(gear: &str) -> String {
+    park_notes_of(&[(GEAR, gear)]).await
+}
+
+pub(in super::super) async fn park_notes_of(files: &[(&str, &str)]) -> String {
     let mut env = TestEnvGuard::temp_home();
     let f = fixture(&mut env);
     let cas_dir = f.dir.path().join(".cas");
-    std::fs::write(f.worker_path.join(GEAR), gear).unwrap();
+    for (path, text) in files {
+        let path = f.worker_path.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    git(&f.worker_path, &["add", "-A"]);
     git(
         &f.worker_path,
-        &[
-            "commit",
-            "-q",
-            "-am",
-            &format!("fix({ID}): reword the gear"),
-        ],
+        &["commit", "-q", "-m", &format!("fix({ID}): reword the gear")],
     );
     git(&f.worker_path, &["push", "-q", "origin", LANE]);
     let tip = git(&f.worker_path, &["rev-parse", "HEAD"]);

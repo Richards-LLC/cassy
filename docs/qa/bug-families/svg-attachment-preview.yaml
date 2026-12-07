@@ -1,4 +1,0 @@
-title: Commander displays SVG attachments inline and opens them in the image viewer
-tasks: [cas-3d05]
-invariants: [HUB-J22-GOAL, HUB-J4-IMAGE-INSPECTION]
-journeys: [HUB-J22, HUB-J4]

@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs";
 import { phoneLayout, phoneDark } from "./responsive-goals";
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
 import { journeyNow } from "./clock";
 import { HubDouble } from "./hub-double";
 import { FOREST, SUPERVISOR, ThemeDouble } from "./theme-double";
+import { ROSE, TEAM_THEMES } from "./theme-library-seeds";
 import type { Page } from "@playwright/test";
 
 // A row is named "<project> on <machine>, …"; the row's own controls are not.
@@ -214,6 +216,60 @@ const appearanceSheet = (page: Page) => page.getByRole("dialog", { name: "Appear
 // Every transition on the element, as the distinct durations it computes.
 const durations = (page: Page, selector: string) => page.locator(selector).first().evaluate((element) => [...new Set(getComputedStyle(element).transitionDuration.split(",").map((part) => part.trim()))]);
 
+test("HUB-J10 browse and preview a team theme before applying it", journeyPart, async ({ page, journey }, info) => {
+  const noBrowserFirst = { why: "no headless browser found", fix: "install Chromium or set CAS_THEME_BROWSER" };
+  const theme = new ThemeDouble("atlas", { entries: TEAM_THEMES, candidate: ROSE, noBrowserFirst });
+  await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
+  const sheet = appearanceSheet(page);
+  const library = sheet.getByRole("region", { name: "Team theme library" });
+  const gallery = library.getByRole("list");
+  for (const [layout, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]] as const) {
+    for (const scheme of ["light", "dark"] as const) {
+      await journey.stage(`Compare team themes on ${layout} in ${scheme}`, async () => {
+        await page.setViewportSize(viewport);
+        await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+        await journey.open();
+        await expect(html(page)).toHaveAttribute("data-scheme", scheme);
+        await expect(conversationRow(page)).toBeVisible();
+        await openCommands(page);
+        await commandPalette(page).locator('[data-palette-action="appearance"]').click();
+        const swatches = gallery.getByRole("button");
+        await expect(swatches).toHaveCount(TEAM_THEMES.length);
+        await expect(swatches.nth(0)).toHaveAccessibleName(ROSE.name);
+        for (const entry of TEAM_THEMES) {
+          const swatch = swatches.and(page.getByRole("button", { name: entry.name, exact: true }));
+          await expect(swatch).toHaveAccessibleDescription(entry.description);
+          await expect(swatch.locator('[data-role="canvas"]')).toHaveAttribute("data-chip", entry.palette![scheme][0]!);
+        }
+        await library.evaluate(element => element.scrollIntoView({ block: "nearest" }));
+        // Scrolling to an edge can leave a fractional pixel outside the dialog.
+        await expect(library).toBeInViewport({ ratio: 0.998 });
+        await page.screenshot({ path: info.outputPath(`team-theme-library-${layout}-${scheme}.png`) });
+      });
+    }
+  }
+  await journey.stage("Preview and confirm Rose after hours", async () => {
+    const rose = gallery.getByRole("button", { name: ROSE.name, exact: true });
+    await rose.press("Enter");
+    const preview = page.getByRole("dialog", { name: `Preview ${ROSE.name}` });
+    await expect(preview.getByRole("status")).toContainText(noBrowserFirst.why);
+    await expect(preview.getByRole("status")).toContainText(noBrowserFirst.fix);
+    await expect(preview.getByRole("button", { name: "Apply theme" })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("team-theme-preview-unavailable.png") });
+    await preview.getByRole("button", { name: "Retry preview" }).click();
+    await expect(preview.getByRole("img")).toBeVisible();
+    expect(theme.current).toBeNull();
+    await preview.getByRole("button", { name: "Back" }).click();
+    await expect(rose).toBeFocused();
+    await rose.press("Enter");
+    await preview.getByRole("button", { name: "Apply theme" }).click();
+    await expect(html(page)).toHaveAttribute("data-theme", "custom");
+    await expect(rose).toBeFocused();
+    expect(theme.current?.choice).toEqual({ custom: ROSE });
+    expect(theme.current?.author).toEqual({ name: "operator", role: "operator" });
+  });
+});
+
 test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f)", journeyPart, async ({ page, journey, browser, baseURL }) => {
   if (await phoneLayout(page)) return;
   const theme = new ThemeDouble("atlas");
@@ -242,6 +298,11 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       await commandPalette(page).locator('[data-palette-colourway="moss"]').click();
       for (const tab of [page, other]) await expect(html(tab)).toHaveAttribute("data-colourway", "moss");
       expect(theme.current?.author.name).toBe("operator");
+      // cas-ada6: the operator's own look keeps the header chip, named "you".
+      for (const tab of [page, other]) {
+        await expect(tab.getByTestId("theme-chip")).toBeVisible();
+        await expect(tab.getByTestId("theme-chip")).toContainText("you");
+      }
     });
 
     await journey.stage("An agent's theme repaints both and names its author", async () => {
@@ -260,7 +321,9 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       for (const tab of [page, other]) {
         await expect(html(tab)).toHaveAttribute("data-colourway", "moss");
         await expect(html(tab)).not.toHaveAttribute("data-theme");
-        await expect(tab.getByTestId("theme-chip")).toBeHidden();
+        await expect(tab.getByTestId("theme-chip")).toBeVisible();
+        await expect(tab.getByTestId("theme-chip")).toContainText("you");
+        await expect(tab.getByTestId("theme-chip")).not.toContainText(SUPERVISOR.name);
       }
     });
   } finally {
@@ -366,5 +429,113 @@ test("HUB-J10 an agent theme and the Appearance sheet run under the hosted polic
     await expect(appearanceSheet(page)).toBeVisible();
     await expect(appearanceSheet(page).getByTestId("appearance-verdict")).toContainText(SUPERVISOR.name);
     expect(await page.evaluate(() => (window as unknown as { themeCspViolations: unknown[] }).themeCspViolations)).toEqual([]);
+  });
+});
+
+// cas-a4b12: a theme's scene is script an agent wrote, framed behind the panels.
+const sceneTheme = (name: string, scene: string) => ({ ...FOREST, name, scene });
+const CLAW_CLIP = readFileSync(new URL("../../scenes/claw-clip.html", import.meta.url), "utf8");
+const sceneFrame = (page: Page) => page.locator("iframe.scene-frame");
+const insideScene = (page: Page) => page.frameLocator("iframe.scene-frame").locator("html");
+const sceneAnimations = async (page: Page) => (await (await sceneFrame(page).elementHandle())!.contentFrame())!.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length);
+// A scene that answers each heartbeat after burning `ms` of its own time, as a heavy one would.
+const heavyScene = (ms: number) => `<!doctype html><script>addEventListener("message", (event) => { if (event.data?.scene !== "ping") return; const t = Date.now(); while (Date.now() - t < ${ms}) {} parent.postMessage({ scene: "pong", frames: 1, work: ${ms} }, "*"); });</script>`;
+
+test("HUB-J10 an agent's scene plays behind the panels, follows the screen and stills on request (cas-a4b12)", journeyPart, async ({ page, journey }) => {
+  if (await phoneLayout(page)) return;
+  const theme = new ThemeDouble("atlas");
+  theme.answer("PUT", "/v1/theme", { colourway: "moss" });
+  theme.agentSets(sceneTheme("Blustery day", CLAW_CLIP), SUPERVISOR);
+  await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+
+  await journey.stage("An agent's scene plays behind the panels", async () => {
+    await journey.open();
+    const frame = sceneFrame(page);
+    await expect(frame).toHaveCount(1);
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts");
+    await expect(frame).toHaveAttribute("aria-hidden", "true");
+    await expect(frame).toHaveCSS("pointer-events", "none");
+    await expect(frame).toHaveCSS("z-index", "-1");
+    await expect(insideScene(page)).toHaveClass(/\bready\b/);
+    await expect.poll(() => sceneAnimations(page), { message: "the scene's own animations run" }).toBeGreaterThan(0);
+    // The page lets the scene show; nothing in front of the frame takes a click meant for the panel.
+    await expect(html(page)).toHaveAttribute("data-scene", "");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(page.getByTestId("theme-chip")).toContainText(SUPERVISOR.name);
+    await expect(page.getByTestId("theme-chip")).not.toContainText("scene paused");
+    await conversationRow(page).click();
+    await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
+  });
+
+  await journey.stage("The scene follows dark and the narrow screen", async () => {
+    await expect(insideScene(page)).not.toHaveClass(/\bdark\b/);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(insideScene(page)).toHaveClass(/\bdark\b/);
+    await expect(insideScene(page)).not.toHaveClass(/\blite\b/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(insideScene(page)).toHaveClass(/\blite\b/);
+    await expect(sceneFrame(page)).toHaveCount(1);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(insideScene(page)).not.toHaveClass(/\blite\b/);
+  });
+
+  await journey.stage("Reduced motion stills the scene", async () => {
+    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(insideScene(page)).toHaveClass(/\bstill\b/);
+    expect(await sceneAnimations(page), "a still scene runs no animation").toBe(0);
+    await expect(sceneFrame(page)).toHaveCount(1);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(insideScene(page)).not.toHaveClass(/\bstill\b/);
+    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+  });
+
+  await journey.stage("Revert takes the scene away", async () => {
+    await page.getByTestId("theme-chip").getByRole("button", { name: "Revert" }).click();
+    await expect(html(page)).toHaveAttribute("data-colourway", "moss");
+    await expect(sceneFrame(page)).toHaveCount(0);
+    await expect(html(page)).not.toHaveAttribute("data-scene");
+  });
+});
+
+test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the header says so (cas-a4b12)", journeyPart, async ({ page, journey }) => {
+  if (await phoneLayout(page)) return;
+  const theme = new ThemeDouble("atlas");
+  theme.agentSets(sceneTheme("Stuck scene", "<!doctype html><script>while (true) {}</script>"), SUPERVISOR);
+  await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
+  // After the hub double, whose own routes would otherwise answer first.
+  const elsewhere: string[] = [];
+  await page.route("https://elsewhere.test/**", (route) => { elsewhere.push(route.request().url()); return route.fulfill({ contentType: "text/html", body: "<p>elsewhere</p>" }); });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  const paused = page.getByTestId("theme-chip");
+
+  await journey.stage("A scene that stops answering is taken away while the panels stay usable", async () => {
+    await journey.open();
+    await expect(sceneFrame(page)).toHaveCount(1);
+    // Its loop never ends; the panels answer all the same, and after three silent seconds the frame goes.
+    await conversationRow(page).click();
+    await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
+    await expect(paused).toContainText("scene paused", { timeout: 15_000 });
+    await expect(sceneFrame(page)).toHaveCount(0);
+    await expect(html(page)).not.toHaveAttribute("data-scene");
+    await expect(paused).toContainText(SUPERVISOR.name);
+    await expect(html(page)).toHaveAttribute("data-theme", "custom");
+  });
+
+  await journey.stage("A scene that overruns its frame budget is taken away", async () => {
+    await eventsOpen(page);
+    theme.agentSets(sceneTheme("Heavy scene", heavyScene(600)), SUPERVISOR);
+    await expect(paused).toContainText("Heavy scene");
+    await expect(paused).toContainText("scene paused", { timeout: 20_000 });
+    await expect(sceneFrame(page)).toHaveCount(0);
+  });
+
+  await journey.stage("A scene that navigates itself away is taken away", async () => {
+    theme.agentSets(sceneTheme("Wandering scene", `<!doctype html><script>addEventListener("message", () => { location.href = "https://elsewhere.test/"; }, { once: true });</script>`), SUPERVISOR);
+    await expect(paused).toContainText("Wandering scene");
+    await expect(paused).toContainText("scene paused", { timeout: 15_000 });
+    await expect(sceneFrame(page)).toHaveCount(0);
+    expect(elsewhere, "the frame did go there; the second-load rail is what removed it").toEqual(["https://elsewhere.test/"]);
   });
 });

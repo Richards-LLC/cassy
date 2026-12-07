@@ -1,6 +1,12 @@
 use super::*;
+use crate::theme::capture::Viewport;
+use crate::theme::library::ThemeLibrary;
+use crate::theme::ops::Themes;
 use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore};
-use crate::theme::{Refusal, RefusalCode};
+use crate::theme::{Refusal, RefusalCode, Role, Scheme, solve};
+use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp};
+use base64::Engine as _;
+use serde_json::json;
 
 /// A manual change from Commander: exactly one field.
 #[derive(Deserialize)]
@@ -49,15 +55,105 @@ fn written<R: SessionReadModel>(
             state.events.theme_changed(theme.revision, theme.set_at);
             Json(theme).into_response()
         }
-        Err(refusal) => {
-            let status = match refusal.code {
-                RefusalCode::HubStateUnwritable => StatusCode::INTERNAL_SERVER_ERROR,
-                _ => StatusCode::UNPROCESSABLE_ENTITY,
-            };
-            (status, Json(refusal)).into_response()
-        }
+        Err(refusal) => refused(refusal),
     };
     with_cors(response, headers)
+}
+
+fn refused(refusal: Refusal) -> Response {
+    let status = match refusal.code {
+        RefusalCode::HubStateUnwritable => StatusCode::INTERNAL_SERVER_ERROR,
+        _ => StatusCode::UNPROCESSABLE_ENTITY,
+    };
+    (status, Json(refusal)).into_response()
+}
+
+const LIBRARY: &str = "/v1/theme/library";
+const SWATCH_ROLES: [Role; 5] = [Role::Canvas, Role::Surface, Role::Ink, Role::Action, Role::Link];
+
+pub(super) async fn library<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = store(&state, HubAction::MachineRead, "GET", LIBRARY, &headers) {
+        return response;
+    }
+    let result = tokio::task::spawn_blocking(|| {
+        let library = Arc::new(ThemeLibrary::for_user()?);
+        let mut entries = library.list()?;
+        entries.sort_by_key(|entry| !entry.name.eq_ignore_ascii_case("Rose after hours"));
+        Ok::<_, Refusal>((library, entries))
+    }).await;
+    let (library, entries) = match result {
+        Ok(Ok(catalog)) => catalog,
+        Ok(Err(error)) => return with_cors(refused(error), &headers),
+        Err(error) => return with_cors(internal_error(error.into()), &headers),
+    };
+    let themes: Vec<_> = stream::iter(entries).map(|entry| {
+        let library = Arc::clone(&library);
+        tokio::task::spawn_blocking(move || {
+            let palette = library.get(&entry.name).ok().and_then(|entry| solve(&entry.spec).ok()).map(|solved| {
+                let colours = |roles: &std::collections::BTreeMap<Role, String>| SWATCH_ROLES.map(|role| roles[&role].clone());
+                json!({"light": colours(&solved.theme.light), "dark": colours(&solved.theme.dark)})
+            });
+            json!({"name": entry.name, "description": entry.description, "palette": palette})
+        })
+    }).buffered(4).collect().await;
+    match themes.into_iter().collect::<Result<Vec<_>, _>>() {
+        Ok(themes) => with_cors(Json(json!({"themes": themes})).into_response(), &headers),
+        Err(error) => with_cors(internal_error(error.into()), &headers),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum LibraryChoice {
+    Preview { name: String, viewport: Viewport, scheme: Scheme },
+    Apply { name: String, preview_id: String },
+}
+
+pub(super) async fn library_choice<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+    Json(choice): Json<LibraryChoice>,
+) -> Response {
+    let store = match store(&state, HubAction::Mutation, "POST", LIBRARY, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let result = tokio::task::spawn_blocking(move || -> Result<_, Refusal> {
+        let library = ThemeLibrary::for_user()?;
+        let themes = Themes::new(store.dir().parent().expect("theme directory has a hub root"));
+        let now = chrono::Utc::now();
+        match choice {
+            LibraryChoice::Preview { name, viewport, scheme } => {
+                let preview = themes.preview_library(library.get(&name)?.spec, now)?;
+                let image = preview.captures.as_ref().ok().into_iter().flatten()
+                    .find(|capture| capture.viewport == viewport && capture.scheme == scheme)
+                    .and_then(|capture| std::fs::read(&capture.path).ok())
+                    .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes));
+                let can_apply = image.is_some() || !preview.theme.paints_freely();
+                Ok((json!({"preview_id": preview.preview_id, "image": image, "can_apply": can_apply, "captures_unavailable": preview.captures.as_ref().err()}), None))
+            }
+            LibraryChoice::Apply { name, preview_id } => {
+                themes.set_from_library(Author::operator(), library.get(&name)?.spec, preview_id, Some("requested".into()), now)?;
+                let theme = store.read().map_err(|error| Refusal::new(RefusalCode::HubStateUnwritable, error.to_string()))?;
+                let announcement = (theme.revision, theme.set_at);
+                Ok((json!(theme), Some(announcement)))
+            }
+        }
+    }).await;
+    let response = match result {
+        Ok(Ok((body, announcement))) => {
+            if let Some((revision, set_at)) = announcement {
+                state.events.theme_changed(revision, set_at);
+            }
+            Json(body).into_response()
+        }
+        Ok(Err(error)) => refused(error),
+        Err(error) => internal_error(error.into()),
+    };
+    with_cors(response, &headers)
 }
 
 pub(super) async fn read<R: SessionReadModel>(
@@ -91,6 +187,69 @@ pub(super) async fn image<R: SessionReadModel>(
     let mut response = with_cors(bytes.into_response(), &headers);
     response.headers_mut().insert("content-type", HeaderValue::from_static(media_type));
     response.headers_mut().insert("cache-control", HeaderValue::from_static("private, max-age=31536000, immutable"));
+    response
+}
+
+/// Mint a ticket for the scene of theme `id`, which Commander puts in an
+/// iframe: a frame can't send DPoP, so the ticket in the path is the
+/// capability, bound to the minting device and its Commander origin.
+pub(super) async fn scene_ticket<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let uri = format!("/v1/theme/scene/{id}");
+    let context = match authorize(&state, HubAction::MachineRead, Scope::MachineRead, &headers, "POST", &uri) {
+        Ok(Some(context)) => context,
+        // A scene needs a paired device's live context to recheck per fetch.
+        Ok(None) => return with_cors(unauthorized(), &headers),
+        Err(error) => return with_cors(unauthorized_for(&error), &headers),
+    };
+    let Some(auth) = &state.auth else {
+        return with_cors(StatusCode::SERVICE_UNAVAILABLE.into_response(), &headers);
+    };
+    if ThemeStore::new(auth.root()).scene(&id).is_none() {
+        return with_cors(generic_not_found(), &headers);
+    }
+    let (ticket, expires) = state.scenes.issue("scene", &id, &context, Instant::now());
+    let expires_at = chrono::Utc::now() + chrono::Duration::from_std(expires.saturating_duration_since(Instant::now())).unwrap_or_default();
+    let mut response = with_cors(
+        Json(serde_json::json!({"url": format!("/v1/scenes/{ticket}/{id}"), "expires_at": expires_at.to_rfc3339()})).into_response(),
+        &headers,
+    );
+    response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    response
+}
+
+/// A theme's scene, under the visual-reply sandbox with script allowed
+/// ([`scene_csp`]), framed only by the
+/// minting device's Commander origin. The minting device is rechecked on
+/// every fetch, so revoking it closes the scene.
+pub(super) async fn scene<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    Path((ticket, id)): Path<(String, String)>,
+) -> Response {
+    let Some(held) = state.scenes.resolve(&ticket, Instant::now()).filter(|held| held.page == id) else {
+        return generic_not_found();
+    };
+    let Some(auth) = &state.auth else {
+        return generic_not_found();
+    };
+    if !held.context.has(Scope::MachineRead) || auth.ensure_active_context(&held.context, chrono::Utc::now()).is_err() {
+        return generic_not_found();
+    }
+    let Ok(policy) = HeaderValue::from_str(&scene_csp(&held.context.controller_origin)) else {
+        return generic_not_found();
+    };
+    let Some(html) = ThemeStore::new(auth.root()).scene(&id) else {
+        return generic_not_found();
+    };
+    let mut response = html.into_response();
+    let headers = response.headers_mut();
+    headers.insert("content-type", HeaderValue::from_static("text/html; charset=utf-8"));
+    headers.insert("content-disposition", HeaderValue::from_static("inline"));
+    headers.insert("cache-control", HeaderValue::from_static("no-store"));
+    response.extensions_mut().insert(PageContentSecurityPolicy(policy));
     response
 }
 

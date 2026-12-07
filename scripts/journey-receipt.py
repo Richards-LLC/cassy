@@ -195,6 +195,32 @@ def fold(plan: dict, report: dict | None, suite_exit: int, version: str) -> tupl
     return receipt, 0 if okay else (suite_exit or 1)
 
 
+def journey_captures(artifacts: Path, receipt: dict) -> list[dict]:
+    """Keep native test verdicts and per-stage browser bindings with each image."""
+    captures = []
+    for row in receipt['results']:
+        root = artifacts / 'journeys' / row['id']
+        results = ([root / 'result.json'] if (root / 'result.json').is_file() else [])
+        results += sorted(root.glob('parts/*/result.json'))
+        for result in results:
+            data = json.loads(result.read_text())
+            if data.get('id') != row['id']:
+                raise ValueError(f'mixed journey id in {result}')
+            for stage in data.get('stages', []):
+                capture = stage.get('capture')
+                if not capture or not stage.get('screenshot'):
+                    continue
+                path = (result.parent / stage['screenshot']).resolve()
+                if not path.is_relative_to(root.resolve()):
+                    raise ValueError(f'journey capture escapes its directory: {path}')
+                if hashlib.sha256(path.read_bytes()).hexdigest() != capture.get('sha256'):
+                    raise ValueError(f'journey capture changed after the browser run: {path}')
+                captures.append(dict(capture, journey=row['id'],
+                                     status='PASS' if row['status'] == data.get('status') == 'PASS' else 'FAIL',
+                                     path=path.relative_to(artifacts.resolve()).as_posix()))
+    return captures
+
+
 def write(args: argparse.Namespace) -> int:
     run = json.loads(args.plan.read_text())
     repo = Path(run['repo'])
@@ -213,6 +239,7 @@ def write(args: argparse.Namespace) -> int:
         run['build'] = verify_build(repo, build, run['head_sha'])
     report = json.loads(args.report.read_text()) if args.report.is_file() else None
     receipt, status = fold(run, report, args.suite_exit, args.tool_version)
+    receipt['captures'] = journey_captures(args.plan.parent, receipt)
     args.output.write_text(json.dumps(receipt, indent=2) + '\n')
     print(f"journey receipt: {args.output} ({run['scope']}; {len(run['selection_ids'])} IDs; native exit {args.suite_exit})")
     return status

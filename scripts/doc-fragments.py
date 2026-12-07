@@ -28,7 +28,10 @@ runs it once while preparing a release.
 <ref> edits `docs/PRODUCT_OVERVIEW.md` or `.claude/CODEMAP.md`: those files are
 regenerated at release prep, and a lane describes its change in an overview
 fragment instead. Merge commits and the history they bring in are not the
-lane's own edits, so only its first-parent, non-merge commits count.
+lane's own edits, so only its first-parent, non-merge commits count. A commit
+whose message matches `scripts/generated-docs-refresh.re` ("refresh CODEMAP",
+"regenerate PRODUCT_OVERVIEW") is the refresh task's own edit and passes; task
+start reads the same pattern to drop its "never edit" line (cas-cd84).
 
 Exit 0 when clean or compiled, 1 on problems, 2 on usage errors.
 """
@@ -278,15 +281,22 @@ def lane_guard(root: Path, base: str, branch: str) -> Problems:
     problems = Problems()
     if not branch.startswith("factory/"):
         return problems
+    # Read here, not at import: release prep runs this file from embedded source with no sibling files.
+    refresh = re.compile(Path(__file__).with_name("generated-docs-refresh.re").read_text().strip(), re.I)
 
     def git_lines(*args: str) -> list[str]:
         return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.split()
 
     for sha in git_lines("rev-list", "--first-parent", "--no-merges", f"{base}..HEAD"):
+        message = subprocess.run(["git", "log", "-1", "--format=%B", sha], cwd=root, check=True,
+                                 capture_output=True, text=True).stdout
+        if refresh.search(message):
+            continue
         for path in git_lines("diff-tree", "--no-commit-id", "--name-only", "-r", sha):
             if path in GENERATED:
                 problems.add(path, "lane_edit", f"commit {sha[:10]} on {branch} edits a file release prep regenerates",
-                             f"drop the edit and describe the change in {OVERVIEW_FRAGMENTS}/<task>.md")
+                             f"drop the edit and describe the change in {OVERVIEW_FRAGMENTS}/<task>.md; "
+                             'a task that refreshes the file says so in the commit message ("docs: refresh CODEMAP")')
     return problems
 
 

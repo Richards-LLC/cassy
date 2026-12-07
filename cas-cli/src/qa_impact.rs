@@ -65,6 +65,12 @@ pub struct JourneyImpact {
     pub name: String,
     pub status: String,
     pub kind: Option<String>,
+    /// Declared in the registry's `main_journeys`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub main: bool,
+    /// The registry's steps, read in process; the batch walk names one state per step.
+    #[serde(skip)]
+    pub steps: Vec<String>,
     pub share_pct: Option<f64>,
     pub basis: Option<String>,
     pub entry: Option<Entry>,
@@ -257,6 +263,8 @@ fn impact_for_selected_changes(
                 name: journey.name.clone().unwrap_or_else(|| journey.id.clone()),
                 status: journey.status.clone(),
                 kind: journey.kind.clone(),
+                main: registry.main_journeys.contains(&journey.id),
+                steps: journey.steps.clone(),
                 share_pct: journey
                     .traffic
                     .as_ref()

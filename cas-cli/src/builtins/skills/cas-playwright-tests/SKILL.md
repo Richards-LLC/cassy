@@ -30,6 +30,6 @@ metadata:
 
 Reuse storageState, not mutable pages. Default to hermetic fixtures, fullyParallel and independent test data; shard independent tests. Put expensive pass evidence in the journey project. Gate spend-bearing and deployed-target tests by tag in config so they run only when an env var opts in ([gated lanes](references/configuration.md#personas-and-gated-lanes)). Do not install a second full-suite gate.
 
-Load [current-api.md](references/current-api.md) for live fixtures, Cancel/Save proof, media, timers and authoring APIs. Locks coordinate a single run; independent invocations need unique resources or external coordination.
+Load [current-api.md](references/current-api.md) for live fixtures, Cancel/Save proof, media, timers and authoring APIs. Locks coordinate a single run; independent invocations need unique resources or external coordination. A worker's hermetic stack takes its ports from `CAS_PORT_BASE`, never fixed numbers ([ports](references/configuration.md#network-and-target-policy)).
 
 The healer may diagnose one named failure only in scratch with a reviewed patch: locator/wait fixes may ship after rerun, assertion/expected-value changes never do. Correct tests exposing product defects stay red and get a bug owner; do not suppress them.

@@ -715,3 +715,78 @@ fn codemap_freshness_agrees_across_qa_impact_status_and_journeys_gh_1340() {
     publish();
     assert_eq!(counts(), (Some("1".to_owned()), Some(1), Some(1)));
 }
+
+const CLEAN_REGISTRY: &str = "version: 1\nupdated: '2026-10-22'\ninvariants:\n  INV: {statement: Saved, check: Read state}\njourneys:\n  - id: deals\n    status: live\n    entry: {url: /deals, trigger: Open}\n    steps: [Arrive]\n    owners: ['src/**']\n    invariants: [INV]\n";
+
+fn registry_warnings(repo: &Path, head: Option<&str>) -> Vec<String> {
+    analyze(
+        repo,
+        &QaConfig::default(),
+        &[Change::modified("src/deals.ts")],
+        None,
+        head,
+    )
+    .unwrap()
+    .warnings
+}
+
+#[test]
+fn qa_impact_names_bug_family_files_instead_of_blaming_the_journey_registry() {
+    let temp = repo();
+    let repo = temp.path();
+    write(repo, "src/deals.ts", "deals");
+    write(repo, crate::qa_registry::DEFAULT_PATH, CLEAN_REGISTRY);
+    write(
+        repo,
+        "docs/qa/bug-families/stale.yaml",
+        "title: Stale\ninvariants: [GONE]\njourneys: [gone]\n",
+    );
+    let head = commit(repo);
+    for head in [Some(head.as_str()), None] {
+        let warnings = registry_warnings(repo, head);
+        assert!(
+            !warnings
+                .iter()
+                .any(|w| w.starts_with("Journey registry has")),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("2 validation problem(s)")
+                    && w.contains("docs/qa/bug-families/stale.yaml")),
+            "{warnings:?}"
+        );
+    }
+}
+
+#[test]
+fn qa_impact_still_warns_when_journeys_yaml_itself_is_broken() {
+    let temp = repo();
+    let repo = temp.path();
+    write(repo, "src/deals.ts", "deals");
+    write(
+        repo,
+        crate::qa_registry::DEFAULT_PATH,
+        &CLEAN_REGISTRY.replace("invariants: [INV]", "invariants: [GONE]"),
+    );
+    write(
+        repo,
+        "docs/qa/bug-families/stale.yaml",
+        "title: Stale\njourneys: [gone]\n",
+    );
+    let head = commit(repo);
+    let warnings = registry_warnings(repo, Some(&head));
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Journey registry has 1 validation problem(s)")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("docs/qa/bug-families/stale.yaml")),
+        "{warnings:?}"
+    );
+}

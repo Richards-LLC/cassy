@@ -5,6 +5,7 @@
  * cas-cli/src/theme/store.rs; nothing here redefines it.
  */
 import { colourwayPreference, COLOURWAYS, DEFAULT_COLOURWAY, isColourway, setColourway, setCustomTheme, type Colourway } from "./scheme";
+import { mountScene, type SceneLayer } from "./scene-layer";
 import { paintThemeBackground } from "./theme-css";
 import { allowedProperty, customActive, ROLES, type Role, type ThemeProperties } from "./theme-paint";
 
@@ -23,6 +24,8 @@ export interface SolvedTheme {
   motion: { pace: Pace; easing: Easing; effects: string[] };
   css?: string;
   background?: { id: string; media_type: string };
+  /** One self-contained HTML document the hub serves to a sandboxed frame behind the panels (cas-0625). */
+  scene?: string;
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
 export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string }
@@ -71,11 +74,13 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   if (typeof value.solver !== "number" || typeof name !== "string" || name.length < 1 || name.length > 40 || /[\u0000-\u001f]/.test(name)) return undefined;
   if (!light || !dark || !isKey(SHADOWS, shadow) || !isKey(PACES, motion.pace) || !isKey(EASINGS, motion.easing) || !Array.isArray(motion.effects)) return undefined;
   if (!radii.every(px => allowedProperty("--radius-tag", `${px}px`) && Number.isInteger(px))) return undefined;
-  const { css, background } = value;
+  const { css, background, scene } = value;
   if (css !== undefined && (typeof css !== "string" || css.length > 100_000)) return undefined;
+  if (scene !== undefined && (typeof scene !== "string" || scene.length > 100_000)) return undefined;
   if (background !== undefined && !(isRecord(background) && typeof background.id === "string" && /^[0-9a-f]{16}$/.test(background.id) && typeof background.media_type === "string")) return undefined;
   return {
     ...(css === undefined ? {} : { css }),
+    ...(scene === undefined ? {} : { scene }),
     ...(background === undefined ? {} : { background: { id: background.id as string, media_type: background.media_type as string } }),
     solver: value.solver, name, light, dark, shadow,
     radius: { container: radii[0] as number, control: radii[1] as number, tag: radii[2] as number },
@@ -135,8 +140,35 @@ export interface ThemeHost {
   hubs(): string[];
   read(hub: string): Promise<unknown>;
   image(hub: string, id: string): Promise<Blob>;
+  /** A short-lived URL on that machine for the theme's scene, or undefined when it has none. */
+  scene(hub: string, id: string): Promise<string | undefined>;
   write(hub: string, body: Record<string, unknown>): Promise<unknown>;
   revert(hub: string, to: "previous" | "default"): Promise<unknown>;
+  library(hub: string, signal: AbortSignal): Promise<unknown>;
+  libraryChoice(hub: string, request: LibraryRequest, signal?: AbortSignal): Promise<unknown>;
+}
+
+export type LibraryRequest =
+  | { action: "preview"; name: string; scheme: "light" | "dark"; viewport: "phone" | "desktop" }
+  | { action: "apply"; name: string; preview_id: string };
+export interface LibraryEntry {
+  name: string;
+  description: string;
+  palette: { light: string[]; dark: string[] } | null;
+}
+export interface LibraryCatalog { hub: string; themes: LibraryEntry[] }
+export interface CapturesUnavailable { why: string; fix: string }
+export interface LibraryPreview { preview_id: string; image: string | null; can_apply: boolean; unavailable: CapturesUnavailable | null }
+
+const swatch = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.length === 5 && value.every(colour => allowedProperty("--light-canvas", colour));
+
+function libraryEntry(value: unknown): LibraryEntry {
+  if (!isRecord(value) || typeof value.name !== "string" || typeof value.description !== "string") throw new Error("Invalid theme library entry");
+  const palette = value.palette;
+  if (palette === null) return { name: value.name, description: value.description, palette };
+  if (!isRecord(palette) || !swatch(palette.light) || !swatch(palette.dark)) throw new Error("Invalid theme library palette");
+  return { name: value.name, description: value.description, palette: { light: palette.light, dark: palette.dark } };
 }
 
 export interface ThemeSnapshot {
@@ -148,11 +180,13 @@ export interface ThemeSnapshot {
   /** Reachable machines: with none, a choice applies on this device only. */
   hubs: number;
   canRevert: boolean;
+  /** The scene overran its budget or stopped answering and was taken away: the header says so. */
+  scenePaused: boolean;
 }
 
 /** The operator's last choice on this device, held until every reachable machine has it. */
 interface Pending { colourway: Colourway; viaRevert: boolean; at: number; /** Machines that took it, and their `set_at` right after. */ done: Map<string, string | null> }
-const DEFAULT_LOOK: AppliedTheme = { id: DEFAULT_COLOURWAY, choice: { colourway: DEFAULT_COLOURWAY }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: new Date(0).toISOString() };
+export const DEFAULT_LOOK: AppliedTheme = { id: DEFAULT_COLOURWAY, choice: { colourway: DEFAULT_COLOURWAY }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: new Date(0).toISOString() };
 
 export class ThemeController {
   private readonly states = new Map<string, ThemeState>();
@@ -160,6 +194,9 @@ export class ThemeController {
   private pending?: Pending;
   private painted?: string;
   private shown?: AppliedTheme;
+  private scene?: SceneLayer;
+  private scenePaused = false;
+  private sceneRun = 0;
   constructor(private readonly host: ThemeHost) {}
 
   onChange(listener: () => void): () => void {
@@ -171,7 +208,7 @@ export class ThemeController {
     const reference = this.reference();
     return {
       look: this.shown, history: reference?.history ?? [], owner: reference?.owner ?? "open", moodThemes: reference?.mood_themes ?? false,
-      hubs: this.host.hubs().length, canRevert: (reference?.history.length ?? 0) > 1,
+      hubs: this.host.hubs().length, canRevert: (reference?.history.length ?? 0) > 1, scenePaused: this.scenePaused,
     };
   }
 
@@ -179,7 +216,7 @@ export class ThemeController {
   async sync(hub: string, announced?: unknown): Promise<void> {
     const revision = isRecord(announced) ? announced.revision : undefined;
     if (typeof revision === "number" && revision <= (this.states.get(hub)?.revision ?? -1)) return;
-    try { this.ingest(hub, await this.host.read(hub)); } catch { return; }
+    try { this.ingest(hub, parseThemeState(await this.host.read(hub))); } catch { return; }
     await Promise.all(this.host.hubs().map(target => this.flush(target)));
   }
 
@@ -223,6 +260,32 @@ export class ThemeController {
     await this.fan(hub => this.host.write(hub, { hand_back: true }), undefined, false);
   }
 
+  async library(signal: AbortSignal): Promise<LibraryCatalog> {
+    for (const hub of this.host.hubs()) {
+      try {
+        const value = await this.host.library(hub, signal);
+        if (isRecord(value) && Array.isArray(value.themes)) return { hub, themes: value.themes.map(libraryEntry) };
+      } catch { signal.throwIfAborted(); }
+    }
+    throw new Error("Theme library unavailable");
+  }
+
+  async previewLibrary(hub: string, request: Extract<LibraryRequest, { action: "preview" }>, signal: AbortSignal): Promise<LibraryPreview> {
+    const value = await this.host.libraryChoice(hub, request, signal);
+    if (!isRecord(value) || typeof value.preview_id !== "string" || typeof value.can_apply !== "boolean" ||
+      (value.image !== null && !(typeof value.image === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(value.image)))) throw new Error("Invalid theme preview");
+    const unavailable = value.captures_unavailable;
+    if (unavailable === null) return { preview_id: value.preview_id, image: value.image, can_apply: value.can_apply, unavailable };
+    if (!isRecord(unavailable) || typeof unavailable.why !== "string" || typeof unavailable.fix !== "string") throw new Error("Invalid theme preview");
+    return { preview_id: value.preview_id, image: value.image, can_apply: value.can_apply, unavailable: { why: unavailable.why, fix: unavailable.fix } };
+  }
+
+  async applyLibrary(hub: string, name: string, preview_id: string): Promise<void> {
+    const next = parseThemeState(await this.host.libraryChoice(hub, { action: "apply", name, preview_id }));
+    if (!next) throw new Error("Invalid theme state");
+    this.ingest(hub, next);
+  }
+
   private local(pending: Pending): void {
     this.pending = pending;
     this.paint(this.synthetic(pending));
@@ -236,9 +299,9 @@ export class ThemeController {
     const pending = acknowledge ? this.pending : undefined;
     await Promise.all(hubs.map(async hub => {
       try {
-        const raw = await call(hub);
-        pending?.done.set(hub, parseThemeState(raw)?.set_at ?? null);
-        this.ingest(hub, raw);
+        const next = parseThemeState(await call(hub));
+        pending?.done.set(hub, next?.set_at ?? null);
+        this.ingest(hub, next);
       } catch { /* Unreachable now, or this machine refused: the next sync settles it. */ }
     }));
     this.emit();
@@ -253,8 +316,7 @@ export class ThemeController {
   }
 
   /** Each revision applies once; an answer that is older, or mis-shaped, changes nothing. */
-  private ingest(hub: string, raw: unknown): void {
-    const next = parseThemeState(raw);
+  private ingest(hub: string, next: ThemeState | undefined): void {
     if (!next || next.revision <= (this.states.get(hub)?.revision ?? -1)) return;
     this.states.set(hub, next);
     this.settle();
@@ -298,11 +360,23 @@ export class ThemeController {
     const crossfade = this.painted !== undefined && "custom" in applied.choice && applied.choice.custom.motion.effects.includes("crossfade");
     this.painted = key;
     paintThemeBackground(undefined);
+    // A look change ends any scene, mounted or still being fetched: Revert and every other theme leave none behind.
+    const run = ++this.sceneRun;
+    this.scene?.remove();
+    this.scene = undefined;
+    this.scenePaused = false;
     if (!("custom" in applied.choice)) return setColourway(applied.choice.colourway);
-    const { css, background, motion } = applied.choice.custom;
+    const { css, background, motion, scene } = applied.choice.custom;
     setCustomTheme(themeProperties(applied.choice.custom), crossfade, css === undefined ? undefined : { css, still: motion.pace === "still" });
     const hub = this.leader()?.hub;
-    if (!background || !hub) return;
+    if (!hub) return;
+    if (scene !== undefined) {
+      void this.host.scene(hub, applied.id).then(url => {
+        if (!url || this.sceneRun !== run) return;
+        this.scene = mountScene(url, { still: motion.pace === "still", onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
+      }, () => undefined);
+    }
+    if (!background) return;
     void this.host.image(hub, background.id).then(image => { if (this.painted === key) paintThemeBackground(URL.createObjectURL(image)); }, () => undefined);
   }
 

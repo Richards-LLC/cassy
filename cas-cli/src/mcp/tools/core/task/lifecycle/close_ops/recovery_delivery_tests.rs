@@ -981,6 +981,71 @@ async fn merge_source_adopts_fast_forwarded_foreign_named_commit_cas_8144() {
     assert!(task_attribution::started_delivery(repo, &granted).is_err());
 }
 
+/// cas-9184: a close of a batch lane (four merged factory tips, each side
+/// carrying other tasks' commits, every lane merge granted) re-walked the whole
+/// delivery from each gate and spawned the same `merge-base --is-ancestor`
+/// probe hundreds of times, so G-55 outlived the close budget. Inside a close
+/// each pair is asked once: later walks spawn nothing.
+#[test]
+fn batch_lane_with_four_merged_tips_asks_git_each_ancestry_pair_once_cas_9184() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture_with_surface(&mut env, "note.txt", false);
+    let repo = f.dir.path();
+    let worker = &f.worker_path;
+    let tasks = open_task_store(&repo.join(".cas")).unwrap();
+    git(worker, &["reset", "-q", "--hard", "main"]);
+    let base = git(repo, &["rev-parse", "main"]);
+    let mut grants = Vec::new();
+    for lane in 0..4 {
+        let side = format!("factory/side-{lane}");
+        git(worker, &["switch", "-q", "-c", &side, &base]);
+        for part in 0..3 {
+            let file = format!("lane{lane}-{part}.txt");
+            std::fs::write(worker.join(&file), "work\n").unwrap();
+            git(worker, &["add", &file]);
+            git(worker, &["commit", "-qm", &format!("fix(cas-{lane}a{part}b): lane {lane} part {part}")]);
+        }
+        git(worker, &["switch", "-q", BRANCH]);
+        git(worker, &["merge", "-q", "--no-ff", &side, "-m", &format!("merge lane {lane}")]);
+        grants.push(git(worker, &["rev-parse", "HEAD"]));
+    }
+
+    let mut task = tasks.get(TASK).unwrap();
+    task.deliverables.parked_branch = None;
+    let work_target = task.deliverables.work_target.clone().unwrap();
+    task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+        work_target: work_target.clone(),
+        assignee: WORKER.into(),
+        branch: BRANCH.into(),
+        base_sha: base,
+    });
+    task.deliverables.authorized_merge_sources = grants
+        .into_iter()
+        .map(|commit| cas_types::AuthorizedMergeSource {
+            commit,
+            supervisor_id: "supervisor-session".into(),
+            work_target: work_target.clone(),
+        })
+        .collect();
+    tasks.update(&task).unwrap();
+
+    let walk = || {
+        let before = crate::git_evidence::ancestry_probes();
+        task_attribution::started_delivery(repo, &task).unwrap();
+        crate::git_evidence::ancestry_probes() - before
+    };
+    // Control: without a memo every walk pays for every pair again.
+    let (cold, repeated) = (walk(), walk());
+    assert!(cold > 12, "the batch walk asks about its side commits: {cold}");
+    assert_eq!(repeated, cold, "no memo, so a second walk costs the same");
+
+    let mut memo = crate::git_evidence::AncestryMemo::default();
+    let _scope = memo.enter();
+    let (first, again) = (walk(), walk());
+    assert!(first < cold, "the first walk asks each distinct pair once: {first} of {cold}");
+    assert_eq!(again, 0, "a later gate's walk of the same delivery spawns no probe");
+}
+
 /// GH #1558: an ordinary close after pushing a target merge must bind the
 /// merged tip, without asking the worker for an explicit commit receipt.
 #[tokio::test]

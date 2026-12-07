@@ -41,7 +41,7 @@ Global `--json` emits one object with these stable top-level fields:
 | `unowned` | `{file, surface, codemap}`; the CODEMAP label is the longest literal containing/equal path, or null. |
 | `ignored` | Paths excluded by registry ignore filters. |
 | `upkeep` | `codemap`, `product_overview`, and `registry`, each `{required, reasons}`. These are impact signals; this command installs no close gate. |
-| `warnings` | Missing product/map context, stale CODEMAP, missing registry, validation problems and seed debt. |
+| `warnings` | Missing product/map context, stale CODEMAP, missing registry, validation problems (journey registry and bug family files counted separately, family files named) and seed debt. |
 | `safety` | The registry's `safety` block, present only when declared. |
 
 Journeys sort live, dark, dead; within a status, highest traffic first, null

@@ -68,8 +68,8 @@ regardless of status. Ignore filters affect impact selection, not schema checks.
 
 ### Bug family files
 
-Add each new bug family in `bug-families/<slug>.yaml` beside the registry
-(by default `docs/qa/bug-families/`). Parallel fixes then add different files
+Add each new bug family in `bug-families/<slug>.yaml` beside the registry.
+Parallel fixes then add different files
 and merge without editing a shared map. The filename stem is the family key;
 the file contains the family itself:
 
@@ -124,6 +124,60 @@ A seeded journey remains responsible for a valid entry, ownership and references
 Seeded journeys are reported as debt. Live journeys with explicit
 `traffic.share_pct: null` produce traffic debt, never a validation error. Curate
 a seed by adding steps, invariant checks and traffic, then removing `seeded`.
+
+### Email and notification templates
+
+Register rendered messages as live journeys with `kind: email` or
+`kind: notification`. Include those labels in `kinds` when the header declares
+an allowed list. Own the template **source**, including shared layouts and
+styles, rather than only its preview page. A template-only change then selects
+the message journey. For example:
+
+```yaml
+kinds: [email, notification]
+invariants:
+  READ-MESSAGE: {statement: Message is readable, check: Read the rendered message}
+journeys:
+  - id: EMAIL-J1
+    status: live
+    kind: email
+    entry: {url: /messages/welcome/en.html, trigger: Open welcome email}
+    owners: ['templates/welcome.hbs', 'templates/layout.hbs']
+    steps: [Read message, Follow primary action]
+    invariants: [READ-MESSAGE]
+  - id: NOTICE-J1
+    status: live
+    kind: notification
+    entry: {url: /messages/alert/en.html, trigger: Open notification}
+    owners: ['templates/alert.hbs', 'templates/layout.hbs']
+    steps: [Read message, Follow primary action]
+    invariants: [READ-MESSAGE]
+```
+
+Use one journey per declared locale, sharing the source owners. Include the
+project locale and one declared stress locale. With `selection: legacy_catalog`,
+also add each journey ID to `docs/qa/journeys.md` and put the source globs in its
+`Touches` field: the committed selector must return the ID before YAML ownership
+can contribute. `cas qa impact --files templates/welcome.hbs` previews selection
+in either mode.
+
+Build the HTML previews from the reviewed candidate before writing their hashes
+into the existing same-origin `RECEIPT.json`:
+
+```json
+{"revision":"<full candidate SHA>","templates":{"/messages/welcome/en.html":"<HTML SHA-256>","/messages/alert/en.html":"<HTML SHA-256>"}}
+```
+
+The strict visual runner hashes the HTML response Chromium actually opened.
+Scriptless templates use this map instead of requiring an application entry
+module. Each PNG remains in `screenshots[]` with its path, SHA-256 and
+`templateBuild` (revision, route, expected and observed HTML hashes), so the batch
+sweep and existing independent design/UX review consume the same frames.
+The batch receipt counts missing locale/theme/width combinations and stale
+template output as `batch_template_render` quality events with local detail;
+repeating the same observation at the same candidate does not count it twice.
+These observations do not block a receipt. The existing independent review and
+its rejection remain authoritative.
 
 ### Shared pipelines and multiple consumers
 

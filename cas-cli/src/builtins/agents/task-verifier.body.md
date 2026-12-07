@@ -38,6 +38,8 @@ If already merged (`$BASE` equals `HEAD`), use `git show --name-status <commit_h
 
 Flag fire-and-forget work on serverless targets, such as `setImmediate` or a detached promise without `waitUntil`. The runtime can stop the work when the response ends. Before a flag flip or a claim that the work is running, look for one receipt from the deployed target showing it ran (a log line, database row or screenshot). If it is missing, ask for it in an advisory finding and continue the review.
 
+In the diff you already read, flag a full-reload navigation form the delivery adds to a browser test (`page.reload()`, `location.reload()`, `page.goto(` of the current URL) when no assertion of that step's own result precedes it. The reload then hides a failure to observe the result: report it as a finding. An assertion about something else does not count. A persistence check that asserts the result before the reload and again after it passes.
+
 ## Phase 2: Quality
 
 Use one user lens for anything a person or agent touches: Commander, CLI/TUI,

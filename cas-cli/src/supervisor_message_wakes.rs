@@ -946,7 +946,7 @@ mod tests {
                 id: "pm-release-go".into(), sender_name: "peer".into(),
                 sender_agent_id: "remote-sup".into(), machine: "other-box".into(),
                 session: Some("peer-session".into()), repo: repo.into(),
-                in_reply_to: None, kind: Some(PeerMessageKind::Status), scope,
+                in_reply_to: None, kind: Some(PeerMessageKind::Status), scope, user: None,
             };
             let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
             let enqueue_peer = |envelope: &PeerEnvelope| {

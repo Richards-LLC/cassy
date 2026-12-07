@@ -273,6 +273,8 @@ pub(crate) fn default_pre_tool_use_matcher() -> Vec<String> {
         "Task".into(),            // For verification jail unjailing
         "SendMessage".into(),     // Blocked in factory mode → use coordination message
         "Agent".into(),           // Current Claude Code spelling of the subagent tool.
+        "TodoWrite".into(),       // H-52; "Write" only matches it as a substring.
+        "EnterPlanMode".into(),   // H-52
     ]
 }
 
@@ -282,15 +284,21 @@ fn same_matcher_set(left: &[String], right: &[String]) -> bool {
 
 impl PreToolUseHookConfig {
     /// Project old saved default sets onto the canonical defaults above.
-    /// AskUserQuestion/Agent intercepts and Slack policy were added after
-    /// those defaults were persisted; their omission is not an opt-out.
+    /// AskUserQuestion/Agent/TodoWrite/EnterPlanMode intercepts and Slack policy
+    /// were added after those defaults were persisted; their omission is not an
+    /// opt-out.
     /// Other custom sets keep their order, with the independent Slack policy.
     pub(crate) fn claude_matcher(&self) -> String {
         let canonical = default_pre_tool_use_matcher();
         let added_later = |entry: &&String| {
             matches!(
                 entry.as_str(),
-                "AskUserQuestion" | "Agent" | SLACK_POLICY_MATCHER | RETIRED_COORDINATION_POLICY_MATCHER
+                "AskUserQuestion"
+                    | "Agent"
+                    | "TodoWrite"
+                    | "EnterPlanMode"
+                    | SLACK_POLICY_MATCHER
+                    | RETIRED_COORDINATION_POLICY_MATCHER
             )
         };
         let legacy: Vec<_> = canonical
@@ -758,11 +766,14 @@ mod tests {
 
     #[test]
     fn default_pre_tool_use_matcher_covers_factory_intercepts() {
-        let matcher = default_pre_tool_use_matcher();
-        for tool in ["SendMessage", "Agent"] {
+        // The emitted string must select each tool by name, not as a substring
+        // of another alternative (TodoWrite contains Write).
+        let emitted = PreToolUseHookConfig::default().claude_matcher();
+        let selects = regex::Regex::new(&format!("^(?:{emitted})$")).unwrap();
+        for tool in ["SendMessage", "Agent", "TodoWrite", "EnterPlanMode"] {
             assert!(
-                matcher.iter().any(|entry| entry == tool),
-                "PreToolUse matcher must include factory intercept tool {tool}: {matcher:?}"
+                selects.is_match(tool),
+                "PreToolUse matcher must select {tool}: {emitted}"
             );
         }
     }
@@ -774,6 +785,7 @@ mod tests {
             vec![SLACK_POLICY_MATCHER, "Agent"],
             vec![SLACK_POLICY_MATCHER, "Agent"],
             vec!["Agent"],
+            vec!["TodoWrite", "EnterPlanMode"],
             Vec::new(),
         ] {
             let mut config = PreToolUseHookConfig::default();

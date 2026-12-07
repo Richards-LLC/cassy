@@ -1,4 +1,0 @@
-title: Peer actions wake over the cap, linked replies settle their retries, and idle staffing respects the crown and retired lanes
-tasks: [cas-1230]
-journeys: [FACTORY-SUPERVISE]
-invariants: [FACTORY-PEER-CAP-FEEDBACK, FACTORY-SCOPED-IDLE-STAFFING]

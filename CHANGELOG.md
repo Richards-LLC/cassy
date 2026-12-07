@@ -7,6 +7,227 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.82.0] - 2026-12-07
+
+### Fixed — Production batch QA
+
+- **Native journey captures count in production batches** — Production batch walk ledgers can cite native Playwright journey screenshots. Journey evidence must carry passing native results, the candidate source/build identity, matching observed entry assets, original capture times and matching screenshot hashes. The strict resting sweep remains required. Worker close evidence keeps its existing route-sweep rules and ignores native journey receipts.
+
+### Fixed — QA impact
+
+- **Bug family problems no longer blame the journey registry** — Was: every problem in `docs/qa/bug-families/*.yaml` counted into "Journey registry has N validation problem(s)", so a clean `journeys.yaml` still warned on every task. Now: that count covers `journeys.yaml` only, and family-file problems get their own "Bug family files have N validation problem(s)" warning that names the files.
+
+### Added — Commander
+
+- **`! command` in the Commander composer** — Was: a message starting with `!` was sent as prose, so a shell step meant leaving Commander for a terminal. Now: on a Claude Code supervisor it is typed into the pane as the operator's own shell line and its output returns on a "! command" card; other harnesses refuse it in the composer and name themselves. A device without pane input or the control lease is refused by the hub.
+- **Team themes in Appearance** — Compare saved themes by their swatches and descriptions, then preview and apply a favourite from the gallery.
+- **Create a pairing link from Commander** — Was: a read-only pairing link could only be made with `cas hub pair` in a terminal, which refuses an agent's context and cannot take a typed confirmation from a session pane. Now: from Commands, a verified operator device with `pane:input` confirms a dialog that names where the link opens and the read-only scopes, and sees the link and its QR in the conversation. The hub mints only read-only scopes for that device, records an audit row for every request, and `cas hub pair` still refuses agents.
+
+### Fixed — Scorecard
+
+- **`cas ledger backfill` finishes at its default 30 days** — Was: one worker turn with hundreds of separate tool calls carried a tool timeline too large for a ledger row; the store refused it on every retry, so the backfill stopped with "historical turn writes are pending" and only a shorter `--days` window got past it. Now: that turn is recorded with its tool time left unsplit, so the backfill completes. A store that genuinely refuses writes still stops the backfill with the same error.
+
+### Added — Batch QA
+
+- **Frame evidence reaches the existing independent reviewer** — Batch QA
+  inventories sweep screenshots and functional-walk captures, including Frame
+  index entries. Optional ledger-bound design/UX annotations and coverage counts
+  reach the existing independent reviewer. Missing, substituted or failing frame
+  annotations and omitted declared states log and count without holding a PASS
+  receipt or requiring another review.
+
+### Added — Scene themes in the team library
+
+- **Scene payloads checked before upload** — Scene themes carry their HTML and inline assets through the team library. Saving checks a measured 32 KiB scene cap and Cloud's 64 KiB JSON spec budget before uploading, and reports both the size and cap when either is exceeded. Library loads check the same limits; themes without a scene retain their existing behavior.
+
+### Added — Park advisories
+
+- **Park lists fixed sleeps added to journey specs** — Was: a delivery could add `page.waitForTimeout` to a Playwright journey spec and the sleep reached review and the merge queue unnoticed; a reload that hid a missing result passed the same way. Now: park records one advisory (G-180) naming the file and line of each `waitForTimeout` the delivery adds to a `*.journey.*` spec, and it never refuses a park. The pre-merge verifier flags an added full reload when no assertion of that step's own result precedes it, and passes a persistence check that asserts the result before and after the reload.
+
+### Added — Skills
+
+- **`cas-memory-audit` finds outdated memories and archives them reversibly** — Was: checking a project's memories for stale, superseded or off-project entries meant reading them by hand, with no fixed classes, no evidence standard and no way to undo a cleanup. Now: the builtin skill classifies every memory as keep, outdated (citing the file, version or command output that shows the claim false), ephemeral, off-project, duplicate or unsure; surfaces plaintext secrets and conflicts with AGENTS.md or CLAUDE.md as separate operator decisions; reports a dry-run table with ID lists; and archives only what the operator approves, with the ID list kept so `memory action=unarchive` undoes it. `cas-memory-management` now points to it.
+- **`cas-text-audit` runs the agent-text audit in any project** — Was: finding out which AGENTS.md lines, rules, skills and spec docs earn their context meant redoing the prose-versus-checks analysis by hand, with no fixed order or prune rule. Now: the builtin skill walks four phases (inventory every agent-facing file and classify each claim as restates-code, enforceable or judgment; turn enforceable claims into checks with negative controls and delete the prose; run the blinded A/B/C ablation with `scripts/text-ablation.py` under the pre-registered prune rule; publish the scorecard and delete what the rule drops). `cas-writing-for-agents` and `cas-test-audit` now point to it for audits.
+
+### Fixed — Memory
+
+- **Memories refuse to store credentials** — Was: `memory remember` and `memory update` stored whatever they were given, so an API key pasted into a memory was kept, searched and synced; one audit found three user API keys in a single memory. Now: both refuse a title or content holding a secret-shaped value (API token, bearer token, JWT, cookie or authorization header value), naming the field and never the value, and point to the Commander secret request that saves it under `~/.cas/private/creds/<project>`. Redaction placeholders such as `REDACTED` are still stored, and an old memory that holds a secret can still be rewritten redacted. `cas doctor` gains a "memory secrets" row that lists the ids of existing memories holding one, without printing the values. The API-token check now also catches the hyphen form (`sk-live-…`).
+
+### Added — QA
+
+- **Message templates in batch visual QA** — Email and notification template
+  sources select their journeys in both registry modes. Candidate-built static
+  previews carry actual HTML hashes into sweep screenshots and independent
+  review. Missing combinations and stale previews are counted advisories;
+  existing review rejections still bind.
+
+### Fixed — Factory
+
+- **A recycle held by a live build now reports once when the build never ends** — Was: a recycle that met a worker's own still-running build waited with no deadline, so a stuck build left the request pending and silent forever. Now: that wait uses the same 10-minute hold as a pending close; a build still running after it fails the request with one message to the supervisor and is left running.
+- **A delivery parked on another machine merges when its task declares no target** — Was: `worktree_merge allow_trunk=true` refused a pushed delivery whose task had no declared target with "Worktree not found" (G-102) because only a local worker checkout was searched, although the branch was on origin; a delivery with a target merged from origin. Now: a parked delivery resolves from its pushed branch and recorded tip whether or not the task declares a target, and without one it still needs `allow_trunk=true` to merge to trunk.
+
+### Fixed — Task close
+
+- **A batch branch with several merged lanes closes inside its time budget** — Was: closing a task whose branch held four merged factory tips refused with "CLOSE GATE TIMED OUT: Delivery merged into its target before close" every time, because each gate walked the delivery again and asked git the same ancestry question over and again (780 `git merge-base --is-ancestor` probes for 65 distinct pairs, 38 s of the 53 s budget). Now: one close keeps its commit-to-commit ancestry answers, so each pair is asked once; a moved branch is resolved afresh on every question and a probe git could not answer is never remembered.
+
+### Added — Commander themes
+
+- **Agents get one path for painting a scene, and a second example** — Was: the `cas-commander-themes` skill said nothing about scenes, so an agent had only the vocabulary's one example, a claw clip blowing across a windy sky, to copy. Now: the skill has a short "Paint a live scene" section with the contract as a table (frame, sandbox, state, still frame, lite mode on a phone, pause, heartbeat and CPU budget) and a skeleton to copy, and the vocabulary offers a second example, `example_with_weather`: a person with a red umbrella walking into rain and hopping puddles, drawn on a canvas. Both examples preview and set through the theme tool, show a still frame under reduced motion and a lighter draw on a phone, and stay inside the frame budget.
+- **A theme can paint a live scene behind the panels** — Was: a theme was colours, optional CSS and one still image, so nothing in Commander could move on its own. Now: an agent can add a `scene` (one self-contained HTML document of up to 100,000 bytes) to a theme. Commander runs it in a sandboxed frame behind the panels with no network, no access to the page and no navigation. It draws one still frame under reduced motion, goes light on a phone, pauses in a hidden tab, and is taken away with "scene paused" in the header when it stops answering or overruns its CPU budget. Preview photographs the scene's still frame and measures the text with it present; a scene cannot be set unseen, and Revert removes it. The first scene, a claw clip tumbling across a windy sky with a small person chasing it, is the vocabulary's `example_with_scene`.
+
+### Fixed — Hooks
+
+- **Plan mode is refused in a Cassy project** — Was: the generated PreToolUse matchers never selected `EnterPlanMode`, so the H-52 refusal only fired when the handler was called directly, and `TodoWrite` reached it only because `Write` matches it as a substring. Now: the default and factory matchers name `TodoWrite` and `EnterPlanMode`, saved default configs missing them converge to the same matcher, and the tracked `.claude/settings.json` carries both.
+
+### Fixed — Commander
+
+- **The look chip stays after you change the theme** — Was: the header look chip, the control that opens Appearance, vanished as soon as you picked a theme yourself. Now: it is always there, reads "<theme> · you" for your own look (the default theme when none is set), and still opens Appearance.
+
+### Changed — Fixy sync and Draft items
+
+- **`cas fixy sync` skips Done items and holds Drafts out of the queue** — Was: sync created a task for every assigned item, including finished ones, and Fixy's new Draft status was treated like To Do. Now: a Done item with no linked task creates nothing; a Draft item becomes a blocked task labelled `fixy-draft`, absent from `task ready`. When the item moves to To Do, the next sync lifts that hold, and moving it back to Draft holds an open task again. Sync never lifts a block it did not set. Workspaces without a Draft status behave as before.
+
+### Fixed — Cloud task sync
+
+- **A delivery parked on another machine reaches the lead even after a concurrent target fix** — Was: when the lead corrected a task's target in the same minute a peer parked it, the lead skipped the park as a stale lifecycle write, kept the task Open with no parked branch, and `worktree_merge` could only say "retry after sync", so the delivery sat unmergeable. Now: the park wins the task's state on both machines and the lead's target correction is kept; if a sync still leaves the lead behind, the refusal names `cas cloud sync` and `cas cloud conflicts`.
+
+### Fixed — Peer messages
+
+- **Peer supervisors name the user they act for** — Was: a supervisor acting for another team member reached yours with the same "peer supervisor" envelope as your own machine's, so it passed for your own peer. Now: it arrives as "Supervisor X@machine acting for <user> (another member of this team, not you)" with `user=` on the message tag, its blocker reads as an ask and never drives parks, answers or build routes, and merging or adopting a delivery from that user's agent is refused until the operator records a recovery decision for the task's epic. `coordination peers` lists other users' supervisors last, under their own heading. Needs the Cassy Cloud change that returns the sender's user; without it messages arrive as before.
+
+### Changed — QA batch walk
+
+- **The batch walk sweeps each affected main journey on the served candidate** — Was: a production batch receipt needed one browser sweep at a single viewport and a PASS row per affected journey that any capture from that sweep could back, so a walk could skip the 320px phone width, dark mode or a journey step, and nothing tied the sweep to the origin and build it ran on. Now: the walk is the live `main_journeys` of the candidate's registry that the rendered delivery affects, each swept by its own runner call into `walk/<journey>/visual-qa` with one state per registry step (`step-1` to `step-N`); every sweep, and the base sweep, must hold a frame at 320x568, 390x844 and 1440x900 in light and dark, or the receipt is held with the missing frame named. A journey sweep from another local origin or build than the base sweep is refused as `PRODUCTION_BATCH_QA_BUILD_MISMATCH`. A rendered delivery with no main journey still owes the changed-state capture in the base sweep.
+
+### Fixed — Task start
+
+- **A CODEMAP or PRODUCT_OVERVIEW refresh task is no longer told never to edit them** — Was: every task's start checks said "never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md", and C-42 failed any lane commit that touched them, even when the assigned task was to refresh exactly those files. Now: a task whose title or description says to refresh, regenerate or rebuild CODEMAP or PRODUCT_OVERVIEW drops that line, and C-42 passes a lane commit whose message says the same; every other task keeps both.
+
+### Fixed — QA ledgers
+
+- **A ledger parked on another machine checks clean where it merges** — Was: evidence fetched from a peer's park landed flat as `art-<id>-<name>`, so the ledger's cited paths held nothing and `cas qa ledger check` and the merge gate refused a valid ledger with "PASS capture is missing" until someone copied files by hand; same-named captures in different folders could not be told apart. Now: before judging a ledger, the check and the merge gate restore the ledger and each capture it cites at the path the park published (named by the park's evidence manifest), so two `baseline.json` files in different folders stay distinct. The publishing machine gets no such help: a capture missing there is still refused.
+
+### Fixed — CI
+
+- **A fork PR no longer passes Fast Validation untested** — Was: a pull request from a fork showed the required `Fast Validation` check green in seconds with every code job skipped. Now: it fails with "fork PR: Fast Validation did not run; fork code is not run on maintainer runners, so a maintainer reviews it" unless the diff is docs-only; internal PRs, factory pushes and docs-only skips are unchanged, and fork PRs still never reach a self-hosted runner.
+
+### Changed — Worker port ranges
+
+- **Hermetic stacks take their ports from the worker's range** — Was: a project's hermetic Playwright stack kept fixed app and emulator ports, so a second worker on the same machine waited for the first (about 10 minutes in one report). Now: the `cas-servers` and `cas-playwright-tests` skills tell projects to derive every port from `CAS_PORT_BASE` (20 ports per worker, never shared), and the Playwright config example reads it instead of fixed numbers.
+
+### Fixed — Commander themes
+
+- **Scene size guidance matches the team library** — Commander theme guidance distinguishes the 100,000-byte local scene limit from the team library limits: 32 KiB for a scene including inline assets and 64 KiB for the full JSON spec.
+
+## [4.81.0] - 2026-12-07
+
+### Fixed — Worktree sweep
+
+- **Sweep never touches a live, dirty or unmerged worktree** — Was: `cas worktree sweep` and the startup sweep judged a worktree by git state alone, so a live worker with a clean checkout and no commits yet was listed for removal, and `--salvage-dirty` (and the startup sweep) removed dirty or unmerged trees after writing a patch. Now: both ask the same liveness check as `worker_status` first and keep any worktree whose worker is live, then keep every dirty or unmerged one; `--salvage-dirty` is removed. An unreadable agent registry stops the sweep instead of guessing.
+
+### Added — Tooling
+
+- **A blinded ablation harness for agent-facing text** — Was: whether skills, process docs or domain docs help an agent do a real repo task was argued, not measured, and a keep-or-prune call had no repeatable test behind it. Now: `scripts/text-ablation.py` freezes two real fixed bugs (prompt, rubric and probe tests kept outside the worktree), builds condition commits that differ only in text (full, domain-only, root-only), runs each replicate in a fresh clone with a fresh agent home, audits which text files the agent opened, strips branch names, commit ids, task ids and paths from the diff and build output, has a different model grade it, and applies the pre-registered median rule.
+- **A lint that checks every identifier the docs and injected text name** — Was: a backticked path, `cas` subcommand, MCP tool action or parameter, config key or gate code in an agent-facing doc or injected string could go stale unnoticed; an audit found 294 such claims. Now: the `doc-identifiers` fast release row (`scripts/check-doc-identifiers.py`) fails when any of them stops resolving against the clap command tree (`scripts/cli-command-surface.json`, kept honest by a snapshot test), the MCP tool schema, the config registry or the gate registry, and a fixture doc naming a nonexistent command, action, key, gate code and path proves it fails.
+
+### Fixed — Scorecard
+
+- **Turn spend reports missing cache counts** — The scorecard labels missing cache counts as unrecorded and marks the spend sensor BROKEN when fewer than half of recorded turns have a model identity. Cloud imports skip new turn rows that lack spend data.
+
+### Fixed — Factory coordination
+
+- **Peer wakes and retries** — Peer blockers and ready handoffs bypass the hourly wake cap. A linked reply settles its pending send retry. Idle factories skip staffing alerts while another supervisor holds the crown or their only ready tasks target retired epic lanes.
+
+### Fixed — Commander
+
+- **Accent text stays readable on custom themes** — Was: text in the accent colour (the selected tab label, badges, links) fell to 3.4:1 on a solved custom theme, under the 4.5:1 text floor. Now: the solver and the built-in colourways hold the accent at 4.5:1 on every surface it is read on, in light and dark.
+- **SVG attachment previews** — SVG attachments served by the hub now appear inline in the conversation and open in the image viewer when selected.
+
+### Changed — Factory
+
+- **Workers carry a lighter tool list** — Was: every factory worker launched with the Workflow, ScheduleWakeup, ReportFindings and ListAgents tool schemas in its prompt, none of which workers use. Now: workers launch without them; supervisors keep them.
+- **Production browser walk is named while review runs** — Was: when a delivery's candidate was prepared in the background, the production batch QA walk requirement it would need at merge was dropped, so the walk was staffed only after review approved and the merge was refused. Now: finishing that preparation sends the supervisor a notice with the candidate SHA, the sweep flags and the journeys to walk, so the walk runs in parallel with review.
+- **One noisy command no longer floods an agent's context** — Was: a Claude or Codex pane read back up to the harness default from every shell command (30,000 characters for Claude, 10,000 tokens for Codex), and Bash output was the largest input source at 174M weighted tokens a day (34.3%). Now: the new `factory.tool_output_tokens` key (default 4000, `0` leaves each harness at its own default) caps shell output in every Claude and Codex pane the factory launches, supervisor and workers alike. Codex gets `tool_output_token_limit` and keeps the head and tail of a cut result with the number of tokens omitted. Claude gets `BASH_MAX_OUTPUT_LENGTH` at four characters per token, which sizes its read-back window from the start of the output, so a successful result over the cap shows its head only; a failing command still gets Claude's head-and-tail excerpt. The cap is read when the factory daemon starts, and a `CAS_FACTORY_TOOL_OUTPUT_TOKENS` value in the shell wins over the key. Measured by rerunning the token-round session scanner over one day of sessions after the change and comparing the Bash tool-result total against that 174M baseline; the rerun is reported in the morning summary.
+
+### Fixed — Docs
+
+- **Stale claims in docs and injected text corrected or deleted** — Was: session-start text, hook fallback guidance, the README, the self-hosted runner pilot, the Slack rubric and runbook, the factory notes and the docs-upkeep page named commands, tools, files, crate counts and release triggers that no longer exist. Now: each names what the code resolves, and the lint holds that line.
+
+### Fixed — Tooling
+
+- **CI impact summary counts every receipt role** — Was: `ci-test-impact.py summarize` silently dropped `selected` receipts. Now: it reports every role it is given.
+- **Text ablation requires a passing macOS isolation preflight** — Run `scripts/text-ablation.py preflight --out <scratch>` before starting or grading a replicate. Seatbelt protects host and sibling run files, and judges start in an independent temporary directory with a fresh home.
+
+### Fixed — Cross-machine delivery merges
+
+- **Stale peer parks** — When a peer task has no local worktree, Cassy checks that task in Cloud once before refusing the merge. A newly synced park goes through the usual merge checks. If the worktree is still missing, G-102 reports what the Cloud check found.
+
+### Added — Commander
+
+- **Release fireworks** — Commander plays a brief, theme-coloured firework when it first sees a stable Cassy version on a paired machine, then once per version as paired machines upgrade. Reduced motion skips the animation.
+- **Team theme library** — Save a custom theme with a description in your team's Cloud library. Preview it on another machine and confirm to apply it there.
+
+### Changed — Commander
+
+- **Theme-coloured Cassy logo** — The Cassy mark follows your active theme in Commander and in the SVG browser tab icon.
+- **One button system** — Was: Send was a filled pill while the header, composer and context rail controls were thin outlined pills of mixed weight, each styled by its own rule. Now: every one of them is a `.btn` ranked by fill (primary, secondary, quiet, icon, destructive) in three sizes with shared hover, pressed, focus and unavailable states, built from theme tokens, 44px tall on a phone or a touch screen; Interrupt is the only destructive control in the header.
+- **Slim scrollbars** — Was: the conversation list, thread and context rail drew the browser's scrollbar, with a track and arrow buttons. Now: they, the Focus epic menu and the emoji grid draw one thin thumb in a theme token on no track, firmer while the pointer or focus is in the scroller; keyboard scrolling is unchanged and forced colours keep the system scrollbar.
+- **The look control** — Was: an agent's theme showed in the list header as an outlined "Theme: …" pill that truncated, beside a separate Revert pill. Now: one group shows a disc of the look's action colour, its name over who set it and why on wrapping lines, and a round Revert button.
+
+### Fixed — Verification
+
+- **A batch QA walk task closes again** — Was: a no-code walk whose checkout sat on another task's prepared merge candidate was refused at close, at the supervisor override, at the verifier's own verdict and at relaunch with "candidate does not match its immutable dispatch proof", so the walk could never finish. Now: for a no-code task, another task's candidate commit is read as that task's review boundary, so the walk's dispatch resolves as an ordinary task proof; a code task pinned on another task's candidate, a forged proof for the delivery's own dispatch and a corrupt candidate record are still refused.
+
+### Added — Factory delivery
+
+- **Every delivery state change names its reason** — Was: a delivery's park-to-landed minutes were mostly unallocated, because the state changed but nothing recorded what it was then waiting on, so a slow delivery could not say where its 94 median tail minutes went. Now: each worker-delivery transition, verifier claim, CI result, gate hold, merge retry, QA walk and landing appends a row with a stable reason code (`parked`, `candidate_preparing`, `verifier_queued`, `verifier_running`, `held:<gate>`, `ci_pending`, `ci_red`, `ci_green`, `qa_walk_required`, `qa_walk_received`, `merge_retry_armed`, `awaiting_merge_owner`, `landed`, `returned:<state>`) and a timestamp; the minutes between two rows belong to the earlier reason. `task show` prints the delivery's `Timeline`, and the scorecard lists the median and p90 minutes held per reason, the reasons still open at window end, and the count of transitions with no reason row.
+
+### Changed — MCP
+
+- **Smaller worker tool schemas** — Task, memory, search and coordination load with shorter tool and parameter descriptions. Per-tool byte limits guard against growth, and callers can keep using the same parameters and actions.
+
+### Changed — Agent guards
+
+- **Role and tool rules refuse the call instead of asking in prose** — Was: "track work in Cassy, not TodoWrite", "a supervisor never edits source", "a worker starts its task before editing", "a worker never spawns a task-verifier" and "a maintenance job spawns no agent" were instructions only, and the instruction files carried the sentences. Now: PreToolUse refuses each call with the next step named: `TodoWrite` and `EnterPlanMode` in a Cassy project (H-52), a supervisor's Edit or Write of a project source file (H-53), a registered worker's Edit or Write in its worktree while no task of its own is started (H-54), a worker's `Agent` or `Task` of `task-verifier` (H-55), and any `Agent` or `Task` while `CAS_MAINTENANCE_JOB` is set (H-56). The launch contracts, the project skill, the usage reminder and the maintenance prompt drop the sentences the refusals replace.
+- **A lane that edits the generated overview or codemap fails CI** — Was: "deliveries do not edit `docs/PRODUCT_OVERVIEW.md` or `.claude/CODEMAP.md`" was a documentation rule, and a lane could still change either file. Now: the `journey-catalog` fast row runs `scripts/doc-fragments.py lane-guard` (C-42), which fails a `factory/` lane whose own commits edit either file and points to `docs/product-overview.d/<task>.md`; release prep still regenerates both.
+
+### Fixed — Release scorecard gate
+
+- **A real long task and a recovered candidate wake no longer block a release cut** — Was: `cas scorecard --offline --check` read an 11-day task as an impossible duration because every `task_duration` sample was bounded by one week, and read three "Candidate ready" wakes as unclassifiable because the candidate queue stamped no origin on them. Now: task durations are judged against the product's age (process timings keep the one-week bound), the candidate queue stamps its notices as daemon-origin, replay recognizes the fixed candidate texts on old unstamped rows, and a wake whose actor left no retained identity is reported as unrecoverable instead of broken. Run `cas ledger backfill` once after upgrading to reclassify the three existing wakes.
+
+### Fixed — Factory
+
+- **Production QA walks survive unrelated main commits** — A Commander walk still covers the same delivery when a new merge candidate carries the same rendered assets and rendered paths. When the assets change, the merge refusal names the bundle hash the new walk needs.
+- **One deleted project no longer stalls disk reclamation** — Was: a registered project whose folder had been deleted made the whole host retention pass report "unreadable registered store" and reclaim nothing, so artifacts piled up (45 GiB on one machine) until build admission refused every new worker. Now: a missing store is skipped and listed in the sweep report while every other store's expired artifacts are reclaimed; a store that exists but cannot be read still stops the pass and deletes nothing.
+- **Disk refusals say what to free** — Was: the build-admission refusal gave only the free space. Now: it names the filesystem it measured, its used share and the high watermark, and up to three of the largest directories retention would reclaim, with sizes.
+
+### Changed — Builtin skills
+
+- **Builtin skill text that restated code, `--help` or refusal messages is deleted** — Was: 145 builtin skill, job and agent files held 1,017,523 B, and large parts repeated tool descriptions, CLI `--help`, injected briefs and refusal text. Now: 636,717 B, 380,806 B (37%) removed, with a one-line pointer wherever a whole command family disappeared; text a test or a linked reader pins (violet error-code tables, the task, memory and search action lists, memory action fields, design-token values, the cas-src install blocks) stays. Largest cuts: fallow 46,911 B (including GitLab content for a platform Cassy does not use), cas-qa-craft 41,799 B, cas-frontend-engineering 38,241 B, violet 36,131 B, cas-supervisor 32,700 B, cas-cut-release 20,497 B, cas-release-report 16,253 B, cas-worker 10,638 B, cas-memory-management 8,644 B, cas-fixy 8,006 B.
+- **QA evidence refusals name their own fix** — Was: stale-head, unavailable-polish, credential-scrub and API-origin refusals leaned on the cas-qa-craft contract reference to explain the remedy. Now: each carries the command or field that fixes it, and `refusals_name_the_remedy_the_contract_reference_used_to_explain` fails any refusal that does not, with `a_refusal_without_a_remedy_fails_the_remedy_check` as its negative control.
+- **The release failure log is one ledger line per entry** — Was: `cas-cut-release/references/failure-log.md` was 28,090 B of narrative. Now: 9,378 B with the same 74 entries; `check_failure_log` in `scripts/release-gate.sh` and the `release-learning.py` recurrence counts return identical results (74 entries, 40 enforced, 34 manual, same per-class counts) and the 22-entry pin holds.
+
+### Changed — Agent guidance
+
+- **Agents no longer read rules a gate already enforces** — Was: builtin skills, project docs, hook refusals and spawn briefs repeated rules that a hook, gate, lint or test already refuses, including the capped `check: PASS` and `test: PASS` receipt steps that worker build refusal made impossible. Now: those sentences are deleted where the cited check exists and catches the violation, the release failure log keeps at least two entries per check id so recurrence refusals behave as before, and text whose check covers only part of it stays.
+- **The generated changelog is no longer linked from agent docs** — Was: README, the contributor guide, the supervisor workflow and the release publication notes named `CHANGELOG.md`, which made 1.5 MB of generated release history reachable from agent instructions. Now: they say "the changelog" without naming the file; the two generated overview documents drop their mention when release prep regenerates them.
+
+### Changed — Agent-facing docs
+
+- **Contributor and overview docs shrink to what only prose can say** — Was: `cas-cli/docs/CONTRIBUTING.md` was 371,921 bytes, most of it restating behaviour its owning code, `--help` or gate message already states, and `docs/PRODUCT_OVERVIEW.md` was 353,112 bytes of per-release fragments. Now: CONTRIBUTING is 22,273 bytes of policy and judgment plus a `Behaviour owners` table naming the owning code of each removed topic, and the overview is a 7,454 byte product map. `docs/branch-protection/README.md` went 16,905 to 9,479 bytes.
+
+### Changed — Release prep
+
+- **Overview fragments expire at release** — Was: `scripts/release.sh` appended every `docs/product-overview.d` fragment to `docs/PRODUCT_OVERVIEW.md`, so shipped-feature paragraphs piled up again after each release. Now: it deletes the fragments without appending them, the overview stays a product map, and the release-close gate counts a fragment deleted by a release commit as expired.
+
+### Removed — Agent-facing docs
+
+- **Retired release-train prose and dead design docs are gone** — Was: the overview, CONTRIBUTING and the branch-protection guide still described the release train, its freeze, auto-cut and queue-ejection recovery, and six design and ideation notes (74,038 bytes) plus `CAS-DEEP-DIVE.md` (29,809) and the adaptive QA design brief (38,723) described code that had since moved on. Now: those sections and files are deleted, and the pairing-proof, ideation and QA doc links that pointed at them are removed.
+
+### Added — Release gate
+
+- **Docs cannot name a retired feature or a stale default** — Was: nothing stopped an agent-facing doc from naming the retired release train or a retired gate code, or from stating a build-guard default the code no longer has. Now: `scripts/check-removed-terms.py` fails the `call-shapes` row when `AGENTS.md`, `CLAUDE.md`, `README.md`, the contributor docs, the overview or the branch-protection guide name one (each with a negative-control fixture), and a `config::meta` test compares the documented `factory.build_guard.*` defaults with the config registry and `Config::default()`.
+
 ## [4.80.0] - 2026-12-07
 
 ### Fixed — Commander

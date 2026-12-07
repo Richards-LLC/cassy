@@ -27,6 +27,8 @@ const RUNNER_LOCK: &str = "runner.lock";
 const RUNNER_HEARTBEAT: &str = "runner.heartbeat";
 /// Written by a daemon whose own context cannot run the build sandbox.
 const RUNNER_UNAVAILABLE: &str = "runner.unavailable";
+const READY_PREFIX: &str = "Candidate ready for ";
+const FAILED_PREFIX: &str = "Candidate build FAILED for ";
 const BUILD_ENVIRONMENT: [&str; 35] = [
     "HOME",
     "PATH",
@@ -129,6 +131,21 @@ pub(crate) fn enqueue(cas_root: &Path, request: &CandidateRequest) -> Result<Enq
             .map(|previous| previous.revision)
             .filter(|revision| revision != &request.revision),
     })
+}
+
+/// The notice kind of one of the runner's fixed result texts, for a durable
+/// queue row that predates its daemon stamp.
+pub(crate) fn notice_kind(text: &str) -> Option<&'static str> {
+    let text = text.trim_start();
+    if text.starts_with(READY_PREFIX) {
+        Some("candidate_ready")
+    } else if text.starts_with(FAILED_PREFIX) {
+        Some("candidate_build_failed")
+    } else if text.starts_with("Candidate for ") && text.contains(" is queued and waiting for build admission") {
+        Some("candidate_queued")
+    } else {
+        None
+    }
 }
 
 /// True when a daemon's runner has shown life recently. Without this a request
@@ -598,13 +615,18 @@ struct BuiltCandidate {
 
 impl Runner {
     fn notify(&self, request: &CandidateRequest, summary: &str, message: &str) {
+        // The runner lives in the factory daemon, so its rows carry daemon
+        // provenance; an unstamped row is recorded as an unknown wake.
         let sent = crate::store::open_prompt_queue_store(&self.cas_root).and_then(|queue| {
-            Ok(queue.enqueue_with_summary(
+            Ok(queue.enqueue_urgent_with_outcome(
                 "director",
                 &request.worker,
                 message,
                 request.factory_session.as_deref(),
                 Some(summary),
+                None,
+                false,
+                Some(&cas_store::QueueOrigin::Daemon),
             )?)
         });
         match sent {
@@ -713,7 +735,7 @@ impl Runner {
                 &request,
                 "Candidate ready",
                 &format!(
-                    "Candidate ready for {}.\nPath: {}\nVersion: {}\nRevision: {}\nSHA-256: {}\nReceipt: {}\nLog: {}\n\
+                    "{READY_PREFIX}{}.\nPath: {}\nVersion: {}\nRevision: {}\nSHA-256: {}\nReceipt: {}\nLog: {}\n\
                      Built in {}s; {}s from your request.",
                     request.task,
                     built.candidate_dir.join("cas").display(),
@@ -730,7 +752,7 @@ impl Runner {
                 &request,
                 "Candidate build failed",
                 &format!(
-                    "Candidate build FAILED for {} at {}.\n{error}\nLog: {}",
+                    "{FAILED_PREFIX}{} at {}.\n{error}\nLog: {}",
                     request.task,
                     request.revision,
                     log.map_or_else(|| "none".to_owned(), |log| log.display().to_string()),

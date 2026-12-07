@@ -695,6 +695,23 @@ pub fn evidence_cell_path(ledger_dir: &Path, cell: &str) -> Option<std::path::Pa
     })
 }
 
+/// The task-relative name a row's evidence cell cites, whether or not that file
+/// is here yet: [`evidence_cell_path`] read lexically, for a ledger whose
+/// captures another machine published (cas-e556). `None` for a cell that does
+/// not stay inside the ledger directory.
+pub(crate) fn evidence_cell_name(ledger_dir: &Path, cell: &str) -> Option<String> {
+    use std::path::Component;
+    let cited = Path::new(cell);
+    let local = if cited.is_absolute() {
+        let foreign = foreign_capture(ledger_dir, cell);
+        foreign.as_deref().unwrap_or(cited).strip_prefix(ledger_dir).ok()?.to_path_buf()
+    } else {
+        cited.to_path_buf()
+    };
+    let name = local.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+    (!name.is_empty() && local.components().all(|part| matches!(part, Component::Normal(_)))).then_some(name)
+}
+
 /// Where a capture cited by another machine's absolute artifacts path sits in
 /// this ledger's own task directory (cas-ddc4). A path of the form
 /// `<home>/.cas/artifacts/<project-key>/<task>/<file>` names `<task>/<file>`

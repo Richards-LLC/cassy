@@ -1022,11 +1022,14 @@ impl TeamsManager {
     /// routing or denial, but must not be listed in `permissions.allow`.
     /// `Agent` is the current Claude Code spelling of the subagent tool. It is
     /// intercept-only so supervisor worktree spawns can be denied without
-    /// auto-approving the call.
+    /// auto-approving the call. `TodoWrite` and `EnterPlanMode` are intercepted
+    /// so H-52 can refuse them.
     pub(crate) fn factory_pre_tool_intercept_list() -> &'static [&'static str] {
         &[
             "SendMessage",
             "Agent",
+            "TodoWrite",
+            "EnterPlanMode",
             crate::config::hooks::SLACK_POLICY_MATCHER,
         ]
     }
@@ -3481,6 +3484,8 @@ mod tests {
                 "NotebookEdit",
                 "SendMessage",
                 "Agent",
+                "TodoWrite",
+                "EnterPlanMode",
             ] {
                 assert!(
                     matcher.contains(tool),

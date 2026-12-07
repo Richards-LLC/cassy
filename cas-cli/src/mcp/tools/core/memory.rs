@@ -499,6 +499,16 @@ impl CasCore {
             }
         }
 
+        if let Some(found) =
+            crate::memory_secrets::find(req.title.as_deref(), Some(req.content.as_str()))
+        {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(crate::memory_secrets::refusal(&found, "stored")),
+                data: None,
+            });
+        }
+
         let store = self.open_store()?;
 
         let expected_updated_at = req
@@ -1351,6 +1361,16 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<EntryUpdateRequest>,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(found) =
+            crate::memory_secrets::find(req.title.as_deref(), req.content.as_deref())
+        {
+            return Err(McpError {
+                code: ErrorCode::INVALID_PARAMS,
+                message: Cow::from(crate::memory_secrets::refusal(&found, "changed")),
+                data: None,
+            });
+        }
+
         let store = self.open_store()?;
 
         let mut entry = Self::resolve_memory_entry(store.as_ref(), &req.id)?;
@@ -1498,6 +1518,115 @@ mod handoff_update_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod secret_refusal_tests {
+    use super::*;
+    use crate::test_support::TestEnvGuard;
+
+    fn token(separator: char) -> String {
+        format!("sk{separator}live{separator}{}", "a1B2c3D4e5".repeat(4))
+    }
+
+    fn remember(content: &str, title: Option<&str>) -> RememberRequest {
+        RememberRequest {
+            scope: "project".into(),
+            content: content.into(),
+            entry_type: "learning".into(),
+            tags: None,
+            title: title.map(str::to_string),
+            importance: 0.5,
+            valid_from: None,
+            valid_until: None,
+            team_id: None,
+            bypass_overlap: Some(true),
+            mode: None,
+            expected_updated_at: None,
+            personal: None,
+        }
+    }
+
+    fn fixture() -> (TestEnvGuard, tempfile::TempDir, CasCore) {
+        let env = TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        (env, temp, CasCore::with_daemon(root, None, None))
+    }
+
+    fn assert_refusal(error: &McpError, field: &str, value: &str) {
+        let message: &str = &error.message;
+        assert!(message.contains(field), "{message}");
+        assert!(message.contains("private/creds"), "{message}");
+        assert!(message.contains("kind=secret"), "{message}");
+        assert!(!message.contains(value), "the value must not be echoed: {message}");
+    }
+
+    #[tokio::test]
+    async fn remember_refuses_a_secret_shaped_value_cas_7c32() {
+        let (_env, _temp, core) = fixture();
+        for separator in ['-', '_'] {
+            let value = token(separator);
+            let leaked_title = format!("key {value}");
+            let in_content = core
+                .cas_remember(Parameters(remember(&format!("key: {value}"), None)))
+                .await
+                .unwrap_err();
+            assert_refusal(&in_content, "content", &value);
+            let in_title = core
+                .cas_remember(Parameters(remember("ordinary", Some(leaked_title.as_str()))))
+                .await
+                .unwrap_err();
+            assert_refusal(&in_title, "title", &value);
+        }
+        assert!(core.open_store().unwrap().list().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn remember_keeps_an_ordinary_memory_with_a_redaction_placeholder_cas_7c32() {
+        let (_env, _temp, core) = fixture();
+        core.cas_remember(Parameters(remember(
+            "Authorization: REDACTED\nCookie: [REDACTED]\nthe keys live in the secret store",
+            None,
+        )))
+        .await
+        .expect("a redaction placeholder is not a secret");
+        assert_eq!(core.open_store().unwrap().list().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn update_refuses_a_secret_shaped_value_and_still_allows_the_redacted_fix_cas_7c32() {
+        let (_env, _temp, core) = fixture();
+        let store = core.open_store().unwrap();
+        let value = token('-');
+        store
+            .add(&Entry { id: "old-1".into(), content: format!("key: {value}"), ..Default::default() })
+            .unwrap();
+        store
+            .add(&Entry { id: "clean-1".into(), content: "before".into(), ..Default::default() })
+            .unwrap();
+        let update = |id: &str, title: Option<String>, content: Option<String>| EntryUpdateRequest {
+            id: id.into(), title, content, tags: None, importance: None, valid_until: None,
+        };
+
+        let in_content = core
+            .cas_update(Parameters(update("clean-1", None, Some(format!("key: {value}")))))
+            .await
+            .unwrap_err();
+        assert_refusal(&in_content, "content", &value);
+        let in_title = core
+            .cas_update(Parameters(update("clean-1", Some(format!("key {value}")), None)))
+            .await
+            .unwrap_err();
+        assert_refusal(&in_title, "title", &value);
+        assert_eq!(store.get("clean-1").unwrap().content, "before");
+        assert_eq!(store.get("clean-1").unwrap().title, None);
+
+        core.cas_update(Parameters(update("old-1", None, Some("key: REDACTED".into()))))
+            .await
+            .expect("a redacted rewrite is allowed");
+        assert_eq!(store.get("old-1").unwrap().content, "key: REDACTED");
     }
 }
 

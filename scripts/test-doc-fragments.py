@@ -121,10 +121,10 @@ class DocFragments(unittest.TestCase):
             return subprocess.run([sys.executable, str(SCRIPT), "lane-guard", "--root", str(self.repo),
                                    "--base", base, "--branch", branch], capture_output=True, text=True)
 
-        def lane(branch: str, path: str) -> subprocess.CompletedProcess:
+        def lane(branch: str, path: str, message: str = "lane edit") -> subprocess.CompletedProcess:
             git(self.repo, "checkout", "-qb", branch, "main")
             self.write(path, "edited\n")
-            self.commit("lane edit")
+            self.commit(message)
             ran = guard(branch)
             git(self.repo, "checkout", "-q", "main")
             return ran
@@ -134,6 +134,12 @@ class DocFragments(unittest.TestCase):
         self.assertIn("[C-42]", refused.stderr)
         self.assertEqual(lane("epic/codemap", ".claude/CODEMAP.md").returncode, 0)
         self.assertEqual(lane("factory/fragment", "docs/product-overview.d/cas-aaaa.md").returncode, 0)
+        # cas-cd84: a lane whose commit says it refreshes the generated doc may edit it.
+        for branch, path, message in (("factory/map", ".claude/CODEMAP.md", "docs: refresh .claude/CODEMAP.md for v4.81"),
+                                      ("factory/overview", "docs/PRODUCT_OVERVIEW.md", "docs: regenerate PRODUCT_OVERVIEW")):
+            allowed = lane(branch, path, message)
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        self.assertEqual(lane("factory/gate", ".claude/CODEMAP.md", "fix: the CODEMAP gate refreshes nothing").returncode, 1)
 
         # A release landing on main reaches the lane through a merge, not its own edit.
         git(self.repo, "checkout", "-qb", "factory/merged", "main")

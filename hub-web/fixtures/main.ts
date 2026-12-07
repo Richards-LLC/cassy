@@ -271,6 +271,7 @@ async function openAppearanceSheet(view: FixtureName): Promise<void> {
     snapshot: () => ({ look: history[0], history, owner: agent ? "open" : "operator", moodThemes: agent, hubs: 1, canRevert: true }),
     onChange: () => () => {},
     chooseColourway: none, restoreDefault: none, applyHistory: none, revertPrevious: none, setMoodThemes: none, handBack: none,
+    library: async () => ({ hub: "fixture", themes: [] }), previewLibrary: async () => ({ preview_id: "", image: null, can_apply: false, unavailable: null }), applyLibrary: none,
   }).open();
 }
 

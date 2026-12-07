@@ -133,6 +133,16 @@ impl ThemeStore {
         }
     }
 
+    /// The scene of the custom theme `id` in the history, which holds the current theme.
+    pub fn scene(&self, id: &str) -> Option<String> {
+        let state = self.read().ok()?;
+        let entry = state.history.iter().find(|entry| entry.id == id)?;
+        match &entry.choice {
+            ThemeChoice::Custom(theme) => theme.scene.clone(),
+            ThemeChoice::Colourway(_) => None,
+        }
+    }
+
     /// Applies `choice`. A manual or requested choice makes the operator the
     /// owner; a mood choice must pass the mood gate and leaves the owner alone.
     pub fn set(&self, choice: ThemeChoice, author: Author, intent: Intent, now: DateTime<Utc>) -> Result<ThemeState, Refusal> {

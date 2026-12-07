@@ -194,9 +194,7 @@ fn advisory(repo: &Path, head: &str, diff_text: &str) -> Option<String> {
     ))
 }
 
-// gate[G-176 notice]: Park lists comment lines the delivery adds outside the cas-no-comments keep list
-pub(super) fn at_park(repo: &Path, target: &str, head: Option<&str>) -> Option<String> {
-    let head = head?;
+pub(super) fn delivery_diff(repo: &Path, target: &str, head: &str) -> Option<String> {
     let target = freshest_target_ref(repo, target);
     let base = git_merge_base(repo, head, &target)?;
     let mut args = vec![
@@ -210,10 +208,15 @@ pub(super) fn at_park(repo: &Path, target: &str, head: Option<&str>) -> Option<S
         "--",
     ];
     args.extend(dead_code::PATHSPEC);
-    let diff_text = String::from_utf8_lossy(&dead_code::git(repo, &args).ok()?).into_owned();
-    advisory(repo, head, &diff_text)
+    Some(String::from_utf8_lossy(&dead_code::git(repo, &args).ok()?).into_owned())
+}
+
+// gate[G-176 notice]: Park lists comment lines the delivery adds outside the cas-no-comments keep list
+pub(super) fn at_park(repo: &Path, target: &str, head: Option<&str>) -> Option<String> {
+    let head = head?;
+    advisory(repo, head, &delivery_diff(repo, target, head)?)
 }
 
 #[cfg(test)]
 #[path = "added_comments_tests.rs"]
-mod tests;
+pub(super) mod tests;

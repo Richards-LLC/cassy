@@ -1,5 +1,0 @@
-### Changed — Commander
-
-- **One button system** — Was: Send was a filled pill while the header, composer and context rail controls were thin outlined pills of mixed weight, each styled by its own rule. Now: every one of them is a `.btn` ranked by fill (primary, secondary, quiet, icon, destructive) in three sizes with shared hover, pressed, focus and unavailable states, built from theme tokens, 44px tall on a phone or a touch screen; Interrupt is the only destructive control in the header.
-- **Slim scrollbars** — Was: the conversation list, thread and context rail drew the browser's scrollbar, with a track and arrow buttons. Now: they, the Focus epic menu and the emoji grid draw one thin thumb in a theme token on no track, firmer while the pointer or focus is in the scroller; keyboard scrolling is unchanged and forced colours keep the system scrollbar.
-- **The look control** — Was: an agent's theme showed in the list header as an outlined "Theme: …" pill that truncated, beside a separate Revert pill. Now: one group shows a disc of the look's action colour, its name over who set it and why on wrapping lines, and a round Revert button.

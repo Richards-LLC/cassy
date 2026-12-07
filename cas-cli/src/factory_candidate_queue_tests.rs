@@ -459,6 +459,10 @@ async fn failed_build_tells_the_worker_the_exact_error() {
         "{}",
         messages[0].1
     );
+    // An unstamped row is recorded as an unknown wake with no notice kind.
+    let rows = crate::store::open_prompt_queue_store(&fixture.cas_root).unwrap().peek_all(100).unwrap();
+    assert_eq!(rows[0].origin, Some(cas_store::QueueOrigin::Daemon));
+    assert_eq!(notice_kind(&rows[0].prompt), Some("candidate_build_failed"));
 }
 
 #[tokio::test]

@@ -18,7 +18,7 @@ The command receipt separates submission from observed harness action, so a tran
 
 ## Deliberately omitted
 
-No terminal textbox, arbitrary arguments, or guessed support: the hub owns the allowlist, and the daemon chooses mappings from its supervisor's harness. A busy supervisor refuses a command rather than breaking its turn.
+No terminal textbox, arbitrary arguments, or guessed support: the hub owns the allowlist, and the daemon chooses mappings from its supervisor's harness. The one exception is the operator's own `!` line, below. A busy supervisor refuses a command rather than breaking its turn.
 
 ## Component and state ownership
 
@@ -27,6 +27,8 @@ The command palette owns filtering and keyboard selection. The existing conversa
 A submission progresses through submitted, observed, refused or unconfirmed. Native model controls use a separate fixed allowlist while the model chooser is open. Output evidence names an opened chooser or displayed usage; only a native confirmation can claim a changed model. Exit follows the authenticated session-ended receipt. Finish requires its own completed native request; its receipt asks the operator to review the reply for the wrap-up result and does not imply session exit.
 
 `/mcp`, or its alias `/reload-cassy`, means **Reload Cassy**. It never becomes chat text. A supervisor whose live MCP process already runs the installed build gets its loaded-build badge and nothing is sent. Otherwise the reload queues, with a three-dot waiting animation, until the native turn ends and the prompt is empty. Claude then receives the native `/mcp reconnect cas`. Codex has no MCP reconnect, so after a one-line confirmation the daemon restarts its supervisor on the installed build while workers keep running. The receipt requires a different live MCP PID whose version equals `cas --version`; a reconnect message alone cannot confirm it, and a mismatch names the next step. The supervisor card ("4.52.0 · 5:44 PM") and the open conversation's header ("cassy 4.52.0 · loaded 5:44 PM ET") show the durable result from the live catalog until the next reload; an older build keeps its update arrow instead. Grok and unknown harnesses get a named refusal. The owning daemon must already contain this action; older daemons require their normal update/relaunch.
+
+A composer message that starts with `!` is the operator's own shell line, not chat. It is typed into a Claude Code pane exactly as at the terminal, so the harness's shell mode runs it as the operator's input and operator-only checks see what the terminal would show. It needs the same pane:input scope and lease as every command, asks no confirmation, and the daemon refuses it while the supervisor is mid-turn rather than queueing text it would have to store. Other harnesses have no shell mode: the composer refuses before sending and names the harness. The line is never stored, logged or audited; the receipt card, titled "! command", keeps the output read back from the harness's own transcript open, redacted and capped.
 
 Unconfirmed Usage retains only Close. The daemon verifies that the native Usage view is still open before sending Escape; closing never replays the uncertain command or sends a key to a running turn.
 

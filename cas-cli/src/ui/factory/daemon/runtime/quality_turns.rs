@@ -195,9 +195,9 @@ fn launch_context(prompt: &str) -> bool {
             && prompt.ends_with("</environment_context>"))
 }
 
-/// CAS's own fixed texts: the spawn briefs, the delivery watchdog's nudge and
-/// the context checkpoint. They name the daemon whether the input has no queue
-/// row or an unstamped one (cas-08a5).
+/// CAS's own fixed texts: the spawn briefs, the delivery watchdog's nudge, the
+/// context checkpoint and the candidate runner's results. They name the daemon
+/// whether the input has no queue row or an unstamped one (cas-08a5).
 fn daemon_text(prompt: &str) -> Option<&'static str> {
     let prompt = prompt.trim_start();
     if prompt.starts_with(cas_pty::WORKER_STARTUP_BRIEF_PREFIX)
@@ -211,7 +211,7 @@ fn daemon_text(prompt: &str) -> Option<&'static str> {
     } else if prompt.contains(crate::worker_lifecycle::CHECKPOINT_NUDGE) {
         Some("context_checkpoint")
     } else {
-        None
+        crate::factory_candidate_queue::notice_kind(prompt)
     }
 }
 
@@ -305,6 +305,7 @@ fn wake(
         .and_then(|kind| kind.split(':').next()).map(str::to_string);
     let notice = stamped.filter(|kind| !matches!(kind.as_str(), "worker-attention" | "task_lifecycle" | "unknown"))
         .or(durable)
+        .or_else(|| (row.origin == Some(QueueOrigin::Daemon)).then(|| crate::factory_candidate_queue::notice_kind(&row.prompt)).flatten().map(str::to_string))
         .or_else(|| match &row.origin {
             Some(QueueOrigin::PairedDevice { .. }) => Some("operator_message".into()),
             Some(QueueOrigin::RegisteredAgent { .. }) => Some("agent_message".into()),
@@ -1236,7 +1237,7 @@ impl Scanner {
 /// An actor unregistered since its wake is gone from the agent store, but its
 /// retirement event keeps what a transcript replay needs: name, role, factory
 /// session and harness session.
-fn retired_agent(events: &dyn cas_store::EventStore, id: &str) -> Option<Agent> {
+pub(crate) fn retired_agent(events: &dyn cas_store::EventStore, id: &str) -> Option<Agent> {
     let retired = events.list_for_entity(cas_types::EventEntityType::Agent, id, 64).ok()?.into_iter()
         .find(|event| event.event_type == cas_types::EventType::AgentShutdown)?
         .metadata?.get("retired_agent")?.clone();

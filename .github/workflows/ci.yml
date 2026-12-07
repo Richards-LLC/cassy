@@ -1710,6 +1710,11 @@ jobs:
         && github.event.pull_request.head.repo.full_name == github.repository
         && github.base_ref == github.event.repository.default_branch
         && startsWith(github.head_ref, 'release/v') }}
+      # cas-e63e9: a pull request from a fork. A factory push validates a
+      # same-repository branch; nothing validates a fork's commit.
+      FORK_PR: >-
+        ${{ github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
       # Collection and repair publication share this hosted rollup. Writable
       # credentials never enter the shard/test jobs or checkout's Git config.
@@ -1753,6 +1758,17 @@ jobs:
             success|skipped) ;;
             *) echo "::error::Selected script suites did not pass: $SCOPED"; exit 1 ;;
           esac
+
+      # cas-e63e9: every code lane is off on a pull request, so a fork's PR
+      # would otherwise be admitted below with zero tests run. Fork PRs never
+      # reach a self-hosted runner; a docs-only diff has no code to test.
+      - name: Refuse a fork pull request nothing validated
+        if: env.FORK_PR == 'true' && needs.ci-diff.outputs.class != 'docs-only'
+        run: |
+          reason="fork PR: Fast Validation did not run; fork code is not run on maintainer runners, so a maintainer reviews it"
+          echo "::error title=Fast Validation::$reason"
+          echo "$reason" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       # cas-3169: no merge queue validates a pull request's tree, so nothing
       # vouches for an ordinary PR before it lands; main's own run does after.

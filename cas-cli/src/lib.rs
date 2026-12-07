@@ -120,6 +120,7 @@ pub mod orchestration;
 pub mod otel;
 pub(crate) mod ops;
 pub mod qa_evidence;
+pub(crate) mod memory_secrets;
 pub mod qa_ledger;
 pub(crate) mod qa_walk_progress;
 pub(crate) mod quality_ledger;

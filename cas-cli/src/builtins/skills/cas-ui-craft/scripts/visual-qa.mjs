@@ -1331,13 +1331,22 @@ async function openVisualPage(page, url, options) {
   });
   const loaded = entry.modules ? entry.urls : entry.urls.filter(url => scripts.has(url));
   const main = loaded.length === 1 && scripts.get(loaded[0]);
-  if (!main || new URL(main.url()).origin !== origin) throw new Error('The candidate entry script was not loaded from the swept origin.');
+  const staticTemplate = !entry.modules && entry.urls.length === 0 && scripts.size === 0;
+  if (!staticTemplate && (!main || new URL(main.url()).origin !== origin)) throw new Error('The candidate entry script was not loaded from the swept origin.');
   const receipt = await page.evaluate(async () => {
     const response = await fetch('/RECEIPT.json', { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error('The swept build root did not serve RECEIPT.json.');
     return response.json();
   });
   const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (staticTemplate && receipt.templates && typeof receipt.templates === 'object') {
+    const path = new URL(index.url()).pathname;
+    return { documentHandle, templateBuild: {
+      revision: receipt.revision, path, expected: receipt.templates[path] ?? null,
+      observed: sha256(await index.body()),
+    } };
+  }
+  if (staticTemplate) throw new Error('The candidate template must be declared in RECEIPT.json templates.');
   if (!/^[a-f0-9]{40}$/.test(receipt?.revision ?? '') || !isDigest(receipt.sha256) || !isDigest(receipt.assets?.index) || !isDigest(receipt.assets?.main)) {
     throw new Error('The served receipt must name the full revision and SHA-256 digests for the build and entry assets.');
   }
@@ -1446,7 +1455,8 @@ async function inspectVisualQa(options) {
         await page.emulateMedia({ media: 'screen' });
 
         const screenshotBuffer = await capturePage(page, join(captureDir, `${index}.png`), readyTimeoutMs, recordFinding);
-        screenshot = { url: await screenshotSource(page, opened, source), sha256: sha256(screenshotBuffer) };
+        screenshot = { url: await screenshotSource(page, opened, source), sha256: sha256(screenshotBuffer),
+          ...(opened?.templateBuild ? { templateBuild: opened.templateBuild } : {}) };
         for (const info of inspection.infos) {
           const sampledBackground = sampleScreenshotBackground(screenshotBuffer, info.box);
           const sampledRatio = sampledBackground && info.foreground ? rgbContrast(info.foreground, sampledBackground) : undefined;
@@ -1549,7 +1559,7 @@ async function inspectVisualQa(options) {
             try {
               for (const route of state.routes) await installRoute(page, route, holds);
               const opened = await openVisualPage(page, url, options);
-              if (opened) builds.push(opened.binding);
+              if (opened?.binding) builds.push(opened.binding);
               // Verify an explicitly requested startup shell before interaction;
               // a declared post-interaction loading state remains inspectable.
               if (options.readySelector) {
@@ -1588,7 +1598,8 @@ async function inspectVisualQa(options) {
                 const sampledRatio = sampledBackground && info.foreground ? rgbContrast(info.foreground, sampledBackground) : undefined;
                 recordFinding({ ...info, sampledBackground, sampledRatio }, true);
               }
-              screenshots.push({ path: run.screenshot, url: await screenshotSource(page, opened, source), state: state.name, scheme, viewport, sha256: sha256(screenshotBuffer) });
+              screenshots.push({ path: run.screenshot, url: await screenshotSource(page, opened, source), state: state.name, scheme, viewport, sha256: sha256(screenshotBuffer),
+                ...(opened?.templateBuild ? { templateBuild: opened.templateBuild } : {}) });
             } catch (error) {
               recordFinding({ type: 'journey-step-failed', selector: 'journey', elementPath: 'journey', reason: `${state.name}: ${redactQaText(error, options.secrets).split('\n')[0]}` });
             } finally {

@@ -45,6 +45,7 @@ pub(crate) fn check(path: &Path, task: Option<&cas_types::Task>) -> crate::qa_le
 /// `cas qa ledger check --task`: the task's ledger rules and, when the ledger walks a production
 /// candidate, the rules that candidate's batch receipt enforces.
 pub(crate) fn check_task(root: &Path, path: &Path, task: &cas_types::Task) -> crate::qa_ledger::Report {
+    crate::artifacts::proof::restore_cited_evidence(root, task, path);
     let mut report = check(path, Some(task));
     if let Err(refusal) = crate::qa_batch::production::check_ledger(root, task, path, &report) {
         report.refuse_production_walk(refusal);

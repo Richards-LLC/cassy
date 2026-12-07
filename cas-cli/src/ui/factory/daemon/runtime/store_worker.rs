@@ -510,7 +510,11 @@ mod tests {
         let db = dir.path().join("lock.db");
         let blocker = rusqlite::Connection::open(&db).unwrap();
         blocker.execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE").unwrap();
+        // The hold starts when the writer job is about to ask for the lock, so
+        // logger and worker setup cannot eat the margin before the asserted wait.
+        let (about_to_acquire, acquire_signal) = channel::<()>();
         let release = std::thread::spawn(move || {
+            let _ = acquire_signal.recv();
             std::thread::sleep(Duration::from_millis(1100));
             blocker.execute_batch("ROLLBACK").unwrap();
         });
@@ -527,6 +531,7 @@ mod tests {
         assert!(worker.submit("locked store job", move || {
             let conn = rusqlite::Connection::open(&db).unwrap();
             conn.busy_timeout(Duration::from_secs(10)).unwrap();
+            about_to_acquire.send(()).unwrap();
             cas_store::shared_db::ImmediateTx::new(&conn).unwrap();
         }));
         worker.drain(Duration::from_secs(10));

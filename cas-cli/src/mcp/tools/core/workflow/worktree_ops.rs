@@ -2073,7 +2073,6 @@ struct RemoteMergeSource {
 fn recorded_pushed_source(task: &cas_types::Task) -> Option<(&str, &str)> {
     if task.status != cas_types::TaskStatus::AwaitingMerge
         || task.delivery_mode != cas_types::DeliveryMode::PushBranch
-        || task.deliverables.work_target.is_none()
     {
         return None;
     }
@@ -4136,7 +4135,10 @@ impl CasCore {
         let git = crate::worktree::GitOperations::new(repo.to_path_buf());
         let Some(mut tip) = git.resolve_commit(&format!("refs/heads/{branch}")) else {
             return Err(if !worker_known {
-                not_parked_here("not parked here yet; retry after sync".into())
+                not_parked_here(format!(
+                    "not parked here yet; run `cas cloud sync`, then retry. If the task is still {:?} after the sync, `cas cloud conflicts` lists the peer row this store refused",
+                    task.status,
+                ))
             } else {
                 refuse("the approved local branch is missing".into())
             });
@@ -4329,10 +4331,7 @@ impl CasCore {
         cleanup: Option<bool>,
         selected: Option<&RemoteMergeSource>,
     ) -> Result<Option<RemoteMergeSource>, McpError> {
-        let Some(task) = task.filter(|task| {
-            task.status == cas_types::TaskStatus::AwaitingMerge
-                && task.deliverables.work_target.is_some()
-        }) else {
+        let Some(task) = task.filter(|task| task.status == cas_types::TaskStatus::AwaitingMerge) else {
             return Ok(None);
         };
         let Some(selected) = selected else { return Ok(None); };
@@ -4342,6 +4341,12 @@ impl CasCore {
         // Live local workers retain their existing merge/dirty-tree policy.
         let source_worktree_live = is_git_worktree(&manager.worktree_path_for_worker(&assignee));
         if (selected.parked_recovery || id != recorded_anchor) && source_worktree_live {
+            return Ok(None);
+        }
+        let pushed_without_checkout = task.delivery_mode == cas_types::DeliveryMode::PushBranch
+            && !source_worktree_live
+            && !recorded_anchor.is_empty();
+        if task.deliverables.work_target.is_none() && !pushed_without_checkout {
             return Ok(None);
         }
         let refuse = |detail: String| McpError {
@@ -4513,8 +4518,9 @@ impl CasCore {
     /// worker merge to trunk — trunk requires explicit `allow_trunk=true`
     /// (independent of `force`, which only bypasses dirty worktree protection).
     /// The resolved task/target is always surfaced.
-    /// Remote-only deliveries require an explicit task with a WorkTarget,
-    /// parked branch and exact anchor. A registered supervisor may name that
+    /// Remote-only deliveries require an explicit task with a parked branch
+    /// and exact anchor; a task with no WorkTarget still needs `allow_trunk`
+    /// for its trunk destination. A registered supervisor may name that
     /// pushed branch or its full SHA; the normal QA/CI and receipt path remains
     /// in force, without registering the peer worker or cleaning its checkout.
     ///
@@ -4875,7 +4881,6 @@ impl CasCore {
             || (scoped_task.as_deref().is_some_and(|task| {
                 task.status == cas_types::TaskStatus::AwaitingMerge
                     && task.delivery_mode == cas_types::DeliveryMode::PushBranch
-                    && task.deliverables.work_target.is_some()
             }) && system_a.as_ref().is_some_and(|worktree| {
                 worktree.branch.starts_with("factory/") && !is_git_worktree(&worktree.path)
             }));
@@ -8623,6 +8628,7 @@ mod cas_6b42_peer_delivery_tests {
         retain_assignee: bool,
         move_origin_tip: bool,
         cloud_status: Option<TaskStatus>,
+        declared_target: bool,
     ) {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         for key in ["CAS_ROOT", "CAS_CLONE_PATH", "CAS_AGENT_ROLE", "CAS_AGENT_NAME", "CAS_FACTORY_SESSION", "CAS_SESSION_ID"] {
@@ -8687,7 +8693,7 @@ mod cas_6b42_peer_delivery_tests {
         task.status = TaskStatus::AwaitingMerge;
         task.assignee = retain_assignee.then_some(peer.name);
         task.origin_project = Some("parked-peer-merge".into());
-        task.deliverables.work_target = Some(WorkTarget {
+        task.deliverables.work_target = declared_target.then(|| WorkTarget {
             repo_selector: "project:parked-peer-merge".into(), target_branch: "main".into(),
         });
         let task_route = format!("/api/teams/peer-team/sync/task/{}", task.id);
@@ -8721,7 +8727,14 @@ mod cas_6b42_peer_delivery_tests {
         let worktrees = crate::store::open_worktree_store(&root).unwrap();
         assert!(worktrees.get_by_branch(branch).unwrap().is_none());
 
-        let result = core.worktree_merge(branch, false, Some(&task.id), false, None, false, None).await;
+        if !declared_target {
+            let refusal = core.worktree_merge(branch, false, Some(&task.id), false, None, false, None)
+                .await.expect_err("a task with no target needs allow_trunk");
+            assert!(crate::gates::codes_in(&refusal.message).contains(&"G-140"), "{}", refusal.message);
+            assert_eq!(git(&repo, &["rev-parse", branch]), anchor);
+            assert_eq!(git(&origin, &["rev-parse", "main"]), base);
+        }
+        let result = core.worktree_merge(branch, false, Some(&task.id), !declared_target, None, false, None).await;
         if move_origin_tip {
             let refusal = result.expect_err("origin no longer points at the parked commit");
             assert_eq!(refusal.code, rmcp::model::ErrorCode::INVALID_PARAMS);
@@ -8755,19 +8768,24 @@ mod cas_6b42_peer_delivery_tests {
 
     #[tokio::test]
     async fn merges_unassigned_parked_peer_delivery_without_a_worktree_cas_8083() {
-        merge_shut_down_peer_delivery(false, false, None).await;
+        merge_shut_down_peer_delivery(false, false, None, true).await;
+    }
+
+    #[tokio::test]
+    async fn merges_a_parked_peer_delivery_with_no_declared_target_cas_b2c5a() {
+        merge_shut_down_peer_delivery(true, false, None, false).await;
     }
 
     #[tokio::test]
     async fn refreshes_a_missing_peer_park_once_before_g102_cas_2c30() {
         for status in [TaskStatus::InProgress, TaskStatus::AwaitingMerge] {
-            merge_shut_down_peer_delivery(true, false, Some(status)).await;
+            merge_shut_down_peer_delivery(true, false, Some(status), true).await;
         }
     }
 
     #[tokio::test]
     async fn refuses_a_moved_origin_tip_for_a_parked_peer_delivery_cas_8083() {
-        merge_shut_down_peer_delivery(true, true, None).await;
+        merge_shut_down_peer_delivery(true, true, None, true).await;
     }
 
     #[tokio::test]

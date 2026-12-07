@@ -199,7 +199,7 @@ export class ThemeController {
   private scenePaused = false;
   private sceneRun = 0;
   private sceneNeedsYou = 0;
-  private readonly sceneMerges = new Map<string, { at: number; count: number }>();
+  private readonly sceneMerges = new Map<string, Map<string, { at: number; count: number }>>();
   constructor(private readonly host: ThemeHost) {}
 
   setSceneNeedsYou(count: number): void {
@@ -212,10 +212,12 @@ export class ThemeController {
    * Names, ids and timestamps stay here, outside the frame's fixed wire schema. */
   observeSceneMerges(hub: string, epics: readonly Pick<FleetTask, "id" | "progress">[], tasks: readonly Pick<FleetTask, "id" | "delivery_state" | "epic_id">[]): void {
     let landed = false;
+    const receipts = this.sceneMerges.get(hub) ?? new Map<string, { at: number; count: number }>();
     const observe = (kind: "epic" | "task", id: string, at: number, count: number) => {
-      const key = JSON.stringify([hub, kind, id]), previous = this.sceneMerges.get(key);
+      const key = JSON.stringify([kind, id]), previous = receipts.get(key);
       if (previous !== undefined && (at > previous.at || count > previous.count)) landed = true;
-      this.sceneMerges.set(key, { at: Math.max(previous?.at ?? 0, at), count: Math.max(previous?.count ?? 0, count) });
+      receipts.delete(key);
+      receipts.set(key, { at: Math.max(previous?.at ?? 0, at), count: Math.max(previous?.count ?? 0, count) });
     };
     for (const epic of epics) {
       const receipt = epic.progress?.last_merged_at;
@@ -228,6 +230,11 @@ export class ThemeController {
     }
     // Standalone deliveries have the same Git-backed state but no epic receipt.
     for (const task of tasks) if (!task.epic_id) observe("task", task.id, 0, task.delivery_state === "merged" ? 1 : 0);
+    this.sceneMerges.set(hub, receipts);
+    // Session snapshots on one machine interleave. Keep recent receipts across snapshots, bounded.
+    while (receipts.size > 512) receipts.delete(receipts.keys().next().value!);
+    const liveHubs = new Set(this.host.hubs());
+    for (const key of this.sceneMerges.keys()) if (!liveHubs.has(key)) this.sceneMerges.delete(key);
     if (landed) this.scene?.mergeLanded();
   }
 
@@ -253,6 +260,7 @@ export class ThemeController {
   }
 
   forget(hub: string): void {
+    this.sceneMerges.delete(hub);
     if (this.states.delete(hub)) this.settle();
   }
 

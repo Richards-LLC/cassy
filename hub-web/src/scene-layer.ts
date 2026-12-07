@@ -6,8 +6,8 @@
  * whether to stand still, go light or pause, and takes the frame away when
  * the scene stops answering, overruns its budget or navigates itself.
  *
- * Commander <-> scene, by postMessage (the frame's origin is opaque, so the
- * target is "*" and the source window is the only identity):
+ * First load transfers a document-owned MessagePort with { scene: "hello", version: 1 }.
+ * Commander <-> scene, only through that port (never through the frame's WindowProxy):
  *   Commander: { scene: "state", still, lite, paused, dark } on load and on any change
  *   Commander: { scene: "ping" } every second while the tab is visible
  *   Commander: the three fixed v1 SceneSignal shapes below, with no application identifiers or text
@@ -64,7 +64,8 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
 
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const phone = matchMedia(PHONE_MEDIA_QUERY);
-  const send = (message: object) => frame.contentWindow?.postMessage(message, "*");
+  let port: MessagePort | undefined;
+  const send = (message: object) => port?.postMessage(message);
   const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark" });
   const signal = (message: SceneSignal) => { if (!removed && loads === 1) send(message); };
   let bucket: SceneSignal & { type: "time-of-day" } | undefined;
@@ -86,7 +87,7 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
     if (removed) return;
     removed = true;
     clearInterval(timer);
-    window.removeEventListener("message", onMessage);
+    if (port) { port.onmessage = null; port.close(); port = undefined; }
     document.removeEventListener("visibilitychange", onVisibility);
     motion.removeEventListener("change", sendState);
     phone.removeEventListener("change", sendState);
@@ -101,7 +102,6 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
   };
 
   function onMessage(event: MessageEvent): void {
-    if (event.source !== frame.contentWindow || event.origin !== "null") return;
     const answer = pong(event.data);
     if (!answer) return;
     const now = Date.now(), elapsed = Math.max(now - heardAt, 1);
@@ -125,14 +125,19 @@ export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: Scen
   const scheme = new MutationObserver(sendState);
   scheme.observe(root, { attributes: true, attributeFilter: ["data-scheme"] });
 
-  window.addEventListener("message", onMessage);
   document.addEventListener("visibilitychange", onVisibility);
   motion.addEventListener("change", sendState);
   phone.addEventListener("change", sendState);
   // A second load means the scene navigated itself somewhere else.
   frame.addEventListener("load", () => {
+    if (removed) return;
     if (++loads > 1) { suspend(); return; }
     heardAt = Date.now();
+    const channel = new MessageChannel();
+    port = channel.port1;
+    port.onmessage = onMessage;
+    port.start();
+    frame.contentWindow?.postMessage({ scene: "hello", version: 1 }, "*", [channel.port2]);
     sendState();
     sendTime();
     sendNeedsYou();

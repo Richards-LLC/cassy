@@ -101,19 +101,25 @@ html.lite .cloud,html.lite .streak,html.lite .leaf{display:none}
 <script>
 (function () {
   var root = document.documentElement, svg = document.querySelector("svg");
-  addEventListener("message", function (event) {
-    var m = event.data;
-    if (event.source !== parent || !m || typeof m !== "object") return;
-    if (m.scene === "state") {
-      root.classList.toggle("still", !!m.still);
-      root.classList.toggle("lite", !!m.lite);
-      root.classList.toggle("paused", !!m.paused);
-      root.classList.toggle("dark", !!m.dark);
-      svg.setAttribute("viewBox", m.lite ? "44 30 72 60" : "0 0 160 90");
-      root.classList.add("ready");
-    } else if (m.scene === "ping") {
-      parent.postMessage({ scene: "pong", frames: 0, work: 0 }, "*");
-    }
+  addEventListener("message", function hello(event) {
+    if (event.source !== parent || event.data?.scene !== "hello" || event.data.version !== 1 || event.ports.length !== 1) return;
+    removeEventListener("message", hello);
+    var port = event.ports[0];
+    port.onmessage = function (event) {
+      var m = event.data;
+      if (!m || typeof m !== "object") return;
+      if (m.scene === "state") {
+        root.classList.toggle("still", !!m.still);
+        root.classList.toggle("lite", !!m.lite);
+        root.classList.toggle("paused", !!m.paused);
+        root.classList.toggle("dark", !!m.dark);
+        svg.setAttribute("viewBox", m.lite ? "44 30 72 60" : "0 0 160 90");
+        root.classList.add("ready");
+      } else if (m.scene === "ping") {
+        port.postMessage({ scene: "pong", frames: 0, work: 0 });
+      }
+    };
+    port.start();
   });
 })();
 </script>

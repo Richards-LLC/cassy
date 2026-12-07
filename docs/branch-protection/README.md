@@ -18,10 +18,15 @@ There is no `Fast Validation — doctests` job (cas-4d76): the release gate runs
 ## 2. Merge queue
 
 [`main-ruleset.json`](main-ruleset.json) is the live ruleset (id 20698019): it requires
-`Fast Validation` and blocks branch deletion and force-pushes. It has no merge-queue rule
-(cas-0433). The repository admin role bypasses it (`RepositoryRole` 5, always), so the
-factory's direct pushes keep working. A release PR has no bypass: its `Fast Validation`
-finishes in about a minute because it never rebuilds the code a main push already
+`Fast Validation`, restricts updates (`update`) and blocks branch deletion and force-pushes.
+It has no merge-queue rule (cas-0433). Only the repository admin role bypasses it
+(`RepositoryRole` 5, always), so **the admin operator is the actor that merges to main**:
+the factory's `worktree_merge` pushes to main as that role, and `scripts/release.sh` merges
+the release PR with `gh pr merge --admin --merge --match-head-commit <head>` (cas-6187). It
+passes `--admin` only after it has read every required check green at that exact head, and
+it never bypasses a missing, failing or other-head check; without a queue, a plain
+`gh pr merge` or `--auto` is refused or never merges. A release PR's checks still have no
+bypass: its `Fast Validation` finishes in about a minute because it never rebuilds the code a main push already
 tested (cas-3169). It fails, naming the reason, when main's run for the commit the PR was
 cut from is missing, red or cancelled, or when the PR changes anything but version
 fields, `Cargo.lock`, the changelog and folded fragments, release notes and the generated

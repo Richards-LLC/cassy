@@ -502,7 +502,6 @@ mod tests {
         ).unwrap();
         assert_eq!(project_hooks["hooks"]["UserPromptSubmit"].as_array().unwrap().len(), 1, "project hooks must not acquire another lifecycle handler");
         let hooks_before = std::fs::read(home.join("hooks.json")).unwrap();
-        // The inherited home takes the same convergence path as an explicit account.
         env.set("CODEX_HOME", &home);
         CODEX.prepare_workdir(&worktree, None).unwrap();
         assert_eq!(std::fs::read_to_string(home.join("config.toml")).unwrap(), config);

@@ -58,6 +58,9 @@ const FACTORY_OPS: &str = "cas-cli/src/mcp/tools/service/factory_ops.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
 const PRE_TOOL: &str = "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs";
 const SETTINGS_TEST: &str = "test_configure_creates_settings";
+// Native Codex 0.174 firing receipt: art-99f74fe0 (cas-a641), both handlers exit 0.
+const CODEX_CONTEXT_HOOK_TEST: &str =
+    "codex_hooks_drain_ten_then_two_pending_messages_and_mid_turn_mail";
 
 use Harness::{ClaudeCode as Claude, CodexCli as Codex, GrokBuild as Grok};
 
@@ -102,8 +105,10 @@ pub const FEATURES: &[Feature] = &[
         what: "PostToolUse fires and Cassy's handler runs",
         cells: &[
             (Claude, by_test(HOOK_TESTS, SETTINGS_TEST)),
-            // Configured in both layers; no run has seen it fire.
-            (Codex, Cell::Gap("cas-956b")),
+            (
+                Codex,
+                by_test("cas-cli/src/cli/hook/config_gen.rs", CODEX_CONTEXT_HOOK_TEST),
+            ),
             (
                 Grok,
                 by_test(
@@ -118,7 +123,10 @@ pub const FEATURES: &[Feature] = &[
         what: "UserPromptSubmit fires, so queued messages reach a running turn",
         cells: &[
             (Claude, by_test(HOOK_TESTS, SETTINGS_TEST)),
-            (Codex, Cell::Gap("cas-a641")),
+            (
+                Codex,
+                by_test("cas-cli/src/cli/hook/config_gen.rs", CODEX_CONTEXT_HOOK_TEST),
+            ),
             (Grok, Cell::Gap("cas-d2f3")),
         ],
     },
@@ -276,6 +284,7 @@ mod tests {
     /// needs no checkout at run time. A cited test file must be listed here.
     const SOURCES: &[(&str, &str)] = sources!(
         "cas-cli/src/cli/factory/parity.rs",
+        "cas-cli/src/cli/hook/config_gen.rs",
         "cas-cli/src/cli/hook_tests/tests.rs",
         "cas-cli/src/cli/limits.rs",
         "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",

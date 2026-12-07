@@ -381,6 +381,10 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 20. A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
 21. A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
 22. A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
+23. The scene receives only an anonymous count and the local afternoon bucket — the fixture receives the v1 count and bucket while its cat rests
+24. A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
+25. A real status refresh observes the merge and the cat walks — a Git-backed merge receipt starts the fixture's cat moving, with before and after captures
+26. Evening changes the sky and reduced motion stills the cat — the fixture pauses while hidden, resumes on return, darkens toward evening and stills under reduced motion
 
 #### Expected experience
 

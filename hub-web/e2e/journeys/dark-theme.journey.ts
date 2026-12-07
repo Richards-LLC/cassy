@@ -447,13 +447,21 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
   const theme = new ThemeDouble("atlas");
   theme.agentSets(sceneTheme("Cat at dusk", MERGE_CAT), SUPERVISOR);
   const progress = { total: 1, merged: 0, merges_per_hour: 0, last_merged_at: null as string | null };
-  const world = { agents: [], tasks: [{ id: "cas-cat", title: "Cat scene", status: "awaiting_merge", updated_at: new Date(journeyNow()).toISOString() }], epics: [{ id: "cas-scene", progress }], focused_epic: null, spawnNames: [] };
+  const world = {
+    agents: [],
+    tasks: [{ id: "cas-cat", title: "Cat scene", status: "awaiting_merge", epic_id: "cas-scene", delivery_state: undefined as "merged" | undefined, updated_at: new Date(journeyNow()).toISOString() }],
+    epics: [{ id: "cas-scene", progress }], focused_epic: "cas-scene", spawnNames: [],
+  };
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme, fleet: { [PELICAN]: world } });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
   const afternoon = new Date(journeyNow()); afternoon.setUTCHours(12, 0, 0, 0);
   await page.clock.setSystemTime(afternoon);
   const cat = page.frameLocator("iframe.scene-frame").locator("#cat");
   const position = () => cat.evaluate(node => getComputedStyle(node).transform);
+  let scenePolicy: string | undefined;
+  page.on("response", response => {
+    if (new URL(response.url()).pathname.startsWith("/v1/scenes/")) scenePolicy = response.headers()["content-security-policy"];
+  });
   let resting: string;
   await journey.stage("The scene receives only an anonymous count and the local afternoon bucket", async () => {
     await journey.open();
@@ -461,6 +469,8 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     await expect(page.getByTestId("status-task").filter({ hasText: "cas-cat" })).toBeVisible();
     await expect(insideScene(page)).toHaveAttribute("data-time", "afternoon");
     await expect(insideScene(page)).toHaveAttribute("data-needs-you", "0");
+    await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts");
+    expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin}`);
     await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
     resting = await position();
     await testInfo.attach("scene-before-merge.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
@@ -492,6 +502,7 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
   await journey.stage("A real status refresh observes the merge and the cat walks", async () => {
     progress.merged = 1;
     progress.last_merged_at = new Date(journeyNow()).toISOString();
+    world.tasks[0]!.delivery_state = "merged";
     await hub.emitMachineEvent("atlas", "fleet_changed", PELICAN);
     await expect(insideScene(page)).toHaveClass(/\bwalking\b/);
     await expect.poll(position, { message: "the cat moves after Commander's merge signal" }).not.toBe(resting);

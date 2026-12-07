@@ -1753,6 +1753,19 @@ pub fn render_factory_preflight_human(report: &FactoryPreflightReport) -> String
             harness.validated_at.as_deref().unwrap_or("none")
         ));
     }
+    lines.push("Harness parity gaps:".to_string());
+    for harness in cas_pty::parity::PARITY_HARNESSES {
+        let gaps = cas_pty::parity::gaps(harness);
+        let listed = if gaps.is_empty() {
+            "none".to_string()
+        } else {
+            gaps.iter()
+                .map(|(feature, task)| format!("{feature} ({task})"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        lines.push(format!("  {}: {listed}", harness_name(harness)));
+    }
     if !report.findings.is_empty() {
         lines.push("Remediation:".to_string());
         lines.extend(report.findings.iter().map(|finding| {
@@ -3108,6 +3121,7 @@ mod tests {
 
         assert!(human.contains("binary.identity_untrusted"));
         assert!(human.contains("capability=Available"));
+        assert!(human.contains("grok: ") && human.contains("guard_tool_names (cas-f9be)"));
         assert!(!human.contains("/home/"));
     }
 }

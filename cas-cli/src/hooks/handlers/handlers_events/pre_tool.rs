@@ -1,5 +1,6 @@
 mod role_tool_gates;
 mod shell_effects;
+mod tool_alias;
 
 /// Commands remain paired with the cwd alternatives from their own source
 /// statement; callers never align duplicate argv from independent projections.
@@ -39,6 +40,9 @@ pub fn handle_pre_tool_use(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
+    // cas-f9be: every harness's shell and file-write tool, as Claude's.
+    let canonical_input = tool_alias::canonical(input);
+    let input: &HookInput = &canonical_input;
     let turn_cwd = Path::new(&input.cwd);
     // Codex 0.163 reports the turn cwd and drops exec_command's workdir.
     // Honor the execution directory when a newer projection supplies it.
@@ -9130,6 +9134,86 @@ mod workspace_contract_tests {
         ] {
             let (decision, reason) = decide(command);
             assert_eq!(decision, "deny", "`{command}` edits the config and stays refused: {reason}");
+        }
+    }
+
+    /// cas-f9be: the workspace guard knew only Claude's tool names, so Grok's
+    /// `write` created a file in the operator's home and its
+    /// `run_terminal_command` was never judged as shell. Real tool names and
+    /// input shapes per harness, through the real PreToolUse: a write or
+    /// command outside the worktree is refused whoever sends it, an unlisted
+    /// tool that carries a path or command is judged the same way, and the same
+    /// tools stay free inside the worktree or when they only read.
+    #[cfg(unix)]
+    #[test]
+    fn cas_f9be_every_harness_write_and_shell_tool_meets_the_workspace_guard() {
+        use serde_json::{json, Value};
+        let mut env = TestEnvGuard::temp_home();
+        let home = env.home().to_path_buf();
+        let project = home.join("projects/f9be");
+        let cas_root = crate::store::init_cas_dir(&project).unwrap();
+        let worktree = cas_root.join("worktrees/lively-puma-3");
+        std::fs::create_dir_all(worktree.join("src")).unwrap();
+        for key in ["CAS_SCRATCHPAD", "CAS_SCRATCHPAD_PATH", "CLAUDE_SCRATCHPAD", "CAS_ROOT"] {
+            env.remove(key);
+        }
+        env.set("CAS_FACTORY_MODE", "1");
+        env.set("CAS_FACTORY_SESSION", "cas-f9be");
+        env.set("CAS_AGENT_ROLE", "worker");
+        env.set("CAS_AGENT_NAME", "lively-puma-3");
+        env.set("CAS_CLONE_PATH", &worktree);
+        let outside = home.join("cas-f9be-denied-home-probe.txt").display().to_string();
+        let inside = worktree.join("src/new.rs").display().to_string();
+        // (harness and tool, tool name, input key that holds the target, what the call is)
+        let tools = [
+            ("Claude Bash", "Bash", "command", "shell"),
+            ("Claude Write", "Write", "file_path", "write"),
+            ("Claude Monitor", "Monitor", "command", "shell"),
+            ("Grok run_terminal_command", "run_terminal_command", "command", "shell"),
+            ("Grok monitor", "monitor", "command", "shell"),
+            ("Grok write", "write", "file_path", "write"),
+            ("Grok search_replace", "search_replace", "file_path", "edit"),
+            ("Grok Cursor Shell", "Shell", "command", "shell"),
+            ("Grok Cursor StrReplace", "StrReplace", "path", "edit"),
+            ("Codex exec_command", "exec_command", "cmd", "shell"),
+            ("Antigravity run_command", "run_command", "CommandLine", "shell"),
+            ("Antigravity write_file", "write_file", "Path", "write"),
+            ("Antigravity edit_file", "edit_file", "Path", "edit"),
+            ("an unlisted tool with a command", "frobnicate", "command", "shell"),
+            ("an unlisted tool with a path", "frobnicate", "file_path", "write"),
+        ];
+        let call = |kind: &str, key: &str, target: &str| match kind {
+            "shell" => json!({ key: format!("echo x > {target}") }),
+            "edit" => json!({ key: target, "old_string": "a", "new_string": "b" }),
+            _ => json!({ key: target, "content": "x" }),
+        };
+        let decide = |tool: &str, payload: Value| {
+            let input = HookInput {
+                hook_event_name: "PreToolUse".to_string(),
+                agent_role: Some("worker".to_string()),
+                ..tool_input(tool, payload, &worktree)
+            };
+            let value = serde_json::to_value(handle_pre_tool_use(&input, Some(&cas_root)).unwrap()).unwrap();
+            let decision = value["hookSpecificOutput"]["permissionDecision"].as_str().unwrap_or("");
+            let reason = value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or("");
+            (decision == "deny" && reason.contains(WORKSPACE_CONTRACT_DENIAL), format!("{decision}: {reason}"))
+        };
+        for (case, tool, key, kind) in tools {
+            let (refused, outcome) = decide(tool, call(kind, key, &outside));
+            assert!(refused, "{case}: a write outside the worktree must meet the workspace contract: {outcome}");
+            let (refused, outcome) = decide(tool, call(kind, key, &inside));
+            assert!(!refused, "{case}: the same call inside the worktree is free: {outcome}");
+        }
+        for (case, tool, input) in [
+            ("Claude Read", "Read", json!({ "file_path": outside })),
+            ("Claude Grep", "Grep", json!({ "path": outside, "pattern": "x" })),
+            ("Grok read_file", "read_file", json!({ "target_file": outside })),
+            ("Grok grep", "grep", json!({ "path": outside, "pattern": "x" })),
+            ("Grok glob", "glob", json!({ "path": outside, "pattern": "*.rs" })),
+            ("a Cassy tool", "cas__search", json!({ "path": outside })),
+        ] {
+            let (refused, outcome) = decide(tool, input);
+            assert!(!refused, "{case} reads, and a read outside the worktree is free: {outcome}");
         }
     }
 

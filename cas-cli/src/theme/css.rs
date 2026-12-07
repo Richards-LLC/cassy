@@ -106,13 +106,15 @@ fn url_end(css: &str, name: usize, body: usize) -> Result<usize, Refusal> {
     if !address.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
         return Err(loads(css, name, "has a url() that is not #id or a data: image"));
     }
-    data_image(&address[5..])?;
+    data_image(&address[5..], "in the css")?;
     Ok(end)
 }
 
-fn data_image(address: &str) -> Result<(), Refusal> {
+/// Checks the still image behind a `data:` address (what follows `data:`) and
+/// returns its size in bytes. `whom` says where the address is, for the refusal.
+pub(super) fn data_image(address: &str, whom: &str) -> Result<usize, Refusal> {
     let Some((head, payload)) = address.split_once(',') else {
-        return Err(image("a data: address in the css has no payload"));
+        return Err(image(format!("a data: address {whom} has no payload")));
     };
     let head = head.trim().to_ascii_lowercase();
     let media_type = head.split(';').next().unwrap_or_default().trim();
@@ -124,18 +126,20 @@ fn data_image(address: &str) -> Result<(), Refusal> {
         }
         bytes = base64::engine::general_purpose::STANDARD_NO_PAD
             .decode(&bytes)
-            .map_err(|error| image(format!("a data: image in the css is not valid base64 ({error})")))?;
+            .map_err(|error| image(format!("a data: image {whom} is not valid base64 ({error})")))?;
     }
     match media_type {
-        "image/png" | "image/jpeg" | "image/webp" => still_image(&bytes).map(|_| ()).map_err(|why| image(format!("a data: image in the css is {why}"))),
+        "image/png" | "image/jpeg" | "image/webp" => {
+            still_image(&bytes).map(|_| bytes.len()).map_err(|why| image(format!("a data: image {whom} is {why}")))
+        }
         "image/svg+xml" => {
             let svg = String::from_utf8_lossy(&bytes).to_ascii_lowercase();
             match SVG_MOVES_OR_LOADS.iter().find(|word| svg.contains(**word)) {
-                Some(word) => Err(image(format!("a data: SVG in the css holds `{word}`, which can move or load a file"))),
-                None => Ok(()),
+                Some(word) => Err(image(format!("a data: SVG {whom} holds `{word}`, which can move or load a file"))),
+                None => Ok(bytes.len()),
             }
         }
-        other => Err(image(format!("a data: address in the css is `{other}`, not an image"))),
+        other => Err(image(format!("a data: address {whom} is `{other}`, not an image"))),
     }
 }
 

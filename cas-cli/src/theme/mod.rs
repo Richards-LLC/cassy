@@ -16,6 +16,7 @@ pub(crate) mod css;
 pub(crate) mod library;
 pub mod ops;
 mod render;
+mod skin;
 mod solver;
 pub mod store;
 mod surface;
@@ -224,7 +225,8 @@ pub struct ThemeSpec {
     /// to the bounds in `hub-web/surface-tokens.json`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub surface: BTreeMap<String, serde_json::Value>,
-    /// The same knobs set on one named part of Commander.
+    /// The same knobs set on one named part of Commander, and under the key
+    /// `skin` that part's colours, fill, sprites and motion ([`skin`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// One self-contained HTML document of up to [`MAX_SCENE_BYTES`] bytes,
@@ -274,7 +276,7 @@ impl SolvedTheme {
     /// Whether the theme changes the page beyond its solved tokens, so only a
     /// capture can say whether its text still reads.
     pub fn paints_freely(&self) -> bool {
-        self.css.is_some() || self.background.is_some() || self.scene.is_some()
+        self.css.is_some() || self.background.is_some() || self.scene.is_some() || skin::any(&self.parts)
     }
 }
 

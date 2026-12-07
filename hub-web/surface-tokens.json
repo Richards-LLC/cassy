@@ -118,7 +118,7 @@
         "edge-bottom": { "position": "left bottom", "size": "auto 10px", "repeat": "repeat-x", "about": "A strip repeated along the bottom edge: border art." },
         "tile": { "position": "0 0", "size": "auto 40px", "repeat": "repeat", "about": "A small picture repeated across the whole part, like wallpaper." },
         "cover": { "position": "center", "size": "cover", "repeat": "no-repeat", "about": "One picture stretched over the whole part." },
-        "cursor": { "cursor": true, "about": "The pointer over the part, up to 32px square. Falls back to the normal pointer." }
+        "cursor": { "cursor": true, "about": "The pointer over the part, a small image (up to 32px square works everywhere). The browser keeps the normal pointer when it cannot use it." }
       }
     },
     "motion": {
@@ -138,8 +138,7 @@
         "hover": { "trigger": ":hover", "about": "The pointer rests on the part." },
         "press": { "trigger": ":active", "about": "The part is pressed." },
         "new-message": { "about": "The newest message or the newest unread arrives. Only parts that name a selector for it." },
-        "success": { "about": "The part reports a success. Only parts that name a selector for it." },
-        "exit": { "about": "The part goes away; the last frame is where it ends. Only parts that name a selector for it." }
+        "success": { "about": "The part reports a success. Only parts that name a selector for it." }
       }
     }
   },

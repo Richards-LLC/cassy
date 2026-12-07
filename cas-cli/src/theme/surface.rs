@@ -20,11 +20,11 @@ use serde_json::Value;
 
 use super::{Radius, Refusal, RefusalCode};
 
-const TABLE: &str = include_str!("../../../hub-web/surface-tokens.json");
+pub(super) const TABLE: &str = include_str!("../../../hub-web/surface-tokens.json");
 
 /// A JSON object read in the order the table writes it, so the vocabulary
 /// lists knobs, values and parts as the table does.
-struct Ordered<T>(Vec<(String, T)>);
+pub(super) struct Ordered<T>(pub(super) Vec<(String, T)>);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -300,7 +300,8 @@ fn refuse(message: String) -> Refusal {
 }
 
 /// Refuses a surface or a part's knobs that are not in the table, are out of
-/// its bounds, or name a part or a knob a part may not set.
+/// its bounds, or name a part or a knob a part may not set, and a part's skin
+/// that is not what [`super::skin`] allows.
 pub(crate) fn check(surface: &BTreeMap<String, Value>, parts: &BTreeMap<String, BTreeMap<String, Value>>) -> Result<(), Refusal> {
     let table = &*SHIPPED;
     for (name, value) in surface {
@@ -310,11 +311,11 @@ pub(crate) fn check(surface: &BTreeMap<String, Value>, parts: &BTreeMap<String, 
         if table.part(part).is_none() {
             return Err(refuse(format!("unknown part {part}; parts are: {}", table.part_names())));
         }
-        for (name, value) in knobs {
+        for (name, value) in knobs.iter().filter(|(name, _)| name.as_str() != super::skin::KEY) {
             table.judge_named(name, value, true).map_err(|why| refuse(format!("part {part}: {why}")))?;
         }
     }
-    Ok(())
+    super::skin::check(parts)
 }
 
 /// The legacy `radius` field is the three radius knobs, held to the same bounds.
@@ -362,5 +363,6 @@ pub(crate) fn vocabulary() -> String {
     for (name, part) in &table.parts {
         let _ = writeln!(out, "  {name}: {}", part.about);
     }
+    out.push_str(&super::skin::vocabulary());
     out
 }

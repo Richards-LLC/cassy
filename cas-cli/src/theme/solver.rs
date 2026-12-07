@@ -80,6 +80,7 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
         report.pairs.extend(pairs);
     }
     let [light, dark] = solved;
+    super::skin::check_readable(&spec.parts, &light, &dark, table)?;
     Ok(Solved {
         theme: SolvedTheme {
             solver: SOLVER_VERSION,

@@ -59,6 +59,59 @@ pub fn wire_revision(raw: &serde_json::Value) -> Option<i64> {
 }
 
 impl SyncQueue {
+    /// Rejected task writes in this pull's scope, including exhausted rows.
+    /// The bool requests one full inventory after a rejection or manual retry;
+    /// unresolved conflicts remain visible without repeating that inventory.
+    pub(crate) fn task_revision_conflicts(
+        &self,
+        team_id: Option<&str>,
+        project_id: &str,
+        max_retries: i32,
+    ) -> Result<Vec<(String, bool)>, CasError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT entity_id, project_id, payload,
+                    COALESCE(last_outcome, '') != 'reconciliation_required' OR retry_count < ?2
+             FROM sync_queue WHERE entity_type='task' AND operation='upsert'
+               AND team_id=?1 AND last_reason='revision_conflict'",
+        )?;
+        let rows = stmt.query_map(params![team_id.unwrap_or(""), max_retries], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?, row.get::<_, bool>(3)?))
+        })?;
+        let mut conflicts = Vec::new();
+        for row in rows {
+            let (id, route, payload, replay) = row?;
+            let body = payload.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+            let origin = route.as_deref().or_else(|| body.as_ref()?.get("origin_project")?.as_str());
+            if origin.is_none_or(|origin| crate::cloud::project_ids_match(origin, project_id)) {
+                conflicts.push((id, replay));
+            }
+        }
+        Ok(conflicts)
+    }
+
+    pub(crate) fn task_has_revision_conflict(&self, id: &str) -> Result<bool, CasError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE entity_type='task'
+             AND entity_id=?1 AND operation='upsert' AND last_reason='revision_conflict')",
+            [id], |row| row.get(0),
+        )?)
+    }
+
+    /// Only a rebuilt payload, authorized by a pull, earns the bounded
+    /// post-pull drain. Ordinary syncs retain their single push/pull shape.
+    pub(crate) fn reconciled_tasks(&self, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
+        let pending = match team_id {
+            Some(team) => self.pending_for_team(team, usize::MAX, max_retries)?,
+            None => self.pending_for_entity_type(Some(EntityType::Task), usize::MAX, max_retries)?,
+        };
+        Ok(pending.into_iter().filter(|item| item.entity_type == EntityType::Task
+            && item.operation == super::SyncOperation::Upsert
+            && item.last_outcome.as_deref() == Some("reconciled")).collect())
+    }
+
     /// Rebuild pending upserts and advance their base in one write transaction.
     /// The reader must only read the local store: the SQLite write lock keeps
     /// a concurrent mutation from enqueueing between that read and this update.
@@ -96,7 +149,7 @@ impl SyncQueue {
                 "UPDATE sync_queue SET payload=?2,
                     retry_count=CASE WHEN last_reason='revision_conflict' THEN 0 ELSE retry_count END,
                     last_error=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_error END,
-                    last_outcome=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_outcome END,
+                    last_outcome=CASE WHEN last_reason='revision_conflict' THEN 'reconciled' ELSE last_outcome END,
                     last_reason=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_reason END
                  WHERE id=?1",
                 params![id, payload],
@@ -120,8 +173,8 @@ impl SyncQueue {
     ) -> Result<usize, CasError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute(
-            "UPDATE sync_queue SET retry_count=?3,
-                last_error='revision_reconciliation_required: pulled row could not be reconciled; inspect the sync conflict journal before retrying'
+            "UPDATE sync_queue SET retry_count=?3, last_outcome='reconciliation_required',
+                last_error='revision_reconciliation_required: inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying'
              WHERE entity_type=?1 AND entity_id=?2 AND last_reason='revision_conflict'",
             params![entity_type.as_str(), entity_id, max_retries],
         )?)

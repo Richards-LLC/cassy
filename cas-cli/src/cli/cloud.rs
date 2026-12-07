@@ -4748,6 +4748,34 @@ fn execute_sync_with_output(
             )?
         };
 
+        // A stale-base rejection can be reconciled by this very pull, even
+        // when the ordinary cursor had already consumed the Cloud revision.
+        // Finish only those rebuilt task writes before reporting the round.
+        let queue = std::sync::Arc::new(SyncQueue::open(cas_root)?);
+        queue.init()?;
+        let team_id = cloud_config.active_team_id();
+        if !queue.reconciled_tasks(team_id.as_deref(), CloudSyncerConfig::default().max_retries)?.is_empty() {
+            let syncer = crate::cloud::CloudSyncer::new_for_project(queue, cloud_config.clone(),
+                CloudSyncerConfig::default(), crate::cloud::resolve_canonical_id_for_sync(cas_root)?, cas_root);
+            let retried = syncer.push_reconciled_tasks().unwrap_or_else(|error| crate::cloud::SyncResult {
+                errors: vec![format!("Reconciled task push failed: {error}")], ..Default::default()
+            });
+            if let Some(summary) = summaries.first_mut() {
+                let counts = if team_linked { &mut summary.team_counts } else { &mut summary.counts };
+                *counts.entry("tasks".into()).or_default() += retried.pushed_tasks;
+                summary.batches += retried.batches_run;
+                summary.errors.extend(retried.errors);
+                if let Some(team_id) = team_id.as_deref() {
+                    refresh_team_linked_backlog(summary, cas_root, team_id, cloud_config.team_only)?;
+                } else {
+                    summary.pending = retried.remaining_backlog.pending;
+                    summary.failed = retried.remaining_backlog.failed;
+                    summary.failures = retried.remaining_backlog.failed_errors;
+                    summary.rejected_by_reason = retried.remaining_backlog.rejected_by_reason;
+                }
+            }
+        }
+
         // Entity queues and pull watermarks are settled. Optional knowledge,
         // embeddings and quality events use their own leases below.
         drop(entity_lease);

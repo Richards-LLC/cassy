@@ -2218,6 +2218,19 @@ impl CloudSyncer {
                 (None, None) => false,
                 _ => true,
             };
+            if local.status == TaskStatus::AwaitingMerge
+                && incoming_is_owner && !origins_differ
+                && self.queue.task_has_revision_conflict(&task.id)?
+                && !local.lifecycle_matches(&task)
+                && !(matches!(task.status, TaskStatus::Open | TaskStatus::InProgress)
+                    && task.deliverables.delivery_cycle <= local.deliverables.delivery_cycle
+                    && !has_explicit_remote_reopen(&local, &task))
+            {
+                // A newer revision can carry a competing close, cancel or
+                // rework decision. It is not permission to replay our park.
+                self.record_task_lifecycle_conflict(&local, &task, "revision_lifecycle_conflict")?;
+                return Ok(UpsertResult::Skipped("revision_lifecycle_conflict"));
+            }
             if incoming_is_owner && !origins_differ
                 && strategy != Some(ConflictResolution::LocalWins)
                 && let Some(mut projected) = receipted_park_projection(&local, &task)
@@ -2292,7 +2305,7 @@ impl CloudSyncer {
                 .map(|count| {
                     if count > 0 {
                         result.errors.push(format!(
-                            "revision_reconciliation_required: {} {id}; inspect the sync conflict journal before retrying",
+                            "revision_reconciliation_required: {} {id}; inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying",
                             entity.as_str(),
                         ));
                     }
@@ -2318,7 +2331,8 @@ impl CloudSyncer {
         // like a lifecycle timestamp. Without it a parked or closed local row
         // never adopts the cloud revision that rejected its push.
         let can_reconcile = incoming_is_owner
-            && local.origin_project == remote.origin_project
+            && local.origin_project.as_deref().zip(remote.origin_project.as_deref())
+                .is_some_and(|(local, remote)| project_ids_match(local, remote))
             && matches!(outcome, Ok(UpsertResult::Skipped(
                 "local_conflict" | "lifecycle_timestamp" | "delivery_lifecycle_event"
             )));
@@ -2349,6 +2363,23 @@ impl CloudSyncer {
                 )?.payload)
             }, result,
         );
+        Ok(())
+    }
+
+    /// The cursor may already have consumed a rejected row, or Cloud may no
+    /// longer return it. Keep every unresolved identity and next action in
+    /// the pull result even after the one full reconciliation attempt.
+    fn report_task_revision_conflicts(
+        &self,
+        team_id: Option<&str>,
+        project_id: &str,
+        result: &mut SyncResult,
+    ) -> Result<(), CasError> {
+        for (id, _) in self.queue.task_revision_conflicts(team_id, project_id, self.config.max_retries)? {
+            self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)?;
+            let diagnostic = format!("revision_reconciliation_required: task {id}; inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying");
+            if !result.errors.contains(&diagnostic) { result.errors.push(diagnostic); }
+        }
         Ok(())
     }
 
@@ -2736,8 +2767,13 @@ impl CloudSyncer {
         self.refresh_project_alias_record();
 
         // Get last pull timestamp
-        let since = self.queue.get_metadata("last_pull_at")?;
+        let mut since = self.queue.get_metadata("last_pull_at")?;
         let had_prior_watermark = since.is_some();
+        if self.queue.task_revision_conflicts(None, &self.personal_push_project_id()?, self.config.max_retries)?
+            .iter().any(|(_, replay)| *replay)
+        {
+            since = None;
+        }
 
         let mut params = Vec::new();
         if let Some(since) = &since {
@@ -2994,6 +3030,8 @@ impl CloudSyncer {
         // A quarantined task must remain unsendable after a team pull too;
         // personal pulls enforce this invariant at their tail.
         self.reassert_quarantine();
+
+        self.report_task_revision_conflicts(None, current_project_id, &mut result)?;
 
         // Process rules
         for raw_rule in body.rules.unwrap_or_default() {
@@ -3870,6 +3908,11 @@ impl CloudSyncer {
             )?,
         };
 
+        let retry_result = self.push_reconciled_tasks().unwrap_or_else(|error| SyncResult {
+            errors: vec![format!("Reconciled task push failed: {error}")],
+            ..SyncResult::default()
+        });
+
         // Combine results
         Ok(SyncResult {
             // Knowledge pages are synced by the dedicated
@@ -3878,11 +3921,11 @@ impl CloudSyncer {
             // combined result reports zero for them rather than guessing.
             pushed_knowledge_pages: 0,
             pulled_knowledge_pages: 0,
-            skipped_lww_acked: push_result.skipped_lww_acked + team_push_result.skipped_lww_acked,
+            skipped_lww_acked: push_result.skipped_lww_acked + team_push_result.skipped_lww_acked + retry_result.skipped_lww_acked,
             requeued_after_upgrade: push_result.requeued_after_upgrade
-                + team_push_result.requeued_after_upgrade,
+                + team_push_result.requeued_after_upgrade + retry_result.requeued_after_upgrade,
             pushed_entries: push_result.pushed_entries + team_push_result.pushed_entries,
-            pushed_tasks: push_result.pushed_tasks + team_push_result.pushed_tasks,
+            pushed_tasks: push_result.pushed_tasks + team_push_result.pushed_tasks + retry_result.pushed_tasks,
             pushed_rules: push_result.pushed_rules + team_push_result.pushed_rules,
             pushed_skills: push_result.pushed_skills + team_push_result.pushed_skills,
             pushed_sessions: push_result.pushed_sessions + team_push_result.pushed_sessions,
@@ -3923,10 +3966,13 @@ impl CloudSyncer {
                 push_result.errors,
                 team_push_result.errors,
                 pull_result.errors,
+                retry_result.errors,
             ]
             .concat(),
-            batches_run: push_result.batches_run + team_push_result.batches_run,
-            remaining_backlog: push_result.remaining_backlog,
+            batches_run: push_result.batches_run + team_push_result.batches_run + retry_result.batches_run,
+            remaining_backlog: if team_id.is_none() && retry_result.batches_run > 0 {
+                retry_result.remaining_backlog
+            } else { push_result.remaining_backlog },
             duration_ms: start.elapsed().as_millis() as u64,
         })
     }
@@ -4038,6 +4084,11 @@ impl CloudSyncer {
         // historical backfill.
         let since_key = team_pull_watermark_key(team_id, project_id);
         let mut since = self.queue.get_metadata(&since_key)?;
+        if self.queue.task_revision_conflicts(Some(team_id), project_id, self.config.max_retries)?
+            .iter().any(|(_, replay)| *replay)
+        {
+            since = None;
+        }
 
         // cas-581f: a host whose quarantine ledger hid rows it should have
         // pulled has a watermark past them, so an incremental pull keeps
@@ -4448,6 +4499,7 @@ impl CloudSyncer {
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
+        self.report_task_revision_conflicts(Some(team_id), project_id, &mut result)?;
         if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
             result
                 .errors

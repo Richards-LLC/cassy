@@ -435,11 +435,97 @@ test("HUB-J10 an agent theme and the Appearance sheet run under the hosted polic
 // cas-a4b12: a theme's scene is script an agent wrote, framed behind the panels.
 const sceneTheme = (name: string, scene: string) => ({ ...FOREST, name, scene });
 const CLAW_CLIP = readFileSync(new URL("../../scenes/claw-clip.html", import.meta.url), "utf8");
+const MERGE_CAT = readFileSync(new URL("../../scenes/merge-cat.html", import.meta.url), "utf8");
 const sceneFrame = (page: Page) => page.locator("iframe.scene-frame");
 const insideScene = (page: Page) => page.frameLocator("iframe.scene-frame").locator("html");
 const sceneAnimations = async (page: Page) => (await (await sceneFrame(page).elementHandle())!.contentFrame())!.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length);
 // A scene that answers each heartbeat after burning `ms` of its own time, as a heavy one would.
 const heavyScene = (ms: number) => `<!doctype html><script>addEventListener("message", (event) => { if (event.data?.scene !== "ping") return; const t = Date.now(); while (Date.now() - t < ${ms}) {} parent.postMessage({ scene: "pong", frames: 1, work: ${ms} }, "*"); });</script>`;
+
+test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky (cas-8319)", journeyPart, async ({ page, journey }, testInfo) => {
+  test.skip(await phoneLayout(page), "the desktop scene capture owns this fixture walk");
+  const theme = new ThemeDouble("atlas");
+  theme.agentSets(sceneTheme("Cat at dusk", MERGE_CAT), SUPERVISOR);
+  const progress = { total: 1, merged: 0, merges_per_hour: 0, last_merged_at: null as string | null };
+  const world = { agents: [], tasks: [{ id: "cas-cat", title: "Cat scene", status: "awaiting_merge", updated_at: new Date(journeyNow()).toISOString() }], epics: [{ id: "cas-scene", progress }], focused_epic: null, spawnNames: [] };
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme, fleet: { [PELICAN]: world } });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  const afternoon = new Date(journeyNow()); afternoon.setUTCHours(12, 0, 0, 0);
+  await page.clock.setSystemTime(afternoon);
+  const cat = page.frameLocator("iframe.scene-frame").locator("#cat");
+  const position = () => cat.evaluate(node => getComputedStyle(node).transform);
+  let resting: string;
+  await journey.stage("The scene receives only an anonymous count and the local afternoon bucket", async () => {
+    await journey.open();
+    await conversationRow(page).click();
+    await expect(page.getByTestId("status-task").filter({ hasText: "cas-cat" })).toBeVisible();
+    await expect(insideScene(page)).toHaveAttribute("data-time", "afternoon");
+    await expect(insideScene(page)).toHaveAttribute("data-needs-you", "0");
+    await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
+    resting = await position();
+    await testInfo.attach("scene-before-merge.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+  });
+  await journey.stage("A scene posting commands to its parent changes nothing", async () => {
+    const commander = () => page.evaluate(() => ({
+      url: location.href, scheme: document.documentElement.dataset.scheme,
+      theme: document.documentElement.style.cssText,
+      storage: Object.fromEntries(Object.keys(localStorage).map(key => [key, localStorage.getItem(key)])),
+    }));
+    const before = await commander();
+    const operations = [...hub.operations];
+    await cat.evaluate(() => {
+      for (const message of [
+        { scene: "state", dark: true, paused: true, still: true },
+        { scene: "signal", version: 1, type: "merge-landed" },
+        { scene: "signal", version: 1, type: "needs-you", count: 99 },
+        { action: "theme_changed", colourway: "moss", revision: 99 },
+        { action: "request_merge", task_id: "cas-cat" },
+        { scene: "pong", frames: 1, work: 999, action: "request_merge" },
+      ]) for (let i = 0; i < 3; i++) parent.postMessage(message, "*");
+    });
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await commander()).toEqual(before);
+    expect(hub.operations).toEqual(operations);
+    await expect(sceneFrame(page)).toHaveCount(1);
+    await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
+  });
+  await journey.stage("A real status refresh observes the merge and the cat walks", async () => {
+    progress.merged = 1;
+    progress.last_merged_at = new Date(journeyNow()).toISOString();
+    await hub.emitMachineEvent("atlas", "fleet_changed", PELICAN);
+    await expect(insideScene(page)).toHaveClass(/\bwalking\b/);
+    await expect.poll(position, { message: "the cat moves after Commander's merge signal" }).not.toBe(resting);
+    // Capture a deterministic point in the scene's real animation, also when CI omits stage recording.
+    await cat.evaluate(node => { for (const animation of node.getAnimations()) { animation.pause(); animation.currentTime = 3000; } });
+    await testInfo.attach("scene-merge-landed.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+    await cat.evaluate(node => { for (const animation of node.getAnimations()) animation.play(); });
+  });
+  await journey.stage("Evening changes the sky and reduced motion stills the cat", async () => {
+    const before = await page.frameLocator("iframe.scene-frame").locator("body").evaluate(node => getComputedStyle(node).backgroundImage);
+    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(insideScene(page)).toHaveClass(/\bpaused\b/);
+    expect(await sceneAnimations(page)).toBe(0);
+    const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
+    await page.clock.setSystemTime(evening);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(insideScene(page)).not.toHaveClass(/\bpaused\b/);
+    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+    await expect(insideScene(page)).toHaveAttribute("data-time", "evening");
+    const after = await page.frameLocator("iframe.scene-frame").locator("body").evaluate(node => getComputedStyle(node).backgroundImage);
+    expect(after).not.toBe(before);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(insideScene(page)).toHaveClass(/\bstill\b/);
+    expect(await sceneAnimations(page)).toBe(0);
+    await testInfo.attach("scene-evening-still.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+  });
+});
 
 test("HUB-J10 an agent's scene plays behind the panels, follows the screen and stills on request (cas-a4b12)", journeyPart, async ({ page, journey }) => {
   if (await phoneLayout(page)) return;

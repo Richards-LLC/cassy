@@ -10,6 +10,7 @@
  * target is "*" and the source window is the only identity):
  *   Commander: { scene: "state", still, lite, paused, dark } on load and on any change
  *   Commander: { scene: "ping" } every second while the tab is visible
+ *   Commander: the three fixed v1 SceneSignal shapes below, with no application identifiers or text
  *   scene:     { scene: "pong", frames, work } frames drawn and ms of draw work since the last pong
  */
 import { PHONE_MEDIA_QUERY } from "./viewport";
@@ -19,9 +20,16 @@ export interface SceneOptions {
   still: boolean;
   /** The scene was taken away; the theme says "scene paused". */
   onSuspend: () => void;
+  needsYou?: number;
 }
 
-export interface SceneLayer { remove(): void }
+/** Application data is deliberately limited to these three versioned shapes. */
+type SceneSignal =
+  | { scene: "signal"; version: 1; type: "time-of-day"; bucket: "morning" | "afternoon" | "evening" | "night" }
+  | { scene: "signal"; version: 1; type: "merge-landed" }
+  | { scene: "signal"; version: 1; type: "needs-you"; count: number };
+
+export interface SceneLayer { remove(): void; setNeedsYou(count: number): void; mergeLanded(): void }
 
 const PING_MS = 1000;
 /** A scene that has not answered for this long is stuck, not slow. */
@@ -34,13 +42,13 @@ const WORK_SHARE = 0.25;
 
 /** A heartbeat answer's measures, or undefined when the message is anything else. */
 function pong(data: unknown): { frames: number; work: number } | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
+  if (typeof data !== "object" || data === null || Array.isArray(data) || Object.keys(data).length !== 3) return undefined;
   const { scene, frames, work } = data as Record<string, unknown>;
   const counted = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
-  return scene === "pong" && counted(frames) && counted(work) ? { frames, work } : undefined;
+  return scene === "pong" && counted(frames) && Number.isSafeInteger(frames) && counted(work) ? { frames, work } : undefined;
 }
 
-export function mountScene(url: string, { still, onSuspend }: SceneOptions): SceneLayer {
+export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: SceneOptions): SceneLayer {
   const root = document.documentElement;
   const frame = document.createElement("iframe");
   frame.className = "scene-frame";
@@ -58,6 +66,19 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
   const phone = matchMedia(PHONE_MEDIA_QUERY);
   const send = (message: object) => frame.contentWindow?.postMessage(message, "*");
   const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark" });
+  const signal = (message: SceneSignal) => { if (!removed && loads === 1) send(message); };
+  let bucket: SceneSignal & { type: "time-of-day" } | undefined;
+  const sendTime = () => {
+    if (removed || loads !== 1) return;
+    const hour = new Date().getHours();
+    const next = hour < 6 || hour >= 22 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+    if (next === bucket?.bucket) return;
+    bucket = { scene: "signal", version: 1, type: "time-of-day", bucket: next };
+    signal(bucket);
+  };
+  const count = (value: number) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  let waiting = count(needsYou);
+  const sendNeedsYou = () => signal({ scene: "signal", version: 1, type: "needs-you", count: waiting });
 
   let loads = 0, overruns = 0, heardAt = Date.now();
   let removed = false;
@@ -80,7 +101,7 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
   };
 
   function onMessage(event: MessageEvent): void {
-    if (event.source !== frame.contentWindow) return;
+    if (event.source !== frame.contentWindow || event.origin !== "null") return;
     const answer = pong(event.data);
     if (!answer) return;
     const now = Date.now(), elapsed = Math.max(now - heardAt, 1);
@@ -93,9 +114,11 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
     // A hidden tab is not judged: the scene is paused and its clock restarts on return.
     heardAt = Date.now();
     sendState();
+    sendTime();
   }
   const timer = setInterval(() => {
     if (document.hidden) { heardAt = Date.now(); return; }
+    sendTime();
     if (Date.now() - heardAt >= SILENCE_MS) { suspend(); return; }
     send({ scene: "ping" });
   }, PING_MS);
@@ -111,8 +134,19 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
     if (++loads > 1) { suspend(); return; }
     heardAt = Date.now();
     sendState();
+    sendTime();
+    sendNeedsYou();
   });
   root.setAttribute("data-scene", "");
   document.body.prepend(frame);
-  return { remove };
+  return {
+    remove,
+    setNeedsYou(value) {
+      const next = count(value);
+      if (waiting === next) return;
+      waiting = next;
+      sendNeedsYou();
+    },
+    mergeLanded() { signal({ scene: "signal", version: 1, type: "merge-landed" }); },
+  };
 }

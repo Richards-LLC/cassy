@@ -2502,6 +2502,7 @@ async function loadStatus(machineId: string, session: string): Promise<void> {
     // only the supervisor's own asks and blockers wait on the operator.
     statusFailures.delete(key);
     statuses.set(sessionKey(machineId, session), status);
+    themes.observeSceneMerges(machineId, (status.epics ?? []) as FleetTask[], [...((status.tasks_in_progress ?? []) as FleetTask[]), ...((status.tasks_ready ?? []) as FleetTask[])]);
     statusReceivedAt.set(key, performance.now());
     statusReceivedWall.set(key, Date.now());
     statusPending.delete(key);
@@ -5335,6 +5336,7 @@ function renderConversationList(): void {
     return gate.allowed ? undefined : gate.reason;
   }, searchActive: Boolean(conversationSearchQuery.trim()) });
   renderStoppedMessageNotices(container);
+  themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
   markConversationEnterTarget(container);
   // cas-786a: an unread reply or a new wait changes what palette Enter picks.
   refreshPaletteEnterTarget?.();

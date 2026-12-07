@@ -532,24 +532,23 @@ pub(crate) fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
     match run_command(&mut Command::new(&host), deadline, AUTH_PROBE_TIMEOUT) {
         Ok(_) => available(now_ms, "Codex code-mode host starts"),
         // cas-7769: after a cask upgrade macOS held every fresh, still-quarantined
-        // Codex binary at `_dyld_start`; the same bytes without the flag exit
-        // at once. Clearing the flag in place does not release a file macOS
-        // already held, and `brew reinstall` writes the flag back, so the
-        // remedy rewrites each file without it.
+        // Codex binary at `_dyld_start`; the same bytes without the flag exit at
+        // once. A held path stays held after the flag is cleared or the file is
+        // replaced, and `brew reinstall` writes the flag back.
         Err(BoundedCommandError::TimedOut) if quarantined(&host) => unavailable(
             now_ms,
             format!(
-                "macOS is holding the first launch of the Codex code-mode host {} because \
-                 it still carries the com.apple.quarantine flag from the download, so every \
-                 shell command would time out negotiating with it; the account login is \
-                 not the cause",
+                "macOS Gatekeeper is holding the first launch of the Codex code-mode host {} \
+                 (it carries the com.apple.quarantine flag from the download), so every shell \
+                 command would time out negotiating with it; the account login is not the cause",
                 host.display()
             ),
             format!(
-                "Rewrite the Codex binaries without the flag, then re-issue the spawn: \
-                 `cd '{}' && for f in *; do cp \"$f\" \"$f.new\" && xattr -c \"$f.new\" && mv -f \"$f.new\" \"$f\"; done`. \
-                 Removing the flag in place does not release a file macOS already held, \
-                 and `brew reinstall --cask codex` puts the flag back.",
+                "Clear the flag with `xattr -dr com.apple.quarantine '{}'`, then release the hold: \
+                 approve the pending Gatekeeper prompt (System Settings > Privacy & Security > \
+                 Open Anyway), otherwise restart syspolicyd (`sudo killall syspolicyd`) or reboot. \
+                 Clearing the flag alone does not release a path macOS already held, and \
+                 `brew reinstall --cask codex` puts the flag back. Then re-issue the spawn.",
                 host.parent().unwrap_or(host.as_path()).display()
             ),
         ),
@@ -598,7 +597,14 @@ fn quarantined(path: &Path) -> bool {
     // SAFETY: both pointers are valid NUL-terminated strings; a null buffer
     // asks only for the attribute's size.
     let size = unsafe {
-        libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), std::ptr::null_mut(), 0, 0, 0)
+        libc::getxattr(
+            path.as_ptr(),
+            c"com.apple.quarantine".as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+        )
     };
     size >= 0
 }

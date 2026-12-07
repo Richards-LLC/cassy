@@ -2719,7 +2719,10 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
     {
         use std::os::unix::ffi::OsStrExt;
         // Its own script, so the flag lands on a stub no other test shares.
-        cas::test_paths::warm_stub(&host, "#!/bin/sh\n# cas-7769 quarantined host\nexec /bin/sleep 30\n");
+        cas::test_paths::warm_stub(
+            &host,
+            "#!/bin/sh\n# cas-7769 quarantined host\nexec /bin/sleep 30\n",
+        );
         let path = std::ffi::CString::new(host.as_os_str().as_bytes()).unwrap();
         let value = b"0181;6b172c10;;";
         // SAFETY: NUL-terminated path and name; the value buffer outlives the call.
@@ -2756,7 +2759,8 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
     std::fs::create_dir_all(codex_js.parent().unwrap()).unwrap();
     std::fs::create_dir_all(openai.join(vendored).parent().unwrap()).unwrap();
     std::fs::copy(&codex, &codex_js).unwrap();
-    assert!(std::process::Command::new(&codex_js).output().unwrap().status.success());
+    let warm = std::process::Command::new(&codex_js).output().unwrap();
+    assert!(warm.status.success(), "{warm:?}");
     std::fs::remove_file(&codex).unwrap();
     std::os::unix::fs::symlink(&codex_js, &codex).unwrap();
     std::fs::remove_file(&host).unwrap();

@@ -80,7 +80,9 @@ For people, things and weather that move, give the spec a `scene`: one HTML docu
 | Rail | The contract | Enforced in |
 | --- | --- | --- |
 | Frame | Fixed behind the page at window size; no click or key reaches it; hidden from screen readers | `scene-layer.ts`, `styles.css` |
-| Sandbox | Scripts only: no network, storage, Commander access or popups. Only `data:` images and fonts load. A scene that navigates itself is removed | `visual_pages.rs` (`scene_csp`), `scene-layer.ts` |
+| Sandbox | Scripts only: no network, storage, Commander access or popups. Only `data:` images and fonts load; no top navigation. A completed second load removes the scene | `visual_pages.rs` (`scene_csp`), `scene-layer.ts` |
+| Channel | Accept one `{scene: "hello", version: 1}` only from `parent` with exactly one transferred port, then remove the window listener. State, signals and ping/pong use that port only | `scene-layer.ts` |
+| Time | `{scene: "signal", version: 1, type: "time-of-day", bucket}` where bucket is morning, afternoon, evening or night. No operator activity is sent | `scene-layer.ts` |
 | State | `{scene: "state", still, lite, paused, dark}` on load and on every change. Be a still frame until it arrives | `scene-layer.ts` |
 | Still | Reduced motion, or pace `still`: draw one frame and run no timer or animation. Previews photograph this frame, so it must paint at once, not on the first animation frame | `scene-layer.ts`, `capture.rs` |
 | Lite | Phone width: draw less (fewer things, about 30 fps, pixel ratio 1) | `viewport.ts` |
@@ -106,15 +108,19 @@ A removed scene leaves the header saying "scene paused"; Revert drops it too. Pr
 </svg>
 <script>
   const root = document.documentElement;
-  addEventListener("message", (event) => {
-    if (event.source !== parent) return;
-    const m = event.data;
-    if (m?.scene === "state") {
-      for (const k of ["still", "lite", "paused", "dark"]) root.classList.toggle(k, !!m[k]);
-      root.classList.add("ready");
-    } else if (m?.scene === "ping") {
-      parent.postMessage({ scene: "pong", frames: 0, work: 0 }, "*"); // canvas: count frames, time your draw
-    }
+  addEventListener("message", function hello(event) {
+    if (event.source !== parent || event.data?.scene !== "hello" || event.data.version !== 1 || event.ports.length !== 1) return;
+    removeEventListener("message", hello);
+    const port = event.ports[0];
+    port.onmessage = ({ data: m }) => {
+      if (m?.scene === "state") {
+        for (const k of ["still", "lite", "paused", "dark"]) root.classList.toggle(k, !!m[k]);
+        root.classList.add("ready");
+      } else if (m?.scene === "ping") {
+        port.postMessage({ scene: "pong", frames: 0, work: 0 }); // canvas: count frames, time your draw
+      }
+    };
+    port.start();
   });
 </script>
 ```

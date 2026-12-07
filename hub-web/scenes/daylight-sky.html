@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Sky at dusk</title>
+<style>
+html,body{height:100%;margin:0;overflow:hidden}
+body{background:linear-gradient(#bad7ed,#f1eee1)}
+html[data-time="evening"] body{background:linear-gradient(#4a526d,#be9a91)}
+html[data-time="night"] body{background:linear-gradient(#141c30,#36415b)}
+svg{width:100%;height:100%;display:block}
+.ground{fill:#718575}
+</style>
+<svg viewBox="0 0 240 135" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+  <path class="ground" d="M0 116Q60 103 120 115T240 112V135H0Z"/>
+</svg>
+<script>
+(() => {
+  const root = document.documentElement;
+  addEventListener("message", function hello(event) {
+    if (event.source !== parent || event.data?.scene !== "hello" || event.data.version !== 1 || event.ports.length !== 1) return;
+    removeEventListener("message", hello);
+    const port = event.ports[0];
+    port.onmessage = ({ data: m }) => {
+      if (!m || typeof m !== "object") return;
+      if (m.scene === "state") {
+        for (const key of ["still", "paused", "lite", "dark"]) root.classList.toggle(key, m[key] === true);
+        root.classList.add("ready");
+      } else if (m.scene === "ping") {
+        port.postMessage({ scene: "pong", frames: 0, work: 0 });
+      } else if (m.scene === "signal" && m.version === 1 && m.type === "time-of-day" && ["morning", "afternoon", "evening", "night"].includes(m.bucket)) {
+        root.dataset.time = m.bucket;
+      }
+    };
+    port.start();
+  });
+})();
+</script>
+</html>

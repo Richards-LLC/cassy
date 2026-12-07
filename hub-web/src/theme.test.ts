@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_LOOK, ThemeController, parseThemeState, themeProperties, type AppliedTheme, type SolvedTheme, type ThemeHost } from "./theme";
+import { stubSceneChannels } from "../test/scene-channel";
 import { paintThemeChip } from "./theme-chip";
 import { COLOURWAYS } from "./scheme";
 import { allowedProperty, customActive, paintCustom, restoreCustom, ROLES, type Role } from "./theme-paint";
@@ -143,6 +144,7 @@ it("names an operator's pick \"you\" in the header chip and an unset look \"defa
 });
 
 it("puts a theme's scene behind the panels, and any other look, Revert included, takes it away", async () => {
+  stubSceneChannels();
   const dusk = applied("dusk", "#222222", LATE);
   Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene: "<!doctype html><title>dusk</title>" });
   expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene: "<!doctype html><title>dusk</title>" } });

@@ -381,6 +381,10 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 20. A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
 21. A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
 22. A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
+23. A scene navigating after the hello loses its channel even with a pending load and window pongs — a pending foreign load gets no state, signal or ping, and window pongs cannot prevent watchdog removal
+24. The scene receives only the local afternoon bucket — the fixture receives the single fixed v1 local-time signal and the captured afternoon sky is pale
+25. A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
+26. Evening darkens the sky — the scene receives the local evening bucket and the captured sky darkens
 
 #### Expected experience
 

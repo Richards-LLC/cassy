@@ -35,8 +35,8 @@ html.paused #cat{animation-play-state:paused}
       root.classList.add("ready");
       // Animation.play() takes play-state control from CSS; visibility must pause it too.
       for (const animation of document.getAnimations()) {
-        if (m.paused === true) animation.pause();
-        else animation.play();
+        if (m.paused === true && animation.playState === "running") animation.pause();
+        else if (m.paused !== true && animation.playState === "paused") animation.play();
       }
     } else if (m.scene === "ping") {
       parent.postMessage({ scene: "pong", frames: 0, work: 0 }, "*");

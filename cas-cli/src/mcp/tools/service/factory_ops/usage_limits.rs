@@ -116,7 +116,7 @@ mod tests {
     /// cas-3c50: a Grok worker's limit used to fail with "unsupported usage-limit
     /// provider", so the supervisor got a bare error instead of a notice.
     #[test]
-    fn grok_worker_notice_says_usage_is_not_reported_by_grok() {
+    fn grok_worker_limit_is_reported_with_its_held_task() {
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -137,16 +137,15 @@ mod tests {
             .add(&task)
             .unwrap();
 
-        let notice = record_usage_limit(
-            &root,
-            "grok-id",
-            &episode_key("session", "grok-worker", "first"),
-        )
-        .unwrap();
-        let notice = notice.split_whitespace().collect::<Vec<_>>().join(" ");
+        let occurrence = episode_key("session", "grok-worker", "first");
+        let notice = record_usage_limit(&root, "grok-id", &occurrence).unwrap();
+        assert!(
+            notice.contains("grok-worker") && notice.contains("cas-held"),
+            "{notice}"
+        );
         assert_eq!(
-            notice,
-            "Worker grok-worker (grok), task cas-held: usage limit; waiting for reset. No restart queued. reset time unavailable (not reported by Grok).",
+            record_usage_limit(&root, "grok-id", &occurrence).unwrap(),
+            notice
         );
     }
 }

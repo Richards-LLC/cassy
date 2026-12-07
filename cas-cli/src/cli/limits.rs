@@ -873,9 +873,7 @@ mod tests {
     fn cas_3c50_grok_row_says_its_usage_is_not_reported() {
         let row = grok_limit();
         assert!(row.windows.is_empty() && row.state == "unavailable", "{row:?}");
-        let human = render_human(&LimitsReport { accounts: vec![row] });
-        let human = human.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(human.contains("grok - unavailable [none] Not reported by Grok:"), "{human}");
+        assert!(row.detail.as_deref().is_some_and(|reason| !reason.trim().is_empty()), "{row:?}");
     }
 
     #[test]

@@ -251,9 +251,29 @@ fn probe_in(
     }
 }
 
-/// `codex --version` from the process PATH, or `None` when it is absent or fails.
-pub(crate) fn installed_codex_version() -> Option<String> {
-    probe(Path::new("codex"), Duration::from_secs(2)).map(|version| version.trim().to_string())
+/// `codex --version` of the executable `config` would launch, run in its
+/// environment; `None` when it is absent, fails or times out.
+fn codex_version_in(config: &PtyConfig) -> Option<String> {
+    let executable = executable_in(config)?;
+    probe_in(
+        &executable,
+        config,
+        &["--version".to_string()],
+        Duration::from_secs(2),
+    )
+    .map(|version| version.trim().to_string())
+}
+
+/// `codex --version` as a worker from this process would run it: on the PATH
+/// `PtyConfig::codex` gives the child (`~/.local/bin` first), which can resolve
+/// a different Codex than the daemon's own PATH does (cas-9c16).
+pub(crate) fn worker_codex_version() -> Option<String> {
+    let mut config = PtyConfig {
+        command: "codex".to_string(),
+        ..PtyConfig::default()
+    };
+    crate::pty::push_local_bin_path_env(&mut config.env);
+    codex_version_in(&config)
 }
 
 pub(crate) fn warn_at_launch(config: &PtyConfig) {

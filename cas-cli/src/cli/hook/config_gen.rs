@@ -968,16 +968,46 @@ pub(crate) fn provision_codex_project_excluding(project_root: &Path, skip_config
             cas_pty::CodexTrustOutcome::Skipped(reason) => anyhow::bail!("Codex project trust could not be verified: {reason}"),
             _ => {}
         }
-        cas_pty::ensure_cas_hooks_trusted_in(&home.join("config.toml"), &project_root.join(".codex/hooks.json"))?;
+        trust_codex_hooks(
+            &home.join("config.toml"),
+            &project_root.join(".codex/hooks.json"),
+            &cas_pty::CodexHookIdentity::for_worker(),
+        )?;
     }
     Ok(configured)
+}
+
+/// Pre-register Cassy's Codex hook trust for `hooks_path` under `identity`.
+///
+/// Provisioning runs before any worker launch, so a Codex whose version cannot
+/// be read registers nothing here and says so. The launch refuses to guess the
+/// trust hash and registers it once the version is readable (cas-9c16).
+fn trust_codex_hooks(
+    config_path: &Path,
+    hooks_path: &Path,
+    identity: &cas_pty::CodexHookIdentity,
+) -> anyhow::Result<()> {
+    if let Err(error) = identity.hashing() {
+        tracing::warn!(
+            %error,
+            hooks = %hooks_path.display(),
+            "Codex hook trust not registered; the first Codex worker launch registers it"
+        );
+        return Ok(());
+    }
+    cas_pty::ensure_cas_hooks_trusted_in(config_path, hooks_path, identity)?;
+    Ok(())
 }
 
 pub fn provision_codex_project(project_root: &Path) -> anyhow::Result<bool> {
     let codex_home = cas_pty::codex_home().ok_or_else(|| {
         anyhow::anyhow!("could not resolve CODEX_HOME or a home directory for Codex trust")
     })?;
-    provision_codex_project_with_config(project_root, &codex_home.join("config.toml"))
+    provision_codex_project_with_config(
+        project_root,
+        &codex_home.join("config.toml"),
+        &cas_pty::CodexHookIdentity::for_worker(),
+    )
 }
 
 /// Testable form of [`provision_codex_project`] with an explicit user config.
@@ -987,6 +1017,7 @@ pub fn provision_codex_project(project_root: &Path) -> anyhow::Result<bool> {
 fn provision_codex_project_with_config(
     project_root: &Path,
     user_config_path: &Path,
+    identity: &cas_pty::CodexHookIdentity,
 ) -> anyhow::Result<bool> {
     let configured = configure_codex_mcp_server(project_root)?;
     match cas_pty::ensure_project_trusted_in(user_config_path, project_root)? {
@@ -996,7 +1027,7 @@ fn provision_codex_project_with_config(
         }
     }
     let hooks_path = project_root.join(".codex/hooks.json");
-    cas_pty::ensure_cas_hooks_trusted_in(user_config_path, &hooks_path)?;
+    trust_codex_hooks(user_config_path, &hooks_path, identity)?;
     Ok(configured)
 }
 
@@ -1004,10 +1035,19 @@ fn provision_codex_project_with_config(
 /// not depend on a project trust entry, but their own hash state still lives in
 /// this same `config.toml` and must be registered before Codex can run them.
 pub fn provision_codex_user_config(codex_dir: &Path) -> anyhow::Result<bool> {
+    provision_codex_user_config_with(codex_dir, &cas_pty::CodexHookIdentity::for_worker())
+}
+
+/// Testable form of [`provision_codex_user_config`] with an explicit identity.
+fn provision_codex_user_config_with(
+    codex_dir: &Path,
+    identity: &cas_pty::CodexHookIdentity,
+) -> anyhow::Result<bool> {
     let configured = configure_codex_user_config(codex_dir)?;
-    cas_pty::ensure_cas_hooks_trusted_in(
+    trust_codex_hooks(
         &codex_dir.join("config.toml"),
         &codex_dir.join("hooks.json"),
+        identity,
     )?;
     Ok(configured)
 }
@@ -1078,7 +1118,7 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
 ///
 /// PreToolUse gets a generous response budget and `onFailure: "block"` (Codex
 /// 0.173+; older Codex ignores the key) so a failed guard denies the tool;
-/// PostToolUse remains three seconds and fail-open. Codex timeout units are seconds, unlike Claude's settings. Existing
+/// PostToolUse remains three seconds and fail-open. Codex timeout units are seconds. Existing
 /// non-Cassy hook groups are preserved, while older Cassy entries are converged to these exact matchers and
 /// handlers.
 fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow::Result<bool> {
@@ -1209,7 +1249,10 @@ mod codex_provision_tests {
         let user_config = user_home.path().join("config.toml");
         std::fs::write(&user_config, "model = \"gpt-5\"\n# retain this\n").unwrap();
 
-        assert!(provision_codex_project_with_config(project.path(), &user_config).unwrap());
+        let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::OnFailureAware);
+        assert!(
+            provision_codex_project_with_config(project.path(), &user_config, &identity).unwrap()
+        );
         let after_first = std::fs::read_to_string(&user_config).unwrap();
         let config: toml::Value = toml::from_str(&after_first).unwrap();
         let project_key = project.path().to_string_lossy().to_string();
@@ -1234,7 +1277,7 @@ mod codex_provision_tests {
         assert!(after_first.contains("# retain this"));
 
         assert!(
-            !provision_codex_project_with_config(project.path(), &user_config).unwrap(),
+            !provision_codex_project_with_config(project.path(), &user_config, &identity).unwrap(),
             "the second provisioning run must not rewrite config.toml or hooks.json"
         );
         assert_eq!(std::fs::read_to_string(&user_config).unwrap(), after_first);
@@ -1243,7 +1286,8 @@ mod codex_provision_tests {
     #[test]
     fn user_provisioning_registers_global_hook_state_in_its_own_config() {
         let codex_dir = TempDir::new().unwrap();
-        assert!(provision_codex_user_config(codex_dir.path()).unwrap());
+        let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::OnFailureAware);
+        assert!(provision_codex_user_config_with(codex_dir.path(), &identity).unwrap());
         let config: toml::Value =
             toml::from_str(&std::fs::read_to_string(codex_dir.path().join("config.toml")).unwrap())
                 .unwrap();
@@ -1270,6 +1314,7 @@ mod codex_provision_tests {
             &codex_dir.path().join("config.toml"),
             codex_dir.path(),
             codex_dir.path(),
+            &identity,
         )
         .unwrap();
         let cas_hooks: Vec<_> = readiness

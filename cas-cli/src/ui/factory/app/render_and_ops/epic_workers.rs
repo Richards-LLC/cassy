@@ -8695,6 +8695,7 @@ mod tests {
         git(&project, &["worktree", "add", "--detach", stale_checkout, &old_tip]);
         let refused = cas_pty::prepare_codex_project_hooks_in(
             &env.home().join("probe.toml"), std::path::Path::new(stale_checkout),
+            &cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::OnFailureAware),
         ).unwrap_err().to_string();
         assert_eq!(refused.split_once(':').map(|(code, _)| code), Some("codex_main_checkout_hooks_stale"));
         git(&project, &["worktree", "remove", stale_checkout]);

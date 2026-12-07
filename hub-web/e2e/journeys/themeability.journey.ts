@@ -84,9 +84,11 @@ for (const view of new Set(Object.values(PARTS).map(({ view: shown }) => shown))
     // Each setting is in force from the load: a menu or the firework rebuilds itself when it changes under them.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await specimenLooks(page, url, true);
-    const reduced = await wear(page, parts);
+    // The release firework does not play for a reader who prefers reduced motion (firework-show), so there is no part to skin.
+    const shown = parts.filter(([part]) => part !== "release-firework");
+    const reduced = await wear(page, shown);
     expect(painted(reduced), "reduced motion keeps the paint").toEqual([]);
-    expect(names(reduced), "reduced motion replaces the enter moment with a fade").toEqual(parts.map(([part]) => [part, "skin-fade"]));
+    expect(names(reduced), "reduced motion replaces the enter moment with a fade").toEqual(shown.map(([part]) => [part, "skin-fade"]));
 
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await specimenLooks(page, `${url}&calm=on`, true);

@@ -139,6 +139,8 @@ Every part, the elements it selects and the depth level it draws with. A part ma
 
 Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-themes` skill) is generated from or points at the same table.
 
+**Demo.** `hub-web/fixtures/solved-print-shop.json` turns the knobs the other way: square everything, 3px edges, hard shadows, a typewriter interface with slab titles, wide tracking, heavy weights, loose density, no hover motion, and a roomier, larger composer. `docs/design/hub-web/captures/surface/print-shop-{desktop,phone}-{light,dark}.png` are the specimen under it (1280×800 and 390×844); `default-{desktop,phone}-light.png` are the same page with no theme. Regenerate them with the specimen's `?fixture=theme-specimen&theme=served` address and that fixture served as `preview-theme.json`.
+
 ## 2. OKLCH contrast solver contract
 
 - **One pair list.** The `PAIRS`, wash and machine-accent checks in `hub-web/scripts/generate-tokens.mjs` move into a `$contrast` block in `hub-web/design-tokens.json`. Two readers use it: the generator, which still refuses a bad built-in colourway, and the Rust solver. Neither keeps its own copy.

@@ -230,7 +230,8 @@ pub struct PreToolUseHookConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
-    /// Timeout in milliseconds
+    /// Timeout in milliseconds. The generated guard never waits less than
+    /// [`PRE_TOOL_GUARD_TIMEOUT_SECS`] (see [`Self::guard_timeout_secs`]).
     #[serde(default = "default_pre_tool_use_timeout")]
     pub timeout: u32,
 
@@ -282,7 +283,35 @@ fn same_matcher_set(left: &[String], right: &[String]) -> bool {
     left.iter().all(|entry| right.contains(entry)) && right.iter().all(|entry| left.contains(entry))
 }
 
+/// Seconds a harness waits for Cassy's PreToolUse guard before it counts as
+/// failed. Claude Code, Grok and Codex all read `timeout` in seconds, and the
+/// guard fails closed, so a budget below a loaded host's response time (an
+/// incident saw ~30 s) would deny every tool instead of one slow check.
+pub(crate) const PRE_TOOL_GUARD_TIMEOUT_SECS: u64 = cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS;
+
+/// The Claude-format PreToolUse guard handler, shared by `.claude/settings.json`
+/// (read by Claude Code and by Grok) and the factory per-role settings. It is
+/// the only safety boundary for workers launched with bypassed permissions, so
+/// a crash, spawn failure, timeout or unreadable reply denies the tool call;
+/// both harnesses default to letting it run. Observational hooks stay open.
+pub(crate) fn pre_tool_guard_handler(timeout_secs: u64) -> serde_json::Value {
+    serde_json::json!({
+        "type": "command",
+        "command": "cas hook PreToolUse",
+        "timeout": timeout_secs,
+        "onFailure": "block",
+    })
+}
+
 impl PreToolUseHookConfig {
+    /// `timeout` converted to the seconds harnesses read, never below
+    /// [`PRE_TOOL_GUARD_TIMEOUT_SECS`].
+    pub(crate) fn guard_timeout_secs(&self) -> u64 {
+        u64::from(self.timeout)
+            .div_ceil(1000)
+            .max(PRE_TOOL_GUARD_TIMEOUT_SECS)
+    }
+
     /// Project old saved default sets onto the canonical defaults above.
     /// AskUserQuestion/Agent/TodoWrite/EnterPlanMode intercepts and Slack policy
     /// were added after those defaults were persisted; their omission is not an

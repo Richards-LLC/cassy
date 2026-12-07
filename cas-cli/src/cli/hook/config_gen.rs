@@ -406,6 +406,8 @@ pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_
         );
     }
 
+    // The guard: Claude Code and Grok both read this file, and both let the
+    // tool run when a hook fails unless the handler says `onFailure: "block"`.
     {
         let matcher = config.pre_tool_use.claude_matcher();
         hooks.insert(
@@ -414,11 +416,9 @@ pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_
                 {
                     "matcher": matcher,
                     "hooks": [
-                        {
-                            "type": "command",
-                            "command": "cas hook PreToolUse",
-                            "timeout": config.pre_tool_use.timeout
-                        }
+                        crate::config::hooks::pre_tool_guard_handler(
+                            config.pre_tool_use.guard_timeout_secs(),
+                        )
                     ]
                 }
             ]),

@@ -108,6 +108,8 @@ mod batch_landed_tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.name", "t"]);
+        git(repo, &["config", "user.email", "t@example.invalid"]);
         let base = commit(repo, ".gitignore", ".cas/\nLEDGER.md\nvisual-qa/\nartifacts/\n");
         git(repo, &["checkout", "-q", "-b", "factory/w"]);
         let source = commit(repo, "work.txt", "delivery\n");

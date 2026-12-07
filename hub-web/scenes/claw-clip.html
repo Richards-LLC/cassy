@@ -5,94 +5,113 @@
 <title>Blustery day</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--sky-a:#bcd6ec;--sky-b:#e9f1f8;--cloud:#fff;--far:#7f9fb4;--near:#6d9078;--streak:#fff;--coat:#e0705a;--hair:#1c1a22;--leg:#34495e;--clip:#7fa6c8;--clip-edge:#2f6a9a}
-:root.dark{--hair:#5b5470;--sky-a:#16202b;--sky-b:#0e141a;--cloud:#3a4a5a;--far:#1d2c38;--near:#17251f;--streak:#9fb6c8;--clip-edge:#c9def0}
+:root{--sky-a:#b4d2ea;--sky-b:#eef4f9;--cloud:#fff;--far:#8eacc0;--mid:#86ab92;--grass:#74a37f;--tuft:#5f8c6b;--streak:#fff;--coat:#e8735c;--hair:#2b2530;--leg:#37506a;--leaf:#d6a64a;--clip:#7fa6c8;--clip-b:#aac5dd;--clip-edge:#2f6a9a;--glint:#fff}
+:root.dark{--sky-a:#0e1823;--sky-b:#22364b;--cloud:#3b5066;--far:#243a4d;--mid:#1c3128;--grass:#17271f;--tuft:#24402f;--streak:#9fb8cc;--hair:#6a6385;--leg:#51708f;--leaf:#a78437;--clip-edge:#cfe3f4;--clip:#6f98bd}
 html,body{margin:0;height:100%;overflow:hidden}
 body{background:linear-gradient(var(--sky-a),var(--sky-b))}
 svg{display:block;width:100%;height:100%;overflow:visible}
 g,rect,path{transform-box:fill-box}
-.cloud{fill:var(--cloud);opacity:.85}
-.far{fill:var(--far)}.near{fill:var(--near)}
-.streak{fill:none;stroke:var(--streak);stroke-width:.5;stroke-linecap:round;opacity:.7}
-.leaf{fill:#c9a24a}
-.clip-body{fill:var(--clip);stroke:var(--clip-edge);stroke-width:2}
-.glint{fill:#fff;opacity:.4}
-.coat{fill:var(--coat)}.skin{fill:#f3cba8}.hair{fill:var(--hair)}.leg{fill:var(--leg)}.scarf{fill:none;stroke:#f6e7b4;stroke-width:1.4;stroke-linecap:round}
-.limb{transform-origin:50% 0}
-.spin,.scarf{transform-origin:50% 50%}
+.night{display:none}.dark .night{display:inline}
+.star{fill:#fff;opacity:.8}.moon{fill:#f4efd8}
+.cloud{fill:var(--cloud);opacity:.9}
+.far{fill:var(--far)}.mid{fill:var(--mid)}.grass{fill:var(--grass)}
+.tuft{fill:none;stroke:var(--tuft);stroke-width:.5;stroke-linecap:round}
+.trunk{fill:none;stroke:#6b5646;stroke-width:2.2;stroke-linecap:round}.crown{fill:#6c9a6a}.dark .crown{fill:#27432f}
+.streak{fill:none;stroke:var(--streak);stroke-width:.55;stroke-linecap:round;opacity:.75}
+.leaf{fill:var(--leaf)}
+.tooth-f{fill:var(--clip);stroke:var(--clip-edge);stroke-width:.95}.tooth-b{fill:var(--clip-b);stroke:var(--clip-edge);stroke-width:.95}
+.spine{fill:none;stroke:var(--clip-edge);stroke-width:7.4;stroke-linecap:round}.spine-top{fill:none;stroke:var(--clip);stroke-width:4.8;stroke-linecap:round}
+.glint{fill:none;stroke:var(--glint);stroke-opacity:.55;stroke-width:1.3;stroke-linecap:round}
+.coat{fill:var(--coat)}.skin{fill:#f6cfae}.hair{fill:var(--hair)}.leg{fill:var(--leg)}.shoe{fill:#f4efe6}.eye{fill:#2b2530}.blush{fill:#f08c86;opacity:.55}.mouth{fill:#b2493f}
+.scarf{fill:none;stroke:#f7e8b6;stroke-width:1.5;stroke-linecap:round}.tail{fill:var(--hair)}
+.limb{transform-origin:50% 0}.tree{transform-origin:50% 100%}.spin{transform-origin:50% 50%}.scarf,.tail{transform-origin:100% 50%}
 
-/* Until Commander says how to play, and on request, the scene is a still frame. */
+/* Until Commander says how to play, and whenever it says still, the scene is the one frame drawn by the attributes. */
 *{animation:none}
-html.ready *{animation-play-state:running}
-html.ready .cloud-a{animation:drift 70s linear infinite -28s}
-html.ready .cloud-b{animation:drift 52s linear infinite -9s}
-html.ready .streak{animation:gust 4.5s ease-in-out infinite}
-html.ready .leaf{animation:gust 6s linear infinite}
-html.ready .clip{animation:fly 20s linear infinite}
-html.ready .bob{animation:bob 2.1s ease-in-out infinite alternate}
-html.ready .spin{animation:tumble 3s linear infinite}
-html.ready .runner{animation:chase 20s linear infinite}
+html.ready .cloud-a{animation:drift 80s linear infinite -30s}
+html.ready .cloud-b{animation:drift 55s linear infinite -10s}
+html.ready .cloud-c{animation:drift 38s linear infinite -26s}
+html.ready .streak{animation:gust 4.6s ease-in-out infinite}
+html.ready .streak.b{animation-delay:-1.5s}html.ready .streak.c{animation-delay:-3s}
+html.ready .leaf{animation:gust 6.5s linear infinite}
+html.ready .leaf.b{animation-duration:5s;animation-delay:-2s}
+html.ready .tree{animation:sway 2.4s ease-in-out infinite alternate}
+html.ready .twinkle{animation:twinkle 3s ease-in-out infinite alternate}
+html.ready .clip{animation:fly 24s linear infinite}
+html.ready .bob{animation:bob 2.2s ease-in-out infinite alternate}
+html.ready .spin{animation:tumble 3.4s linear infinite}
+html.ready .runner{animation:chase 24s linear infinite}
+html.ready .hop{animation:hop .3s ease-in-out infinite alternate}
 html.ready .stride{animation:step .3s ease-in-out infinite alternate}
 html.ready .stride.b{animation-direction:alternate-reverse}
-html.ready .reach{animation:reach .6s ease-in-out infinite alternate}
-html.ready .scarf{animation:flutter .25s ease-in-out infinite alternate}
-html.ready .hop{animation:hop .3s ease-in-out infinite alternate}
-html.ready .streak:nth-of-type(2){animation-delay:-1.5s}
-html.ready .streak:nth-of-type(3){animation-delay:-3s}
+html.ready .reach{animation:reach .7s ease-in-out infinite alternate}
+html.ready .scarf,html.ready .tail{animation:flutter .22s ease-in-out infinite alternate}
+html.ready.lite .clip{animation:fly-lite 12s linear infinite}
+html.ready.lite .runner{animation:chase-lite 12s linear infinite}
 html.still *{animation:none!important}
 html.paused *{animation-play-state:paused!important}
-html.lite .cloud,html.lite .streak,html.lite .leaf{display:none}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+html.lite .cloud-b,html.lite .cloud-c,html.lite .streak,html.lite .leaf,html.lite .tree,html.lite .night{display:none}
 
 @keyframes drift{from{transform:translateX(-80px)}to{transform:translateX(260px)}}
-@keyframes gust{from{transform:translateX(-60px)}to{transform:translateX(220px)}}
-@keyframes fly{0%{transform:translate(-60px,58px)}70%,100%{transform:translate(220px,58px)}}
-@keyframes chase{0%,6%{transform:translate(-90px,78px)}82%,100%{transform:translate(250px,78px)}}
-@keyframes bob{from{transform:translateY(-11px)}to{transform:translateY(11px)}}
-@keyframes tumble{from{transform:rotate(-22deg)}to{transform:rotate(338deg)}}
-@keyframes step{from{transform:rotate(-38deg)}to{transform:rotate(38deg)}}
-@keyframes reach{from{transform:rotate(-142deg)}to{transform:rotate(-112deg)}}
+@keyframes gust{from{transform:translateX(-60px)}to{transform:translateX(230px)}}
+@keyframes sway{from{transform:rotate(-2deg)}to{transform:rotate(7deg)}}
+@keyframes twinkle{from{opacity:.25}to{opacity:.9}}
+@keyframes fly{0%{transform:translate(-40px,44px)}30%{transform:translate(48px,44px)}38%{transform:translate(54px,44px)}70%{transform:translate(150px,44px)}100%{transform:translate(235px,44px)}}
+@keyframes chase{0%{transform:translate(-75px,83px)}30%{transform:translate(22px,83px)}38%{transform:translate(34px,83px)}70%{transform:translate(122px,83px)}100%{transform:translate(200px,83px)}}
+@keyframes fly-lite{0%{transform:translate(36px,40px)}40%{transform:translate(76px,40px)}48%{transform:translate(80px,40px)}100%{transform:translate(136px,40px)}}
+@keyframes chase-lite{0%{transform:translate(8px,83px)}40%{transform:translate(52px,83px)}48%{transform:translate(60px,83px)}100%{transform:translate(114px,83px)}}
+@keyframes bob{from{transform:translateY(-10px)}to{transform:translateY(10px)}}
+@keyframes tumble{from{transform:rotate(-24deg)}to{transform:rotate(336deg)}}
+@keyframes step{from{transform:rotate(-40deg)}to{transform:rotate(40deg)}}
+@keyframes reach{from{transform:rotate(-156deg)}to{transform:rotate(-122deg)}}
 @keyframes flutter{from{transform:skewY(-14deg)}to{transform:skewY(14deg)}}
-@keyframes hop{from{transform:translateY(0)}to{transform:translateY(-1.3px)}}
+@keyframes hop{from{transform:translateY(0)}to{transform:translateY(-1.4px)}}
 </style>
 </head>
 <body>
 <svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
-  <g class="cloud-a" transform="translate(38 16)"><g class="cloud"><ellipse cx="0" cy="0" rx="14" ry="4"/><ellipse cx="-5" cy="-3" rx="7" ry="4"/><ellipse cx="5" cy="-2" rx="8" ry="4.5"/></g></g>
-  <g class="cloud-b" transform="translate(122 30)"><g class="cloud"><ellipse cx="0" cy="0" rx="11" ry="3"/><ellipse cx="-3" cy="-2.5" rx="6" ry="3.5"/><ellipse cx="4" cy="-1.5" rx="6" ry="3.2"/></g></g>
-  <path class="streak" d="M12 22h20" transform="translate(0 0)"/>
-  <path class="streak" d="M96 12h24" transform="translate(0 0)"/>
-  <path class="streak" d="M60 40h18" transform="translate(0 0)"/>
-  <path class="streak" d="M130 46h16" transform="translate(0 0)"/>
-  <ellipse class="leaf" cx="30" cy="56" rx="1.4" ry=".7" transform="rotate(30 30 56)"/>
-  <ellipse class="leaf" cx="74" cy="40" rx="1.2" ry=".6" transform="rotate(-20 74 40)"/>
-  <path class="far" d="M-120 82Q-40 66 30 76T150 72T280 78V120H-120Z"/>
-  <path class="near" d="M-120 86Q-20 76 50 83T170 81T280 85V120H-120Z"/>
+  <g class="night">
+    <circle class="star twinkle" cx="14" cy="10" r=".5"/><circle class="star twinkle" cx="40" cy="22" r=".4" style="animation-delay:-1s"/><circle class="star twinkle" cx="70" cy="8" r=".6" style="animation-delay:-2s"/><circle class="star twinkle" cx="104" cy="18" r=".4" style="animation-delay:-.5s"/><circle class="star twinkle" cx="132" cy="9" r=".5" style="animation-delay:-1.5s"/><circle class="star twinkle" cx="150" cy="28" r=".4" style="animation-delay:-2.5s"/>
+    <path class="moon" d="M127 14.1A6 6 0 1 0 127 25.9A4.6 4.6 0 0 1 127 14.1Z"/>
+  </g>
+  <g class="cloud-a" transform="translate(38 16)"><g class="cloud"><ellipse cx="0" cy="0" rx="15" ry="4.2"/><ellipse cx="-5" cy="-3" rx="7.5" ry="4.2"/><ellipse cx="5" cy="-2.2" rx="8.5" ry="4.7"/></g></g>
+  <g class="cloud-b" transform="translate(122 32)"><g class="cloud"><ellipse cx="0" cy="0" rx="11" ry="3"/><ellipse cx="-3" cy="-2.5" rx="6" ry="3.5"/><ellipse cx="4" cy="-1.5" rx="6" ry="3.2"/></g></g>
+  <g class="cloud-c" transform="translate(80 7)"><g class="cloud"><ellipse cx="0" cy="0" rx="8" ry="2.2"/><ellipse cx="2" cy="-1.6" rx="4.5" ry="2.4"/></g></g>
+  <path class="streak" d="M10 24h20q3 0 3-2.2t-2.6-1.6"/>
+  <path class="streak b" d="M92 12h26q3.4 0 3.4-2.4t-2.8-1.8"/>
+  <path class="streak c" d="M56 38h18q3 0 3-2t-2.4-1.5"/>
+  <path class="streak b" d="M128 50h15q2.6 0 2.6-1.8t-2.2-1.4"/>
+  <ellipse class="leaf" cx="30" cy="58" rx="1.5" ry=".75" transform="rotate(30 30 58)"/>
+  <ellipse class="leaf b" cx="72" cy="42" rx="1.3" ry=".65" transform="rotate(-20 72 42)"/>
+  <path class="far" d="M-120 80Q-40 62 30 74T150 70T280 76V120H-120Z"/>
+  <path class="mid" d="M-120 84Q-30 72 50 80T170 77T280 82V120H-120Z"/>
+  <g class="tree"><path class="trunk" d="M20 84C19 78 21 73 20 66"/><circle class="crown" cx="20" cy="62" r="6.5"/><circle class="crown" cx="14.5" cy="67" r="4.4"/><circle class="crown" cx="26" cy="67" r="4.6"/></g>
+  <path class="grass" d="M-120 83Q-40 81 30 83T150 82T280 83V120H-120Z"/>
+  <path class="tuft" d="M44 84l.7-2.2.8 2.2M52 85l.6-1.8.7 1.8M96 84l.7-2.2.8 2.2M138 85l.6-1.8.7 1.8"/>
 
-  <g class="runner" transform="translate(58 78)">
+  <g class="runner" transform="translate(66 83)">
     <g class="hop">
-      <g class="stride limb" transform="rotate(20)"><rect class="leg" x="-1" y="-6" width="2" height="7.2" rx="1"/></g>
-      <g class="stride b limb" transform="rotate(-24)"><rect class="leg" x="-1" y="-6" width="2" height="7.2" rx="1"/></g>
-      <path class="scarf" d="M-1.4 -12.2q-4-2.4-9-.4"/>
-      <rect class="coat" x="-2.7" y="-13" width="5.4" height="8" rx="2.2" transform="rotate(8 0 -9)"/>
-      <circle class="hair" cx="-.2" cy="-16.9" r="3.1"/>
-      <circle class="skin" cx=".9" cy="-16.2" r="2.3"/>
-      <g class="reach limb" transform="rotate(-128)"><rect class="coat" x="-.9" y="-11.6" width="1.8" height="6" rx=".9"/></g>
-      <g class="limb" transform="rotate(40)"><rect class="coat" x="-.9" y="-11.6" width="1.8" height="6" rx=".9"/></g>
+      <g class="stride limb" transform="rotate(22)"><rect class="leg" x="-1.1" y="-5.6" width="2.2" height="5.6" rx="1.1"/><rect class="shoe" x="-1.1" y="-1.1" width="3.4" height="1.7" rx=".85"/></g>
+      <g class="stride b limb" transform="rotate(-26)"><rect class="leg" x="-1.1" y="-5.6" width="2.2" height="5.6" rx="1.1"/><rect class="shoe" x="-1.1" y="-1.1" width="3.4" height="1.7" rx=".85"/></g>
+      <path class="tail" d="M-1.6 -19q-5.4-1.6-10.6 2.4q3 .2 5 1.2q-3.2 1.4-4.4 3.8q3.6-.8 6-2.4q-1.8 2.2-1.6 4.4q3-2.2 4.2-5.4z"/>
+      <path class="scarf" d="M-1.4 -11.6q-4.4-2.4-9.4-.2"/>
+      <rect class="coat" x="-3" y="-12.4" width="6" height="8.4" rx="2.4" transform="rotate(10 0 -8)"/>
+      <path class="hair" d="M-3.6 -15.6q.2-4.6 4.4-4.6t3.8 4.6q-3.8-1.8-8.2 0z"/>
+      <circle class="skin" cx=".6" cy="-15.4" r="3.4"/>
+      <path class="hair" d="M-2.9 -16.4q1.6-3.4 5.8-2.6q1.8.6 1.2 2.6q-2.6-1.6-7 0z"/>
+      <circle class="eye" cx="2" cy="-15.6" r=".5"/><circle class="blush" cx="1.4" cy="-14.3" r=".8"/><ellipse class="mouth" cx="3" cy="-13.9" rx=".45" ry=".6"/>
+      <g class="reach limb" transform="rotate(-136)"><rect class="coat" x="-1" y="-10.4" width="2" height="8.2" rx="1"/><circle class="skin" cx="0" cy="-2.3" r="1.2"/></g>
+      <g class="limb" transform="rotate(42)"><rect class="coat" x="-1" y="-10.6" width="2" height="5.4" rx="1"/></g>
     </g>
   </g>
 
-  <g class="clip" transform="translate(98 52)">
+  <g class="clip" transform="translate(98 44)">
     <g class="bob">
-      <g class="spin" transform="rotate(-22)">
-        <g transform="scale(.25) translate(-32 -24)">
-          <rect class="clip-body" x="6" y="8" width="52" height="12" rx="6"/>
-          <rect class="clip-body" x="10" y="18" width="6" height="22" rx="3"/>
-          <rect class="clip-body" x="20" y="18" width="6" height="27" rx="3"/>
-          <rect class="clip-body" x="29" y="18" width="6" height="27" rx="3"/>
-          <rect class="clip-body" x="38" y="18" width="6" height="27" rx="3"/>
-          <rect class="clip-body" x="48" y="18" width="6" height="22" rx="3"/>
-          <rect class="glint" x="12" y="11" width="40" height="3" rx="1.5"/>
+      <g class="spin" transform="rotate(-18)">
+        <g transform="scale(.33) translate(0 -6)">
+          <rect class="tooth-b" x="-1.5" y="0" width="3" height="14.5" rx="1.5" transform="translate(-18.9 -2.1) rotate(-14.7)"/><rect class="tooth-b" x="-1.5" y="0" width="3" height="14.5" rx="1.5" transform="translate(-11.3 -6.5) rotate(-8.4)"/><rect class="tooth-b" x="-1.5" y="0" width="3" height="14.5" rx="1.5" transform="translate(-3.8 -8.7) rotate(-2.7)"/><rect class="tooth-b" x="-1.5" y="0" width="3" height="14.5" rx="1.5" transform="translate(3.8 -8.7) rotate(2.7)"/><rect class="tooth-b" x="-1.5" y="0" width="3" height="14.5" rx="1.5" transform="translate(11.3 -6.5) rotate(8.4)"/><rect class="tooth-b" x="-1.5" y="0" width="3" height="14.5" rx="1.5" transform="translate(18.9 -2.1) rotate(14.7)"/>
+          <rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(-22.7 0.9) rotate(-18.2)"/><rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(-15.1 -4.6) rotate(-11.5)"/><rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(-7.6 -7.9) rotate(-5.5)"/><rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(-0.0 -9.0) rotate(-0.0)"/><rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(7.6 -7.9) rotate(5.5)"/><rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(15.1 -4.6) rotate(11.5)"/><rect class="tooth-f" x="-1.6" y="0" width="3.2" height="19" rx="1.6" transform="translate(22.7 0.9) rotate(18.2)"/>
+          <path class="spine" d="M-27 5Q0-23 27 5"/><path class="spine-top" d="M-27 5Q0-23 27 5"/><path class="glint" d="M-22 3Q-12-9-3-11"/>
         </g>
       </g>
     </g>
@@ -109,7 +128,7 @@ html.lite .cloud,html.lite .streak,html.lite .leaf{display:none}
       root.classList.toggle("lite", !!m.lite);
       root.classList.toggle("paused", !!m.paused);
       root.classList.toggle("dark", !!m.dark);
-      svg.setAttribute("viewBox", m.lite ? "44 30 72 60" : "0 0 160 90");
+      svg.setAttribute("viewBox", m.lite ? "44 28 72 62" : "0 0 160 90");
       root.classList.add("ready");
     } else if (m.scene === "ping") {
       parent.postMessage({ scene: "pong", frames: 0, work: 0 }, "*");

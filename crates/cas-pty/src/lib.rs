@@ -55,6 +55,7 @@ mod error;
 pub mod gateway_key;
 pub mod input_queue;
 pub mod opencode;
+pub mod parity;
 mod pty;
 pub mod store_isolation;
 pub mod violet_env;

@@ -3163,15 +3163,15 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .pairing-dialog-status { min-height: 1lh; color: var(--text-mid); font-size: var(--fs-meta); }
 .pairing-dialog-status:empty { display: none; }
 .thread .turn.pairing-turn { align-self: stretch; align-items: stretch; max-width: min(100%, 30rem); }
-.pairing-card { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: var(--line-width) solid var(--line-subtle); border-radius: var(--radius-container); background: var(--bg-raised); color: var(--text-hi); }
+.pairing-card { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-container); background: var(--bg-raised); color: var(--text-hi); }
 .pairing-card h3 { margin: 0; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
 .pairing-card-meta, .pairing-card-status { margin: 0; color: var(--text-mid); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .pairing-card-status:empty { display: none; }
 .pairing-link { display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-panel); font: var(--weight-regular) var(--fs-meta)/1.4 var(--font-mono); overflow-wrap: anywhere; }
-/* A QR code is dark on light in both schemes, and keeps its colours in forced colours. */
-.pairing-qr { inline-size: min(100%, 14rem); block-size: auto; justify-self: center; border-radius: var(--radius-control); forced-color-adjust: none; }
-.pairing-qr-paper { fill: white; }
-.pairing-qr-dark { fill: black; }
+/* A QR code is dark on light whatever the theme or scheme: the light colour-scheme pins the system colours to white and black, so no theme can make it unreadable. */
+.pairing-qr { color-scheme: light; inline-size: min(100%, 14rem); block-size: auto; justify-self: center; border-radius: var(--radius-control); forced-color-adjust: none; }
+.pairing-qr-paper { fill: Canvas; }
+.pairing-qr-dark { fill: CanvasText; }
 .pairing-card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .installation-technical summary { min-height: calc(var(--button-height) + var(--space-1)); padding: var(--space-2) 0; cursor: pointer; }
 .installation-technical summary:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-width); }

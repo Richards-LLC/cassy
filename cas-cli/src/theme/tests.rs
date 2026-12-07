@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
+
 use chrono::{Duration, TimeZone, Utc};
+use serde_json::{Value, json};
 
 use super::color::{Hex, ratio};
 use super::store::{Author, Intent, Owner, RevertTo, ThemeChoice, ThemeStore};
@@ -14,6 +17,8 @@ fn spec(canvas: &str, accent: &str) -> ThemeSpec {
         motion: Motion::default(),
         css: None,
         background_image: None,
+        surface: Default::default(),
+        parts: Default::default(),
     }
 }
 
@@ -109,4 +114,128 @@ fn mood_is_refused_when_off_held_or_limited() {
     let reverted = store.revert(RevertTo::Previous, Author::operator(), t0 + Duration::minutes(6)).unwrap();
     assert_eq!(reverted.current.unwrap().choice, ThemeChoice::Colourway("moss".into()));
     assert_eq!(reverted.revision, store.read().unwrap().revision);
+}
+
+/// Harbour with `patch`'s fields (`surface`, `parts`, `radius`) added to its wire form.
+fn patched(patch: Value) -> ThemeSpec {
+    let mut wire = json!({"name": "Harbour", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}});
+    wire.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+    serde_json::from_value(wire).unwrap()
+}
+
+/// The far edge of every bound still solves; the solved theme and the store
+/// keep the surface and the parts exactly as they were sent.
+#[test]
+fn surface_and_parts_ride_the_solved_theme_and_the_store() {
+    let wire = json!({
+        "surface": {
+            "radius.container": 32, "radius.control": 24, "radius.tag": 16, "radius.pill": 0, "border.width": 4, "border.rule": 6,
+            "border.style": "double", "focus.width": 6, "type.scale": 1.5, "type.leading": 2, "type.tracking": -0.02,
+            "type.weight.regular": 300, "type.weight.semibold": 900, "type.ui": "typewriter", "type.mono": "Fira Code, monospace",
+            "density": 0.8, "shadow.raised": "hard", "shadow.control": "firm", "motion.chrome": 400, "motion.reveal": 800, "icon.weight": 2,
+        },
+        "parts": {"badge.unread": {"radius.pill": 4}, "composer": {"density": 1.2, "type.scale": 0.92}},
+    });
+    let theme = solve(&patched(wire.clone())).expect("every bound's edge is legal").theme;
+    let solved = json!(theme);
+    assert_eq!((&solved["surface"], &solved["parts"]), (&wire["surface"], &wire["parts"]));
+
+    let temp = tempfile::tempdir().unwrap();
+    let at = Utc.with_ymd_and_hms(2026, 12, 6, 16, 0, 0).unwrap();
+    ThemeStore::new(temp.path()).set(ThemeChoice::Custom(theme.clone()), Author::operator(), Intent::Manual, at).unwrap();
+    let kept = ThemeStore::new(temp.path()).read().unwrap().current.unwrap().choice;
+    assert_eq!(kept, ThemeChoice::Custom(theme));
+
+    // A theme without them stores neither field, so existing theme ids do not move.
+    let plain = json!(solve(&spec("#F4F5F7", "#3B5BDB")).unwrap().theme);
+    assert!(plain.get("surface").is_none() && plain.get("parts").is_none());
+}
+
+/// Each guardrail refuses with `out_of_bounds` and names the knob (or part) to fix.
+#[test]
+fn guardrails_refuse_what_would_break_commander() {
+    let rows = [
+        (json!({"surface": {"type.scale": 0.5}}), "type.scale"),
+        (json!({"surface": {"type.scale": 2}}), "type.scale"),
+        (json!({"surface": {"type.scale": 1.2345}}), "type.scale"),
+        (json!({"surface": {"density": 0.5}}), "density"),
+        (json!({"surface": {"border.width": 0}}), "border.width"),
+        (json!({"surface": {"border.width": 9}}), "border.width"),
+        (json!({"surface": {"border.width": 2.5}}), "border.width"),
+        (json!({"surface": {"focus.width": 1}}), "focus.width"),
+        (json!({"surface": {"type.weight.regular": 150}}), "type.weight.regular"),
+        (json!({"surface": {"type.ui": "Wingdings"}}), "type.ui"),
+        (json!({"surface": {"type.ui": "Noto Color EMOJI"}}), "type.ui"),
+        (json!({"surface": {"type.ui": "Arial\"; } body { display: none"}}), "type.ui"),
+        (json!({"surface": {"type.mono": "A, B, C, D, E, F, G"}}), "type.mono"),
+        (json!({"surface": {"type.size": 1}}), "type.size"),
+        (json!({"surface": {"border.style": "wavy"}}), "border.style"),
+        (json!({"surface": {"type.scale": "1.2"}}), "type.scale"),
+        (json!({"surface": {"border.width": true}}), "border.width"),
+        (json!({"surface": {"type.ui": 3}}), "type.ui"),
+        (json!({"parts": {"nowhere": {"density": 1}}}), "nowhere"),
+        (json!({"parts": {"button": {"motion.chrome": 100}}}), "motion.chrome"),
+        (json!({"parts": {"badge.unread": {"radius.pill": 1000}}}), "radius.pill"),
+        (json!({"radius": {"container": 33, "control": 10, "tag": 6}}), "radius.container"),
+    ];
+    for (patch, knob) in rows {
+        let refusal = solve(&patched(patch.clone())).expect_err(&format!("{patch} should be refused"));
+        assert_eq!(refusal.code, RefusalCode::OutOfBounds, "{patch}");
+        assert!(refusal.message.contains(knob), "{patch}: {}", refusal.message);
+    }
+}
+
+/// Only readability, hit size and layout are guarded; the rest is the theme's taste.
+#[test]
+fn taste_is_not_refused() {
+    let rows = [
+        json!({"surface": {"radius.container": 0, "radius.control": 0, "radius.tag": 0, "radius.pill": 0}}),
+        // The legacy radius lost its ordering rule along with its narrow bounds.
+        json!({"radius": {"container": 0, "control": 0, "tag": 0}}),
+        json!({"radius": {"container": 4, "control": 24, "tag": 16}}),
+        json!({"surface": {"border.style": "dashed"}}),
+        json!({"surface": {"border.style": "double"}}),
+        json!({"surface": {"shadow.raised": "hard"}}),
+        json!({"surface": {"type.ui": "typewriter", "type.display": "serif, ui-rounded"}}),
+        json!({"surface": {"type.mono": "Fira Code, monospace"}}),
+        json!({"surface": {"icon.weight": 0.6}}),
+        json!({"surface": {"motion.reveal": 800}}),
+        json!({"surface": {"density": 1.5}}),
+        json!({"parts": {"button": {"radius.pill": 0, "shadow.control": "hard"}, "bubble.operator": {"type.ui": "slab"}}}),
+        // What the page reads the same way: 3.0 is the whole number 3, and a preset is trimmed and case-folded.
+        json!({"surface": {"border.width": 3.0, "type.ui": "  Typewriter "}}),
+    ];
+    for patch in rows {
+        if let Err(refusal) = solve(&patched(patch.clone())) {
+            panic!("{patch} was refused: {refusal}");
+        }
+    }
+}
+
+/// The table's own defaults and font presets pass the checker, and the
+/// vocabulary tells an agent every knob and part the table holds.
+#[test]
+fn the_table_agrees_with_its_checker_and_its_vocabulary() {
+    let table: Value = serde_json::from_str(include_str!("../../../hub-web/surface-tokens.json")).unwrap();
+    let vocabulary = surface::vocabulary();
+    let check = |knob: &str, value: &Value, part: Option<&str>| {
+        let knobs = BTreeMap::from([(knob.to_owned(), value.clone())]);
+        match part {
+            Some(part) => surface::check(&BTreeMap::new(), &BTreeMap::from([(part.to_owned(), knobs)])),
+            None => surface::check(&knobs, &BTreeMap::new()),
+        }
+    };
+    for (name, knob) in table["knobs"].as_object().unwrap() {
+        check(name, &knob["default"], None).unwrap_or_else(|refusal| panic!("{refusal}"));
+        assert_eq!(check(name, &knob["default"], Some("button")).is_ok(), knob["parts"] == true, "{name} on a part");
+        assert!(vocabulary.contains(name.as_str()), "{name} is missing from the vocabulary");
+    }
+    for preset in table["fonts"]["presets"].as_object().unwrap().keys() {
+        check("type.ui", &json!(preset), None).unwrap_or_else(|refusal| panic!("{refusal}"));
+        assert!(vocabulary.contains(preset.as_str()), "{preset} is missing from the vocabulary");
+    }
+    for part in table["parts"].as_object().unwrap().keys() {
+        surface::check(&BTreeMap::new(), &BTreeMap::from([(part.clone(), BTreeMap::new())])).unwrap();
+        assert!(vocabulary.contains(part.as_str()), "{part} is missing from the vocabulary");
+    }
 }

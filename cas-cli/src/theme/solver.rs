@@ -9,7 +9,7 @@
 use super::color::{Hex, Oklch, ratio};
 use super::contrast::{self, ContrastTable, Paint, SchemeTable};
 use super::{
-    Adjustment, ContrastReport, PairCheck, PairKind, Radius, Refusal, RefusalCode, Role, Scheme,
+    Adjustment, ContrastReport, PairCheck, PairKind, Refusal, RefusalCode, Role, Scheme,
     Solved, SolvedTheme, ThemeSpec, SOLVER_VERSION,
 };
 
@@ -91,6 +91,8 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
             motion: spec.motion.clone(),
             css: spec.css.clone(),
             background: None,
+            surface: spec.surface.clone(),
+            parts: spec.parts.clone(),
         },
         report,
     })
@@ -149,12 +151,8 @@ fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
             overrides[slot].push((*role, colour));
         }
     }
-    let Radius { container, control, tag } = spec.radius;
-    if !(8..=20).contains(&container) || !(4..=12).contains(&control) || !(2..=8).contains(&tag) || !(container > control && control > tag) {
-        return Err(out_of_bounds(
-            "radius must be container 8-20, control 4-12, tag 2-8 px, with container > control > tag".into(),
-        ));
-    }
+    super::surface::check_radius(&spec.radius)?;
+    super::surface::check(&spec.surface, &spec.parts)?;
     Ok(SeedColours { canvas: (canvas, canvas.oklch()), accent: (accent, accent.oklch()), overrides })
 }
 

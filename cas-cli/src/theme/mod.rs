@@ -18,6 +18,7 @@ pub mod ops;
 mod render;
 mod solver;
 pub mod store;
+mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -127,8 +128,10 @@ pub struct RoleOverrides {
     pub dark: BTreeMap<Role, String>,
 }
 
-/// Whole-pixel radii: container 8..=20, control 4..=12, tag 2..=8, and
-/// container > control > tag. The 999px pill is not themable.
+/// Whole-pixel radii, held to the bounds of the `radius.container`,
+/// `radius.control` and `radius.tag` knobs in `hub-web/surface-tokens.json`.
+/// The pill is a `surface` knob (`radius.pill`), and a surface knob replaces
+/// the field of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Radius {
@@ -210,6 +213,13 @@ pub struct ThemeSpec {
     /// 16 MB, which the CSS shows as `var(--theme-background-image)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+    /// Shape, type, density, depth, motion and icon knobs by name, each held
+    /// to the bounds in `hub-web/surface-tokens.json`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub surface: BTreeMap<String, serde_json::Value>,
+    /// The same knobs set on one named part of Commander.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
 }
 
 /// A theme's background image, kept by the hub under `theme/images/<id>`.
@@ -221,8 +231,8 @@ pub struct Background {
     pub media_type: String,
 }
 
-/// What gets stored and applied: hex, whole px and enums, plus the checked
-/// CSS and image of a theme that has them.
+/// What gets stored and applied: hex, whole px and enums, the checked surface
+/// knobs and parts, plus the checked CSS and image of a theme that has them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SolvedTheme {
@@ -238,6 +248,12 @@ pub struct SolvedTheme {
     pub css: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
+    /// The spec's surface knobs, as sent.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub surface: BTreeMap<String, serde_json::Value>,
+    /// The spec's part knobs, as sent.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
 }
 
 impl SolvedTheme {

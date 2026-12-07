@@ -36,7 +36,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** The family names a font value stands for, or undefined when it is not allowed. */
 function fontNames(value: unknown): string[] | undefined {
   if (typeof value !== "string") return undefined;
-  const preset = PRESETS[value.trim().toLowerCase()];
+  const key = value.trim().toLowerCase();
+  const preset = Object.hasOwn(PRESETS, key) ? PRESETS[key] : undefined;
   const names = preset ?? value.split(",").map(name => name.trim().replace(/ +/g, " "));
   if (names.length < 1 || names.length > table.fonts.max_names) return undefined;
   return names.every(name => GENERICS.includes(name) || (FONT_NAME.test(name) && !FONT_REFUSED.test(name))) ? names : undefined;

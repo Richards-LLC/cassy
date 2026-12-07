@@ -1987,6 +1987,10 @@ fn append_sync_status_provenance(merged: &mut Task, local: &Task, sync_id: &str,
     }
 }
 
+fn revision_reconciliation_required(entity: &str, id: &str) -> String {
+    format!("revision_reconciliation_required: {entity} {id}; inspect cas cloud conflicts --json and cas cloud queue --verbose; resolve the lifecycle or missing Cloud row before retrying")
+}
+
 impl CloudSyncer {
     /// Settle the authorship ledger for one applied entry, rule or skill
     /// (cas-3a90, GH #909).
@@ -2218,6 +2222,18 @@ impl CloudSyncer {
                 (None, None) => false,
                 _ => true,
             };
+            if local.status == TaskStatus::AwaitingMerge
+                && incoming_is_owner && !origins_differ
+                && self.queue.task_has_revision_conflict(&task.id)?
+                && (task.deliverables.delivery_cycle > local.deliverables.delivery_cycle
+                    || has_explicit_remote_reopen(&local, &task)
+                    || (task.deliverables.factory_branch_anchor != local.deliverables.factory_branch_anchor
+                        && (task.deliverables.factory_branch_anchor.is_some()
+                            || !matches!(task.status, TaskStatus::Open | TaskStatus::InProgress))))
+            {
+                self.record_task_lifecycle_conflict(&local, &task, "revision_lifecycle_conflict")?;
+                return Ok(UpsertResult::Skipped("revision_lifecycle_conflict"));
+            }
             if incoming_is_owner && !origins_differ
                 && strategy != Some(ConflictResolution::LocalWins)
                 && let Some(mut projected) = receipted_park_projection(&local, &task)
@@ -2291,10 +2307,7 @@ impl CloudSyncer {
             self.queue.park_revision_conflicts(entity, id, self.config.max_retries)
                 .map(|count| {
                     if count > 0 {
-                        result.errors.push(format!(
-                            "revision_reconciliation_required: {} {id}; inspect the sync conflict journal before retrying",
-                            entity.as_str(),
-                        ));
+                        result.errors.push(revision_reconciliation_required(entity.as_str(), id));
                     }
                 })
         };
@@ -2303,6 +2316,9 @@ impl CloudSyncer {
         }
     }
 
+    /// Returns `Updated` when settlement wrote the local row, so the pull
+    /// caller reports that applied write instead of the original skip.
+    #[allow(clippy::too_many_arguments)]
     fn settle_task_revision(
         &self,
         store: &dyn TaskStore,
@@ -2310,28 +2326,63 @@ impl CloudSyncer {
         revision: Option<i64>,
         outcome: &Result<UpsertResult, CasError>,
         incoming_is_owner: bool,
+        sync_id: &str,
+        source: &str,
         result: &mut SyncResult,
-    ) -> Result<(), CasError> {
-        if revision.is_none() { return Ok(()) }
+    ) -> Result<Option<UpsertResult>, CasError> {
+        if revision.is_none() { return Ok(None) }
         let local = store.get(&remote.id)?;
         // GH #2318: a delivery regression is a settled local-wins decision,
         // like a lifecycle timestamp. Without it a parked or closed local row
         // never adopts the cloud revision that rejected its push.
         let can_reconcile = incoming_is_owner
-            && local.origin_project == remote.origin_project
+            && local.origin_project.as_deref().zip(remote.origin_project.as_deref())
+                .is_some_and(|(local, remote)| project_ids_match(local, remote))
             && matches!(outcome, Ok(UpsertResult::Skipped(
                 "local_conflict" | "lifecycle_timestamp" | "delivery_lifecycle_event"
             )));
         // A store veto may represent an in-flight delivery, live execution or
         // a concurrent mutation. It is not a settled local-wins decision and
         // must stay an explicit conflict until that authority permits a pull.
+        let mut applied = None;
         if can_reconcile {
-            let mut merged = local.clone();
+            let replay_park = local.status == TaskStatus::AwaitingMerge
+                && self.queue.task_has_revision_conflict(&remote.id)?;
+            let adopts_remote = replay_park
+                && !matches!(remote.status, TaskStatus::Open | TaskStatus::InProgress);
+            let mut merged = if replay_park { remote.clone() } else { local.clone() };
+            if replay_park && !adopts_remote {
+                merged.status = local.status;
+                merged.branch = local.branch.clone();
+                merged.pending_verification = local.pending_verification;
+                merged.pending_worktree_merge = local.pending_worktree_merge;
+                merged.deliverables.factory_branch_anchor = local.deliverables.factory_branch_anchor.clone();
+                merged.deliverables.parked_branch = local.deliverables.parked_branch.clone();
+                merged.deliverables.parked_close_reason = local.deliverables.parked_close_reason.clone();
+                merged.deliverables.delivery_cycle = local.deliverables.delivery_cycle;
+            }
             merged.notes = merge_task_notes(&local.notes, &remote.notes);
-            if merged.notes != local.notes && store.update_from_sync(&merged, &local)?.is_none() {
-                self.queue.park_revision_conflicts(EntityType::Task, &remote.id, self.config.max_retries)?;
-                result.errors.push(format!("revision_reconciliation_required: task {}; local row changed during notes reconciliation", remote.id));
-                return Ok(());
+            if replay_park || merged.notes != local.notes {
+                if merged.status != local.status {
+                    append_sync_status_provenance(&mut merged, &local, sync_id, source);
+                }
+                let written = self.apply_task_from_sync(
+                    store, &merged, &local,
+                    if adopts_remote { "remote" } else { "merged" },
+                    "revision_settlement",
+                )?;
+                if !matches!(written, UpsertResult::Updated) {
+                    self.queue.park_revision_conflicts(EntityType::Task, &remote.id, self.config.max_retries)?;
+                    result.errors.push(revision_reconciliation_required(EntityType::Task.as_str(), &remote.id));
+                    return Ok(None);
+                }
+                if adopts_remote {
+                    result.conflicts_resolved += 1;
+                    result.conflicts_resolved_remote += 1;
+                } else {
+                    result.record_local_conflict();
+                }
+                applied = Some(UpsertResult::Updated);
             }
         }
         let team_id = crate::store::share_policy::resolve_team_id(&self.cloud_config);
@@ -2349,6 +2400,23 @@ impl CloudSyncer {
                 )?.payload)
             }, result,
         );
+        Ok(applied)
+    }
+
+    /// The cursor may already have consumed a rejected row, or Cloud may no
+    /// longer return it. Keep every unresolved identity and next action in
+    /// the pull result even after the one full reconciliation attempt.
+    fn report_task_revision_conflicts(
+        &self,
+        team_id: Option<&str>,
+        project_id: &str,
+        result: &mut SyncResult,
+    ) -> Result<(), CasError> {
+        for (id, _) in self.queue.task_revision_conflicts(team_id, project_id, self.config.max_retries)? {
+            self.queue.park_revision_conflicts(EntityType::Task, &id, self.config.max_retries)?;
+            let diagnostic = revision_reconciliation_required(EntityType::Task.as_str(), &id);
+            if !result.errors.contains(&diagnostic) { result.errors.push(diagnostic); }
+        }
         Ok(())
     }
 
@@ -2736,8 +2804,13 @@ impl CloudSyncer {
         self.refresh_project_alias_record();
 
         // Get last pull timestamp
-        let since = self.queue.get_metadata("last_pull_at")?;
+        let mut since = self.queue.get_metadata("last_pull_at")?;
         let had_prior_watermark = since.is_some();
+        if self.queue.task_revision_conflicts(None, &self.personal_push_project_id()?, self.config.max_retries)?
+            .iter().any(|(_, replay)| *replay)
+        {
+            since = None;
+        }
 
         let mut params = Vec::new();
         if let Some(since) = &since {
@@ -2905,7 +2978,7 @@ impl CloudSyncer {
                 .as_deref()
                 .is_some_and(|origin| project_ids_match(origin, &current_project_id));
             let previous_status = task_store.get(&remote_task.id).ok().map(|task| task.status);
-            let task_outcome = if web_close {
+            let mut task_outcome = if web_close {
                 reconcile_web_close(
                     task_store,
                     remote_task.clone(),
@@ -2948,20 +3021,24 @@ impl CloudSyncer {
                 }
                 Ok(())
             })?;
-            if task_outcome.is_ok() && task_proofs_restored {
-                self.settle_task_revision(task_store, &remote_task, task_revision,
-                    &task_outcome, incoming_is_owner, &mut result)?;
+            if task_outcome.is_ok() && task_proofs_restored
+                && let Some(applied) = self.settle_task_revision(task_store, &remote_task, task_revision,
+                    &task_outcome, incoming_is_owner, &task_sync_id, "personal_pull", &mut result)?
+            {
+                task_outcome = Ok(applied);
             }
             match task_outcome {
                 Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
                     result.pulled_tasks += 1;
-                    if let Some(from) = previous_status.filter(|from| *from != remote_task.status) {
+                    let applied_status = task_store.get(&remote_task.id)
+                        .map_or(remote_task.status, |task| task.status);
+                    if let Some(from) = previous_status.filter(|from| *from != applied_status) {
                         result.task_status_transitions.push(TaskStatusTransition {
                             task_id: remote_task.id,
                             project_id: current_project_id.to_string(),
                             source: "personal_pull".to_string(),
                             from,
-                            to: remote_task.status,
+                            to: applied_status,
                         });
                     }
                 }
@@ -2985,7 +3062,7 @@ impl CloudSyncer {
                 task_store,
                 current_project_id,
                 None,
-                had_prior_watermark,
+                since.is_some(),
                 &mut result,
             )?;
             Self::record_dependency_heal(&mut result, report);
@@ -2994,6 +3071,8 @@ impl CloudSyncer {
         // A quarantined task must remain unsendable after a team pull too;
         // personal pulls enforce this invariant at their tail.
         self.reassert_quarantine();
+
+        self.report_task_revision_conflicts(None, current_project_id, &mut result)?;
 
         // Process rules
         for raw_rule in body.rules.unwrap_or_default() {
@@ -3870,6 +3949,11 @@ impl CloudSyncer {
             )?,
         };
 
+        let retry_result = self.push_reconciled_tasks().unwrap_or_else(|error| SyncResult {
+            errors: vec![format!("Reconciled task push failed: {error}")],
+            ..SyncResult::default()
+        });
+
         // Combine results
         Ok(SyncResult {
             // Knowledge pages are synced by the dedicated
@@ -3878,11 +3962,11 @@ impl CloudSyncer {
             // combined result reports zero for them rather than guessing.
             pushed_knowledge_pages: 0,
             pulled_knowledge_pages: 0,
-            skipped_lww_acked: push_result.skipped_lww_acked + team_push_result.skipped_lww_acked,
+            skipped_lww_acked: push_result.skipped_lww_acked + team_push_result.skipped_lww_acked + retry_result.skipped_lww_acked,
             requeued_after_upgrade: push_result.requeued_after_upgrade
-                + team_push_result.requeued_after_upgrade,
+                + team_push_result.requeued_after_upgrade + retry_result.requeued_after_upgrade,
             pushed_entries: push_result.pushed_entries + team_push_result.pushed_entries,
-            pushed_tasks: push_result.pushed_tasks + team_push_result.pushed_tasks,
+            pushed_tasks: push_result.pushed_tasks + team_push_result.pushed_tasks + retry_result.pushed_tasks,
             pushed_rules: push_result.pushed_rules + team_push_result.pushed_rules,
             pushed_skills: push_result.pushed_skills + team_push_result.pushed_skills,
             pushed_sessions: push_result.pushed_sessions + team_push_result.pushed_sessions,
@@ -3923,10 +4007,13 @@ impl CloudSyncer {
                 push_result.errors,
                 team_push_result.errors,
                 pull_result.errors,
+                retry_result.errors,
             ]
             .concat(),
-            batches_run: push_result.batches_run + team_push_result.batches_run,
-            remaining_backlog: push_result.remaining_backlog,
+            batches_run: push_result.batches_run + team_push_result.batches_run + retry_result.batches_run,
+            remaining_backlog: if team_id.is_none() && retry_result.batches_run > 0 {
+                retry_result.remaining_backlog
+            } else { push_result.remaining_backlog },
             duration_ms: start.elapsed().as_millis() as u64,
         })
     }
@@ -4038,6 +4125,11 @@ impl CloudSyncer {
         // historical backfill.
         let since_key = team_pull_watermark_key(team_id, project_id);
         let mut since = self.queue.get_metadata(&since_key)?;
+        if self.queue.task_revision_conflicts(Some(team_id), project_id, self.config.max_retries)?
+            .iter().any(|(_, replay)| *replay)
+        {
+            since = None;
+        }
 
         // cas-581f: a host whose quarantine ledger hid rows it should have
         // pulled has a watermark past them, so an incremental pull keeps
@@ -4253,7 +4345,7 @@ impl CloudSyncer {
                     .as_deref()
                     .is_some_and(|origin| project_ids_match(origin, current_project_id));
             let previous_status = task_store.get(&remote_task.id).ok().map(|task| task.status);
-            let task_outcome = self.upsert_task_with_owner_preference(
+            let mut task_outcome = self.upsert_task_with_owner_preference(
                 task_store,
                 remote_task.clone(),
                 incoming_is_owner,
@@ -4287,20 +4379,24 @@ impl CloudSyncer {
                 }
                 Ok(())
             })?;
-            if task_outcome.is_ok() && task_proofs_restored {
-                self.settle_task_revision(task_store, &remote_task, team_task_revision,
-                    &task_outcome, incoming_is_owner, &mut result)?;
+            if task_outcome.is_ok() && task_proofs_restored
+                && let Some(applied) = self.settle_task_revision(task_store, &remote_task, team_task_revision,
+                    &task_outcome, incoming_is_owner, &task_sync_id, "team_pull", &mut result)?
+            {
+                task_outcome = Ok(applied);
             }
             match task_outcome {
                 Ok(UpsertResult::Created) | Ok(UpsertResult::Updated) => {
                     result.pulled_tasks += 1;
-                    if let Some(from) = previous_status.filter(|from| *from != remote_task.status) {
+                    let applied_status = task_store.get(&remote_task.id)
+                        .map_or(remote_task.status, |task| task.status);
+                    if let Some(from) = previous_status.filter(|from| *from != applied_status) {
                         result.task_status_transitions.push(TaskStatusTransition {
                             task_id: remote_task.id,
                             project_id: current_project_id.to_string(),
                             source: "team_pull".to_string(),
                             from,
-                            to: remote_task.status,
+                            to: applied_status,
                         });
                     }
                 }
@@ -4448,6 +4544,7 @@ impl CloudSyncer {
         for conflict in self.take_conflict_log() {
             result.record_conflict_detail(conflict);
         }
+        self.report_task_revision_conflicts(Some(team_id), project_id, &mut result)?;
         if let Err(error) = self.report_guarded_peer_closes(task_store, &mut result) {
             result
                 .errors

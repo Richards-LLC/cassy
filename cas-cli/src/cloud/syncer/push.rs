@@ -103,7 +103,7 @@ impl CloudSyncer {
         scope: PushScope,
         max_batches: usize,
     ) -> Result<SyncResult, CasError> {
-        self.push_scoped_with_sessions_and_limit(scope, &[], Some(max_batches.max(1)))
+        self.push_scoped_with_sessions_and_limit(scope, &[], Some(max_batches.max(1)), false)
     }
 
     /// Push queued changes and sessions to cloud
@@ -116,7 +116,20 @@ impl CloudSyncer {
         scope: PushScope,
         sessions: &[Session],
     ) -> Result<SyncResult, CasError> {
-        self.push_scoped_with_sessions_and_limit(scope, sessions, None)
+        self.push_scoped_with_sessions_and_limit(scope, sessions, None, false)
+    }
+
+    /// A single sync may repair a stale base after its initial push. Drain
+    /// only those reconciled task payloads, through the ordinary push guards.
+    pub(crate) fn push_reconciled_tasks(&self) -> Result<SyncResult, CasError> {
+        let team = self.cloud_config.active_team_id();
+        if self.queue.reconciled_tasks(team.as_deref(), self.config.max_retries)?.is_empty() {
+            return Ok(SyncResult::default());
+        }
+        match team.as_deref() {
+            Some(team) => self.push_reconciled_team_tasks(team),
+            None => self.push_scoped_with_sessions_and_limit(PushScope::TasksOnly, &[], None, true),
+        }
     }
 
     fn push_scoped_with_sessions_and_limit(
@@ -124,6 +137,7 @@ impl CloudSyncer {
         scope: PushScope,
         sessions: &[Session],
         max_batches: Option<usize>,
+        reconciled_only: bool,
     ) -> Result<SyncResult, CasError> {
         crate::store::detect::guard_implicit_worktree_write(
             self.queue.cas_dir(),
@@ -174,11 +188,14 @@ impl CloudSyncer {
                 break;
             }
 
-            let pending = self.queue.pushable_pending_by_type(
+            let pending = if reconciled_only {
+                let items = self.queue.reconciled_tasks(None, self.config.max_retries)?;
+                PendingByType { tasks: items.into_iter().take(batch_limit).collect(), ..Default::default() }
+            } else { self.queue.pushable_pending_by_type(
                 scope.entity_type(),
                 batch_limit,
                 self.config.max_retries,
-            )?;
+            )? };
 
             if pending.is_empty() {
                 if !sessions.is_empty() {
@@ -194,6 +211,11 @@ impl CloudSyncer {
             let before = self
                 .queue
                 .pending_count_for_entity_type(scope.entity_type(), self.config.max_retries)?;
+            if reconciled_only {
+                for item in &pending.tasks {
+                    self.queue.record_row_outcome(item.id, "retrying", None)?;
+                }
+            }
             let round = self.push_pending_batch(&pending, token);
             let round_had_errors = !round.errors.is_empty();
             result.batches_run += 1;

@@ -1,12 +1,15 @@
 //! Bounded, local execution evidence. Registry heartbeat is deliberately absent.
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use cas_mux::SupervisorCli;
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const TAIL_BYTES: u64 = 256 * 1024;
+const LONG_RECORD_PREFIX: u64 = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Liveness {
@@ -177,6 +180,121 @@ pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)>
         bytes.drain(..cut);
     }
     Some((start, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// A Codex rollout record's identity: all a turn boundary needs. A record too
+/// long to buffer is read from the file into this, skipping its body fields.
+#[derive(Deserialize, Serialize)]
+struct RolloutHeader {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timestamp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ts: Option<String>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payload: Option<PayloadHeader>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PayloadHeader {
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+}
+
+/// Visits the Codex rollout records whose text contains one of `needles`,
+/// newest first, until `visit` breaks (cas-2290). Reads backward in
+/// `TAIL_BYTES` chunks, so a turn boundary far outside the tail window is found
+/// at the cost of the turn, not the file. A record longer than a chunk is
+/// visited as its [`RolloutHeader`] fields only, read from the file when its
+/// span is known, so memory stays at two chunks. Invalid UTF-8 is decoded
+/// lossily as in [`tail_records`]; malformed JSON and a final line without its
+/// newline (still being written) are skipped.
+pub(crate) fn rev_rollout_records(
+    path: &Path,
+    needles: &[&str],
+    mut visit: impl FnMut(&Value) -> ControlFlow<()>,
+) {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return;
+    };
+    let len = metadata.len();
+    let mut pos = len;
+    let mut carry = Vec::new();
+    let mut long_line_end = None;
+    let mut unterminated = false;
+    while pos > 0 {
+        let size = pos.min(TAIL_BYTES);
+        pos -= size;
+        let mut buf = vec![0; size as usize];
+        if file.seek(SeekFrom::Start(pos)).is_err() || file.read_exact(&mut buf).is_err() {
+            return;
+        }
+        unterminated |= pos + size == len && buf.last() != Some(&b'\n');
+        buf.append(&mut carry);
+        let mut end = buf.len();
+        while let Some(newline) = buf[..end].iter().rposition(|byte| *byte == b'\n') {
+            let line = &buf[newline + 1..end];
+            let start = pos + newline as u64 + 1;
+            end = newline;
+            let record = match (std::mem::take(&mut unterminated), long_line_end.take()) {
+                (true, _) => None,
+                (false, Some(line_end)) => long_record(&mut file, start, line_end, needles),
+                (false, None) => parse_record(line, needles),
+            };
+            if record.is_some_and(|record| visit(&record).is_break()) {
+                return;
+            }
+        }
+        if end > TAIL_BYTES as usize {
+            long_line_end.get_or_insert(pos + end as u64);
+        } else {
+            carry = buf[..end].to_vec();
+        }
+    }
+    let record = match (unterminated, long_line_end) {
+        (true, _) => None,
+        (false, Some(line_end)) => long_record(&mut file, 0, line_end, needles),
+        (false, None) => parse_record(&carry, needles),
+    };
+    if let Some(record) = record {
+        let _ = visit(&record);
+    }
+}
+
+fn parse_record(line: &[u8], needles: &[&str]) -> Option<Value> {
+    let text = String::from_utf8_lossy(line);
+    needles
+        .iter()
+        .any(|needle| text.contains(*needle))
+        .then(|| serde_json::from_str(&text).ok())
+        .flatten()
+}
+
+fn long_record(
+    file: &mut std::fs::File,
+    start: u64,
+    end: u64,
+    needles: &[&str],
+) -> Option<Value> {
+    let mut prefix = vec![0; (end - start).min(LONG_RECORD_PREFIX) as usize];
+    file.seek(SeekFrom::Start(start)).ok()?;
+    file.read_exact(&mut prefix).ok()?;
+    let marked = String::from_utf8_lossy(&prefix);
+    if !needles.iter().any(|needle| marked.contains(*needle)) {
+        return None;
+    }
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let reader = std::io::BufReader::new(file.by_ref().take(end - start));
+    let header: RolloutHeader = serde_json::from_reader(reader).ok()?;
+    serde_json::to_value(header).ok()
 }
 
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {

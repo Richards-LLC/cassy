@@ -282,6 +282,8 @@ async fn concurrent_codex_workers_launch_only_after_every_trust_entry_is_read_ba
     warm_stub::warm_stub(
         &codex,
         r#"#!/bin/sh
+# Version probes run in the process cwd and still leave their receipt, but succeed.
+if [ "$1" = --version ]; then printf 'codex-cli 0.0.0-test\n'; fi
 expected="[projects.\"$(pwd)\"]"
 found=0
 while IFS= read -r line; do
@@ -293,6 +295,7 @@ while IFS= read -r line; do
     fi
 done < "$CODEX_HOME/config.toml"
 : > "$PWD/.mock-codex-launched-before-trust"
+if [ "$1" = --version ]; then exit 0; fi
 exit 23
 "#,
     );

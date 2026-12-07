@@ -8486,7 +8486,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let cas = crate::test_support::fake_cas_on_path();
             let codex = cas.bin().join("codex");
-            std::fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
             std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
             let test = format!("{}::spawn_onto_declined_delivery_starts_on_its_tip_cas_0299", module_path!().split_once("::").unwrap().1);
             let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -8741,7 +8741,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let cas = crate::test_support::fake_cas_on_path();
             let codex = cas.bin().join("codex");
-            std::fs::write(&codex, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
             std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
             let test = format!("{}::same_name_relaunch_gets_its_own_assignment_row", module_path!().split_once("::").unwrap().1);
             let output = std::process::Command::new(std::env::current_exe().unwrap())

@@ -1,6 +1,6 @@
 ---
 name: cas-commander-themes
-description: Use when the operator asks to restyle Commander (colours, corners, type, density, shadow, motion, icons, a backdrop or other CSS), a supervisor wants a mood theme, or the operator wants fireworks; drives the `theme` tool. Not for editing Strata or DESIGN.md.
+description: Use when the operator asks to restyle Commander (colours, corners, type, density, shadow, motion, icons, backdrop, CSS), a supervisor wants a mood theme, or the operator wants fireworks; drives the `theme` tool. Not for Strata or DESIGN.md.
 metadata:
   managed_by: cas
 ---

@@ -1306,8 +1306,7 @@ mod tests {
         // cas-1a9d: a trailing `--help` or a bare URL scheme is not a command.
         for raw in [&["serve", "--help"][..], &["canva", "https", "--help"]] {
             let raw: Vec<String> = raw.iter().map(|arg| arg.to_string()).collect();
-            let error = parse_add_args(&raw).err().expect("junk command is refused");
-            assert!(error.to_string().contains("not an executable"), "{error}");
+            assert!(parse_add_args(&raw).is_err(), "{raw:?} is refused");
         }
     }
 

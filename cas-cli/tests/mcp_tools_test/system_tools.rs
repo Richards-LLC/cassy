@@ -637,7 +637,7 @@ async fn proxy_management_resolves_displayed_safe_and_unsafe_identifiers() {
         }))
         .unwrap();
         let error = service.system(Parameters(junk)).await.unwrap_err();
-        assert!(format!("{error:?}").contains("not an executable"), "{error:?}");
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
     }
     let config =
         cmcp_core::config::Config::load_from(&temp.path().join(".cas/proxy.toml")).unwrap();

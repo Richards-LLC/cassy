@@ -53,21 +53,12 @@ pub(super) struct Wash {
     pub floor: f64,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct MachineAccent {
-    pub name: String,
-    pub fg: Role,
-    pub colour: Hex,
-    pub floor: f64,
-}
-
 /// Everything a theme must pass in one scheme.
 #[derive(Debug, Clone)]
 pub(super) struct SchemeTable {
     pub status: BTreeMap<String, Hex>,
     pub pairs: Vec<Pair>,
     pub washes: Vec<Wash>,
-    pub accents: Vec<MachineAccent>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,8 +118,6 @@ struct ContrastFile {
     floors: BTreeMap<String, f64>,
     pairs: Vec<PairFile>,
     washes: WashFile,
-    #[serde(rename = "machine-accents")]
-    machine_accents: AccentsFile,
 }
 
 #[derive(Deserialize)]
@@ -144,20 +133,6 @@ struct WashFile {
     floor: String,
     light: BTreeMap<String, u32>,
     dark: BTreeMap<String, u32>,
-}
-
-#[derive(Deserialize)]
-struct AccentsFile {
-    fg: String,
-    floor: String,
-    accents: Vec<AccentFile>,
-}
-
-#[derive(Deserialize)]
-struct AccentFile {
-    name: String,
-    light: String,
-    dark: String,
 }
 
 /// Object keys in file order, skipping `$`-prefixed metadata.
@@ -228,26 +203,7 @@ fn parse(tokens: &str) -> Result<Strata, String> {
                 washes.push(Wash { ink: ink.clone(), percent: *percent, field, floor: floor(&contrast.washes.floor)? });
             }
         }
-        let accent_fg = Role::from_name(&contrast.machine_accents.fg)
-            .ok_or_else(|| "machine-accents.fg is not a role".to_owned())?;
-        let accents = contrast
-            .machine_accents
-            .accents
-            .iter()
-            .map(|accent| {
-                let value = match scheme {
-                    Scheme::Light => &accent.light,
-                    Scheme::Dark => &accent.dark,
-                };
-                Ok(MachineAccent {
-                    name: accent.name.clone(),
-                    fg: accent_fg,
-                    colour: Hex::parse(value).ok_or_else(|| format!("machine accent {} is not #RRGGBB", accent.name))?,
-                    floor: floor(&contrast.machine_accents.floor)?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        Ok(SchemeTable { status, pairs, washes, accents })
+        Ok(SchemeTable { status, pairs, washes })
     };
     Ok(Strata {
         colourways: file.colourway.0,

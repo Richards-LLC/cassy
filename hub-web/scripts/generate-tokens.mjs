@@ -39,10 +39,8 @@ try {
   };
 
   // One pair list, shared with the cas theme solver (cas-cli/src/theme): the
-  // floors, the pairs, the status washes and the machine accents.
+  // floors, the pairs and the status washes.
   const contrast = strata("$contrast");
-  const accents = contrast["machine-accents"];
-  const machineAccents = accents.accents;
   const washes = contrast.washes;
   const luminance = (value) => [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255)
     .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
@@ -57,7 +55,6 @@ try {
       if (measured < floor) failures.push(`${fgName} on ${bgName}: ${measured.toFixed(2)}:1 is under ${floor}:1`);
     };
     for (const { fg, on, floor } of contrast.pairs) for (const bg of on) measure(at(fg), hex(at(fg)), at(bg), hex(at(bg)), contrast.floors[floor]);
-    for (const accent of machineAccents) measure(at(accents.fg), hex(at(accents.fg)), `machine accent ${accent.name} (${scheme})`, accent[scheme], contrast.floors[accents.floor]);
     for (const [role, percent] of Object.entries(washes[scheme])) {
       for (const field of washes.over) measure(at(role), hex(at(role)), `its ${percent}% wash over ${at(field)}`, mix(hex(at(role)), hex(at(field)), percent), contrast.floors[washes.floor]);
     }
@@ -174,7 +171,7 @@ try {
       "--state-idle": role("idle"), "--state-off": role("off"), "--color-series-neutral": role("off"),
       "--tint-warn": `color-mix(in srgb, ${role("needs-ink")} ${washes[scheme]["needs-ink"]}%, var(--tint-base))`,
       "--tint-crit": `color-mix(in srgb, ${role("danger")} ${washes[scheme].danger}%, var(--tint-base))`,
-      "--color-verdict": role("link"), "--color-action": role("action"), "--color-focus": role("action"),
+      "--color-verdict": role("link"), "--color-action": role("action"), "--color-on-action": role("on-action"), "--color-focus": role("action"),
     };
   }
   function thread(scheme) {
@@ -183,7 +180,6 @@ try {
       "--bg-terminal": "var(--dark-sunken)",
       "--canvas": "transparent", "--panel": role("surface"), "--sheet-bg": role("surface"), "--fold": role("line"),
       "--ink": role("ink"), "--ink-mid": role("ink2"), "--ink-soft": role("ink2"),
-      "--accent": role("action"), "--accent-fg": role("on-action"), "--accent-soft": role("select"),
       "--you-bg": role("action"), "--you-fg": role("on-action"),
       "--you-bubble-bg": role("you"), "--you-bubble-fg": role("on-you"),
       "--sup-bg": role("surface"), "--sup-fg": role("ink"),
@@ -205,11 +201,6 @@ try {
   const WELLS = ".terminal-mount:not(.conversation-active), .transcript, .terminal-search input, .attention-payload pre,\n.connection-log pre";
   const light = { ...common, ...colours("light"), ...thread("light") };
   const dark = { ...common, ...colours("dark"), ...thread("dark") };
-  const accentBlocks = machineAccents.map((set, index) => `/* ${index}: ${set.name} */\n`
-    + plain(`.machine-accent-${index}`, { "--accent": set.light })
-    + "@media (prefers-color-scheme: dark) {\n" + indent(plain(`.machine-accent-${index}`, { "--accent": set.dark })) + "\n}\n"
-    + plain(`html[data-scheme="light"] .machine-accent-${index}`, { "--accent": set.light })
-    + plain(`html[data-scheme="dark"] .machine-accent-${index}`, { "--accent": set.dark })).join("\n");
   // What a theme's CSS may not repaint (agent-themes.md §4): the status primitives and the fill and ink of an
   // open needs-you card. An important declaration in the first cascade layer outranks every later layer and all
   // unlayered CSS, and an anonymous layer cannot be reopened, so the theme's adopted sheet can never win here.
@@ -245,14 +236,12 @@ try {
     + block('html[data-scheme="dark"]', dark, "dark") + "\n"
     + surfaceRules
     + "@media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {\n" + indent(plain(":root, html:root[data-scheme]", { "--conversation-rail-width": "374px" })) + "\n}\n\n"
-    + accentBlocks + "\n"
     // Dialog inputs are not wells: the pairing fields are --panel fields with a
     // --line-strong edge in both schemes (styles.css dialog input).
     + `${WELLS} {\n  color-scheme: dark;\n`
     + declarations(colours("dark")) + "\n}\n\n"
     + "@media print {\n"
     + indent(block(":root, html:root[data-scheme]", { ...colours("light"), ...thread("light"), "--bg-terminal": "var(--light-sunken)" }, "light")) + "\n"
-    + machineAccents.map((set, index) => indent(plain(`.machine-accent-${index}, html[data-scheme] .machine-accent-${index}`, { "--accent": set.light }))).join("\n") + "\n"
     + indent(block(WELLS, colours("light"), "light")) + "\n}\n\n"
     + "@media (prefers-contrast: more) {\n" + indent(plain(":root, html:root[data-scheme]", {
       "--ink-mid": "color-mix(in srgb, var(--ink) 84%, var(--bg-panel))",

@@ -14,7 +14,7 @@ export function projectTitle(path: string | undefined): string | undefined {
 }
 
 const action = "var(--color-action)";
-const onAction = "var(--accent-fg)";
+const onAction = "var(--color-on-action)";
 const link = "var(--color-verdict)";
 const ribbonTint = (weight: number) => `color-mix(in srgb, ${onAction} ${weight}%, ${action})`;
 const themePaint: Record<string, string> = {

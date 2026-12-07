@@ -5098,10 +5098,9 @@ journeys:
     lands in its reply box; focus the operator moves to Raw output just after a pick stays there through the attach
     and a render round (cas-7eaf); a palette Jump by keyboard opens the conversation without leaving focus on the
     page body
-  - Pair a third machine; the others keep their colours — each machine's accent is stored when it first pairs, so
-    a new pairing (even one whose id sorts first) never re-colours the fleet, the new machine gets its own accent,
-    and the colours survive a reload; a draft survives the pair link and the reload, and once sent does not come
-    back
+  - Pair a third machine; the others keep their place — every machine's avatar wears the theme's action colour and
+    its own initial, a new pairing changes neither, and both survive a reload; a draft survives the pair link and
+    the reload, and once sent does not come back
   - Know each conversation and machine by name — the conversation header leads with the project, then "Atlas · Linux
     · patient-pelican-9", its avatar the machine's own initial; every list row's name and every palette "Jump to"
     row lead with the project, the codename first in the line beneath

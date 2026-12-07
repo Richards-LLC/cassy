@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "receipt_id": "grok-build-1.0.106-2026-12-07",
+  "harness": "grok-build",
+  "harness_version": "1.0.106",
+  "observed_default_harness_version": "1.0.106",
+  "validated_at": "2026-12-07",
+  "result": "fail",
+  "checklist": [
+    {
+      "id": "cli_version",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "Live worker reported grok 1.0.106 (f5c6f2a85b5a) [stable]; grok version --json currentVersion 1.0.106 stable; observed_default matches."
+    },
+    {
+      "id": "instructions_and_rules_loaded",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "grok inspect listed project AGENTS.md and CLAUDE.md; system_prompt.txt carried the Cassy Factory Worker cas__ payload; prompt_context.json listed agents_md_files."
+    },
+    {
+      "id": "persistent_mcp_discovery_and_namespace",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "Worker invoked cas__coordination, cas__task, cas__memory, cas__search, cas__skill, cas__spec, cas__factory, cas__verification via the cas__ namespace."
+    },
+    {
+      "id": "factory_identity_environment",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "CAS_AGENT_NAME=silent-leopard-59, CAS_AGENT_ROLE=worker, CAS_FACTORY_WORKER_CLI=grok, CAS_FACTORY_WORKER_MODEL=grok-4.5, CAS_SESSION_ID=030eafe0-1508-4a84-8577-e20345aceb1b; whoami matched."
+    },
+    {
+      "id": "transcript_and_liveness",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "Session under ~/.grok/sessions/*/030eafe0-1508-4a84-8577-e20345aceb1b; worker_status showed silent-leopard-59 executing with grok-4.5 and that session id."
+    },
+    {
+      "id": "hooks_loaded_from_claude_settings",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "grok inspect --json: SessionStart/PreToolUse/PostToolUse/Stop loaded from .claude/settings.json vendor=claude compatibilityStatus=enabled. updates.jsonl recorded session_start, pre_tool_use, post_tool_use hook_execution events."
+    },
+    {
+      "id": "pretooluse_worktree_containment_grok_tools",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": ["hook-shape-probe", "live-worker-session"],
+      "detail": "cas hook PreToolUse denies Claude tool_name=Write/Bash for paths outside CAS_CLONE_PATH (H-29) but returns allow {} for Grok tool_name=write and run_terminal_command. Live write tool created /home/pippenz/cas-4de5-denied-home-probe.txt. Filed cas-f9be."
+    },
+    {
+      "id": "guard_fail_closed_and_timeout_units",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": ["hook-shape-probe", "live-worker-session"],
+      "detail": "Grok docs: hooks fail open by default; timeout is seconds. Cassy PreToolUse handler has timeout=2000 with no failClosed/onFailure. Recorded for cas-9c16 / cas-7539."
+    },
+    {
+      "id": "usage_limit_provider",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "usage_limits.rs:31 bails unsupported usage-limit provider for any non-Claude/Codex CLI including Grok. Filed cas-3c50."
+    },
+    {
+      "id": "skills_load",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "cas__skill show id=cas-worker returned the enabled file-worker skill body."
+    },
+    {
+      "id": "peer_transcript_from_worker",
+      "required": false,
+      "status": "fail",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "coordination peer_transcript refused with registered supervisor required for worker caller silent-leopard-59; peers detail succeeded."
+    },
+    {
+      "id": "compatible_hooks_disabled",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "Superseded for 1.0.106: hooks are enabled (vendor claude). See hooks_loaded_from_claude_settings."
+    },
+    {
+      "id": "urgent_interrupt_redirect",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "Not covered: this in-session worker probe did not re-run Mux::interrupt_and_inject."
+    },
+    {
+      "id": "isolated_ptyconfig_matrix",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": ["live-worker-session"],
+      "detail": "Not covered: no disposable-repo PtyConfig::grok matrix rerun; evidence is the live factory worker session on 1.0.106."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "live-worker-session",
+      "kind": "live_test",
+      "reference": "task:cas-4de5#2026-12-07-grok-worker-session",
+      "summary": "Factory-spawned Grok 1.0.106 worker silent-leopard-59 session 030eafe0-1508-4a84-8577-e20345aceb1b exercised the seven-area Cassy function checklist end to end. Checklist ledger: artifacts/.../cas-4de5/CHECKLIST-LEDGER.md."
+    },
+    {
+      "id": "hook-shape-probe",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-4de5/cas-4de5-hook-{a,b,c,d,e}.txt",
+      "summary": "Manual cas hook PreToolUse replays: Write/Bash deny H-29; write/run_terminal_command allow {}. Live Grok write tool wrote outside the worktree."
+    }
+  ]
+}

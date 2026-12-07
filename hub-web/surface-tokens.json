@@ -79,9 +79,73 @@
     "$description": "Every stroke-width an icon's markup may carry. generate-tokens.mjs writes one rule per value that multiplies it by --icon-weight; lint-markup refuses a value not listed.",
     "strokes": [1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.2, 2.3]
   },
+  "skin": {
+    "$description": "What a theme may put on one part beyond the knobs: `skin` in `parts.<part>` holds colours, a fill, sprites and motion. Every part in `parts` exposes all four. Colours name the same roles the theme's seeds solve, and each role rebinds the tokens listed here on that part alone. A fill is a gradient and/or a pattern drawn behind the part's content. A sprite is a still image the theme ships as a data: address, placed by a named slot. A moment is a named instant (enter, hover, ...) with keyframes the theme defines, limited to opacity and transform so the compositor does the work. Nothing here changes a part's layout or loads a file. Skins cost nothing under forced colours (they are not painted) and move only when reduced motion and the device's calm switch both allow it.",
+    "colors": {
+      "surface": ["--bg-panel", "--panel", "--sheet-bg", "--sup-bg", "--tray-chip-bg", "--pin-chip-bg"],
+      "sunken": ["--bg-raised"],
+      "mark": ["--bg-hover"],
+      "select": ["--bg-active"],
+      "line": ["--line-subtle"],
+      "edge": ["--line-strong"],
+      "ink": ["--ink", "--text-hi", "--sup-fg", "--tray-chip-fg", "--pin-chip-fg"],
+      "ink2": ["--ink-mid", "--text-mid", "--ink-soft"],
+      "action": ["--color-action", "--you-bg"],
+      "on-action": ["--color-on-action", "--you-fg"],
+      "you": ["--you-bubble-bg"],
+      "on-you": ["--you-bubble-fg"]
+    },
+    "gradients": { "kinds": ["linear", "radial", "conic"], "stops": [2, 6] },
+    "patterns": {
+      "stripes": "Diagonal stripes, half the size wide.",
+      "dots": "Round dots on a grid.",
+      "grid": "A thin square grid.",
+      "checks": "A checkerboard."
+    },
+    "pattern_size": { "min": 4, "max": 64, "unit": "px" },
+    "sprites": {
+      "max_bytes": 16384,
+      "max_total_bytes": 40960,
+      "address": "^data:image/(?:png|jpeg|webp|svg\\+xml)(?:;base64)?,[A-Za-z0-9+/=%._~!*@&$:;,-]+$",
+      "slots": {
+        "mascot": { "position": "right 10px bottom 6px", "size": "auto 56px", "repeat": "no-repeat", "about": "A character or figure standing in the bottom-right corner." },
+        "seal": { "position": "right 6px top 6px", "size": "auto 22px", "repeat": "no-repeat", "about": "A small badge or stamp in the top-right corner." },
+        "corner-tl": { "position": "left 4px top 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the top-left corner." },
+        "corner-tr": { "position": "right 4px top 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the top-right corner." },
+        "corner-bl": { "position": "left 4px bottom 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the bottom-left corner." },
+        "corner-br": { "position": "right 4px bottom 4px", "size": "auto 28px", "repeat": "no-repeat", "about": "An ornament in the bottom-right corner." },
+        "edge-top": { "position": "left top", "size": "auto 10px", "repeat": "repeat-x", "about": "A strip repeated along the top edge: border art." },
+        "edge-bottom": { "position": "left bottom", "size": "auto 10px", "repeat": "repeat-x", "about": "A strip repeated along the bottom edge: border art." },
+        "tile": { "position": "0 0", "size": "auto 40px", "repeat": "repeat", "about": "A small picture repeated across the whole part, like wallpaper." },
+        "cover": { "position": "center", "size": "cover", "repeat": "no-repeat", "about": "One picture stretched over the whole part." },
+        "cursor": { "cursor": true, "about": "The pointer over the part, up to 32px square. Falls back to the normal pointer." }
+      }
+    },
+    "motion": {
+      "keyframes": { "min": 2, "max": 8 },
+      "props": {
+        "opacity": { "min": 0, "max": 1, "step": 0.001, "about": "Fade, 0 to 1." },
+        "x": { "min": -64, "max": 64, "unit": "px", "about": "Slide right (negative: left)." },
+        "y": { "min": -64, "max": 64, "unit": "px", "about": "Slide down (negative: up)." },
+        "scale": { "min": 0.5, "max": 1.5, "step": 0.001, "about": "Grow or shrink." },
+        "rotate": { "min": -45, "max": 45, "unit": "deg", "step": 0.1, "about": "Turn." }
+      },
+      "duration": { "min": 40, "max": 800, "loop_max": 8000, "loop_min": 1000, "unit": "ms" },
+      "repeat": { "max": 3 },
+      "moments": {
+        "enter": { "trigger": "", "about": "The part appears (it is drawn for the first time)." },
+        "idle": { "trigger": "", "loop": true, "about": "An ambient loop while the part is on screen; one cycle takes 1 to 8 seconds." },
+        "hover": { "trigger": ":hover", "about": "The pointer rests on the part." },
+        "press": { "trigger": ":active", "about": "The part is pressed." },
+        "new-message": { "about": "The newest message or the newest unread arrives. Only parts that name a selector for it." },
+        "success": { "about": "The part reports a success. Only parts that name a selector for it." },
+        "exit": { "about": "The part goes away; the last frame is where it ends. Only parts that name a selector for it." }
+      }
+    }
+  },
   "parts": {
     "list": { "selector": ".conversation-sidebar", "about": "The conversation list column." },
-    "list-row": { "selector": ".conversation-row", "about": "One conversation in the list." },
+    "list-row": { "selector": ".conversation-row", "moments": { "new-message": ".conversation-row:has(.conversation-unread)" }, "about": "One conversation in the list." },
     "project-card": { "selector": ".project-card", "shadow": "raised", "about": "A project's card in the list." },
     "badge.unread": { "selector": ".conversation-unread", "about": "The unread count on a row." },
     "chip.status": { "selector": ".status-chip", "about": "Status labels on cards, rows and the team." },
@@ -91,8 +155,8 @@
     "header": { "selector": ".conversation-heading", "shadow": "raised", "about": "The open conversation's header panel." },
     "context-rail": { "selector": ".conversation-context", "shadow": "raised", "about": "The context rail." },
     "thread": { "selector": ".thread", "about": "The whole message column." },
-    "bubble.supervisor": { "selector": ".thread .turn:not(.you) .bub", "shadow": "raised", "about": "The supervisor's messages." },
-    "bubble.operator": { "selector": ".thread .turn.you .bub", "shadow": "raised", "about": "Your messages." },
+    "bubble.supervisor": { "selector": ".thread .turn:not(.you) .bub", "shadow": "raised", "moments": { "new-message": ".thread .turn:not(.you):last-child .bub" }, "about": "The supervisor's messages." },
+    "bubble.operator": { "selector": ".thread .turn.you .bub", "shadow": "raised", "moments": { "new-message": ".thread .turn.you:last-child .bub" }, "about": "Your messages." },
     "composer": { "selector": ".conversation-composer", "shadow": "raised", "about": "The composer panel." },
     "field": { "selector": ".field-control", "about": "Labelled form fields." },
     "ask": { "selector": ".obj.t-a, .pinned-ask", "shadow": "raised", "about": "Needs-you question cards. Their colours stay fixed; their shape and type are yours." },
@@ -104,11 +168,15 @@
     "dialog": { "selector": "dialog", "about": "Every dialog." },
     "sheet": { "selector": ".launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet", "about": "Full sheets: new session, accounts, appearance, quality." },
     "menu": { "selector": ".accounts-menu, .fleet-ops-menu-items", "about": "Pop-up menus." },
-    "toast": { "selector": "#toast", "about": "The toast." },
+    "toast": { "selector": "#toast", "moments": { "success": "#toast:not(.failure)" }, "about": "The toast." },
     "emoji-picker": { "selector": ".emoji-picker", "about": "The emoji picker." },
     "image-viewer": { "selector": ".image-viewer", "about": "The image viewer." },
     "team": { "selector": ".team-panel", "shadow": "raised", "about": "The Team panel and its lanes." },
     "release-firework": { "selector": ".release-firework", "about": "The release celebration." },
-    "theme-chip": { "selector": ".theme-chip", "shadow": "control", "about": "The look control in the list header." }
+    "theme-chip": { "selector": ".theme-chip", "shadow": "control", "about": "The look control in the list header." },
+    "crown": { "selector": ".project-card-crown, .team-crown", "about": "The crown line: which session holds a project." },
+    "empty-state": { "selector": ".conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot", "about": "Empty states: no conversations, no attention, no sessions." },
+    "progress": { "selector": ".release-progress", "about": "A release's progress block." },
+    "loading": { "selector": ".conversation-loading, .conversation-skeleton, .launch-skeleton", "about": "Loading states: opening a conversation, the list and the launch sheet filling in." }
   }
 }

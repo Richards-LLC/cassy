@@ -844,8 +844,6 @@ html[data-scheme="dark"] {
   --rail-item-min: max(44px, calc(44 * var(--space-unit)));
   --pill-status-height: calc(24 * var(--space-unit));
   --pill-action-height: max(28px, calc(32 * var(--space-unit)));
-  --btn-h: max(28px, calc(36 * var(--space-unit)));
-  --btn-pad: var(--space-3);
 }
 
 :is(.project-card, .conversation-heading, .conversation-context, .thread .turn:not(.you) .bub, .thread .turn.you .bub, .conversation-composer, .obj.t-a, .pinned-ask, .attention-item, .code-frame, .rich-media, .rich-diagram, .rich-attachment, .rich-diff, .team-panel) {

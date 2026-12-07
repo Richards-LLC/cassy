@@ -85,6 +85,10 @@ it("names only parts whose elements exist, and the generated tokens reach every 
   for (const [name, knob] of Object.entries(KNOBS).filter(([, knob]) => knob.property.startsWith("--") && !knob.property.startsWith("--theme-"))) {
     expect(tokens, `${name}: tokens.css declares ${knob.property}`).toContain(`${knob.property}:`);
   }
+  // A part's rule outranks its components' own, so it may declare only what no component sets for itself. It once redeclared --btn-h, which put every button at 36px: the composer's 46px and the touch floor of 44px were lost.
+  const partRule = /^:is\(\.conversation-sidebar[^{]*\{([^}]*)\}/m.exec(tokens)![1];
+  const components = readdirSync(here).filter(name => name.endsWith(".css") && name !== "tokens.css").map(name => readFileSync(join(here, name), "utf8")).join("\n");
+  for (const [, property] of partRule.matchAll(/(--[\w-]+):/g)) expect(components, `${property} is set by a component, so a part's rule must not redeclare it`).not.toMatch(new RegExp(`${property}\\s*:`));
 });
 
 it("lists every knob and part in the design doc's inventory", () => {

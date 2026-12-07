@@ -115,8 +115,6 @@ try {
     "--rail-item-min": floored(44, "44px"),
     "--pill-status-height": spaced("24px"),
     "--pill-action-height": floored(28, "32px"),
-    "--btn-h": floored(28, "36px"),
-    "--btn-pad": "var(--space-3)",
   };
   const elevation = Object.fromEntries(["raised", "control"].flatMap((level) => Object.entries(surface.elevation[level]).map(([preset, text]) => [`--shadow-${level}-${preset}`, text])));
   const knobDefaults = Object.fromEntries(Object.entries(surface.knobs).filter(([, knob]) => !knob.property.startsWith("--theme-motion-")).map(([name, knob]) => [knob.property, knobText(name)]));
@@ -130,6 +128,9 @@ try {
     ...knobDefaults,
     ...elevation,
     ...derived,
+    // On :root only: .btn and its sizes set these on the element, and a part's own rule would outrank them.
+    "--btn-h": floored(28, "36px"),
+    "--btn-pad": "var(--space-3)",
     "--line-terminal": "1.35",
     "--root-font-size": "16px",
     "--shadow-overlay": strata("elevation.overlay.$value"),

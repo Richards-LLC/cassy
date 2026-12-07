@@ -336,11 +336,23 @@ impl ReviewedDelivery {
             && super::super::repository_proof::capture_repository_proof_at_target(
                 repo, &self.repository.head_commit, self.repository.anchor_commits.clone(),
             ).is_ok_and(|bound| bound.state_digest == self.repository.state_digest)
-            && self.merge_refusal(repo, task, target, None).is_none()
-            && (crate::qa_batch::satisfying_release_verdict(root, task, repo, target, anchor)
+            && self.merge_refusal(root, repo, task, target, None).is_none()
+            && self.batch_receipt_covers(root, repo, task, target, anchor)
+    }
+
+    /// A release verdict or batch QA receipt that binds this anchor to a commit on the target.
+    fn batch_receipt_covers(
+        &self,
+        root: &std::path::Path,
+        repo: &std::path::Path,
+        task: &Task,
+        target: &str,
+        anchor: &str,
+    ) -> bool {
+        crate::qa_batch::satisfying_release_verdict(root, task, repo, target, anchor)
+            .is_ok_and(|receipt| receipt.is_some())
+            || crate::qa_batch::satisfying_receipt(root, task, repo, target, anchor)
                 .is_ok_and(|receipt| receipt.is_some())
-                || crate::qa_batch::satisfying_receipt(root, task, repo, target, anchor)
-                    .is_ok_and(|receipt| receipt.is_some()))
     }
 
     /// cas-6c33 (GH2254, GH2280): an older dispatch bound the closer's own
@@ -381,6 +393,7 @@ impl ReviewedDelivery {
 
     pub(super) fn merge_refusal(
         &self,
+        root: &std::path::Path,
         repo: &std::path::Path,
         task: &Task,
         target: &str,
@@ -398,8 +411,15 @@ impl ReviewedDelivery {
         // authoritative target must contain both its identity and all its patch.
         let contained = if self.candidate.is_some() {
             // Synthetic approval never falls back to a squash receipt or bare
-            // commit ancestry when its bound source/patch check fails.
+            // commit ancestry when its bound source/patch check fails. A member
+            // that landed inside a walked batch shares its landing with sibling
+            // members and rebuilt output, so no clean merge of this candidate
+            // exists; the batch receipt that binds its anchor is its proof of
+            // landing (cas-47c2c).
             self.premerge_source_is_contained(repo, task, target, &reference)
+                || task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor|
+                    git_commit_is_ancestor(repo, anchor, &reference)
+                        && self.batch_receipt_covers(root, repo, task, target, anchor))
         } else {
             // Preserve an explicit canonical squash receipt only when its full
             // tree equals this exact verified head and it is on the authoritative

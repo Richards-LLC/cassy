@@ -8910,7 +8910,7 @@ impl CasCore {
             // Exact approved B must land, even when legacy branch selection
             // or patch-equivalence admitted its earlier merged anchor A.
             if let Some(reviewed) = reviewed_delivery.as_ref()
-                && let Some(refusal) = reviewed.merge_refusal(&close_project_root, &task, &resolved_parent_branch, req.commit_receipt.as_deref())
+                && let Some(refusal) = reviewed.merge_refusal(&self.cas_root, &close_project_root, &task, &resolved_parent_branch, req.commit_receipt.as_deref())
             {
                 return Ok(Self::tool_error(refusal));
             }
@@ -30427,10 +30427,10 @@ mod merge_state_gate_tests {
                     if row == "released-train" {
                         let mut unpublished = task.clone();
                         unpublished.deliverables.green_merge_commit = Some(candidate.proof.head_commit.clone());
-                        assert!(reviewed.merge_refusal(p, &unpublished, "main", None).is_some());
+                        assert!(reviewed.merge_refusal(&root, p, &unpublished, "main", None).is_some());
                     }
                     assert_eq!(
-                        reviewed.merge_refusal(p, &task, "main", Some(&landed)).is_none(),
+                        reviewed.merge_refusal(&root, p, &task, "main", Some(&landed)).is_none(),
                         matches!(row, "queue-landed" | "methodology-cleared" | "released-train" | "queue-target-progress" | "same-line-evolved" | "batch-target-proof" | "release-inventory-target" | "corrected-after-park" | "moved-base" | "stack-landed"), "containment guard: {row}",
                     );
                 },

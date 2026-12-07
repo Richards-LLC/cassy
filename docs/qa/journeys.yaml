@@ -5250,7 +5250,8 @@ journeys:
   - A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
   - A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
   - A scene that navigates itself away is taken away — the trusted wrapper blocks the foreign address and the header says "scene paused"
-  - Parsing and own-load-handler navigation cannot receive ports or signals at a foreign destination — no foreign request reaches the receiver, and silent frames are removed
+  - Parsing navigation cannot receive a port or signals at a foreign destination — no foreign request or port reaches the receiver, and the silent frame is removed
+  - Load-handler navigation cannot receive a port or signals at a foreign destination — no foreign request or port reaches the receiver, and the silent frame is removed
   - The scene receives only an anonymous count and the local afternoon bucket — the nested fixture receives the fixed v1 schemas without names, ids or text
   - A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
   - A real status refresh observes the merge and the cat walks — the actual producer drives the nested scene and its animation is captured

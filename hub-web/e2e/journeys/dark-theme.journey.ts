@@ -674,10 +674,7 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
     Object.assign(window, { attackPorts: received });
     addEventListener("message", event => { if (event.data?.attackPort === true) received.push(event.data); });
   });
-  for (const [name, attack] of [
-    ["Parsing navigation", 'location.href = "https://elsewhere.test/parsing"; while (true) {}'],
-    ["Load-handler navigation", 'addEventListener("load", () => { location.href = "https://elsewhere.test/onload"; });'],
-  ] as const) await journey.stage(`${name} cannot receive a port or signals at a foreign destination`, async () => {
+  const refuseNavigation = async (name: string, attack: string) => {
     theme.agentSets(sceneTheme(name, `<!doctype html><script>
       addEventListener("message", event => { if (event.ports.length) top.postMessage({attackPort:true}, "*"); });
       ${attack}</script>`), SUPERVISOR);
@@ -686,7 +683,13 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
     await expect(sceneFrame(page)).toHaveCount(0);
     expect(elsewhere, "neither attack reaches the foreign receiver").toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { attackPorts: unknown[] }).attackPorts)).toEqual([]);
-  });
+  };
+  await journey.stage("Parsing navigation cannot receive a port or signals at a foreign destination", () => refuseNavigation(
+    "Parsing navigation", 'location.href = "https://elsewhere.test/parsing"; while (true) {}',
+  ));
+  await journey.stage("Load-handler navigation cannot receive a port or signals at a foreign destination", () => refuseNavigation(
+    "Load-handler navigation", 'addEventListener("load", () => { location.href = "https://elsewhere.test/onload"; });',
+  ));
 
   await journey.stage("Foreign window and port pongs cannot keep a silent scene alive", async () => {
     theme.agentSets(sceneTheme("Forged heartbeat", `<!doctype html><script>

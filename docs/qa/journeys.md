@@ -381,12 +381,13 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 20. A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
 21. A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
 22. A scene that navigates itself away is taken away — the trusted wrapper blocks the foreign address and the silent scene is removed and the header says "scene paused"
-23. Parsing and own-load-handler navigation cannot receive ports or signals at a foreign destination — no request reaches the receiver, and silent frames are removed
-24. The scene receives only an anonymous count and the local afternoon bucket — the nested fixture receives fixed v1 shapes without names, ids or text
-25. A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
-26. A real status refresh observes the merge and the cat walks — the actual producer drives the nested scene and its animation is captured
-27. Evening changes the sky and reduced motion stills the cat — hidden tabs pause it and reduced motion stills it
-28. Foreign window and port pongs cannot keep a silent scene alive — the watchdog removes the frame despite forged telemetry
+23. Parsing navigation cannot receive a port or signals at a foreign destination — no foreign request or port reaches the receiver, and the silent frame is removed
+24. Load-handler navigation cannot receive a port or signals at a foreign destination — no foreign request or port reaches the receiver, and the silent frame is removed
+25. The scene receives only an anonymous count and the local afternoon bucket — the nested fixture receives fixed v1 shapes without names, ids or text
+26. A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
+27. A real status refresh observes the merge and the cat walks — the actual producer drives the nested scene and its animation is captured
+28. Evening changes the sky and reduced motion stills the cat — hidden tabs pause it and reduced motion stills it
+29. Foreign window and port pongs cannot keep a silent scene alive — the watchdog removes the frame despite forged telemetry
 
 #### Expected experience
 

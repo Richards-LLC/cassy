@@ -13,5 +13,30 @@
   },
   "radius": { "container": 32, "control": 24, "tag": 18 },
   "shadow": "firm",
-  "motion": { "pace": "standard", "easing": "standard", "effects": [] }
+  "motion": { "pace": "standard", "easing": "standard", "effects": [] },
+  "surface": {
+    "radius.container": 32,
+    "radius.control": 24,
+    "radius.tag": 16,
+    "radius.pill": 8,
+    "border.width": 3,
+    "border.rule": 5,
+    "border.style": "dashed",
+    "focus.width": 5,
+    "type.scale": 1.25,
+    "type.leading": 1.7,
+    "type.tracking": 0.12,
+    "type.weight.regular": 300,
+    "type.weight.medium": 700,
+    "type.weight.semibold": 800,
+    "type.ui": "serif",
+    "type.mono": "mono",
+    "type.display": "slab",
+    "density": 1.3,
+    "shadow.raised": "hard",
+    "shadow.control": "soft",
+    "motion.chrome": 300,
+    "motion.reveal": 500,
+    "icon.weight": 1.6
+  }
 }

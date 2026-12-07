@@ -1,3 +1,0 @@
-### Fixed — Peer messages
-
-- **Peer supervisors name the user they act for** — Was: a supervisor acting for another team member reached yours with the same "peer supervisor" envelope as your own machine's, so it passed for your own peer. Now: it arrives as "Supervisor X@machine acting for <user> (another member of this team, not you)" with `user=` on the message tag, its blocker reads as an ask and never drives parks, answers or build routes, and merging or adopting a delivery from that user's agent is refused until the operator records a recovery decision for the task's epic. `coordination peers` lists other users' supervisors last, under their own heading. Needs the Cassy Cloud change that returns the sender's user; without it messages arrive as before.

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
-use super::library::{local_background, require_portable};
+use super::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, local_background, require_portable};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
     Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
@@ -451,13 +451,19 @@ const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::af
 "#;
 
 /// The first scene: a steel-blue claw clip tumbling across a windy sky with a
-/// small person chasing it. It is the example a preview can start from, and
-/// the file Commander's scene rails are written against (hub-web/src/scene-layer.ts).
+/// small person chasing it, all CSS transform animation. It is the example a
+/// preview can start from, and the file Commander's scene rails are written
+/// against (hub-web/src/scene-layer.ts).
 const BLUSTERY_DAY_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-web/scenes/claw-clip.html"));
+
+/// The second scene: a person with a red umbrella walking into slanted rain and
+/// hopping puddles, drawn on a canvas, so it is the example that reports honest
+/// `work` in its pong.
+const RAIN_WALK_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-web/scenes/rain-walk.html"));
 
 /// Panels a scene can show through: the theme's own css makes them translucent,
 /// since Commander paints nothing over a scene that the theme did not open.
-const BLUSTERY_DAY_PANELS: &str = ".conversation-context, .conversation-context > *, .conversation-heading, .conversation-composer {
+const SCENE_PANELS: &str = ".conversation-context, .conversation-context > *, .conversation-heading, .conversation-composer {
   background: color-mix(in oklab, var(--bg-panel) 60%, transparent) !important;
 }
 ";
@@ -506,7 +512,7 @@ fn vocabulary() -> Value {
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
-            "scene": "optional, one self-contained HTML document of up to 100,000 bytes: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. See `scene`",
+            "scene": format!("optional, one self-contained HTML document of up to 100,000 bytes locally: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
         },
         "css": {
@@ -556,8 +562,17 @@ fn vocabulary() -> Value {
             "radius": {"container": 14, "control": 8, "tag": 4},
             "shadow": "soft",
             "motion": {"pace": "standard", "easing": "gentle", "effects": ["crossfade"]},
-            "css": BLUSTERY_DAY_PANELS,
+            "css": SCENE_PANELS,
             "scene": BLUSTERY_DAY_SCENE,
+        },
+        "example_with_weather": {
+            "name": "Rainy walk",
+            "seeds": {"canvas": "#DDE6EC", "accent": "#2E7D8C"},
+            "radius": {"container": 14, "control": 8, "tag": 4},
+            "shadow": "soft",
+            "motion": {"pace": "standard", "easing": "gentle", "effects": ["crossfade"]},
+            "css": SCENE_PANELS,
+            "scene": RAIN_WALK_SCENE,
         },
     })
 }
@@ -638,25 +653,28 @@ mod tests {
         assert_eq!(themes.read(at(37)).unwrap()["current"]["choice"]["custom"]["css"], ROSE_WAVES);
     }
 
-    /// The scene the vocabulary offers is a spec that previews as written, and
-    /// like css it is set only from a preview that was photographed.
+    /// Both scenes the vocabulary offers are specs that preview as written, and
+    /// like css each is set only from a preview that was photographed.
     #[test]
-    fn the_example_scene_previews_as_written_and_is_never_set_unseen() {
-        let temp = tempfile::tempdir().unwrap();
-        let themes = Themes::new(temp.path());
+    fn the_example_scenes_preview_as_written_and_are_never_set_unseen() {
         let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
         let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable: Vec::new() });
-        let example = vocabulary()["example_with_scene"].clone();
 
-        let unseen = themes.preview_with(example.clone(), at(0), no_browser).unwrap();
-        assert_eq!(unseen.summary()["theme"]["scene"], format!("{} bytes, as sent", BLUSTERY_DAY_SCENE.len()));
-        assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(1))), RefusalCode::PreviewRequired);
+        for (key, scene) in [("example_with_scene", BLUSTERY_DAY_SCENE), ("example_with_weather", RAIN_WALK_SCENE)] {
+            let temp = tempfile::tempdir().unwrap();
+            let themes = Themes::new(temp.path());
+            let example = vocabulary()[key].clone();
 
-        let seen = themes.preview_with(example, at(2), looked).unwrap();
-        assert_eq!(seen.preview_id, unseen.preview_id);
-        let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(3)).unwrap();
-        assert_eq!(set["seen_captures"], true);
-        assert_eq!(themes.read(at(3)).unwrap()["current"]["choice"]["custom"]["scene"], BLUSTERY_DAY_SCENE);
+            let unseen = themes.preview_with(example.clone(), at(0), no_browser).unwrap();
+            assert_eq!(unseen.summary()["theme"]["scene"], format!("{} bytes, as sent", scene.len()), "{key}");
+            assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(1))), RefusalCode::PreviewRequired, "{key}");
+
+            let seen = themes.preview_with(example, at(2), looked).unwrap();
+            assert_eq!(seen.preview_id, unseen.preview_id, "{key}");
+            let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(3)).unwrap();
+            assert_eq!(set["seen_captures"], true, "{key}");
+            assert_eq!(themes.read(at(3)).unwrap()["current"]["choice"]["custom"]["scene"], scene, "{key}");
+        }
     }
 
     #[test]

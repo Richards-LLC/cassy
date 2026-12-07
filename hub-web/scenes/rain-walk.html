@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rainy walk</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:linear-gradient(#b4c6d6,#dde6ee)}
+html.dark body{background:linear-gradient(#090f17,#1b2a3a)}
+canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<canvas></canvas>
+<script>
+(function () {
+  var cv = document.querySelector("canvas"), g = cv.getContext("2d");
+  var bg = document.createElement("canvas"), b = bg.getContext("2d"); // the street, drawn once per size and scheme
+  var root = document.documentElement;
+  // Until the first state arrives the scene is a still frame, and it stays one whenever Commander says still.
+  var S = { still: true, lite: false, paused: false, dark: false };
+  var W = 0, H = 0, u = 8, dpr = 1, gy = 0;      // the window, one world unit in px, the pavement line
+  var SLANT = 0.22, SPEED = 8;                    // rain leans left; she walks 8 units a second, into it
+  var puddles = [], drops = [], bits = [], rings = [];
+  var x = 0, clock = 0, raf = 0, last = 0, seed = 1, splashed = -9;
+  var cx = 0, cy = 0, frames = 0, work = 0;       // the umbrella's centre; what the heartbeat reports
+
+  function rnd() { seed = seed * 16807 % 2147483647; return seed / 2147483647; }
+  function pick(list) { return list[Math.floor(rnd() * list.length)]; }
+  function pal() {
+    return S.dark
+      ? { far: "#142030", houses: ["#1f2b3a", "#243040", "#1d2f35", "#2b2536"], roof: "#111924", lit: "rgba(255,206,120,.42)", road: ["#141d28", "#0b1118"], curb: "#27364a", rain: "rgba(184,210,232,.42)", puddle: "rgba(110,140,172,.30)", ring: "190,215,235", cloud: "rgba(5,9,14,.4)" }
+      : { far: "#cbd7e1", houses: ["#e2cdc8", "#ded5c0", "#cddbcd", "#ced4e6"], roof: "#c0ccd8", lit: "rgba(255,244,214,.55)", road: ["#cdd7e0", "#bcc8d3"], curb: "#d6dee6", rain: "rgba(78,104,130,.42)", puddle: "rgba(240,246,252,.6)", ring: "250,252,255", cloud: "rgba(150,168,184,.28)" };
+  }
+
+  function fit() {
+    if (!window.innerWidth || !window.innerHeight) return;
+    dpr = S.lite ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    [cv, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); });
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); b.setTransform(dpr, 0, 0, dpr, 0, 0);
+    u = Math.max(4.6, Math.min(W, H * 1.7) / 160 * (S.lite ? 1.8 : 1));
+    gy = H * 0.84;
+    puddles = S.lite ? [W * 0.58] : [W * 0.26, W * 0.55, W * 0.84];
+    seed = 5; drops = [];
+    for (var i = 0, n = Math.max(30, Math.min(260, Math.round(W * H / (S.lite ? 7500 : 5000)))); i < n; i++) {
+      var near = rnd() < 0.45;
+      drops.push({ x: rnd() * (W + H * SLANT), y: rnd() * H, v: (near ? 92 : 56) * u * (0.85 + rnd() * 0.3), l: (near ? 2.2 : 1.4) * u, near: near, land: gy + rnd() * (H - gy) * 0.9 });
+    }
+    street();
+    sync();
+  }
+
+  function street() {
+    var p = pal(), i, j, n;
+    seed = 11; b.clearRect(0, 0, W, H);
+    b.fillStyle = p.cloud;
+    for (i = 0; i < 6; i++) { b.beginPath(); b.ellipse(W * (0.1 + 0.17 * i), H * 0.04, W * 0.14, H * 0.07, 0, 0, 7); b.fill(); }
+    // far blocks, then near houses, each with a few windows lit when it is dark
+    for (i = -1; i < W; i += n) {
+      n = (5 + rnd() * 6) * u; var h = (9 + rnd() * 17) * u;
+      b.fillStyle = p.far; b.fillRect(i, gy - h, n, h);
+      for (j = 0; j < 14; j++) { if (rnd() < 0.3 && S.dark && i > W * 0.5) { b.fillStyle = p.lit; b.fillRect(i + (0.7 + (j % 3) * 2.1) * u, gy - h + (1 + Math.floor(j / 3) * 3) * u, 1.1 * u, 1.5 * u); } }
+    }
+    for (i = -2 * u; i < W; i += n + (1 + rnd() * 5) * u) {
+      n = (7 + rnd() * 5) * u; var hh = (5 + rnd() * 4) * u;
+      b.fillStyle = pick(p.houses); b.fillRect(i, gy - hh, n, hh);
+      b.fillStyle = p.roof; b.beginPath(); b.moveTo(i - 0.6 * u, gy - hh); b.lineTo(i + n / 2, gy - hh - 3.2 * u); b.lineTo(i + n + 0.6 * u, gy - hh); b.fill();
+      for (j = 0; j < 2; j++) { b.fillStyle = S.dark && i > W * 0.5 && rnd() < 0.6 ? p.lit : "rgba(40,58,78,.28)"; b.fillRect(i + (1.4 + j * 3.6) * u, gy - hh + 1.6 * u, 1.8 * u, 2.1 * u); }
+    }
+    var road = b.createLinearGradient(0, gy, 0, H); road.addColorStop(0, p.road[0]); road.addColorStop(1, p.road[1]);
+    b.fillStyle = road; b.fillRect(0, gy - 0.4 * u, W, H);
+    b.fillStyle = p.curb; b.fillRect(0, gy - 0.4 * u, W, 0.35 * u);
+    // a street lamp: lit and glowing in the dark, only a silhouette by day
+    var lx = W * (S.lite ? 0.86 : 0.88), top = gy - 22 * u;
+    if (S.dark) {
+      var glow = b.createRadialGradient(lx - 3 * u, top, 0, lx - 3 * u, top, 24 * u);
+      glow.addColorStop(0, "rgba(255,214,140,.5)"); glow.addColorStop(1, "rgba(255,214,140,0)");
+      b.fillStyle = glow; b.fillRect(lx - 28 * u, top - 24 * u, 56 * u, 56 * u);
+    }
+    b.strokeStyle = S.dark ? "#2d3a4d" : "#56667a"; b.lineWidth = 0.7 * u; b.lineCap = "round";
+    b.beginPath(); b.moveTo(lx, gy); b.lineTo(lx, top); b.quadraticCurveTo(lx, top - 3 * u, lx - 3.4 * u, top - 2.6 * u); b.stroke();
+    b.fillStyle = S.dark ? "#ffe2a6" : "#7d8b9b"; b.beginPath(); b.ellipse(lx - 3.6 * u, top - 2 * u, 1.5 * u, 0.9 * u, 0, 0, 7); b.fill();
+    puddles.forEach(function (px) {
+      b.fillStyle = p.puddle; b.beginPath(); b.ellipse(px, gy + 1.1 * u, 7 * u, 1.3 * u, 0, 0, 7); b.fill();
+    });
+  }
+
+  // One walk cycle's pose is a function of how far she has gone; a hop clears each puddle.
+  function lift() {
+    for (var i = 0; i < puddles.length; i++) {
+      var f = (x - (puddles[i] - 6 * u)) / (6 * u);
+      if (f > 0 && f < 1) return Math.sin(Math.PI * f) * 4.4 * u;
+    }
+    return 0;
+  }
+  function splash(px) {
+    splashed = clock;
+    rings.push({ x: px, y: gy + 1.1 * u, age: 0, k: 1 }, { x: px + u, y: gy + 1.2 * u, age: -0.14, k: 0.7 });
+    if (S.lite) return;
+    for (var i = 0; i < 8; i++) bits.push({ x: px + (rnd() - 0.5) * 3 * u, y: gy + 0.6 * u, vx: (rnd() - 0.4) * 15 * u, vy: -(13 + rnd() * 9) * u, life: 0.8 });
+  }
+  function moveBits(dt) {
+    bits = bits.filter(function (q) { q.vy += 58 * u * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; return q.life > 0 && q.y < gy + 1.2 * u; });
+  }
+
+  function step(dt) {
+    clock += dt;
+    var before = x; x += SPEED * u * dt;
+    if (x > W + 12 * u) x = -12 * u;
+    puddles.forEach(function (px) { if (before < px && x >= px) splash(px); });
+    drops.forEach(function (d) {
+      d.y += d.v * dt; d.x -= d.v * SLANT * dt;
+      if (d.y > d.land) {
+        if (d.near && rings.length < 20 && rnd() < 0.3) rings.push({ x: d.x, y: d.y, age: 0, k: 0.45 });
+        d.y = -d.l; d.x = rnd() * (W + H * SLANT); d.land = gy + rnd() * (H - gy) * 0.9;
+      }
+    });
+    if (!S.lite && bits.length < 16 && rnd() < dt * 10) {   // beads shaken off the umbrella's rim
+      bits.push({ x: cx + (rnd() < 0.5 ? -1 : 1) * 11 * u, y: cy + 0.4 * u, vx: -SLANT * 6 * u, vy: 2 * u, life: 1.2 });
+    }
+    moveBits(dt);
+    rings = rings.filter(function (r) { r.age += dt; return r.age < 0.9; });
+  }
+
+  function leg(a, boot) {
+    g.save(); g.translate(0, -5.2); g.rotate(a);
+    g.strokeStyle = "#2c3e57"; g.lineWidth = 2.1; g.beginPath(); g.moveTo(0, 0); g.lineTo(0, 4.4); g.stroke();
+    g.fillStyle = boot; g.beginPath(); g.ellipse(0.7, 5, 1.8, 1, 0, 0, 7); g.fill();
+    g.restore();
+  }
+  function person(px, fy, swing, air, joy) {
+    g.save(); g.translate(px, fy); g.scale(u, u); g.lineCap = "round"; g.lineJoin = "round";
+    leg(air ? -0.55 : -swing, "#b83e3e"); leg(air ? 0.95 : swing, "#d4504e");
+    // her hair streams back: she walks into the wind
+    g.fillStyle = "#2a2430"; g.beginPath(); g.moveTo(-1.6, -19);
+    var fl = Math.sin(clock * 13) * 0.5;
+    g.quadraticCurveTo(-6, -19.5, -10.2, -16.4 + fl); g.quadraticCurveTo(-7, -16.1, -5.4, -15.2); g.quadraticCurveTo(-8, -14.3, -9, -12.2 - fl); g.quadraticCurveTo(-5.4, -13.6, -3.6, -14.6); g.fill();
+    g.fillStyle = "#f2b632"; g.save(); g.translate(0, -8); g.rotate(0.1); g.beginPath();
+    g.moveTo(-2.6, -4.4); g.lineTo(2.6, -4.4); g.quadraticCurveTo(3.5, -1.4, 4.2, 4); g.lineTo(-4.2, 4); g.quadraticCurveTo(-3.5, -1.4, -2.6, -4.4); g.fill(); g.restore();
+    // the free arm
+    g.strokeStyle = "#e6a928"; g.lineWidth = 1.8; g.beginPath(); g.moveTo(-0.6, -11); g.lineTo(-2 - swing * 1.8, -7.2); g.stroke();
+    g.fillStyle = "#f6cfae"; g.beginPath(); g.arc(0.5, -15.5, 3.3, 0, 7); g.fill();
+    g.fillStyle = "#2a2430"; g.beginPath(); g.moveTo(-2.9, -16); g.quadraticCurveTo(-1.8, -20, 1.6, -19.2); g.quadraticCurveTo(4.4, -18.6, 3.8, -16.2); g.quadraticCurveTo(1.4, -17.6, -2.9, -16); g.fill();
+    g.fillStyle = "rgba(240,140,134,.6)"; g.beginPath(); g.arc(1.4, -14.2, 0.8, 0, 7); g.fill();
+    g.strokeStyle = "#2a2430"; g.fillStyle = "#2a2430"; g.lineWidth = 0.45;
+    if (joy) { g.beginPath(); g.arc(2.1, -15.4, 0.55, Math.PI, 0); g.stroke(); g.fillStyle = "#b2493f"; g.beginPath(); g.ellipse(3, -13.7, 0.55, 0.7, 0, 0, 7); g.fill(); }
+    else { g.beginPath(); g.arc(2.1, -15.6, 0.5, 0, 7); g.fill(); g.beginPath(); g.arc(2.9, -13.8, 0.7, 0.2, 2.9); g.stroke(); }
+    // the umbrella, tipped into the rain; its pole is in her raised hand
+    var tilt = 0.16 + Math.sin(clock * 2.3) * 0.03;
+    g.save(); g.translate(3.4, -13.6); g.rotate(tilt);
+    g.strokeStyle = "#e6a928"; g.lineWidth = 1.8; g.beginPath(); g.moveTo(-2.4, 2.2); g.lineTo(0, 0); g.stroke();
+    g.fillStyle = "#f6cfae"; g.beginPath(); g.arc(0, 0.2, 1.1, 0, 7); g.fill();
+    g.strokeStyle = "#5b4a45"; g.lineWidth = 0.5; g.beginPath(); g.moveTo(0, 1.2); g.lineTo(0, -14.4); g.stroke();
+    g.fillStyle = "#e0554f"; g.beginPath(); g.moveTo(-12, -7.4);
+    g.quadraticCurveTo(0, -21.6, 12, -7.4);
+    for (var k = 0; k < 6; k++) g.quadraticCurveTo(12 - k * 4 - 2, -5.9, 12 - (k + 1) * 4, -7.4);
+    g.fill();
+    g.strokeStyle = "rgba(120,28,28,.35)"; g.lineWidth = 0.35; g.beginPath();
+    for (k = 1; k < 6; k++) { g.moveTo(0, -14.1); g.quadraticCurveTo(-12 + k * 4 - (k - 3) * 1.6, -11, -12 + k * 4, -7.4); }
+    g.stroke();
+    g.restore(); g.restore();
+  }
+
+  function frame(joy) {
+    var fy = gy - lift(), walking = lift() === 0 ? Math.abs(Math.sin(x / (3.1 * u) * Math.PI)) * 0.35 * u : 0;
+    var tilt = 0.16 + Math.sin(clock * 2.3) * 0.03;
+    cx = x + (3.4 + 7 * Math.sin(tilt)) * u; cy = fy - walking - (13.6 + 7 * Math.cos(tilt)) * u;
+    var p = pal(), rx = 11.5 * u;
+    g.clearRect(0, 0, W, H);
+    g.drawImage(bg, 0, 0, W, H);
+    rings.forEach(function (r) {
+      if (r.age < 0) return;
+      g.strokeStyle = "rgba(" + p.ring + "," + (0.7 * (1 - r.age / 0.9)).toFixed(2) + ")"; g.lineWidth = Math.max(1, 0.14 * u);
+      g.beginPath(); g.ellipse(r.x, r.y, (0.4 + r.age * 3.6) * u * r.k, (0.4 + r.age * 3.6) * u * r.k * 0.26, 0, 0, 7); g.stroke();
+    });
+    [false, true].forEach(function (near) {
+      g.strokeStyle = p.rain; g.lineWidth = Math.max(1, (near ? 0.16 : 0.1) * u); g.globalAlpha = near ? 1 : 0.6; g.beginPath();
+      drops.forEach(function (d) {
+        if (d.near !== near || (d.y > cy - 0.3 * u && Math.abs(d.x + (d.y - cy) * SLANT - cx) < rx)) return; // dry under the umbrella
+        g.moveTo(d.x, d.y); g.lineTo(d.x - d.l * SLANT, d.y + d.l);
+      });
+      g.stroke();
+    });
+    g.globalAlpha = 1;
+    person(x, fy - walking, Math.sin(x / (3.1 * u) * 2 * Math.PI) * 0.6, lift() > 0, joy);
+    g.fillStyle = p.ring ? "rgba(" + p.ring + ",.85)" : "#fff";
+    bits.forEach(function (q) { g.beginPath(); g.arc(q.x, q.y, 0.3 * u, 0, 7); g.fill(); });
+  }
+
+  // The one still frame: just after she lands in the last puddle, the splash in the air.
+  function still() {
+    var at = puddles[puddles.length - 1];
+    seed = 9; clock = 0.4; x = at + 2 * u; rings = []; bits = [];
+    splash(at); rings[0].age = 0.3; rings[1].age = 0.12;
+    for (var i = 0; i < 14; i++) rings.push({ x: rnd() * W, y: gy + (0.4 + rnd() * 0.5) * (H - gy), age: rnd() * 0.6, k: 0.5 });
+    moveBits(0.2);
+    frame(true);
+  }
+
+  function tick(now) {
+    raf = requestAnimationFrame(tick);
+    if (S.lite && now - last < 32) return;          // a phone gets about 30 frames a second
+    var dt = last ? Math.min((now - last) / 1000, 0.1) : 0; last = now;
+    var t = performance.now();
+    step(dt); frame(lift() > 0 || clock - splashed < 0.7);
+    work += performance.now() - t; frames++;
+  }
+  function sync() {
+    cancelAnimationFrame(raf); raf = 0;
+    if (S.still) still();
+    else if (!S.paused) { last = 0; raf = requestAnimationFrame(tick); }
+  }
+
+  addEventListener("message", function hello(event) {
+    if (event.source !== parent || event.data?.scene !== "hello" || event.data.version !== 1 || event.ports.length !== 1) return;
+    removeEventListener("message", hello);
+    var port = event.ports[0];
+    port.onmessage = function (event) {
+      var m = event.data;
+      if (!m || typeof m !== "object") return;
+      if (m.scene === "state") {
+        var relayout = !!m.lite !== S.lite, repaint = !!m.dark !== S.dark;
+        S.still = !!m.still; S.lite = !!m.lite; S.paused = !!m.paused; S.dark = !!m.dark;
+        root.classList.toggle("dark", S.dark);
+        if (relayout || !W) fit(); else { if (repaint) street(); sync(); }
+      } else if (m.scene === "ping") {
+        port.postMessage({ scene: "pong", frames: frames, work: work });
+        frames = 0; work = 0;
+      }
+    };
+    port.start();
+  });
+  addEventListener("resize", fit);
+  fit();
+})();
+</script>
+</body>
+</html>

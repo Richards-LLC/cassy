@@ -3302,8 +3302,8 @@ bug_families:
     journeys: [FACTORY-SPAWN]
   release-cut-keeps-invoking-checkout:
     title: A release cut leaves the operator's checkout on its branch, and a drifted main checkout is moved or reported at startup
-    statement: scripts/release.sh cut from main prepares the release branch in a temporary worktree, so the invoking checkout stays on main with no new files and untracked docs/release-reports ride the release commit. A session start moves a clean main checkout that is on another branch or behind origin onto origin/main; a dirty or diverged one is left as is with one notice naming its branch and commits behind.
-    tasks: [cas-57f2]
+    statement: scripts/release.sh cut from main prepares the release branch in a temporary worktree, so the invoking checkout stays on main with no new files. Untracked files that release admission accepts for the version being cut, such as its own docs/release-reports, ride the release commit; any other untracked file, such as an earlier version's report, stays where it is with one notice. A session start moves a clean main checkout that is on another branch or behind origin onto origin/main; a dirty or diverged one is left as is with one notice naming its branch and commits behind.
+    tasks: [cas-57f2, cas-89b7]
     journeys: [CLI-RELEASE]
   supervisor-restart-successor:
     title: A supervisor restart leaves one live owner for its verification dispatches and waits
@@ -3517,6 +3517,11 @@ bug_families:
     tasks: [cas-3d05]
     invariants: [HUB-J22-GOAL, HUB-J4-IMAGE-INSPECTION]
     journeys: [HUB-J22, HUB-J4]
+  native-batch-journey-captures:
+    title: Paired Commander states need native journey captures in production batch ledgers
+    statement: Every required journey has its own PASS capture bound to the candidate build, original run time and passing native test result; shell captures cannot stand for paired protocol states.
+    tasks: [cas-1c43]
+    journeys: [FACTORY-QA-RECEIPT, HUB-J4, HUB-J5, HUB-J13, HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -5254,6 +5259,7 @@ journeys:
   - hub-web/src/scene-layer.ts
   - hub-web/scenes/daylight-sky.html
   - hub-web/scenes/claw-clip.html
+  - hub-web/scenes/rain-walk.html
   - hub-web/test/scene-channel.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css

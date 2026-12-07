@@ -1,3 +1,0 @@
-### Added — Skills
-
-- **`cas-memory-audit` finds outdated memories and archives them reversibly** — Was: checking a project's memories for stale, superseded or off-project entries meant reading them by hand, with no fixed classes, no evidence standard and no way to undo a cleanup. Now: the builtin skill classifies every memory as keep, outdated (citing the file, version or command output that shows the claim false), ephemeral, off-project, duplicate or unsure; surfaces plaintext secrets and conflicts with AGENTS.md or CLAUDE.md as separate operator decisions; reports a dry-run table with ID lists; and archives only what the operator approves, with the ID list kept so `memory action=unarchive` undoes it. `cas-memory-management` now points to it.

@@ -21,7 +21,8 @@ pub enum FixyCommands {
     Workspaces,
     /// Write linked tasks' status changes, close notes and queued reports to
     /// Fixy, then create or update a task for each Fixy item assigned to you
-    /// in this project's Fixy project
+    /// in this project's Fixy project, except Done items; a Draft item's task
+    /// is held out of ready
     Sync,
     /// Attach a SOW delivery report PDF to the Fixy item a task is linked to,
     /// replacing an attachment of the same name; a failure retries on the

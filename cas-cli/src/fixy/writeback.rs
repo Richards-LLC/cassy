@@ -60,7 +60,7 @@ impl Role {
     }
 
     /// Normalized IDs or names of a custom status that plays this role.
-    fn aliases(self) -> &'static [&'static str] {
+    pub(super) fn aliases(self) -> &'static [&'static str] {
         match self {
             Self::Todo => &["todo", "open", "backlog"],
             Self::InProgress => &["inprogress", "doing", "started"],
@@ -255,15 +255,7 @@ pub(super) fn status_id(
     role: Role,
     cache: &mut BTreeMap<String, Vec<WorkspaceStatus>>,
 ) -> anyhow::Result<String> {
-    if !cache.contains_key(workspace) {
-        let found = client
-            .workspaces()?
-            .into_iter()
-            .find(|found| found.uid == workspace)
-            .with_context(|| format!("Fixy workspace {workspace} is not accessible"))?;
-        cache.insert(workspace.to_owned(), found.workspace_statuses);
-    }
-    let statuses = &cache[workspace];
+    let statuses = statuses(client, workspace, cache)?;
     if statuses.is_empty() {
         return Ok(role.fallback().to_owned());
     }
@@ -272,6 +264,38 @@ pub(super) fn status_id(
         .find(|status| role.aliases().contains(&normalize(&status.id).as_str()) || role.aliases().contains(&normalize(&status.name).as_str()))
         .map(|status| status.id.clone())
         .with_context(|| format!("no active status of Fixy workspace {workspace} means {}", role.fallback()))
+}
+
+/// Whether an item's `status` means one of `aliases` (normalized IDs or
+/// names), by its built-in ID or the workspace status it names.
+pub(super) fn status_is(
+    client: &FixyClient,
+    workspace: &str,
+    status: &str,
+    aliases: &[&str],
+    cache: &mut BTreeMap<String, Vec<WorkspaceStatus>>,
+) -> anyhow::Result<bool> {
+    if aliases.contains(&normalize(status).as_str()) {
+        return Ok(true);
+    }
+    Ok(statuses(client, workspace, cache)?.iter().any(|found| found.id == status && aliases.contains(&normalize(&found.name).as_str())))
+}
+
+/// The workspace's active custom statuses, read once per `cache`.
+fn statuses<'a>(
+    client: &FixyClient,
+    workspace: &str,
+    cache: &'a mut BTreeMap<String, Vec<WorkspaceStatus>>,
+) -> anyhow::Result<&'a [WorkspaceStatus]> {
+    if !cache.contains_key(workspace) {
+        let found = client
+            .workspaces()?
+            .into_iter()
+            .find(|found| found.uid == workspace)
+            .with_context(|| format!("Fixy workspace {workspace} is not accessible"))?;
+        cache.insert(workspace.to_owned(), found.workspace_statuses);
+    }
+    Ok(&cache[workspace])
 }
 
 fn close_message(task: &Task) -> String {

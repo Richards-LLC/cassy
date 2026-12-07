@@ -30,7 +30,7 @@ The Cloud theme library uses the active team of the Cassy project. Sign in to Cl
 2. `theme action=list` shows names, descriptions, authors, machines and timestamps.
 3. On the destination machine, call `theme action=apply_from_library name="<name>"` and look at the local captures. Call it again with the same `name`, the returned `preview_id`, and `intent=requested` or `mood`. An updated theme that changes the preview needs a new preview. The usual role and mood rules apply.
 
-Cloud accepts up to 64 KiB of JSON per spec and 2,000 characters per description. Use a CSS data image for portable artwork because `background_image` points to a file on one machine.
+Cloud accepts up to 2,000 characters per description. See Spec bounds for the JSON size limit. Use a CSS data image for portable artwork because `background_image` points to a file on one machine.
 
 ## Spec bounds
 
@@ -44,7 +44,7 @@ Cloud accepts up to 64 KiB of JSON per spec and 2,000 characters per description
 | `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard` or `gentle`; `effects` only `crossfade`. Reduced motion always wins |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
 | `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB. It needs `css`, which shows it as `var(--theme-background-image)` |
-| `scene` | one self-contained HTML document, up to 100,000 bytes, run in a sandboxed frame behind the panels: no network, no Commander access. It shows only where your `css` made a panel translucent. The vocabulary's `scene` entry has its messages and rails (still, lite, paused, heartbeat) and `example_with_scene` is a working one |
+| `scene` | one self-contained HTML document, up to 100,000 bytes locally. To save to the team library, keep the scene at or below 32 KiB including inline assets and the whole JSON spec at or below 64 KiB. The scene runs in a sandboxed frame behind the panels: no network, no Commander access. It shows only where your `css` made a panel translucent. See Paint a live scene; the vocabulary's `scene` entry has the same messages and rails, and `example_with_scene` and `example_with_weather` are working ones |
 
 ## Paint with CSS
 
@@ -72,6 +72,59 @@ Commander keeps these whatever the CSS says, so do not spend rules on them:
 - The open needs-you card and the status colours keep their own colours.
 
 Preview measures every line of text on the rendered page, with and without your CSS. Text your CSS leaves below its floor refuses the preview with `render_unreadable`, naming the lines and the capture. Keep a backdrop quiet behind text: low opacity, the wash tokens, the edges of the page.
+
+## Paint a live scene
+
+For people, things and weather that move, give the spec a `scene`: one HTML document drawn behind the panels. Copy the nearer of the vocabulary's two working scenes and change the picture, not the plumbing: `example_with_scene` is SVG moved by CSS transform (zero script cost), `example_with_weather` is a canvas (reports honest `work`). Both ship the `css` that opens the panels, because a scene shows only where a panel is translucent.
+
+| Rail | The contract | Enforced in |
+| --- | --- | --- |
+| Frame | Fixed behind the page at window size; no click or key reaches it; hidden from screen readers | `scene-layer.ts`, `styles.css` |
+| Sandbox | Scripts only: no network, storage, Commander access or popups. Only `data:` images and fonts load. A scene that navigates itself is removed | `visual_pages.rs` (`scene_csp`), `scene-layer.ts` |
+| State | `{scene: "state", still, lite, paused, dark}` on load and on every change. Be a still frame until it arrives | `scene-layer.ts` |
+| Still | Reduced motion, or pace `still`: draw one frame and run no timer or animation. Previews photograph this frame, so it must paint at once, not on the first animation frame | `scene-layer.ts`, `capture.rs` |
+| Lite | Phone width: draw less (fewer things, about 30 fps, pixel ratio 1) | `viewport.ts` |
+| Paused | Hidden tab: stop | `scene-layer.ts` |
+| Heartbeat | Answer each ping (every second) with `{scene: "pong", frames, work}`: frames drawn and ms spent drawing since your last pong, finite numbers of 0 or more. Silent for 3 seconds: removed | `scene-layer.ts` |
+| Budget | Over a quarter of the time between pongs, or over 8 ms a frame, for 3 pongs in a row: removed. CSS transform and opacity animation costs no script, so it reports 0 | `scene-layer.ts` |
+
+A removed scene leaves the header saying "scene paused"; Revert drops it too. Preview photographs the still frame (desktop and phone, light and dark; the phone shot is the lite one) and refuses `render_unreadable` where the scene leaves text below its floor, so keep it quiet behind text and raise the panels' opacity in `css` if it refuses.
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #cfe0ee; }
+  html.dark body { background: #101826; }
+  html.lite .extra { display: none; }
+  html.paused * { animation-play-state: paused !important; }
+  html.ready:not(.still) .mover { animation: drift 20s linear infinite; }
+  @keyframes drift { to { transform: translateX(120px); } }
+</style>
+<svg viewBox="0 0 160 90" style="width:100%;height:100%"> <!-- the still frame, drawn by attributes -->
+  <circle class="mover" cx="20" cy="40" r="6" fill="#e8735c"/>
+</svg>
+<script>
+  const root = document.documentElement;
+  addEventListener("message", (event) => {
+    if (event.source !== parent) return;
+    const m = event.data;
+    if (m?.scene === "state") {
+      for (const k of ["still", "lite", "paused", "dark"]) root.classList.toggle(k, !!m[k]);
+      root.classList.add("ready");
+    } else if (m?.scene === "ping") {
+      parent.postMessage({ scene: "pong", frames: 0, work: 0 }, "*"); // canvas: count frames, time your draw
+    }
+  });
+</script>
+```
+
+```css
+/* the theme's css: panels the scene shows through */
+.conversation-context, .conversation-context > *, .conversation-heading, .conversation-composer {
+  background: color-mix(in oklab, var(--bg-panel) 60%, transparent) !important;
+}
+```
 
 ## Requested or mood
 
@@ -106,7 +159,7 @@ The operator has their own routes: Revert on the Commander header chip or Appear
 | `mood_rate_limited` | Wait until `retry_at` |
 | `hub_state_unwritable` | Nothing was saved. The machine's theme folder cannot be written; tell the operator |
 | `library_not_found` | List the active team's library and pick an existing name |
-| `library_spec_too_large` | Shorten the spec to fit Cloud's 64 KiB limit |
+| `library_spec_too_large` | Shorten the scene or the whole spec to fit the team library limits in Spec bounds |
 | `library_unavailable` | Follow the message to check the Cloud login, team access or connection |
 
 A preview without captures is not a refusal: its `captures_unavailable` names the cause and a `fix` (a headless browser, or `CAS_THEME_BROWSER`). Apply the fix and preview again. Set unseen only for a requested change, and say you could not see it. A theme with `css`, an image or a scene cannot be set unseen at all (`preview_required`), because nothing checked that its text reads. A set that reports `hub_running: false` is saved and shows when Commander next connects.

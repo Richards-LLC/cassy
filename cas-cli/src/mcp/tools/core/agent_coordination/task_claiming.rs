@@ -1095,6 +1095,13 @@ impl CasCore {
             ));
         }
 
+        // cas-bb45: another team member's agent's delivery is not ours to adopt.
+        if req.adopt_branch.unwrap_or(false)
+            && let Some(refusal) = crate::peer_ask_gate::foreign_delivery_refusal(&self.cas_root, &agent_id, &task)
+        {
+            return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-141", refusal)));
+        }
+
         let source_admission = self.task_source_admission_for(&task, None).await?;
 
         // Set when the task had no active lease at all (e.g. a Blocked task

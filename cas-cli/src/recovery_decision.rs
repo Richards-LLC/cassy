@@ -31,6 +31,8 @@ pub const WAIVES: &[(&str, &str)] = &[
     ("G-56", "a reviewed-drop: reason; the named target commits must still cover every dropped path"),
     ("G-64", "the independent QA pass for the cited contained commit"),
     ("G-70", "the missing pre-merge approval"),
+    // cas-bb45: any delivery of the epic, contained or not.
+    ("G-95", "merging or adopting a delivery whose agent belongs to another team member"),
 ];
 
 /// One operator decision covering the deliveries of one epic.
@@ -89,6 +91,14 @@ pub fn authorize(
         ));
     }
     Ok(decision)
+}
+
+/// Whether an operator decision on `task_id`'s epic waives gate `code`.
+pub fn waived(cas_root: &Path, store: &dyn cas_store::TaskStore, task_id: &str, code: &str) -> bool {
+    let Some(epic) = store.get_parent_epic(task_id).ok().flatten() else { return false };
+    load(cas_root).is_ok_and(|state| {
+        state.decisions.iter().any(|decision| decision.scope == epic.id && decision.waives(code))
+    })
 }
 
 /// Record the operator's decision for every delivery in epic `scope`.

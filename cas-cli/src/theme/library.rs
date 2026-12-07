@@ -14,8 +14,8 @@ use super::{Refusal, RefusalCode, ThemeSpec};
 const TIMEOUT: Duration = Duration::from_secs(10);
 // Twice the largest of the first scene, an SVG woodland and a raster-backed
 // canvas pond, rounded up to 16 KiB. Inline assets count as part of the HTML.
-const MAX_LIBRARY_SCENE_BYTES: usize = 32 * 1024;
-const MAX_LIBRARY_SPEC_BYTES: usize = 64 * 1024;
+pub(super) const MAX_LIBRARY_SCENE_BYTES: usize = 32 * 1024;
+pub(super) const MAX_LIBRARY_SPEC_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct LibraryTheme {

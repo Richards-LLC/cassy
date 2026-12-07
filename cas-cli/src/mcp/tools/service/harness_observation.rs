@@ -31,7 +31,8 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::io::{BufRead, Seek, SeekFrom};
+use std::io::BufRead;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub(crate) fn latest_turn_observations(
 ) -> HarnessObservations {
     match cli {
         cas_mux::SupervisorCli::Claude => scan_claude_turns(artifact_path, None, true),
-        cas_mux::SupervisorCli::Codex => scan_codex_turns(artifact_path, None, true),
+        cas_mux::SupervisorCli::Codex => scan_codex_turns(artifact_path),
         cas_mux::SupervisorCli::Grok => scan_grok(artifact_path, None, true),
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
@@ -345,72 +346,56 @@ fn scan_codex_message(
     }
 }
 
-fn scan_codex_turns(
-    path: &Path,
-    after: Option<DateTime<Utc>>,
-    latest: bool,
-) -> HarnessObservations {
+/// Substrings a record of the latest Codex turn must contain: its start, its
+/// end, or an assistant reaction. Other lines are never parsed.
+const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
+    "task_started",
+    "turn_started",
+    "task_complete",
+    "turn_completed",
+    "turn_aborted",
+    "\"error\"",
+    "agent_message",
+    "\"assistant\"",
+];
+
+fn scan_codex_turns(path: &Path) -> HarnessObservations {
     let mut observations = HarnessObservations::default();
-    // A long turn pushes its start out of the tail window (cas-2290), so read
-    // the latest turn from its own start; a rollout with no start stays tail-only.
-    let turn_start = latest
-        .then(|| {
-            super::worker_liveness::rfind_record_offset(path, |value| {
-                codex_turn_start_id(value).is_some() && json_timestamp(value).is_some()
-            })
-        })
-        .flatten();
-    let visit = |value: &Value| {
+    super::worker_liveness::rev_records(path, CODEX_TURN_RECORD_MARKERS, |value| {
         let Some(at) = json_timestamp(value) else {
-            return;
+            return ControlFlow::Continue(());
         };
-        if after.is_some_and(|floor| at < floor) {
-            return;
-        }
-
         if codex_turn_start_id(value).is_some() {
-            record(
-                &mut observations.wake,
-                ArtifactObservation {
-                    at,
-                    evidence: format!(
-                        "Codex rollout {} contains event_msg.payload.type=task_started/turn_started",
-                        path.display()
-                    ),
-                },
-                latest,
-            );
-            return;
+            observations.wake = Some(ArtifactObservation {
+                at,
+                evidence: format!(
+                    "Codex rollout {} contains event_msg.payload.type=task_started/turn_started",
+                    path.display()
+                ),
+            });
+            return ControlFlow::Break(());
         }
-
-        let wake_at = observations.wake.as_ref().map(|observation| observation.at);
-        if wake_at.is_some_and(|wake_at| at >= wake_at) && codex_is_assistant_reaction(value) {
-            record(
-                &mut observations.reaction,
-                ArtifactObservation {
-                    at,
-                    evidence: format!(
-                        "Codex rollout {} contains an assistant response after the observed turn start",
-                        path.display()
-                    ),
-                },
-                latest,
-            );
+        if observations.reaction.is_none() && codex_is_assistant_reaction(value) {
+            observations.reaction = Some(ArtifactObservation {
+                at,
+                evidence: format!(
+                    "Codex rollout {} contains an assistant response after the observed turn start",
+                    path.display()
+                ),
+            });
         }
-        if let Some(kind) = codex_turn_end_kind(value) {
-            record(
-                &mut observations.completion,
-                ArtifactObservation {
-                    at,
-                    evidence: format!("Codex rollout {} contains {kind}", path.display()),
-                },
-                latest,
-            );
+        if observations.completion.is_none()
+            && let Some(kind) = codex_turn_end_kind(value)
+        {
+            observations.completion = Some(ArtifactObservation {
+                at,
+                evidence: format!("Codex rollout {} contains {kind}", path.display()),
+            });
         }
-    };
-    match turn_start {
-        Some(offset) => for_each_jsonl_from(path, offset, visit),
-        None => for_each_turn_jsonl(path, latest, visit),
+        ControlFlow::Continue(())
+    });
+    if observations.wake.is_none() {
+        observations.reaction = None;
     }
     discard_reaction_before_wake(&mut observations);
     discard_completion_before_wake(&mut observations);
@@ -567,17 +552,10 @@ fn for_each_turn_jsonl(path: &Path, latest: bool, visit: impl FnMut(&Value)) {
     }
 }
 
-fn for_each_jsonl(path: &Path, visit: impl FnMut(&Value)) {
-    for_each_jsonl_from(path, 0, visit);
-}
-
-fn for_each_jsonl_from(path: &Path, offset: u64, mut visit: impl FnMut(&Value)) {
-    let Ok(mut file) = std::fs::File::open(path) else {
+fn for_each_jsonl(path: &Path, mut visit: impl FnMut(&Value)) {
+    let Ok(file) = std::fs::File::open(path) else {
         return;
     };
-    if file.seek(SeekFrom::Start(offset)).is_err() {
-        return;
-    }
     for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
         let Ok(value) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -1019,43 +997,50 @@ mod tests {
         let rollout = temp.path().join("rollout.jsonl");
         let event = |at: &str, kind: &str, turn: &str| {
             format!(r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"{kind}","turn_id":"{turn}"}}}}"#)
+                .into_bytes()
         };
-        let output = |size: usize| {
+        let tool_output = |output: String| {
             format!(
-                r#"{{"timestamp":"2026-07-31T20:05:00Z","type":"response_item","payload":{{"type":"function_call_output","output":"{}"}}}}"#,
-                "x".repeat(size)
+                r#"{{"timestamp":"2026-07-31T20:05:00Z","type":"response_item","payload":{{"type":"function_call_output","call_id":"call_1","output":"{output}"}}}}"#
             )
+            .into_bytes()
         };
-        // Output that merely quotes a start record is not a turn boundary.
-        let quoted = r#"{"timestamp":"2026-07-31T20:06:00Z","type":"response_item","payload":{"type":"function_call_output","output":"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}"}}"#;
-        let assistant = r#"{"timestamp":"2026-07-31T20:07:00Z","type":"response_item","payload":{"type":"message","role":"assistant"}}"#;
-        // Both turn starts and the first end sit beyond the 256 KiB window.
-        let mut lines = vec![
-            event("2026-07-31T20:00:00Z", "task_started", "old"),
-            event("2026-07-31T20:00:10Z", "task_complete", "old"),
-            event("2026-07-31T20:01:02Z", "task_started", "active"),
-            output(300_000),
-            output(700_000),
-            quoted.to_string(),
-            output(300_000),
-            assistant.to_string(),
+        let quoted_start = tool_output(r#"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}"#.into());
+        let assistant = br#"{"timestamp":"2026-07-31T20:07:00Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#.to_vec();
+        let invalid_utf8 = b"\xff\xfe not json".to_vec();
+        let write = |records: &[Vec<u8>]| {
+            let mut bytes = Vec::new();
+            for record in records {
+                bytes.extend_from_slice(record);
+                bytes.push(b'\n');
+            }
+            std::fs::write(&rollout, bytes).unwrap();
+        };
+        let mut records = vec![
+            event("2026-07-31T20:00:00Z", "task_started", "ended"),
+            event("2026-07-31T20:00:10Z", "task_complete", "ended"),
+            event("2026-07-31T20:01:02Z", "task_started", "latest"),
+            invalid_utf8,
+            tool_output("x".repeat(300_000)),
+            tool_output("x".repeat(700_000)),
+            quoted_start,
+            tool_output("x".repeat(300_000)),
+            assistant,
         ];
-        write_lines(&rollout, &lines.iter().map(String::as_str).collect::<Vec<_>>());
-        let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
-        assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
-        assert_eq!(got.reaction.unwrap().at, ts("2026-07-31T20:07:00Z"));
-        assert!(got.completion.is_none(), "the active turn is not complete");
+        write(&records);
+        let running = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(running.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
+        assert_eq!(running.reaction.unwrap().at, ts("2026-07-31T20:07:00Z"));
+        assert!(running.completion.is_none());
 
-        // A turn that ended long ago keeps its real start and is not current;
-        // a truncated record still being written is no boundary.
-        lines.push(event("2026-07-31T20:08:00Z", "task_complete", "active"));
-        lines.push(output(300_000));
-        write_lines(&rollout, &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        records.push(event("2026-07-31T20:08:00Z", "task_complete", "latest"));
+        records.push(tool_output("x".repeat(300_000)));
+        write(&records);
+        let truncated_start = event("2026-07-31T20:09:00Z", "task_started", "truncated");
         let mut file = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
-        let partial = event("2026-07-31T20:09:00Z", "task_started", "partial");
-        write!(file, "{}", &partial[..partial.len() - 2]).unwrap();
-        let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
-        assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
-        assert_eq!(got.completion.unwrap().at, ts("2026-07-31T20:08:00Z"));
+        file.write_all(&truncated_start[..truncated_start.len() - 2]).unwrap();
+        let completed = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(completed.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
+        assert_eq!(completed.completion.unwrap().at, ts("2026-07-31T20:08:00Z"));
     }
 }

@@ -1,5 +1,6 @@
 //! Bounded, local execution evidence. Registry heartbeat is deliberately absent.
 use std::io::{Read, Seek, SeekFrom};
+use std::ops::ControlFlow;
 use std::path::Path;
 
 use cas_mux::SupervisorCli;
@@ -179,38 +180,49 @@ pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)>
     Some((start, String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// Byte offset of the newest complete JSONL record that satisfies `matches`
-/// (cas-2290). Reads backward in `TAIL_BYTES` chunks and stops at the first hit,
-/// so a turn start far outside the tail window is found at the cost of the
-/// turn, not the file, and memory stays at two chunks. Malformed JSON (a line
-/// still being written) and a line longer than a chunk (a tool result, never a
-/// turn boundary) are skipped; `None` when nothing matches.
-pub(crate) fn rfind_record_offset(
+/// Visits the JSON records whose text contains one of `needles`, newest first,
+/// until `visit` breaks (cas-2290). Reads backward in `TAIL_BYTES` chunks, so a
+/// turn boundary far outside the tail window is found at the cost of the turn,
+/// not the file, and memory stays at two chunks. Invalid UTF-8 is decoded
+/// lossily as in [`tail_records`]; malformed JSON (a line still being written)
+/// and a line longer than a chunk (a tool result) are skipped.
+pub(crate) fn rev_records(
     path: &Path,
-    mut matches: impl FnMut(&Value) -> bool,
-) -> Option<u64> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut pos = file.metadata().ok()?.len();
-    // Bytes of the line that straddles the chunk boundary (its right part).
+    needles: &[&str],
+    mut visit: impl FnMut(&Value) -> ControlFlow<()>,
+) {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return;
+    };
+    let Ok(metadata) = file.metadata() else {
+        return;
+    };
+    let mut visit_line = |line: &[u8]| {
+        let text = String::from_utf8_lossy(line);
+        if needles.iter().any(|needle| text.contains(*needle))
+            && let Ok(value) = serde_json::from_str::<Value>(&text)
+        {
+            return visit(&value);
+        }
+        ControlFlow::Continue(())
+    };
+    let mut pos = metadata.len();
     let mut carry = Vec::new();
-    // The rest of a line that outgrew a chunk is not a record.
     let mut in_long_line = false;
     while pos > 0 {
         let size = pos.min(TAIL_BYTES);
         pos -= size;
-        file.seek(SeekFrom::Start(pos)).ok()?;
         let mut buf = vec![0; size as usize];
-        file.read_exact(&mut buf).ok()?;
+        if file.seek(SeekFrom::Start(pos)).is_err() || file.read_exact(&mut buf).is_err() {
+            return;
+        }
         buf.append(&mut carry);
         let mut end = buf.len();
         while let Some(newline) = buf[..end].iter().rposition(|byte| *byte == b'\n') {
             let line = &buf[newline + 1..end];
             end = newline;
-            if std::mem::take(&mut in_long_line) {
-                continue;
-            }
-            if serde_json::from_slice::<Value>(line).is_ok_and(|value| matches(&value)) {
-                return Some(pos + newline as u64 + 1);
+            if !std::mem::take(&mut in_long_line) && visit_line(line).is_break() {
+                return;
             }
         }
         if end > TAIL_BYTES as usize {
@@ -219,9 +231,9 @@ pub(crate) fn rfind_record_offset(
             carry = buf[..end].to_vec();
         }
     }
-    // The first line has no newline before it.
-    (!in_long_line && serde_json::from_slice::<Value>(&carry).is_ok_and(|value| matches(&value)))
-        .then_some(0)
+    if !in_long_line {
+        let _ = visit_line(&carry);
+    }
 }
 
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {

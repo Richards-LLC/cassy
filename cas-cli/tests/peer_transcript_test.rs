@@ -76,12 +76,25 @@ async fn own_account_peer_transcript_is_bounded_redacted_and_daemon_served_cas_0
         .join(slug)
         .join("transcript-session.jsonl");
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    // Claude Code 2.1.300+ records each API request's system prompt and tools
+    // (up to ~40 KB) and replays messages in blobs; a query matching them must
+    // not fill the reply with schema (cas-6582).
+    let api_shape = json!({
+        "type":"api-request-shape", "sessionId":"transcript-session", "version":"2.1.339",
+        "shape":{"system":[{"type":"text","text":"SCHEMA-ONLY use /mcp to manage servers"}],
+            "tools":(0..300).map(|i| json!({"name":format!("mcp__cas__tool_{i}"),
+                "description":"SCHEMA-ONLY /mcp tool","input_schema":{"type":"object"}})).collect::<Vec<_>>()}
+    });
+    let api_blob = json!({"type":"api-request-blob", "sessionId":"transcript-session",
+        "message":{"role":"user","content":[{"type":"text","text":"SCHEMA-ONLY blob /mcp"}]}});
     let original = format!(
-        "{}\n{}{}\n{}\n{}",
+        "{}\n{}{}\n{}\n{}\n{}\n{}",
         json!({"text":"OLD-MATCH /mcp"}),
         (json!({"text":"padding"}).to_string() + "\n").repeat(100_000),
         json!({"password":"fixture-secret"}),
         json!({"text":"Authorization: Bearer fixture.token.value"}),
+        api_shape,
+        api_blob,
         (json!({"text":"/mcp reload recorded"}).to_string() + "\n").repeat(10_000)
     );
     std::fs::write(&transcript, &original).unwrap();
@@ -219,7 +232,12 @@ async fn own_account_peer_transcript_is_bounded_redacted_and_daemon_served_cas_0
         excerpt.contains("scan_truncated=true") && excerpt.contains("output_truncated=true"),
         "{excerpt}"
     );
-    for secret in ["fixture-secret", "fixture.token.value", "OLD-MATCH"] {
+    for secret in [
+        "fixture-secret",
+        "fixture.token.value",
+        "OLD-MATCH",
+        "SCHEMA-ONLY",
+    ] {
         assert!(!excerpt.contains(secret), "{secret}");
     }
     assert_eq!(std::fs::read_to_string(transcript).unwrap(), original);

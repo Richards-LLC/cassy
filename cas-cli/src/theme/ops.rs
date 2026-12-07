@@ -527,7 +527,7 @@ fn vocabulary() -> Value {
             "name": "Print shop",
             "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"},
             "surface": {"border.width": 3, "radius.container": 0, "radius.control": 0, "radius.tag": 0, "radius.pill": 0, "shadow.raised": "hard", "shadow.control": "hard", "type.ui": "typewriter", "type.weight.regular": 500},
-            "parts": {"badge.unread": {"radius.pill": 4}, "composer": {"density": 1.2}},
+            "parts": {"badge.unread": {"radius.tag": 4}, "composer": {"density": 1.2}},
         },
         "example_with_css": {
             "name": "Rose waves",
@@ -560,7 +560,7 @@ mod tests {
             "name": "Harbour",
             "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"},
             "surface": {"type.scale": 1.2, "border.style": "dashed", "type.mono": "Fira Code, monospace"},
-            "parts": {"badge.unread": {"radius.pill": 4}},
+            "parts": {"badge.unread": {"radius.tag": 4}},
         })
     }
 

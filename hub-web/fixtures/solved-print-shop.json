@@ -36,7 +36,7 @@
     "motion.chrome": 0
   },
   "parts": {
-    "badge.unread": { "radius.pill": 12 },
+    "badge.unread": { "radius.tag": 12 },
     "chip.status": { "type.ui": "grotesk", "type.weight.semibold": 700, "border.style": "dashed" },
     "composer": { "density": 1.4, "type.scale": 1.2, "border.width": 4 }
   }

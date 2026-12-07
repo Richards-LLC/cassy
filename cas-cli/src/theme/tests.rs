@@ -134,7 +134,7 @@ fn surface_and_parts_ride_the_solved_theme_and_the_store() {
             "type.weight.regular": 300, "type.weight.semibold": 900, "type.ui": "typewriter", "type.mono": "Fira Code, monospace",
             "density": 0.8, "shadow.raised": "hard", "shadow.control": "firm", "motion.chrome": 400, "motion.reveal": 800, "icon.weight": 2,
         },
-        "parts": {"badge.unread": {"radius.pill": 4}, "composer": {"density": 1.2, "type.scale": 0.92}},
+        "parts": {"badge.unread": {"radius.tag": 4}, "composer": {"density": 1.2, "type.scale": 0.92}},
     });
     let theme = solve(&patched(wire.clone())).expect("every bound's edge is legal").theme;
     let solved = json!(theme);
@@ -175,7 +175,7 @@ fn guardrails_refuse_what_would_break_commander() {
         (json!({"surface": {"type.ui": 3}}), "type.ui"),
         (json!({"parts": {"nowhere": {"density": 1}}}), "nowhere"),
         (json!({"parts": {"button": {"motion.chrome": 100}}}), "motion.chrome"),
-        (json!({"parts": {"badge.unread": {"radius.pill": 1000}}}), "radius.pill"),
+        (json!({"parts": {"button": {"radius.pill": 1000}}}), "radius.pill"),
         (json!({"radius": {"container": 33, "control": 10, "tag": 6}}), "radius.container"),
     ];
     for (patch, knob) in rows {

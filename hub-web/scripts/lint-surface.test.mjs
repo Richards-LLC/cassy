@@ -12,6 +12,9 @@ const sheet = (css) => literals([resolve(src, 'x.css')], () => css);
 const RULES = [
   ['type-size', 'a { font-size: 14px; }', 'a { font-size: var(--fs-base); }'],
   ['type-size', 'a { line-height: 20px; }', 'a { line-height: var(--line-ui); }'],
+  ['type-size', 'a { font-size: 14pt; }', 'a { font-size: var(--fs-base); }'],
+  ['type-size', 'a { font-size: large; }', 'a { font-size: var(--fs-base); }'],
+  ['type-size', 'a { font: var(--weight-medium) x-small/1.2 var(--font-ui); }', 'a { font: var(--weight-medium) var(--fs-meta)/1.2 var(--font-ui); }'],
   ['type-size', 'a { font: var(--weight-medium) 13px/1.2 var(--font-ui); }', 'a { font: var(--weight-medium) var(--fs-meta)/1.2 var(--font-ui); }'],
   ['font-family', 'a { font-family: Georgia, serif; }', 'a { font-family: var(--font-display); }'],
   ['font-weight', 'a { font-weight: 700; }', 'a { font-weight: var(--weight-semibold); }'],

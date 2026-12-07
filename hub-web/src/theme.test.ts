@@ -57,7 +57,7 @@ it("reads the hub's nanosecond state strictly and turns a solved theme into allo
 
 it("carries a theme's surface and parts through the hub's state and refuses a bad knob or an unknown part", () => {
   const withSurface = (extra: Record<string, unknown>) => applied("night", "#102030", EARLY) && { ...applied("night", "#102030", EARLY), choice: { custom: { ...solved("night", "#102030"), ...extra } } };
-  const surface = { "type.scale": 1.2, "border.style": "dotted" }, parts = { "badge.unread": { "radius.pill": 4 } };
+  const surface = { "type.scale": 1.2, "border.style": "dotted" }, parts = { "badge.unread": { "radius.tag": 4 } };
   const current = parseThemeState(hubState(3, withSurface({ surface, parts })))?.current?.choice;
   expect(current && "custom" in current ? [current.custom.surface, current.custom.parts] : undefined).toEqual([surface, parts]);
   const props = themeProperties({ ...solved("night", "#102030"), surface: { ...surface, "radius.container": 0 }, motion: { pace: "still", easing: "standard", effects: [] } });

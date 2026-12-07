@@ -61,7 +61,7 @@ Colour was half a look. Every Commander component now draws its corners, edges, 
 ```json
 {
   "surface": { "radius.pill": 0, "border.width": 3, "type.ui": "typewriter", "density": 1.2, "shadow.raised": "hard" },
-  "parts": { "badge.unread": { "radius.pill": 12 }, "composer": { "density": 1.4, "type.scale": 1.2 } }
+  "parts": { "badge.unread": { "radius.tag": 12 }, "composer": { "density": 1.4, "type.scale": 1.2 } }
 }
 ```
 

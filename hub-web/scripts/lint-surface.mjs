@@ -29,15 +29,17 @@ export const EXCEPTIONS = [
 ];
 
 const OUTSIDE_VARS = /var\((?:[^()]|\([^()]*\))*\)/g;
-const LENGTH = /(?<![\w.#-])-?\d*\.?\d+(?:px|rem)\b/g;
+const LENGTH = /(?<![\w.#-])-?\d*\.?\d+(?:px|rem|pt|pc|cm|mm|in|Q)\b/g;
+const SIZE_KEYWORD = /(?<![\w.#-])(?:x{1,2}-small|x{1,3}-large|small|medium|large)(?![\w-])/;
 const TIME = /(?<![\w.-])(?=[\d.]*[1-9])(?:\d+\.?\d*|\.\d+)m?s\b/;
 const FACE = /^(?:var\(--font-(?:ui|mono|display)\)|inherit|initial|unset)$/;
 const WEIGHT = /^(?:var\(--weight-(?:regular|medium|semibold)\)|inherit|initial|unset)$/;
 const lengths = (value) => value.replace(OUTSIDE_VARS, ' ').match(LENGTH) ?? [];
+const sizeKeyword = (value) => SIZE_KEYWORD.test(value.replace(OUTSIDE_VARS, ' ').replace(/(["'])(?:(?!\1).)*\1/g, ' '));
 
 /** Where a declaration is allowed, so a rule need not know about each property. */
 const RULES = [
-  { rule: 'type-size', hint: 'use var(--fs-*) or calc(N * var(--type-unit))', test: (prop, value) => /^(?:font|font-size|line-height)$/.test(prop) && lengths(value).length > 0 },
+  { rule: 'type-size', hint: 'use var(--fs-*) or calc(N * var(--type-unit))', test: (prop, value) => /^(?:font|font-size|line-height)$/.test(prop) && (lengths(value).length > 0 || (/^font(?:-size)?$/.test(prop) && sizeKeyword(value))) },
   { rule: 'font-family', hint: 'use var(--font-ui), var(--font-mono) or var(--font-display)', test: (prop, value) => prop === 'font-family' && !FACE.test(value.trim()) },
   { rule: 'font-weight', hint: 'use var(--weight-regular), var(--weight-medium) or var(--weight-semibold)', test: (prop, value) => prop === 'font-weight' && !WEIGHT.test(value.trim()) },
   { rule: 'font-shorthand', hint: 'a face is var(--font-*) and a weight is var(--weight-*)', test: (prop, value) => prop === 'font' && !/^(?:inherit|initial|unset)$/.test(value.trim()) && (!/var\(--font-(?:ui|mono|display)\)\s*$/.test(value) || /(?<![\w.#-])(?:[1-9]00|bold|bolder|lighter)(?![\w.%-])/.test(value.replace(OUTSIDE_VARS, ' '))) },

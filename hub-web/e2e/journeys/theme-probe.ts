@@ -188,6 +188,11 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
   if (plant) await page.addStyleTag({ content: plant });
   await page.evaluate(async () => {
     await document.fonts.ready;
+    // A preview loads when it first scrolls into view, and a larger theme pushes it below the fold: bring each into view so both looks load the same previews.
+    for (const preview of document.querySelectorAll("commander-media-preview")) {
+      preview.scrollIntoView({ block: "center" });
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
     // Late chunks (diagrams, highlighting) add elements; wait for the tree to stop changing.
     await new Promise<void>(resolve => {
       let timer = setTimeout(done, 250);

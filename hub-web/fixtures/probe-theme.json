@@ -38,5 +38,6 @@
     "motion.chrome": 300,
     "motion.reveal": 500,
     "icon.weight": 1.6
-  }
+  },
+  "parts": { "badge.unread": { "radius.tag": 2 } }
 }

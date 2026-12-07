@@ -55,7 +55,7 @@ it("hands the cached-theme check text it will accept for every knob, so a reload
 });
 
 it("takes a part only by its table name and only a knob a part may turn", () => {
-  expect(parseParts({ "badge.unread": { "radius.pill": 4 }, button: { "type.weight.medium": 800, "shadow.control": "hard" } })).toBeDefined();
+  expect(parseParts({ "badge.unread": { "radius.tag": 4 }, button: { "type.weight.medium": 800, "shadow.control": "hard" } })).toBeDefined();
   expect(parseParts({ "badge.nope": { "radius.pill": 4 } })).toBeUndefined();
   expect(parseParts({ button: { "motion.chrome": 100 } })).toBeUndefined();
   expect(parseParts({ button: { "radius.pill": 99999 } })).toBeUndefined();
@@ -67,8 +67,8 @@ it("takes a part only by its table name and only a knob a part may turn", () => 
 
 it("writes a surface as properties and a part as one rule on the part's own selector", () => {
   expect(surfaceProperties({ "type.scale": 1.2, "border.style": "dashed" })).toEqual([["--type-scale", "1.2"], ["--line-style", "dashed"]]);
-  const css = partsCss({ "badge.unread": { "radius.pill": 4 }, button: { "type.ui": "serif" } });
-  expect(css).toContain(".conversation-unread { --radius-pill: 4px; }");
+  const css = partsCss({ "badge.unread": { "radius.tag": 4 }, button: { "type.ui": "serif" } });
+  expect(css).toContain(".conversation-unread { --radius-tag: 4px; }");
   expect(css).toContain(".btn { --font-ui:");
   expect(css).toContain("font-family: var(--font-ui);");
   expect(partsCss(undefined)).toBe("");

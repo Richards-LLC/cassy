@@ -52,7 +52,7 @@ Colour is half a look. `surface` turns knobs for the whole of Commander, and `pa
 
 ```json
 {"surface": {"type.scale": 1.2, "border.style": "dashed", "type.ui": "rounded", "type.mono": "Fira Code, monospace"},
- "parts": {"badge.unread": {"radius.pill": 4}, "composer": {"density": 1.2}}}
+ "parts": {"badge.unread": {"radius.tag": 0}, "composer": {"density": 1.2}}}
 ```
 
 The knobs come in six groups: shape (corner radii, including the pill every button wears, border width and style, the focus ring), type (size scale, leading, tracking, weights, and the interface, mono and display faces), density (one multiplier for gaps, padding and control heights), depth (shadows under panels and under buttons), motion (hover and reveal durations) and icons (stroke weight). The table behind them changes, so this file lists none: `theme action=read` returns the vocabulary's `surface` entry with every knob, its range, its default, what it paints, whether a part may set it, the font presets and the part names. A type face is a preset name or up to six family names, such as `"Fira Code, monospace"`.
@@ -64,7 +64,7 @@ Be bold when the request is. Two looks, as `surface` values:
 
 Only values that would make Commander unreadable, unusable or break its layout are refused, such as text scaled too small, a focus ring too thin, or a symbol font for words. Everything else is the theme's taste: square buttons, dashed borders, hard shadows, a monospace interface. A refusal is `out_of_bounds` and names the knob, the value you gave and the allowed range or values, so fix that one value and preview again. Go as bold as the request asks and let the refusal, not a guess, tell you where the edge is.
 
-`parts` overrides one part for just its own elements, so the rest of the page keeps the global look: `{"parts": {"badge.unread": {"radius.pill": 4}}}` squares only the unread count. A part's knob beats the same knob in `surface`. The motion knobs are the exception and are set in `surface` only. A `surface` radius knob also beats the legacy `radius` field, and a motion knob replaces the pace's duration, while pace `still` and reduced motion still hold motion at zero. Preview shows the result in all four captures, so look at the parts you touched.
+`parts` overrides one part for just its own elements, so the rest of the page keeps the global look: `{"parts": {"badge.unread": {"radius.tag": 0}}}` squares only the unread count. A part's knob beats the same knob in `surface`. The motion knobs are the exception and are set in `surface` only. A `surface` radius knob also beats the legacy `radius` field, and a motion knob replaces the pace's duration, while pace `still` and reduced motion still hold motion at zero. Preview shows the result in all four captures, so look at the parts you touched.
 
 ## Paint with CSS
 

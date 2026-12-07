@@ -24,7 +24,7 @@ export const EXCEPTIONS = [
   { file: 'styles.css', rule: 'animation-time', count: 7, reason: 'decorative loops (pulse, shimmer, spin): the period is the rhythm, and reduced motion stops them' },
   { file: 'styles.css', rule: 'animation-time', count: 2, reason: 'one-shot arrival flourishes with their own timing (a state arriving, the crown settling)' },
   { file: 'release-firework.css', rule: 'animation-time', count: 1, reason: 'the release celebration runs on its own timeline' },
-  { file: 'styles.css', rule: 'font-family', count: 2, reason: 'the emoji picker and the emoji in text name colour-emoji faces, which no theme face replaces' },
+  { file: 'styles.css', rule: 'font-family', count: 2, reason: 'the emoji in text and the composer\'s emoji fallback name colour-emoji faces, which no theme face replaces' },
   { file: 'styles.css', rule: 'font-weight', count: 1, reason: 'the emoji picker button resets a weight it never had' },
 ];
 

@@ -4764,6 +4764,8 @@ fn execute_sync_with_output(
                 let counts = if team_linked { &mut summary.team_counts } else { &mut summary.counts };
                 *counts.entry("tasks".into()).or_default() += retried.pushed_tasks;
                 summary.batches += retried.batches_run;
+                summary.skipped_lww += retried.skipped_lww_acked;
+                summary.requeued_after_upgrade += retried.requeued_after_upgrade;
                 summary.errors.extend(retried.errors);
                 if let Some(team_id) = team_id.as_deref() {
                     refresh_team_linked_backlog(summary, cas_root, team_id, cloud_config.team_only)?;

@@ -84,8 +84,6 @@ impl Fixture {
         cloud.notes = "[2026-11-22 16:00] merge owner's independent note".into();
         if cloud.is_terminal() {
             cloud.closed_at = Some(cloud.updated_at);
-            // This fixture's negative controls close a different delivery.
-            // Completion of this builder's own anchor is covered separately.
             cloud.deliverables.record_park(
                 Some("factory/other-worker"),
                 Some(&"b".repeat(40)),
@@ -319,19 +317,44 @@ async fn same_anchor_close_review_or_hold_is_adopted_and_local_note_is_delivered
                 cloud.close_reason = Some("Lead completed this exact delivery".into());
             }
             if status == TaskStatus::Closed {
-                // Cancellation leaves the park and intentionally clears merge
-                // authority in the store; only a completed merge carries it.
                 cloud.deliverables.green_merge_commit = Some("c".repeat(40));
             }
             let expected = cloud.clone();
             fixture.remote.lock().unwrap().0 = cloud;
-            // The builder's later row clock must not hide a same-delivery
-            // decision carried by the newer Cloud revision.
             let note = "[2026-11-22 16:30] builder's note after the lead decision";
             fixture.append_local_note(note);
             let result = fixture.sync();
             let received = fixture.tasks.get("cas-revision-park").unwrap();
             assert_eq!(received.status, status, "team={team}: {result:?}");
+            assert_eq!(result.pulled_tasks, 1, "team={team} {status}: {result:?}");
+            assert_eq!(
+                result.conflicts_resolved_local, 0,
+                "team={team} {status}: {result:?}"
+            );
+            assert_eq!(
+                result.conflicts_resolved_remote, 1,
+                "team={team} {status}: {result:?}"
+            );
+            let transitions: Vec<_> = result
+                .task_status_transitions
+                .iter()
+                .map(|t| (t.task_id.as_str(), t.source.as_str(), t.from, t.to))
+                .collect();
+            let source = if team { "team_pull" } else { "personal_pull" };
+            if status == TaskStatus::AwaitingMerge {
+                assert!(transitions.is_empty(), "team={team}: {result:?}");
+            } else {
+                assert_eq!(
+                    transitions,
+                    [(
+                        "cas-revision-park",
+                        source,
+                        TaskStatus::AwaitingMerge,
+                        status
+                    )],
+                    "team={team}: {result:?}"
+                );
+            }
             assert_eq!(received.review_dispatch_id, expected.review_dispatch_id);
             assert_eq!(received.closed_at, expected.closed_at);
             assert_eq!(
@@ -371,7 +394,6 @@ async fn replayed_park_preserves_cloud_body_edits_and_existing_execution_state()
         cloud.execution_note = Some("characterization-first".into());
         cloud.review_dispatch_id = Some("vdispatch-lead-edit".into());
         cloud.deliverables.files_changed = vec!["lead-proof.json".into()];
-        // Exercise both the lifecycle-timestamp skip and the delivery skip.
         if !team {
             cloud.updated_at = "2026-11-22T16:00:00Z".parse().unwrap();
         }
@@ -381,8 +403,6 @@ async fn replayed_park_preserves_cloud_body_edits_and_existing_execution_state()
             "owner":"lead", "reason":"External review", "until":"2026-11-22T18:00:00Z",
             "supervisor":"lead", "anchor":"a".repeat(40)
         }});
-        // Execution state is a separate local table, absent from Task's wire
-        // schema. Recovery must leave that existing authority untouched.
         fixture
             .tasks
             .patch_execution_state("cas-revision-park", &state)

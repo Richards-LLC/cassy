@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
-use super::library::{local_background, require_portable};
+use super::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, local_background, require_portable};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
     Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
@@ -512,7 +512,7 @@ fn vocabulary() -> Value {
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
-            "scene": "optional, one self-contained HTML document of up to 100,000 bytes: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. See `scene`",
+            "scene": format!("optional, one self-contained HTML document of up to 100,000 bytes locally: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. To save to the team library, keep the scene at or below {} KiB including inline assets and the whole JSON spec at or below {} KiB. See `scene`", MAX_LIBRARY_SCENE_BYTES / 1024, MAX_LIBRARY_SPEC_BYTES / 1024),
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
         },
         "css": {

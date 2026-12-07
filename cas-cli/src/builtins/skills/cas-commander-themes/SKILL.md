@@ -30,7 +30,7 @@ The Cloud theme library uses the active team of the Cassy project. Sign in to Cl
 2. `theme action=list` shows names, descriptions, authors, machines and timestamps.
 3. On the destination machine, call `theme action=apply_from_library name="<name>"` and look at the local captures. Call it again with the same `name`, the returned `preview_id`, and `intent=requested` or `mood`. An updated theme that changes the preview needs a new preview. The usual role and mood rules apply.
 
-Cloud accepts up to 64 KiB of JSON per spec and 2,000 characters per description. Use a CSS data image for portable artwork because `background_image` points to a file on one machine.
+Cloud accepts up to 2,000 characters per description. See Spec bounds for the JSON size limit. Use a CSS data image for portable artwork because `background_image` points to a file on one machine.
 
 ## Spec bounds
 
@@ -44,7 +44,7 @@ Cloud accepts up to 64 KiB of JSON per spec and 2,000 characters per description
 | `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard` or `gentle`; `effects` only `crossfade`. Reduced motion always wins |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
 | `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB. It needs `css`, which shows it as `var(--theme-background-image)` |
-| `scene` | one self-contained HTML document, up to 100,000 bytes, run in a sandboxed frame behind the panels: no network, no Commander access. It shows only where your `css` made a panel translucent. See Paint a live scene; the vocabulary's `scene` entry has the same messages and rails, and `example_with_scene` and `example_with_weather` are working ones |
+| `scene` | one self-contained HTML document, up to 100,000 bytes locally. To save to the team library, keep the scene at or below 32 KiB including inline assets and the whole JSON spec at or below 64 KiB. The scene runs in a sandboxed frame behind the panels: no network, no Commander access. It shows only where your `css` made a panel translucent. See Paint a live scene; the vocabulary's `scene` entry has the same messages and rails, and `example_with_scene` and `example_with_weather` are working ones |
 
 ## Paint with CSS
 
@@ -159,7 +159,7 @@ The operator has their own routes: Revert on the Commander header chip or Appear
 | `mood_rate_limited` | Wait until `retry_at` |
 | `hub_state_unwritable` | Nothing was saved. The machine's theme folder cannot be written; tell the operator |
 | `library_not_found` | List the active team's library and pick an existing name |
-| `library_spec_too_large` | Shorten the spec to fit Cloud's 64 KiB limit |
+| `library_spec_too_large` | Shorten the scene or the whole spec to fit the team library limits in Spec bounds |
 | `library_unavailable` | Follow the message to check the Cloud login, team access or connection |
 
 A preview without captures is not a refusal: its `captures_unavailable` names the cause and a `fix` (a headless browser, or `CAS_THEME_BROWSER`). Apply the fix and preview again. Set unseen only for a requested change, and say you could not see it. A theme with `css`, an image or a scene cannot be set unseen at all (`preview_required`), because nothing checked that its text reads. A set that reports `hub_running: false` is saved and shows when Commander next connects.

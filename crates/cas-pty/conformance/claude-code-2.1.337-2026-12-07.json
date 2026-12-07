@@ -104,7 +104,7 @@
       "evidence_refs": [
         "live-worker-session"
       ],
-      "detail": "The supervisor sent an urgent interrupt while a 170 s foreground Bash was running; the tool call was cancelled mid-run, the message surfaced in the same turn, and the worker replied RESUMED and continued."
+      "detail": "The supervisor sent an urgent interrupt while a 170 s foreground Bash was running; the in-flight tool call was cancelled mid-run and the message surfaced in the same running turn. The worker continued its work without echoing the requested marker word, so the check covers cancel-and-deliver only, not a redirected reply."
     },
     {
       "id": "guard_denies_write_outside_worktree",

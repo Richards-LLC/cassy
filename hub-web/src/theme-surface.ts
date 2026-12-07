@@ -14,6 +14,7 @@ interface Knob {
   min?: number;
   max?: number;
   unit?: string;
+  default: SurfaceValue;
   property: string;
   parts: boolean;
   values?: Record<string, string>;

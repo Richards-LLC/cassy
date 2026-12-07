@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, expect, it } from "vitest";
 import { applyTheme, parseSolvedTheme } from "./theme-apply";
 import { ROLES } from "./theme-paint";

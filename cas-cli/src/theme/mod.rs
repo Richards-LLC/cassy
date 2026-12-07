@@ -167,13 +167,17 @@ pub enum Pace {
     Standard,
 }
 
-/// standard = cubic-bezier(0.2, 0, 0, 1); gentle = cubic-bezier(0.4, 0, 0.2, 1).
+/// The curves in `easings` of `hub-web/surface-tokens.json`: standard = cubic-bezier(0.2, 0, 0, 1),
+/// gentle = (0.4, 0, 0.2, 1), snappy, springy (overshoots) and linear.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
     #[default]
     Standard,
     Gentle,
+    Snappy,
+    Springy,
+    Linear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

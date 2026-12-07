@@ -52,12 +52,12 @@ describe("cassy-tokens.css", () => {
     expect(readFileSync(vendored, "utf8")).toBe(readFileSync(artifact, "utf8"));
     expect((await syncTokens({ from: artifact, to: vendored, check: true })).status).toBe("current");
 
-    writeFileSync(vendored, readFileSync(artifact, "utf8").replace("--space-4: 16px", "--space-4: 15px"));
+    writeFileSync(vendored, readFileSync(artifact, "utf8").replace("--space-4: calc(16 * var(--space-unit))", "--space-4: calc(15 * var(--space-unit))"));
     expect((await syncTokens({ from: artifact, to: vendored, check: true })).status).toBe("edited");
 
     // A newer upstream with its own intact header is drift for the old copy.
     const { body } = split(readFileSync(artifact, "utf8"));
-    const newerBody = body.replace("--space-4: 16px", "--space-4: 18px");
+    const newerBody = body.replace("--space-4: calc(16 * var(--space-unit))", "--space-4: calc(18 * var(--space-unit))");
     const newer = join(dir, "upstream.css");
     writeFileSync(newer, `/* cassy-tokens-sha256: ${createHash("sha256").update(newerBody).digest("hex")}\n */\n${newerBody}`);
     expect((await syncTokens({ from: artifact, to: vendored })).status).toBe("written");

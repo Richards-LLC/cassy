@@ -234,6 +234,17 @@ fn the_table_agrees_with_its_checker_and_its_vocabulary() {
         check("type.ui", &json!(preset), None).unwrap_or_else(|refusal| panic!("{refusal}"));
         assert!(vocabulary.contains(preset.as_str()), "{preset} is missing from the vocabulary");
     }
+    // The legacy enums are the table's own lists, so a page and the hub accept the same names.
+    let named = |key: &str| table[key].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    for easing in named("easings") {
+        serde_json::from_value::<Easing>(json!(easing)).unwrap_or_else(|error| panic!("easing {easing}: {error}"));
+    }
+    for pace in named("paces") {
+        serde_json::from_value::<Pace>(json!(pace)).unwrap_or_else(|error| panic!("pace {pace}: {error}"));
+    }
+    for level in named("overlay") {
+        serde_json::from_value::<Shadow>(json!(level)).unwrap_or_else(|error| panic!("shadow {level}: {error}"));
+    }
     for part in table["parts"].as_object().unwrap().keys() {
         surface::check(&BTreeMap::new(), &BTreeMap::from([(part.clone(), BTreeMap::new())])).unwrap();
         assert!(vocabulary.contains(part.as_str()), "{part} is missing from the vocabulary");

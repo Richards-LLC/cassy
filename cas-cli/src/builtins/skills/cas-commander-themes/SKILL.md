@@ -41,7 +41,7 @@ Cloud accepts up to 64 KiB of JSON per spec and 2,000 characters per description
 | `roles.light`, `roles.dark` | overrides of `canvas mark surface sunken line edge ink ink2 off action on-action link select you on-you`; each is a starting point the solver moves for contrast and lists in `adjusted` |
 | `radius` | `container`, `control` and `tag` in whole px, held to the `radius.*` ranges in the vocabulary's `surface` entry. A `surface` radius knob replaces the field of the same name |
 | `shadow` | `none`, `soft`, `standard`, `firm` |
-| `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard` or `gentle`; `effects` only `crossfade`. Reduced motion always wins |
+| `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard`, `gentle`, `snappy`, `springy` or `linear`; `effects` only `crossfade`. Reduced motion always wins |
 | `surface`, `parts` | optional knobs beyond colour, see Beyond colour. The vocabulary's `surface` entry lists every knob with its range and default, and every part |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
 | `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB. It needs `css`, which shows it as `var(--theme-background-image)` |

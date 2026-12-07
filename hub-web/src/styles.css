@@ -338,7 +338,7 @@ main {
 .terminal-connecting-title {
   max-width: 22ch;
   color: var(--text-hi);
-  font-family: var(--font-ui);
+  font-family: var(--font-display);
   font-size: var(--fs-verdict);
   font-weight: var(--weight-regular);
   letter-spacing: -0.015em;
@@ -1765,7 +1765,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer) > *,
 /* == End Unit 3: print == */
 
 /* Cassy Cloud: project-first conversations. */
-.cloud-brand { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-hi); white-space: nowrap; font: var(--weight-medium) var(--fs-lg)/1.2 var(--font-ui); }
+.cloud-brand { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-hi); white-space: nowrap; font: var(--weight-medium) var(--fs-lg)/1.2 var(--font-display); }
 .cloud-brand-mark { display: block; width: var(--space-8); height: var(--space-8); flex: none; }
 .project-badge { display: inline-block; max-width: 100%; width: fit-content; padding: var(--space-1) var(--space-2); background: var(--bg-active); color: var(--color-action); font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); border-radius: var(--radius-control); overflow-wrap: anywhere; }
 /* The context rail (P10) folds to the 48px context track until it has
@@ -1822,7 +1822,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer) > *,
 .conversation-list-title { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-4); }
 .conversation-list-title :is(h1, h2) { min-width: 0; }
 .conversation-list-tools { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
-.conversation-list-title :is(h1, h2) { font: var(--weight-semibold) calc(22 * var(--type-unit))/1.2 var(--font-ui); letter-spacing: -0.015em; margin: 0 calc(6 * var(--space-unit)); }
+.conversation-list-title :is(h1, h2) { font: var(--weight-semibold) calc(22 * var(--type-unit))/1.2 var(--font-display); letter-spacing: -0.015em; margin: 0 calc(6 * var(--space-unit)); }
 /* Header controls are text buttons (P15, cas-9616): no chip on the paper, the hover step on hover. */
 .conversation-list-title button { font-size: var(--fs-meta); color: var(--ink); background: var(--color-transparent); }
 /* ...except the first-run Pair a machine on a phone, which is the primary action (P3). */
@@ -2578,7 +2578,7 @@ button.chip:disabled { cursor: default; }
 #conversation-attention, .conversation-context .context-sheet-close { display: none; }
 .conversation-context .workers { display: none; }
 .conversation-welcome { margin: auto; padding: var(--space-8); max-width: 60ch; }
-.conversation-welcome h2 { font: var(--weight-medium) var(--fs-verdict)/1.2 var(--font-ui); }
+.conversation-welcome h2 { font: var(--weight-medium) var(--fs-verdict)/1.2 var(--font-display); }
 .conversation-welcome p { color: var(--text-mid); line-height: 1.6; }
 .conversation-eyebrow { font-size: var(--fs-xs); letter-spacing: var(--tracking-label); color: var(--color-action); }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {

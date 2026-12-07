@@ -16,6 +16,8 @@ const CACHE_KEY = "commander.theme";
 const LOOK_KEY = "commander.theme.css";
 const SELECTOR = 'html[data-theme="custom"]';
 const BEZIER_NUMBER = String.raw`\d(?:\.\d+)?`;
+// One font family: a quoted name or a generic keyword; the list ends in the default face (surface-tokens.json "fonts").
+const FAMILY = String.raw`(?:"[A-Za-z][A-Za-z0-9 .'-]{0,39}"|[a-z][a-z-]{2,20})`;
 const RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [new RegExp(`^--(?:light|dark)-(?:${ROLES.join("|")})$`), /^#[0-9a-f]{6}$/i],
   [/^--radius-(?:container|control|tag)$/, /^\d{1,2}px$/],
@@ -23,6 +25,14 @@ const RULES: ReadonlyArray<readonly [RegExp, RegExp]> = [
   [/^--overlay-backdrop$/, /^rgb\(20 16 10 \/ 0\.\d{1,2}\)$/],
   [/^--theme-motion-(?:chrome|reveal)$/, /^\d{1,3}ms$/],
   [/^--theme-motion-easing$/, new RegExp(`^cubic-bezier\\(${BEZIER_NUMBER}, ${BEZIER_NUMBER}, ${BEZIER_NUMBER}, ${BEZIER_NUMBER}\\)$`)],
+  // The surface knobs (theme-surface.ts checks their bounds; this is the shape a cached value must have).
+  [/^--(?:radius-pill|line-width|state-rule-width|focus-ring-width)$/, /^\d{1,3}px$/],
+  [/^--(?:type-scale|line-ui|density|icon-weight)$/, /^\d(?:\.\d{1,3})?$/],
+  [/^--tracking-label$/, /^-?\d(?:\.\d{1,3})?em$/],
+  [/^--weight-(?:regular|medium|semibold)$/, /^[1-9]00$/],
+  [/^--line-style$/, /^(?:solid|dashed|dotted|double)$/],
+  [/^--shadow-(?:raised|control)$/, /^var\(--shadow-(?:raised|control)-(?:none|soft|standard|firm|hard)\)$/],
+  [/^--font-(?:ui|mono|display)$/, new RegExp(`^${FAMILY}(?:, ${FAMILY}){0,5}, var\\(--font-(?:ui|ui-base|mono-base)\\)$`)],
 ];
 const COLOUR_COUNT = ROLES.length * 2;
 

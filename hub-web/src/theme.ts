@@ -5,22 +5,23 @@
  * cas-cli/src/theme/store.rs; nothing here redefines it.
  */
 import { colourwayPreference, COLOURWAYS, DEFAULT_COLOURWAY, isColourway, setColourway, setCustomTheme, type Colourway } from "./scheme";
-import { paintThemeBackground } from "./theme-css";
+import { paintThemeBackground, type ThemeLook } from "./theme-css";
 import { allowedProperty, customActive, ROLES, type Role, type ThemeProperties } from "./theme-paint";
+import { EASINGS, OVERLAYS, PACES, parseParts, parseSurface, partsCss, surfaceProperties, type PartsMap, type SurfaceMap } from "./theme-surface";
 
 export type Intent = "manual" | "requested" | "mood";
 export interface Author { name: string; role: string }
-type Shadow = "none" | "soft" | "standard" | "firm";
-type Pace = "still" | "brisk" | "standard";
-type Easing = "standard" | "gentle";
 export interface SolvedTheme {
   solver: number;
   name: string;
   light: Record<Role, string>;
   dark: Record<Role, string>;
   radius: { container: number; control: number; tag: number };
-  shadow: Shadow;
-  motion: { pace: Pace; easing: Easing; effects: string[] };
+  shadow: string;
+  motion: { pace: string; easing: string; effects: string[] };
+  /** Shape, type, density, depth, motion and icon knobs (theme-surface.ts), and the same knobs set on one named part. */
+  surface?: SurfaceMap;
+  parts?: PartsMap;
   css?: string;
   background?: { id: string; media_type: string };
 }
@@ -35,19 +36,10 @@ export interface ThemeState {
   history: AppliedTheme[];
 }
 
-/** The fixed presets a solved theme names (agent-themes.md §1): its colours never travel as style text. */
-const SHADOWS: Record<Shadow, readonly [shadow: string, backdrop: string]> = {
-  none: ["none", "rgb(20 16 10 / 0.18)"],
-  soft: ["0 8px 24px rgb(20 16 10 / 0.16)", "rgb(20 16 10 / 0.14)"],
-  standard: ["0 16px 40px rgb(20 16 10 / 0.24)", "rgb(20 16 10 / 0.18)"],
-  firm: ["0 24px 56px rgb(20 16 10 / 0.34)", "rgb(20 16 10 / 0.26)"],
-};
-const PACES: Record<Pace, readonly [chrome: number, reveal: number]> = { still: [0, 0], brisk: [80, 140], standard: [120, 200] };
-const EASINGS: Record<Easing, string> = { standard: "cubic-bezier(0.2, 0, 0, 1)", gentle: "cubic-bezier(0.4, 0, 0.2, 1)" };
 const INTENTS: readonly Intent[] = ["manual", "requested", "mood"];
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const isKey = <T extends string>(table: Record<T, unknown>, value: unknown): value is T => typeof value === "string" && Object.hasOwn(table, value);
+const isKey = (table: object, value: unknown): value is string => typeof value === "string" && Object.hasOwn(table, value);
 /** An RFC 3339 instant in ms; the hub writes nanoseconds, which not every engine parses. */
 export const instant = (value: string): number => Date.parse(value.replace(/(\.\d{3})\d+/, "$1"));
 const isTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(instant(value));
@@ -69,12 +61,16 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   const light = parseRoles(value.light), dark = parseRoles(value.dark);
   const radii = [radius.container, radius.control, radius.tag];
   if (typeof value.solver !== "number" || typeof name !== "string" || name.length < 1 || name.length > 40 || /[\u0000-\u001f]/.test(name)) return undefined;
-  if (!light || !dark || !isKey(SHADOWS, shadow) || !isKey(PACES, motion.pace) || !isKey(EASINGS, motion.easing) || !Array.isArray(motion.effects)) return undefined;
+  if (!light || !dark || !isKey(OVERLAYS, shadow) || !isKey(PACES, motion.pace) || !isKey(EASINGS, motion.easing) || !Array.isArray(motion.effects)) return undefined;
   if (!radii.every(px => allowedProperty("--radius-tag", `${px}px`) && Number.isInteger(px))) return undefined;
-  const { css, background } = value;
+  const { css, background, surface, parts } = value;
+  if (surface !== undefined && !parseSurface(surface)) return undefined;
+  if (parts !== undefined && !parseParts(parts)) return undefined;
   if (css !== undefined && (typeof css !== "string" || css.length > 100_000)) return undefined;
   if (background !== undefined && !(isRecord(background) && typeof background.id === "string" && /^[0-9a-f]{16}$/.test(background.id) && typeof background.media_type === "string")) return undefined;
   return {
+    ...(surface === undefined ? {} : { surface: surface as SurfaceMap }),
+    ...(parts === undefined ? {} : { parts: parts as PartsMap }),
     ...(css === undefined ? {} : { css }),
     ...(background === undefined ? {} : { background: { id: background.id as string, media_type: background.media_type as string } }),
     solver: value.solver, name, light, dark, shadow,
@@ -97,6 +93,13 @@ function parseSolvedChoice(custom: unknown): Choice | undefined {
   return solved && { custom: solved };
 }
 
+/** A solved theme off the wire or a query string, or a thrown refusal. */
+export function parseSolvedTheme(value: unknown): SolvedTheme {
+  const solved = parseSolved(value);
+  if (!solved) throw new Error("not a solved theme this build can apply");
+  return solved;
+}
+
 /** A hub's theme state, or undefined when its shape is wrong: a bad answer never replaces a good one. */
 export function parseThemeState(value: unknown): ThemeState | undefined {
   if (!isRecord(value) || !Number.isInteger(value.revision) || (value.revision as number) < 0) return undefined;
@@ -112,14 +115,23 @@ export function parseThemeState(value: unknown): ThemeState | undefined {
 
 /** The allow-listed properties of a solved theme, ready for theme-paint. */
 export function themeProperties(theme: SolvedTheme): ThemeProperties {
-  const [shadow, backdrop] = SHADOWS[theme.shadow];
+  const { shadow, backdrop } = OVERLAYS[theme.shadow];
   const [chrome, reveal] = PACES[theme.motion.pace];
+  const still = theme.motion.pace === "still";
   return {
     ...Object.fromEntries(ROLES.flatMap(role => [[`--light-${role}`, theme.light[role]], [`--dark-${role}`, theme.dark[role]]])),
     "--radius-container": `${theme.radius.container}px`, "--radius-control": `${theme.radius.control}px`, "--radius-tag": `${theme.radius.tag}px`,
     "--shadow-overlay": shadow, "--overlay-backdrop": backdrop,
     "--theme-motion-chrome": `${chrome}ms`, "--theme-motion-reveal": `${reveal}ms`, "--theme-motion-easing": EASINGS[theme.motion.easing],
+    // A surface knob replaces the legacy field it names, except that pace still holds motion at zero.
+    ...Object.fromEntries(surfaceProperties(theme.surface).filter(([name]) => !(still && name.startsWith("--theme-motion-")))),
   };
+}
+
+/** What a theme paints beyond the property map: its parts' rules, then its own CSS. */
+export function themeLook(theme: SolvedTheme): ThemeLook | undefined {
+  const css = partsCss(theme.parts) + (theme.css ?? "");
+  return css ? { css, still: theme.motion.pace === "still" } : undefined;
 }
 
 export const choiceName = (choice: Choice): string => "custom" in choice ? choice.custom.name : COLOURWAYS.find(({ key }) => key === choice.colourway)?.name ?? choice.colourway;
@@ -349,8 +361,8 @@ export class ThemeController {
     this.painted = key;
     paintThemeBackground(undefined);
     if (!("custom" in applied.choice)) return setColourway(applied.choice.colourway);
-    const { css, background, motion } = applied.choice.custom;
-    setCustomTheme(themeProperties(applied.choice.custom), crossfade, css === undefined ? undefined : { css, still: motion.pace === "still" });
+    const { background } = applied.choice.custom;
+    setCustomTheme(themeProperties(applied.choice.custom), crossfade, themeLook(applied.choice.custom));
     const hub = this.leader()?.hub;
     if (!background || !hub) return;
     void this.host.image(hub, background.id).then(image => { if (this.painted === key) paintThemeBackground(URL.createObjectURL(image)); }, () => undefined);

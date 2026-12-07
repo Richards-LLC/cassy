@@ -3,7 +3,7 @@ import { COLOURWAYS } from "../src/scheme";
 import { applyTheme, parseSolvedTheme } from "../src/theme-apply";
 import type { SolvedTheme } from "../src/theme";
 import { paintThemeChip } from "../src/theme-chip";
-import { paintThemeBackground, paintThemeCss } from "../src/theme-css";
+import { paintThemeBackground } from "../src/theme-css";
 import { renderConversationFixture } from "./conversations";
 
 /** The look a capture asks for in the query, on any fixture; resolves to the served theme, if one was asked for. Throws when it is refused. */
@@ -15,9 +15,8 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
   if (params.get("theme") !== "served") return undefined;
   const served = await (await fetch("preview-theme.json", { cache: "no-store" })).json();
   const solved = parseSolvedTheme(served);
-  applyTheme(root, solved);
   const plain = params.get("look") === "plain";
-  if (!plain && typeof served.css === "string") paintThemeCss({ css: served.css, still: served.motion?.pace === "still" });
+  applyTheme(root, solved, plain);
   if (!plain && served.background) paintThemeBackground(new URL("preview-background", window.location.href).href);
   return solved;
 }

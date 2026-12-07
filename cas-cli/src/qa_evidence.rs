@@ -1416,6 +1416,108 @@ pub(crate) fn batch_visual_evidence(
     Ok(BatchSweep { reports, captures, served, template_only })
 }
 
+/// Native Playwright results are evidence only for production walk journeys.
+pub(crate) const BATCH_JOURNEY_REPORT: &str = "journey-receipt.json";
+
+#[derive(Deserialize)]
+struct BatchJourneyRun {
+    schema: u32,
+    producer: String,
+    head_sha: String,
+    created_at: String,
+    suite_exit: i32,
+    errors: Vec<serde_json::Value>,
+    selection_ids: Vec<String>,
+    results: Vec<BatchJourneyResult>,
+    build: BatchJourneyBuild,
+    captures: Vec<BatchJourneyCapture>,
+}
+
+#[derive(Deserialize)]
+struct BatchJourneyBuild {
+    source_sha: String,
+    dist_sha256: String,
+}
+
+#[derive(Deserialize)]
+struct BatchJourneyResult {
+    id: String,
+    status: String,
+    passed: u64,
+    failed: u64,
+    skipped: u64,
+}
+
+#[derive(Deserialize)]
+struct BatchJourneyCapture {
+    journey: String,
+    status: String,
+    source_sha: String,
+    dist_sha256: String,
+    #[serde(rename = "generatedAt")]
+    generated_at: String,
+    #[serde(rename = "observedAssets")]
+    observed_assets: VisualQaAssets,
+    #[serde(flatten)]
+    shot: VisualQaScreenshot,
+}
+
+pub(crate) fn batch_journey_captures(dir: &Path, not_before: i64, head: &str) -> Result<Vec<(String, BatchVisualCapture)>, String> {
+    if !dir.join(BATCH_JOURNEY_REPORT).try_exists().map_err(|error| error.to_string())? { return Ok(Vec::new()); }
+    let report = resolve_bundle_file(dir, "journey receipt", BATCH_JOURNEY_REPORT).map_err(|error| error.problem)?;
+    let refused = |problem: &str| format!("{}: {problem}", report.display());
+    let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&report).map_err(|error| error.to_string())?)
+        .map_err(|error| refused(&format!("invalid journey-eval receipt: {error}")))?;
+    // Older journey receipts carry no image evidence and do not change sweep admission.
+    if value.get("captures").is_none_or(|captures| captures.as_array().is_some_and(Vec::is_empty)) { return Ok(Vec::new()); }
+    let run: BatchJourneyRun = serde_json::from_value(value)
+        .map_err(|error| refused(&format!("invalid journey-eval receipt: {error}")))?;
+    let fresh = |time: &str| chrono::DateTime::parse_from_rfc3339(time).is_ok_and(|time| time.timestamp() >= not_before);
+    if run.schema != 1 || run.producer != "journey-eval" || run.head_sha != head || run.build.source_sha != head
+        || !is_sha256(&run.build.dist_sha256) {
+        return Err(refused("journey build does not match the candidate"));
+    }
+    if !fresh(&run.created_at) { return Err(refused("stale journey run: recorded before the candidate commit")); }
+    if run.suite_exit != 0 || !run.errors.is_empty() || run.results.is_empty()
+        || run.selection_ids.len() != run.results.len()
+        || run.results.iter().enumerate().any(|(index, result)| result.id != run.selection_ids[index]
+            || result.status != "PASS" || result.passed == 0 || result.failed != 0 || result.skipped != 0) {
+        return Err(refused("journey tests did not all pass"));
+    }
+    // Only Walk::validate calls this after validating its strict resting sweep.
+    // Worker close evidence never reads the native receipt.
+    let sweep_report = resolve_bundle_file(dir, "visual_qa_json", BATCH_VISUAL_REPORT).map_err(|error| error.problem)?;
+    let sweep = read_visual_qa_run(&sweep_report, "Production walk")?;
+    let build = sweep.build.ok_or_else(|| refused("journey captures need the candidate entry-asset binding"))?;
+    let mut captures = Vec::new();
+    for capture in run.captures {
+        if capture.status != "PASS" || !run.results.iter().any(|result| result.id == capture.journey) {
+            return Err(refused("capture has no passing native journey result"));
+        }
+        if capture.source_sha != head || capture.dist_sha256 != run.build.dist_sha256 || capture.observed_assets != build.assets {
+            return Err(refused("journey browser assets do not match the candidate build"));
+        }
+        if !fresh(&capture.generated_at) { return Err(refused("stale journey capture: recorded before the candidate commit")); }
+        let shot = capture.shot;
+        if !is_local_origin(&shot.url) { return Err(refused("journey capture did not run against a local candidate")); }
+        let page = url::Url::parse(&shot.url).map_err(|_| refused("journey capture has no page URL"))?;
+        let mut cell = visual_qa_page(page.as_str());
+        if let Some(fragment) = page.fragment() { cell.push('#'); cell.push_str(fragment); }
+        let state = shot.state.as_ref().filter(|state| !state.is_empty()).ok_or_else(|| refused("journey capture has no stage"))?;
+        cell = format!("{cell} [{state}]");
+        let path = resolve_bundle_file(dir, "journey screenshot", &shot.path).map_err(|error| error.problem)?;
+        if !is_sha256(&shot.sha256) || !crate::qa_ledger::capture_matches(&path, &shot.sha256) {
+            return Err(refused("journey screenshot hash mismatch or unreadable image"));
+        }
+        let size = |key: &str| shot.viewport.get(key).and_then(serde_json::Value::as_u64);
+        captures.push((capture.journey, BatchVisualCapture {
+            path, cell, sha256: shot.sha256,
+            state: shot.state, scheme: shot.scheme.unwrap_or_default(), viewport: size("width").zip(size("height")),
+        }));
+    }
+    Ok(captures)
+}
+
 #[derive(Debug, Deserialize)]
 struct VisualQaRender {
     #[serde(default)]

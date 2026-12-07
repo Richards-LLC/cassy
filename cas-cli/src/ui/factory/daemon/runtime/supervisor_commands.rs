@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
-use crate::ui::factory::supervisor_commands::SupervisorCommandRequest as Request;
+use crate::ui::factory::supervisor_commands::{ShellInput, SupervisorCommandRequest as Request};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
 
@@ -72,7 +72,8 @@ struct Record {
     // Keep the pre-command history when chooser navigation replaces `before`.
     before_command: String,
     write: Box<dyn Fn() -> Option<Result<(), String>> + Send>,
-    hook: Option<tokio::task::JoinHandle<Option<(Phase, String)>>>,
+    /// The outcome and, for a `!` command, its output.
+    hook: Option<tokio::task::JoinHandle<Option<(Phase, String, String)>>>,
     last_key: Option<Key>,
     /// Pane output stream position when the command was typed.
     output_from: u64,
@@ -80,6 +81,8 @@ struct Record {
     reload_before: Option<u32>,
     /// The daemon process that recorded this command.
     birth: Birth,
+    /// A `!` line, kept in memory only to find its own output in the transcript.
+    shell: Option<ShellInput>,
 }
 
 /// A daemon process: same-PID reexec keeps both fields; a new launch under a
@@ -186,7 +189,7 @@ impl FactoryDaemon {
             self.supervisor_commands.records.insert(owner, Record { receipt: saved.receipt,
                 started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now), at: saved.at,
                 before: saved.before, before_command: saved.before_command, reload_before: saved.reload_before, birth: saved.birth,
-                write: Box::new(|| None), hook: None, last_key: None, output_from: 0 });
+                write: Box::new(|| None), hook: None, last_key: None, output_from: 0, shell: None });
         }
         self.persist_supervisor_commands()?;
         self.supervisor_commands.restored = true;
@@ -581,16 +584,39 @@ fn native_turn_idle(path: &std::path::Path, cli: cas_mux::SupervisorCli) -> Opti
     else { None }
 }
 
-fn finish_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> Option<String> {
+/// The newest rows of the supervisor's own transcript.
+fn transcript_rows(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli) -> Option<Vec<serde_json::Value>> {
     use std::io::{Read, Seek, SeekFrom};
     let path = supervisor_transcript(cas_dir, session, supervisor, cli)?;
     let mut file = std::fs::File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(512 * 1024);
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new(); file.take(512 * 1024).read_to_end(&mut bytes).ok()?;
-    let rows = String::from_utf8_lossy(&bytes).lines().skip(usize::from(start > 0))
-        .filter_map(|line| serde_json::from_str(line).ok()).collect::<Vec<_>>();
+    Some(String::from_utf8_lossy(&bytes).lines().skip(usize::from(start > 0))
+        .filter_map(|line| serde_json::from_str(line).ok()).collect())
+}
+
+fn finish_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, cli: cas_mux::SupervisorCli, after: DateTime<Utc>, skill: &str) -> Option<String> {
+    let rows = transcript_rows(cas_dir, session, supervisor, cli)?;
     finish_turn_handled(&rows, cli, after, skill).then(|| format!("The harness completed the {skill} request. Review its reply for the wrap-up result; this does not imply the session exited."))
+}
+
+/// Claude Code's bash mode records the typed line, then its output, as two user
+/// rows. `None` until both are there. The output arrives XML-escaped.
+fn shell_output(rows: &[serde_json::Value], after: DateTime<Utc>, input: &str) -> Option<String> {
+    let typed = format!("<bash-input>{input}</bash-input>");
+    let mut ran = false;
+    for row in rows {
+        if row["type"] != "user" || row["isSidechain"] == true || !row["timestamp"].as_str()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok()).is_some_and(|at| at >= after) { continue; }
+        let Some(text) = row.pointer("/message/content").and_then(|v| v.as_str()) else { continue };
+        if !ran { ran = text == typed; continue; }
+        if !text.starts_with("<bash-stdout>") { continue; }
+        let section = |tag: &str| text.split_once(&format!("<{tag}>")).and_then(|(_, rest)| rest.split_once(&format!("</{tag}>"))).map_or("", |(body, _)| body);
+        let output = [section("bash-stdout"), section("bash-stderr")].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n");
+        return Some(output.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").trim_end().to_owned());
+    }
+    None
 }
 
 /// The hook is an independent source: SessionStart(source=compact|clear) says
@@ -758,7 +784,7 @@ impl FactoryDaemon {
     fn record_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, phase: Phase, detail: String) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
-        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current() };
+        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current(), shell: None };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         self.supervisor_commands.records.insert(owner.clone(), record);
         if queued {
@@ -820,7 +846,12 @@ impl FactoryDaemon {
         let device = attribution.device_id.as_deref().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("missing command owner"))?;
         anyhow::ensure!(!client_ref.is_empty() && client_ref.len() <= 128 && client_ref.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'), "Invalid command reference.");
         let owner = (device.to_owned(), client_ref.clone());
-        if let Request::Run { command, confirmed } = &request {
+        let run = match &request {
+            Request::Run { command, confirmed } => Some((*command, *confirmed)),
+            Request::Shell { .. } => Some((Command::Shell, false)),
+            _ => None,
+        };
+        if let Some((command, confirmed)) = &run {
             // A chooser may have been closed in the native pane after Commander
             // stopped polling its observed receipt. Refresh it before admission.
             let idle = self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited() && idle_prompt(&screen(pane)));
@@ -851,6 +882,14 @@ impl FactoryDaemon {
                 }
                 anyhow::bail!("/{name} is still pending. Use Dismiss command status on its card to cancel it. An open native chooser can also be closed with Close chooser.");
             }
+            let shell_input = match &request { Request::Shell { input } => Some(input.clone()), _ => None };
+            anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
+            if shell_input.is_some() {
+                // Typed into Claude Code's bash mode; no other harness has one.
+                let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+                anyhow::ensure!(harness == cas_mux::SupervisorCli::Claude,
+                    "A ! command needs Claude Code's shell mode. This supervisor runs {}.", format!("{harness:?}").to_lowercase());
+            }
             if matches!(*command, Command::Finish | Command::Standby) {
                 let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
                 anyhow::ensure!(!pane.has_exited(), "The supervisor has ended.");
@@ -866,20 +905,24 @@ impl FactoryDaemon {
             if reload_before.is_none() {
                 match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
                     .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
-                    Err(error) if error.is::<TurnOpen>() => return self.queue_command(owner, *command, None),
+                    // A queued `!` line would sit in the store; the operator resends it instead.
+                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() => return self.queue_command(owner, *command, None),
                     ready => ready?,
                 }
             }
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-            let text = command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?;
+            let text = match &shell_input {
+                Some(input) => format!("!{}", input.as_str()),
+                None => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
+            };
             let before = screen(pane);
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
             let receipt = Receipt { device_id: device.to_owned(), client_ref: client_ref.clone(), command: *command, phase: Phase::Submitted,
                 detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
             let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: Birth::current() })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
-            let write = pane.inject_prompt_tracked(text)?;
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current() });
+            let write = pane.inject_prompt_tracked(&text)?;
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current(), shell: shell_input });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");
@@ -939,7 +982,7 @@ impl FactoryDaemon {
         if record.receipt.phase == Phase::Submitted || record.receipt.interactive
             // Finish may complete after the short confirmation deadline. A
             // caller-owned Status can still observe it without typing again.
-            || record.receipt.phase == Phase::Unconfirmed && matches!(record.receipt.command, Command::Usage | Command::Finish | Command::Standby) {
+            || record.receipt.phase == Phase::Unconfirmed && matches!(record.receipt.command, Command::Usage | Command::Finish | Command::Standby | Command::Shell) {
             let current = screen(pane);
             if pane.has_exited() && matches!(record.receipt.command, Command::Exit | Command::Finish) {
                 record.receipt.phase = Phase::Observed;
@@ -979,9 +1022,10 @@ impl FactoryDaemon {
                 record.receipt.interactive = interactive;
                 record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
             } else if record.hook.as_ref().is_some_and(|job| job.is_finished()) {
-                if let Some(Ok(Some((phase, detail)))) = record.hook.take().map(|job| futures_util::FutureExt::now_or_never(job)).flatten() {
+                if let Some(Ok(Some((phase, detail, output)))) = record.hook.take().map(|job| futures_util::FutureExt::now_or_never(job)).flatten() {
                     record.receipt.phase = phase;
                     record.receipt.detail = detail;
+                    if !output.is_empty() { record.receipt.output = output; }
                     if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Observed {
                         self.supervisor_commands.badge_polled = None;
                         crate::quality_ledger::intervention(self.app.cas_dir(), cas_store::InterventionKind::McpReconnect,
@@ -989,18 +1033,25 @@ impl FactoryDaemon {
                             None, Some(&record.receipt.device_id), None);
                     }
                 }
-            } else if record.hook.is_none() && matches!(record.receipt.command, Command::Compact | Command::Clear | Command::Finish | Command::Standby | Command::ReloadCassy) {
+            } else if record.hook.is_none() && matches!(record.receipt.command, Command::Compact | Command::Clear | Command::Finish | Command::Standby | Command::ReloadCassy | Command::Shell) {
                 let root = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone(); let supervisor = self.app.supervisor_name().to_owned();
                 let command = record.receipt.command; let after = record.at;
                 let reload_before = record.reload_before;
+                let shell = record.shell.clone();
                 let cli = pane.harness();
                 record.hook = Some(tokio::task::spawn_blocking(move || {
-                    if command == Command::ReloadCassy { return reload_before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)); }
+                    if command == Command::ReloadCassy { return reload_before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)).map(|(phase, detail)| (phase, detail, String::new())); }
+                    if command == Command::Shell {
+                        let rows = transcript_rows(&root, &session, &supervisor, cli)?;
+                        let output = shell_output(&rows, after, shell?.as_str())?;
+                        let detail = if output.is_empty() { "The harness ran the shell command; it printed nothing." } else { "The harness ran the shell command. Its output is below." };
+                        return Some((Phase::Observed, detail.to_owned(), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
+                    }
                     let detail = if command == Command::Finish { finish_observation(&root, &session, &supervisor, cli, after, "finish") }
                     else if command == Command::Standby { finish_observation(&root, &session, &supervisor, cli, after, "standby") }
                     else { hook_observation(&root, &session, &supervisor, command, after) };
-                    detail.map(|detail| (Phase::Observed, detail))
+                    detail.map(|detail| (Phase::Observed, detail, String::new()))
                 }));
             }
             if record.receipt.phase == Phase::Submitted && record.started.elapsed() > COMMAND_OUTCOME_DEADLINE {
@@ -1662,6 +1713,72 @@ mod tests {
         assert!(matches!(replay, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed),
             "a replay inside the window returns the stored receipt");
         assert_eq!(runs(), RECEIPT_CAP + 1, "a replay inside the window must not run the command again");
+    }
+    /// cas-4039: Commander's `!` line is typed once, exactly as the operator
+    /// would type it, only Claude Code has a shell mode, and the harness's own
+    /// record of the run (not the echo) brings the unescaped output back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bang_line_is_typed_once_into_claude_and_its_output_comes_back_cas_4039() {
+        use super::super::supervisor_single_turn_tests::{fixture_child, fixture, fixture_for};
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_into_claude_and_its_output_comes_back_cas_4039") { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
+        // The line from the live Claude Code 2.1.332 probe: stdout, stderr and a failing status.
+        let line = r#"echo "a<b>&c" >&2; printf "one\ntwo\n"; false"#;
+        let bang = || Request::Shell { input: ShellInput::try_from(line.to_owned()).unwrap() };
+
+        let (codex_root, mut codex) = fixture_for(cas_mux::SupervisorCli::Codex).await;
+        let refused = codex.dispatch_supervisor_command(bang(), "bang-codex".into(), owner.clone()).await.unwrap_err();
+        assert!(refused.to_string().contains("codex"), "the refusal names the harness: {refused}");
+        assert!(std::fs::read(codex_root.path().join("input")).unwrap().is_empty());
+        assert!(codex.supervisor_commands.records.is_empty());
+
+        let (root, mut daemon) = fixture().await;
+        let name = daemon.app.supervisor_name().to_owned();
+        let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
+        let mut agent = store.get("single-sup").unwrap();
+        agent.cc_session_id = Some("bang-claude".into()); store.update(&agent).unwrap();
+        let projects = dirs::home_dir().unwrap().join(".claude/projects/fixture");
+        std::fs::create_dir_all(&projects).unwrap();
+        let path = projects.join("bang-claude.jsonl");
+        let user = |at: DateTime<Utc>, content: &str| serde_json::json!({"type":"user","timestamp":at,"message":{"role":"user","content":content}});
+        let ended = serde_json::json!({"type":"assistant","timestamp":Utc::now() - chrono::Duration::seconds(10),"message":{"role":"assistant","stop_reason":"end_turn"}});
+        // An earlier run of the very same line is not this run's output. Its turn has ended.
+        let stale = format!("{}\n{}\n", user(Utc::now() - chrono::Duration::seconds(20), &format!("<bash-input>{line}</bash-input>")),
+            user(Utc::now() - chrono::Duration::seconds(20), "<bash-stdout>stale</bash-stdout><bash-stderr></bash-stderr>"));
+        std::fs::write(&path, format!("{stale}{ended}\n")).unwrap();
+        quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+        daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
+
+        let sent = daemon.dispatch_supervisor_command(bang(), "bang-claude".into(), owner.clone()).await.unwrap();
+        assert!(matches!(sent, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.command == Command::Shell && receipt.phase == Phase::Submitted && receipt.output.is_empty()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                daemon.dispatch_supervisor_command(Request::Status, "bang-claude".into(), owner.clone()).await.unwrap();
+                if !daemon.app.mux.pane_inject_busy(&name) && std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        let typed = String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).into_owned();
+        assert_eq!(typed.matches(&format!("!{line}")).count(), 1, "{typed:?}");
+        // Neither the durable receipt nor its debug form carries the line.
+        assert!(!format!("{:?}", bang()).contains("printf"));
+        assert!(!durable::load(daemon.app.cas_dir(), &daemon.session_name, &name).unwrap().iter().any(|row| row.to_string().contains("printf")));
+
+        let at = daemon.supervisor_commands.records[&("device-a".to_owned(), "bang-claude".to_owned())].at;
+        let later = at + chrono::Duration::seconds(1);
+        std::fs::write(&path, format!("{stale}{ended}\n{}\n{}\n", user(later, &format!("<bash-input>{line}</bash-input>")),
+            user(later, "<bash-stdout></bash-stdout><bash-stderr>a&lt;b&gt;&amp;c\none\ntwo\n</bash-stderr>"))).unwrap();
+        let receipt = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "bang-claude".into(), owner.clone()).await.unwrap()
+                    else { panic!("status returns a receipt") };
+                if receipt.phase != Phase::Submitted { break receipt; }
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the shell run is read back from the harness transcript");
+        assert_eq!(receipt.phase, Phase::Observed, "{}", receipt.detail);
+        assert_eq!(receipt.output, "a<b>&c\none\ntwo");
     }
     #[tokio::test(flavor = "current_thread")]
     async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a() {

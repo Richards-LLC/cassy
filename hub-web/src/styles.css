@@ -1217,9 +1217,11 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
 /* == Unit 3: command palette == */
 .command-palette {
   width: min(620px, calc(100vw - var(--space-6)));
-  /* cas-865c: at 1280×720 the full command list, Appearance rows included,
-     fits without scrolling (it used to cut "Appearance · Dark" in half). */
-  max-height: min(84dvh, 680px);
+  /* cas-865c: at 1280×720 the Appearance rows stay whole (the list used to cut
+     "Appearance · Dark" in half). Each command above them costs 48px, so the
+     palette takes 90dvh, with the 8dvh top margin still 14px clear of the
+     bottom edge (cas-b5c8 added one, Create a pairing link). */
+  max-height: min(90dvh, 680px);
   /* Anchored near the top, not centred: filtering shrinks the list, and a
      centred dialog would jump its search field on every keystroke. */
   margin-block: min(8dvh, var(--space-16)) auto;
@@ -3156,6 +3158,21 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .installation-inventory-row code, .installation-inventory-row dd { overflow-wrap: anywhere; }
 .installation-inventory-row button { justify-self: start; }
 .installation-inventory-row .pair-details dt { text-transform: none; letter-spacing: normal; }
+/* cas-b5c8: a Commander pairing link: its confirm dialog and the card in the thread. */
+.pairing-grants dt { text-transform: none; letter-spacing: normal; font-size: var(--fs-meta); }
+.pairing-dialog-status { min-height: 1lh; color: var(--text-mid); font-size: var(--fs-meta); }
+.pairing-dialog-status:empty { display: none; }
+.thread .turn.pairing-turn { align-self: stretch; align-items: stretch; max-width: min(100%, 30rem); }
+.pairing-card { display: grid; gap: var(--space-3); padding: var(--space-3) var(--space-4); border: var(--line-width) solid var(--line-subtle); border-radius: var(--radius-container); background: var(--bg-raised); color: var(--text-hi); }
+.pairing-card h3 { margin: 0; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
+.pairing-card-meta, .pairing-card-status { margin: 0; color: var(--text-mid); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.pairing-card-status:empty { display: none; }
+.pairing-link { display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-control); background: var(--bg-panel); font: var(--weight-regular) var(--fs-meta)/1.4 var(--font-mono); overflow-wrap: anywhere; }
+/* A QR code is dark on light in both schemes, and keeps its colours in forced colours. */
+.pairing-qr { inline-size: min(100%, 14rem); block-size: auto; justify-self: center; border-radius: var(--radius-control); forced-color-adjust: none; }
+.pairing-qr-paper { fill: white; }
+.pairing-qr-dark { fill: black; }
+.pairing-card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .installation-technical summary { min-height: calc(var(--button-height) + var(--space-1)); padding: var(--space-2) 0; cursor: pointer; }
 .installation-technical summary:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-width); }
 .installation-technical[open] { display: grid; gap: var(--space-2); }
@@ -3819,6 +3836,11 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 
 :root, :root body { background: var(--bg-root); }
 
+/* A theme's scene (cas-0625) sits behind everything and takes no input; the page lets it show only where the theme's own CSS made a panel translucent. */
+.scene-frame { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; border: 0; pointer-events: none; color-scheme: normal; }
+@media (forced-colors: active) { .scene-frame { display: none; } }
+@media (forced-colors: none) { html[data-scene] body, html[data-scene] .conversation-shell { background: transparent; } }
+
 @media (forced-colors: none) {
   :root .conversation-shell { position: relative; isolation: isolate; background: var(--bg-root); }
 
@@ -3985,7 +4007,7 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 :root .btn-primary { --btn-bg: var(--you-bg); --btn-fg: var(--you-fg); }
 /* One tone step from its ground: a ground that is already raised names the step back. */
 :root .btn-secondary { --btn-bg: var(--btn-tone, var(--bg-raised)); }
-:root :is(.status-row, .fleet-ops-confirm, .fleet-ops-preview, .fleet-ops-undo, .fleet-ops-result) { --btn-tone: var(--bg-panel); }
+:root :is(.status-row, .pairing-card, .fleet-ops-confirm, .fleet-ops-preview, .fleet-ops-undo, .fleet-ops-result) { --btn-tone: var(--bg-panel); }
 :root .btn-quiet { font-weight: var(--weight-medium); }
 :root .btn-destructive { --btn-bg: var(--tint-crit); --btn-fg: var(--state-crit); --btn-edge: var(--state-crit); }
 :root .btn-quiet.btn-destructive { --btn-bg: var(--color-transparent); --btn-edge: var(--color-transparent); }

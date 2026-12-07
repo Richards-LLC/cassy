@@ -18,14 +18,23 @@ There is no `Fast Validation — doctests` job (cas-4d76): the release gate runs
 ## 2. Merge queue
 
 [`main-ruleset.json`](main-ruleset.json) is the live ruleset (id 20698019): it requires
-`Fast Validation` and blocks branch deletion and force-pushes. It has no merge-queue rule
-(cas-0433). The repository admin role bypasses it (`RepositoryRole` 5, always), so the
-factory's direct pushes keep working. A release PR has no bypass: its `Fast Validation`
-finishes in about a minute because it never rebuilds the code a main push already
+`Fast Validation`, restricts updates (`update`) and blocks branch deletion and force-pushes.
+It has no merge-queue rule (cas-0433). Only the repository admin role bypasses it
+(`RepositoryRole` 5, always), so **the admin operator is the actor that merges to main**:
+the factory's `worktree_merge` pushes to main as that role, and `scripts/release.sh` merges
+the release PR with `gh pr merge --admin --merge --match-head-commit <head>` (cas-6187). It
+passes `--admin` only after it has read every required check green at that exact head, and
+it never bypasses a missing, failing or other-head check; without a queue, a plain
+`gh pr merge` or `--auto` is refused or never merges. A release PR's checks still have no
+bypass: its `Fast Validation` finishes in about a minute because it never rebuilds the code a main push already
 tested (cas-3169). It fails, naming the reason, when main's run for the commit the PR was
 cut from is missing, red or cancelled, or when the PR changes anything but version
 fields, `Cargo.lock`, the changelog and folded fragments, release notes and the generated
 Commander assets. Re-run it once main's run is green.
+
+A pull request from a fork gets no code lane and never a self-hosted runner, so its
+`Fast Validation` fails with "fork PR: Fast Validation did not run; fork code is not run
+on maintainer runners, so a maintainer reviews it" unless the diff is docs-only (cas-e63e9).
 
 `cas setup --project <dir>` and `cas doctor` read the default branch's active queue
 rules and report drift below five parallel builds, away from singleton landing,
@@ -81,7 +90,7 @@ These CI jobs illustrate the required-set boundary. Their triggers decide eligib
 
 | Job (`name:`) | Triggers | Required? |
 | --- | --- | --- |
-| `Fast Validation` | Main-base admission on a release PR (`release/v*` from this repo) and a cheap hosted admission on any other `pull_request`; exhaustive rollup on `merge_group`, push to `main`, schedule, dispatch | **Yes — the full-set wrapper reports the folded gate's result** |
+| `Fast Validation` | Main-base admission on a release PR (`release/v*` from this repo) and a cheap hosted admission on any other same-repository `pull_request` (a fork `pull_request` that changes more than docs fails: fork code is not run on maintainer runners, so a maintainer reviews it); exhaustive rollup on `merge_group`, push to `main`, schedule, dispatch | **Yes — the full-set wrapper reports the folded gate's result** |
 | `Test Compile Guard (compile-only, executes nothing)` | Push to `staging`, schedule, dispatch; never `pull_request`, push to `main` or the full set | **No — must not be required** |
 | `Panic Isolation — …` and `Build Benchmark & Timings …` | Schedule and dispatch only | **No — must not be required** |
 

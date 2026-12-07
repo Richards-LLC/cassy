@@ -12,6 +12,7 @@
  */
 import type { ConversationEvent, ConversationSend } from "./conversation-history";
 import { hasBlockMarkdown } from "./markdown-renderer";
+import type { PairingCard } from "./operator-pairing";
 import type { OperatorReply, OperatorTurnKind } from "./types";
 import type { WorkEvent } from "./work-events";
 
@@ -57,6 +58,8 @@ export interface ThreadDay { type: "day"; key: string; label: string }
 export interface ThreadSession { type: "session"; key: string; label: string }
 export interface ThreadHistoryEnd { type: "history-end"; key: string; label: string }
 export interface ThreadWorking { type: "working"; key: string }
+/** The pairing link the operator just made from Commander (cas-b5c8): client-only, last in the thread. */
+export interface ThreadPairing { type: "pairing"; key: string; card: PairingCard }
 /**
  * One stretch of the supervisor's work between two conversation turns
  * (cas-ff22): its thinking, tool calls and task events, oldest first.
@@ -69,13 +72,15 @@ export function workTurnKey(event: WorkEvent): string {
   return JSON.stringify([event.session, event.agent ?? "", event.turn]);
 }
 
-export type ThreadItem = ThreadDay | ThreadSession | ThreadGroup | ThreadCoalesce | ThreadHistoryEnd | ThreadWorking | ThreadWork;
+export type ThreadItem = ThreadDay | ThreadSession | ThreadGroup | ThreadCoalesce | ThreadHistoryEnd | ThreadWorking | ThreadPairing | ThreadWork;
 
 export interface ThreadModelOptions {
   /** Bounds a rendered group so a single speaker cannot defeat windowing. */
   groupSize?: number;
   /** Whether the supervisor is executing: appends the working line. */
   working?: boolean;
+  /** A pairing link made from Commander: appended last, never part of the history. */
+  pairing?: PairingCard;
   /** Clock used for day labels; injectable for tests. */
   now?: number;
   /** The oldest loaded page is complete; paint its explicit end marker. */
@@ -356,6 +361,7 @@ export function threadModel(events: readonly ConversationEvent[], options: Threa
     const sending = newest?.kind === "send" && newest.value.state === "sending" && !newest.value.held;
     if (options.working && !sending) items.push({ type: "working", key: "working" });
   }
+  if (options.pairing) items.push({ type: "pairing", key: "pairing", card: options.pairing });
   return items;
 }
 

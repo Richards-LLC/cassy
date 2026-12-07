@@ -46,6 +46,22 @@ pub(crate) fn page_csp(frame_ancestor: &str) -> String {
         .replace("{frame_ancestor}", frame_ancestor)
 }
 
+/// The CSP for a theme's scene (cas-0625): the page policy plus inline script
+/// in a sandbox that still has no `allow-same-origin`, popups or top
+/// navigation, and without the hub's own origin as a source. With
+/// `default-src 'none'` the scene has no `connect-src`, so no fetch, socket or
+/// beacon, and no worker or child frame; only `data:` assets load.
+pub(crate) fn scene_csp(frame_ancestor: &str) -> String {
+    PAGE_CSP_TEMPLATE
+        .trim()
+        .replace(
+            "sandbox;",
+            "sandbox allow-scripts; script-src 'unsafe-inline';",
+        )
+        .replace(" 'self'", "")
+        .replace("{frame_ancestor}", frame_ancestor)
+}
+
 /// Response marker for `security_headers`: serve this sandbox policy in
 /// place of Commander's application CSP and frame denial. Only the visual
 /// page route sets it; an answer without it keeps Commander's strict policy.
@@ -398,6 +414,16 @@ impl PageTickets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A scene may run script, and nothing else the page policy withholds:
+    /// no network, no same origin, no hub assets, framed by one origin.
+    #[test]
+    fn a_scene_policy_adds_inline_script_and_drops_the_hub_origin() {
+        assert_eq!(
+            scene_csp("https://controller.example"),
+            "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
+        );
+    }
 
     #[test]
     fn a_ticket_opens_only_until_it_expires() {

@@ -65,6 +65,8 @@ test("HUB-J28 see who holds the project crown and pass it on", async ({ page, jo
     // widths: on top at its centre, clear of the row's time and of End
     // session, which stays on the row's own line.
     const targets = () => card.evaluate((node) => [...node.querySelectorAll<HTMLElement>(".conversation-bestow")].map((control) => {
+      // The list scrolls under its header (which now always carries the look chip): bring each control on screen before asking what is on top at its centre.
+      control.scrollIntoView({ block: "nearest" });
       const target = control.previousElementSibling as HTMLElement;
       const ask = control.querySelector(".conversation-bestow-ask")!.getBoundingClientRect();
       const apart = (other: Element | null | undefined) => { const box = other?.getBoundingClientRect(); return !box || !box.width || ask.right <= box.left || ask.left >= box.right || ask.bottom <= box.top || ask.top >= box.bottom; };

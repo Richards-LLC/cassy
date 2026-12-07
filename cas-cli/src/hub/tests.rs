@@ -2673,7 +2673,7 @@ fn hub_audit_group_commit_rotates_and_bounds_retention() {
 }
 
 #[test]
-fn supervisor_commands_are_a_closed_leased_control_without_freeform_input() {
+fn supervisor_commands_are_a_closed_leased_control_whose_only_text_is_the_shell_line() {
     let known: ClientMessage = serde_json::from_value(serde_json::json!({
         "SupervisorCommand": { "command": "compact", "client_ref": "cmd-1", "confirmed": false }
     })).expect("an allowlisted supervisor command is exposed");
@@ -2684,6 +2684,18 @@ fn supervisor_commands_are_a_closed_leased_control_without_freeform_input() {
             "command": command, "client_ref": "cmd-2", "confirmed": true
         }});
         assert!(serde_json::from_value::<ClientMessage>(frame).is_err(), "arbitrary command accepted: {command}");
+    }
+    // cas-4039: `shell` alone carries text, one plain line, and no log prints it.
+    let shell = |input: &str| serde_json::from_value::<ClientMessage>(serde_json::json!({"SupervisorCommand": {
+        "command": "shell", "input": input, "client_ref": "cmd-3"
+    }}));
+    let typed = shell("  echo hi  ").expect("a one-line shell command is exposed");
+    assert_eq!(required_scope(&typed), Some(Scope::PaneInput));
+    assert!(!format!("{typed:?}").contains("echo hi"), "the line must not print: {typed:?}");
+    assert!(serde_json::to_string(&typed).unwrap().contains(r#""input":"echo hi""#));
+    let long = "x".repeat(5000);
+    for input in ["", "   ", "echo a\nwhoami", "echo \u{1b}[200~", long.as_str()] {
+        assert!(shell(input).is_err(), "unsafe shell line accepted: {input:?}");
     }
 }
 
@@ -5076,6 +5088,96 @@ async fn cas_1996_secret_answer_refuses_unscoped_devices_and_other_turns() {
     assert!(fixture.queued().iter().all(|row| row.target == "operator"), "nothing was sent");
 }
 
+const COMMANDER_PAIR_URI: &str = "/v1/operator/pairings";
+
+fn read_only_wire() -> serde_json::Value {
+    serde_json::json!(["machine-read", "session-read", "pane-read"])
+}
+
+/// cas-b5c8: a verified operator device (pane:input) creates a read-only
+/// pairing link from Commander in place of `cas hub pair`. The link and its QR
+/// go back to that device alone: nothing reaches the supervisor's queue, and
+/// the audit rows name the origin and scopes but never the link.
+#[tokio::test]
+async fn cas_b5c8_operator_device_mints_a_read_only_pairing_only_it_sees() {
+    let mut scopes = control_scopes();
+    scopes.insert(Scope::PaneInput);
+    let fixture = ops_fixture(scopes);
+
+    let (status, body) = fixture
+        .call(
+            "POST",
+            COMMANDER_PAIR_URI,
+            Some(serde_json::json!({"origin": "https://phone.example/", "scopes": read_only_wire()})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let url = body["url"].as_str().expect("the link").to_owned();
+    assert!(url.starts_with("https://phone.example/#pair="), "{url}");
+    assert_eq!(body["scopes"], read_only_wire(), "{body}");
+    assert_eq!(body["origin"], "https://phone.example");
+    let size = body["qr"]["size"].as_u64().expect("the QR size") as usize;
+    assert_eq!(body["qr"]["modules"].as_str().unwrap().len(), size * size);
+
+    // The link pairs a device, read-only.
+    let token = url.split("#pair=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+    let device = fixture
+        .auth
+        .exchange_pairing(
+            PairingExchange::test_fixture(token.clone(), "machine-test", "https://phone.example", Scope::default_read_only()),
+            chrono::Utc::now(),
+        )
+        .expect("the minted link pairs a device");
+    assert_eq!(device.scopes, Scope::default_read_only());
+
+    assert!(fixture.queued().is_empty(), "the link is never queued to a supervisor");
+    let audit = fixture.audit("operator_pair");
+    let outcomes: Vec<_> = audit.iter().map(|row| row["outcome"].as_str().unwrap()).collect();
+    assert_eq!(outcomes, ["requested", "allowed"]);
+    let rows = serde_json::to_string(&audit).unwrap();
+    assert!(rows.contains("https://phone.example") && rows.contains(&fixture.device_id), "{rows}");
+    assert!(!rows.contains(&token) && !rows.contains("#pair="), "an audit row never carries the link: {rows}");
+}
+
+/// cas-b5c8: the attestation is the device credential. An agent holds none, a
+/// device without pane:input is refused, and a confirmed scope set wider than
+/// read-only or an unusable origin mints nothing.
+#[tokio::test]
+async fn cas_b5c8_pairing_refuses_agents_and_unattested_or_wider_requests() {
+    let valid = serde_json::json!({"origin": "https://phone.example", "scopes": read_only_wire()});
+
+    // An agent has no device credential.
+    let reader = ops_fixture(control_scopes());
+    let bare = Request::builder()
+        .method("POST")
+        .uri(COMMANDER_PAIR_URI)
+        .header("origin", "https://controller.example")
+        .header("content-type", "application/json")
+        .body(Body::from(valid.to_string()))
+        .unwrap();
+    assert_eq!(reader.app.clone().oneshot(bare).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    // A paired device without pane:input is not the operator's.
+    let (status, response) = reader.call("POST", COMMANDER_PAIR_URI, Some(valid.clone())).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{response}");
+    assert_eq!(response["required_scope"], "pane:input");
+
+    // The operator's device still cannot mint control scopes or a bad origin.
+    let mut scopes = control_scopes();
+    scopes.insert(Scope::PaneInput);
+    let operator = ops_fixture(scopes);
+    for body in [
+        serde_json::json!({"origin": "https://phone.example", "scopes": ["machine-read", "session-read", "pane-read", "pane-input"]}),
+        serde_json::json!({"origin": "https://phone.example", "scopes": ["machine-read"]}),
+        serde_json::json!({"origin": "https://phone.example/path", "scopes": read_only_wire()}),
+        serde_json::json!({"origin": "javascript:alert(1)", "scopes": read_only_wire()}),
+    ] {
+        let (status, response) = operator.call("POST", COMMANDER_PAIR_URI, Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    }
+    assert!(reader.audit("operator_pair").is_empty() && operator.audit("operator_pair").is_empty(), "nothing was attested, so nothing was audited");
+}
+
 /// A retried `op_id` returns the first outcome and sends nothing twice.
 #[tokio::test]
 async fn operations_op_id_is_idempotent() {
@@ -6116,6 +6218,67 @@ async fn composer_upload_is_authenticated_bounded_and_idempotent() {
     assert_eq!(app.clone().oneshot(ticket_request("factory-a")).await.unwrap().status(), StatusCode::NOT_FOUND);
     let old_ticket = Request::get(format!("/v1/sessions/factory-a/artifacts/{image_id}/content?t={}", ticket["ticket"].as_str().unwrap()));
     assert_eq!(app.oneshot(old_ticket.body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+
+/// cas-0625: a theme's scene opens only through a DPoP-minted ticket, runs
+/// script in a sandbox that grants nothing else, is framed by the minting
+/// origin alone, and closes when the minting device is revoked.
+#[tokio::test]
+async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
+    use crate::theme::store::{Author, Intent, ThemeChoice, ThemeStore};
+    let f = ops_fixture([Scope::MachineRead].into_iter().collect());
+    let spec: crate::theme::ThemeSpec = serde_json::from_value(serde_json::json!({
+        "name": "Gusts", "seeds": {"canvas": "#E4EBF1", "accent": "#2F6A9A"},
+        "scene": "<!doctype html><title>scene</title>",
+    })).unwrap();
+    let theme = crate::theme::solve(&spec).unwrap().theme;
+    let id = ThemeChoice::Custom(theme.clone()).id();
+    let store = ThemeStore::new(&f.hub_root);
+    store.set(ThemeChoice::Custom(theme), Author::operator(), Intent::Manual, chrono::Utc::now()).unwrap();
+    // The scene's theme is now history, not current; a colourway has no scene.
+    store.set(ThemeChoice::Colourway("moss".into()), Author::operator(), Intent::Manual, chrono::Utc::now()).unwrap();
+    let colourway = ThemeChoice::Colourway("moss".into()).id();
+    let get = |path: String| f.app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap());
+
+    let unsigned = f.app.clone().oneshot(Request::post(format!("/v1/theme/scene/{id}"))
+        .header("origin", "https://controller.example").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED, "minting needs DPoP");
+    for refused in [colourway.as_str(), "0000000000000000"] {
+        let (status, _) = f.call("POST", &format!("/v1/theme/scene/{refused}"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{refused} has no scene");
+    }
+    let (status, minted) = f.call("POST", &format!("/v1/theme/scene/{id}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let url = minted["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("/v1/scenes/") && url.ends_with(&format!("/{id}")) && url.len() > "/v1/scenes/".len() + 40, "{url}");
+
+    let response = get(url.clone()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let headers = response.headers().clone();
+    assert_eq!(
+        headers["content-security-policy"],
+        "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
+    );
+    assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert!(headers["cache-control"].to_str().unwrap().contains("no-store"));
+    assert!(!headers.contains_key("x-frame-options"), "frame-ancestors replaces DENY for the minting origin");
+    assert!(!headers.contains_key("access-control-allow-origin"), "no origin may read a scene by script");
+    assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), b"<!doctype html><title>scene</title>".as_slice());
+
+    // The ticket opens that scene alone, and no visual-reply page.
+    let ticket_root = url.strip_suffix(&id).unwrap().to_owned();
+    for path in [format!("{ticket_root}0000000000000000"), format!("{ticket_root}{colourway}"), url.replace("/v1/scenes/", "/v1/pages/"), format!("/v1/scenes/not-a-ticket/{id}")] {
+        let response = get(path.clone()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.headers()["x-frame-options"], "DENY", "{path}");
+    }
+
+    // Revoking the minting device closes the scene it opened.
+    f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
+    assert_eq!(get(url).await.unwrap().status(), StatusCode::NOT_FOUND);
 }
 
 /// cas-3aff: a visual reply page opens only through a DPoP-minted ticket for

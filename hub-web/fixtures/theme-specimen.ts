@@ -2,6 +2,7 @@ import "../src/styles.css";
 import { COLOURWAYS } from "../src/scheme";
 import { applyTheme, parseSolvedTheme } from "../src/theme-apply";
 import type { SolvedTheme } from "../src/theme";
+import { mountScene } from "../src/scene-layer";
 import { paintThemeChip } from "../src/theme-chip";
 import { paintThemeBackground } from "../src/theme-css";
 import { renderConversationFixture } from "./conversations";
@@ -18,7 +19,15 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
   const plain = params.get("look") === "plain";
   applyTheme(root, solved, plain);
   if (!plain && served.background) paintThemeBackground(new URL("preview-background", window.location.href).href);
+  if (!plain && typeof served.scene === "string") await paintSceneStill();
   return solved;
+}
+
+/** The scene as Commander mounts it, told to hold still; the page waits for its first frame so the photograph has it. */
+async function paintSceneStill(): Promise<void> {
+  mountScene(new URL("preview-scene", window.location.href).href, { still: true, onSuspend: () => undefined });
+  const frame = document.querySelector("iframe.scene-frame");
+  await new Promise<void>(resolve => { frame?.addEventListener("load", () => resolve(), { once: true }); window.setTimeout(resolve, 3000); });
 }
 
 /**
@@ -29,7 +38,7 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
  * Query: `scheme=light|dark` (the capture sets the scheme here, so no media
  * emulation is needed), `colourway=<key>` for a built-in colourway, and
  * `theme=served` for the solved theme the capture serves beside this page as
- * `preview-theme.json` (and its image as `preview-background`), re-checked by
+ * `preview-theme.json` (its image as `preview-background`, its scene as `preview-scene`), re-checked by
  * theme-apply before any property is written. A bad theme paints nothing: the
  * page says so and the capture fails loudly instead of showing Slate as if it
  * were the theme.

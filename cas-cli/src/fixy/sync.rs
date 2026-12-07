@@ -11,7 +11,7 @@ use cas_types::{Task, TaskStatus};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::writeback::{Role, status_id, written_done};
+use super::writeback::{Role, status_id, status_is, written_done};
 use super::{FixyClient, FixyError, Item};
 use crate::config::Config;
 
@@ -20,6 +20,11 @@ const STATE_FILE: &str = "fixy-sync.json";
 /// Re-read this much before the last sync start: clocks drift and offset
 /// pages are not a snapshot.
 const OVERLAP: chrono::Duration = chrono::Duration::minutes(5);
+/// Normalized IDs or names of Fixy's Draft status.
+const DRAFT: &[&str] = &["draft"];
+/// Marks a task sync blocked because its item is a Draft; sync lifts only
+/// this hold, never a block someone else set.
+const DRAFT_HOLD: &str = "fixy-draft";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mapping {
@@ -132,6 +137,7 @@ pub fn sync(client: &FixyClient, store: &dyn TaskStore, cas_dir: &Path, mapping:
     let mut seen = HashSet::new();
     for item in &items {
         seen.insert(item.id.as_str());
+        let draft = status_is(client, &mapping.workspace, &item.status, DRAFT, &mut statuses)?;
         match linked.iter().find(|(id, _)| *id == item.id) {
             Some((_, task)) if task.status == TaskStatus::Closed && done.contains(&task.id) => {
                 if item.status != status_id(client, &mapping.workspace, Role::Done, &mut statuses)? && note_reopened(store, task, item)? {
@@ -143,16 +149,17 @@ pub fn sync(client: &FixyClient, store: &dyn TaskStore, cas_dir: &Path, mapping:
             Some((_, task)) if matches!(task.status, TaskStatus::Closed | TaskStatus::Cancelled) => report.unchanged += 1,
             Some((_, task)) => {
                 let mut task = store.get(&task.id)?;
-                if apply(&mut task, item) {
+                if apply(&mut task, item, draft) {
                     store.update(&task)?;
                     report.updated.push(task.id);
                 } else {
                     report.unchanged += 1;
                 }
             }
+            None if status_is(client, &mapping.workspace, &item.status, Role::Done.aliases(), &mut statuses)? => report.unchanged += 1,
             None => {
                 let mut task = Task::new(store.generate_id()?, String::new());
-                apply(&mut task, item);
+                apply(&mut task, item, draft);
                 task.external_ref = Some(format!("{prefix}{}", item.id));
                 store.add(&task)?;
                 report.created.push(task.id);
@@ -197,22 +204,35 @@ fn note_reopened(store: &dyn TaskStore, task: &Task, item: &Item) -> anyhow::Res
 }
 
 /// Copy the item's title, description, status and due date onto `task`;
-/// whether anything changed. Labels other than Fixy's are kept.
-fn apply(task: &mut Task, item: &Item) -> bool {
+/// whether anything changed. Labels other than Fixy's are kept. A `draft`
+/// item blocks an open task under [`DRAFT_HOLD`]; once it is no longer a
+/// draft, that hold is lifted.
+fn apply(task: &mut Task, item: &Item, draft: bool) -> bool {
+    let held = task.labels.iter().any(|label| label == DRAFT_HOLD);
+    let hold = draft && (held || task.status == TaskStatus::Open);
+    let status = match task.status {
+        TaskStatus::Open if hold => TaskStatus::Blocked,
+        TaskStatus::Blocked if held && !hold => TaskStatus::Open,
+        status => status,
+    };
     let mut labels: Vec<String> = task
         .labels
         .iter()
-        .filter(|label| *label != "fixy" && !label.starts_with("fixy-status:") && !label.starts_with("fixy-due:"))
+        .filter(|label| *label != "fixy" && *label != DRAFT_HOLD && !label.starts_with("fixy-status:") && !label.starts_with("fixy-due:"))
         .cloned()
         .collect();
     labels.push("fixy".to_owned());
+    if hold {
+        labels.push(DRAFT_HOLD.to_owned());
+    }
     if !item.status.is_empty() {
         labels.push(format!("fixy-status:{}", item.status));
     }
     if let Some(due) = item.due_date.as_deref().filter(|due| !due.is_empty()) {
         labels.push(format!("fixy-due:{}", due.get(..10).unwrap_or(due)));
     }
-    let changed = task.title != item.title || task.description != item.description || task.labels != labels;
+    let changed = task.title != item.title || task.description != item.description || task.labels != labels || task.status != status;
+    task.status = status;
     task.title.clone_from(&item.title);
     task.description.clone_from(&item.description);
     task.labels = labels;

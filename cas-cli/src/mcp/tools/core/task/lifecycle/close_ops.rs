@@ -6711,9 +6711,12 @@ impl CasCore {
                 inline_external_ref, inline_execution_note, operator_decision)
         });
         // This operation is thread-local: scope each poll, never an await
-        // that could resume on another executor thread.
+        // that could resume on another executor thread. The ancestry memo
+        // (cas-9184) is carried between polls and installed within each.
+        let mut ancestry = crate::git_evidence::AncestryMemo::default();
         let mut result = std::future::poll_fn(|cx| {
             let _operation = cas_store::shared_db::connection_operation("close");
+            let _ancestry = ancestry.enter();
             std::future::Future::poll(close.as_mut(), cx)
         }).await;
         if let Err(error) = crate::mcp::tools::core::task::close_refusal::record(&self.cas_root, &id, &result) {

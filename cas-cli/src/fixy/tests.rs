@@ -162,13 +162,19 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
                "status": "todo", "assignee": "u1", "dueDate": "2026-12-10T17:00:00.000Z",
                "updatedAt": "2026-12-01T00:00:00.000Z"})
     };
-    let items = Arc::new(Mutex::new(vec![item("a1", "Fix login"), item("a2", "Add export"), item("a3", "Tidy footer")]));
+    let mut draft = item("a4", "Plan billing");
+    draft["status"] = json!("s-draft");
+    let mut done = item("a5", "Shipped already");
+    done["status"] = json!("s-done");
+    let items = Arc::new(Mutex::new(vec![item("a1", "Fix login"), item("a2", "Add export"), item("a3", "Tidy footer"), draft, done]));
     let fake = Fake::start({
         let items = items.clone();
         move |request| {
             let items = items.lock().unwrap();
             match (request.method.as_str(), request.path.as_str()) {
                 ("GET", "/me") => (200, me()),
+                ("GET", "/workspaces") => (200, json!([{"uid": "w1", "name": "Agency", "projects": [], "workspaceStatuses": [
+                    {"id": "s-draft", "name": "Draft"}, {"id": "s-todo", "name": "To Do"}, {"id": "s-done", "name": "Done"}]}])),
                 ("GET", "/workspaces/w1/items") => {
                     let after = request.query.get("updatedAfter").cloned().unwrap_or_default();
                     let matching: Vec<_> = items
@@ -199,16 +205,19 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
         store.list(None).unwrap().into_iter().find(|task| task.external_ref.as_deref() == Some(format!("fixy:w1/{item}").as_str())).unwrap()
     };
 
+    let ready = || store.list_ready().unwrap().into_iter().map(|task| task.id).collect::<Vec<_>>();
+
     let first = sync(&client, &store, root.path(), &mapping).unwrap();
-    assert_eq!(first.created.len(), 3);
-    assert_eq!(fake.requests("GET /workspaces/w1/items"), 2, "three items at two per page");
+    assert_eq!(first.created.len(), 4, "every assigned item but the Done one");
+    assert_eq!(fake.requests("GET /workspaces/w1/items"), 3, "five items at two per page");
+    assert!(ready().contains(&linked("a1").id) && !ready().contains(&linked("a4").id), "a Draft is held out of ready");
     let task = linked("a1");
     assert_eq!((task.title.as_str(), task.description.as_str()), ("Fix login", "Fix login details"));
     assert_eq!(task.labels, ["fixy", "fixy-status:todo", "fixy-due:2026-12-10"]);
 
     let again = sync(&client, &store, root.path(), &mapping).unwrap();
     assert!(again.created.is_empty() && again.updated.is_empty() && again.unassigned.is_empty() && again.deleted.is_empty());
-    assert_eq!(store.list(None).unwrap().len(), 3);
+    assert_eq!(store.list(None).unwrap().len(), 4);
 
     {
         let now = chrono::Utc::now().to_rfc3339();
@@ -218,15 +227,32 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
         items[0]["updatedAt"] = json!(now);
         items[1]["assignee"] = json!("u2");
         items[1]["updatedAt"] = json!(now);
+        items[3]["status"] = json!("s-todo");
+        items[3]["updatedAt"] = json!(now);
         items.remove(2);
     }
     let changed = sync(&client, &store, root.path(), &mapping).unwrap();
-    assert_eq!(changed.updated, [linked("a1").id]);
+    assert_eq!(changed.updated, [linked("a1").id, linked("a4").id]);
     assert_eq!(changed.unassigned, [linked("a2").id]);
     assert_eq!(changed.deleted, [linked("a3").id]);
-    assert_eq!(store.list(None).unwrap().len(), 3, "Fixy changes never delete tasks");
+    assert_eq!(store.list(None).unwrap().len(), 4, "Fixy changes never delete tasks");
+    assert!(ready().contains(&linked("a4").id), "To Do lifts the Draft hold");
     assert_eq!(linked("a1").title, "Fix login on Safari");
     assert!(linked("a1").labels.contains(&"fixy-status:in_progress".to_owned()));
+
+    let other = Task { status: TaskStatus::Blocked, ..linked("a1") };
+    store.update(&other).unwrap();
+    {
+        let mut items = items.lock().unwrap();
+        let now = chrono::Utc::now().to_rfc3339();
+        items[0]["updatedAt"] = json!(now);
+        items[2]["status"] = json!("s-draft");
+        items[2]["updatedAt"] = json!(now);
+    }
+    sync(&client, &store, root.path(), &mapping).unwrap();
+    assert!(!ready().contains(&linked("a4").id), "back to Draft: held again");
+    assert_eq!(store.list(None).unwrap().len(), 4);
+    assert_eq!(linked("a1").status, TaskStatus::Blocked, "a block sync did not set is never lifted");
 }
 
 #[test]

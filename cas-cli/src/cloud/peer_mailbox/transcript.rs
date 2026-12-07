@@ -165,6 +165,15 @@ fn excerpt(
         .filter_map(|line| {
             serde_json::from_str::<serde_json::Value>(line)
                 .ok()
+                // Claude Code 2.1.300+ `api-request*` records carry the system
+                // prompt, tool schemas and replayed messages (up to 40 KB each);
+                // matching them fills the reply with schema, not conversation.
+                .filter(|value| {
+                    !value
+                        .get("type")
+                        .and_then(|t| t.as_str())
+                        .is_some_and(|t| t.starts_with("api-request"))
+                })
                 .map(|value| crate::ai_enrichment::redact_json(&value).to_string())
         })
         .collect::<Vec<_>>()

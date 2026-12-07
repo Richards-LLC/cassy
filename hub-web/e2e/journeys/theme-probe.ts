@@ -13,7 +13,7 @@ import allowlist from "../../theme-probe-allowlist.json" with { type: "json" };
 import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
 
 const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
-export const GROUPS = ["color", "background", "border", "radius", "font", "shadow"] as const;
+const GROUPS = ["color", "background", "border", "radius", "font", "shadow"] as const;
 type Group = typeof GROUPS[number];
 
 interface Look {

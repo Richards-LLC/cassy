@@ -510,7 +510,7 @@ wait_for_head_checks() {
 
 # One enqueue smoke check, never a watch or CI polling loop.
 admitted() {
-    jq -e '.state == "MERGED" or .autoMergeRequest != null or .mergeQueueEntry != null' >/dev/null
+    jq -e '.state == "MERGED" or .mergeQueueEntry != null or (.isMergeQueueEnabled and .autoMergeRequest != null)' >/dev/null
 }
 pr_state() {
     "$gh_bin" api graphql -F owner="${repo_slug%%/*}" -F name="${repo_slug#*/}" -F number="$pr_number" -f query='

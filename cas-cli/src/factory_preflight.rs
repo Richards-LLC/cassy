@@ -2714,12 +2714,12 @@ mod tests {
     }
 
     #[test]
-    fn embedded_claude_21280_receipt_makes_matching_default_ready() {
+    fn embedded_claude_21337_receipt_makes_matching_default_ready() {
         let mut facts = healthy_facts();
         facts.receipts = harness_conformance_receipts().unwrap();
         facts.default_versions.insert(
             Harness::ClaudeCode,
-            VersionProbe::Observed("2.1.280".to_string()),
+            VersionProbe::Observed("2.1.337".to_string()),
         );
         facts.required_harnesses = [Harness::ClaudeCode].into_iter().collect();
         let report = build_report(facts);
@@ -2729,10 +2729,10 @@ mod tests {
             .find(|harness| harness.harness == "claude")
             .unwrap();
         assert_eq!(claude.state, ComponentState::Ready);
-        assert_eq!(claude.validated_version.as_deref(), Some("2.1.280"));
+        assert_eq!(claude.validated_version.as_deref(), Some("2.1.337"));
         assert_eq!(
             claude.receipt_id.as_deref(),
-            Some("claude-code-2.1.280-2026-09-23")
+            Some("claude-code-2.1.337-2026-12-07")
         );
     }
 
@@ -2749,15 +2749,15 @@ mod tests {
 
     #[test]
     fn claude_version_floor_warns_below_without_blocking_and_names_upgrade() {
-        let report = report_for_claude_version("2.1.279");
+        let report = report_for_claude_version("2.1.336");
         let claude = report
             .harnesses
             .iter()
             .find(|row| row.harness == "claude")
             .unwrap();
         assert_eq!(claude.state, ComponentState::Stale);
-        assert_eq!(claude.default_version.as_deref(), Some("2.1.279"));
-        assert_eq!(claude.validated_version.as_deref(), Some("2.1.280"));
+        assert_eq!(claude.default_version.as_deref(), Some("2.1.336"));
+        assert_eq!(claude.validated_version.as_deref(), Some("2.1.337"));
         assert_eq!(report.overall, PreflightOverall::Warn);
         assert!(!report.factory_blocked);
         let finding = report
@@ -2766,18 +2766,18 @@ mod tests {
             .find(|finding| finding.code == "harness.claude_below_validated")
             .unwrap();
         assert_eq!(finding.severity, PreflightSeverity::Warning);
-        assert!(finding.message.contains("2.1.279"));
-        assert!(finding.message.contains("2.1.280"));
+        assert!(finding.message.contains("2.1.336"));
+        assert!(finding.message.contains("2.1.337"));
 
         let human = render_factory_preflight_human(&report);
-        assert!(human.contains("2.1.279"));
-        assert!(human.contains("2.1.280"));
+        assert!(human.contains("2.1.336"));
+        assert!(human.contains("2.1.337"));
         assert!(human.contains("`claude update`"));
     }
 
     #[test]
     fn claude_version_floor_accepts_pin_and_keeps_newer_version_as_drift() {
-        let at = report_for_claude_version("2.1.280");
+        let at = report_for_claude_version("2.1.337");
         let at_claude = at
             .harnesses
             .iter()
@@ -2790,7 +2790,7 @@ mod tests {
                 .any(|finding| finding.code == "harness.claude_below_validated")
         );
 
-        let above = report_for_claude_version("2.1.281");
+        let above = report_for_claude_version("2.1.338");
         let above_claude = above
             .harnesses
             .iter()

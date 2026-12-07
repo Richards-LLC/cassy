@@ -458,6 +458,10 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
   await page.clock.setSystemTime(afternoon);
   const cat = page.frameLocator("iframe.scene-frame").locator("#cat");
   const position = () => cat.evaluate(node => getComputedStyle(node).transform);
+  const signalMerge = () => sceneFrame(page).evaluate(node => {
+    (node as HTMLIFrameElement).contentWindow!.postMessage({ scene: "signal", version: 1, type: "merge-landed" }, "*");
+    return new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  });
   let scenePolicy: string | undefined;
   page.on("response", response => {
     if (new URL(response.url()).pathname.startsWith("/v1/scenes/")) scenePolicy = response.headers()["content-security-policy"];
@@ -520,6 +524,10 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     });
     await expect(insideScene(page)).toHaveClass(/\bpaused\b/);
     expect(await sceneAnimations(page)).toBe(0);
+    const paused = await position();
+    await signalMerge();
+    expect(await sceneAnimations(page)).toBe(0);
+    expect(await position()).toBe(paused);
     const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
     await page.clock.setSystemTime(evening);
     await page.evaluate(() => {
@@ -534,6 +542,10 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(insideScene(page)).toHaveClass(/\bstill\b/);
     expect(await sceneAnimations(page)).toBe(0);
+    const still = await position();
+    await signalMerge();
+    expect(await sceneAnimations(page)).toBe(0);
+    expect(await position()).toBe(still);
     await testInfo.attach("scene-evening-still.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
   });
 });

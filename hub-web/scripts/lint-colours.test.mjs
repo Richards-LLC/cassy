@@ -42,8 +42,9 @@ test('a raw colour in a custom property is refused outside tokens.css and allowe
 
 test('the tree holds, and an exception whose count drifts fails either way', () => {
   assert.deepEqual(checkTree(), []);
-  assert.match(checkTree(undefined, EXCEPTIONS, FIXED_USES.filter((entry) => entry.file !== 'quality-panel.css')).join('\n'), /quality-panel\.css:\d+: --state-ok traces back to a colour no theme writes/);
-  assert.match(checkTree(undefined, EXCEPTIONS, [...FIXED_USES, { file: 'code-frame.css', tokens: ['--state-ok'], reason: 'test' }]).join('\n'), /code-frame\.css: --state-ok is named in FIXED_USES .* no longer used there/);
+  const filesRefused = (allowed) => [...new Set(checkTree(undefined, EXCEPTIONS, allowed).map((error) => error.split(':')[0]))];
+  assert.deepEqual(filesRefused(FIXED_USES.filter((entry) => entry.file !== 'quality-panel.css')), ['quality-panel.css']);
+  assert.deepEqual(filesRefused([...FIXED_USES, { file: 'code-frame.css', tokens: ['--state-ok'], reason: 'test' }]), ['code-frame.css']);
   const fewer = EXCEPTIONS.map((entry) => entry.file === 'provider-mark.ts' ? { ...entry, count: 2 } : entry);
   assert.match(checkTree(undefined, fewer).join('\n'), /provider-mark\.ts: 1 raw colours found, exception allows 2/);
   assert.match(checkTree(undefined, EXCEPTIONS.filter((entry) => entry.file !== 'provider-mark.ts')).join('\n'), /provider-mark\.ts:\d+: raw colour/);

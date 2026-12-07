@@ -480,6 +480,8 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let head = String::from_utf8_lossy(&request);
     let target = head.lines().next().and_then(|line| line.strip_prefix("GET ")).and_then(|rest| rest.split(' ').next()).unwrap_or_default();
     let name = target.split('?').next().and_then(|path| path.strip_prefix("/commander/")).unwrap_or_default();
+    let wrapper = crate::hub::scene_wrapper();
+    let framed = head.lines().filter_map(|line| line.split_once(':')).any(|(name, value)| name.eq_ignore_ascii_case("sec-fetch-dest") && value.trim() == "iframe");
     let asset: Option<(&[u8], &str)> = match name {
         "preview-settle" => {
             std::thread::sleep(SETTLE);
@@ -487,20 +489,23 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
         }
         "preview-theme.json" => served.theme.as_deref().map(|theme| (theme, "application/json")),
         "preview-background" => served.background.as_ref().map(|(image, media_type)| (image.as_slice(), media_type.as_str())),
-        "preview-scene" => served.scene.as_deref().map(|scene| (scene, "text/html; charset=utf-8")),
+        "preview-scene/wrapper" if framed => served.scene.as_ref().map(|_| (wrapper.as_bytes(), "text/html; charset=utf-8")),
+        "preview-scene/scene" => served.scene.as_deref().map(|scene| (scene, "text/html; charset=utf-8")),
         name => (served.assets)(name),
     };
     match asset {
         Some((bytes, content_type)) => {
             // A scene runs script, so it gets the sandbox the hub gives it: no network, no Commander, framed only by this page.
-            let policy = if name == "preview-scene" {
-                format!("content-security-policy: {}\r\n", crate::hub::scene_csp(&format!("http://{}", stream.local_addr()?)))
+            let policy = if name == "preview-scene/wrapper" {
+                format!("content-security-policy: {}\r\n", crate::hub::scene_wrapper_csp(&format!("http://{}", stream.local_addr()?)))
+            } else if name == "preview-scene/scene" {
+                format!("content-security-policy: {}\r\n", crate::hub::scene_csp(&format!("http://{} 'self'", stream.local_addr()?)))
             } else {
                 String::new()
             };
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncache-control: no-store\r\nx-content-type-options: nosniff\r\n{policy}connection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\nx-content-type-options: nosniff\r\n{policy}connection: close\r\n\r\n",
                 bytes.len()
             )?;
             stream.write_all(bytes)
@@ -631,7 +636,7 @@ mod tests {
         let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: None, scene: Some(b"<p>scene</p>".to_vec()) }).unwrap();
         let get = |target: &str| {
             let mut stream = TcpStream::connect(server.addr).unwrap();
-            write!(stream, "GET {target} HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
+            write!(stream, "GET {target} HTTP/1.1\r\nhost: x\r\nsec-fetch-dest: iframe\r\n\r\n").unwrap();
             let mut reply = String::new();
             stream.read_to_string(&mut reply).unwrap();
             reply
@@ -642,9 +647,12 @@ mod tests {
         assert!(get("/commander/preview-background").starts_with("HTTP/1.1 404"));
         // Only the scene carries a policy, and it is the sandbox with scripts and no way back to the page.
         assert!(!found.contains("content-security-policy"), "{found}");
-        let scene = get("/commander/preview-scene");
+        let wrapper = get("/commander/preview-scene/wrapper");
+        assert!(wrapper.contains("script-src 'sha256-") && wrapper.contains("frame-src 'self'"));
+        assert!(wrapper.ends_with(&crate::hub::scene_wrapper()));
+        let scene = get("/commander/preview-scene/scene");
         let policy = scene.lines().find(|line| line.starts_with("content-security-policy: ")).unwrap_or_default();
-        assert!(scene.ends_with("<p>scene</p>") && policy.contains("sandbox allow-scripts;") && !policy.contains("allow-same-origin") && policy.ends_with(&format!("frame-ancestors http://{}", server.addr)), "{scene}");
+        assert!(scene.ends_with("<p>scene</p>") && policy.contains("sandbox allow-scripts;") && !policy.contains("allow-same-origin") && policy.ends_with(&format!("frame-ancestors http://{} 'self'", server.addr)), "{scene}");
         assert!(get("/commander/../etc/passwd").starts_with("HTTP/1.1 404"));
         assert!(get("/theme-specimen.html").starts_with("HTTP/1.1 404"));
     }

@@ -80,9 +80,9 @@ For people, things and weather that move, give the spec a `scene`: one HTML docu
 | Rail | The contract | Enforced in |
 | --- | --- | --- |
 | Frame | Fixed behind the page at window size; no click or key reaches it; hidden from screen readers | `scene-layer.ts`, `styles.css` |
-| Sandbox | Scripts only: no network, storage, Commander access or popups. Only `data:` images and fonts load; no top navigation. A completed second load removes the scene | `visual_pages.rs` (`scene_csp`), `scene-layer.ts` |
+| Sandbox | Scripts only: no network, storage, Commander access or popups. Only `data:` images and fonts load; no top navigation. A static trusted wrapper blocks navigation outside the exact scene ticket route; the inner frame stays opaque | `visual_pages.rs` (`scene_csp`), `scene-layer.ts` |
 | Channel | Accept one `{scene: "hello", version: 1}` only from `parent` with exactly one transferred port, then remove the window listener. State, signals and ping/pong use that port only | `scene-layer.ts` |
-| Time | `{scene: "signal", version: 1, type: "time-of-day", bucket}` where bucket is morning, afternoon, evening or night. No operator activity is sent | `scene-layer.ts` |
+| Time | `{scene: "signal", version: 1, type: "time-of-day", bucket}` where bucket is morning, afternoon, evening or night. Activity has two further fixed v1 shapes: `type: "merge-landed"` with no fields, and `type: "needs-you", count` (nonnegative integer). No names, ids or free text are sent | `scene-layer.ts` |
 | State | `{scene: "state", still, lite, paused, dark}` on load and on every change. Be a still frame until it arrives | `scene-layer.ts` |
 | Still | Reduced motion, or pace `still`: draw one frame and run no timer or animation. Previews photograph this frame, so it must paint at once, not on the first animation frame | `scene-layer.ts`, `capture.rs` |
 | Lite | Phone width: draw less (fewer things, about 30 fps, pixel ratio 1) | `viewport.ts` |

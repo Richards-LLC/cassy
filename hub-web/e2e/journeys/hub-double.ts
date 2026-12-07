@@ -10,7 +10,7 @@ import { runtime } from "./hub-double-runtime";
 import { journeyStamp } from "./clock";
 import { assertHubWire } from "./hub-wire";
 import type { ThemeDouble } from "./theme-double";
-import { sceneCsp } from "./scene-csp";
+import { sceneCsp, sceneWrapperCsp } from "./scene-csp";
 export const LATEST_RELEASE_URL = "https://api.github.com/repos/Richards-LLC/cassy/releases/latest";
 
 export const RELAY = "https://petra-stella-cloud.vercel.app";
@@ -1122,21 +1122,22 @@ export class HubDouble {
 
   /** The hub's scene route (hub/theme_routes.rs `scene`): the stored scene under the scene policy, framed only by the asking origin; every refusal one plain 404. */
   private scenePage(route: Route, machineId: string, path: string): Promise<void> {
-    const [, , , ticket, id] = path.split("/");
+    const [, , , ticket, id, document] = path.split("/");
     const held = this.sceneTickets.get(ticket ?? "");
     const html = this.options.theme && machineId === this.options.theme.machine && held && held.id === decodeURIComponent(id ?? "") ? this.options.theme.scene(held.id) : undefined;
-    if (html === undefined || !held) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
+    if (html === undefined || !held || !["scene", "wrapper"].includes(document ?? "") ||
+      (document === "wrapper" && route.request().headers()["sec-fetch-dest"] !== "iframe")) return route.fulfill({ status: 404, headers: { "x-frame-options": "DENY" } });
     return route.fulfill({
       status: 200,
       headers: {
         "content-type": "text/html; charset=utf-8",
-        "content-security-policy": sceneCsp(VISUAL_PAGE_CSP, held.origin),
+        "content-security-policy": document === "wrapper" ? sceneWrapperCsp(held.origin, runtime.hash(runtime.sceneWrapperScript)) : sceneCsp(VISUAL_PAGE_CSP, `${held.origin} 'self'`),
         "content-disposition": "inline",
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         "cache-control": "no-store",
       },
-      body: html,
+      body: document === "wrapper" ? runtime.sceneWrapperTemplate.replace("{bootstrap}", runtime.sceneWrapperScript) : html,
     });
   }
 
@@ -1414,7 +1415,7 @@ export class HubDouble {
       if (theme.scene(id) === undefined) return route.fulfill({ status: 404, json: {} });
       const ticket = `scene-${this.sceneTickets.size + 1}-${"x".repeat(32)}`;
       this.sceneTickets.set(ticket, { id, origin: route.request().headers()["origin"] ?? "" });
-      return route.fulfill({ headers: { "cache-control": "no-store" }, json: { url: `/v1/scenes/${ticket}/${encodeURIComponent(id)}`, expires_at: this.stamp(600_000) } });
+      return route.fulfill({ headers: { "cache-control": "no-store" }, json: { url: `/v1/scenes/${ticket}/${encodeURIComponent(id)}/wrapper`, expires_at: this.stamp(600_000) } });
     }
     if (theme && machineId === theme.machine && ["/v1/theme", "/v1/theme/revert", "/v1/theme/library"].includes(path)) {
       const { status, json } = theme.answer(method, path, route.request().postDataJSON());

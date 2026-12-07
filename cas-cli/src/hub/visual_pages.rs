@@ -62,6 +62,21 @@ pub(crate) fn scene_csp(frame_ancestor: &str) -> String {
         .replace("{frame_ancestor}", frame_ancestor)
 }
 
+const SCENE_WRAPPER_SCRIPT: &str = include_str!("scene_wrapper.js");
+
+/// Only fixed, hashed code runs here. Before creating its sole child it
+/// intersects this policy with an exact scene-path policy on its own origin.
+pub(crate) fn scene_wrapper_csp(frame_ancestor: &str) -> String {
+    use sha2::Digest;
+    let hash = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(SCENE_WRAPPER_SCRIPT));
+    format!("sandbox allow-scripts allow-same-origin; default-src 'none'; script-src 'sha256-{hash}'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors {frame_ancestor}")
+}
+
+pub(crate) fn scene_wrapper() -> String {
+    include_str!("scene_wrapper.html")
+        .replace("{bootstrap}", SCENE_WRAPPER_SCRIPT)
+}
+
 /// Response marker for `security_headers`: serve this sandbox policy in
 /// place of Commander's application CSP and frame denial. Only the visual
 /// page route sets it; an answer without it keeps Commander's strict policy.

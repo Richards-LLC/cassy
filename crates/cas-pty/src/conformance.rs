@@ -119,6 +119,9 @@ impl HarnessConformanceReceipt {
     }
 }
 
+const CLAUDE_21337_RECEIPT: &str =
+    include_str!("../conformance/claude-code-2.1.337-2026-12-07.json");
+
 /// Compare an observed harness version with a validated receipt's pin, so a
 /// newer binary is usable drift and an older one is below the floor. The CLI's
 /// version line may carry a name, a `v` prefix or a build suffix (`grok 1.0.106
@@ -154,13 +157,13 @@ pub fn compare_version_to_pin(observed: &str, validated: &str) -> Option<std::cm
     )
 }
 
-const CLAUDE_21280_RECEIPT: &str =
-    include_str!("../conformance/claude-code-2.1.280-2026-09-23.json");
 const CODEX_0149_RECEIPT: &str = include_str!("../conformance/codex-cli-0.149.1-2026-08-25.json");
 const CODEX_0156_RECEIPT: &str = include_str!("../conformance/codex-cli-0.156.0-2026-09-23.json");
 const GROK_02114_RECEIPT: &str = include_str!("../conformance/grok-build-0.2.114-2026-07-30.json");
 const GROK_0105_RECEIPT: &str = include_str!("../conformance/grok-build-1.0.5-2026-08-25.json");
 const GROK_0140_RECEIPT: &str = include_str!("../conformance/grok-build-1.0.40-2026-09-23.json");
+const GROK_01106_RECEIPT: &str =
+    include_str!("../conformance/grok-build-1.0.106-2026-12-07.json");
 const OPENCODE_11823_TOKEN_PLAN_RECEIPT: &str =
     include_str!("../conformance/opencode-1.18.23-hosted-token-plan-2026-08-27.json");
 
@@ -168,8 +171,8 @@ pub fn codex_0149_conformance_receipt() -> Result<HarnessConformanceReceipt, ser
     serde_json::from_str(CODEX_0149_RECEIPT)
 }
 
-pub fn claude_21280_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
-    serde_json::from_str(CLAUDE_21280_RECEIPT)
+pub fn claude_21337_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
+    serde_json::from_str(CLAUDE_21337_RECEIPT)
 }
 
 pub fn codex_0156_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
@@ -188,6 +191,11 @@ pub fn grok_0140_conformance_receipt() -> Result<HarnessConformanceReceipt, serd
     serde_json::from_str(GROK_0140_RECEIPT)
 }
 
+/// Embedded Grok Build 1.0.106 worker-session conformance receipt.
+pub fn grok_01106_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
+    serde_json::from_str(GROK_01106_RECEIPT)
+}
+
 pub fn opencode_11823_token_plan_conformance_receipt()
 -> Result<HarnessConformanceReceipt, serde_json::Error> {
     serde_json::from_str(OPENCODE_11823_TOKEN_PLAN_RECEIPT)
@@ -197,7 +205,7 @@ pub fn opencode_11823_token_plan_conformance_receipt()
 /// Later preflight work can consume this without parsing comments or Markdown.
 pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, serde_json::Error> {
     Ok(vec![
-        claude_21280_conformance_receipt()?,
+        claude_21337_conformance_receipt()?,
         codex_0156_conformance_receipt()?,
         grok_0140_conformance_receipt()?,
         opencode_11823_token_plan_conformance_receipt()?,
@@ -240,13 +248,13 @@ mod tests {
     }
 
     #[test]
-    fn claude_21280_receipt_is_typed_complete_and_passes_required_checks() {
-        let receipt = claude_21280_conformance_receipt().expect("embedded receipt must parse");
+    fn claude_21337_receipt_is_typed_complete_and_passes_required_checks() {
+        let receipt = claude_21337_conformance_receipt().expect("embedded receipt must parse");
         assert_eq!(receipt.schema_version, 1);
         assert_eq!(receipt.harness, Harness::ClaudeCode);
-        assert_eq!(receipt.harness_version, "2.1.280");
+        assert_eq!(receipt.harness_version, "2.1.337");
         assert_eq!(receipt.observed_default_matches_validated(), Some(true));
-        assert_eq!(receipt.validated_at, "2026-09-23");
+        assert_eq!(receipt.validated_at, "2026-12-07");
         assert!(receipt.validates_pin());
 
         let evidence_ids: HashSet<&str> = receipt
@@ -269,6 +277,7 @@ mod tests {
                 .all(|check| check.status == ConformanceStatus::Pass)
         );
         for id in [
+            "delivery_loop_park_and_verifier",
             "cassy_skill_precedence_over_user_cloud",
             "mcp_auto_background_after_two_minutes",
         ] {
@@ -503,6 +512,62 @@ mod tests {
                 .all(|check| check.status == ConformanceStatus::Pass),
             "a PASS receipt must pass every required check"
         );
+    }
+
+    #[test]
+    fn grok_01106_receipt_is_typed_complete_and_does_not_validate_pin() {
+        let receipt = grok_01106_conformance_receipt().expect("embedded receipt must parse");
+        assert_eq!(receipt.schema_version, 1);
+        assert_eq!(receipt.harness, Harness::GrokBuild);
+        assert_eq!(receipt.harness_version, "1.0.106");
+        assert_eq!(
+            receipt.observed_default_harness_version.as_deref(),
+            Some("1.0.106")
+        );
+        assert_eq!(receipt.observed_default_matches_validated(), Some(true));
+        assert_eq!(receipt.validated_at, "2026-12-07");
+        assert_eq!(receipt.result, ConformanceStatus::Fail);
+        assert!(
+            !receipt.validates_pin(),
+            "required PreToolUse/usage fails must block the pin"
+        );
+
+        let evidence_ids: HashSet<&str> = receipt
+            .evidence
+            .iter()
+            .map(|evidence| evidence.id.as_str())
+            .collect();
+        assert!(!receipt.checklist.is_empty());
+        for check in &receipt.checklist {
+            assert!(
+                !check.evidence_refs.is_empty(),
+                "{} must cite evidence",
+                check.id
+            );
+            assert!(
+                check
+                    .evidence_refs
+                    .iter()
+                    .all(|id| evidence_ids.contains(id.as_str())),
+                "{} cites missing evidence: {:?}",
+                check.id,
+                check.evidence_refs
+            );
+        }
+        for id in [
+            "pretooluse_worktree_containment_grok_tools",
+            "guard_fail_closed_and_timeout_units",
+            "usage_limit_provider",
+            "peer_transcript_from_worker",
+        ] {
+            let check = receipt
+                .checklist
+                .iter()
+                .find(|check| check.id == id)
+                .unwrap_or_else(|| panic!("missing required fail {id}"));
+            assert!(check.required);
+            assert_eq!(check.status, ConformanceStatus::Fail);
+        }
     }
 
     #[test]

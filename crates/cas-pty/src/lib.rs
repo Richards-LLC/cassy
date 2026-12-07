@@ -55,6 +55,7 @@ mod error;
 pub mod gateway_key;
 pub mod input_queue;
 pub mod opencode;
+pub mod parity;
 mod pty;
 pub mod store_isolation;
 pub mod violet_env;
@@ -76,8 +77,9 @@ pub use codex_trust::{
 pub use conformance::{
     ConformanceCheck, ConformanceEvidence, ConformanceStatus, Harness, HarnessConformanceReceipt,
     ServingIdentity, ServingRoute, codex_0149_conformance_receipt, codex_0156_conformance_receipt,
-    compare_version_to_pin, grok_0140_conformance_receipt, grok_02114_conformance_receipt,
-    harness_conformance_receipts, opencode_11823_token_plan_conformance_receipt,
+    compare_version_to_pin, grok_01106_conformance_receipt, grok_0140_conformance_receipt,
+    grok_02114_conformance_receipt, harness_conformance_receipts,
+    opencode_11823_token_plan_conformance_receipt,
 };
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};

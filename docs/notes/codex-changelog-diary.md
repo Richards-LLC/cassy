@@ -35,14 +35,20 @@ verify on upgrade) · 🔧 fix shipped · 🏗 EPIC · ⏭ n/a
   `mcp__cs` tools, initialized disposable `CAS_ROOT`, worktree discovery fixtures, and interrupt /
   resume recovery. The typed receipt is
   `crates/cas-pty/conformance/codex-cli-0.156.0-2026-09-23.json`.
-- **Locally installed:** **0.163.0** (`codex-cli 0.163.0`, checked 2026-10-17).
-- **Latest stable:** **0.163.0** (2026-10-15, GitHub "Latest"), confirmed through the official
-  GitHub Releases API on 2026-10-17. The stables published after the last reviewed 0.159.2 are
-  **0.159.3, 0.160.0, 0.160.1, 0.161.0, 0.162.0, 0.162.1 and 0.163.0**. Their per-release notes
-  are **not yet triaged** in this diary (named source gap below); 0.164.0 alphas are untracked.
-- **Gap:** the installed stable is fourteen releases beyond the validated **0.156.0** pin. The
-  2026-10-17 parity audit below checks installed capability (`codex features list`, `--help`,
-  official docs) against Cassy's wiring; it is not a live conformance receipt.
+- **Locally installed:** **0.166.0** (`codex-cli 0.166.0`, checked 2026-12-07; the previous
+  diary said 0.163.0). Every release from 0.159.3 through 0.166.0 is now triaged below.
+- **Latest stable:** **0.174.0** (2026-12-04, GitHub "Latest"), confirmed with
+  `gh release list --repo openai/codex` on 2026-12-07; 0.176.0 alphas are untracked. Eight
+  minor lines, **0.167.0–0.174.0** (eleven stable tags with patches), are newer than the installed binary;
+  they are skimmed in one "ahead of installed" entry below, not verified on a live Codex.
+- **Gap:** the installed stable is seventeen releases beyond the validated **0.156.0** pin
+  (`crates/cas-pty/src/conformance.rs:125` still names 0.156.0). The 2026-10-17 parity audit and
+  the 2026-12-07 touchpoint re-check below compare installed capability (`codex features list`,
+  `--help`, local rollouts, official release notes) with Cassy's code; neither is a live
+  conformance receipt, and the next real matrix run is still owed. Cassy's capability-evidence
+  probe is hard-pinned to `codex-cli 0.163.0` (`crates/cas-pty/src/codex_hook_warning.rs:144-147`),
+  so on 0.166.0 it reports hooks and multi-agent state as Unknown; its only consumer is a log line
+  (`crates/cas-mux/src/pane/mod.rs:29-38`). The one new follow-up from this sweep is cas-394b.
 - **Historical proof:** the complete isolated 0.156.0 matrix passed with `--yolo`, `xhigh` effort, direct-only `mcp__cs` tools,
   initialized disposable `CAS_ROOT`, worktree discovery fixtures, code-mode coexistence, and
   interrupt/resume recovery. The typed receipt records the live run and the scoped factory parity
@@ -81,15 +87,46 @@ The load-bearing surface, all in `crates/cas-pty/src/pty.rs::PtyConfig::codex` u
 - **`AGENTS.md`** — Codex's workspace-instruction file (its CLAUDE.md analogue). Workers run in
   worktrees, so "AGENTS.md loading / symlinked workspace" changes are 👀.
 - **`CAS_AGENT_ROLE` / `CAS_FACTORY_MODE` env** — drive the same hook-local auto-approve + jail
-  exemptions as Claude workers. Cassy provisions trusted Codex `hooks.json` with
-  PreToolUse and PostToolUse hooks (cas-ba048, cas-5ae8), alongside `--yolo`.
+  exemptions as Claude workers. Cassy provisions trusted Codex `hooks.json` alongside `--yolo`
+  (cas-ba048, cas-5ae8): PreToolUse and PostToolUse everywhere, plus SessionStart, Stop and
+  UserPromptSubmit in the user layer (`cas-cli/src/cli/hook/config_gen.rs:1026-1060`; trust
+  hashes in `crates/cas-pty/src/codex_trust.rs:164-187`). Hook-failure semantics (fail open vs
+  block) are a touchpoint; see cas-394b.
+- **`codex exec` (stdin/one-shot lanes)** — Cassy's light lane runs `codex exec
+  --dangerously-bypass-approvals-and-sandbox` with the prompt as an argument
+  (`cas-cli/src/light_lane.rs:48-62`), and the automatic verifier runs `codex exec --sandbox
+  read-only` with the `cs` server injected by `-c` and a stdin input file
+  (`cas-cli/src/mcp/tools/core/workflow/premerge_verification/automatic.rs:257-295, :874`). Exec
+  trust, approval and resume changes are 👀.
+- **`CODEX_HOME` / `auth.json`** — account selection sets `CODEX_HOME`; the launch gate is file
+  presence of `auth.json` (`crates/cas-factory/src/probe.rs:89-114`,
+  `cas-cli/src/mcp/tools/service/factory_ops.rs:189-222`), with `codex login status` as the
+  authoritative probe in `cas-cli/src/capability.rs:470-495`. Credential-storage changes
+  (keyring) are 👀.
+- **Session files** — Cassy tails `~/.codex/sessions/**/rollout-*.jsonl` for liveness, work
+  events and usage (`cas-cli/src/ui/factory/daemon/runtime/work_events.rs:662-727`,
+  `cas-cli/src/mcp/tools/service/worker_liveness.rs`, `.../harness_observation.rs`,
+  `cas-cli/src/cli/limits.rs:566`). Rollout format, location or compression changes are 👀.
+- **Usage / limits** — `cas limits` reads a local Codex account's newest rollout `rate_limits`
+  and every other account from the home gateway (`cas-cli/src/cli/limits.rs:126-141, :566`).
+  Changes to rollout `token_count` / `rate_limits` payloads are 👀.
 
 ## Index
 
 | Codex version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
-| 0.163.0 (installed) | 2026-10-17 parity audit: lifecycle hooks, custom agents and `codex queue` exist; Cassy wires only shell hooks | 👀 / 🔧 3.64 | this doc |
-| 0.159.3–0.163.0 | Seven stables not yet triaged | ⏭ source gap | [releases](https://github.com/openai/codex/releases) |
+| 0.167.0–0.174.0 (ahead of installed) | Skim only: **hook `onFailure: "block"` (0.173)** · `codex exec` untrusted-project gating (0.169) · MCP connection sharing (0.173) · exec resume/approval honoring (0.172, 0.174) | 🔧 cas-394b / 👀 | this doc |
+| 0.166.0 (installed) | `codex queue --resume` · approvals preserved on resume/fork · reasoning-token accounting across resume | ✅ / 👀 | [release](https://github.com/openai/codex/releases/tag/rust-v0.166.0) |
+| 0.165.0 | Vertex provider · memory v2 default for fresh profiles · mid-conversation effort · queued agent messages no longer restart after interrupt | ✅ | [release](https://github.com/openai/codex/releases/tag/rust-v0.165.0) |
+| 0.164.0 | Presets · inline `/model` `/permissions` · resume finds compressed histories · `-c` kept across subcommands | 👀 session files | [release](https://github.com/openai/codex/releases/tag/rust-v0.164.0) |
+| 2026-10-17 audit | Installed-0.163.0 parity audit (not a release): lifecycle hooks, custom agents and `codex queue` exist; hook wiring has since shipped | 🟢 hooks · 👀 queue | this doc |
+| 0.163.0 | Follow-ups steer a running turn · interrupt stops code-mode cells · patched zsh retired | 🟢 / 👀 | [release](https://github.com/openai/codex/releases/tag/rust-v0.163.0) |
+| 0.162.1 | TUI crash on multi-line async questions · background-server feature-mismatch startup failure narrowed | ✅ | [release](https://github.com/openai/codex/releases/tag/rust-v0.162.1) |
+| 0.162.0 | Managed git worktree tools · Linux multi-denied-file sandbox fix · ripgrep config cannot weaken deny globs | ✅ / 👀 sandbox | [release](https://github.com/openai/codex/releases/tag/rust-v0.162.0) |
+| 0.161.0 | GPT-6.1 Sol default · `/mcp login` · filesystem escalation keeps denied reads · docs: auth may live in the keyring | ✅ / 👀 auth | [release](https://github.com/openai/codex/releases/tag/rust-v0.161.0) |
+| 0.160.1 | Windows remote-MCP environment preservation | ⏭ n/a | [release](https://github.com/openai/codex/releases/tag/rust-v0.160.1) |
+| 0.160.0 | Projectless sessions · queued messages resume after reconnect · SQLite stall fixes · provider catalogs authoritative | ✅ | [release](https://github.com/openai/codex/releases/tag/rust-v0.160.0) |
+| 0.159.3 | ChatGPT account security-setup reminders | ⏭ n/a | [release](https://github.com/openai/codex/releases/tag/rust-v0.159.3) |
 | 0.159.2 | Windows background-process console suppression | ⏭ n/a | [release](https://github.com/openai/codex/releases/tag/rust-v0.159.2) |
 | 0.159.1 | GPT-6.1 Sol default in bundled/Bedrock catalogs | ✅ / 👀 | [release](https://github.com/openai/codex/releases/tag/rust-v0.159.1) |
 | 0.159.0 | Opt-in instant interrupt · deny preservation · MCP/command process launches | 👀 / ✅ | [release](https://github.com/openai/codex/releases/tag/rust-v0.159.0) |
@@ -127,6 +164,114 @@ The load-bearing surface, all in `crates/cas-pty/src/pty.rs::PtyConfig::codex` u
 ---
 
 ## Entries
+
+### 2026-12-07 — touchpoint re-check against installed 0.166.0 (not a release entry)
+
+Checked 2026-12-07 against installed `codex-cli 0.166.0` (`codex features list`, `codex --help`,
+110 local 0.166 rollouts under `~/.codex/sessions/2026/11`) and the 0.159.3–0.174.0 release
+notes. Nothing here was a live factory matrix.
+
+| Touchpoint | Verdict | Evidence |
+| --- | --- | --- |
+| Launch flags (`--yolo`, `--no-alt-screen`, `-c model_reasoning_effort`, `--config developer_instructions`) | ✅ no action | Built at `crates/cas-pty/src/pty.rs:1602-1665`. On 0.166.0 `codex --yolo --no-alt-screen -c model_reasoning_effort=xhigh --version` exits 0 and an unknown flag is rejected, so `--yolo` is a live (help-hidden) alias of `--dangerously-bypass-approvals-and-sandbox`. |
+| `codex exec` and stdin | ✅ no action on 0.166 · 👀 on upgrade past 0.169 | Light lane: `cas-cli/src/light_lane.rs:48-62`; verifier: `.../premerge_verification/automatic.rs:257-295` (`cs` injected by `-c`, stdin from an input file at `:874`). 0.169.0 (#60041) disables project config and MCP for `codex exec` in untrusted directories; both lanes pass what they need by `-c`, but I did not run a 0.169+ binary. |
+| `CODEX_HOME` / `auth.json` | 👀 watch, no task | Launch gate is file presence only (`crates/cas-factory/src/probe.rs:89-114`, `cas-cli/src/mcp/tools/service/factory_ops.rs:189-222`); `codex login status` is the authoritative probe (`cas-cli/src/capability.rs:470-495`). 0.161.0 docs say credentials may live in the keyring, but `cli_auth_credentials_store` defaults to `"file"` in the 0.166 binary and `~/.codex/config.toml` does not override it, so nothing is wrong today. Latent only. |
+| `AGENTS.md` loading | ✅ no action | No 0.159.3–0.166.0 note touches AGENTS.md loading. The light lane already sets `project_doc_max_bytes=0` (`cas-cli/src/light_lane.rs:60`). |
+| MCP config (`cs` injection) | ✅ no action | Still injected by `-c` at `crates/cas-pty/src/pty.rs:2065-2140` with `direct_only_tool_namespaces=["mcp__cs"]`. 0.161.0 `/mcp login` and 0.164.0 enterprise MCP auth are OAuth-only; `cs` is local stdio. 👀 0.173.0 shared MCP connections (see ahead entry). |
+| Hooks | 🟢 wired · 🔧 cas-394b | PreToolUse/PostToolUse plus SessionStart, Stop, UserPromptSubmit are generated at `cas-cli/src/cli/hook/config_gen.rs:1026-1060`; `~/.codex/hooks.json` on this host carries them. The 2026-10-17 "wires only shell hooks" gap is closed (cas-d0fe, closed). Open gap: fail-open on hook failure/timeout (`crates/cas-pty/src/codex_hook_warning.rs:163-167`) — Codex 0.173 added the fix; see cas-394b. |
+| Sandbox / approval flags | ✅ no action | Workers run `--yolo`, so 0.161.0 (escalation keeps denied reads), 0.162.0 (multi-denied-file Linux fix, ripgrep cannot weaken deny globs) and 0.166.0 (approvals preserved on resume/fork) do not change the bypass. Re-prove in the next live matrix. |
+| Session files | 🟢 covered · 👀 compression | Readers use `task_started`/`task_complete`/`turn_aborted` and `response_item` (`work_events.rs:662-727`, `worker_liveness.rs`, `harness_observation.rs`). 0.166 rollouts are plain `.jsonl`, paginated (lines carry `ordinal`), no `.zst`. `local_thread_store_compression` and `background_paginated_rollout_migration` are "under development, false" in `codex features list`; if either defaults on, readers of `sessions/**/rollout-*.jsonl` break (`cas-cli/src/cli/limits.rs:566`; cwd and UUID matching described at `cas-cli/src/mcp/tools/service/factory_ops.rs:12340-12346`). No task until it ships on by default. |
+| Usage / limits | ✅ no action | Local accounts read the newest rollout `rate_limits`, others the home gateway (`cas-cli/src/cli/limits.rs:126-141, :566`). Gateway-routed worker rollouts observed on this host (2026-12-07) carry all-null windows, so for those accounts the gateway reading is the only real number. |
+| Capability pins | 👀 watch, no task | Evidence probe pinned to 0.163.0 (`codex_hook_warning.rs:144-147`, log-only consumer `crates/cas-mux/src/pane/mod.rs:29-38`); validated receipt pinned to 0.156.0 (`crates/cas-pty/src/conformance.rs:125`). Both need the next real matrix, not a code change; the 0.163.0 pin is folded into cas-394b since that task edits the same file. |
+
+Memory v2 (0.165.0 default for fresh profiles): `codex features list` shows `memories stable
+false` on 0.166.0 for both this host's profile and an empty `CODEX_HOME`. Workers and the
+verifier also pin `features.memories=false` (`crates/cas-mux/src/backend/codex.rs:90`,
+`automatic.rs:269`); the supervisor launch (`codex.rs:98-114`) inherits the default, which is
+false.
+
+### 2026-12-07 — 0.167.0–0.174.0 ahead of installed (skim only)
+
+Reviewed 2026-12-07 from the official release notes only; none of this ran on a live Codex
+(installed is 0.166.0). Releases: 0.167.0 (2026-11-06), 0.167.1 (empty), 0.167.2, 0.168.0,
+0.169.0, 0.169.1 (empty), 0.170.0, 0.171.0, 0.172.0, 0.173.0 (2026-12-02), 0.174.0
+(2026-12-04). Source: [GitHub releases](https://github.com/openai/codex/releases).
+
+- **0.173.0: command and MCP tool hooks accept `onFailure: "block"`; a failed `PreToolUse` check
+  then prevents the tool (#62831; design in openai/codex#63658).** → 🔧 **action — cas-394b.**
+  Cassy's guard fails open today (`crates/cas-pty/src/codex_hook_warning.rs:163-167`,
+  `cas-cli/src/cli/hook/config_gen.rs:1112-1121`) and its trust hash would not cover the new key
+  (`crates/cas-pty/src/codex_trust.rs:164-187`).
+- **0.173.0: Codex shares MCP connections by default (#62552).** → 👀 **watch.** Cassy's `cs`
+  identity is per-launch `-c mcp_servers.cs.env.*` (`pty.rs:2065-2140`); not reproduced, verify
+  that two workers never share one `cs` connection when the installed Codex reaches 0.173.
+- **0.169.0: `codex exec` keeps project config and MCP disabled in untrusted directories unless
+  `--trust` (#60041).** → 👀 **watch** (see re-check table: both exec lanes inject by `-c`).
+- **0.172.0 / 0.174.0: `codex exec resume` restores sandbox permissions; `codex exec` honors
+  configured approvals and declines requests needing interactive approval (#62194, #63515).**
+  → ✅ **no action.** Neither Cassy exec lane passes a `resume` argument
+  (`light_lane.rs`, `automatic.rs`), and both set explicit bypass or read-only flags.
+- **0.168.0: warns when `features.multi_agent` is configured explicitly (#59479).** → ✅ **no
+  action.** Cassy only reads multi-agent state (`codex_hook_warning.rs:158`), never sets it.
+- **0.167.2 / 0.172.0 / 0.174.0: Vertex incremental tools, Code Mode gRPC hosts, Cloud chats,
+  TUI workspace default, GPT-6.2 models, `/status` usage tab, ripgrep 16.** → ⏭ **n/a** to the
+  PTY launch contract.
+
+### 0.166.0 — `codex queue --resume` · resume/fork approvals · reasoning-token accounting
+
+Reviewed 2026-12-07 (installed). Source: official
+[`rust-v0.166.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.166.0)
+(published 2026-10-29).
+
+- **`codex queue --resume` queues a message and resumes an unloaded thread (#57232).** → 👀
+  **watch.** Cassy still delivers to Codex panes by PTY bracketed paste
+  (`requires_bracketed_paste_injection: true`, `crates/cas-mux/src/backend/codex.rs:26`). The
+  2026-10-17 queue investigation (cas-353b) was cancelled, and this sweep gathered no new evidence
+  that paste delivery loses turns, so no task.
+- **Acknowledged approvals and permissions are preserved on resume and fork; reasoning-token
+  accounting survives resume and fork (#57227, #57839).** → ✅ **no action.** Preserves the
+  `--yolo` bypass rather than restoring an interactive state; re-prove in the next live matrix.
+- **`codex doctor --network-only`, transcript selection, Markdown rendering, Terra catalog entries,
+  Bazel/V8/Node/Rust toolchain, standalone executor packaging.** → ⏭ **n/a.**
+
+### 0.165.0 — Vertex provider · memory v2 default · mid-conversation effort
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.165.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.165.0)
+(published 2026-10-27).
+
+- **Memory v2 is enabled by default for fresh profiles (#56211).** → ✅ **no action.** The
+  `memories` feature is still `false` on 0.166.0 for a fresh `CODEX_HOME`, and Cassy workers and
+  the verifier pin it false anyway (evidence in the re-check above).
+- **Reasoning effort can change mid-conversation by default (#56163).** → ✅ **no action.** Cassy
+  sets effort at launch with `-c model_reasoning_effort` (`pty.rs:1655`); the in-session change is
+  a TUI affordance Cassy does not drive.
+- **Queued agent messages no longer restart work after an interrupt or a switch to Plan mode
+  (#56330).** → ✅ **no action.** Helps the interrupt/resume path; the 0.156.0 receipt predates it.
+- **Vertex provider, Terra, session-picker repository filter, attached thread forks, default
+  approval reviewer for fresh TUI sessions, remote-MCP request cancellation, marketplace URL
+  validation.** → ⏭ **n/a** (Cassy sets `--yolo` explicitly and does not use providers or
+  marketplaces).
+
+### 0.164.0 — presets · inline `/model` · compressed-history resume · `-c` across subcommands
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.164.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.164.0)
+(published 2026-10-23).
+
+- **Resume now finds compressed histories and restores saved thread settings; many rollout
+  compression and pagination PRs ship in the changelog (#54008, #55923).** → 👀 **watch — session
+  files.** Compression is still off by default in the installed 0.166.0 (see re-check table), so
+  Cassy's `rollout-*.jsonl` readers still work; revisit when the compression flags leave
+  "under development".
+- **CLI `-c` overrides are preserved when they appear at several subcommand levels (#56022).**
+  → ✅ **no action.** Cassy passes all overrides as top-level `-c` flags on one command line
+  (`pty.rs:1602-1665`); the fix only makes the multi-level case reliable.
+- **Queued prompts wait for pending permission selections (#55682); failed compaction no longer
+  leaves partial summaries (#53932, #55581).** → ✅ **no action.**
+- **Presets, inline `/model` and `/permissions`, image previews, credential masking, enterprise MCP
+  auth, Bedrock wizard, sandbox metadata-path hardening, disk pruning.** → ⏭ **n/a** to the launch
+  contract.
 
 ### 2026-10-17 — installed 0.163.0 parity audit (not a release entry)
 
@@ -166,9 +311,130 @@ and the official docs [Hooks](https://learn.chatgpt.com/docs/hooks),
 - **Unchanged:** skills mirror, `cs` MCP key, effort mapping and `--yolo` launch. `memories` is
   stable but off by default, and Cassy does not use it. → ✅.
 
-Source gap: release notes for 0.159.3, 0.160.0, 0.160.1, 0.161.0, 0.162.0, 0.162.1 and 0.163.0
-are not yet reviewed here; the official-docs and release-window research (cas-9ca1) feeds a
-follow-up diary entry. None of this is a 3.63 dependency.
+**2026-12-07 update:** the source gap named here is closed. Releases 0.159.3–0.163.0 are triaged
+in the entries below, and the hook, custom-agent and queue findings above are re-checked against
+installed 0.166.0 in the 2026-12-07 touchpoint entry at the top of this section.
+
+### 0.163.0 — steering follow-ups · interrupt stops code-mode cells · retired patched zsh
+
+Reviewed 2026-12-07 (closes the 2026-10-17 source gap). Source: official
+[`rust-v0.163.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.163.0)
+(published 2026-10-15).
+
+- **A follow-up sent while Codex is responding steers the turn immediately; interrupting a turn
+  also stops active Code Mode cells and their nested tool calls (#51812, #51835).** → 🟢
+  **covered.** `codex features list` now shows `steer removed true` (always on). Cassy already
+  lets verified operator input steer a running Codex turn
+  (`cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs:8133-8139`, cas-aa152) and cancels
+  with a single Esc (`crates/cas-mux/src/backend/codex.rs:186-188`), which now also reaches code-mode
+  cells.
+- **Resume restores permissions and network approvals while respecting explicit overrides and
+  managed policy (#53150, #53419, #53424).** → ✅ **no action.** Preserves rather than replaces
+  the `--yolo` launch; re-prove in the next live matrix.
+- **`codex exec` no longer reprints the same file diff (#53444).** → ✅ **no action.** Both Cassy
+  exec lanes read the final message, not the diff stream.
+- **Codex drops its bundled patched `zsh`; retired shell flags get a migration notice
+  (#52160, #52213).** → ✅ **no action.** Cassy sets no `shell_zsh_fork` or `zsh_path` override
+  (search of `crates/cas-pty/src`, `crates/cas-mux/src/backend` and `light_lane.rs`: no hit).
+- **`/config`, leader key `Ctrl+X`, voice mute `F9`, `/daemon` restart, parallel read-only tools,
+  Daybreak default for eligible accounts, proxy and WSL clipboard fixes.** → ⏭ **n/a.** Cassy's
+  injected keys are Esc and bracketed paste, so the new leader key does not collide.
+
+### 0.162.1 — TUI crash on multi-line questions · background-server feature mismatch
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.162.1 release`](https://github.com/openai/codex/releases/tag/rust-v0.162.1)
+(published 2026-10-09).
+
+- **A TUI crash on multi-line asynchronous questions is fixed (#51866).** → ✅ **no action.**
+- **Startup failures caused by a running background server's feature settings differing from the
+  CLI defaults now apply only to explicit command-line feature overrides (#52648).** → ✅ **no
+  action.** Cassy passes explicit `-c features.*` overrides (`crates/cas-mux/src/backend/codex.rs:85-92`)
+  and the 0.162.1 narrowing only reduces the cases that fail. The 0.162.1 PreToolUse fail-open
+  audit in `codex_hook_warning.rs:163-167` is a separate hook-runtime finding; see cas-394b.
+
+### 0.162.0 — managed worktree tools · Linux multi-denied-file sandbox fix · deny-glob hardening
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.162.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.162.0)
+(published 2026-10-08).
+
+- **Managed Git worktree create/list tools exist when the `worktrees` feature is on (#50148).**
+  → ✅ **no action.** `codex features list` shows `worktrees removed true` on 0.166 (always on);
+  Cassy's factory owns worktree creation and does not use Codex's tools.
+- **Linux sandbox startup works with multiple denied files, writable sandbox-construction
+  executables are rejected, and ripgrep configuration cannot weaken deny-glob masks (#50059,
+  #51211, #51407, #51527).** → 👀 **watch — sandbox.** Workers launch with
+  `--yolo`, which bypasses the sandbox, so these hardenings should not bite; they matter to
+  `codex exec --sandbox read-only` in the verifier (`automatic.rs:259`). Re-prove the verifier on
+  the next upgrade.
+- **Server model and reasoning-summary defaults apply to new TUI threads while explicit launch
+  overrides win (#50013, #50811, #50913); `Retry-After` is honored (#50418, #51440).** → ✅ **no
+  action.** Cassy's `--model` and `-c model_reasoning_effort` are explicit launch overrides.
+- **Pinned tasks, `/copy`, clickable URLs, custom-provider web access, CRLF-preserving
+  `apply_patch`, Windows fixes, signed PowerShell installer.** → ⏭ **n/a.**
+
+### 0.161.0 — GPT-6.1 Sol default · `/mcp login` · escalation keeps denied reads · keyring docs
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.161.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.161.0)
+(published 2026-10-07).
+
+- **GPT-6.1 Sol becomes the bundled and Bedrock default; Bedrock gains multi-agent V2 and Ultra
+  (#49318, #49339, #49345).** → ✅ **no action.** Model selection is an explicit `--model`
+  passthrough (`pty.rs`), as recorded for 0.159.1.
+- **Approved filesystem escalation can grant broader write access while preserving denied reads
+  and network restrictions; explicit launch permissions survive reconnects (#49353, #49880,
+  #49809).** → ✅ **no action.** `--yolo` bypass is explicit at launch and unaffected.
+- **Authentication guidance now accounts for keyring storage instead of implying credentials
+  always live in `auth.json` (#49361).** → 👀 **watch — `auth.json`.** Cassy's gate is file
+  presence (`crates/cas-factory/src/probe.rs:89-114`) and rewrites a Codex spec to Claude, with an
+  operator-visible notice, when it is absent (`crates/cas-factory/src/spec_resolver.rs:610-634`). The default store is `"file"`
+  (0.166 binary default; no override in `~/.codex/config.toml`), so no account is affected today.
+  No task: a keyring-only login would be a deliberate opt-in; file one if an operator reports it.
+- **`/mcp login <name>`, microphone choice, Daybreak opt-in via `cli_daybreak`, `codex exec
+  --cyber-access-program`, thread resume with the latest history, SQLite corruption backups,
+  retry-guidance fallbacks, Windows fixes.** → ⏭ **n/a** (exec lanes never pass a cyber program
+  and resume is not used).
+
+### 0.160.1 — remote stdio MCP environment on Windows
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.160.1 release`](https://github.com/openai/codex/releases/tag/rust-v0.160.1)
+(published 2026-10-05).
+
+- **`SYSTEMROOT`, `TEMP` and `TMP` are preserved when launching remote stdio MCP servers with
+  explicit remote environment variables (no PR number published).** → ⏭ **n/a.** Cassy's `cs` is a
+  local stdio server on Linux/macOS and passes identity through `mcp_servers.cs.env.*`.
+
+### 0.160.0 — projectless sessions · queued messages after reconnect · SQLite stall fixes
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.160.0 release`](https://github.com/openai/codex/releases/tag/rust-v0.160.0)
+(published 2026-10-01).
+
+- **Unsent queued messages resume after reconnection once uncertain submissions resolve (#49105);
+  sessions can start outside a project and restore saved permissions on resume (#49160).** → ✅ **no
+  action.** Cassy workers always launch in a worktree and never rely on Codex's own queue.
+- **SQLite stalls during connection setup and logging are fixed and initialization errors are
+  surfaced; explicit provider catalogs no longer include unsupported bundled models (#49032,
+  #49102, #49135).** → ✅ **no action.** Helps Codex startup under many parallel workers; no
+  Cassy code reads Codex's SQLite state.
+- **Provider credentials follow the configured storage backend (docs, #49118).** → 👀 **watch —
+  `auth.json`:** same keyring note and no-task reason as 0.161.0.
+- **Agent command-center paging, X11 selection paste, opt-in Guardian review context,
+  subagent environment retention, Windows sandbox fixes, plugin caching, log-space reclamation.**
+  → ⏭ **n/a.**
+
+### 0.159.3 — ChatGPT account security-setup reminders
+
+Reviewed 2026-12-07. Source: official
+[`rust-v0.159.3 release`](https://github.com/openai/codex/releases/tag/rust-v0.159.3)
+(published 2026-09-30).
+
+- **Eligible local ChatGPT sessions can show optional reminders to complete account security
+  setup (#49744).** → ⏭ **n/a.** A TUI prompt; it adds no launch flag, hook, MCP, effort or
+  environment change.
 
 ### 0.159.2 — Windows background-process console suppression
 

@@ -15,7 +15,9 @@ use anyhow::Result;
 use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
 use cas_factory::{CapabilityAvailability, CapabilitySnapshot, CapabilityStatus};
 use cas_mux::SupervisorCli;
-use cas_pty::{Harness, HarnessConformanceReceipt, harness_conformance_receipts};
+use cas_pty::{
+    Harness, HarnessConformanceReceipt, compare_version_to_pin, harness_conformance_receipts,
+};
 use serde::Serialize;
 
 use crate::bounded_process::{BoundedCommandError, Deadline, run_command};
@@ -283,10 +285,8 @@ fn harness_row(
                 .find(|item| item.harness == Harness::ClaudeCode)
         })
         && receipt.validates_pin()
-        && crate::factory_preflight::compare_claude_version_to_pin(
-            version,
-            &receipt.harness_version,
-        ) == Some(std::cmp::Ordering::Less)
+        && compare_version_to_pin(version, &receipt.harness_version)
+            == Some(std::cmp::Ordering::Less)
     {
         let was_ok = row.state == DoctorState::Ok;
         if was_ok {

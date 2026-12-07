@@ -818,7 +818,8 @@ fn run_with_failover(
         });
         let result = run_harness(root, dispatch, &mut command, input, output, transcript.as_deref())?;
         if !result.status.success()
-            && [result.stderr.as_slice(), result.stdout.as_slice()].into_iter().any(quota_refusal)
+            && (transcript.as_deref().is_some_and(usage_refusal_recorded)
+                || [result.stderr.as_slice(), result.stdout.as_slice()].into_iter().any(quota_refusal))
         {
             if let Err(error) = crate::account_selection::mark_exhausted(&account.folder, chrono::Utc::now()) {
                 return Ok((HarnessRun::AccountsExhausted(format!(
@@ -835,11 +836,34 @@ fn run_with_failover(
     }
 }
 
+/// cas-7323: Claude Code records a usage refusal as an API-error row in the
+/// run's own session transcript, tagged `apiError: "usage_limit_reached"`
+/// whatever wording the screen shows ("session", "5-hour", "weekly"). A
+/// transient 429 carries `error: "rate_limit"` without that tag, so it keeps
+/// its account. The run's last assistant row decides: a refusal the run later
+/// recovered from is not why it exited.
+fn usage_refusal_recorded(transcript: &Path) -> bool {
+    let mut refused = false;
+    crate::mcp::tools::service::worker_liveness::tail_records(transcript, |record| {
+        if record.get("type").and_then(serde_json::Value::as_str) == Some("assistant") {
+            refused = record.get("isApiErrorMessage").and_then(serde_json::Value::as_bool) == Some(true)
+                && record.get("apiError").and_then(serde_json::Value::as_str) == Some("usage_limit_reached");
+        }
+    });
+    refused
+}
+
+/// Fallback for a harness with no transcript signal (Codex prints its refusal
+/// on stderr): a line that opens with the refusal. Claude names the window it
+/// ran out of between "your" and "limit", so that word is not listed. A line
+/// that only mentions the phrase mid-sentence is not a refusal.
 fn quota_refusal(output: &[u8]) -> bool {
     String::from_utf8_lossy(output).lines().any(|line| {
         let line = line.trim_start().to_ascii_lowercase();
         let detail = line.strip_prefix("error: ").unwrap_or(&line);
-        ["your workspace is out of credits", "you've hit your usage limit", "you've hit your limit", "usage_limit_reached"]
+        detail.strip_prefix("you've hit your ").is_some_and(|rest| {
+            rest.split_whitespace().take(3).any(|word| word.trim_matches(|c: char| !c.is_alphabetic()) == "limit")
+        }) || ["your workspace is out of credits", "usage_limit_reached"]
             .into_iter().any(|prefix| detail.starts_with(prefix))
     })
 }
@@ -2348,8 +2372,18 @@ cat "$CAS_TEST_VERIFIER_RESPONSE"
         std::fs::write(&claude, r#"#!/bin/sh
 [ "$1" = --version ] && { echo '9.9.9 (Claude Code)'; exit 0; }
 if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
-    printf '%s\n' "${CLAUDE_CONFIG_DIR##*/}" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
-    echo "You've hit your limit"
+    account=${CLAUDE_CONFIG_DIR##*/}
+    printf '%s\n' "$account" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
+    # cas-7323: the spare account answers; every other one is refused. A refusal
+    # prints CAS_TEST_CLAUDE_STDOUT and may record CAS_TEST_CLAUDE_RECORD in the
+    # run's own session transcript, where Claude Code writes it.
+    [ "$account" = .claude-spare ] && { cat "$CAS_TEST_VERIFIER_RESPONSE"; exit 0; }
+    if [ -n "$CAS_TEST_CLAUDE_RECORD" ]; then
+        while [ "$#" -gt 1 ] && [ "$1" != --session-id ]; do shift; done
+        transcripts="$CLAUDE_CONFIG_DIR/projects/$(pwd -P | tr '/.' '--')"
+        mkdir -p "$transcripts" && printf '%s\n' "$CAS_TEST_CLAUDE_RECORD" > "$transcripts/$2.jsonl"
+    fi
+    echo "${CAS_TEST_CLAUDE_STDOUT-You've hit your limit}"
     exit 1
 fi
 echo '{"loggedIn":true}'
@@ -2936,7 +2970,29 @@ echo '{"loggedIn":true}'
         std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict"}"#).unwrap();
         env.set("CAS_TEST_VERIFIER_ACCOUNTS", &launches);
         env.set("CAS_TEST_VERIFIER_RESPONSE", &response);
-        let (_dir, core, _, dispatches) = contention_fixture(&["cas-credit-retry", "cas-credit-exhausted"]);
+        // cas-7323: Claude's refusal wording has drifted ("session limit", then
+        // "5-hour limit", then "weekly limit"), so a refused account hands over to
+        // the next one by what the run's own transcript records; the printed text
+        // is the fallback. (id, printed text, transcript record, hands over)
+        let refusal = |api_error: Option<&str>, text: &str| {
+            let mut record = serde_json::json!({"type": "assistant", "isApiErrorMessage": true, "error": "rate_limit",
+                "message": {"content": [{"type": "text", "text": text}]}});
+            if let Some(api_error) = api_error {
+                record["apiError"] = api_error.into();
+            }
+            Some(record.to_string())
+        };
+        let claude_cases = [
+            ("cas-7323-record", "", refusal(Some("usage_limit_reached"), "Quota spent until Friday"), true),
+            ("cas-7323-weekly", "You've hit your weekly limit · resets Nov 29, 4pm (America/New_York)", None, true),
+            ("cas-7323-five-hour", "You've hit your 5-hour limit · resets 3pm", None, true),
+            ("cas-7323-session", "You've hit your session limit · resets 3pm", None, true),
+            ("cas-7323-mention", "Reviewer note: the author says you've hit your limit of retries", None, false),
+            ("cas-7323-transient", "API Error: Request rejected (429)", refusal(None, "API Error: Request rejected (429)"), false),
+        ];
+        let mut ids = vec!["cas-credit-retry", "cas-credit-exhausted"];
+        ids.extend(claude_cases.iter().map(|case| case.0));
+        let (_dir, core, _, dispatches) = contention_fixture(&ids);
         env.set("CAS_ROOT", &core.cas_root);
         for ((task, dispatch), mode, attempts, status) in [
             (&dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),
@@ -2956,6 +3012,38 @@ echo '{"loggedIn":true}'
                 for name in attempts {
                     assert!(verdict.summary.contains(name));
                 }
+            }
+        }
+        let spare = env.home().join(".claude-spare");
+        std::fs::create_dir_all(&spare).unwrap();
+        // Busier than the first account, so it is only chosen once that one is refused.
+        std::fs::write(
+            spare.join(".cas-claude-usage.json"),
+            serde_json::json!({"identity": null, "observed_at": chrono::Utc::now(), "windows": [
+                {"name": "5h", "used_percent": 50.0, "reset_at": reset, "spend_dollars": null},
+                {"name": "weekly", "used_percent": 60.0, "reset_at": reset, "spend_dollars": null},
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        for ((task, dispatch), (id, stdout, record, hands_over)) in dispatches[2..].iter().zip(claude_cases) {
+            for folder in [&claude_home, &spare] {
+                let _ = std::fs::remove_file(folder.join(crate::account_selection::EXHAUSTION_MARKER));
+            }
+            env.set("CAS_TEST_CLAUDE_STDOUT", stdout);
+            match &record {
+                Some(record) => env.set("CAS_TEST_CLAUDE_RECORD", record),
+                None => env.remove("CAS_TEST_CLAUDE_RECORD"),
+            }
+            std::fs::write(&launches, "").unwrap();
+            launch_local(&core, task, dispatch).unwrap().unwrap().join().unwrap();
+            let attempted = std::fs::read_to_string(&launches).unwrap();
+            let expected: &[&str] = if hands_over { &[".claude-review", ".claude-spare"] } else { &[".claude-review"] };
+            assert_eq!(attempted.lines().collect::<Vec<_>>(), expected, "{id}");
+            assert_eq!(crate::account_selection::exhausted_until(&claude_home).is_some(), hands_over, "{id}");
+            if hands_over {
+                let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
+                assert_eq!(verdict.status, VerificationStatus::Rejected, "{id}");
             }
         }
         let provider = crate::accounts::Provider::Codex;

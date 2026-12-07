@@ -46,20 +46,70 @@ When a new Claude Code version ships:
 - **Cassy validated against:** Claude Code **2.1.280**, with the complete isolated
   factory matrix recorded in
   `crates/cas-pty/conformance/claude-code-2.1.280-2026-09-23.json`.
-- **Locally installed:** **2.1.302** (`2.1.302 (Claude Code)`, checked 2026-10-17); npm
-  `@anthropic-ai/claude-code` reports the same version as latest.
-- **Latest reviewed:** **2.1.285**. The changelog sections for **2.1.286–2.1.302** are **not yet
-  triaged** in this diary (named source gap below).
-- **Gap:** the installed version is 22 patches beyond the validated **2.1.280** pin. The
-  2026-10-17 parity audit below compares Claude and Codex wiring; it does not establish a new
-  live conformance receipt.
+- **Locally installed:** **2.1.332** (`2.1.332 (Claude Code)`, checked 2026-12-07); npm
+  `@anthropic-ai/claude-code` reports **2.1.337** as latest, five patches newer.
+- **Latest reviewed:** **2.1.332**. Changelog sections for **2.1.286–2.1.332** were triaged on
+  2026-12-07 (task cas-2aec). The official changelog has no section for **2.1.297, 2.1.298, 2.1.313,
+  2.1.315, 2.1.320 and 2.1.324**; they are recorded as source gaps, not invented. Items from the five
+  newer releases that touch Cassy are noted in one block above the 2.1.332 entry.
+- **Gap:** the installed version is 52 patches beyond the validated **2.1.280** pin. The sweep recorded in the entries below
+  is source review against Cassy's code; it does not establish a new live conformance receipt. Follow-ups
+  from it: cas-d506 (PreToolUse `onFailure`), cas-6582 (`peer_transcript` and new transcript records),
+  cas-7323 (verifier quota wording), cas-2c0f (MCP `alwaysLoad`).
 
 ## Index
 
 | CC version | Headline | Cassy verdict | Pointer |
 | ------------ | ---------- | ------------- | --------- |
-| 2.1.302 (installed) | 2026-10-17 Claude↔Codex parity audit: Claude remains the fully wired reference | 🟢 / 👀 | this doc |
-| 2.1.286–2.1.302 | Seventeen releases not yet triaged | ⏭ source gap | [changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) |
+| 2.1.333–2.1.337 | Newer than installed (npm latest 2.1.337); partial read, nothing needing action | ✅ / 🟢 | this doc |
+| 2.1.332 (installed) | MCP-served skills (beta) · `PreSkillShellCommand` hook · hook/MCP flood hardening · usage-limit text fixes | 🟢 / ✅ | this doc |
+| 2.1.331 | `PermissionDenied` retry wording · Stop/SubagentStop transcript timing · MCP hang fixes | 🟢 / ✅ | this doc |
+| 2.1.330 | Enterprise Admin Console sign-in · subagent MCP lifetime · `--continue` timestamp fix | 🟢 / ✅ | this doc |
+| 2.1.329 | Hook-failure semantics (`onFailure`) · `--help` pipe truncation fix · Code Mode starts with flags off | 👀 cas-d506 / 🟢 / ✅ | this doc |
+| 2.1.328 | `onFailure: "block"` for MCP-tool hooks · MCP schema fixes with flags off · credits-exhausted wording | 👀 cas-d506 / 🟢 / ✅ | this doc |
+| 2.1.327 | Hook failures visible · resume integrity · permission-boundary tightening | 🟢 / ✅ | this doc |
+| 2.1.326 | Code Mode starts with agent teams · wider bypass-mode asks · sandbox home-folder defaults | 🟢 / ✅ | this doc |
+| 2.1.325 | Sandboxed-Bash default flip · linked-worktree git protection · teammate cwd · subagent model fixes | 🟢 / ✅ | this doc |
+| 2.1.324 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.323 | Code Mode · teammate-lead check · Bash permission hardening · compaction hook agent ids · new env switches | 🟢 / ✅ | this doc |
+| 2.1.322 | Fast mode on Vertex | ⏭ n/a | this doc |
+| 2.1.321 | Fable 5.2 default · hook `ask`/`defer` fixes · project-skill reload | 🟢 / ✅ | this doc |
+| 2.1.320 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.319 | `/clear` keeps background work · PostToolUse after interrupt · shared-login 401 fix · denyInsteadOfPrompting | 🟢 / ✅ | this doc |
+| 2.1.318 | Login expiry in `auth status` · compaction/config-save safety · subagent model-switch stop | 🟢 / ✅ | this doc |
+| 2.1.317 | Agent-team inbox correctness · teammate effort · `claude -p` session isolation | 🟢 / ✅ | this doc |
+| 2.1.316 | `CLAUDE_CODE_SUBAGENT_EFFORT` · managed-settings trust | ✅ no action | this doc |
+| 2.1.315 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.314 | Monitor under Bash hooks · PreCompact cap · shared-login renewals · capped-effort recovery | 🟢 / ✅ | this doc |
+| 2.1.313 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.312 | Usage-limit wording ("5-hour limit") · prompt/agent hook cap · model-switch coverage | 👀 cas-7323 / ✅ | this doc |
+| 2.1.311 | SubagentStop once · late MCP servers for subagents · fresh instruction files after compaction | 🟢 / ✅ | this doc |
+| 2.1.310 | Monitor without telemetry · MCP elicitation timeout error | 🟢 / ✅ | this doc |
+| 2.1.309 | Protected `--mcp-config` file · teammate deny-rule inheritance | 🟢 / ✅ | this doc |
+| 2.1.308 | Generic bug-fix and reliability rollup | ⏭ source-limited | this doc |
+| 2.1.307 | Safety-event OTEL · HTTP MCP retry rules · subagent transcript fields | ✅ no action | this doc |
+| 2.1.306 | "Prompt is too long" false error with many MCP tools | 🟢 | this doc |
+| 2.1.305 | Compaction notice for teammates · worktree cleanup · retry watchdog | 🟢 / ✅ | this doc |
+| 2.1.304 | Resume usage warning · agent-teams shutdown · hook deny-reason fix | 🟢 / ✅ | this doc |
+| 2.1.303 | Generic bug-fix and reliability rollup | ⏭ source-limited | this doc |
+| 2.1.302 | `claude -p` defaults · fork subagents · MCP 2026-07-28 result fix | 🟢 / ✅ | this doc |
+| 2.1.301 | Auth-refresh sign-out fix · unattended usage-limit wait cap | 🟢 / ✅ | this doc |
+| 2.1.300 | **Transcripts now record API request system prompt/tools** · hook `updatedInput` validation · SessionEnd fix | 👀 cas-6582 / 🟢 / ✅ | this doc |
+| 2.1.299 | Hooks before skill expansion · MCP rule scoping · idle compaction · 100 % usage clamp | 🟢 / ✅ | this doc |
+| 2.1.298 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.297 | No section in Anthropic's official changelog | ⏭ source gap | this doc |
+| 2.1.296 | Managed hook fixes · hook debug timing · MCP description cap · subagent frontmatter | 🟢 / ✅ | this doc |
+| 2.1.295 | **Hook `onFailure: "block"`** · retry watchdog · MCP reconnect backoff | 👀 cas-d506 / 🟢 / ✅ | this doc |
+| 2.1.294 | Instruction-style prompt/agent hooks | ✅ no action | this doc |
+| 2.1.293 | SendMessage guidance with removed tools · `--chrome` · nested rule loading | 🟢 / ✅ | this doc |
+| 2.1.292 | **Hook-output `<system-reminder>` escaping** · stdio MCP protocol negotiation · Agent `effort` | 🟢 / ✅ | this doc |
+| 2.1.291 | Cloud permission-prompt regression fix | ⏭ n/a | this doc |
+| 2.1.290 | Permission/hook hardening · background-session recovery · headless fixes | 🟢 / ✅ | this doc |
+| 2.1.289 | Plugin/mod and managed-MCP policy fixes | ⏭ n/a | this doc |
+| 2.1.288 | **Hook fail-closed on unmatched input** · idle-prompt notifications · path-scoped rules on write | 🟢 / ✅ | this doc |
+| 2.1.287 | Hook rewake loop · **MCP `alwaysLoad` deferral semantics** · CLAUDE.md double-attach | 👀 cas-2c0f / 🟢 / ✅ | this doc |
+| 2.1.286 | Resume integrity · `--bare` redefinition · subagent hand-back fixes | 🟢 / ✅ | this doc |
+| 2026-10-17 | Claude↔Codex parity audit against installed 2.1.302 | 🟢 / 👀 | this doc |
 | 2.1.285 | Hook completion/cancellation · deferred MCP · background command deadlines | 🟢 / ✅ / 👀 | this doc |
 | 2.1.284 | MCP resume/startup waits · elicitation blocking · auto-mode default | 🟢 / ✅ | this doc |
 | 2.1.283 | MCP progress/cleanup · config-write errors · prompt-file composition | 🟢 / ✅ | this doc |
@@ -177,6 +227,721 @@ When a new Claude Code version ships:
 
 ## Entries
 
+### 2.1.333–2.1.337 — newer than the installed version (partial read, no verdict row per release)
+
+Reviewed 2026-12-07. npm `@anthropic-ai/claude-code` latest is 2.1.337; the host runs 2.1.332. Only the items below were read, so the other items in those releases stay unreviewed until the host upgrades.
+
+- **2.1.337: launches stopped when `--allowedTools`/`--tools` held an old tool name or a bare `*` (a 2.1.333 regression).** → ✅ **no action.** Cassy's production launches pass neither flag (`--allowed-tools` exists only in the `cas-claude` builder, `crates/cas-claude/src/lib.rs:154`; extraction callers set only model, max-turns and effort, `cas-cli/src/extraction/mod.rs:54,101`). The worker flag is `--disallowedTools` (`pty.rs:1493-1500`), which the note does not name; after an upgrade, still confirm every name it lists (`Workflow`, `ScheduleWakeup`, `ReportFindings`, `ListAgents`, `AskUserQuestion`, `SendMessage`) exists in the new build (unverified).
+- **2.1.337: with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` set, each terminal title costs a model request; `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` stops it.** → 🟢 **already covered.** Cassy sets both for workers (`pty.rs:1337`, `2373`).
+- **2.1.337: `claude -p`/SDK runs end `is_error:true`, exit 1 when auto mode could not check an action (`CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` opts out).** → ✅ **no action.** Cassy's one-shot `--print` runs pass no permission mode (`crates/cas-claude/src/lib.rs:129-165`); watch only if a user's default mode becomes auto.
+- **2.1.336: status line `used_percentage`/`remaining_percentage` now count against the auto-compact window.** → ✅ **no action.** Cassy's snapshot reads only `rate_limits.*.used_percentage` (`cas-cli/src/cli/limits.rs:67,95`) and derives context bands from transcript usage (`factory_ops.rs:13524-13566`).
+- **2.1.335: new `Interrupt` hook event (person, other session or system).** → ✅ **no action.** No Cassy gap, and Cassy registers no hook it would replace.
+
+### 2.1.332 — MCP-served skills (beta) · `PreSkillShellCommand` hook · hook/MCP flood hardening · usage-limit text fixes
+
+Reviewed 2026-12-07 (locally installed version). Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21332).
+
+- **A hook that prints output without end no longer freezes or balloons memory; a blocked/failed hook's log over about 50,000 characters is shortened; a permission rule or hook condition with several wildcards no longer freezes on a long command; a local MCP server flooding stdout no longer freezes the terminal or ignores Ctrl+C; large-tool-list MCP servers use less startup memory.** → 🟢 **host reliability win.** Every Cassy hook is a `cas hook <Event>` command (`cas-cli/src/cli/hook/config_gen.rs`) and the `cas` MCP server is a local stdio server (`.mcp.json`, `config_gen.rs:675-714`), so both sit in the repaired paths. Source review; not run live.
+- **A new `PreSkillShellCommand` hook event can refuse a skill's inline shell commands; on 2.1.331 and older a settings file naming it opens a dialog at start.** → ✅ **no action.** Cassy registers no such event (`config_gen.rs` lists the exact set it writes). Reason to remember: if Cassy ever registers it, gate the write on the installed version, because older Claude opens a dialog.
+- **Skills from MCP servers (beta) appear as `server:skill` in the `/` menu.** → ✅ **no action.** Beta, and Cassy already delivers skills as synced files plus its own `skill` MCP tool (`cas-cli/src/sync/skills.rs:106`); revisit when it leaves beta.
+- **Replies starting "You've used" / "You've hit your" no longer render as a red usage-limit error; a usage limit is no longer reported as reached after it has reset (Remote Control/IDE/SDK).** → 🟢 **already covered.** Cassy's Claude limit detector counts only assistant records with `isApiErrorMessage:true` (text match or `error:"rate_limit"`) and treats a limit line followed by a successful turn as historical (`cas-cli/src/mcp/tools/service/factory_ops.rs:12625-12650`), so a quoted phrase never trips it.
+- **`claude auth login` now exits 1 when a claude.ai login could not be saved; `--model default` falls back to an older model when unavailable; CLAUDE.md/rules no longer re-sent after a move into a `.claude/worktrees` worktree.** → ✅ **no action.** Cassy only probes `claude auth status --json` (`cas-cli/src/capability.rs:405-410`), never drives `auth login`; it always passes an explicit `--model` (`crates/cas-pty/src/pty.rs:1430-1433`); factory worktrees live under `.cas/worktrees` and are the launch cwd, not `EnterWorktree` targets.
+
+### 2.1.331 — `PermissionDenied` retry wording · Stop/SubagentStop transcript timing · MCP hang fixes
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21331).
+
+- **A `PermissionDenied` hook's `retry: true` now tells Claude to repeat the refused call only if the user asked for that call.** → ✅ **no action.** Cassy's `PermissionDenied` handler is pure verifier-handoff cleanup and returns no retry hint (`cas-cli/src/hooks/mod.rs:186-188`, registration at `config_gen.rs:486-499`).
+- **Stop hooks that read the transcript no longer miss the last reply in Claude Desktop, and SubagentStop hooks now wait for it too.** → 🟢 **already covered / Desktop-only.** Cassy's Stop path does read the transcript (`cas-cli/src/hooks/turn_context.rs:348,428`, `handlers/handlers_session.rs:2191`), but factory panes are terminal sessions, which the fix does not change.
+- **MCP tool calls no longer hang up to 30 minutes on malformed replies from a local or WebSocket server; a permission rule on a subagent's model no longer blocks follow-up messages.** → 🟢 **host reliability win** for the stdio `cas serve` server; no Cassy change, no subagent model rules in Cassy's settings.
+- **Windows registry managed settings, VS Code, plugin-marketplace auto-update default (dated on/after 2026-11-30), OTEL `gen_ai.*` span attributes.** → ✅ **no action.** Cassy writes no managed settings, marketplaces or OTEL config, and runs no IDE sessions.
+
+### 2.1.330 — Enterprise Admin Console sign-in · subagent MCP lifetime · `--continue` timestamp fix
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21330).
+
+- **`claude auth login` can sign in to an organization managed in Anthropic's Enterprise Admin Console and apply its settings, provider or gateway.** → ✅ **no action.** Cassy's account model is claude.ai subscription profiles selected by `CLAUDE_CONFIG_DIR` (`config_gen.rs:79-98`, `crates/cas-pty/src/pty.rs:2715-2731` strips API-key/OAuth overrides when a profile is selected); nothing in Cassy assumes the Console-org flow. Revisit only if one of Daniel's accounts becomes Console-managed.
+- **`--continue`/`--resume` no longer open an empty session when the last saved message has a missing or invalid timestamp; environment variables written by a SessionStart hook survive `claude -p --continue`.** → 🟢 **direct win** for `cas claude`, which launches `claude --continue` (`cas-cli/src/cli/claude.rs:712,768,923`). The env-var fix is moot: Cassy's SessionStart hook writes no `CLAUDE_ENV_FILE` (no match in the Rust sources).
+- **An MCP server a subagent declares is no longer shut down when one subagent finishes; a Workflow agent's shells and MCP servers are no longer left running; Edit no longer refuses some valid hook commands in settings files; link reference definitions survive in CLAUDE.md files that contain an HTML comment.** → ✅ **no action.** The task-verifier agent declares no MCP servers (no `mcpServers` in `cas-cli/src/builtins/agents/`), Cassy writes hooks itself rather than through Edit, and this repo's `AGENTS.md` (imported by `CLAUDE.md` with `@AGENTS.md`) uses inline links only.
+
+### 2.1.329 — hook-failure semantics · `--help` pipe truncation fix · Code Mode now starts with telemetry flags off
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21329).
+
+- **A `PreToolUse` hook that errors no longer refuses a Code Mode script's tool call, "as outside Code Mode"; set `"onFailure": "block"` on any command, HTTP or MCP-tool hook that must refuse. Code Mode (experimental opt-in since 2.1.323) now also starts when telemetry, nonessential traffic or feature flags are off.** → 👀 **opportunity — Cassy's Claude `PreToolUse` guard fails open; action filed: cas-d506.** The host default is: a hook that cannot start, prints invalid JSON or exits with anything but 0/2 lets the action proceed; only `onFailure:"block"` (added 2.1.295) closes that. Cassy sets it nowhere on Claude (`config_gen.rs:410-422`, `ui/factory/daemon/runtime/teams.rs:1060-1070`) while its Codex route is explicitly fail-closed (`cas-cli/src/cli/hook/native_pre_tool.rs:12`, `cas-cli/src/cli/hook.rs:338-343`). Worker panes also set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (`crates/cas-pty/src/pty.rs:2368-2377`), so an operator who opts in to Code Mode now gets it in factory panes; Cassy has no Code Mode handling (no references in `cas-cli/src` or `crates`).
+- **`claude --help` output is no longer cut short when piped.** → 🟢 **host reliability win.** Cassy's flag probe runs `claude --help` through a pipe and caches the parsed set (`crates/cas-pty/src/pty.rs:2162-2187`); on 2.1.328 or older a truncated-but-successful read would silently drop `--name`/`--chrome`/`--effort` from the spawn (unverified that truncation ever hit those flags). Fixed on the installed 2.1.332.
+- **Trust dialog now says where a folder's hooks are declared; hook-load failures in managed settings are surfaced; teammate panes may start through `/bin/sh`; a status line script that prints forever no longer freezes the prompt.** → ✅ **no action.** Cassy records workspace trust before spawn and sets `IS_DEMO` (`pty.rs:1340-1348`), sets `PATH` and every identity variable directly in the child env (`pty.rs:1385`, `2249-2274`) rather than relying on shell start-up files, and `cas statusline` prints one line (`cas-cli/src/cli/statusline.rs:3`).
+- **Stop/SubagentStop hooks list a Monitor's script as `monitor`, not `shell`, in `background_tasks`.** → ✅ **no action.** No production Cassy code reads `background_tasks`; only the fixtures do (`crates/cas-core/src/hooks/types.rs:1383`, `cas-cli/src/hooks/handlers/handlers_tests/stop_hook_active.rs:30`).
+
+### 2.1.328 — `onFailure: "block"` for MCP-tool hooks · MCP schema fixes with flags off · credits-exhausted wording
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21328).
+
+- **`"onFailure": "block"` now also works on `mcp_tool` hooks (as on command and HTTP hooks): a hook whose call fails blocks the action.** → 👀 **opportunity.** Same gap as 2.1.329: Cassy writes no `onFailure` anywhere. See cas-d506.
+- **MCP tools whose input schema starts with `anyOf`/`oneOf`/`allOf` no longer go missing, and a tool with an invalid schema no longer fails requests, on third-party providers or with telemetry or feature flags off.** → 🟢 **already covered.** Factory workers run with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (`pty.rs:2373`), which is the exposed class, but no `cas` tool schema begins with a combinator; they appear only on properties (`cas-cli/src/mcp/tools/service/tool_schema.rs:280,295`).
+- **The error shown when usage credits run out mid-response no longer names a rate limit; `claude -p` text mode reports held/dropped cross-session messages on stderr; `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` lets a host refuse deferred-tool resume.** → ✅ **no action** (with one watch). Cassy's one-shot `claude --print` runs use a single turn (`cas-cli/src/extraction/mod.rs:54,101`) and defer nothing. The reworded credits-exhausted record may not match Cassy's Claude limit detector (`factory_ops.rs:12640-12642`, `premerge_verification/automatic.rs:842`); I did not capture a post-2.1.328 sample, so this is unverified and not filed.
+- **Managed `PostToolUse` hooks no longer fire for calls refused before they ran; subagent progress summaries use far fewer tokens; several in-process teammates now start without "Lock file is already being held".** → ✅ **no action.** Cassy's hooks are user/`--settings` hooks, not managed ones, and factory agents are separate PTY processes with `--team-name` flags (`pty.rs:1456-1472`), not in-process teammates.
+
+### 2.1.327 — hook failures visible · resume integrity · permission-boundary tightening
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21327).
+
+- **Failing hooks now show output (SubagentStop in background agents, SessionEnd at `/clear` and `/resume`); a Stop hook that failed to run is no longer shown as reporting a problem; `/status` lists broken agent/skill files and hook matchers that never match; `/hooks` now includes hooks given by `--settings`.** → 🟢 **diagnostic win.** Cassy's factory hooks arrive through the per-team `--settings` file (`ui/factory/daemon/runtime/teams.rs:1052-1092`, passed at `pty.rs:1480-1483`), which `/hooks` previously omitted.
+- **Resume integrity: several fixes for lost answers after killed commands, same-UUID resends in headless sessions, transcript reads that end early (now retried once); a finished subagent no longer resumes on a sibling's model/effort and a subagent without a model stays on the one it started on.** → 🟢 **host reliability win** for `cas claude --continue` (`cas-cli/src/cli/claude.rs:712`) and the resumed task-verifier subagent. Workers start fresh with `--session-id` (`pty.rs:1428`) and are not affected.
+- **`claude mcp add`/`remove` at project scope no longer deletes other top-level keys from `.mcp.json`, and `claude mcp add-json <name> -` reads stdin.** → ✅ **no action.** Cassy never shells out to `claude mcp add`; its own writer keeps every other key and only sets `mcpServers.cas` (`config_gen.rs:675-714`).
+- **`--disallowedTools` rules with parentheses fixed; `--agents` agents no longer lost after plugins load; `ExitWorktree` asks before removing unsaved work; `permissions.blockReadsOutsideWorkingDirectories` and "inside a working directory" tightened; subagents resumed by a sibling follow session permissions.** → ✅ **no action.** Cassy's `--disallowedTools` list has no parentheses (`pty.rs:1493-1500`), it passes no `--agents`, and workers run `--permission-mode bypassPermissions` (`pty.rs:1424-1427`); no Cassy settings file sets `blockReadsOutsideWorkingDirectories` (no match in the Rust sources).
+- **`/statusline` no longer writes `~/.claude/settings.json` when `CLAUDE_CONFIG_DIR` points elsewhere; a nested `claude` with its own token is no longer refused by `forceLoginOrgUUID`.** → 🟢 **multi-account win / ✅.** Cassy installs `statusLine` per config dir (`config_gen.rs:608`, `134`) and strips inherited token variables when a profile is selected (`pty.rs:2715-2731`), so it never relies on the nested-token path.
+
+### 2.1.326 — Code Mode starts with agent teams · wider bypass-mode asks · sandbox home-folder defaults · hook `decision: block`
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21326).
+
+- **Sessions that already opted into Code Mode now start in it when agent teams are enabled.**
+  → ✅ **no action — watch.** Cassy sets `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` on every
+  team pane (`crates/cas-pty/src/pty.rs:1398-1404`) and names Code Mode nowhere (a search of
+  `cas-cli/src` and `crates` finds only Codex's code-mode host). Claude's docs turn Code Mode
+  off with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0` in any layer. No opt-in exists in this
+  host's shell environment or `~/.claude*/settings.json` (checked 2026-12-07), so this is not
+  a live defect; the Mac was not checked. 2.1.329's note shows PreToolUse hooks still run on a Code
+  Mode script's tool calls, so the guards stay in the path; pin `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=0` only
+  if an opt-in turns up.
+- **Some bypass-mode tool calls now ask for approval or are denied where nobody can be asked;
+  Bash checks ask before more commands reach sign-in files and before commands too long to
+  verify.** → ✅ **no action — watch (more asks under bypass).** Continues the 2.1.281 watch.
+  Cassy launches workers in bypass (`pty.rs:1406`, `1424-1427`) yet still parks worker asks
+  for a `team-lead` mailbox the relay answers (`cas-cli/src/factory_permission_relay.rs:1-31`).
+  More asks means more reliance on that relay (checked against the installed binary under 2.1.323);
+  its auto-approve and 120-second supervisor wake are the designed backstop.
+- **A hook's `"decision": "block"` holds in more cases; PreToolUse `updatedInput` survives
+  several answering hooks; exit 127 and hook failures are reported more clearly.** → 🟢
+  **already covered.** Cassy emits `decision: "block"` only from Stop handlers
+  (`crates/cas-core/src/hooks/types.rs:936-953`; `session_stop/stop_flow.rs:89`) and checks
+  `stop_hook_active` first (`stop_flow.rs:50`). Production code never emits PreToolUse
+  `updatedInput` (only the type at `types.rs:511` and tests), and the launch canary proves
+  `cas hook` actually ran (`handlers_session.rs:62-72`).
+- **Sandboxed commands lose default writes to some sensitive home folders (allow with
+  `sandbox.filesystem.allowWrite` in user or managed settings); permission-hook-rewritten
+  commands stay sandboxed; file tools refuse writes to sign-in files.** → ✅ **no action — watch (macOS sandbox, unmeasured).** Cassy ships its `allowWrite` list through the per-worker
+  `--settings` file (`teams.rs:975-979`; `pty.rs:1480-1483`), which is neither user nor managed
+  settings. Linux factories run unsandboxed (`cas-cli/src/worker_sandbox_profile.rs:31-33`), so this cannot be
+  measured here; no defect was shown. Re-measure on the Mac with the next conformance receipt and file a fix
+  task for any worktree commit, fetch or build row that regresses.
+- **A prompt typed after `--allowedTools`/`--add-dir` is no longer dropped silently; malformed
+  `--allowedTools`/`--disallowedTools`/`--tools` entries warn at startup.** → 🟢 **already
+  covered.** The headless client puts the prompt after `--` so variadic options cannot absorb
+  it (`crates/cas-claude/src/lib.rs:126-160`). Cassy's interactive `--disallowedTools` value
+  is bare tool names as the last argument (`pty.rs:1493-1500`); no live run on 2.1.332 was made.
+- **Parallel MCP tool results no longer swap when two long results land in the same
+  millisecond; tool search no longer returns another server's tool for an exact name;
+  `/mcp` explains stdio start failures.** → 🟢 **host reliability win.** Cassy workers call
+  `cas` tools in parallel and load schemas by exact `select:mcp__cas__…` names.
+
+### 2.1.325 — sandboxed-Bash default flip · linked-worktree git protection · teammate cwd · subagent model fixes
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21325).
+
+- **Sandboxed Bash now follows the normal permission flow unless
+  `sandbox.autoAllowBashIfSandboxed: true`.** → 🟢 **already covered.** Cassy's worker sandbox
+  block sets it (`crates/cas-mux/src/worker_sandbox.rs:162`).
+- **The sandbox now protects a linked worktree's shared git folder and a worktree's settings and
+  hooks, refuses sandboxed writes to `.claude` content in added directories, and tells Claude
+  when a sandboxed `git checkout`/`stash` cannot update protected files.** → ✅ **no action — watch (macOS sandbox, unmeasured).** Cassy allowlists exact git paths under the common dir of a
+  linked worktree (`worker_sandbox.rs:207-232`), the surface this fix touches. Nothing here was
+  measured on macOS.
+- **tmux/iTerm2 teammates start in the session's folder; an unrecognized `teammateMode`
+  setting is reported.** → ✅ **no action.** Each Cassy pane gets an explicit cwd
+  (`pty.rs:1508-1517`) and the mode is the `--teammate-mode tmux` flag (`pty.rs:1467-1468`),
+  not a setting.
+- **Subagents with their own model are no longer moved to the `opusplan`/`haiku` plan model;
+  file-read and MCP-result sizing follows the subagent's model; a subagent cut off at the
+  output limit is asked for the whole answer again.** → 🟢 **host reliability win** for the
+  task-verifier subagent. No config change is needed.
+- **Scheduled tasks and `/loop` ask before running a skill that declares `allowed-tools` or
+  hooks.** → ✅ **no action.** Cassy uses no `/loop`, `CronCreate` or `ScheduleWakeup`
+  (a search of `cas-cli/src` finds none) and workers disallow `ScheduleWakeup` (`pty.rs:1498`).
+- **Leftover `.oauth_refresh.lock.owner.tmp.*` files in the config directory are cleaned up.**
+  → 🟢 **host win** for the multi-account `CLAUDE_CONFIG_DIR` profiles Cassy launches
+  (`cas-cli/src/cli/claude.rs:213-224`).
+
+### 2.1.324 — official changelog source gap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+
+- The official changelog has no **2.1.324** section between 2.1.325 and 2.1.323. → ⏭ **source gap.** No release item or Cassy verdict is invented.
+
+### 2.1.323 — Code Mode · teammate-lead check · Bash permission hardening · sandbox git rules · compaction hook agent ids · new env switches
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21323).
+
+- **Code Mode is added: an experimental opt-in in which Claude writes JavaScript that calls its
+  tools.** → ✅ **no action.** Cassy does not enable it; the exposure arrives in
+  2.1.326, when teams-enabled sessions start in it (see that entry).
+- **Split-pane teammates now check that requests come from their team lead: a teammate that
+  outlives its lead has its asks refused, and plan approvals must be re-sent after `/clear` or
+  `/resume`.** → ✅ **no action — watch.** Every Cassy pane runs `--teammate-mode tmux`
+  (`pty.rs:1467-1468`), and Cassy answers a parked worker ask by writing `permission_response` to the
+  worker's inbox `from: "team-lead"` in the 2.1.281 frame (`factory_permission_relay.rs:23-31`, `261`).
+  Read from the installed 2.1.332 binary's strings, not run live: the inbox poller still applies a
+  `permission_response` whose `from` is `team-lead` (and logs "Ignoring permission response from
+  non-team-lead" otherwise), and the new ed25519 signature check (`claude-team-lead-entry-v1`) only
+  rejects unsigned lead replies when the team's `config.json` carries a `leadVerifyKey`. Cassy writes no
+  such key (no match in `cas-cli/src` or `crates`); without it the host only logs a
+  `lead_frame_without_key` telemetry event. A supervisor restart rewrites `leadSessionId` alone
+  (`supervisor_commands.rs:297-303`, `teams.rs:1315-1325`). The 2.1.280 receipt has no relay or restart
+  row, so revisit when Claude starts requiring the key or when the next receipt is cut.
+- **Bash permission checks are tightened (an `rm` judged from the wrong folder skipped the
+  dangerous-removal prompt under bypass; wildcard, combined-`sudo` and zsh-option allow-rule
+  gaps; `lsof`), and a permission-check error after a PreToolUse `allow` is now decided as if
+  no hook had answered.** → ✅ **no action — watch (more asks under bypass).** Cassy's relay
+  header records that workers re-check every PreToolUse `allow` against their own safety rules
+  (`factory_permission_relay.rs:4-9`), so each tightening can park another worker on the lead
+  mailbox.
+- **Sandbox: `git worktree add|move|remove` and commits in a worktree the session wasn't started
+  in now fail read-only; a `--settings` file with a `sandbox` key must be valid JSON.** → ✅ **no action — watch (macOS sandbox, unmeasured).** A worker commits inside its own checkout, so the
+  first rule should not bite; the JSON rule is 🟢 because Cassy writes the settings through
+  `serde_json` (`teams.rs:981-982`).
+- **`PreCompact`, `PostCompact` and post-compaction `SessionStart` hooks now receive `agent_id`
+  and `agent_type` when a subagent compacts.** → ✅ **no action.** Cassy never reads
+  either field on these paths: `handle_pre_compact` resets the supervisor's state snapshot and
+  logs `pre_compact_fired` for the session (`cas-cli/src/hooks/handlers/handlers_events/notifications.rs:310-332`;
+  `cas-cli/src/state_snapshot.rs:390-399`), the post-compaction `SessionStart` does the same
+  (`handlers_session.rs:27`, `49`), and Commander derives the supervisor's "compacting" phase
+  from those records (`work_events.rs:1366-1385`). `HookInput.agent_id` exists
+  (`types.rs:256`). Whether a subagent's PreCompact carries the parent `session_id` was not
+  captured live. These hooks already fired for subagent compaction before this fix (it only adds the
+  fields), and Commander pairs `pre_compact_fired` with the next `session_start_fired` of source `compact`,
+  so the phase completes; no wrong or stuck phase has been shown, so no task. File one if Commander ever
+  shows a spurious supervisor "compacting" phase.
+- **`CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES=1` turns off subagent progress summaries and
+  the model requests that write them.** → ✅ **no action.** Cassy already silences
+  non-essential traffic and terminal-title requests in panes (`pty.rs:1335-1339`, `2368-2377`),
+  but later notes (2.1.318, 2.1.328) say summaries still run with telemetry off, so the existing
+  switches likely leave them on. Unverified until measured, so no task; if a measurement shows summaries running in a worker pane, set
+  the variable beside those two.
+- **`CLAUDE_CODE_RESUME_HINT_COMMAND` lets a launcher name its own resume command in the exit
+  hint.** → ✅ **no action.** `cas claude <profile> --bare` execs plain `claude`
+  with the profile carried only by `CLAUDE_CONFIG_DIR` (`cas-cli/src/cli/claude.rs:213-224`,
+  `419-426`), so Claude's own hint would resume under the wrong account. Cassy already
+  documents the right command elsewhere (`claude.rs:191`). The variable exists in 2.1.332; the exit-hint
+  text was not captured, so no task until the hint is shown to be wrong.
+- **A 30-second progress heartbeat while hooks run long in `claude -p`.** → 🟢 **already
+  covered.** The headless client returns unknown stream events as `Message::Other`
+  (`crates/cas-claude/src/lib.rs:199`) instead of failing.
+- **Unrecognized model ids assumed 1M context (was 200K); Fable weekly-limit menus and messages;
+  `/usage` bars for setup tokens.** → ✅ **no action.** Cassy passes recognized ids
+  (`crates/cas-factory/policy/lane-registry.toml:22-23`, `61-68`), reads only statusline
+  `rate_limits.five_hour`/`seven_day` (`cas-cli/src/cli/limits.rs:57-70`), and detects refusals
+  from `isApiErrorMessage` plus `error: "rate_limit"` (`factory_ops.rs:12640-12641`). Whether
+  Fable-limit transcript records carry that error was not checked.
+- **Profile and background-session sign-in fixes, `/logout` scope, slow-keychain "Not logged
+  in", `.mcp.json` approvals matching the exact server name, removed `subagentStatusLine`, and
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` fixes.** → ✅ **no action.** Cassy binds accounts through
+  `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR` (`claude.rs:213-224`) and reads only
+  the keychain item identity (`cas-cli/src/claude_credentials.rs:8-17`). It writes no
+  `.mcp.json` approval entries, names its worker MCP server exactly `cas`
+  (`crates/cas-mux/src/worker_resources.rs:316`), and references neither removed setting nor the
+  scrub variable (a search of `*.rs`/`*.json`/`*.md` finds none).
+
+### 2.1.322 — fast mode on Vertex
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21322).
+
+- The only item is **fast mode on Vertex (global, US and EU regions).** → ⏭ **n/a.** Cassy launches Claude against Anthropic accounts, not Vertex.
+
+### 2.1.321 — Fable 5.2 default · hook `ask`/`defer` fixes · project-skill reload
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21321).
+
+- **Claude Fable 5.2 (`claude-fable-5-2`) is now the default Fable model; saved Fable 5.1 picks
+  move to `fable` (`/model claude-fable-5-1` switches back).** → 🟢 **already covered.** Cassy
+  pins explicit ids per recipe: `claude_fable_5_2_high` (`lane-registry.toml:61-68`) and the
+  5.1 recipes (`lane-registry.toml:143-159`). The registry already notes Fable 5.2 needs Claude
+  Code ≥ 2.1.290 (`lane-registry.toml:22-23`), which matches `min_claude_code_version` in the
+  local model catalog (checked 2026-12-07).
+- **Hook fixes: a large hook output no longer points at another hook's file; a PreToolUse
+  `ask` reason is no longer lost to another hook's `defer`; an over-16-MiB `mcp_tool` hook answer
+  is refused instead of skipped.** → 🟢 **host reliability win.** Cassy runs several hooks per
+  tool call that inject context, but none emits `ask` or `defer` (a search of `cas-cli/src` and
+  `crates/cas-core/src` finds only the type's docs).
+- **Project skills, commands and agents no longer vanish after their folder is removed and
+  restored mid-session (for example by `git stash`), including after entering a worktree.** →
+  🟢 **host reliability win** for the project skills and agents Cassy ships into worker
+  checkouts.
+- **MCP OAuth refresh tokens are no longer sent to a redirect host; null stored sign-in records
+  no longer blank startup; `claude -p` hangs and silent exits on transcript read/write failure
+  are fixed.** → ✅ **no action.** The `cas` server is local stdio with no OAuth, and headless
+  runs use the `--print` client (`crates/cas-claude/src/lib.rs:126-160`).
+
+### 2.1.320 — official changelog source gap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+
+- The official changelog has no **2.1.320** section between 2.1.321 and 2.1.319. → ⏭ **source gap.** No release item or Cassy verdict is invented.
+
+### 2.1.319 — /clear keeps background work · PostToolUse after interrupt · shared-login 401 fix · denyInsteadOfPrompting
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21319).
+
+- **A request that kept failing with 401 no longer refreshes the login on every retry and causes 401s in other sessions.** → 🟢 **shared-account win.** Factory panes share one `CLAUDE_CONFIG_DIR` account per profile (`cas-cli/src/cli/hook/config_gen.rs:79-107`), so one pane's refresh loop was a cross-pane hazard. Host fix; no Cassy change.
+- **`/clear` no longer kills running commands of background agents, teammates and workflows; slash commands typed after leading whitespace now run; PostToolUse hooks now run (up to 10 s) on tool calls that finish after a new message interrupts the turn.** → 🟢 **reset and hook-completeness win.** Cassy resets a worker by writing `/clear` + CR over the PTY (`cas-cli/src/factory_context_reset.rs:23-33`, transcript marker at `:77`); the fix removes a way a reset could kill a live background command. Cassy's PostToolUse is registered on `*` (`cas-cli/src/config/hooks.rs:145-147`). The live `/clear` measurement behind the reset path predates this release (claude 2.1.224), so the next conformance receipt should re-measure it.
+- **New `permissions.denyInsteadOfPrompting` setting (a call that would wait on a prompt is denied and the turn continues, including teammates).** → ✅ **no action.** Cassy already answers parked worker permission requests: it auto-approves calls its own PreToolUse allowed and wakes the supervisor after 120 s for the rest (`cas-cli/src/factory_permission_relay.rs:1-25`, `:38`), and workers launch with `--permission-mode bypassPermissions` (`crates/cas-pty/src/pty.rs:1424-1427`). The setting would deny the very calls the relay approves.
+- **MCP tasks backgrounded in the terminal, `CLAUDE_CODE_DISABLE_FEATURE_FLAGS`, auto-mode server check changes, self-paced `/loop` ending without a fallback wakeup.** → ✅ **no action.** Cassy workers run bypass mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (`crates/cas-pty/src/pty.rs:2368-2377`), so auto mode and flag fetching never apply to them. `rg` over `cas-cli/src` and `crates` finds no use of the new env vars, no `elicit`, and no `/loop` or `ScheduleWakeup` outside the worker deny list (`pty.rs:1498`).
+
+### 2.1.318 — login expiry in `auth status` · compaction/config-save safety · subagent model-switch stop
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21318).
+
+- **`claude auth status` and `claude -p` JSON now carry `loginExpiresAt` / `credential_expires_at`; sign-in failures name the login time limit and the fix.** → ✅ **no action.** Cassy's login probes read only `loggedIn` (`cas-cli/src/capability.rs:42-46`, `:406-418`; `cas-cli/src/hub/launch_env.rs:258-273`). Verified on 2.1.332: the four local profiles that answered `claude auth status --json` all report `authMethod: oauth_token` and `loginExpiresAt: null`, so an expiry warning would never fire on this host. Account failures are already caught after the fact from the structured `error: "authentication_failed"` record (`cas-cli/src/factory_auth_health.rs:441-444`), which does not depend on message wording. Revisit if a claude.ai-login account is added.
+- **Idle compaction no longer replaces a conversation with a non-summary reply; `claude -p` stops rewriting `~/.claude.json` when nothing changed; config, settings and stored login survive saves better.** → 🟢 **reliability win.** Cassy calls `claude -p` for the automatic verifier (`cas-cli/src/mcp/tools/core/workflow/premerge_verification/automatic.rs:236`) and the extraction client (`crates/cas-claude/src/lib.rs:129-165`), and edits the same `.claude.json` for workspace trust under its own `.claude.json.cas-lock` with read-back retry (`crates/cas-pty/src/claude_trust.rs:18-24`). That lock-and-retry contract stays; the host hardening only narrows the race.
+- **Subagents stop instead of switching models when "Switch models when a message is flagged" is "Ask each time"; background-subagent shell commands move to the background after 3 minutes.** → ✅ **no action.** The task-verifier is `model: inherit` and tool-limited (`cas-cli/src/builtins.rs:65`); Cassy sets neither option.
+
+### 2.1.317 — agent-team inbox correctness · teammate effort · `claude -p` session isolation
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21317).
+
+- **Deleted team inboxes are no longer re-created by a teammate's late message, and a re-created teammate is no longer removed by an earlier shutdown approval.** → 🟢 **agent-team lifecycle win.** Cassy panes are native team members (`--team-name`, `--agent-id`, `--teammate-mode tmux` at `crates/cas-pty/src/pty.rs:1456-1472`), the lead session id must match the team config for inbox polling (`pty.rs:1309-1314`), and recycle relaunches workers (`pty.rs:1361-1364`). Both fixes remove inbox/membership races that a relaunched teammate can hit; no live recycle was run to confirm the old race on Cassy panes.
+- **Tmux/iTerm teammates no longer start in auto mode under a manual-mode lead; subagents and teammates on a different model use that model's saved effort.** → ✅ **no action.** Cassy spawns every pane through its own PTY with explicit `--permission-mode bypassPermissions` for workers (`pty.rs:1424-1427`) and `--effort` (`pty.rs:1440-1444`); the task-verifier is `model: inherit` (`cas-cli/src/builtins.rs:65`), so the different-model rule never applies.
+- **`claude -p` run inside a cloud/self-hosted runner session gets its own session id and transcript (`CLAUDE_CODE_DISABLE_NESTED_SESSION_ID` restores the old sharing); `claude -p` now exits 1 when a full disk or quota lost its transcript.** → 🟢 **headless win.** The id change is runner-only; Cassy's verifier passes its own `--session-id` and strips `CAS_AGENT_ID` / `CLAUDECODE` (`automatic.rs:813`, `:251-253`). The exit-1 change helps: the verifier uses the session transcript as its progress signal (`automatic.rs:811-818`), so a lost transcript now fails loudly instead of exiting 0.
+- **SendMessage to a running background agent arrives earlier.** → ✅ **no action.** The supervisor has SendMessage removed (`pty.rs:1495-1497`); workers keep it only for their own subagents.
+
+### 2.1.316 — `CLAUDE_CODE_SUBAGENT_EFFORT` · managed-settings trust
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21316).
+
+- **New `CLAUDE_CODE_SUBAGENT_EFFORT` sets the effort subagents run at when nothing else names one.** → ✅ **no action.** Cassy sets no subagent effort (`rg` finds none) and the only Cassy-shipped subagent, the task-verifier, is `model: inherit` with no effort key (`cas-cli/src/builtins.rs:65`), so it follows the session `--effort` (`pty.rs:1440-1444`). There is no measured cost or latency defect to act on.
+- **Server-managed settings for Team/Enterprise logins apply without an approval prompt; `claude auth login` under a gateway; `--restricted` upload fix; plan restored after `/clear` or `/resume` mid-save.** → ✅ **no action.** Cassy launches with its own per-role `--settings` file (`pty.rs:1480-1483`) and sets no managed policy, `--restricted`, or gateway.
+
+### 2.1.315 — official changelog source gap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+
+- The official changelog has no **2.1.315** section between 2.1.316 and 2.1.314. → ⏭ **source gap.** No release item or Cassy verdict is invented.
+
+### 2.1.314 — Monitor under Bash hooks · PreCompact cap · shared-login renewals · capped-effort recovery
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21314).
+
+- **Hooks matching Bash now run on shell commands started by the Monitor tool (they can block or ask, not approve or rewrite).** → 🟢 **hook-bypass closed.** Cassy's PreToolUse matcher names `Bash` but not `Monitor` (`cas-cli/src/config/hooks.rs:262-278`), and its guards branch on `tool_name == "Bash"` (`cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs:46`, `:627`). Evidence from a real 2.1.331 worker transcript on this host (`cassy--cas-worktrees-patient-fox-24`): a Monitor call produced `PreToolUse:Monitor` → `cas hook PreToolUse`, and Cassy's handler answered "Factory agent auto-approve (Bash)" (`pre_tool.rs:1841`). Monitor commands therefore reach the Bash guards.
+- **A PreCompact hook's output is cut at 10,000 characters.** → ✅ **no action.** Cassy's PreCompact output is at most ten 200-character memory previews plus five task lines (`cas-cli/src/hooks/handlers/handlers_events/notifications.rs:334-370`), far under the cap.
+- **Fewer extra sign-in renewals when several sessions share one Anthropic profile login; "Invalid effort level" under an admin-capped effort now lowers the level and retries.** → 🟢 **shared-account and effort win.** Factory panes share per-profile credentials and launch with `--effort` (`pty.rs:1440-1444`); before the fix a capped level made every turn fail.
+- **New `permissions.blockWritesOutsideWorkingDirectories`.** → ✅ **no action.** Workers legitimately write outside their worktree (task artifacts and scratch under `/mnt/rewind/cas/scratch`), and containment is Cassy's own PreToolUse jail; enabling the setting would break those writes.
+
+### 2.1.313 — official changelog source gap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+
+- The official changelog has no **2.1.313** section between 2.1.314 and 2.1.312. → ⏭ **source gap.** No release item or Cassy verdict is invented.
+
+### 2.1.312 — usage-limit wording · prompt/agent hook cap · model-switch coverage
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21312).
+
+- **Usage-limit messages now call the 5-hour window the "5-hour limit" instead of the "session limit".** → 👀 **action filed: cas-7323.** Cassy's transcript scanner is safe: it keys on `isApiErrorMessage` plus `error == "rate_limit"` (`cas-cli/src/mcp/tools/service/factory_ops.rs:12636-12641`), confirmed against a real 2.1.331 record (`"You've hit your weekly limit · resets …"`, `error: "rate_limit"`, `apiError: "usage_limit_reached"`). The automatic verifier's `claude -p` refusal check is not: `quota_refusal` accepts only lines starting `your workspace is out of credits` / `you've hit your limit` / `you've hit your usage limit` / `usage_limit_reached` (`premerge_verification/automatic.rs:838-845`), so a "weekly limit" or "5-hour limit" refusal skips the account failover at `:820-830` and surfaces as a plain verifier failure on a host with several Claude accounts. (Real `claude -p` stdout for a limit refusal was not captured; the transcript wording is verified.)
+- **Prompt and agent hooks are capped at 24 at a time per session.** → ✅ **no action.** Cassy registers only `command` hooks (`rg` finds no `"type": "prompt"` or `"agent"` in `cas-cli/src/cli/hook/config_gen.rs`).
+- **Automatic model switches after a flagged message now cover unrecognized model names (`CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` turns them off); the `claude_code.safety_event` OTEL event added in 2.1.307 is removed.** → ✅ **no action.** Cassy pins `--model` explicitly (`pty.rs:1430-1433`), already registers `PostModelSwitch` (`config_gen.rs:326-327`), and reads no Claude OTEL (`rg` for `claude_code.`, `OTEL_EXPORTER`, `CLAUDE_CODE_ENABLE_TELEMETRY` finds none).
+
+### 2.1.311 — SubagentStop once · late MCP servers for subagents · fresh instruction files after compaction
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21311).
+
+- **`SubagentStop` hooks ran about twice a minute per running subagent instead of once at finish.** → 🟢 **hook-noise win.** Cassy registers `cas hook SubagentStop` (`config_gen.rs:368-378`), whose handler is a deliberate no-op (`cas-cli/src/hooks/handlers/handlers_state.rs:698-713`), so the repeats cost a process spawn but carried no state hazard.
+- **Subagents can use MCP tools from servers that finish connecting after the subagent starts.** → 🟢 **verifier win.** The task-verifier is declared with Cassy's `task`, `verification`, `rule`, `search`, `artifact` and `coordination` tools (`cas-cli/src/builtins.rs:65-71`); a late-connecting `cas` stdio server no longer strands it without them.
+- **Stale `MEMORY.md`/`CLAUDE.md` after automatic compaction fixed; long list items in `CLAUDE.md` no longer freeze startup; `claude -p`/SDK transcripts no longer save out of order; agent-team task lists restore on `--resume`/`--session-id`.** → 🟢 **instruction-file and session win.** Cassy's `CLAUDE.md` imports `AGENTS.md`, so post-compaction freshness matters; Cassy launches with `--session-id` (`pty.rs:1428-1429`) but keeps task state in its own store, so the task-list fix is incidental.
+- **`--output-format json`/`stream-json` now escapes DEL, C1 and format characters as `\uXXXX`.** → ✅ **no action.** Parsed values are unchanged and the headless client parses each line as JSON (`crates/cas-claude/src/lib.rs:274`).
+
+### 2.1.310 — Monitor without telemetry · MCP elicitation timeout error
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21310).
+
+- **The Monitor tool and plugin monitors now load when telemetry or nonessential traffic is disabled; long foreground sleeps are blocked there too.** → 🟢 **worker tool-surface change.** Cassy workers set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (`crates/cas-pty/src/pty.rs:2368-2377`), so from this release they gain Monitor, and the 2.1.331 worker transcript above shows it in use. The blocked long foreground sleep matches the worker rule to background long commands with a log. Monitor commands reach the Bash guards (see 2.1.314).
+- **An MCP tool call that times out in a non-interactive session while an elicitation is unanswered now tells Claude no answer came.** → ✅ **no action.** Cassy's MCP server raises no elicitations (`rg -i elicit` over `cas-cli/src` and `crates` finds none).
+
+### 2.1.309 — protected `--mcp-config` file · teammate deny-rule inheritance
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21309).
+
+- **Sandboxed commands and auto-accepted edits can no longer modify the MCP config file passed with `--mcp-config`.** → 🟢 **worker-isolation win.** Cassy launches Claude workers with `--strict-mcp-config --mcp-config <private worker file>` to enforce supervisor-only MCP policy (`crates/cas-mux/src/backend/mod.rs:240-241`, `:274`), so a worker rewriting that file is the escape this closes. Whether the protection also holds under `bypassPermissions` is unverified; the changelog names sandboxed and auto-accepted paths only.
+- **Split-pane agent teammates now inherit the leader's `--tools` and deny rules.** → ✅ **no action.** Cassy passes `--disallowedTools` explicitly on every pane (`pty.rs:1493-1500`) and does not use Claude-spawned panes; a supervisor-spawned native teammate would now also inherit the `AskUserQuestion,SendMessage` denial, which is a hardening.
+- **Claude's own worktree-isolation guard fixes (locale-prefixed commands, zsh arithmetic), worktree creation ignoring replace refs and not fetching on demand, and a nested `CLAUDE.md` over the size limit loading only its start.** → ✅ **no action.** The guards belong to Claude's isolated worktrees; Cassy creates its own factory worktrees and jails workers in its PreToolUse path (`pre_tool.rs`). Cassy's instruction files are small.
+
+### 2.1.308 — generic bug-fix and reliability rollup
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21308).
+
+- Anthropic publishes only **“Bug fixes and reliability improvements”**, with no affected component or behavior named. → ⏭ **source-limited.** There is no evidence to attribute a change to Cassy's hooks, MCP server, PTY, factory, or verifier surfaces.
+
+### 2.1.307 — safety-event OTEL · HTTP MCP retry rules · subagent transcript fields
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21307).
+
+- **New `claude_code.safety_event` OpenTelemetry event for each tool call a rule, auto mode, hook or sandbox stopped (removed again in 2.1.312).** → ✅ **no action.** Cassy consumes no Claude OTEL (`rg` finds none in `cas-cli/src` or `crates`).
+- **HTTP MCP tool calls are retried only when read-only or idempotent; MCP "needs authentication" under a locked macOS keychain or after sleep; SDK MCP tool-list freshness.** → ✅ **no action.** Cassy's own server is the `cas` stdio server; no Cassy tool path depends on HTTP MCP retry or keychain-gated auth.
+- **Subagent transcripts now record real token usage and stop reason for streamed responses.** → ✅ **no action.** Cassy's liveness and observation readers skip `isSidechain` records when judging a worker's terminal turn (`cas-cli/src/mcp/tools/service/worker_liveness.rs:74`, `:237`; `harness_observation.rs:590`, `:611`, `:630`).
+
+### 2.1.306 — "prompt is too long" false error with many MCP tools
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21306).
+
+- **An API error was replaced by "prompt is too long", with an unneeded compaction, in sessions with many MCP tools.** → 🟢 **MCP-surface win.** The supervisor and workers carry Cassy's large tool schema (the worker deny list at `pty.rs:1498` exists to keep that surface lean); the fix stops a spurious compaction there. The only other item (`claude -p` in cloud sessions) is cloud-only.
+
+### 2.1.305 — compaction notice for teammates · worktree cleanup · retry watchdog
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21305).
+
+- **Cloud sessions and teammates are now told when a compaction had to leave the oldest messages out of its summary.** → 🟢 **teammate context win.** Every Cassy pane is a native teammate (`pty.rs:1456-1472`), so a compaction that drops early context is now visible to the model instead of silent.
+- **New `CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS` for unattended retry mode.** → ✅ **no action.** Cassy does not enable `CLAUDE_CODE_RETRY_WATCHDOG` (`rg` finds none) and tracks usage-limit episodes itself from transcripts (`factory_ops.rs:12625-12641`).
+- **New worktrees in a bare repository start from the default branch; unchanged subagent worktrees are cleaned up; SDK/cloud MCP servers no longer replaced by a same-named settings server; `allowedMcpServers` stops filtering `managed-mcp.json` stdio servers.** → ✅ **no action.** These concern Claude-created worktrees and managed/SDK MCP config; Cassy creates its own worktrees and pins worker MCP with `--strict-mcp-config` (`crates/cas-mux/src/backend/mod.rs:274`).
+
+### 2.1.304 — resume usage warning · agent-teams shutdown · hook deny-reason fix
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21304).
+
+- **Resuming an inactive conversation on Pro/Max now warns when it would use a noticeable share of the
+  5-hour limit (resume anyway, or start fresh).** → ✅ **no action.** Cassy never resumes a Claude pane:
+  factory launches start fresh under `--session-id` (`crates/cas-pty/src/pty.rs:1428-1429`, no `--resume`
+  in any spawn path), and the only `--continue` path is the operator-run `cas claude <profile>` launcher
+  (`cas-cli/src/cli/claude.rs:191`), where the operator can answer the dialog.
+- **Agent teams: approving a shutdown request from the main session no longer exits the whole CLI; a
+  PreToolUse deny reason is no longer replaced by a timeout error from a same-call SDK callback hook;
+  subagents messaged or resumed right after finishing keep their latest work.** → 🟢 **host reliability
+  win.** Cassy does not use the native shutdown-request flow (no `shutdown_request` handling in
+  `cas-cli/src` or `crates`); its deny path is its own `cas hook PreToolUse`, and the verifier subagent
+  benefits from the resume fix.
+- **`/auto-mode-setup`, `/effort` display of `auto`/`unset`, compaction re-sends the skill list, `/usage`
+  reset time, `settings.read` mods, skill-hook caps, VS Code startup.** → ✅ **no action.** Workers and
+  supervisors run `--permission-mode bypassPermissions` plus an explicit `--effort`
+  (`pty.rs:1424-1427`, `1440-1444`), and Cassy ships no mods or skill-level hooks.
+
+### 2.1.303 — bug-fix rollup
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21303).
+
+- Anthropic publishes only **“Bug fixes and reliability improvements”** and names no component or behavior.
+  → ⏭ **source-limited.** There is no evidence to attribute a change to Cassy's hooks, MCP server, PTY,
+  factory, or verifier surfaces.
+
+### 2.1.302 — `claude -p` defaults · fork subagents · MCP 2026-07-28 result fix
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21302).
+
+- **`claude -p`/SDK sessions with no permission mode now start in `default` mode on third-party providers,
+  with telemetry off, or on a fresh install; fork subagents are on by default in `-p`; a subagent's own
+  Agent calls run in the foreground in `-p`.** → ✅ **no action.** Cassy's headless client passes
+  `--print --output-format stream-json --verbose` with `--model/--system-prompt/--max-turns/--max-thinking-tokens/
+  --mcp-config/--allowed-tools` and no permission mode (`crates/cas-claude/src/lib.rs:129-165`); its
+  extraction callers pin `max_turns(1)` (`cas-cli/src/extraction/mod.rs:54`, `101`), a single text-only
+  turn, so neither the default mode nor fork/foreground subagents change what it does. Interactive panes
+  set bypass explicitly. The installed 2.1.332 CLI still accepts `--max-thinking-tokens` (hidden from
+  `--help`; checked with `claude --max-thinking-tokens 1 --version`).
+- **MCP servers that negotiate protocol 2026-07-28 but omit `resultType`/`ttlMs`/`cacheScope` showed no
+  tools or failed every call.** → 🟢 **already covered.** `cas serve` caps its answer at 2025-03-26
+  (`cas-cli/src/mcp/tools/service/server_handler.rs:32`, `148`, `156-157`), so a 2026-07-28 request gets
+  the older revision and never enters the new result shape. Live handshake against 2.1.332 was not
+  exercised (unverified).
+- **Prompt/agent hooks are capped at 12 concurrent per event; `CLAUDE_CODE_AUTO_MODE_MODEL`; prompt
+  suggestions skip credit-billed models.** → ✅ **no action.** Cassy registers command hooks only
+  (`cas-cli/src/cli/hook/config_gen.rs`, every entry is `"type": "command"`) and does not use auto mode.
+
+### 2.1.301 — auth-refresh sign-out fix · unattended usage-limit wait cap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21301).
+
+- **Sign-out and refresh-timeout fix when a short command such as `claude auth status` exits in the middle
+  of a token refresh.** → 🟢 **direct win.** Cassy's capability probe runs `claude auth status --json` once
+  per account profile, bounded by a short timeout (`cas-cli/src/capability.rs:393-407`; `AUTH_PROBE_TIMEOUT`
+  is 2 s at `capability.rs:24`), which is exactly the short-lived call that could cut a refresh off.
+- **`CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS` ends an unattended request at a usage limit that
+  resets too far away (joins 2.1.295 `…_MAX_WAIT_MS` and the 2.1.292/2.1.296 overloaded-retry delay knobs).**
+  → ✅ **no action.** Cassy sets none of the `CLAUDE_CODE_RETRY_WATCHDOG*` family (no hits in `cas-cli/src` or
+  `crates`); it reads capacity from the statusLine snapshot and `cas limits` instead
+  (`cas-cli/src/cli/limits.rs:61-97`). The 2.1.198 verdict stands: a lever if a host sits on a flaky network.
+- **Worktree removal prompts, `WorktreeCreate` hook cleanup, OTEL `tool_decision` fields, workflow-script
+  permission fixes.** → ✅ **no action.** Cassy creates its worker worktrees itself and never passes
+  `--worktree` (`pty.rs:1406-1500` has no such flag; `1351-1356` documents the worker naming its own
+  worktree).
+
+### 2.1.300 — transcript request records · hook `updatedInput` validation · SessionEnd fix
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21300).
+
+- **Local session transcripts now also record each API request's system prompt, tools and parameters.**
+  → 👀 **action filed: cas-6582.** Installed 2.1.332 writes three new record types into the transcript
+  JSONL: `api-request` (about 1.3 KB), `api-request-shape` (the `system` and `tools` lists; up to 40,364
+  bytes in a local transcript) and `api-request-blob` (up to 27,850 bytes). In this checkout's current
+  transcript they are 11 large lines (194,208 bytes, 16 %) of 1,216,768 bytes. Cassy's supervisor
+  `peer_transcript` regex-scans the last 1 MiB line by line, whatever the record type, and replies with
+  the first 8,192 bytes (`cas-cli/src/cloud/peer_mailbox/transcript.rs:12-13`, `146-150`, `180`,
+  `232-239`), so one early match on a tool-schema line can fill the whole reply. Cassy's other transcript
+  readers (`worker_liveness.rs` 256 KiB tail) ignore record types they do not know (unverified for
+  `event()` beyond reading the call path), so only `peer_transcript` is filed.
+- **`updatedInput` from PreToolUse/PermissionRequest hooks is validated like native input (unknown keys
+  dropped, rejected input denies the call).** → ✅ **no action.** Cassy defines the `updatedInput` output
+  plumbing (`crates/cas-core/src/hooks/types.rs:511`) but no production handler calls it; rg finds callers
+  only in the type module and tests.
+- **SessionEnd hooks now run when you exit while a background command is still running.** → 🟢 **direct
+  win.** `cas hook SessionEnd` (`config_gen.rs:331-345`) is where Cassy's agent graceful shutdown happens
+  (`cas-cli/src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs:745` says the cleanup is
+  deliberately kept out of Stop), so an exit with a build still running no longer skips deregistration.
+- **Resume/compaction fixes for headless sessions, `--worktree` base-commit fixes, `claude remote-control`
+  `--sandbox` removal, agent-hook `model` honoring, `/advisor`.** → ✅ **no action.** Cassy's headless
+  client is one-shot or stream-json without `--resume`, passes no `--worktree`, and uses none of the
+  removed flags.
+
+### 2.1.299 — hooks before skill expansion · MCP rule scoping · idle compaction · 100 % usage clamp
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21299).
+
+- **`UserPromptSubmit` hooks now run before a skill or custom slash command expands, so a blocking hook
+  also stops the embedded shell lines.** → ✅ **no action.** Cassy's prompt capture classifies the
+  submitted text for harness envelopes and operator origin
+  (`cas-cli/src/hooks/handlers/handlers_middle/prompt_capture.rs:25-60`); an unexpanded `/skill` line is
+  ordinary operator text and nothing depends on the expanded body.
+- **MCP allow rules and agent `tools:` lists now reach only the server they name (`mcp__a` no longer
+  allows `a__b`); deny/ask rules for a server with `__` in its name now apply.** → 🟢 **already covered.**
+  Cassy's `permissions.allow` list names exact tools for the single-word `cas` server
+  (`mcp__cas__task`, `mcp__cas__coordination`, … at `config_gen.rs:650-662`), so scoping cannot drop one.
+- **`/usage`, the approaching-limit warning and the status line could show more than 100 % used.** → 🟢
+  **host fix, no change.** Cassy's statusLine snapshot keeps `used_percentage` only inside 0–100
+  (`limits.rs:95-96`), so an over-100 value would have lost that window's percentage; the host now never
+  emits one.
+- **Idle compaction (a 200K+ token conversation idle about 54 minutes compacts before the prompt cache
+  expires; `idleCompaction`, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`).** → ✅ **no action.** Cassy sets none
+  of these, and compaction already flows through its `PreCompact` and `SessionStart` hooks
+  (`config_gen.rs:299`, `559`), so an idle supervisor compacts through the same path as a manual one.
+  Not exercised live.
+- **Sign-in, MCP servers and project trust looked lost on Linux after a sandboxed command left an empty
+  `.config.json` in the config directory.** → ✅ **no action (latent, not filed).** Cassy's trust writer
+  only targets `<config_dir>/.claude.json` (`crates/cas-pty/src/claude_trust.rs:55-73`), while the
+  installed 2.1.332 resolver also probes a legacy `.config.json` and prefers a non-empty one (read from
+  the binary's global-config function; not exercised). Neither profile directory on this host has a
+  `.config.json`, and Cassy's SessionStart canary refuses a worker whose hooks never ran
+  (`pty.rs:1340-1348`). Revisit if a host ever shows both files.
+
+### 2.1.298 — official changelog source gap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+
+- The official changelog has no **2.1.298** section between 2.1.299 and 2.1.296. → ⏭ **source gap.** No
+  release item or Cassy verdict is invented.
+
+### 2.1.297 — official changelog source gap
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md).
+
+- The official changelog has no **2.1.297** section between 2.1.298 and 2.1.296. → ⏭ **source gap.** No
+  release item or Cassy verdict is invented.
+
+### 2.1.296 — managed hook fixes · hook debug timing · MCP description cap · subagent frontmatter
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21296).
+
+- **MCP tool descriptions and server instructions sent up front rise from 2,048 to 4,096 characters
+  (tool-search descriptions went to 16,384 in 2.1.295).** → 🟢 **already covered.** `cas serve`'s
+  instructions are one routing sentence (`server_handler.rs:20-26`) and the cas tool descriptions listed
+  in this session are one or two sentences, far under either cap. The comment at `server_handler.rs:17`
+  still says Claude cuts at 2 KB; cosmetic only.
+- **Hook output containing text that looks like a plugin hint tag is no longer altered; `--debug` now logs
+  each command hook's command, plugin, outcome and duration; UserPromptSubmit interrupted by Esc no longer
+  ends headless sessions.** → 🟢 **host reliability win.** `--debug` timing is the quickest way to
+  attribute a slow `cas hook` entry without Cassy's own telemetry.
+- **Subagent frontmatter `autoCompactWindow`, `CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL`, resumed subagents no
+  longer told a tool call was user-rejected.** → ✅ **no action.** Cassy's verifier definition sets none of
+  these (rg for `permissionMode`/`effort`/`autoCompactWindow` in `cas-cli/src/builtins/agents` finds no
+  match) and workers keep the Workflow tool disallowed (`pty.rs:1498`).
+- **Sonnet 5.5 cache reads re-priced in `/cost`, the status line, `--max-budget-usd` and SDK cost.** →
+  ✅ **no action.** Cassy's statusLine consumer only displays the host's `total_cost_usd`
+  (`cas-cli/src/cli/statusline.rs:57-79`) and never recomputes it.
+
+### 2.1.295 — hook `onFailure: "block"` · retry watchdog · MCP reconnect backoff
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21295).
+
+- **`onFailure: "block"` for command and HTTP hooks: a hook that cannot start, times out, or exits with an
+  unexpected code now blocks the action instead of letting it through.** → 👀 **action filed: cas-d506.**
+  The installed 2.1.332 binary carries the option and its diagnostics (only exit code 0 or 2 counts as a
+  verdict). Cassy's Claude `PreToolUse` guard is generated without it (`config_gen.rs:409-424`,
+  `ui/factory/daemon/runtime/teams.rs:1060-1070` for the factory `--settings` file), and the non-native
+  path propagates parse or handler errors as a plain non-zero exit (`cas-cli/src/cli/hook.rs:345-350`),
+  which the host treats as pass-through. The Codex native entry already fails closed
+  (`hook.rs:338-343`, `native_pre_tool.rs:12`), so Claude is the weaker side of the same guard.
+- **Async hook JSON printed over several lines is now read; an async SessionStart hook's unchanged context
+  is not re-added on every resume; `CLAUDE_ENV_FILE` variables survive `/resume`/`/branch`.** → ✅ **no
+  action.** Cassy's `SessionStart` hook is synchronous (its async entries are only SessionEnd,
+  SubagentStop, Notification and the two handoff cleanups, `config_gen.rs:343`, `380`, `480`, `496`,
+  `551`) and Cassy never writes `CLAUDE_ENV_FILE` (no hits).
+- **In-process teammates' first `SendMessage` failure and background-subagent resume hints.** → ✅ **no
+  action.** Cassy's teammates are tmux panes (`--teammate-mode tmux`, `pty.rs:1467-1468`) and supervisors
+  have `SendMessage` disallowed (`pty.rs:1495-1496`); worker-to-worker traffic rides Cassy's own queue.
+- **Remote MCP reconnect backoff, pagination-loop and `.bin` result fixes, `--tools`/`--restricted`
+  coverage, headless `rate_limit_event` text now says whether extra usage is on.** → 🟢 **already
+  covered.** `cas serve` is a local stdio server, and Cassy's headless client passes unknown stream events
+  through as `Message::Other` (`crates/cas-claude/src/lib.rs:199`), so the richer `rate_limit_event` text
+  needs no parser change.
+
+### 2.1.294 — instruction-style prompt/agent hooks
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21294).
+
+- **`prompt` and `agent` hooks written as instructions no longer allow what they should block; Stop and
+  SubagentStop prompt hooks are judged more reliably.** → ✅ **no action.** Cassy registers only
+  `"type": "command"` hooks, including for Stop and SubagentStop (`config_gen.rs:368-380`).
+
+### 2.1.293 — SendMessage guidance with removed tools · `--chrome` · nested rule loading
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21293).
+
+- **Claude is no longer told to message or continue subagents with `SendMessage` in sessions where a host,
+  a permission rule or a `--tools` list removed that tool.** → 🟢 **direct win.** Cassy removes
+  `SendMessage` from every supervisor with `--disallowedTools AskUserQuestion,SendMessage`
+  (`pty.rs:1493-1500`); whether the host counts `--disallowedTools` as the permission rule the note names
+  was not exercised (unverified), but the contradictory instruction no longer applies where the tool is
+  absent from the session.
+- **`/tui` no longer disconnects Claude in Chrome in a `--chrome` session and `--no-chrome` is honored.**
+  → 🟢 **already covered.** Cassy passes `--chrome` only when the installed CLI supports it
+  (`pty.rs:1410-1416`), which is the form that survived the 2.1.290 project-settings change.
+- **Path-scoped rules and nested CLAUDE.md now load when Claude views a file with a single-file `cat`,
+  `head`, `tail`, `sed -n` or `grep` in Bash.** → 🟢 **instruction-loading win.** Factory workers read
+  almost entirely through Bash and the checkout's `CLAUDE.md` imports `AGENTS.md`, so nested guidance now
+  loads on the access path they actually use.
+- **`agentType` in the `subagentStatusLine` payload, claude.ai skill-sync cadence, OTEL at-mention cap,
+  `claude logs/stop/kill` sign-out fix.** → ✅ **no action.** Cassy configures only a `statusLine` command
+  (`config_gen.rs:608-611`) and none of those subcommands.
+
+### 2.1.292 — hook-output escaping · stdio MCP protocol negotiation · Agent `effort`
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21292).
+
+- **`<system-reminder>` tags written in a hook's output are now escaped before they reach Claude.** → ✅
+  **no action (cosmetic).** Cassy hand-wraps its own hook context in those tags at three sites:
+  the PostToolUse ripple check (`cas-cli/src/hooks/handlers/handlers_middle/post_tool.rs:820-821`), the
+  UserPromptSubmit auto-detected preference notice (`prompt_capture.rs:250`) and the Stop notices
+  (`session_stop/stop_flow.rs:761`). The host already frames hook context itself, so the wrapper is
+  redundant and now arrives as literal escaped text. Low severity, and the exact escape form was not exercised live (unverified), so no task is filed.
+- **Local (stdio) MCP servers negotiate protocol 2026-07-28 by default (`MCP_PROTOCOL_NEGOTIATION=legacy`
+  opts out); servers that ignore the newer check are remembered for 7 days after one slow connect; the
+  first `-p`/SDK turn no longer waits for HTTP/SSE `resources/list`; an MCP tool name over 128 characters
+  now drops only that tool.** → 🟢 **already covered.** `cas serve` pins its negotiated revision at
+  2025-03-26 (`server_handler.rs:32`, `156-157`) so the host takes the standard downgrade, and the longest
+  cas tool name is `mcp__cas__verification` (`config_gen.rs:662`). A slow first connect was not measured
+  (unverified).
+- **The Agent tool gains an `effort` parameter; subagent definitions with `permissionMode: auto` no longer
+  enter auto mode when it is unavailable; "instruction file not loaded" lines stay current after `/cd`.**
+  → ✅ **no action.** Cassy's verifier dispatch and agent definitions set neither effort nor
+  `permissionMode`, and no measured quality or cost gap argues for tuning the verifier's effort.
+
+### 2.1.291 — cloud permission-prompt regression fix
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21291).
+
+- **Repairs a 2.1.290 regression where cloud sessions could drop answers to permission prompts.**
+  → ⏭ **n/a.** Cloud-session only; Cassy launches local panes (`crates/cas-pty/src/pty.rs::PtyConfig::claude`).
+
+### 2.1.290 — permission/hook hardening · background-session recovery · headless fixes
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21290).
+
+- **Permission rules and safety checks now apply to a tool call after a PreToolUse hook rewrote its
+  input; plugin hooks gain `agentId`; `TeammateIdle` no longer fires from an in-process teammate's
+  subagents.** → ✅ **no action.** Cassy's PreToolUse hook only allows or denies: nothing outside the
+  hook-output type definition (`crates/cas-core/src/hooks/types.rs:818`) builds an `updatedInput`
+  reply, and `config_gen.rs` registers no `TeammateIdle` or plugin-mod hook.
+- **`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` now also skips the startup connection warm-up;
+  background commands and daemon workers stop sending telemetry behind a gateway.** → 🟢 **direct
+  win.** Cassy sets that variable for every worker pane (`crates/cas-pty/src/pty.rs:2368-2377`), so
+  worker start-up makes one fewer outbound call.
+- **Read-only Bash checks tighten (`rg`/`git grep` wildcards, zsh variable names, more `ps` forms,
+  `pyright`), sandboxed Monitor commands follow permission rules, background workers no longer
+  honor `--allow-dangerously-skip-permissions` without consent.** → ✅ **no action.** These change
+  only commands that would otherwise be auto-approved or asked about; factory panes already run with
+  `--permission-mode bypassPermissions` (`pty.rs:1424-1427`) behind Cassy's PreToolUse jail.
+- **Claude in Chrome can no longer be enabled from a project's settings files; use `--chrome`,
+  `/chrome` or user settings.** → ✅ **no action.** Cassy enables it on the command line
+  (`pty.rs:1410-1412`, `cas-cli/src/cli/claude.rs:429-440`), not through project settings.
+- **`claude -p`/SDK fixes (`--json-schema` exit code, `--include-partial-messages` streams, MCP startup
+  behind a proxy), plan mode restored on `--continue`, a subdirectory `AGENTS.md` attached when
+  @-mentioned, symlinked CLAUDE.md/AGENTS.md under the outside-directory read block.** → ✅ **no
+  action.** `cas-claude` never passes `--json-schema` or `--include-partial-messages`
+  (`crates/cas-claude/src/lib.rs:129-165`); `cas claude` relaunch via `--continue`
+  (`cas-cli/src/cli/claude.rs:712`) rides the resume fix; Cassy's CLAUDE.md→`@AGENTS.md` import
+  (`cas-cli/src/cli/init/docs_and_skill.rs:36`) is unchanged.
+
+### 2.1.289 — plugin/mod and managed-MCP policy fixes
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21289).
+
+- **Plugin hook/mod runtime additions (`agent.spawn`, one agent id across plugin hook events),
+  managed MCP sign-in-tool description protection, `plugin list/eval/update` freshness.** → ⏭ **n/a.**
+  Cassy ships no Claude plugin or mod; its hooks are `cas hook <Event>` command hooks
+  (`cas-cli/src/cli/hook/config_gen.rs:298-585`).
+
+### 2.1.288 — hook fail-closed · idle-prompt notifications · path-scoped rules on write
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21288).
+
+- **PreToolUse and PermissionRequest hooks that fail to match, or whose tool input cannot be
+  serialized, now block the call instead of being skipped.** → 🟢 **fail-closed win.** Cassy's
+  worker jail and factory auto-approve rest on exactly these two hooks
+  (`config_gen.rs:411-424`, `config_gen.rs:522-534`); a silently skipped hook was the unsafe shape.
+- **`idle_prompt` notification hooks no longer fire while background agents are still running.**
+  → 🟢 **direct win.** Cassy registers Notification with `permission_prompt|idle_prompt|auth_success`
+  (`cas-cli/src/config/hooks.rs:529-535`) and turns `idle_prompt` into a "waiting for your input"
+  webhook (`cas-cli/src/hooks/handlers/handlers_events/notifications.rs:165,180`); a supervisor
+  with background subagents no longer pages as idle.
+- **Path-scoped `.claude/rules` and nested CLAUDE.md files now load when Write or Edit creates or
+  changes a file in their scope, not only on Read; `InstructionsLoaded` gains `agent_id`.** →
+  🟢 **direct win.** Cassy projects proven rules into `.claude/rules/cas/` with a `paths:` filter
+  (`cas-cli/src/sync/mod.rs:102,210-216`), so a path-scoped rule now reaches the model when it
+  writes in scope. No `InstructionsLoaded` hook is registered.
+- **A dangerous `rm` inside `bash -c`/`sh -c` now prompts under `bypassPermissions` or a shell allow
+  rule.** → ✅ **no action.** Same watched shape as 2.1.208 and 2.1.281 (rm prompts deny after two
+  minutes); no Cassy stall has been shown, and Cassy's `PermissionRequest` belt
+  (`notifications.rs:4`) is the existing backstop.
+- **Mid-response API timeouts continue from the partial response in non-interactive sessions and
+  subagents; `--resume` stops dropping compaction-restored files and unsaved last responses.** →
+  🟢 **host reliability win.** Covers the `cas claude --continue` relaunch (`cli/claude.rs:712`) and
+  long factory turns.
+
+### 2.1.287 — hook rewake loop · MCP deferral semantics · CLAUDE.md double-attach
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21287).
+
+- **MCP server `alwaysLoad: false` now defers all of that server's tools behind tool search (a tool's
+  own `_meta['anthropic/alwaysLoad']=false` already won, 2.1.285); `alwaysLoad: true` is the opt-out
+  that skips deferral.** → 👀 **opportunity.** Cassy writes its Claude MCP entry as
+  `{"command":"cas","args":["serve"]}` with no `alwaysLoad` (`config_gen.rs:707-713`), so the four
+  core tools (`task`, `memory`, `search`, `coordination`) start deferred. The CLAUDE.md bootstrap
+  line (`cas-cli/src/cli/init/docs_and_skill.rs:36`) exists to paper over that, and cas-e7c8
+  (`docs_and_skill.rs:419-425`) recorded a worker that never got past the ToolSearch step.
+  Action filed: cas-2c0f (measure first; always-loading costs context on every turn).
+- **`asyncRewake` hooks stop re-waking Claude when their script is missing; "N hooks ran" no longer
+  counts internal callbacks.** → ✅ **no action.** Cassy uses `async: true` only on SessionEnd,
+  SubagentStop, PostToolUseFailure, PermissionDenied and Notification (`config_gen.rs:343,380,480,496,551`),
+  never `asyncRewake`.
+- **A folder's CLAUDE.md is no longer attached a second time after resume or compaction; large MCP
+  results use less memory and smaller session files.** → 🟢 **host win.** Cassy instruction
+  files (CLAUDE.md importing AGENTS.md) and `cas serve` tool results ride both fixes with no change.
+- **Whole-tool Bash allow rules and allowing hooks now prompt for, not run, shell writes to the
+  Anthropic profile store and host credentials file.** → ✅ **no action.** Cassy's profile
+  launch and login run in the `cas` process (`cas-cli/src/cli/claude.rs:399-440`), not through a
+  worker's Bash tool, so no factory command is expected to write those files.
+
+### 2.1.286 — resume integrity · `--bare` redefinition · subagent hand-back fixes
+
+Reviewed 2026-12-07. Source: [Anthropic's official changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md#21286).
+
+- **`claude --resume`/`--continue` no longer lose every turn after a batch of parallel tool calls
+  when the earlier session crashed; an object/number/boolean returned by a tool or hook no longer
+  causes API 400s, including on resume.** → 🟢 **host reliability win.** `cas claude` relaunch uses
+  `--continue` (`cas-cli/src/cli/claude.rs:712,768,923`) and Cassy hooks emit JSON objects.
+- **`--bare` now connects only the MCP servers named on the command line, sends no system
+  reminders and starts no background tasks.** → ✅ **no action.** `cas claude --bare` is Cassy's own
+  launcher flag, consumed by clap (`cli/claude.rs:63-64`) and not forwarded; neither the factory
+  spawn (`pty.rs:1406-1500`) nor `cas-claude` (`lib.rs:129-165`) passes Claude's `--bare`.
+- **Foreground subagents regain the task-tracking tools, subagent hand-backs show the agent name,
+  messages typed into a running subagent no longer appear twice, worktree-isolated subagents no
+  longer load the project CLAUDE.md twice.** → 🟢 **host reliability win.** Cassy's `task-verifier`
+  and worker-spawned subagents (`config_gen.rs:455-467`) benefit; no contract change.
+
 ### 2026-10-17 — installed 2.1.302 parity audit (not a release entry)
 
 Audited 2026-10-17 against installed `2.1.302 (Claude Code)`, `claude --help` and Cassy's wiring,
@@ -197,8 +962,8 @@ as the reference side of a Claude↔Codex parity check. Nothing here was run liv
 - **User finish command:** `~/.claude/commands/finish.md`. Codex runs the same wrap-up as the
   `$finish` skill, and Grok as a skill. → ✅.
 
-Source gap: changelog sections for 2.1.286–2.1.302 are not yet reviewed here; the official
-changelog research (cas-f1ca) feeds a follow-up diary entry. None of this is a 3.63 dependency.
+Source gap closed 2026-12-07: changelog sections for 2.1.286–2.1.332 are triaged in the entries above
+(task cas-2aec). None of this is a 3.63 dependency.
 
 ### 2.1.285 — hook completion/cancellation · deferred MCP · background command deadlines
 

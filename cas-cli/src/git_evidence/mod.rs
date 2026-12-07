@@ -127,7 +127,12 @@ pub(crate) fn git_commit_is_ancestor(
     if let Some(answer) = key.as_ref().and_then(remembered_ancestry) {
         return answer;
     }
-    let answer = probe_ancestry(repo_path, commit, descendant);
+    // Probe the ids the key names, not the names: a ref that moves after
+    // resolution would otherwise cache another pair's answer under this key.
+    let answer = match &key {
+        Some((_, commit, descendant)) => probe_ancestry(repo_path, commit, descendant),
+        None => probe_ancestry(repo_path, commit, descendant),
+    };
     if let (Some(key), Some(answer)) = (key, answer) {
         remember_ancestry(key, answer);
     }
@@ -137,7 +142,12 @@ pub(crate) fn git_commit_is_ancestor(
 /// `git merge-base --is-ancestor`: `Some` only when git answered (exit 0 or 1).
 fn probe_ancestry(repo_path: &std::path::Path, commit: &str, descendant: &str) -> Option<bool> {
     #[cfg(test)]
-    ANCESTRY_PROBES.set(ANCESTRY_PROBES.get() + 1);
+    {
+        ANCESTRY_PROBES.set(ANCESTRY_PROBES.get() + 1);
+        if let Some(hook) = BEFORE_PROBE.take() {
+            hook();
+        }
+    }
     let status = lane_git()
         .arg("-C")
         .arg(repo_path)
@@ -160,6 +170,8 @@ thread_local! {
 #[cfg(test)]
 thread_local! {
     static ANCESTRY_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Runs once as the next probe starts, so a test can move a ref after resolution.
+    static BEFORE_PROBE: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 /// Ancestry probes spawned on this thread, for tests that bound them.
@@ -570,5 +582,40 @@ mod tests {
             probes_during(&|| assert!(ask(&base, &tip) && !ask(&side, &tip))),
             0
         );
+    }
+
+    /// cas-9184 review: the key names the commit ids a ref resolved to, so the
+    /// probe must ask about those ids. A ref moving between resolution and the
+    /// probe must not file the new pair's answer under the old pair's key.
+    #[test]
+    fn ancestry_probe_asks_the_resolved_ids_when_a_ref_moves_after_resolution_cas_9184() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_path_buf();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        let base = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "tip"]);
+        let tip = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["switch", "-q", "-c", "side", &base]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "side"]);
+        let side = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["switch", "-q", "main"]);
+
+        let mut memo = AncestryMemo::default();
+        let _scope = memo.enter();
+        let mover = repo.clone();
+        BEFORE_PROBE.set(Some(Box::new(move || {
+            git(
+                &mover,
+                &["merge", "-q", "--no-ff", "side", "-m", "merge side"],
+            );
+        })));
+        // `main` resolved to `tip` (which lacks `side`) before it moved.
+        assert!(!git_commit_is_ancestor(&repo, &side, "main"));
+        // The answer is kept for (side, tip), not for the merge `main` now names.
+        let before = ancestry_probes();
+        assert!(!git_commit_is_ancestor(&repo, &side, &tip));
+        assert_eq!(ancestry_probes(), before);
+        assert!(git_commit_is_ancestor(&repo, &side, "main"));
     }
 }

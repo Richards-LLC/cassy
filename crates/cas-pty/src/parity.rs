@@ -265,7 +265,26 @@ pub fn gaps(harness: Harness) -> Vec<(&'static str, &'static str)> {
 mod tests {
     use super::*;
     use crate::conformance::{ConformanceStatus, harness_conformance_receipts};
-    use std::path::Path;
+
+    macro_rules! sources {
+        ($($path:literal),+ $(,)?) => {
+            &[$(($path, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../", $path)))),+]
+        };
+    }
+
+    /// Files that hold evidence tests, embedded at compile time so the test
+    /// needs no checkout at run time. A cited test file must be listed here.
+    const SOURCES: &[(&str, &str)] = sources!(
+        "cas-cli/src/cli/factory/parity.rs",
+        "cas-cli/src/cli/hook_tests/tests.rs",
+        "cas-cli/src/cli/limits.rs",
+        "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
+        "cas-cli/src/hooks/handlers/handlers_middle/post_tool.rs",
+        "cas-cli/src/hooks/handlers/handlers_tests/factory_auto_approve.rs",
+        "cas-cli/src/hooks/mod.rs",
+        "cas-cli/src/mcp/tools/service/factory_ops.rs",
+        "cas-cli/src/mcp/tools/service/harness_observation.rs",
+    );
 
     fn evidence_exists(harness: Harness, evidence: &Evidence) -> bool {
         match evidence {
@@ -275,11 +294,10 @@ mod tests {
                 .filter(|receipt| receipt.harness == harness)
                 .flat_map(|receipt| &receipt.checklist)
                 .any(|c| c.id == *check && c.status == ConformanceStatus::Pass),
-            Evidence::Test { file, name } => {
-                let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-                std::fs::read_to_string(root.join(file))
-                    .is_ok_and(|source| source.contains(&format!("fn {name}(")))
-            }
+            Evidence::Test { file, name } => SOURCES
+                .iter()
+                .find(|(path, _)| path == file)
+                .is_some_and(|(_, source)| source.contains(&format!("fn {name}("))),
         }
     }
 

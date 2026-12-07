@@ -58,9 +58,16 @@ it("paints a skin only where colour is the theme's to set and moves it only wher
   expect(css).toMatch(/cursor: url\("data:image\/svg\+xml,[^"]*"\) 0 0, auto !important;/);
   // Motion: opacity and transform only, never in the reduced-motion or calm paths, where `enter` is a fade instead.
   expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\n@keyframes sk-button-enter \{ 0% \{ opacity: 0; translate: 0px 12px; scale: 0.9; \} 100% \{ opacity: 1; translate: 0px 0px; scale: 1; \} \}/);
+  // An enter does not hold its last frame: held, it would show a toast that rests hidden and undim a disabled button.
+  expect(css).toContain("--sk-enter: sk-button-enter 240ms cubic-bezier(0.34, 1.56, 0.64, 1) 1 backwards;");
+  // A part that rests hidden plays its enter where it is shown (the table names `#toast.visible`), not on the part, and fades there too.
+  const toast = partsCss({ toast: { skin: parseSkin("toast", { motion: { enter: skin.motion.enter } }) } });
+  expect(toast).toContain(":root:not([data-calm]) :is(#toast.visible) { --sk-enter: sk-toast-enter 240ms");
+  expect(toast).not.toMatch(/:is\(#toast\) \{[^}]*--sk-enter: sk-/);
+  expect(toast).toContain(":root[data-calm] :is(#toast.visible) { animation: var(--sk-fade); }");
   expect(css).toContain(":root:not([data-calm]) :is(.btn):hover { --sk-hover: sk-button-hover 120ms cubic-bezier(0.2, 0, 0, 1) 1 both; }");
   expect(css).toContain("--sk-idle: sk-button-idle 3000ms cubic-bezier(0.2, 0, 0, 1) infinite none;");
-  expect(css).toContain(`${scope} { --sk-fade: skin-fade 200ms linear 1 both; }\n:root[data-calm] :is(.btn) { animation: var(--sk-fade); }\n@media (prefers-reduced-motion: reduce) { ${scope} { animation: var(--sk-fade); } }`);
+  expect(css).toContain(`${scope} { --sk-fade: skin-fade 200ms linear 1 backwards; }\n:root[data-calm] :is(.btn) { animation: var(--sk-fade); }\n@media (prefers-reduced-motion: reduce) { ${scope} { animation: var(--sk-fade); } }`);
   expect(css).not.toMatch(/margin|padding|\bwidth|\bheight|display|[^-]position:|@import/);
   expect([...css.matchAll(/url\(([^)]*)\)/g)].every(found => found[1].startsWith('"data:image/'))).toBe(true);
   // A skin without an enter moment has no fade; a part without motion writes none.

@@ -4401,6 +4401,9 @@ invariants:
   HUB-J29-GOAL:
     statement: Only a verified operator device with pane:input can create a pairing link from Commander; the dialog names the origin and the read-only scopes, sends nothing until confirmed, and the link and QR appear only in that device's conversation.
     check: Run HUB-J29 in operator-pairing.journey.ts at 1280 and 390 px in light and dark; read that Escape, Cancel and a bad address send nothing, that the one request carries exactly the three read scopes, the link and QR in the thread, the expired state, and no entry without pane:input. The Rust tests cas_b5c8_operator_device_mints_a_read_only_pairing_only_it_sees and cas_b5c8_pairing_refuses_agents_and_unattested_or_wider_requests prove the guard and audit, and cas_3c26_hub_pair_refuses_agents_and_requires_operator_confirmation proves the CLI guard is unchanged.
+  HUB-J3-SUPERVISOR-SHOW:
+    statement: A firework show a supervisor fires plays on every open Commander within two seconds, takes no clicks, and plays nothing under reduced motion, in a hidden tab, or when the hub replays it to a page opened later.
+    check: Run the live-show part of release-firework.journey.ts and the firework-pattern, firework-paint and firework-show tests in hub-web, then the Rust show, ops and hub tests for celebrate. Inspect docs/design/commander/2026-12-07-firework-shows/ for every shape and knob.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -4710,7 +4713,11 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
-  - hub-web/src/release-firework.css
+  - hub-web/src/firework-pattern.ts
+  - hub-web/src/firework-paint.ts
+  - hub-web/src/firework-show.ts
+  - hub-web/src/firework-show.css
+  - hub-web/firework-show.json
   - hub-web/src/project-lanes.ts
   - hub-web/src/supervisor-version.brief.md
   - hub-web/src/app-switcher.ts
@@ -4751,6 +4758,7 @@ journeys:
   - HUB-J3-STABLE-ORDER
   - HUB-J3-MACHINE-VERSIONS
   - HUB-J3-RELEASE-FIREWORK
+  - HUB-J3-SUPERVISOR-SHOW
   - HUB-J3-SUPERVISOR-VERSIONS
   - HUB-J3-MACHINE-CHIP-FOCUS
   traffic:
@@ -5241,6 +5249,10 @@ journeys:
   - A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
   - A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
   - A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
+  - A scene navigating after the hello loses its channel even with a pending load and window pongs — a pending foreign load gets no state, signal or ping, and window pongs cannot prevent watchdog removal
+  - The scene receives only the local afternoon bucket — the fixture receives the single fixed v1 local-time signal and the captured afternoon sky is pale
+  - A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
+  - Evening darkens the sky — the scene receives the local evening bucket and the captured sky darkens
   owner_groups:
   - commander_runtime
   - commander_dependencies
@@ -5254,6 +5266,10 @@ journeys:
   - hub-web/src/theme-surface.ts
   - hub-web/src/theme-skin.ts
   - hub-web/src/scene-layer.ts
+  - hub-web/scenes/daylight-sky.html
+  - hub-web/scenes/claw-clip.html
+  - hub-web/scenes/rain-walk.html
+  - hub-web/test/scene-channel.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css
   - hub-web/src/appearanceFonts.ts

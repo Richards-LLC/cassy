@@ -42,7 +42,7 @@ test('the accent tokens that ignored the theme stay retired', () => {
 
 test('a raw colour in a custom property is refused outside tokens.css and allowed inside it', async () => {
   const code = '.a { --spark: #f5a623; --edge: rgb(1 2 3); background: red; }';
-  assert.deepEqual(await refusals(code, 'src/release-firework.css'), ['color-named', 'color-no-hex', 'function-disallowed-list']);
+  assert.deepEqual(await refusals(code, 'src/panel.css'), ['color-named', 'color-no-hex', 'function-disallowed-list']);
   assert.deepEqual(await refusals(':root { --light-ink: #123456; }', 'src/tokens.css'), []);
   const refused = [['border: 1px solid red', 'color-named'], ['outline: 2px solid blue', 'color-named'], ['box-shadow: 0 0 4px gold', 'color-named'], ['background: white url(x.png)', 'color-named'],
     ['text-shadow: 0 0 2px navy', 'color-named'], ['color: color(srgb 1 0 0)', 'declaration-property-value-disallowed-list'], ['--x: color(display-p3 1 0 0)', 'declaration-property-value-disallowed-list'], ['fill: device-cmyk(0 1 1 0)', 'function-disallowed-list']];

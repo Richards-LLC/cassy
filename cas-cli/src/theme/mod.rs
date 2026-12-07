@@ -16,6 +16,7 @@ pub(crate) mod css;
 pub(crate) mod library;
 pub mod ops;
 mod render;
+pub mod show;
 mod skin;
 mod solver;
 pub mod store;
@@ -359,6 +360,8 @@ pub enum RefusalCode {
     LibraryNotFound,
     /// Cloud refused the library spec's size.
     LibrarySpecTooLarge,
+    /// A firework show was fired within the last few seconds; `retry_at` says when the next may be.
+    ShowRateLimited,
 }
 
 /// Why nothing was solved or saved.
@@ -370,7 +373,7 @@ pub struct Refusal {
     /// `render_unreadable`: the lines of text that do not read, worst first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pairs: Vec<PairCheck>,
-    /// For `mood_rate_limited`: when the next mood set is allowed.
+    /// For `mood_rate_limited` and `show_rate_limited`: when the next one is allowed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at: Option<DateTime<Utc>>,
 }

@@ -2,6 +2,7 @@ use super::*;
 use crate::theme::capture::Viewport;
 use crate::theme::library::ThemeLibrary;
 use crate::theme::ops::Themes;
+use crate::theme::show::ShowStore;
 use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore};
 use crate::theme::{Refusal, RefusalCode, Role, Scheme, solve};
 use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp};
@@ -294,20 +295,30 @@ pub(super) async fn revert<R: SessionReadModel>(
     written(&state, store.revert(request.to, Author::operator(), chrono::Utc::now()), &headers)
 }
 
-/// Announces theme writes made outside this process, such as an agent's
-/// `theme set`, by watching `<hub_root>/theme/`. Keep the watcher alive for
-/// as long as the hub serves.
+/// Announces theme writes and fired shows made outside this process, such as
+/// an agent's `theme set` or `theme celebrate`, by watching `<hub_root>/theme/`.
+/// Keep the watcher alive for as long as the hub serves.
 pub fn watch_theme(hub_root: &std::path::Path, events: MachineEventBus) -> anyhow::Result<notify::RecommendedWatcher> {
     use notify::Watcher;
     let store = ThemeStore::new(hub_root);
     std::fs::create_dir_all(store.dir())?;
     let dir = store.dir().to_path_buf();
+    let shows = ShowStore::new(&dir);
+    if let Ok(log) = shows.read() {
+        events.skip_shows_through(log.seq);
+    }
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         if event.is_err() {
             return;
         }
         if let Ok(theme) = store.read() {
             events.theme_changed(theme.revision, theme.set_at);
+        }
+        if let Ok(log) = shows.read()
+            && let Some(newest) = log.fired.first()
+            && let Ok(record) = serde_json::to_value(newest)
+        {
+            events.show_fired(newest.seq, record);
         }
     })?;
     watcher.watch(&dir, notify::RecursiveMode::NonRecursive)?;

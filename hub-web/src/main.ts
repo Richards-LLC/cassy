@@ -18,6 +18,7 @@ import { CAUSE_COPY } from "./connection-diagnostics";
 import { withRequestDeadline } from "./request-deadline";
 import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
+import { FireworkShows } from "./firework-show";
 import { ReleaseFirework } from "./release-firework";
 import { setHtml, trustedHtml } from "./html";
 import { CANT_REACH_RETRYING, machineFooterMarkup, orderPairedMachines, pairedMachinesDialogMarkup, renderPairedMachines, type PairedMachineRow } from "./paired-machines";
@@ -382,7 +383,8 @@ let conversationRows: ConversationRow[] = [];
 let conversationSearchQuery = "";
 const conversationList = new ProjectNavigation();
 const latestRelease = new LatestRelease();
-const releaseFirework = new ReleaseFirework();
+const fireworkShows = new FireworkShows();
+const releaseFirework = new ReleaseFirework(fireworkShows);
 const pendingSubmissions = new Set<string>();
 /** cas-400a2 (GH #2321): the end of each thread's line of Sends; a Send made while one is held waits its turn. */
 const submissionTurns = new Map<string, Promise<void>>();
@@ -1178,9 +1180,11 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       render(true, stoppedSelection);
       if (stoppedSelection && !document.querySelector("dialog[open]")) document.querySelector<HTMLElement>("#conversation-search")?.focus();
     },
-    onMachineEvent: (event) => {
+    onMachineEvent: (event, replaying) => {
       const kind = String(event.kind ?? "hub_event");
       if (kind === "theme_changed") void themes.sync(machine.id, event.payload);
+      // A show a supervisor fires plays as it arrives; one the hub replays to a new connection is old news.
+      if (kind === "show_fired" && !replaying) fireworkShows.announced(event.payload);
       if ((["daemon_disconnected", "daemon_error", "pane_exited", "session_removed"].includes(kind) || event.enrichment !== undefined)
         && machineEventRaisesAttention(kind, event.payload ?? event.diagnostic)) {
         void upsertMachineEventAttention(machine, event);

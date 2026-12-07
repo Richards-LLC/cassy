@@ -112,14 +112,17 @@ async function renderTeamTab(app: HTMLElement): Promise<void> {
 }
 
 /**
- * One frame of the release firework, frozen mid-burst: the sparks are invisible before and after it.
+ * One frame of the release firework, frozen mid-burst: the show is handed the four frames up to it and no more, so its canvas stays up.
  * It does not play for a reader who prefers reduced motion, so a page with that preference shows none.
  */
 async function renderFirework(app: HTMLElement): Promise<void> {
   renderConversationFixture(app, "conversations-list");
-  const { ReleaseFirework } = await import("../src/release-firework");
-  new ReleaseFirework().play();
-  for (const effect of document.querySelector(".release-firework")?.getAnimations({ subtree: true }) ?? []) { effect.pause(); effect.currentTime = 1500; }
+  const [{ ReleaseFirework }, { FireworkShows }] = await Promise.all([import("../src/release-firework"), import("../src/firework-show")]);
+  const frames = [0, 500, 1000, 1500];
+  const real = window.requestAnimationFrame;
+  window.requestAnimationFrame = callback => { const at = frames.shift(); if (at !== undefined) callback(at); return 0; };
+  new ReleaseFirework(new FireworkShows()).play();
+  window.requestAnimationFrame = real;
 }
 
 /** Components with no visual-QA fixture of their own, built from the same production code the app uses. */

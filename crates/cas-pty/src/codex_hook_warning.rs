@@ -106,6 +106,9 @@ fn feature_state(output: &str, name: &str) -> CapabilityState {
     }
 }
 
+/// First Codex release whose `features list` schema was reviewed.
+const CODEX_FEATURES_REVIEWED_VERSION: &str = "0.163.0";
+
 /// Probe once at actual launch/preflight, never from transport/policy getters.
 /// `features list` resolves native config layering. It does not expose the
 /// model-resolved tool surface: V2, agents.enabled and model policy interact,
@@ -141,9 +144,13 @@ fn detect_with_budget(config: &PtyConfig, budget: Duration) -> CodexCapabilityEv
     let deadline = Instant::now() + budget;
     evidence.version = probe_in(executable, config, &["--version".to_string()], budget)
         .map(|version| version.trim().to_string());
-    // The feature vocabulary is pinned to the reviewed 0.163.0 schema. A
-    // different or failed version probe keeps the optional capabilities unknown.
-    if evidence.version.as_deref() != Some("codex-cli 0.163.0") {
+    // The feature vocabulary was reviewed at 0.163.0. A newer Codex is read the
+    // same way (an unrecognised row stays Unknown in `feature_state`); an older
+    // or failed version probe keeps the optional capabilities unknown.
+    if !evidence.version.as_deref().is_some_and(|version| {
+        crate::conformance::compare_version_to_pin(version, CODEX_FEATURES_REVIEWED_VERSION)
+            .is_some_and(|order| order.is_ge())
+    }) {
         return evidence;
     }
     let mut args = config_overrides(&config.args);
@@ -336,10 +343,16 @@ echo 'multi_agent_v2 stable false'
         assert_eq!(evidence.multi_agent_v2, CapabilityState::Disabled);
         assert_eq!(evidence.native_dispatch, CapabilityState::Unknown);
 
+        // An auto-updated Codex newer than the reviewed schema is still read.
+        std::fs::write(&cli, script.replace("0.163.0", "0.166.0")).unwrap();
+        let newer = detect_codex_capabilities(&config);
+        assert_eq!(newer.hooks, CapabilityState::Disabled);
+        assert_eq!(newer.multi_agent_v1, CapabilityState::Supported);
+
         for script in [
             "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex-cli 0.163.0; else echo malformed; fi\n",
             "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex-cli 0.163.0; else exit 1; fi\n",
-            "#!/bin/sh\necho codex-cli 0.999.0\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo codex-cli 0.162.0; else echo 'hooks stable true'; fi\n",
         ] {
             std::fs::write(&cli, script).unwrap();
             let evidence = detect_codex_capabilities(&config);

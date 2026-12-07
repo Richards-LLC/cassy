@@ -93,7 +93,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** `/commander/` with two paired machines, each running one supervisor
 - **Goal:** I can tell which conversation has something new and get to it quickly
-- **Touches:** `hub-web/src/conversation-list.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/worker-visibility.ts`, `hub-web/src/dormant-visibility.ts`, `hub-web/src/session-selection.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/attention*.ts`, `hub-web/src/time.ts`, `hub-web/src/session-connection.ts`, `hub-web/src/connection-state-view.ts`, `hub-web/src/release-firework.*`
+- **Touches:** `hub-web/src/conversation-list.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/worker-visibility.ts`, `hub-web/src/dormant-visibility.ts`, `hub-web/src/session-selection.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/attention*.ts`, `hub-web/src/time.ts`, `hub-web/src/session-connection.ts`, `hub-web/src/connection-state-view.ts`, `hub-web/src/release-firework.*`, `hub-web/src/firework-*`
 - **Suite:** `hub-web/e2e/journeys/find-conversation.journey.ts`, `hub-web/e2e/journeys/phone-host-line.journey.ts`, `hub-web/e2e/journeys/release-firework.journey.ts`
 - **Gaps:** none
 
@@ -118,7 +118,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 - Rows read project first, then machine, so two machines never look alike; the generated codename is tertiary.
 - New replies and questions waiting for me are visible on the row without opening it.
 - A visible search field finds a conversation by project, machine or supervisor; the palette does too, from anywhere.
-- The first stable version Commander sees on a paired hub plays a theme-coloured firework. Newer versions celebrate once per version across reloads. Reduced motion skips the animation. Needs-you cards remain clickable throughout.
+- The first stable version Commander sees on a paired hub plays a theme-coloured firework. Newer versions celebrate once per version across reloads. A firework show a supervisor fires plays live on every open page and never when a page is opened later; reduced motion and a hidden tab skip the animation. Needs-you cards remain clickable throughout.
 
 #### Edge paths
 
@@ -381,6 +381,10 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 20. A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
 21. A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
 22. A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
+23. A scene navigating after the hello loses its channel even with a pending load and window pongs — a pending foreign load gets no state, signal or ping, and window pongs cannot prevent watchdog removal
+24. The scene receives only the local afternoon bucket — the fixture receives the single fixed v1 local-time signal and the captured afternoon sky is pale
+25. A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
+26. Evening darkens the sky — the scene receives the local evening bucket and the captured sky darkens
 
 #### Expected experience
 

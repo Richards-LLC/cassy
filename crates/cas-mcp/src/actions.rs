@@ -260,7 +260,7 @@ pub const FIXY_ACTIONS: &[&str] = &["create", "edit"];
 
 pub const KNOWLEDGE_ACTIONS: &[&str] = &["search", "read", "write", "list", "status"];
 
-pub const THEME_ACTIONS: &[&str] = &["read", "preview", "set", "revert", "save", "list", "apply_from_library"];
+pub const THEME_ACTIONS: &[&str] = &["read", "preview", "set", "revert", "save", "list", "apply_from_library", "celebrate"];
 
 pub const TEAM_ACTIONS: &[&str] = &["list", "show", "members", "sync"];
 

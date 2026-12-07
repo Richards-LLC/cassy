@@ -138,6 +138,15 @@ impl CasService {
         Ok(answered(blocking(move || Themes::for_user()?.revert(author, req.to.as_deref(), Utc::now())).await?))
     }
 
+    pub(super) async fn theme_celebrate(&self, req: ThemeRequest) -> Result<CallToolResult, McpError> {
+        let author = self.theme_caller()?;
+        let Some(show) = req.show else {
+            let missing = Refusal::new(RefusalCode::OutOfBounds, "celebrate needs a `show`; read lists the bounds, the shapes and an example");
+            return Ok(refused(&missing));
+        };
+        Ok(answered(blocking(move || Themes::for_user()?.celebrate(author, show, Utc::now())).await?))
+    }
+
     pub(super) async fn theme_save(&self, req: ThemeRequest) -> Result<CallToolResult, McpError> {
         if req.spec.is_some() {
             return Ok(refused(&Refusal::new(RefusalCode::PreviewRequired, "preview the spec, then save its preview_id")));

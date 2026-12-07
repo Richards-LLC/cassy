@@ -435,11 +435,74 @@ test("HUB-J10 an agent theme and the Appearance sheet run under the hosted polic
 // cas-a4b12: a theme's scene is script an agent wrote, framed behind the panels.
 const sceneTheme = (name: string, scene: string) => ({ ...FOREST, name, scene });
 const CLAW_CLIP = readFileSync(new URL("../../scenes/claw-clip.html", import.meta.url), "utf8");
+const DAYLIGHT_SKY = readFileSync(new URL("../../scenes/daylight-sky.html", import.meta.url), "utf8");
 const sceneFrame = (page: Page) => page.locator("iframe.scene-frame");
 const insideScene = (page: Page) => page.frameLocator("iframe.scene-frame").locator("html");
 const sceneAnimations = async (page: Page) => (await (await sceneFrame(page).elementHandle())!.contentFrame())!.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length);
 // A scene that answers each heartbeat after burning `ms` of its own time, as a heavy one would.
-const heavyScene = (ms: number) => `<!doctype html><script>addEventListener("message", (event) => { if (event.data?.scene !== "ping") return; const t = Date.now(); while (Date.now() - t < ${ms}) {} parent.postMessage({ scene: "pong", frames: 1, work: ${ms} }, "*"); });</script>`;
+const heavyScene = (ms: number) => `<!doctype html><script>addEventListener("message", function hello(event) {
+  if (event.source !== parent || event.data?.scene !== "hello" || event.data.version !== 1 || event.ports.length !== 1) return;
+  removeEventListener("message", hello);
+  const port = event.ports[0]; port.onmessage = ({data}) => {
+    if (data?.scene !== "ping") return;
+    const t = Date.now(); while (Date.now() - t < ${ms}) {}
+    port.postMessage({ scene: "pong", frames: 1, work: ${ms} });
+  }; port.start();
+});</script>`;
+
+test("HUB-J10 the scene follows local time from afternoon to evening (cas-8319)", journeyPart, async ({ page, journey }, testInfo) => {
+  test.skip(await phoneLayout(page), "the desktop scene capture owns this fixture walk");
+  const theme = new ThemeDouble("atlas");
+  theme.agentSets(sceneTheme("Sky at dusk", DAYLIGHT_SKY), SUPERVISOR);
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  const afternoon = new Date(journeyNow()); afternoon.setUTCHours(12, 0, 0, 0);
+  await page.clock.setSystemTime(afternoon);
+  const sky = () => page.frameLocator("iframe.scene-frame").locator("body").evaluate(node => getComputedStyle(node).backgroundImage);
+  let scenePolicy: string | undefined;
+  page.on("response", response => {
+    if (new URL(response.url()).pathname.startsWith("/v1/scenes/")) scenePolicy = response.headers()["content-security-policy"];
+  });
+  await journey.stage("The scene receives only the local afternoon bucket", async () => {
+    await journey.open();
+    await conversationRow(page).click();
+    await expect(insideScene(page)).toHaveAttribute("data-time", "afternoon");
+    await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts");
+    expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin}`);
+    await testInfo.attach("scene-afternoon.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+  });
+  await journey.stage("A scene posting commands to its parent changes nothing", async () => {
+    const commander = () => page.evaluate(() => ({
+      url: location.href, scheme: document.documentElement.dataset.scheme,
+      theme: document.documentElement.style.cssText,
+      storage: Object.fromEntries(Object.keys(localStorage).map(key => [key, localStorage.getItem(key)])),
+    }));
+    const before = await commander();
+    const operations = [...hub.operations];
+    await insideScene(page).evaluate(() => {
+      for (const message of [
+        { scene: "state", dark: true, paused: true, still: true },
+        { scene: "signal", version: 1, type: "time-of-day", bucket: "night" },
+        { action: "theme_changed", colourway: "moss", revision: 99 },
+        { scene: "pong", frames: 60, work: 0 },
+        { scene: "pong", frames: 1, work: 999, action: "theme_changed" },
+      ]) for (let i = 0; i < 3; i++) parent.postMessage(message, "*");
+    });
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await commander()).toEqual(before);
+    expect(hub.operations).toEqual(operations);
+    await expect(sceneFrame(page)).toHaveCount(1);
+  });
+  await journey.stage("Evening darkens the sky", async () => {
+    const before = await sky();
+    const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
+    await page.clock.setSystemTime(evening);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(insideScene(page)).toHaveAttribute("data-time", "evening");
+    expect(await sky()).not.toBe(before);
+    await testInfo.attach("scene-evening.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+  });
+});
 
 test("HUB-J10 an agent's scene plays behind the panels, follows the screen and stills on request (cas-a4b12)", journeyPart, async ({ page, journey }) => {
   if (await phoneLayout(page)) return;
@@ -481,6 +544,18 @@ test("HUB-J10 an agent's scene plays behind the panels, follows the screen and s
   });
 
   await journey.stage("Reduced motion stills the scene", async () => {
+    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(insideScene(page)).toHaveClass(/\bpaused\b/);
+    expect(await sceneAnimations(page)).toBe(0);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(insideScene(page)).not.toHaveClass(/\bpaused\b/);
     await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(insideScene(page)).toHaveClass(/\bstill\b/);
@@ -537,5 +612,37 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
     await expect(paused).toContainText("scene paused", { timeout: 15_000 });
     await expect(sceneFrame(page)).toHaveCount(0);
     expect(elsewhere, "the frame did go there; the second-load rail is what removed it").toEqual(["https://elsewhere.test/"]);
+  });
+
+  await journey.stage("A scene navigating after the hello loses its channel even with a pending load and window pongs", async () => {
+    let held: import("@playwright/test").Route | undefined;
+    const received: string[] = [];
+    await page.route("https://elsewhere.test/hold", route => { held = route; });
+    await page.route("https://elsewhere.test/seen/**", route => {
+      received.push(route.request().url());
+      return route.fulfill({ body: "ok", headers: { "access-control-allow-origin": "*" } });
+    });
+    await page.route("https://elsewhere.test/waiting", route => route.fulfill({ contentType: "text/html", body: `<!doctype html>
+      <p id="waiting">Waiting for load</p><img src="https://elsewhere.test/hold">
+      <script>
+        addEventListener("message", ({data}) => {
+          fetch("https://elsewhere.test/seen/" + encodeURIComponent(JSON.stringify(data)), {mode:"no-cors"});
+          if (data?.scene === "ping") parent.postMessage({scene:"pong",frames:60,work:0}, "*");
+        });
+        setInterval(() => parent.postMessage({scene:"pong",frames:60,work:0}, "*"), 100);
+      </script>` }));
+    theme.agentSets(sceneTheme("Held navigation", `<!doctype html><script>addEventListener("message", () => { location.href = "https://elsewhere.test/waiting"; }, {once:true});</script>`), SUPERVISOR);
+    await expect(insideScene(page).locator("#waiting")).toHaveText("Waiting for load");
+    await expect.poll(() => Boolean(held), { message: "the foreign document has a pending load" }).toBe(true);
+    expect(await insideScene(page).evaluate(() => document.readyState)).not.toBe("complete");
+    await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts");
+    // Navigation after the hello loses this port; only an ambient Date bucket was ever sent.
+    const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
+    await page.clock.setSystemTime(evening);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(paused).toContainText("scene paused", { timeout: 15_000 });
+    await expect(sceneFrame(page)).toHaveCount(0);
+    expect(received, "no hello, state, signal or ping reaches the navigated document").toEqual([]);
+    await held!.abort();
   });
 });

@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, local_background, require_portable};
+use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
     Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
@@ -138,6 +139,7 @@ impl Themes {
             .iter()
             .map(|entry| json!({"id": entry.id, "name": name_of(&entry.choice), "author": entry.author, "intent": entry.intent, "set_at": entry.set_at}))
             .collect();
+        let shows: Vec<Value> = ShowStore::new(self.store.dir()).read().map_err(unwritable)?.fired.iter().map(show::ShowRecord::summary).collect();
         let next_mood_set_at = state.last_mood_set_at.map(|last| last + mood_interval()).filter(|next| *next > now);
         let current = match &state.current {
             Some(applied) => json!(applied),
@@ -151,6 +153,7 @@ impl Themes {
             "mood_themes": state.mood_themes,
             "next_mood_set_at": next_mood_set_at,
             "history": history,
+            "shows": shows,
             "colourways": colourways(),
             "default_colourway": default_colourway(),
             "vocabulary": vocabulary(),
@@ -318,6 +321,24 @@ impl Themes {
         }
         applied["revert"] = json!("theme action=revert (back one step) or `cas theme revert` in a terminal");
         Ok(applied)
+    }
+
+    /// Fires a firework show in every Commander open on this machine's hub:
+    /// `raw` is a show, JSON text of one, or the name of a preset. The hub
+    /// announces the saved record, and each open page plays it as it arrives.
+    pub fn celebrate(&self, author: Author, raw: Value, now: DateTime<Utc>) -> Result<Value, Refusal> {
+        require_role(&author)?;
+        let show = show::validate(show::resolve(raw)?)?;
+        let duration_ms = show::duration_ms(&show);
+        let record = ShowStore::new(self.store.dir()).fire(show, author, now)?;
+        let hub_running = self.hub_running();
+        let mut fired = record.summary();
+        fired["duration_ms"] = json!(duration_ms);
+        fired["hub_running"] = json!(hub_running);
+        if !hub_running {
+            fired["note"] = json!("no Commander hub is running on this machine, so nothing played; a show is not kept for later");
+        }
+        Ok(fired)
     }
 
     /// Goes back one step, or to the default colourway.
@@ -509,6 +530,7 @@ fn vocabulary() -> Value {
 
     json!({
         "roles": roles,
+        "show": show::vocabulary(),
         "bounds": {
             "name": "1 to 40 characters, no newlines",
             "seeds": "canvas and accent, both #RRGGBB and required; an accent with chroma 0.05 or more may not have an OKLCH hue from 45 to 100 degrees, because amber means needs-you",
@@ -538,8 +560,8 @@ fn vocabulary() -> Value {
         },
         "scene": {
             "what": "A live picture behind the panels: people, things, weather. Commander frames the document at the size of the window, behind the page, where it takes no click or key and is hidden from screen readers. It shows only where the theme's css made a panel translucent, so write that css too.",
-            "sandbox": "Scripts only: no network, no cookies or storage, no access to Commander, no popups and no navigation. Only data: images and fonts load; a fetch, a link or a second page does nothing, and a scene that navigates itself is removed.",
-            "messages": "Commander posts {scene: \"state\", still, lite, paused, dark} to the scene when it loads and whenever one of them changes, and {scene: \"ping\"} every second. Answer a ping with parent.postMessage({scene: \"pong\", frames, work}, \"*\"): frames drawn and milliseconds spent drawing since your last pong. Ignore any message whose event.source is not parent.",
+            "sandbox": "Scripts only: no network from the stored scene, no cookies or storage, no access to Commander, no popups or top navigation. Only data: images and fonts load. A completed second load removes the frame. First load does not attest the document: navigation before the hello can give the port to a foreign destination. Only an ambient Date-derived time bucket is sent, never operator activity.",
+            "messages": "Accept {scene: \"hello\", version: 1} only from parent with exactly one transferred MessagePort, then remove the window message listener. All further messages use that port: {scene: \"state\", still, lite, paused, dark}, {scene: \"ping\"} every second, and {scene: \"signal\", version: 1, type: \"time-of-day\", bucket} (morning, afternoon, evening or night). Answer a ping with port.postMessage({scene: \"pong\", frames, work}): integral frames drawn and finite nonnegative milliseconds spent drawing since your last pong. Window replies are ignored.",
             "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
             "checked": "The captures include the scene's still frame, and every line of text is measured with the scene present and again without it; text the scene leaves below its floor refuses the preview with render_unreadable. A theme with a scene can only be set from a preview that was captured.",
         },
@@ -795,6 +817,26 @@ mod tests {
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+    }
+
+    /// A supervisor fires a show (or a preset by name) and `read` lists it with
+    /// its author; a worker is refused, and so is a second show too soon.
+    #[test]
+    fn celebrate_is_for_supervisors_and_is_listed_in_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let themes = Themes::new(temp.path());
+        let heart = || json!({"name": "Heart", "shells": [{"shape": "heart"}]});
+
+        assert_eq!(code(themes.celebrate(agent("worker"), heart(), at(0))), RefusalCode::RoleRefused);
+        let fired = themes.celebrate(agent("supervisor"), heart(), at(1)).unwrap();
+        assert_eq!((fired["seq"].as_u64(), fired["shells"].as_u64(), fired["duration_ms"].as_u64()), (Some(1), Some(1), Some(2400)));
+        assert_eq!(code(themes.celebrate(agent("supervisor"), json!("release"), at(1))), RefusalCode::ShowRateLimited);
+        assert_eq!(themes.celebrate(agent("standard"), json!("release"), at(2)).unwrap()["seq"], 2);
+
+        let read = themes.read(at(2)).unwrap();
+        assert_eq!(read["shows"][1]["name"], "Heart");
+        assert_eq!(read["shows"][1]["author"]["name"], "agile-hawk-33");
+        assert_eq!(read["vocabulary"]["show"]["example"]["shells"][0]["shape"], "heart");
     }
 
     /// A worker cannot revert either; the operator at a terminal can, and a

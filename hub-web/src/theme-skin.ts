@@ -176,7 +176,8 @@ function gradientImage(gradient: NonNullable<NonNullable<Skin["fill"]>["gradient
 const slug = (part: string): string => part.replace(/\./g, "-");
 const animation = (part: string, moment: string, spec: Moment): string => {
   const count = MOMENTS[moment].loop ? "infinite" : String(spec.repeat ?? 1);
-  return `sk-${slug(part)}-${moment} ${spec.duration}ms ${EASE[spec.easing ?? "standard"]} ${count} ${MOMENTS[moment].loop ? "none" : "both"}`;
+  // An enter ends where the part rests: held after it, an enter's opacity would show a toast between notices and undim a disabled button.
+  return `sk-${slug(part)}-${moment} ${spec.duration}ms ${EASE[spec.easing ?? "standard"]} ${count} ${MOMENTS[moment].loop ? "none" : moment === "enter" ? "backwards" : "both"}`;
 };
 
 function keyframes(part: string, moment: string, spec: Moment): string {
@@ -225,23 +226,26 @@ export function skinRules(part: string, skin: Skin): SkinRules {
   }
   if (cursor) declarations.push(cursor.replace(";", " !important;"));
 
+  // The element a moment plays on when the table names one (a toast rests hidden and `.visible` is what shows it), else the part itself.
+  const named = (moment: string): string | undefined => PART_MOMENTS[part].moments?.[moment];
+  const onPart = (moment: string): boolean => (moment === "enter" || moment === "idle") && named(moment) === undefined;
+  const entering = named("enter") ?? selector;
   const moments = Object.entries(skin.motion ?? {});
   const slots = Object.keys(SLOT_PROPERTIES).map(moment => `${SLOT_PROPERTIES[moment]}: none;`);
   const calm = ":root:not([data-calm])";
   let motion = moments.map(([moment, spec]) => keyframes(part, moment, spec)).join("");
   if (moments.length) {
     const list = Object.values(SLOT_PROPERTIES).map(property => `var(${property})`).join(", ");
-    const playing = moments.filter(([moment]) => moment === "enter" || moment === "idle").map(([moment, spec]) => `${SLOT_PROPERTIES[moment]}: ${animation(part, moment, spec)};`);
+    const playing = moments.filter(([moment]) => onPart(moment)).map(([moment, spec]) => `${SLOT_PROPERTIES[moment]}: ${animation(part, moment, spec)};`);
     motion += `${calm} :is(${selector}) { ${[...slots, ...playing, `animation: ${list};`].join(" ")} }\n`;
     for (const [moment, spec] of moments) {
-      const definition = MOMENTS[moment];
-      if (moment === "enter" || moment === "idle") continue;
-      const where = definition.trigger === undefined ? `${calm} :is(${PART_MOMENTS[part].moments![moment]})` : `${calm} :is(${selector})${definition.trigger}`;
+      if (onPart(moment)) continue;
+      const where = named(moment) === undefined ? `${calm} :is(${selector})${MOMENTS[moment].trigger}` : `${calm} :is(${named(moment)})`;
       motion += `${where} { ${SLOT_PROPERTIES[moment]}: ${animation(part, moment, spec)}; }\n`;
     }
   }
   const fade = skin.motion?.enter
-    ? `${scope} { --sk-fade: skin-fade 200ms linear 1 both; }\n:root[data-calm] :is(${selector}) { animation: var(--sk-fade); }\n@media (prefers-reduced-motion: reduce) { ${scope} { animation: var(--sk-fade); } }\n`
+    ? `${scope} { --sk-fade: skin-fade 200ms linear 1 backwards; }\n:root[data-calm] :is(${entering}) { animation: var(--sk-fade); }\n@media (prefers-reduced-motion: reduce) { :root :is(${entering}) { animation: var(--sk-fade); } }\n`
     : "";
   return { paint: declarations.length ? `${scope} { ${declarations.join(" ")} }\n` : "", motion, fade };
 }

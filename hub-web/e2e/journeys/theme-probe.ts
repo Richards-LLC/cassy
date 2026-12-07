@@ -99,7 +99,7 @@ export const PARTS: Readonly<Record<string, { selector: string; view: ViewName }
   "emoji-picker": { selector: ".emoji-picker", view: "emoji-picker" },
   "image-viewer": { selector: ".image-viewer", view: "image-viewer" },
   "team": { selector: ".team-panel", view: "team-tab" },
-  "release-firework": { selector: ".release-firework", view: "release-firework" },
+  "release-firework": { selector: ".firework-show", view: "release-firework" },
   "theme-chip": { selector: ".theme-chip", view: "theme-specimen" },
   "crown": { selector: ".project-card-crown, .team-crown", view: "team-tab" },
   "empty-state": { selector: ".conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot", view: "conversations-unpaired" },

@@ -1011,6 +1011,7 @@ impl CasService {
                 "save" => this.theme_save(req).await,
                 "list" => this.theme_list().await,
                 "apply_from_library" => this.theme_apply_from_library(req).await,
+                "celebrate" => this.theme_celebrate(req).await,
                 _ => Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!("Unknown theme action: {action}. Valid: {}", cas_mcp::actions::THEME_ACTIONS.join(", ")),

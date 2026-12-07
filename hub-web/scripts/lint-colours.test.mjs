@@ -9,9 +9,15 @@ const refusals = async (code, codeFilename) => (await stylelint.lint({ code, cod
 
 test('a raw colour in a string is refused; comments, entities and references are not colours', () => {
   const bad = ['const a = "#D97757";', 'const b = `<g stroke="#fff">${x}</g>`;', 'const c = `rgb(${r}, ${g}, ${b})`;', 'el.style.color = "oklch(0.6 0.1 20)";',
-    'const d = `<rect fill="red"/>`;', 'const e = "color: Teal; margin: 0";', 'el.style.backgroundColor = "navy";', 'el.setAttribute("stroke", "gold");'];
+    'const d = `<rect fill="red"/>`;', 'const e = "color: Teal; margin: 0";', 'el.style.backgroundColor = "navy";', 'el.setAttribute("stroke", "gold");',
+    'el.style.color = "red";', 'el.style["color"] = "white";', 'ctx.fillStyle = "black";', 'const s = { backgroundColor: "red" };', 'el.style.setProperty("border", "1px solid red");',
+    'el.style.border = "1px solid red";', 'el.style.background = "white url(x.png)";', 'el.style.boxShadow = "0 0 4px gold";', 'el.style.outline = "2px solid blue";',
+    'const f = `<i style="border-bottom:1px solid gold"></i>`;', 'const g = `<i style="box-shadow: 0 0 ${r}px red"></i>`;', 'el.style.cssText = "text-shadow: 0 0 2px navy";',
+    'el.style.background = "linear-gradient(red, var(--ink))";'];
   const good = ['// #fff0f0 in a comment', 'const a = "&#x27; and &#8230;";', 'const b = "cassy#910";', 'const c = "var(--color-action)";',
-    'const d = `<path fill="currentColor" stroke="none"/>`;', 'const e = "color: var(--ink)";', 'const f = "the colour red is not set";', 'el.style.color = "var(--ink)";'];
+    'const d = `<path fill="currentColor" stroke="none"/>`;', 'const e = "color: var(--ink)";', 'const f = "the colour red is not set";', 'el.style.color = "var(--ink)";',
+    'el.style.border = "1px solid var(--line)";', 'el.style.boxShadow = "none";', 'el.style.background = "transparent url(red.png)";', 'const g = `<i style="border:${w}px solid ${c}"></i>`;',
+    'const h = { label: "red", color: "var(--ink)" };'];
   for (const text of bad) assert.equal(colourLiterals(text).length, 1, text);
   for (const text of good) assert.deepEqual(colourLiterals(text), [], text);
 });
@@ -38,6 +44,10 @@ test('a raw colour in a custom property is refused outside tokens.css and allowe
   const code = '.a { --spark: #f5a623; --edge: rgb(1 2 3); background: red; }';
   assert.deepEqual(await refusals(code, 'src/release-firework.css'), ['color-named', 'color-no-hex', 'function-disallowed-list']);
   assert.deepEqual(await refusals(':root { --light-ink: #123456; }', 'src/tokens.css'), []);
+  for (const declaration of ['border: 1px solid red', 'outline: 2px solid blue', 'box-shadow: 0 0 4px gold', 'background: white url(x.png)', 'text-shadow: 0 0 2px navy']) {
+    assert.ok((await refusals(`.a { ${declaration}; }`, 'src/panel.css')).includes('color-named'), declaration);
+  }
+  assert.deepEqual(await refusals('.a { border: 1px solid currentColor; background: transparent; }', 'src/panel.css'), []);
 });
 
 test('the tree holds, and an exception whose count drifts fails either way', () => {

@@ -3,7 +3,8 @@
 // come from one of them, or derive from one, or an agent's theme leaves it behind and can make it unreadable.
 //   CSS: stylelint refuses hex, named and function colours in every declaration, custom properties included,
 //        outside src/tokens.css (.stylelintrc.json: color-no-hex, color-named, function-disallowed-list).
-//   Here: colour literals (hex, function and named) inside TypeScript strings, the raw colours tokens.css may
+//   Here: colour literals (hex, function and named) inside TypeScript strings, and named colours assigned to a colour
+//        property or shorthand (color, background, border, outline, box-shadow), the raw colours tokens.css may
 //        carry, every token that traces back to a fixed colour (a status role, the needs-you rail, a shadow
 //        preset) and where it may paint, and tokens that were retired because they painted outside the theme.
 import ts from 'typescript';
@@ -59,37 +60,64 @@ export const RETIRED = [
 
 /** The CSS named colours; a string that sets a colour property to one is refused like a hex. */
 const NAMED = new Set('aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'.split(' '));
-const COLOUR_PROPERTY = '(?:fill|stroke|stop-color|flood-color|lighting-color|color|background(?:-color)?|(?:border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|outline|text-decoration|caret|column-rule|accent)-color)';
-const NAMED_IN_TEXT = new RegExp(`(?<![\\w-])${COLOUR_PROPERTY}\\s*[:=]\\s*\\\\?["']?\\s*([a-z]+)\\b(?!\\s*\\()`, 'gi');
-const COLOUR_ASSIGNMENT = /^(?:color|backgroundColor|background|fill|stroke|borderColor|outlineColor|caretColor|accentColor)$/;
+const SIDE = '(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?';
+/** The properties that take a colour, shorthands included: `border: 1px solid red` and `box-shadow: 0 0 4px red` set one. */
+const COLOUR_PROPERTY = `(?:fill|stroke|stop-color|flood-color|lighting-color|color|background(?:-(?:color|image))?|border${SIDE}(?:-color)?|(?:outline|text-decoration|column-rule)(?:-color)?|(?:caret|accent)-color|(?:box|text)-shadow)`;
+const COLOUR_NAME = new RegExp(`^${COLOUR_PROPERTY}$`, 'i');
+const DECLARATION = new RegExp(`(?<![\\w-])${COLOUR_PROPERTY}\\s*[:=]\\s*\\\\?["']?([^;"'}<>\`]*)`, 'gi');
 const HEX = /(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
 const FUNCTION = /\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\(/gi;
 const LITERALS = [HEX, FUNCTION];
-const namedCount = (text) => [...text.matchAll(NAMED_IN_TEXT)].filter((match) => NAMED.has(match[1].toLowerCase())).length;
+/** The named colours in a value: whole words, not part of a name, a path or a function call. */
+const namedWords = (value) => [...value.matchAll(/(?<![\w./#-])[a-z]+(?![\w./(-])/gi)].filter((word) => NAMED.has(word[0].toLowerCase()));
+const namedCount = (text) => [...text.matchAll(DECLARATION)].reduce((sum, match) => sum + namedWords(match[1]).length, 0);
 const colourCount = (text) => LITERALS.reduce((sum, pattern) => sum + (text.match(pattern)?.length ?? 0), namedCount(text));
-const isNamed = (node) => node !== undefined && ts.isStringLiteralLike(node) && NAMED.has(node.text.trim().toLowerCase());
+const isColourName = (name) => COLOUR_NAME.test(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)) || /^(?:(?:fill|stroke)Style|shadowColor)$/.test(name);
+const literalName = (node) => (node !== undefined && ts.isStringLiteralLike(node) ? node.text : undefined);
 const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
 
-/** Each string of one TypeScript or JavaScript source, as `{ line, text }`. */
-function stringsOf(text, file) {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+/** Each string under `root`, as `{ line, text }`; a template with substitutions is one string, each substitution a NUL, so `border: ${w}px solid red` reads whole. */
+function stringsIn(root, sf) {
   const found = [];
   const visit = (node) => {
-    if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) found.push({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.text });
+    const text = ts.isStringLiteralLike(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text + node.templateSpans.map((span) => `\0${span.literal.text}`).join('') : undefined;
+    if (text !== undefined) found.push({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text });
     ts.forEachChild(node, visit);
   };
-  visit(sf);
+  visit(root);
   return found;
 }
 
-/** The colour literals in one TypeScript or JavaScript source, as `{ line, text }`: one per hex, function or named colour set on a colour property inside a string, and per named colour assigned or set directly. */
+function stringsOf(text, file) {
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  return stringsIn(sf, sf);
+}
+
+/** The value a node paints a colour property with: `x.color = v`, `x["color"] = v`, `{ color: v }`, `x.setProperty("color", v)`; undefined for anything else. */
+function paintedValue(node) {
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    const name = ts.isPropertyAccessExpression(node.left) ? node.left.name.text : ts.isElementAccessExpression(node.left) ? literalName(node.left.argumentExpression) : undefined;
+    return name !== undefined && isColourName(name) ? node.right : undefined;
+  }
+  if (ts.isPropertyAssignment(node)) {
+    const name = ts.isIdentifier(node.name) ? node.name.text : literalName(node.name);
+    return name !== undefined && isColourName(name) ? node.initializer : undefined;
+  }
+  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && /^(?:setProperty|setAttribute)$/.test(node.expression.name.text)) {
+    const name = literalName(node.arguments[0]);
+    return name !== undefined && isColourName(name) ? node.arguments[1] : undefined;
+  }
+  return undefined;
+}
+
+/** The colour literals in one TypeScript or JavaScript source, as `{ line, text }`: one per hex or function colour in a string, per named colour set on a colour property or shorthand inside a string, and per named colour a colour property is assigned. */
 export function colourLiterals(text, file = 'source.ts') {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const found = stringsOf(text, file).flatMap(({ line, text: own }) => Array.from({ length: colourCount(own) }, () => ({ line, text: own })));
+  const found = stringsIn(sf, sf).flatMap(({ line, text: own }) => Array.from({ length: colourCount(own) }, () => ({ line, text: own })));
   const visit = (node) => {
-    const assigned = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left) && COLOUR_ASSIGNMENT.test(node.left.name.text) && isNamed(node.right);
-    const set = ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && /^(?:setProperty|setAttribute)$/.test(node.expression.name.text) && ts.isStringLiteralLike(node.arguments[0]) && new RegExp(`^${COLOUR_PROPERTY}$`, 'i').test(node.arguments[0].text) && isNamed(node.arguments[1]);
-    if (assigned || set) found.push({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf) });
+    const value = paintedValue(node);
+    const named = value === undefined ? [] : stringsIn(value, sf).flatMap(({ text: own }) => namedWords(own));
+    for (const _ of named) found.push({ line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1, text: node.getText(sf) });
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -120,7 +148,7 @@ export function fixedTokens(css) {
 /** Every use of a fixed token in one CSS or TypeScript source, as `{ line, token }`. */
 export function fixedUses(text, fixed, file = 'source.css') {
   const refs = (chunk, line) => [...chunk.matchAll(/var\((--[\w-]+)/g)].filter((ref) => fixed.has(ref[1])).map((ref) => ({ line, token: ref[1] }));
-  if (/\.(?:ts|js)$/.test(file)) return stringsOf(text, file).flatMap(({ line, text: own }) => refs(own, line));
+  if (/\.(?:ts|js)$/.test(file)) return stringsOf(text, file).flatMap(({ line, text: own }) => own.split('\n').flatMap((chunk, index) => refs(chunk, line + index)));
   return stripComments(text).split('\n').flatMap((chunk, index) => refs(chunk, index + 1));
 }
 

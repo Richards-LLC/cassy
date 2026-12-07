@@ -12,8 +12,9 @@ use super::*;
 use std::borrow::Cow;
 
 /// Tools that keep their name: the guards judge `Bash`, `Write`, `Edit`,
-/// `MultiEdit`, `NotebookEdit` and `apply_patch` by it, and the rest carry a
-/// path to read, never to write (Claude's, then Grok's and Antigravity's).
+/// `MultiEdit`, `NotebookEdit` and `apply_patch` by it, the readers carry a
+/// path to read, never to write, and Claude's agent, web and planning tools
+/// have gates of their own (Claude's, then Grok's and Antigravity's).
 const KEPT: &[&str] = &[
     "Bash",
     "Write",
@@ -28,6 +29,14 @@ const KEPT: &[&str] = &[
     "NotebookRead",
     "LSP",
     "EnterWorktree",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+    "Agent",
+    "SendMessage",
+    "TodoWrite",
+    "EnterPlanMode",
+    "AskUserQuestion",
     "read_file",
     "grep",
     "glob",

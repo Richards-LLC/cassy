@@ -353,10 +353,23 @@ pub(crate) use peer::legacy_peer_approval;
 pub(crate) const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
 
 fn proof_candidate_key(proof: &RepositoryProofBoundary) -> Result<Option<String>, String> {
-    let message = git(
-        Path::new(&proof.repository_root),
-        &["show", "-s", "--format=%B", &proof.head_commit],
-    )?;
+    commit_candidate_key(Path::new(&proof.repository_root), &proof.head_commit)
+}
+
+/// The immutable candidate manifest whose synthetic commit is exactly `head`:
+/// how a QA receipt's staging commit names the review that produced it.
+pub(crate) fn candidate_at_head(root: &Path, repo: &Path, head: &str) -> Option<Candidate> {
+    let key = commit_candidate_key(repo, head).ok()??;
+    let bytes = std::fs::read(root.join("verification-candidates").join(&key).join("candidate.json")).ok()?;
+    let candidate: Candidate = serde_json::from_slice(&bytes).ok()?;
+    (candidate.cas_root == root
+        && candidate.proof.head_commit == head
+        && candidate_manifest_key(&candidate).ok()? == key)
+        .then_some(candidate)
+}
+
+fn commit_candidate_key(repo: &Path, head: &str) -> Result<Option<String>, String> {
+    let message = git(repo, &["show", "-s", "--format=%B", head])?;
     let Some(key) = message.strip_prefix(CANDIDATE_COMMIT_PREFIX) else {
         return Ok(None);
     };

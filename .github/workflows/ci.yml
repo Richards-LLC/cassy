@@ -1765,7 +1765,7 @@ jobs:
       - name: Refuse a fork pull request nothing validated
         if: env.FORK_PR == 'true' && needs.ci-diff.outputs.class != 'docs-only'
         run: |
-          reason="fork PR: Fast Validation did not run; a maintainer mirrors the commit to a factory branch"
+          reason="fork PR: Fast Validation did not run; fork code is not run on maintainer runners, so a maintainer reviews it"
           echo "::error title=Fast Validation::$reason"
           echo "$reason" >> "$GITHUB_STEP_SUMMARY"
           exit 1

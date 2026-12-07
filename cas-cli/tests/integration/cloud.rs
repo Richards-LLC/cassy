@@ -57,6 +57,8 @@ mod search_frontmatter_test;
 mod search_scoring_test;
 #[path = "../search_utf8_regression_test.rs"]
 mod search_utf8_regression_test;
+#[path = "../sync_revision_recovery_test.rs"]
+mod sync_revision_recovery_test;
 #[path = "../team_backfill_test.rs"]
 mod team_backfill_test;
 #[path = "../team_default_test.rs"]

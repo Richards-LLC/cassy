@@ -295,7 +295,7 @@ pub fn vocabulary() -> Value {
         "timing": table()["timing"],
         "shapes": table()["shapes"],
         "colour_roles": names("roles"),
-        "coordinates": "x and y are fractions of the window from its top left. Angles are degrees clockwise from straight up. delay is when the rocket leaves, and it bursts launch_ms later. size 1 is a burst about a third of the window's short side across. spread squeezes a shape into an arc of that many degrees centred on rotation; at 360, rotation turns the whole shape. gravity 0 floats, 1 droops gently, 2.5 is heavy. trail is the streak behind each spark. fade is how long a spark glows, in milliseconds. Colours are theme roles or #RRGGBB; a colour that would not read on the page is moved in lightness only.",
+        "coordinates": "x and y are fractions of the window from its top left. Angles are degrees clockwise from straight up. delay is when the rocket leaves, and it bursts launch_ms later. size 1 is a burst whose radius is a third of the window's short side, kept between 100 and 190 pixels. spread squeezes a shape into an arc of that many degrees centred on rotation; at 360, rotation turns the whole shape. gravity 0 floats, 1 droops gently, 2.5 is heavy. trail is the streak behind each spark. fade is how long a spark glows, in milliseconds. Colours are theme roles or #RRGGBB; a colour that would not read on the page is moved in lightness only.",
         "rails": "One show every rate_limit_secs. Reduced motion and hidden tabs play nothing, a show takes no clicks, and a show that cannot keep its frame budget ends early.",
         "presets": names("presets"),
         "example": table()["examples"]["heart_then_willows"],

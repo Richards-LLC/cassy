@@ -1,12 +1,13 @@
+import { PRESETS } from "./firework-pattern";
+import type { FireworkShows } from "./firework-show";
 import { isNewerRelease, stableReleaseVersion } from "./machine-version";
-import "./release-firework.css";
 
 const STORAGE_PREFIX = "commander.release-firework";
-const SPREAD = [1.12, 0.65, 0.92, 0.51, 1, 0.76, 0.86];
-const SPARK_COUNT = 32;
 
 export class ReleaseFirework {
   private memory = new Map<string, string>();
+
+  constructor(private readonly shows: FireworkShows) {}
 
   observe(machineId: string, reportedVersion: string | undefined): void {
     const version = stableReleaseVersion(reportedVersion);
@@ -45,30 +46,8 @@ export class ReleaseFirework {
     try { localStorage.setItem(key, value); } catch { /* Storage can be unavailable. */ }
   }
 
+  /** The release's own show, as the supervisor's shows are played: one preset of the same renderer. */
   play(): void {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-
-    const firework = document.createElement("div");
-    firework.className = "release-firework";
-    firework.dataset.testid = "release-firework";
-    firework.setAttribute("aria-hidden", "true");
-    const origin = document.createElement("div");
-    origin.className = "release-firework-origin";
-    const rocket = document.createElement("span");
-    rocket.className = "release-firework-rocket";
-    origin.append(rocket);
-
-    for (let index = 0; index < SPARK_COUNT; index++) {
-      const spark = document.createElement("span");
-      spark.className = "release-firework-spark";
-      spark.style.setProperty("--spark-turn", `${index * 360 / SPARK_COUNT}deg`);
-      spark.style.setProperty("--spark-distance", String(SPREAD[index % SPREAD.length]));
-      origin.append(spark);
-    }
-
-    firework.append(origin);
-    document.body.append(firework);
-    const effects = firework.getAnimations({ subtree: true });
-    void Promise.allSettled(effects.map(effect => effect.finished)).then(() => firework.remove());
+    this.shows.play(PRESETS.release!);
   }
 }

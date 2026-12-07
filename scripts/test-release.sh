@@ -131,7 +131,7 @@ write_tree() {
 
 - The base release.
 EOF2
-    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$root/scripts/"
+    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$script_dir/release-files.sh" "$root/scripts/"
     # Real, dependency-free npm boundary: the fixture build embeds the crate
     # version just as Commander's Vite config does. No npm/Git calls are mocked.
     mkdir -p "$root/hub-web/dist"
@@ -203,7 +203,7 @@ before="$(git -C "$tmp/dry" rev-parse HEAD)"
 tree_before="$(git -C "$tmp/dry" status --porcelain)"
 run "$tmp/dry" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/dry.log" 2>&1 || { cat "$tmp/dry.log"; exit 1; }
 check '[[ "$(git -C "$tmp/dry" branch --show-current)" == main && "$(git -C "$tmp/dry" rev-parse HEAD)" == "$before" && "$(git -C "$tmp/dry" status --porcelain)" == "$tree_before" && "$(worktrees "$tmp/dry")" == 1 ]]' 'dry run leaves the invoking checkout on main with no new files'
-check '[[ "$(git -C "$tmp/dry" rev-parse release/v9.99.1^)" == "$before" ]] && git -C "$tmp/dry" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md' 'dry run keeps the release commit on its branch with the pending report'
+check '[[ "$(git -C "$tmp/dry" rev-parse release/v9.99.1^)" == "$before" ]] && ! git -C "$tmp/dry" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md 2>/dev/null' 'dry run keeps the release commit on its branch without an earlier version'"'"'s report'
 
 fixture "$tmp/default-draft"
 git -C "$tmp/default-draft" switch --quiet -c release/v9.99.1
@@ -228,7 +228,8 @@ check '[[ "$status" != 0 ]] && ! git -C "$tmp/sensor" show-ref --verify --quiet 
 fixture "$tmp/release"
 main="$(git -C "$tmp/release" rev-parse HEAD)"
 mkdir -p "$tmp/release/docs/release-reports"
-printf 'carried report\n' >"$tmp/release/docs/release-reports/v9.99.0.md"
+printf 'earlier report\n' >"$tmp/release/docs/release-reports/v9.99.0.md"
+printf 'carried report\n' >"$tmp/release/docs/release-reports/v9.99.1.md"
 printf 'refreshed map\n' >"$tmp/release/.claude/CODEMAP.md"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/release.log" 2>&1 || { cat "$tmp/release.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" branch --show-current)" == main ]] && [[ "$(git -C "$tmp/release" rev-parse HEAD)" == "$main" ]] && [[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^)" == "$main" ]]' 'release commit starts from exact green main and the checkout stays on it'
@@ -236,7 +237,9 @@ prepared_version="$(git -C "$tmp/release" show release/v9.99.1:cas-cli/Cargo.tom
 check '[[ "$prepared_version" == 9.99.1 ]] && git -C "$tmp/release" show release/v9.99.1:hub-web/dist/app.js | grep -q 9.99.1' 'version and embedded Commander assets agree'
 check '[[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.1)" == "$(git -C "$tmp/release" rev-parse release/v9.99.1)" ]] && grep -q "^pr create --base main --head release/v9.99.1 " "$FAKE_GH_LOG" && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'release branch pushed and admitted through main queue once'
 check '[[ "$(cat "$tmp/release/.git/cas/release-branch")" == release/v9.99.1 ]]' 'worker guards get the computed release branch'
-check '[[ "$(git -C "$tmp/release" show release/v9.99.1:docs/release-reports/v9.99.0.md)" == "carried report" && "$(git -C "$tmp/release" show release/v9.99.1:.claude/CODEMAP.md)" == "refreshed map" ]] && [[ -z "$(git -C "$tmp/release" status --porcelain)" && "$(worktrees "$tmp/release")" == 1 ]]' 'published release carries the pending report and codemap and leaves the checkout clean'
+check '[[ "$(git -C "$tmp/release" show release/v9.99.1:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show release/v9.99.1:.claude/CODEMAP.md)" == "refreshed map" ]] && [[ -z "$(git -C "$tmp/release" status --porcelain --untracked-files=no)" && "$(worktrees "$tmp/release")" == 1 ]]' 'published release carries the cut'"'"'s report and codemap and leaves the checkout clean'
+# cas-89b7: admission refuses an earlier version's report, so the cut leaves it untracked where it was.
+check '! git -C "$tmp/release" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md 2>/dev/null && [[ "$(git -C "$tmp/release" status --porcelain --untracked-files=all)" == "?? docs/release-reports/v9.99.0.md" && "$(<"$tmp/release/docs/release-reports/v9.99.0.md")" == "earlier report" ]] && grep -q "^release: leaving 1 file(s) that are not release files for v9.99.1 in place: docs/release-reports/v9.99.0.md" "$tmp/release.log"' 'an earlier version'"'"'s report stays in the checkout, out of the release commit, and the cut says so'
 prepared="$(git -C "$tmp/release" rev-parse release/v9.99.1)"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/retry.log" 2>&1 || { cat "$tmp/retry.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" ]] && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'prepared retry neither commits nor enqueues twice'

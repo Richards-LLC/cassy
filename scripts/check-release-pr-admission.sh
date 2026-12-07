@@ -23,6 +23,9 @@ repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 gh_bin="${GH_BIN:-gh}"
 depth="${RELEASE_PR_DEPTH:-20}"
 
+# shellcheck source=scripts/release-files.sh
+source "$(dirname "${BASH_SOURCE[0]}")/release-files.sh"
+
 failures=()
 fail() { failures+=("$1"); }
 
@@ -35,18 +38,18 @@ version_lines_only() {
         END { exit bad }'
 }
 
-# Print the files of <base>..<head> that are not release files; with a third
-# argument also let documentation through, as CI's own docs-only class does.
+# Print the files of <base>..<head> that are not release files for <version>;
+# with a fourth argument also let documentation through, as CI's own docs-only
+# class does. The path rule is scripts/release-files.sh, shared with release.sh.
 unreleasable() {
     local file
     git diff --name-only --no-renames "$1" "$2" | while IFS= read -r file; do
+        release_file_for_version "$file" "$3" && continue
         case "$file" in
-            CHANGELOG.md | changelog.d/* | docs/PRODUCT_OVERVIEW.md | docs/product-overview.d/* | docs/release-notes/* \
-                | docs/qa/journeys.yaml | docs/qa/bug-families/* | .claude/CODEMAP.md | hub-web/dist/*) ;;
             Cargo.toml | */Cargo.toml | Cargo.lock | package.json | */package.json)
                 version_lines_only "$1" "$2" "$file" || printf '%s (not only version lines)\n' "$file" ;;
             cas-cli/src/*) printf '%s\n' "$file" ;;
-            docs/* | *.md) [[ -n "${3:-}" ]] || printf '%s\n' "$file" ;;
+            docs/* | *.md) [[ -n "${4:-}" ]] || printf '%s\n' "$file" ;;
             *) printf '%s\n' "$file" ;;
         esac
     done
@@ -78,7 +81,8 @@ base="$(git merge-base "$main_ref" "$head")" \
     || { echo "::error title=Fast Validation (release PR)::cannot find the PR head ${head:0:10} beside main; it is not on a fetched branch, so re-run once the branch is current" >&2; exit 1; }
 short="${base:0:10}"
 
-stray="$(unreleasable "$base" "$head")"
+version="$(git show "$head:cas-cli/Cargo.toml" | awk -F'"' '/^version = "/ { print $2; exit }')"
+stray="$(unreleasable "$base" "$head" "$version")"
 if [[ -n "$stray" ]]; then
     fail "the PR changes files that are not release files: $(tr '\n' ' ' <<<"$stray")"
 fi
@@ -92,7 +96,7 @@ done
 if [[ -z "$validated" ]]; then
     fail "main $short has no successful main-push Fast Validation run that built, nor does any of its $depth previous first-parent commits; wait for main's run to go green, then re-run this check"
 elif [[ "$validated" != "$base" ]]; then
-    code="$(unreleasable "$validated" "$base" docs)"
+    code="$(unreleasable "$validated" "$base" "" docs)"
     if [[ -n "$code" ]]; then
         fail "main $short has no successful main-push Fast Validation run that built; the latest that did is ${validated:0:10}, and code changed since: $(tr '\n' ' ' <<<"$code")"
     fi

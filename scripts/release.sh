@@ -75,6 +75,7 @@ repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 invoking_root="$repo_root"
 script_dir="$repo_root/scripts"
+source "$script_dir/release-files.sh"
 remote="${RELEASE_REMOTE:-origin}"
 gh_bin="${GH_BIN:-gh}"
 cas_bin="${CAS_BIN:-cas}"
@@ -366,12 +367,15 @@ prepare() {
         git add -- .claude/CODEMAP.md
     fi
     git add -- CHANGELOG.md Cargo.lock "${release_manifests[@]}" hub-web/dist
-    local doc
-    for doc in "${release_doc_paths[@]}"; do
-        if [[ -e "$doc" ]] || git ls-files --error-unmatch "$doc" >/dev/null 2>&1; then
-            git add -A -- "$doc"
+    local file left=()
+    while IFS= read -r -d '' file; do
+        if release_file_for_version "$file" "$version"; then
+            git add -A -- "$file"
+        else
+            left+=("$file")
         fi
-    done
+    done < <(git ls-files -z --modified --others --exclude-standard -- "${release_doc_paths[@]}")
+    say_left_in_place "$version" "${left[@]}"
     # Promotion deleted the changelog.d fragments it folded in (cas-f2be).
     if git ls-files --error-unmatch changelog.d >/dev/null 2>&1; then
         git add -- changelog.d
@@ -533,11 +537,18 @@ publish_branch() {
 release_worktree=""
 carried_files=()
 
+# Files the cut did not take stay exactly where they are (cas-89b7).
+say_left_in_place() {
+    local version="$1"
+    shift
+    (( $# == 0 )) || say "leaving $# file(s) that are not release files for v$version in place: $*"
+}
+
 # The cut from main runs in its own worktree so the invoking checkout keeps its
 # branch. Untracked release docs and a pending CODEMAP refresh in the invoking
 # checkout ride the release commit, exactly as they did when it switched branch.
 enter_release_worktree() {
-    local parent file
+    local parent file left=()
     parent="$(git rev-parse --path-format=absolute --git-common-dir)/release-worktrees"
     mkdir -p "$parent"
     release_worktree="$(mktemp -d "$parent/XXXXXX")"
@@ -550,10 +561,15 @@ enter_release_worktree() {
     repo_root="$release_worktree"
     script_dir="$repo_root/scripts"
     while IFS= read -r -d '' file; do
-        mkdir -p "$(dirname "$file")"
-        cp "$invoking_root/$file" "$file"
-        carried_files+=("$file")
+        if release_file_for_version "$file" "$version"; then
+            mkdir -p "$(dirname "$file")"
+            cp "$invoking_root/$file" "$file"
+            carried_files+=("$file")
+        else
+            left+=("$file")
+        fi
     done < <(git -C "$invoking_root" ls-files --others --exclude-standard -z -- "${release_doc_paths[@]}")
+    say_left_in_place "$version" "${left[@]}"
     if [[ -f "$invoking_root/.claude/CODEMAP.md" ]] \
         && ! git -C "$invoking_root" diff --quiet HEAD -- .claude/CODEMAP.md; then
         cp "$invoking_root/.claude/CODEMAP.md" .claude/CODEMAP.md

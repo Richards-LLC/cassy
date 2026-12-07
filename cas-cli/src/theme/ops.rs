@@ -460,7 +460,7 @@ fn vocabulary() -> Value {
         Role::Ink2 => "secondary text, timestamps and meta",
         Role::Off => "offline and disabled dots, 3:1 only, never text",
         Role::Action => "the accent: focus ring, selected controls, fills that carry on-action text; action text (selected tabs, badges, links) is held at 4.5:1 on every field",
-        Role::OnAction => "text on action fills and on machine-accent avatars",
+        Role::OnAction => "text on action fills: badges, avatars and the send button",
         Role::Link => "links and the verdict mark",
         Role::Select => "the open conversation row and the accent wash",
         Role::You => "the operator's bubble and the send button fill",
@@ -507,8 +507,8 @@ fn vocabulary() -> Value {
         },
         "contrast": {
             "pairs": pairs,
-            "also": "needs-ink and danger must read on their tints over canvas, mark, surface and sunken; on-action must read on all five machine accents; adjacent field tones differ by at least 0.02 lightness",
-            "fixed": "status colours, machine accents, type, spacing and layout are not part of a theme",
+            "also": "needs-ink and danger must read on their tints over canvas, mark, surface and sunken; adjacent field tones differ by at least 0.02 lightness",
+            "fixed": "status colours, type, spacing and layout are not part of a theme",
         },
         "example": {
             "name": "Forest night",

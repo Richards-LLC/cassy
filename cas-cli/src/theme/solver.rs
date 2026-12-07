@@ -2,7 +2,7 @@
 //!
 //! Each role keeps its hue and chroma (lowered only to stay in sRGB) and may
 //! move only in OKLCH lightness, on a 0.001 grid. Pairs against status colours
-//! and machine accents narrow each role first; pairs between two roles are then
+//! narrow each role first; pairs between two roles are then
 //! made arc-consistent; finally roles are fixed in [`ORDER`] (fields, then the
 //! foregrounds on them), each at the passing lightness nearest its start.
 
@@ -320,13 +320,6 @@ fn rules(scheme: Scheme, table: &SchemeTable) -> Vec<Rule> {
         percent: wash.percent,
         field: wash.field,
         floor: wash.floor,
-    }));
-    rules.extend(table.accents.iter().map(|accent| Rule::Contrast {
-        fg: Side::Role(accent.fg),
-        bg: Side::Fixed(accent.colour),
-        floor: accent.floor,
-        fg_name: accent.fg.name().to_owned(),
-        bg_name: format!("machine accent {}", accent.name),
     }));
     rules.extend(tone_steps(scheme).into_iter().map(|(upper, lower)| Rule::Tone { upper, lower }));
     rules

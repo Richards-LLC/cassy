@@ -222,6 +222,6 @@ a dark well reads the dark roles in either scheme.
 | Glass | none | every `--look-*` and `--glass-*` (fills, gradients, blur, aurora), `--tray-chip-hover`, and the per-machine `--sup-bg`, `--sup-fg` |
 
 Measured pairs: ink, ink2, link, needs-ink, ok and danger at 4.5:1 on canvas, mark, surface,
-sunken and select; on-action on action and on every machine accent, on-you on you, on-needs on
+sunken and select; on-action on action, on-you on you, on-needs on
 needs at 4.5:1; needs-ink and danger on their own washes over each field at 4.5:1; edge, action
 and idle on every field, and needs-mark and off on canvas, mark and surface, at 3:1.

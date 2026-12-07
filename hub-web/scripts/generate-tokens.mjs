@@ -37,10 +37,8 @@ try {
   };
 
   // One pair list, shared with the cas theme solver (cas-cli/src/theme): the
-  // floors, the pairs, the status washes and the machine accents.
+  // floors, the pairs and the status washes.
   const contrast = strata("$contrast");
-  const accents = contrast["machine-accents"];
-  const machineAccents = accents.accents;
   const washes = contrast.washes;
   const luminance = (value) => [1, 3, 5].map((at) => parseInt(value.slice(at, at + 2), 16) / 255)
     .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
@@ -55,7 +53,6 @@ try {
       if (measured < floor) failures.push(`${fgName} on ${bgName}: ${measured.toFixed(2)}:1 is under ${floor}:1`);
     };
     for (const { fg, on, floor } of contrast.pairs) for (const bg of on) measure(at(fg), hex(at(fg)), at(bg), hex(at(bg)), contrast.floors[floor]);
-    for (const accent of machineAccents) measure(at(accents.fg), hex(at(accents.fg)), `machine accent ${accent.name} (${scheme})`, accent[scheme], contrast.floors[accents.floor]);
     for (const [role, percent] of Object.entries(washes[scheme])) {
       for (const field of washes.over) measure(at(role), hex(at(role)), `its ${percent}% wash over ${at(field)}`, mix(hex(at(role)), hex(at(field)), percent), contrast.floors[washes.floor]);
     }

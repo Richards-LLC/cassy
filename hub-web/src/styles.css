@@ -2466,7 +2466,7 @@ button.chip:disabled { cursor: default; }
 /* cas-e829: an answer to another session's turn names it; the bubble's own ink, no tint, so it holds contrast. */
 .thread .reply-quote { margin: 0 0 6px; padding: 2px 8px; border-radius: var(--radius-tag); background: color-mix(in srgb, currentColor 11%, transparent); font: var(--weight-medium) 12px/1.35 var(--font-ui); overflow-wrap: anywhere; }
 
-/* Nothing waiting: the machine's monogram in its accent, the supervisor's
+/* Nothing waiting: the machine's monogram in the theme's action colour, the supervisor's
    name, one quiet centred line, and the last message as a faint echo. The
    card spans the thread (align-self: stretch overrides the global .empty
    place-self), so a one-line ellipsised meta line is bounded by the thread,

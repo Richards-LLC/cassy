@@ -9,10 +9,10 @@ import { selectCachedPlaywright } from "../../scripts/visual-qa.mjs";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** The names in fixtures/main.ts's own FIXTURE_NAMES list. */
+/** The names in fixtures/fixture-names.ts's FIXTURE_NAMES list. */
 function fixtureSiteNames(source) {
   const list = /export const FIXTURE_NAMES = \[([\s\S]*?)\];/.exec(source)?.[1];
-  if (!list) throw new Error("fixtures/main.ts has no FIXTURE_NAMES list");
+  if (!list) throw new Error("fixtures/fixture-names.ts has no FIXTURE_NAMES list");
   return [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
 }
 

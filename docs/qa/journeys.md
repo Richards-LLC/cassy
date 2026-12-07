@@ -354,7 +354,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 - **Entry:** an open conversation in the light theme
 - **Goal:** I switch to dark and the choice sticks
 - **Touches:** `hub-web/src/scheme.ts`, `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/appearance-panel.ts`, `hub-web/src/appearanceFonts.ts`, `hub-web/src/cloud-brand.ts`, `hub-web/scripts/generate-tokens.mjs`
-- **Suite:** `hub-web/e2e/journeys/dark-theme.journey.ts`
+- **Suite:** `hub-web/e2e/journeys/dark-theme.journey.ts`, `hub-web/e2e/journeys/themeability.journey.ts`
 - **Gaps:** none
 
 #### Steps

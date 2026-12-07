@@ -1,0 +1,17 @@
+{
+  "solver": 1,
+  "name": "Probe",
+  "light": {
+    "canvas": "#FFF04D", "mark": "#FFC933", "surface": "#FFFBA6", "sunken": "#FFE066", "line": "#A33B00",
+    "edge": "#5C1A00", "ink": "#14003D", "ink2": "#3B0A8F", "off": "#7A2BD1", "action": "#00A86B",
+    "on-action": "#FF00A8", "link": "#0047FF", "select": "#FF9AD5", "you": "#00D5FF", "on-you": "#330033"
+  },
+  "dark": {
+    "canvas": "#00334D", "mark": "#004466", "surface": "#006680", "sunken": "#001F2E", "line": "#00C2FF",
+    "edge": "#7AF0FF", "ink": "#FFEB3B", "ink2": "#FFB300", "off": "#FF6D00", "action": "#FF1744",
+    "on-action": "#00E5FF", "link": "#76FF03", "select": "#D500F9", "you": "#FF4081", "on-you": "#1B1B00"
+  },
+  "radius": { "container": 32, "control": 24, "tag": 18 },
+  "shadow": "firm",
+  "motion": { "pace": "standard", "easing": "standard", "effects": [] }
+}

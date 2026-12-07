@@ -65,6 +65,7 @@
 .quality-sev[data-severity="p1"] { color: var(--state-warn); }
 .quality-state { color: var(--ink-mid); font-size: var(--fs-xs); white-space: nowrap; }
 .quality-ref { color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs) var(--font-mono); text-align: end; white-space: nowrap; }
+.quality-ref a { color: inherit; }
 .quality-quiet { color: var(--ink-mid); }
 .quality-folio { margin: var(--space-4) 0 0; padding-top: var(--space-2); border-top: var(--line-width) var(--line-style) var(--line-strong); color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs) var(--font-mono); }
 @media (max-width: 760px) {

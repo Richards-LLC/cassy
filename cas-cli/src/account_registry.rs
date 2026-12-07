@@ -519,6 +519,7 @@ mod tests {
                     observed_at: None,
                     rejected: false,
                     authenticated: false,
+                    note: None,
                     windows: vec![UsageWindow {
                         name: "5h".into(),
                         used_percent: Some(42.0),

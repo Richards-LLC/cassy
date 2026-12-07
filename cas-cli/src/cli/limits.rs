@@ -2,6 +2,7 @@
 //!
 //! Capacity comes only from official harness output. Claude statusline snapshots
 //! and Codex rollout records contain usage metadata, never login credentials.
+//! Antigravity's comes from the official `agy usage --json`, read live.
 
 use std::fs;
 use std::path::Path;
@@ -15,6 +16,9 @@ use walkdir::WalkDir;
 
 use crate::account_registry::UsageSource;
 use crate::cli::Cli;
+
+mod antigravity;
+pub(crate) use antigravity::usage as antigravity_usage;
 
 // An observation without a known reset cannot establish capacity indefinitely.
 // Known future windows remain useful after an idle session, with their age shown.
@@ -136,6 +140,7 @@ fn collect_limits() -> LimitsReport {
         (UsageSource::Local, crate::accounts::Provider::Codex) => collect_codex(label, dir),
         _ => gateway_limit(label, account),
     }).collect();
+    accounts.push(antigravity::limit(antigravity::usage()));
     accounts.push(collect_exa());
     LimitsReport { accounts }
 }
@@ -286,6 +291,8 @@ pub(crate) struct AccountUsage {
     pub windows: Vec<crate::account_registry::UsageWindow>,
     pub rejected: bool,
     pub authenticated: bool,
+    /// Why there are no windows, when a live reader knows.
+    pub note: Option<String>,
 }
 
 type UsageCache = std::sync::Mutex<std::collections::HashMap<(&'static str, std::path::PathBuf), AccountUsage>>;
@@ -321,6 +328,7 @@ pub(crate) fn account_usage(provider: crate::accounts::Provider, dir: &Path) -> 
         plan: limit.plan,
         rejected: limit.state == "auth-needed",
         authenticated: false, // Cached usage cannot establish a current login.
+        note: None,
         windows: limit
             .windows
             .into_iter()

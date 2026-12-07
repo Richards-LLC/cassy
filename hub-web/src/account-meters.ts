@@ -51,23 +51,32 @@ export function readings(windows: readonly AccountWindow[] | undefined, observed
     return SLOTS.map(slot => ({ slot, kind: "unreachable", age }));
   }
   if (source === "not_on_hub") return SLOTS.map(slot => ({ slot, kind: "off_hub" }));
+  return SLOTS.map(slot => windowReading(slot, windows?.find(item => slotOf(item.name) === slot), observed, now));
+}
+
+/**
+ * Every window a source names itself, in its order, for a provider with more
+ * than the two slots: Antigravity's "Gemini models 5h" and "Gemini models weekly".
+ */
+export function namedReadings(windows: readonly AccountWindow[], observed: string | null | undefined, now = Date.now()): { name: string; reading: WindowReading }[] {
+  return windows.map(window => ({ name: window.name, reading: windowReading(/week/i.test(window.name) ? "week" : "5h", window, observed, now) }));
+}
+
+function windowReading(slot: WindowSlot, window: AccountWindow | undefined, observed: string | null | undefined, now: number): WindowReading {
   const observedAt = observed ? new Date(observed).getTime() : NaN;
   const stale = Number.isFinite(observedAt) && now - observedAt > STALE_MS;
-  return SLOTS.map(slot => {
-    const window = windows?.find(item => slotOf(item.name) === slot);
-    if (!window) return { slot, kind: "missing" };
-    const reset = window.resets_at ? new Date(window.resets_at).getTime() : undefined;
-    if (reset !== undefined && Number.isFinite(reset) && reset <= now) return { slot, kind: "reset" };
-    const used = window.used_percent;
-    if (used === null || !Number.isFinite(used) || used < 0 || used > 100) return { slot, kind: "unknown" };
-    return {
-      slot, kind: stale ? "stale" : "live", left: Math.round(100 - used),
-      reset: window.resets_at && reset !== undefined && Number.isFinite(reset) ? accountTime(window.resets_at) : undefined,
-      resetsIn: window.resets_at ? relativeIn(window.resets_at, now) : undefined,
-      resetAt: window.resets_at && reset !== undefined && Number.isFinite(reset) ? new Date(reset).toISOString() : undefined,
-      age: stale && observed ? readAge(observed, now) : undefined,
-    };
-  });
+  if (!window) return { slot, kind: "missing" };
+  const reset = window.resets_at ? new Date(window.resets_at).getTime() : undefined;
+  if (reset !== undefined && Number.isFinite(reset) && reset <= now) return { slot, kind: "reset" };
+  const used = window.used_percent;
+  if (used === null || !Number.isFinite(used) || used < 0 || used > 100) return { slot, kind: "unknown" };
+  return {
+    slot, kind: stale ? "stale" : "live", left: Math.round(100 - used),
+    reset: window.resets_at && reset !== undefined && Number.isFinite(reset) ? accountTime(window.resets_at) : undefined,
+    resetsIn: window.resets_at ? relativeIn(window.resets_at, now) : undefined,
+    resetAt: window.resets_at && reset !== undefined && Number.isFinite(reset) ? new Date(reset).toISOString() : undefined,
+    age: stale && observed ? readAge(observed, now) : undefined,
+  };
 }
 
 export const tone = (left: number): "ok" | "low" | "crit" => left < 10 ? "crit" : left < 25 ? "low" : "ok";
@@ -75,11 +84,11 @@ export const tone = (left: number): "ok" | "low" | "crit" => left < 10 ? "crit" 
 /**
  * One meter. `labelled` adds the window label (phone and New session rows;
  * desktop Accounts names windows in its column headers). `brief` keeps only
- * the relative reset.
+ * the relative reset. `name` replaces the slot's label with the source's own.
  */
-export function meterMarkup(reading: WindowReading, options: { labelled: boolean; brief?: boolean }): string {
-  const label = options.labelled ? `<span class="meter-window">${SLOT_LABEL[reading.slot]}</span>` : "";
-  const name = SLOT_LABEL[reading.slot];
+export function meterMarkup(reading: WindowReading, options: { labelled: boolean; brief?: boolean; /** The window's own name, when it isn't one of the two slots. */ name?: string }): string {
+  const name = options.name ?? SLOT_LABEL[reading.slot];
+  const label = options.labelled ? `<span class="meter-window">${escapeHtml(name)}</span>` : "";
   if (reading.kind === "live" || reading.kind === "stale") {
     const value = reading.kind === "stale" ? `≤ ${reading.left}%` : `${reading.left}%`;
     const when = reading.kind !== "live" ? `<span class="meter-age">${escapeHtml(reading.age ?? "")}</span>` : reading.resetsIn ? `<span class="meter-in">${escapeHtml(reading.resetsIn)}</span>` : "";

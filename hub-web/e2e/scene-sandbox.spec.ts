@@ -55,6 +55,12 @@ async function listen(server: Server) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+/** Chromium may hold a speculative socket that never sends a request; Node counts it as busy until headersTimeout (60s), so close() alone can hang. */
+function stop(server: Server) {
+  server.closeAllConnections();
+  return new Promise((done) => server.close(done));
+}
+
 /** Controller page framing the hostile scene, a hub serving it, and an unrelated host that logs every hit. */
 async function frame(policy: boolean) {
   const hits: string[] = [];
@@ -83,7 +89,7 @@ async function frame(policy: boolean) {
   return {
     hits,
     controllerOrigin,
-    close: () => Promise.all([evil, controller, hubServer].map((server) => new Promise((done) => server.close(done)))),
+    close: () => Promise.all([evil, controller, hubServer].map(stop)),
   };
 }
 
@@ -173,7 +179,7 @@ async function wrappedScene(containment: "path" | "origin" | "none", attack: str
   if (local) controllerOrigin = hubOrigin;
   const foreign = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(controllerHtml()));
   const foreignController = await listen(foreign);
-  return { hits, controllerOrigin, hubOrigin, foreignController, wrapper, close: () => Promise.all([receiver, hub, foreign, ...(!local ? [controller] : [])].map(server => new Promise(done => server.close(done)))) };
+  return { hits, controllerOrigin, hubOrigin, foreignController, wrapper, close: () => Promise.all([receiver, hub, foreign, ...(!local ? [controller] : [])].map(stop)) };
 }
 
 test("the static wrapper confines an opaque scene and refuses parent, top, foreign ancestors and direct loads", async ({ page }) => {

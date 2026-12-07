@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use cas_types::ArtifactRef;
-use super::supervisor_commands::{SupervisorCommand, SupervisorCommandKey, SupervisorCommandReceipt};
+use super::supervisor_commands::{ShellInput, SupervisorCommand, SupervisorCommandKey, SupervisorCommandReceipt};
 
 /// Original daemon protocol version used before explicit negotiation existed.
 pub const LEGACY_PROTOCOL_VERSION: u32 = 1;
@@ -570,6 +570,9 @@ pub enum ClientMessage {
         client_ref: String,
         #[serde(default)]
         confirmed: bool,
+        /// Only `Shell` carries text: the operator's `!` line (cas-4039).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<ShellInput>,
         #[serde(default)]
         attribution: MessageAttribution,
     },

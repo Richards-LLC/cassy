@@ -73,6 +73,7 @@ pub use runtime::{
 pub use server::{HubState, router, watch_theme};
 pub(crate) use server::artifact_proxy;
 pub(crate) use server::commander_capture_asset;
+pub(crate) use visual_pages::scene_csp;
 pub(crate) use runtime::process_command;
 pub(crate) use state::ensure_private_dir;
 pub use tailscale::{TailscaleServeManager, TailscaleServeReceipt};

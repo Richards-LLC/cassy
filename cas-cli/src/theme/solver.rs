@@ -91,6 +91,7 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
             motion: spec.motion.clone(),
             css: spec.css.clone(),
             background: None,
+            scene: spec.scene.clone(),
         },
         report,
     })
@@ -114,6 +115,11 @@ fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
     let length = spec.name.chars().count();
     if !(1..=40).contains(&length) || spec.name.chars().any(char::is_control) {
         return Err(out_of_bounds("name must be 1 to 40 characters on one line".into()));
+    }
+    if let Some(scene) = &spec.scene
+        && (scene.trim().is_empty() || scene.len() > super::MAX_SCENE_BYTES)
+    {
+        return Err(out_of_bounds(format!("scene must be an HTML document of 1 to {} bytes", super::MAX_SCENE_BYTES)));
     }
     match (&spec.css, &spec.background_image) {
         (Some(css), _) => super::css::check(css)?,

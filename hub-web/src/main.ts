@@ -81,6 +81,8 @@ import { fleetControlGate } from "./fleet-permissions";
 import { FleetOpsState, UNDO_WINDOW_MS, newOperationId, requestMergeAction as requestMergeActionFor, type FleetAction, type FleetAgent, type FleetTask } from "./fleet-ops";
 import { phoneFleetNotice, agentControls, headerControls, taskControls, undoBar, resultBar, type FleetHeaderPanel, type FleetOpsViewContext } from "./fleet-ops-view";
 import { WriteGrantState, focusAfterResult, sendWriteGrant } from "./write-grant";
+import { OPERATOR_PAIRING_CAPABILITY, pairingExpired, requestOperatorPairing, type PairingCard } from "./operator-pairing";
+import { openPairingDialog } from "./operator-pairing-view";
 import { announce, announceTo, openModalDialog, type AnnounceOptions } from "./live-region";
 import { runFleetOperation } from "./fleet-ops-request";
 import { detectSpeechInput, focusAfterDictation, SpeechDictationController, type SpeechInputCapability, type SpeechInputState } from "./speech-input";
@@ -289,6 +291,7 @@ const themes = new ThemeController({
   hubs: () => [...machines.keys()].filter(id => connectionStates.get(id)?.phase === "live"),
   read: id => connections.get(id)!.theme(),
   image: (id, image) => connections.get(id)!.themeImage(image),
+  scene: (id, theme) => connections.get(id)!.themeScene(theme),
   write: (id, body) => connections.get(id)!.writeTheme(body),
   revert: (id, to) => connections.get(id)!.revertTheme(to),
   library: (id, signal) => connections.get(id)!.themeLibrary(signal),
@@ -630,6 +633,12 @@ function mountConversation(key: string, mount: HTMLElement): void {
       sessionEnd: () => sessions.get(threadMachineId)?.find((item) => item.name === threadSession)?.ended,
       // Older daemons can establish activity but cannot name its phase/time.
       working,
+      pairing: () => { const card = pairingCards.get(threadKey); return card && { ...card, expired: pairingExpired(card) }; },
+      pairingHandlers: {
+        copy: (url) => navigator.clipboard.writeText(url).then(() => true, () => false),
+        dismiss: () => { pairingCards.delete(threadKey); repaintPairing(threadKey); },
+        again: () => createPairingLink(threadMachineId, threadSession),
+      },
       phase: () => livePhase(statuses.get(threadKey)?.supervisor_phase, {
         connected: conversationConnection(threadMachineId, threadSession)?.phase === "live" && !conversationConnection(threadMachineId, threadSession)?.authFailure,
         stale: statusFailures.has(threadKey) || conversationConnection(threadMachineId, threadSession)?.degraded === true,
@@ -1489,6 +1498,40 @@ function openAppearance(): void {
   void appearanceSheet.then(sheet => sheet.open()).catch(() => {
     appearanceSheet = undefined;
     toast("Could not open Appearance. Try again or reload Commander.", { failure: true });
+  });
+}
+
+/**
+ * cas-b5c8: the read-only pairing link the operator made from Commander, one
+ * per conversation. It lives in memory only: never stored, journaled or sent
+ * through the conversation, where an agent could read it.
+ */
+const pairingCards = new Map<string, Omit<PairingCard, "expired">>();
+function repaintPairing(threadKey: string): void {
+  for (const [viewKey, view] of conversationViews) if (viewKey === threadKey || viewKey.startsWith(`${threadKey}:`)) view.update();
+}
+/** Whether the palette may offer a pairing link: a verified operator device (pane:input) on a hub that mints them. */
+function canCreatePairingLink(machineId: string | undefined): boolean {
+  return Boolean(machineId && machines.get(machineId)?.scopes.includes("pane-input") && hubSupports(machineId, OPERATOR_PAIRING_CAPABILITY));
+}
+function createPairingLink(machineId: string, session: string): void {
+  const machine = machines.get(machineId);
+  const threadKey = sessionKey(machineId, session);
+  if (!machine) return;
+  openPairingDialog(document, {
+    machine: machine.label,
+    origin: location.origin,
+    create: async (origin) => {
+      const outcome = await requestOperatorPairing(origin, machine.label, (body) => launchConnection(machineId).operatorPairing(body));
+      if ("error" in outcome) return outcome.error;
+      countUsage("pairing.create");
+      pairingCards.set(threadKey, outcome.card);
+      repaintPairing(threadKey);
+      // The card says "expired" the moment its link stops working.
+      window.setTimeout(() => repaintPairing(threadKey), Math.max(0, outcome.card.expiresAt - Date.now()) + 250);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-testid='pairing-card'] button")?.focus({ preventScroll: false }));
+      return undefined;
+    },
   });
 }
 
@@ -4892,6 +4935,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
             <h3 id="palette-group-machines" class="palette-group-heading" data-testid="palette-group-heading">Machines</h3>
             ${launchAvailability() === "ready" ? '<button type="button" class="palette-command" data-palette-action="new-session"><span>New session</span><small>Start a supervisor on a project</small></button>' : ""}
             <button type="button" class="palette-command" id="palette-paired-machines"><span>Paired machines</span><small>Hosts, connection and last seen</small></button>
+            ${selectedMachineId && selectedSession && canCreatePairingLink(selectedMachineId) ? '<button type="button" class="palette-command" data-palette-action="pairing-link"><span>Create a pairing link</span><small>A read-only link for another device</small></button>' : ""}
             ${selectedMachineId && selectedSession ? `<button type="button" class="palette-command" data-palette-action="quality"><span>Quality</span><small>${escapeHtml(conversationLabel(selectedMachineId, selectedSession))}, release over release</small></button>` : ""}
             ${launchAvailability() === "grant" ? '<button type="button" class="palette-command" data-palette-action="new-session" data-launch-grant="true"><span>New session</span><small>Asks this browser\'s permission first</small></button>' : ""}
             ${infoItems.length > 0 ? `<button type="button" class="palette-command" data-palette-action="dismiss-info"><span>Dismiss all info</span><small>${infoItems.length} outstanding</small></button>` : ""}
@@ -6293,13 +6337,12 @@ function globalShortcut(event: KeyboardEvent): void {
   }
 }
 
-/** An agent's look is always named in the header, with the way back; the operator's own look needs no chip. */
+/** The header always names the look on screen and who set it, opens Appearance, and offers the way back; with no applied look it names the default. */
 function renderThemeChip(): void {
   const chip = document.querySelector<HTMLElement>("#theme-chip");
   if (!chip) return;
-  const { look, canRevert } = themes.snapshot();
-  if (!look || look.author.name === "operator") { chip.hidden = true; chip.replaceChildren(); return; }
-  paintThemeChip(chip, look, { open: openAppearance, ...(canRevert ? { revert: () => { void themes.revertPrevious(); } } : {}) });
+  const { look, canRevert, scenePaused } = themes.snapshot();
+  paintThemeChip(chip, look, { open: openAppearance, ...(canRevert ? { revert: () => { void themes.revertPrevious(); } } : {}) }, scenePaused ? "scene paused" : undefined);
 }
 
 function bindEvents(): void {
@@ -6578,6 +6621,12 @@ function bindEvents(): void {
   if (paletteDormant) paletteDormant.onclick = () => { closePalette(); setDormantRevealed(!revealDormant); };
   const paletteQuality = palette.querySelector<HTMLButtonElement>("[data-palette-action='quality']");
   if (paletteQuality) paletteQuality.onclick = () => { closePalette(); openQuality(); };
+  const palettePairing = palette.querySelector<HTMLButtonElement>("[data-palette-action='pairing-link']");
+  if (palettePairing) palettePairing.onclick = () => {
+    const machineId = selectedMachineId, session = selectedSession;
+    closePalette();
+    if (machineId && session) createPairingLink(machineId, session);
+  };
   const paletteLaunch = palette.querySelector<HTMLButtonElement>("[data-palette-action='new-session']");
   if (paletteLaunch) paletteLaunch.onclick = () => { closePalette(); launchSheet.open(); };
   const accountsToggle = document.querySelector<HTMLButtonElement>("#accounts-toggle");

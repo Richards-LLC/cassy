@@ -183,7 +183,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
         let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
         while !matches!(next(&mut socket).await, DaemonMessage::Welcome { .. }) {}
         socket.send(Message::Text(serde_json::to_string(&ClientMessage::SupervisorCommand {
-            command: SupervisorCommand::ReloadCassy, client_ref: "idle-command".into(), confirmed: false,
+            command: SupervisorCommand::ReloadCassy, client_ref: "idle-command".into(), confirmed: false, input: None,
             attribution: MessageAttribution::default(),
         }).unwrap().into())).await.unwrap();
         let command_accepted = loop {

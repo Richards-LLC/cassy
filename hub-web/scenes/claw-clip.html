@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blustery day</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--sky-a:#bcd6ec;--sky-b:#e9f1f8;--cloud:#fff;--far:#7f9fb4;--near:#6d9078;--streak:#fff;--coat:#e0705a;--hair:#1c1a22;--leg:#34495e;--clip:#7fa6c8;--clip-edge:#2f6a9a}
+:root.dark{--hair:#5b5470;--sky-a:#16202b;--sky-b:#0e141a;--cloud:#3a4a5a;--far:#1d2c38;--near:#17251f;--streak:#9fb6c8;--clip-edge:#c9def0}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:linear-gradient(var(--sky-a),var(--sky-b))}
+svg{display:block;width:100%;height:100%;overflow:visible}
+g,rect,path{transform-box:fill-box}
+.cloud{fill:var(--cloud);opacity:.85}
+.far{fill:var(--far)}.near{fill:var(--near)}
+.streak{fill:none;stroke:var(--streak);stroke-width:.5;stroke-linecap:round;opacity:.7}
+.leaf{fill:#c9a24a}
+.clip-body{fill:var(--clip);stroke:var(--clip-edge);stroke-width:2}
+.glint{fill:#fff;opacity:.4}
+.coat{fill:var(--coat)}.skin{fill:#f3cba8}.hair{fill:var(--hair)}.leg{fill:var(--leg)}.scarf{fill:none;stroke:#f6e7b4;stroke-width:1.4;stroke-linecap:round}
+.limb{transform-origin:50% 0}
+.spin,.scarf{transform-origin:50% 50%}
+
+/* Until Commander says how to play, and on request, the scene is a still frame. */
+*{animation:none}
+html.ready *{animation-play-state:running}
+html.ready .cloud-a{animation:drift 70s linear infinite -28s}
+html.ready .cloud-b{animation:drift 52s linear infinite -9s}
+html.ready .streak{animation:gust 4.5s ease-in-out infinite}
+html.ready .leaf{animation:gust 6s linear infinite}
+html.ready .clip{animation:fly 20s linear infinite}
+html.ready .bob{animation:bob 2.1s ease-in-out infinite alternate}
+html.ready .spin{animation:tumble 3s linear infinite}
+html.ready .runner{animation:chase 20s linear infinite}
+html.ready .stride{animation:step .3s ease-in-out infinite alternate}
+html.ready .stride.b{animation-direction:alternate-reverse}
+html.ready .reach{animation:reach .6s ease-in-out infinite alternate}
+html.ready .scarf{animation:flutter .25s ease-in-out infinite alternate}
+html.ready .hop{animation:hop .3s ease-in-out infinite alternate}
+html.ready .streak:nth-of-type(2){animation-delay:-1.5s}
+html.ready .streak:nth-of-type(3){animation-delay:-3s}
+html.still *{animation:none!important}
+html.paused *{animation-play-state:paused!important}
+html.lite .cloud,html.lite .streak,html.lite .leaf{display:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+
+@keyframes drift{from{transform:translateX(-80px)}to{transform:translateX(260px)}}
+@keyframes gust{from{transform:translateX(-60px)}to{transform:translateX(220px)}}
+@keyframes fly{0%{transform:translate(-60px,58px)}70%,100%{transform:translate(220px,58px)}}
+@keyframes chase{0%,6%{transform:translate(-90px,78px)}82%,100%{transform:translate(250px,78px)}}
+@keyframes bob{from{transform:translateY(-11px)}to{transform:translateY(11px)}}
+@keyframes tumble{from{transform:rotate(-22deg)}to{transform:rotate(338deg)}}
+@keyframes step{from{transform:rotate(-38deg)}to{transform:rotate(38deg)}}
+@keyframes reach{from{transform:rotate(-142deg)}to{transform:rotate(-112deg)}}
+@keyframes flutter{from{transform:skewY(-14deg)}to{transform:skewY(14deg)}}
+@keyframes hop{from{transform:translateY(0)}to{transform:translateY(-1.3px)}}
+</style>
+</head>
+<body>
+<svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+  <g class="cloud-a" transform="translate(38 16)"><g class="cloud"><ellipse cx="0" cy="0" rx="14" ry="4"/><ellipse cx="-5" cy="-3" rx="7" ry="4"/><ellipse cx="5" cy="-2" rx="8" ry="4.5"/></g></g>
+  <g class="cloud-b" transform="translate(122 30)"><g class="cloud"><ellipse cx="0" cy="0" rx="11" ry="3"/><ellipse cx="-3" cy="-2.5" rx="6" ry="3.5"/><ellipse cx="4" cy="-1.5" rx="6" ry="3.2"/></g></g>
+  <path class="streak" d="M12 22h20" transform="translate(0 0)"/>
+  <path class="streak" d="M96 12h24" transform="translate(0 0)"/>
+  <path class="streak" d="M60 40h18" transform="translate(0 0)"/>
+  <path class="streak" d="M130 46h16" transform="translate(0 0)"/>
+  <ellipse class="leaf" cx="30" cy="56" rx="1.4" ry=".7" transform="rotate(30 30 56)"/>
+  <ellipse class="leaf" cx="74" cy="40" rx="1.2" ry=".6" transform="rotate(-20 74 40)"/>
+  <path class="far" d="M-120 82Q-40 66 30 76T150 72T280 78V120H-120Z"/>
+  <path class="near" d="M-120 86Q-20 76 50 83T170 81T280 85V120H-120Z"/>
+
+  <g class="runner" transform="translate(58 78)">
+    <g class="hop">
+      <g class="stride limb" transform="rotate(20)"><rect class="leg" x="-1" y="-6" width="2" height="7.2" rx="1"/></g>
+      <g class="stride b limb" transform="rotate(-24)"><rect class="leg" x="-1" y="-6" width="2" height="7.2" rx="1"/></g>
+      <path class="scarf" d="M-1.4 -12.2q-4-2.4-9-.4"/>
+      <rect class="coat" x="-2.7" y="-13" width="5.4" height="8" rx="2.2" transform="rotate(8 0 -9)"/>
+      <circle class="hair" cx="-.2" cy="-16.9" r="3.1"/>
+      <circle class="skin" cx=".9" cy="-16.2" r="2.3"/>
+      <g class="reach limb" transform="rotate(-128)"><rect class="coat" x="-.9" y="-11.6" width="1.8" height="6" rx=".9"/></g>
+      <g class="limb" transform="rotate(40)"><rect class="coat" x="-.9" y="-11.6" width="1.8" height="6" rx=".9"/></g>
+    </g>
+  </g>
+
+  <g class="clip" transform="translate(98 52)">
+    <g class="bob">
+      <g class="spin" transform="rotate(-22)">
+        <g transform="scale(.25) translate(-32 -24)">
+          <rect class="clip-body" x="6" y="8" width="52" height="12" rx="6"/>
+          <rect class="clip-body" x="10" y="18" width="6" height="22" rx="3"/>
+          <rect class="clip-body" x="20" y="18" width="6" height="27" rx="3"/>
+          <rect class="clip-body" x="29" y="18" width="6" height="27" rx="3"/>
+          <rect class="clip-body" x="38" y="18" width="6" height="27" rx="3"/>
+          <rect class="clip-body" x="48" y="18" width="6" height="22" rx="3"/>
+          <rect class="glint" x="12" y="11" width="40" height="3" rx="1.5"/>
+        </g>
+      </g>
+    </g>
+  </g>
+</svg>
+<script>
+(function () {
+  var root = document.documentElement, svg = document.querySelector("svg");
+  addEventListener("message", function (event) {
+    var m = event.data;
+    if (event.source !== parent || !m || typeof m !== "object") return;
+    if (m.scene === "state") {
+      root.classList.toggle("still", !!m.still);
+      root.classList.toggle("lite", !!m.lite);
+      root.classList.toggle("paused", !!m.paused);
+      root.classList.toggle("dark", !!m.dark);
+      svg.setAttribute("viewBox", m.lite ? "44 30 72 60" : "0 0 160 90");
+      root.classList.add("ready");
+    } else if (m.scene === "ping") {
+      parent.postMessage({ scene: "pong", frames: 0, work: 0 }, "*");
+    }
+  });
+})();
+</script>
+</body>
+</html>

@@ -32,6 +32,9 @@ pub use solver::solve;
 /// Version of the solver that produced a [`SolvedTheme`].
 pub const SOLVER_VERSION: u32 = 1;
 
+/// The most bytes of HTML a theme's scene may hold.
+pub const MAX_SCENE_BYTES: usize = 100_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scheme {
@@ -210,6 +213,11 @@ pub struct ThemeSpec {
     /// 16 MB, which the CSS shows as `var(--theme-background-image)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+    /// One self-contained HTML document of up to [`MAX_SCENE_BYTES`] bytes,
+    /// with inline script, SVG and canvas and `data:` assets only, which
+    /// Commander runs in a sandboxed frame behind its panels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
 }
 
 /// A theme's background image, kept by the hub under `theme/images/<id>`.
@@ -238,13 +246,15 @@ pub struct SolvedTheme {
     pub css: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
 }
 
 impl SolvedTheme {
     /// Whether the theme changes the page beyond its solved tokens, so only a
     /// capture can say whether its text still reads.
     pub fn paints_freely(&self) -> bool {
-        self.css.is_some() || self.background.is_some()
+        self.css.is_some() || self.background.is_some() || self.scene.is_some()
     }
 }
 

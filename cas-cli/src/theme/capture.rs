@@ -151,7 +151,7 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
     }
     let no_disk = |error: std::io::Error| unavailable(format!("could not write under {}: {error}", dir.display()), "make the hub's theme folder writable");
     std::fs::create_dir_all(&dir).map_err(no_disk)?;
-    let mut served = Served { assets, theme: None, background: None };
+    let mut served = Served { assets, theme: None, background: None, scene: None };
     let theme_query = match choice {
         ThemeChoice::Colourway(key) => format!("colourway={}", urlencoding::encode(key)),
         ThemeChoice::Custom(theme) => {
@@ -162,6 +162,7 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
                     .map_err(|error| unavailable(format!("could not read the theme's background image {}: {error}", path.display()), "preview the spec again with its background_image"))?;
                 served.background = Some((bytes, background.media_type.clone()));
             }
+            served.scene = theme.scene.clone().map(String::into_bytes);
             "theme=served".to_owned()
         }
     };
@@ -416,6 +417,8 @@ struct Served {
     assets: Assets,
     theme: Option<Vec<u8>>,
     background: Option<(Vec<u8>, String)>,
+    /// The theme's scene, served as the hub serves one: see [`respond`].
+    scene: Option<Vec<u8>>,
 }
 
 /// A loopback HTTP listener on an ephemeral port that serves [`Served`] under
@@ -484,13 +487,20 @@ fn respond(mut stream: TcpStream, served: &Served) -> std::io::Result<()> {
         }
         "preview-theme.json" => served.theme.as_deref().map(|theme| (theme, "application/json")),
         "preview-background" => served.background.as_ref().map(|(image, media_type)| (image.as_slice(), media_type.as_str())),
+        "preview-scene" => served.scene.as_deref().map(|scene| (scene, "text/html; charset=utf-8")),
         name => (served.assets)(name),
     };
     match asset {
         Some((bytes, content_type)) => {
+            // A scene runs script, so it gets the sandbox the hub gives it: no network, no Commander, framed only by this page.
+            let policy = if name == "preview-scene" {
+                format!("content-security-policy: {}\r\n", crate::hub::scene_csp(&format!("http://{}", stream.local_addr()?)))
+            } else {
+                String::new()
+            };
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncache-control: no-store\r\nx-content-type-options: nosniff\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\ncache-control: no-store\r\nx-content-type-options: nosniff\r\n{policy}connection: close\r\n\r\n",
                 bytes.len()
             )?;
             stream.write_all(bytes)
@@ -603,9 +613,22 @@ mod tests {
         assert_eq!(runs(faded.path()), 20);
     }
 
+    /// A scene alone makes a theme one that paints freely: it is photographed
+    /// and its text measured, with and without the scene, like css.
+    #[test]
+    fn a_scene_is_photographed_and_checked_like_css() {
+        let spec = serde_json::json!({"name": "Scene", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}, "scene": "<!doctype html><title>s</title>"});
+        let choice = ThemeChoice::Custom(crate::theme::solve(&serde_json::from_value(spec).unwrap()).unwrap().theme);
+        let dir = tempfile::tempdir().unwrap();
+        let shots = run(&checking_browser(dir.path(), [0; 3]), stub_assets, &dir.path().join("previews"), &choice).unwrap();
+        assert_eq!((shots.captures.len(), shots.unreadable.len()), (4, 0), "{:?}", shots.unreadable);
+        let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+        assert_eq!(runs.lines().count(), 20, "four captures, then an ink and a ground shot of each, with the scene and without");
+    }
+
     #[test]
     fn listener_serves_only_the_assets_under_commander() {
-        let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: None }).unwrap();
+        let server = SpecimenServer::start(Served { assets: stub_assets, theme: Some(b"{}".to_vec()), background: None, scene: Some(b"<p>scene</p>".to_vec()) }).unwrap();
         let get = |target: &str| {
             let mut stream = TcpStream::connect(server.addr).unwrap();
             write!(stream, "GET {target} HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
@@ -617,6 +640,11 @@ mod tests {
         assert!(found.starts_with("HTTP/1.1 200") && found.ends_with("<!doctype html>"), "{found}");
         assert!(get("/commander/preview-theme.json").ends_with("{}"));
         assert!(get("/commander/preview-background").starts_with("HTTP/1.1 404"));
+        // Only the scene carries a policy, and it is the sandbox with scripts and no way back to the page.
+        assert!(!found.contains("content-security-policy"), "{found}");
+        let scene = get("/commander/preview-scene");
+        let policy = scene.lines().find(|line| line.starts_with("content-security-policy: ")).unwrap_or_default();
+        assert!(scene.ends_with("<p>scene</p>") && policy.contains("sandbox allow-scripts;") && !policy.contains("allow-same-origin") && policy.ends_with(&format!("frame-ancestors http://{}", server.addr)), "{scene}");
         assert!(get("/commander/../etc/passwd").starts_with("HTTP/1.1 404"));
         assert!(get("/theme-specimen.html").starts_with("HTTP/1.1 404"));
     }

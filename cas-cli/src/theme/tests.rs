@@ -14,6 +14,7 @@ fn spec(canvas: &str, accent: &str) -> ThemeSpec {
         motion: Motion::default(),
         css: None,
         background_image: None,
+        scene: None,
     }
 }
 
@@ -82,6 +83,22 @@ fn amber_accent_is_refused() {
     let mut spec = spec("#F4F5F7", "#3B5BDB");
     spec.roles.light.insert(Role::Action, "#E8A33D".into());
     assert_eq!(solve(&spec).unwrap_err().code, RefusalCode::AccentReservedHue);
+}
+
+/// A scene is one bounded HTML document; it travels into the solved theme,
+/// and a theme that carries one paints freely, so only a captured preview can set it.
+#[test]
+fn a_scene_is_bounded_and_kept() {
+    let scene = |html: &str| ThemeSpec { scene: Some(html.into()), ..spec("#F4F5F7", "#3B5BDB") };
+    let kept = solve(&scene("<!doctype html><svg></svg>")).expect("a small scene solves").theme;
+    assert_eq!(kept.scene.as_deref(), Some("<!doctype html><svg></svg>"));
+    assert!(kept.paints_freely());
+    assert!(solve(&spec("#F4F5F7", "#3B5BDB")).unwrap().theme.scene.is_none());
+    let huge = "a".repeat(MAX_SCENE_BYTES + 1);
+    for refused in ["", "  \n", huge.as_str()] {
+        assert_eq!(solve(&scene(refused)).unwrap_err().code, RefusalCode::OutOfBounds, "{}", refused.len());
+    }
+    assert!(solve(&scene(&"a".repeat(MAX_SCENE_BYTES))).is_ok());
 }
 
 /// Mood sets need the operator's opt-in, wait while the operator holds the

@@ -74,6 +74,9 @@ impl Preview {
         if let Some(css) = &self.theme.css {
             theme["css"] = json!(format!("{} characters, as sent", css.chars().count()));
         }
+        if let Some(scene) = &self.theme.scene {
+            theme["scene"] = json!(format!("{} bytes, as sent", scene.len()));
+        }
         let mut summary = json!({
             "preview_id": self.preview_id,
             "valid_for_minutes": preview_ttl().num_minutes(),
@@ -263,6 +266,7 @@ impl Themes {
             motion: theme.motion,
             css: theme.css,
             background_image: None,
+            scene: theme.scene,
         })
     }
 
@@ -446,6 +450,18 @@ const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::af
 @keyframes rose-drift { to { transform: translateX(-50%); } }
 "#;
 
+/// The first scene: a steel-blue claw clip tumbling across a windy sky with a
+/// small person chasing it. It is the example a preview can start from, and
+/// the file Commander's scene rails are written against (hub-web/src/scene-layer.ts).
+const BLUSTERY_DAY_SCENE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../hub-web/scenes/claw-clip.html"));
+
+/// Panels a scene can show through: the theme's own css makes them translucent,
+/// since Commander paints nothing over a scene that the theme did not open.
+const BLUSTERY_DAY_PANELS: &str = ".conversation-context, .conversation-context > *, .conversation-heading, .conversation-composer {
+  background: color-mix(in oklab, var(--bg-panel) 60%, transparent) !important;
+}
+";
+
 /// Where each role paints, the bounds a spec must keep, and the pairs the
 /// solver guarantees, so a spec can be written without guessing.
 fn vocabulary() -> Value {
@@ -490,6 +506,7 @@ fn vocabulary() -> Value {
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
+            "scene": "optional, one self-contained HTML document of up to 100,000 bytes: inline script, CSS, SVG and canvas, with images and fonts only as data: URLs. See `scene`",
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
         },
         "css": {
@@ -504,6 +521,13 @@ fn vocabulary() -> Value {
             ],
             "rails": "Commander keeps these whatever the css says: no animation or transition under reduced motion or when the theme's pace is still; animations pause while the tab is hidden; on a phone, keyframes that animate anything but transform and opacity are dropped; the open needs-you card and the status colours keep their own colours.",
             "checked": "preview photographs the page with and without the css and measures every line of text; text the css leaves below its floor refuses the preview with render_unreadable, naming the lines. A theme with css or an image can only be set from a preview that was captured.",
+        },
+        "scene": {
+            "what": "A live picture behind the panels: people, things, weather. Commander frames the document at the size of the window, behind the page, where it takes no click or key and is hidden from screen readers. It shows only where the theme's css made a panel translucent, so write that css too.",
+            "sandbox": "Scripts only: no network, no cookies or storage, no access to Commander, no popups and no navigation. Only data: images and fonts load; a fetch, a link or a second page does nothing, and a scene that navigates itself is removed.",
+            "messages": "Commander posts {scene: \"state\", still, lite, paused, dark} to the scene when it loads and whenever one of them changes, and {scene: \"ping\"} every second. Answer a ping with parent.postMessage({scene: \"pong\", frames, work}, \"*\"): frames drawn and milliseconds spent drawing since your last pong. Ignore any message whose event.source is not parent.",
+            "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
+            "checked": "The captures include the scene's still frame, and every line of text is measured with the scene present and again without it; text the scene leaves below its floor refuses the preview with render_unreadable. A theme with a scene can only be set from a preview that was captured.",
         },
         "contrast": {
             "pairs": pairs,
@@ -525,6 +549,15 @@ fn vocabulary() -> Value {
             "shadow": "soft",
             "motion": {"pace": "standard", "easing": "gentle", "effects": ["crossfade"]},
             "css": ROSE_WAVES,
+        },
+        "example_with_scene": {
+            "name": "Blustery day",
+            "seeds": {"canvas": "#E4EBF1", "accent": "#2F6A9A"},
+            "radius": {"container": 14, "control": 8, "tag": 4},
+            "shadow": "soft",
+            "motion": {"pace": "standard", "easing": "gentle", "effects": ["crossfade"]},
+            "css": BLUSTERY_DAY_PANELS,
+            "scene": BLUSTERY_DAY_SCENE,
         },
     })
 }
@@ -603,6 +636,27 @@ mod tests {
         let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(37)).unwrap();
         assert_eq!(set["seen_captures"], true);
         assert_eq!(themes.read(at(37)).unwrap()["current"]["choice"]["custom"]["css"], ROSE_WAVES);
+    }
+
+    /// The scene the vocabulary offers is a spec that previews as written, and
+    /// like css it is set only from a preview that was photographed.
+    #[test]
+    fn the_example_scene_previews_as_written_and_is_never_set_unseen() {
+        let temp = tempfile::tempdir().unwrap();
+        let themes = Themes::new(temp.path());
+        let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
+        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable: Vec::new() });
+        let example = vocabulary()["example_with_scene"].clone();
+
+        let unseen = themes.preview_with(example.clone(), at(0), no_browser).unwrap();
+        assert_eq!(unseen.summary()["theme"]["scene"], format!("{} bytes, as sent", BLUSTERY_DAY_SCENE.len()));
+        assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(1))), RefusalCode::PreviewRequired);
+
+        let seen = themes.preview_with(example, at(2), looked).unwrap();
+        assert_eq!(seen.preview_id, unseen.preview_id);
+        let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(3)).unwrap();
+        assert_eq!(set["seen_captures"], true);
+        assert_eq!(themes.read(at(3)).unwrap()["current"]["choice"]["custom"]["scene"], BLUSTERY_DAY_SCENE);
     }
 
     #[test]

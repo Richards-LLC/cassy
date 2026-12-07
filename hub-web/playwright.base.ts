@@ -96,13 +96,14 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: "journeys/**",
+      testIgnore: ["journeys/**", "scene-sandbox.spec.ts"],
       use: { ...devices["Desktop Chrome"] },
     },
     {
       name: "journeys",
-      testDir: "./e2e/journeys",
-      testMatch: "**/*.journey.ts",
+      testDir: "./e2e",
+      // The real-HTTP scene boundary must execute in the existing CI shards.
+      testMatch: ["**/*.journey.ts", "**/scene-sandbox.spec.ts"],
       testIgnore: "real-hub.journey.ts", // Requires the separately registered disposable real hub.
       fullyParallel: false,
       timeout: 60_000,

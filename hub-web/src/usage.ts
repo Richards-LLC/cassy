@@ -44,6 +44,7 @@ export const USAGE_ACTIONS = {
   "worker.timeline": "HUB-J25",
   "team.open": "HUB-J26",
   "crown.bestow": "HUB-J28",
+  "pairing.create": "HUB-J29",
 } as const;
 
 export type UsageAction = keyof typeof USAGE_ACTIONS;

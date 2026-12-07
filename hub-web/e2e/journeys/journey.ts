@@ -7,8 +7,10 @@
 // scripts/journey-eval.sh keeps one passing trace per bundle for qa_evidence,
 // keeps failed or incomplete diagnostics, and writes bundle.json (producer
 // "journey"). Redundant passing traces are discarded.
-import { test as base, errors, expect, type Page } from "@playwright/test";
+import { test as base, errors, expect, type Page, type Response } from "@playwright/test";
 import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HubDouble, type DoubleOptions } from "./hub-double";
@@ -44,7 +46,11 @@ if (CAPTURE_HTML_BYTES !== undefined && (!Number.isSafeInteger(CAPTURE_HTML_BYTE
   throw new Error("JOURNEY_CAPTURE_MAX_HTML_BYTES must be a positive integer");
 }
 
-type Stage = { title: string; slug: string; ms: number; screenshot?: string };
+type Stage = { title: string; slug: string; ms: number; screenshot?: string; capture?: {
+  url: string; state: string; sha256: string; generatedAt: string;
+  scheme: string; viewport: { width: number; height: number };
+  source_sha: string; dist_sha256: string; observedAssets: { index: string; main: string };
+} };
 
 export type Journey = {
   id: string;
@@ -133,6 +139,13 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
     const dir = part ? join(root, id, "parts", part) : join(root, id);
     claimReceiptDirectory(dir, testInfo.title, identity);
     const stages: Stage[] = [];
+    let documentResponse: Response | undefined;
+    const scripts = new Map<string, Response>();
+    page.on("response", (response) => {
+      if (!response.ok()) return;
+      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) documentResponse = response;
+      if (response.request().resourceType() === "script") scripts.set(response.url(), response);
+    });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const viewport = page.viewportSize() ?? { width: 1280, height: 800 };
@@ -163,7 +176,32 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
           } else {
             await captureStageScreenshot(page, join(dir, screenshot), CAPTURE_MASK, CAPTURE_HTML_BYTES);
           }
-          stages.push({ title, slug: slug(title), ms, screenshot });
+          // Hash the bytes this page actually loaded, including after a reload. The
+          // server headers bind those bytes to journey-eval's verified snapshot.
+          const entry = await page.evaluate(() => [...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map(script => script.src));
+          const main = entry.length === 1 ? scripts.get(entry[0]) : undefined;
+          let capture: Stage["capture"];
+          if (documentResponse && main) {
+            const document = documentResponse;
+            const headers = document.headers();
+            const source = headers["x-cassy-source-sha"];
+            const dist = headers["x-cassy-dist-sha256"];
+            if (source && dist && main.headers()["x-cassy-source-sha"] === source && main.headers()["x-cassy-dist-sha256"] === dist
+              && new URL(main.url()).origin === new URL(document.url()).origin
+              && document.url().split("#")[0] === page.url().split("#")[0]) {
+              const hash = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+              capture = {
+                url: page.url(), state: `step-${stages.length + 1}`,
+                sha256: hash(await readFile(join(dir, screenshot))),
+                generatedAt: new Date(performance.timeOrigin + performance.now()).toISOString(),
+                scheme: await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+                viewport: page.viewportSize() ?? viewport,
+                source_sha: source, dist_sha256: dist,
+                observedAssets: { index: hash(await document.body()), main: hash(await main.body()) },
+              };
+            }
+          }
+          stages.push({ title, slug: slug(title), ms, screenshot, ...(capture ? { capture } : {}) });
         }, { subtitle: id });
       },
       async hub(options) {
@@ -189,7 +227,7 @@ export const test = base.extend<{ journey: Journey; journeyPlatform: JourneyPlat
     try { ariaJson = await page.locator("body").ariaSnapshotJSON(); } catch (error) { ariaJson = { error: String(error) }; }
     writeFileSync(join(dir, "final.aria.json"), JSON.stringify(ariaJson, null, 2) + "\n");
     if (RECORD) await test.step("Finalize journey recording", () => page.screencast.stop().catch(() => undefined));
-    const status = testInfo.status === "passed" && errors.length === 0 ? "PASS" : "FAIL";
+    const status = testInfo.status === "passed" && testInfo.expectedStatus === "passed" && errors.length === 0 && frames.length === 0 ? "PASS" : "FAIL";
     writeFileSync(join(dir, "result.json"), JSON.stringify({
       id,
       title: testInfo.title.replace(/^[A-Z]+-J[0-9]+\s*/, ""),

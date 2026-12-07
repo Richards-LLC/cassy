@@ -172,7 +172,9 @@ impl Walk {
     /// The candidate, assets and carry a strict production ledger attests: a base sweep of the
     /// walk matrix with a PASS row citing one of its frames, and for each affected journey its own
     /// sweep (`walk/<journey>/`) of the matrix at states `step-1..step-<steps>` with a PASS row for
-    /// the journey citing one of its frames. Every sweep came from one served candidate.
+    /// the journey citing one of its frames. A passing native journey may supply its own frame
+    /// instead, bound to the same candidate and observed entry assets. Every route sweep came
+    /// from one served candidate.
     pub(super) fn validate(
         self, root: &Path, head: &str, body: &str, ledger: &Path, report: &Report,
     ) -> Result<Option<ValidatedWalk>, String> {
@@ -199,8 +201,13 @@ impl Walk {
         if passing_rows(&dir, report, &base.captures).is_empty() {
             return Err(refused("at least one PASS row must cite a capture of the changed state from this candidate's browser run".into()));
         }
+        let native = if self.journeys.keys().any(|id| !self.template_journeys.contains(id)) {
+            crate::qa_evidence::batch_journey_captures(&dir, not_before, head).map_err(&refused)?
+        } else { Vec::new() };
         for (journey, steps) in &self.journeys {
             if self.template_journeys.contains(journey) { continue; }
+            if native.iter().any(|(id, capture)| id == journey
+                && passing_rows(&dir, report, std::slice::from_ref(capture)).contains(&journey.as_str())) { continue; }
             if !journey.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
                 return Err(refused(format!("journey {journey} cannot name a sweep directory")));
             }

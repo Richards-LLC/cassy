@@ -121,6 +121,43 @@ describe("supervisor slash commands", () => {
     expect(run).not.toHaveBeenCalled();
     commands.dispose();
   });
+  it("sends a ! line to Claude as one shell frame, refuses it naming any other harness, and keeps the output card (cas-4039)", async () => {
+    const enter = (input: HTMLTextAreaElement, text: string) => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      input.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    };
+    for (const [harness, typed, refusal] of [["claude", "! cas hub pair --origin https://hub.example ", ""], ["codex", "!echo hi", "codex"], ["claude", "!", "Type a command"], ["claude", "!echo hi\nwhoami", "one line"]] as const) {
+      document.body.innerHTML = '<section><textarea></textarea></section>';
+      const input = document.querySelector("textarea")!;
+      const run = vi.fn();
+      const commands = commandComposer(harness, run);
+      commands.mount(input);
+      enter(input, typed);
+      if (typed.startsWith("! cas")) {
+        await vi.waitFor(() => expect(input.value).toBe(""));
+        expect(confirmation()).toBeNull();
+        expect(run).toHaveBeenCalledExactlyOnceWith({ SupervisorCommand: { client_ref: expect.any(String), command: "shell", confirmed: false, input: "cas hub pair --origin https://hub.example" } });
+      } else {
+        expect(run).not.toHaveBeenCalled();
+        expect(input.value).toBe(typed);
+        expect(document.querySelector('[role="status"]')?.textContent).toContain(refusal);
+      }
+    }
+    // The output is the point of a ! line: its card stays, titled for the line, with the output open.
+    const receipt: CommandReceipt = { client_ref: "cmd-1", command: "shell", phase: "observed", detail: "The harness ran the shell command. Its output is below.", output: "hi", interactive: false };
+    const settled = vi.fn();
+    const session = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, send: () => true, changed: () => {}, settled });
+    await session.run("shell", false);
+    session.receive({ ...receipt, client_ref: [...session.receipts.keys()][0]! });
+    expect(settled).not.toHaveBeenCalled();
+    expect(session.visibleReceipts).toHaveLength(1);
+    const card = commandReceiptNode(receipt);
+    expect(card.querySelector("strong")?.textContent).toBe("! command · Observed");
+    expect(card.querySelector("details")?.open).toBe(true);
+  });
   it("filters command suggestions but submits only an exact supported command", async () => {
     document.body.innerHTML = '<section><textarea aria-label="Message"></textarea></section>';
     const input = document.querySelector("textarea")!;

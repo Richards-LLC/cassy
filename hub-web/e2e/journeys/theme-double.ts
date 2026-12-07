@@ -47,6 +47,12 @@ export class ThemeDouble {
 
   get current(): AppliedTheme | null { return this.state.current; }
 
+  /** The scene stored with the theme `id` (the hub's ThemeStore::scene). */
+  scene(id: string): string | undefined {
+    const choice = this.state.history.find(item => item.id === id)?.choice;
+    return choice && "custom" in choice ? choice.custom.scene : undefined;
+  }
+
   /** An agent's `theme set`: a solved custom theme, applied under `author`. */
   agentSets(theme: SolvedTheme, author: Author, intent: Intent = "requested"): void {
     this.set({ custom: theme }, `custom:${theme.name}`, author, intent);

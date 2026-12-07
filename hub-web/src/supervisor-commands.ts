@@ -3,7 +3,7 @@ import { menuList, watchMenu } from "./menu";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 
 /** Fixed semantic controls; the hub and daemon independently enforce this list. */
-export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp";
+export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp" | "shell";
 export type CommandKey = "previous" | "next" | "select" | "cancel";
 export interface CommandReceipt {
   client_ref: string;
@@ -50,6 +50,8 @@ interface CommandIntent {
   command: SupervisorCommand;
   phase: "confirming" | "sending" | "failed";
   draft?: string;
+  /** The text after `!`: the one line a command carries. Never stored on a receipt. */
+  input?: string;
   focus?: "cancel" | "confirm";
   message?: string;
 }
@@ -220,6 +222,7 @@ export class SlashCommands {
   }
   /** Claim only exact supported command tokens; other text uses the normal send. */
   submit(): boolean {
+    if (this.input.value.startsWith("!")) return this.submitShell();
     // The normal composer trims chat text; /mcp must stay semantic even
     // when pasted with surrounding whitespace, rather than open Claude's menu.
     const trimmed = this.input.value.trim();
@@ -234,6 +237,22 @@ export class SlashCommands {
     if (this.options.unavailable()) return true;
     const supported = commandsForHarness(this.options.harness()).find(item => item.id === command.id);
     if (text.trimEnd() === token && supported) this.choose(supported);
+    return true;
+  }
+  /** `! <command>` runs in the harness's own shell mode, as typed at the pane (cas-4039). */
+  private submitShell(): boolean {
+    const intent = this.options.session.intent;
+    if (intent && intent.phase !== "failed") return true;
+    if (intent) this.close();
+    this.mountAtComposer(); this.escaped = false; this.open = true; this.sync();
+    if (this.options.unavailable()) return true;
+    const line = this.input.value.slice(1).trim();
+    const harness = this.options.harness();
+    const refusal = harness !== "claude" ? `A ! command needs Claude Code's shell mode. This supervisor runs ${harness ?? "an unknown harness"}.`
+      : !line ? "Type a command after the !."
+      : /[\r\n]/.test(line) ? "A ! command is one line." : undefined;
+    if (refusal) { this.panel.replaceChildren(); this.notice(refusal); return true; }
+    this.options.session.choose("shell", false, "composer", this.input.value, line);
     return true;
   }
   private watch(): void {
@@ -304,14 +323,14 @@ function canCloseUnconfirmedUsage(receipt: CommandReceipt): boolean {
 export function commandReceiptNode(receipt: CommandReceipt, step?: (key: CommandKey) => void, dismiss?: () => void): HTMLElement {
   const row = document.createElement("article"); row.className = "supervisor-command-receipt"; row.dataset.phase = receipt.phase;
   if (!receipt.interactive && !receipt.output && !canCloseUnconfirmedUsage(receipt)) row.classList.add("command-status");
-  const title = document.createElement("strong"); title.textContent = `/${receipt.command} · ${{ queued: "Queued", submitted: "Requested", observed: "Observed", refused: "Not sent", unconfirmed: "Unconfirmed", cancelled: "Cancelled" }[receipt.phase]}`;
+  const title = document.createElement("strong"); title.textContent = `${receipt.command === "shell" ? "! command" : `/${receipt.command}`} · ${{ queued: "Queued", submitted: "Requested", observed: "Observed", refused: "Not sent", unconfirmed: "Unconfirmed", cancelled: "Cancelled" }[receipt.phase]}`;
   const detail = document.createElement("p"); detail.textContent = receipt.detail;
   row.append(title, detail);
   if (receipt.command === "mcp" && (receipt.phase === "queued" || receipt.phase === "submitted")) title.prepend(reloadWaitNode(row.ownerDocument));
   if (receipt.output) {
     const details = document.createElement("details"); const summary = document.createElement("summary"); summary.textContent = "Harness output";
     const output = document.createElement("pre"); output.textContent = receipt.output;
-    details.append(summary, output); row.append(details);
+    details.open = receipt.command === "shell"; details.append(summary, output); row.append(details);
   }
   if ((receipt.interactive || canCloseUnconfirmedUsage(receipt)) && step) {
     const actions = receipt.command === "model" ? ["previous", "next", "select", "cancel"] as const : ["cancel"] as const;
@@ -372,16 +391,18 @@ const COMMAND_OUTCOME_WINDOW_MS = 95_000;
 // Finish can outlast the short confirmation window. Keep read-only recovery
 // within the daemon's ten-minute receipt retention; never resubmit the command.
 const FINISH_OUTCOME_WINDOW_MS = 10 * 60_000;
+/** Finish and a `!` line can outlast the short window; their daemon still observes them. */
+function outlastsWindow(command: SupervisorCommand): boolean { return command === "finish" || command === "shell"; }
 function awaitsCommandOutcome(receipt: CommandReceipt): boolean {
   return receipt.phase === "queued" || receipt.phase === "submitted"
-    || receipt.command === "finish" && receipt.phase === "unconfirmed";
+    || outlastsWindow(receipt.command) && receipt.phase === "unconfirmed";
 }
 /** The daemon's prefix on an error it answers a supervisor command with (`CommanderControl::error_prefix`). */
 export const COMMAND_ERROR_PREFIX = "supervisor command failed:";
 /** A finished command needs no card: its one-line outcome clears itself (cas-95ea).
- * Usage stays, because its card carries the harness readout the operator asked for. */
+ * Usage and a `!` line stay, because their card carries the output the operator asked for. */
 function settlesToToast(receipt: CommandReceipt): boolean {
-  return receipt.phase === "observed" && !receipt.interactive && receipt.command !== "usage";
+  return receipt.phase === "observed" && !receipt.interactive && receipt.command !== "usage" && receipt.command !== "shell";
 }
 /** One conversation owns its mutations and polls only for their outcomes. */
 export class SupervisorCommandSession {
@@ -390,9 +411,9 @@ export class SupervisorCommandSession {
     if (this.currentIntent && this.currentIntent.birth !== this.options.birth?.()) this.currentIntent = undefined;
     return this.currentIntent;
   }
-  choose(command: SupervisorCommand, needsConfirmation: boolean, origin: CommandOrigin, draft?: string): void {
+  choose(command: SupervisorCommand, needsConfirmation: boolean, origin: CommandOrigin, draft?: string, input?: string): void {
     if (this.intent) return;
-    const intent: CommandIntent = { birth: this.options.birth?.(), origin, command, draft, phase: "confirming" };
+    const intent: CommandIntent = { birth: this.options.birth?.(), origin, command, draft, input, phase: "confirming" };
     this.currentIntent = intent;
     if (needsConfirmation) this.options.changed();
     else void this.sendIntent(intent, false);
@@ -475,7 +496,7 @@ export class SupervisorCommandSession {
     const changed = this.options.unavailable(); if (changed) throw new Error(changed);
     const ref = `cmd-${crypto.randomUUID()}`;
     this.receipts.set(ref, { client_ref: ref, command, phase: "submitted", detail: "Command requested; harness execution is not confirmed yet.", output: "", interactive: false });
-    if (!this.options.send({ SupervisorCommand: { client_ref: ref, command, confirmed } })) {
+    if (!this.options.send({ SupervisorCommand: { client_ref: ref, command, confirmed, ...(command === "shell" ? { input: intent?.input } : {}) } })) {
       this.receipts.delete(ref); throw new Error("The command was not sent. Try again once connected.");
     }
     this.clearRefusals(command, false);
@@ -606,7 +627,7 @@ export class SupervisorCommandSession {
       if ((cancelling || receipt.phase !== "queued") && elapsed > COMMAND_OUTCOME_WINDOW_MS) {
         if (cancelling) { this.reject(ref, "Cancellation was not confirmed; reading the command outcome."); return; }
         if (receipt.phase !== "unconfirmed") this.reject(ref, "Harness execution was not observed. Check Raw output before running another command.");
-        if (receipt.command !== "finish" || elapsed > FINISH_OUTCOME_WINDOW_MS) { this.stopPoll(ref); return; }
+        if (!outlastsWindow(receipt.command) || elapsed > FINISH_OUTCOME_WINDOW_MS) { this.stopPoll(ref); return; }
       }
       this.options.send({ SupervisorCommandStatus: { client_ref: ref } });
       this.polls.set(ref, setTimeout(read, receipt.phase === "unconfirmed" ? 5_000 : 1_000));

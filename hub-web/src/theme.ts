@@ -5,6 +5,7 @@
  * cas-cli/src/theme/store.rs; nothing here redefines it.
  */
 import { colourwayPreference, COLOURWAYS, DEFAULT_COLOURWAY, isColourway, setColourway, setCustomTheme, type Colourway } from "./scheme";
+import { mountScene, type SceneLayer } from "./scene-layer";
 import { paintThemeBackground, type ThemeLook } from "./theme-css";
 import { allowedProperty, customActive, ROLES, type Role, type ThemeProperties } from "./theme-paint";
 import { EASINGS, OVERLAYS, PACES, parseParts, parseSurface, partsCss, surfaceProperties, type PartsMap, type SurfaceMap } from "./theme-surface";
@@ -24,6 +25,8 @@ export interface SolvedTheme {
   parts?: PartsMap;
   css?: string;
   background?: { id: string; media_type: string };
+  /** One self-contained HTML document the hub serves to a sandboxed frame behind the panels (cas-0625). */
+  scene?: string;
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
 export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string }
@@ -63,15 +66,17 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   if (typeof value.solver !== "number" || typeof name !== "string" || name.length < 1 || name.length > 40 || /[\u0000-\u001f]/.test(name)) return undefined;
   if (!light || !dark || !isKey(OVERLAYS, shadow) || !isKey(PACES, motion.pace) || !isKey(EASINGS, motion.easing) || !Array.isArray(motion.effects)) return undefined;
   if (!radii.every(px => allowedProperty("--radius-tag", `${px}px`) && Number.isInteger(px))) return undefined;
-  const { css, background, surface, parts } = value;
+  const { css, background, surface, parts, scene } = value;
   if (surface !== undefined && !parseSurface(surface)) return undefined;
   if (parts !== undefined && !parseParts(parts)) return undefined;
   if (css !== undefined && (typeof css !== "string" || css.length > 100_000)) return undefined;
+  if (scene !== undefined && (typeof scene !== "string" || scene.length > 100_000)) return undefined;
   if (background !== undefined && !(isRecord(background) && typeof background.id === "string" && /^[0-9a-f]{16}$/.test(background.id) && typeof background.media_type === "string")) return undefined;
   return {
     ...(surface === undefined ? {} : { surface: surface as SurfaceMap }),
     ...(parts === undefined ? {} : { parts: parts as PartsMap }),
     ...(css === undefined ? {} : { css }),
+    ...(scene === undefined ? {} : { scene }),
     ...(background === undefined ? {} : { background: { id: background.id as string, media_type: background.media_type as string } }),
     solver: value.solver, name, light, dark, shadow,
     radius: { container: radii[0] as number, control: radii[1] as number, tag: radii[2] as number },
@@ -147,6 +152,8 @@ export interface ThemeHost {
   hubs(): string[];
   read(hub: string): Promise<unknown>;
   image(hub: string, id: string): Promise<Blob>;
+  /** A short-lived URL on that machine for the theme's scene, or undefined when it has none. */
+  scene(hub: string, id: string): Promise<string | undefined>;
   write(hub: string, body: Record<string, unknown>): Promise<unknown>;
   revert(hub: string, to: "previous" | "default"): Promise<unknown>;
   library(hub: string, signal: AbortSignal): Promise<unknown>;
@@ -185,11 +192,13 @@ export interface ThemeSnapshot {
   /** Reachable machines: with none, a choice applies on this device only. */
   hubs: number;
   canRevert: boolean;
+  /** The scene overran its budget or stopped answering and was taken away: the header says so. */
+  scenePaused: boolean;
 }
 
 /** The operator's last choice on this device, held until every reachable machine has it. */
 interface Pending { colourway: Colourway; viaRevert: boolean; at: number; /** Machines that took it, and their `set_at` right after. */ done: Map<string, string | null> }
-const DEFAULT_LOOK: AppliedTheme = { id: DEFAULT_COLOURWAY, choice: { colourway: DEFAULT_COLOURWAY }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: new Date(0).toISOString() };
+export const DEFAULT_LOOK: AppliedTheme = { id: DEFAULT_COLOURWAY, choice: { colourway: DEFAULT_COLOURWAY }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: new Date(0).toISOString() };
 
 export class ThemeController {
   private readonly states = new Map<string, ThemeState>();
@@ -197,6 +206,9 @@ export class ThemeController {
   private pending?: Pending;
   private painted?: string;
   private shown?: AppliedTheme;
+  private scene?: SceneLayer;
+  private scenePaused = false;
+  private sceneRun = 0;
   constructor(private readonly host: ThemeHost) {}
 
   onChange(listener: () => void): () => void {
@@ -208,7 +220,7 @@ export class ThemeController {
     const reference = this.reference();
     return {
       look: this.shown, history: reference?.history ?? [], owner: reference?.owner ?? "open", moodThemes: reference?.mood_themes ?? false,
-      hubs: this.host.hubs().length, canRevert: (reference?.history.length ?? 0) > 1,
+      hubs: this.host.hubs().length, canRevert: (reference?.history.length ?? 0) > 1, scenePaused: this.scenePaused,
     };
   }
 
@@ -360,11 +372,23 @@ export class ThemeController {
     const crossfade = this.painted !== undefined && "custom" in applied.choice && applied.choice.custom.motion.effects.includes("crossfade");
     this.painted = key;
     paintThemeBackground(undefined);
+    // A look change ends any scene, mounted or still being fetched: Revert and every other theme leave none behind.
+    const run = ++this.sceneRun;
+    this.scene?.remove();
+    this.scene = undefined;
+    this.scenePaused = false;
     if (!("custom" in applied.choice)) return setColourway(applied.choice.colourway);
-    const { background } = applied.choice.custom;
+    const { background, motion, scene } = applied.choice.custom;
     setCustomTheme(themeProperties(applied.choice.custom), crossfade, themeLook(applied.choice.custom));
     const hub = this.leader()?.hub;
-    if (!background || !hub) return;
+    if (!hub) return;
+    if (scene !== undefined) {
+      void this.host.scene(hub, applied.id).then(url => {
+        if (!url || this.sceneRun !== run) return;
+        this.scene = mountScene(url, { still: motion.pace === "still", onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
+      }, () => undefined);
+    }
+    if (!background) return;
     void this.host.image(hub, background.id).then(image => { if (this.painted === key) paintThemeBackground(URL.createObjectURL(image)); }, () => undefined);
   }
 

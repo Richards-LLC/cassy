@@ -1,3 +1,0 @@
-### Added — Skills
-
-- **`cas-text-audit` runs the agent-text audit in any project** — Was: finding out which AGENTS.md lines, rules, skills and spec docs earn their context meant redoing the prose-versus-checks analysis by hand, with no fixed order or prune rule. Now: the builtin skill walks four phases (inventory every agent-facing file and classify each claim as restates-code, enforceable or judgment; turn enforceable claims into checks with negative controls and delete the prose; run the blinded A/B/C ablation with `scripts/text-ablation.py` under the pre-registered prune rule; publish the scorecard and delete what the rule drops). `cas-writing-for-agents` and `cas-test-audit` now point to it for audits.

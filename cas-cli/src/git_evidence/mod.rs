@@ -9,6 +9,9 @@
 pub(crate) mod measurement;
 
 use measurement::CommandExt as _;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 /// A `git` command, reported to the daemon's blocking-call guard when it is
 /// built on an io or control lane (factory loop v2 §6.6, cas-6931).
@@ -85,7 +88,7 @@ pub(crate) fn resolve_ref_commit_sha(
     let out = lane_git()
         .args(["rev-parse", "--verify", &commit])
         .current_dir(repo_path)
-        .output()
+        .measurement_output()
         .ok()?;
     if !out.status.success() {
         return None;
@@ -120,13 +123,117 @@ pub(crate) fn git_commit_is_ancestor(
     commit: &str,
     descendant: &str,
 ) -> bool {
-    lane_git()
+    let key = ancestry_key(repo_path, commit, descendant);
+    if let Some(answer) = key.as_ref().and_then(remembered_ancestry) {
+        return answer;
+    }
+    let answer = probe_ancestry(repo_path, commit, descendant);
+    if let (Some(key), Some(answer)) = (key, answer) {
+        remember_ancestry(key, answer);
+    }
+    answer.unwrap_or(false)
+}
+
+/// `git merge-base --is-ancestor`: `Some` only when git answered (exit 0 or 1).
+fn probe_ancestry(repo_path: &std::path::Path, commit: &str, descendant: &str) -> Option<bool> {
+    #[cfg(test)]
+    ANCESTRY_PROBES.set(ANCESTRY_PROBES.get() + 1);
+    let status = lane_git()
         .arg("-C")
         .arg(repo_path)
         .args(["merge-base", "--is-ancestor", commit, descendant])
         .measurement_status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .ok()?;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
+type AncestryKey = (PathBuf, String, String);
+
+thread_local! {
+    static ANCESTRY: RefCell<Option<HashMap<AncestryKey, bool>>> = const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static ANCESTRY_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Ancestry probes spawned on this thread, for tests that bound them.
+#[cfg(test)]
+pub(crate) fn ancestry_probes() -> usize {
+    ANCESTRY_PROBES.get()
+}
+
+/// Ancestry answers kept for one task close (cas-9184).
+///
+/// Every gate that walks a batch delivery re-asks the same commit pairs: one
+/// close spawned 780 probes for 65 distinct pairs, 38 s of its 53 s budget.
+/// Between two commit ids the answer cannot change, so a close keeps them.
+/// A name is resolved to its id on every call, so a moved ref never reads a
+/// stale answer, and a git failure is never kept. The answers live on the
+/// polling thread only while [`AncestryMemo::enter`] is held, so hold it for
+/// one poll, never across an await.
+#[derive(Default)]
+pub(crate) struct AncestryMemo(HashMap<AncestryKey, bool>);
+
+pub(crate) struct AncestryScope<'a> {
+    memo: &'a mut AncestryMemo,
+    outer: Option<HashMap<AncestryKey, bool>>,
+}
+
+impl AncestryMemo {
+    pub(crate) fn enter(&mut self) -> AncestryScope<'_> {
+        let mine = std::mem::take(&mut self.0);
+        let outer = ANCESTRY.with_borrow_mut(|slot| slot.replace(mine));
+        AncestryScope { memo: self, outer }
+    }
+}
+
+impl Drop for AncestryScope<'_> {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
+        let mine = ANCESTRY.with_borrow_mut(|slot| std::mem::replace(slot, outer));
+        self.memo.0 = mine.unwrap_or_default();
+    }
+}
+
+/// The memo key, or `None` outside a scope or when a name does not resolve.
+fn ancestry_key(
+    repo_path: &std::path::Path,
+    commit: &str,
+    descendant: &str,
+) -> Option<AncestryKey> {
+    if ANCESTRY.with_borrow(Option::is_none) {
+        return None;
+    }
+    Some((
+        repo_path.to_path_buf(),
+        commit_id(repo_path, commit)?,
+        commit_id(repo_path, descendant)?,
+    ))
+}
+
+fn commit_id(repo_path: &std::path::Path, name: &str) -> Option<String> {
+    if matches!(name.len(), 40 | 64) && name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Some(name.to_ascii_lowercase());
+    }
+    resolve_ref_commit_sha(repo_path, name)
+}
+
+fn remembered_ancestry(key: &AncestryKey) -> Option<bool> {
+    ANCESTRY.with_borrow(|memo| memo.as_ref()?.get(key).copied())
+}
+
+fn remember_ancestry(key: AncestryKey, answer: bool) {
+    ANCESTRY.with_borrow_mut(|memo| {
+        if let Some(memo) = memo {
+            memo.insert(key, answer);
+        }
+    });
 }
 
 /// Number of parents of `commit`, or 0 when git cannot answer.
@@ -377,4 +484,91 @@ pub(crate) fn git_text(repo: &std::path::Path, args: &[&str]) -> Option<String> 
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git(repo: &std::path::Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .env("GIT_AUTHOR_NAME", "CAS Test")
+            .env("GIT_AUTHOR_EMAIL", "cas@example.test")
+            .env("GIT_COMMITTER_NAME", "CAS Test")
+            .env("GIT_COMMITTER_EMAIL", "cas@example.test")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    /// cas-9184: a close re-asked git for the same pair hundreds of times.
+    /// Inside a memo each pair costs one probe, a moved ref is read afresh and
+    /// a question git cannot answer is asked again, never remembered.
+    #[test]
+    fn ancestry_memo_keeps_commit_pair_answers_not_moved_refs_or_failures_cas_9184() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        let base = git(repo, &["rev-parse", "HEAD"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "tip"]);
+        let tip = git(repo, &["rev-parse", "HEAD"]);
+        git(repo, &["switch", "-q", "-c", "side", &base]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "side"]);
+        let side = git(repo, &["rev-parse", "HEAD"]);
+        git(repo, &["switch", "-q", "main"]);
+        let missing = "0".repeat(40);
+        let ask = |commit: &str, descendant: &str| git_commit_is_ancestor(repo, commit, descendant);
+        let probes_during = |work: &dyn Fn()| {
+            let before = ancestry_probes();
+            work();
+            ancestry_probes() - before
+        };
+
+        // Control: with no memo every call spawns git.
+        assert_eq!(
+            probes_during(&|| assert!(ask(&base, &tip) && ask(&base, &tip))),
+            2
+        );
+
+        let mut memo = AncestryMemo::default();
+        {
+            let _scope = memo.enter();
+            // Yes and no are both kept: four calls, two probes.
+            let kept = probes_during(&|| {
+                assert!(ask(&base, &tip) && ask(&base, &tip));
+                assert!(!ask(&side, &tip) && !ask(&side, &tip));
+            });
+            assert_eq!(kept, 2);
+            // A name is not a key: `main` moves, the answer follows it.
+            assert!(!ask(&side, "main"));
+            git(
+                repo,
+                &["merge", "-q", "--no-ff", "side", "-m", "merge side"],
+            );
+            assert!(ask(&side, "main"));
+            // Git failing to answer is not an answer.
+            assert_eq!(
+                probes_during(&|| assert!(!ask(&missing, &tip) && !ask(&missing, &tip))),
+                2
+            );
+        }
+        // Leaving the scope stops the memo from answering...
+        assert_eq!(probes_during(&|| assert!(ask(&base, &tip))), 1);
+        // ...and entering it again (the next poll of the same close) restores the answers.
+        let _scope = memo.enter();
+        assert_eq!(
+            probes_during(&|| assert!(ask(&base, &tip) && !ask(&side, &tip))),
+            0
+        );
+    }
 }

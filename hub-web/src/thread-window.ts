@@ -29,7 +29,7 @@ export class ThreadWindow {
         const text = turn.event.kind === "send" ? turn.event.value.text : turn.event.value.message;
         const lines = Math.max(text.split("\n").length, Math.ceil(text.length / 60));
         return height + 80 + lines * 24;
-      }, 0) : item.type === "coalesce" ? 100 : 40;
+      }, 0) : item.type === "coalesce" ? 100 : item.type === "pairing" ? 420 : 40;
       this.offsets.push(this.offsets.at(-1)! + (this.heights.get(item.key) ?? estimate));
     }
     const total = this.offsets.at(-1)!;

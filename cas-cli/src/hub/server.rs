@@ -78,6 +78,8 @@ pub struct HubState<R: SessionReadModel> {
     artifact_cloud_client: Option<crate::artifacts::cloud::ArtifactUploadClient>,
     /// Visual reply page tickets (cas-3aff).
     pages: super::visual_pages::PageTickets,
+    /// Theme scene tickets, apart from `pages` so one can't open the other.
+    scenes: super::visual_pages::PageTickets,
     #[cfg(test)]
     artifact_stream_clock: Option<Arc<dyn Fn() -> Instant + Send + Sync>>,
 }
@@ -106,6 +108,7 @@ impl<R: SessionReadModel> HubState<R> {
             #[cfg(test)]
             artifact_cloud_client: None,
             pages: super::visual_pages::PageTickets::default(),
+            scenes: super::visual_pages::PageTickets::default(),
             #[cfg(test)]
             artifact_stream_clock: None,
         }
@@ -222,6 +225,8 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route("/v1/theme/library", get(theme_routes::library::<R>).post(theme_routes::library_choice::<R>).options(preflight::<R>))
         .route("/v1/theme/revert", post(theme_routes::revert::<R>).options(preflight::<R>))
         .route("/v1/theme/image/{id}", get(theme_routes::image::<R>).options(preflight::<R>))
+        .route("/v1/theme/scene/{id}", post(theme_routes::scene_ticket::<R>).options(preflight::<R>))
+        .route("/v1/scenes/{ticket}/{id}", get(theme_routes::scene::<R>))
         .route(
             "/v1/launch/profiles",
             get(launch_profiles::<R>).options(preflight::<R>),
@@ -263,6 +268,10 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route(
             "/v1/sessions/{session}/write-grants",
             post(session_write_grant::<R>).options(preflight::<R>),
+        )
+        .route(
+            "/v1/operator/pairings",
+            post(operator_pairing::<R>).options(preflight::<R>),
         )
         .route(
             "/v1/sessions/{session}/status",
@@ -767,6 +776,7 @@ async fn machine<R: SessionReadModel>(
                 "cloud_device_suggestions",
                 "supervisor_commands",
                 "retained_command_receipts",
+                "operator_pairing",
             ],
             transport: metadata.transport,
             cloud_devices: metadata.cloud_devices,
@@ -1822,6 +1832,119 @@ async fn session_write_grant<R: SessionReadModel>(
         state.events.fleet_changed(&session);
     }
     with_cors((status, Json(body)).into_response(), &headers)
+}
+
+/// cas-b5c8: body of `POST /v1/operator/pairings`. The dialog names the scopes
+/// the operator confirms; the hub mints exactly those or refuses.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperatorPairingRequest {
+    origin: String,
+    scopes: Vec<String>,
+}
+
+/// cas-b5c8: the one operator-only action Commander may run in place of a
+/// terminal: mint a read-only pairing invitation, like `cas hub pair` with its
+/// default scopes. The attestation is the device credential: a DPoP-verified,
+/// non-preview device holding `pane:input`. A session or agent holds none, and
+/// `cas hub pair`'s own agent-context refusal (cas-3c26) is untouched. The link
+/// is returned to that device only: it is never queued to the supervisor or
+/// written to the conversation, where an agent could read it.
+async fn operator_pairing<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+    Json(request): Json<OperatorPairingRequest>,
+) -> Response {
+    const ACTION: &str = "operator_pair";
+    let scope = Scope::PaneInput;
+    let context = match authorize(&state, HubAction::Mutation, scope, &headers, "POST", "/v1/operator/pairings") {
+        Ok(Some(context)) => context,
+        Ok(None) => return with_cors(unauthorized(), &headers),
+        Err(error) if error.to_string() == "scope denied" => {
+            return with_cors(
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({"error":"scope_denied", "required_scope":scope.as_str()})),
+                )
+                    .into_response(),
+                &headers,
+            );
+        }
+        Err(error) => return with_cors(unauthorized_for(&error), &headers),
+    };
+    let Some(auth) = state.auth.clone() else {
+        return with_cors(unauthorized(), &headers);
+    };
+    let refused = |code: &str, detail: &str| with_cors(launch_error(StatusCode::BAD_REQUEST, code, detail), &headers);
+    let confirmed = request
+        .scopes
+        .iter()
+        .map(|scope| Scope::parse(scope))
+        .collect::<anyhow::Result<std::collections::BTreeSet<_>>>();
+    if confirmed.ok() != Some(Scope::default_read_only()) {
+        return refused("scope_not_allowed", "Commander can only create a read-only pairing link");
+    }
+    let origin = request.origin.trim().trim_end_matches('/').to_owned();
+    if super::auth::validate_origin(&origin).is_err() {
+        return refused("invalid_origin", "Enter the address the other device opens Commander at, such as https://machine.tailnet.ts.net");
+    }
+    let now = chrono::Utc::now();
+    if auth.ensure_active_context(&context, now).is_err() {
+        return with_cors(
+            launch_error(StatusCode::UNAUTHORIZED, "revoked", "device credential is no longer active"),
+            &headers,
+        );
+    }
+    let subject = format!("origin={origin} scopes=machine:read,session:read,pane:read");
+    if let Err(error) = auth.audit_operator_action(&context, "requested", ACTION, scope, subject.clone(), now) {
+        return with_cors(
+            launch_error(StatusCode::INTERNAL_SERVER_ERROR, "audit_unavailable", &error.to_string()),
+            &headers,
+        );
+    }
+    let prefill = super::PairingPrefill {
+        hub_url: state.publication.lock().unwrap().metadata.transport.public_url.clone(),
+        machine_label: hostname::get()
+            .ok()
+            .and_then(|name| name.into_string().ok())
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty()),
+    };
+    let minted = auth
+        .mint_pairing(&origin, Scope::default_read_only(), now)
+        .map(|invitation| invitation.with_prefill(prefill));
+    let (status, body, outcome) = match &minted {
+        Ok(invitation) => {
+            let mut body = serde_json::to_value(invitation).unwrap_or_default();
+            body["origin"] = origin.clone().into();
+            body["qr"] = qrcode::QrCode::new(invitation.url.as_bytes())
+                .map(|code| {
+                    let modules: String = code
+                        .to_colors()
+                        .into_iter()
+                        .map(|color| if color == qrcode::Color::Dark { '1' } else { '0' })
+                        .collect();
+                    serde_json::json!({"size": code.width(), "modules": modules})
+                })
+                .unwrap_or_default();
+            (StatusCode::OK, body, "allowed")
+        }
+        Err(error) => {
+            tracing::warn!(%error, "cas-b5c8: Commander pairing could not be minted");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::json!({"error": "pairing_failed"}),
+                "failed",
+            )
+        }
+    };
+    if let Err(error) = auth.audit_operator_action(&context, outcome, ACTION, scope, subject, chrono::Utc::now()) {
+        tracing::warn!(%error, "cas-b5c8: Commander pairing outcome audit row could not be written");
+    }
+    let mut response = with_cors((status, Json(body)).into_response(), &headers);
+    // The body carries a one-time credential.
+    response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    response
 }
 
 async fn run_fleet_operation(
@@ -5523,6 +5646,47 @@ mod upstream_unavailable_tests {
         let clear: Vec<_> = rows.iter().filter(|row| row["action"] == "supervisor_command_clear").map(|row| row["outcome"].as_str().unwrap()).collect();
         assert_eq!(clear, ["denied"], "{audit}");
         assert!(rows.iter().any(|row| row["action"] == "supervisor_command_receipt" && row["outcome"] == "observed"));
+    }
+
+    /// cas-4039: a `!` line is typed into the supervisor's pane, so the hub
+    /// itself refuses an unpaired device, one without pane:input and one without
+    /// the lease, and no audit row ever carries the line.
+    #[tokio::test]
+    async fn a_shell_line_needs_pairing_pane_input_and_a_lease_and_stays_out_of_the_audit_cas_4039() {
+        const LINE: &str = "cas hub pair --origin https://secret-4039.example";
+        let temp = crate::test_support::private_hub_tempdir();
+        let root = temp.path().join("hub");
+        let auth = AuthStore::open(&root, "shell-machine").unwrap();
+        let now = chrono::Utc::now();
+        let pair = |scopes: &[Scope]| {
+            let scopes: std::collections::BTreeSet<Scope> = scopes.iter().copied().collect();
+            let invitation = auth.mint_pairing("https://controller.example", scopes.clone(), now).unwrap();
+            let credential = auth.exchange_pairing(PairingExchange::test_fixture(
+                invitation.token, "shell-machine", "https://controller.example", scopes.clone(),
+            ), now).unwrap();
+            AuthContext {
+                device_id: credential.device_id, credential_id: credential.credential_id,
+                device_label: "phone".into(), operator_label: "Operator".into(),
+                controller_origin: "https://controller.example".into(), scopes, request_id: "shell-request".into(), preview: false,
+            }
+        };
+        let reader = pair(&[Scope::MessageSend, Scope::PaneRead]);
+        let writer = pair(&[Scope::PaneInput, Scope::PaneRead]);
+        let frame = serde_json::to_vec(&serde_json::json!({"SupervisorCommand": {"command": "shell", "input": LINE, "client_ref": "cmd-shell"}})).unwrap();
+        let connector = DaemonConnector::new(SessionMultiplexer::new(8), MachineEventBus::new(8));
+        for (cause, device) in [("unpaired", None), ("no pane:input", Some(reader)), ("no lease", Some(writer.clone()))] {
+            let trusted = device.map(|context| (auth.clone(), context));
+            let failure = handle_client_message(&connector, "shell-session", &trusted, &frame, &mut ReadAudit::default())
+                .await.expect_err("a refused device must not send a shell line");
+            assert!(!is_upstream_unavailable(&failure), "{cause} reached the daemon boundary: {failure:#}");
+        }
+        auth.acquire_lease(&writer, "shell-session", now).unwrap();
+        let allowed = handle_client_message(&connector, "shell-session", &Some((auth.clone(), writer)), &frame, &mut ReadAudit::default())
+            .await.unwrap_err();
+        assert!(is_upstream_unavailable(&allowed), "a leased pane:input device did not reach the connector: {allowed:#}");
+        let audit = std::fs::read_to_string(root.join("audit.jsonl")).unwrap();
+        assert!(audit.contains("supervisor_command_shell"), "{audit}");
+        assert!(!audit.contains("secret-4039") && !audit.contains("hub pair"), "the line reached the audit log: {audit}");
     }
 
     /// Semantic sends need message:send alone, even without a pane lease.

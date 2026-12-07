@@ -1764,6 +1764,24 @@ impl AuthStore {
         )
     }
 
+    /// One row of an operator action that targets the machine, not a
+    /// session (cas-b5c8): `requested` before it runs, then its outcome.
+    /// `detail` names the action's subject, never a credential or link.
+    pub fn audit_operator_action(
+        &self,
+        context: &AuthContext,
+        outcome: &str,
+        action: &str,
+        required_scope: Scope,
+        detail: String,
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        self.write_audit_record(
+            Some(context), outcome, action, Some(required_scope), None,
+            None, None, None, None, None, Some(detail), now,
+        )
+    }
+
     /// A denied authentication, with its reason (cas-d636).
     fn audit_refusal(
         &self,
@@ -2086,7 +2104,7 @@ fn verify_dpop(
     })
 }
 
-fn validate_origin(origin: &str) -> Result<()> {
+pub(super) fn validate_origin(origin: &str) -> Result<()> {
     let parsed = url::Url::parse(origin).context("invalid controller origin")?;
     anyhow::ensure!(
         (parsed.scheme() == "https" || parsed.scheme() == "http")

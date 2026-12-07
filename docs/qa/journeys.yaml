@@ -3302,8 +3302,8 @@ bug_families:
     journeys: [FACTORY-SPAWN]
   release-cut-keeps-invoking-checkout:
     title: A release cut leaves the operator's checkout on its branch, and a drifted main checkout is moved or reported at startup
-    statement: scripts/release.sh cut from main prepares the release branch in a temporary worktree, so the invoking checkout stays on main with no new files and untracked docs/release-reports ride the release commit. A session start moves a clean main checkout that is on another branch or behind origin onto origin/main; a dirty or diverged one is left as is with one notice naming its branch and commits behind.
-    tasks: [cas-57f2]
+    statement: scripts/release.sh cut from main prepares the release branch in a temporary worktree, so the invoking checkout stays on main with no new files. Untracked files that release admission accepts for the version being cut, such as its own docs/release-reports, ride the release commit; any other untracked file, such as an earlier version's report, stays where it is with one notice. A session start moves a clean main checkout that is on another branch or behind origin onto origin/main; a dirty or diverged one is left as is with one notice naming its branch and commits behind.
+    tasks: [cas-57f2, cas-89b7]
     journeys: [CLI-RELEASE]
   supervisor-restart-successor:
     title: A supervisor restart leaves one live owner for its verification dispatches and waits
@@ -3517,6 +3517,11 @@ bug_families:
     tasks: [cas-3d05]
     invariants: [HUB-J22-GOAL, HUB-J4-IMAGE-INSPECTION]
     journeys: [HUB-J22, HUB-J4]
+  native-batch-journey-captures:
+    title: Paired Commander states need native journey captures in production batch ledgers
+    statement: Every required journey has its own PASS capture bound to the candidate build, original run time and passing native test result; shell captures cannot stand for paired protocol states.
+    tasks: [cas-1c43]
+    journeys: [FACTORY-QA-RECEIPT, HUB-J4, HUB-J5, HUB-J13, HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -4393,6 +4398,9 @@ invariants:
   HUB-J3-RELEASE-FIREWORK:
     statement: The first stable version from a paired hub and subsequent upgrades each play one themed firework per release in this browser. Reloads and upgrades from a second hub to the same version stay quiet. Reduced motion skips the animation.
     check: Run release-firework.journey.ts and inspect the mid-burst captures in both schemes, at both widths, in the default and Rose themes.
+  HUB-J29-GOAL:
+    statement: Only a verified operator device with pane:input can create a pairing link from Commander; the dialog names the origin and the read-only scopes, sends nothing until confirmed, and the link and QR appear only in that device's conversation.
+    check: Run HUB-J29 in operator-pairing.journey.ts at 1280 and 390 px in light and dark; read that Escape, Cancel and a bad address send nothing, that the one request carries exactly the three read scopes, the link and QR in the thread, the expired state, and no entry without pane:input. The Rust tests cas_b5c8_operator_device_mints_a_read_only_pairing_only_it_sees and cas_b5c8_pairing_refuses_agents_and_unattested_or_wider_requests prove the guard and audit, and cas_3c26_hub_pair_refuses_agents_and_requires_operator_confirmation proves the CLI guard is unchanged.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -4526,6 +4534,8 @@ journeys:
   - hub-web/src/conversation-list.ts
   - hub-web/src/project-navigation.ts
   - hub-web/src/project-crown.ts
+  - hub-web/src/operator-pairing.ts
+  - hub-web/src/operator-pairing-view.ts
   - hub-web/src/conversation-store.ts
   - hub-web/src/conversation-view.ts
   - hub-web/src/dormant-visibility.ts
@@ -5224,6 +5234,13 @@ journeys:
   - Ctrl+Alt+0 restores the default with the hub unreachable — the default look is on screen at once, and the machine takes it when it returns
   - An agent theme and the Appearance sheet run under the hosted policy — the adopted sheet paints and the sheet opens with no policy violation
   - Preview and confirm Rose after hours — the swatches show their light or dark colours and descriptions on phone and desktop, and confirming a preview applies the theme on the paired hub
+  - An agent's scene plays behind the panels — its sandboxed frame sits behind the panels, takes no clicks, hides from assistive tech, runs its own animation, and the conversation list still opens a conversation
+  - The scene follows dark and the narrow screen — the scene is told about dark and about a phone-width window, and drops the light-weight crop when the window widens
+  - Reduced motion stills the scene — the scene runs no animation under reduced motion and resumes when it is lifted
+  - Revert takes the scene away — the chip's Revert brings back the previous colourway and the frame is gone
+  - A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
+  - A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
+  - A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
   owner_groups:
   - commander_runtime
   - commander_dependencies
@@ -5235,6 +5252,7 @@ journeys:
   - hub-web/src/theme-css.ts
   - hub-web/src/theme-chip.ts
   - hub-web/src/theme-surface.ts
+  - hub-web/src/scene-layer.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css
   - hub-web/src/appearanceFonts.ts
@@ -6503,3 +6521,34 @@ journeys:
   invariants: [CI-LIGHT-RUNNER-CAPACITY]
   spec: scripts/test-cassy-actions-runner-registration.sh
   traffic: {share_pct: null, basis: Operator-only provisioning; no invocation telemetry.}
+- id: HUB-J29
+  name: Create a read-only pairing link from Commander
+  status: live
+  kind: commander
+  entry:
+    url: /commander/
+    trigger: Open a conversation on a machine whose pairing holds pane:input, then Commands, at desktop or 390 px, light or dark.
+  steps:
+  - Open Commands on a conversation
+  - The confirm names the origin and the scopes
+  - Escape sends nothing
+  - A bad address says so and sends nothing
+  - Create link shows the link and its QR in the thread
+  - An expired link says so and offers a new one
+  goal: The operator makes a read-only pairing link for another device without a terminal, after a confirm that names where it opens and what it grants.
+  owner_groups: [commander_runtime]
+  owners:
+  - hub-web/src/operator-pairing.ts
+  - hub-web/src/operator-pairing-view.ts
+  - hub-web/src/operator-pairing.brief.md
+  - hub-web/e2e/journeys/operator-pairing.journey.ts
+  edge_paths:
+  - A pairing without pane:input is never offered the action.
+  - The hub refusing the request is shown in words in the dialog, which stays open.
+  invariants: [HUB-J29-GOAL]
+  traffic:
+    share_pct: null
+    basis: New control; no production traffic attribution yet.
+  spec: hub-web/e2e/journeys/operator-pairing.journey.ts
+  catalog_gaps: The hub is a protocol double with a stand-in QR; Rust tests own the guard, the audit rows and the QR encoding.
+

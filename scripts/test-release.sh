@@ -57,6 +57,10 @@ case "$1 $2" in
       echo 'GraphQL: Pull request is a draft (enablePullRequestAutoMerge)' >&2
       exit 1
     fi
+    if [[ -n "${FAKE_UPDATE_RESTRICTED:-}" && " $* " != *' --admin '* ]]; then
+      echo 'the base branch policy prohibits the merge' >&2
+      exit 1
+    fi
     [[ "${FAKE_MERGE_EXIT:-0}" == 0 ]] && touch "$state/admitted"
     exit "${FAKE_MERGE_EXIT:-0}" ;;
   "pr checks") cat "${FAKE_PR_CHECKS_JSON:?}" ;;
@@ -131,7 +135,7 @@ write_tree() {
 
 - The base release.
 EOF2
-    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$root/scripts/"
+    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$script_dir/release-files.sh" "$root/scripts/"
     # Real, dependency-free npm boundary: the fixture build embeds the crate
     # version just as Commander's Vite config does. No npm/Git calls are mocked.
     mkdir -p "$root/hub-web/dist"
@@ -203,7 +207,7 @@ before="$(git -C "$tmp/dry" rev-parse HEAD)"
 tree_before="$(git -C "$tmp/dry" status --porcelain)"
 run "$tmp/dry" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/dry.log" 2>&1 || { cat "$tmp/dry.log"; exit 1; }
 check '[[ "$(git -C "$tmp/dry" branch --show-current)" == main && "$(git -C "$tmp/dry" rev-parse HEAD)" == "$before" && "$(git -C "$tmp/dry" status --porcelain)" == "$tree_before" && "$(worktrees "$tmp/dry")" == 1 ]]' 'dry run leaves the invoking checkout on main with no new files'
-check '[[ "$(git -C "$tmp/dry" rev-parse release/v9.99.1^)" == "$before" ]] && git -C "$tmp/dry" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md' 'dry run keeps the release commit on its branch with the pending report'
+check '[[ "$(git -C "$tmp/dry" rev-parse release/v9.99.1^)" == "$before" ]] && ! git -C "$tmp/dry" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md 2>/dev/null' 'dry run keeps the release commit on its branch without an earlier version'"'"'s report'
 
 fixture "$tmp/default-draft"
 git -C "$tmp/default-draft" switch --quiet -c release/v9.99.1
@@ -228,7 +232,8 @@ check '[[ "$status" != 0 ]] && ! git -C "$tmp/sensor" show-ref --verify --quiet 
 fixture "$tmp/release"
 main="$(git -C "$tmp/release" rev-parse HEAD)"
 mkdir -p "$tmp/release/docs/release-reports"
-printf 'carried report\n' >"$tmp/release/docs/release-reports/v9.99.0.md"
+printf 'earlier report\n' >"$tmp/release/docs/release-reports/v9.99.0.md"
+printf 'carried report\n' >"$tmp/release/docs/release-reports/v9.99.1.md"
 printf 'refreshed map\n' >"$tmp/release/.claude/CODEMAP.md"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/release.log" 2>&1 || { cat "$tmp/release.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" branch --show-current)" == main ]] && [[ "$(git -C "$tmp/release" rev-parse HEAD)" == "$main" ]] && [[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^)" == "$main" ]]' 'release commit starts from exact green main and the checkout stays on it'
@@ -236,7 +241,8 @@ prepared_version="$(git -C "$tmp/release" show release/v9.99.1:cas-cli/Cargo.tom
 check '[[ "$prepared_version" == 9.99.1 ]] && git -C "$tmp/release" show release/v9.99.1:hub-web/dist/app.js | grep -q 9.99.1' 'version and embedded Commander assets agree'
 check '[[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.1)" == "$(git -C "$tmp/release" rev-parse release/v9.99.1)" ]] && grep -q "^pr create --base main --head release/v9.99.1 " "$FAKE_GH_LOG" && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'release branch pushed and admitted through main queue once'
 check '[[ "$(cat "$tmp/release/.git/cas/release-branch")" == release/v9.99.1 ]]' 'worker guards get the computed release branch'
-check '[[ "$(git -C "$tmp/release" show release/v9.99.1:docs/release-reports/v9.99.0.md)" == "carried report" && "$(git -C "$tmp/release" show release/v9.99.1:.claude/CODEMAP.md)" == "refreshed map" ]] && [[ -z "$(git -C "$tmp/release" status --porcelain)" && "$(worktrees "$tmp/release")" == 1 ]]' 'published release carries the pending report and codemap and leaves the checkout clean'
+check '[[ "$(git -C "$tmp/release" show release/v9.99.1:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show release/v9.99.1:.claude/CODEMAP.md)" == "refreshed map" ]] && [[ -z "$(git -C "$tmp/release" status --porcelain --untracked-files=no)" && "$(worktrees "$tmp/release")" == 1 ]]' 'published release carries the cut'"'"'s report and codemap and leaves the checkout clean'
+check '! git -C "$tmp/release" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md 2>/dev/null && [[ "$(git -C "$tmp/release" status --porcelain --untracked-files=all)" == "?? docs/release-reports/v9.99.0.md" && "$(<"$tmp/release/docs/release-reports/v9.99.0.md")" == "earlier report" ]] && grep -q "^release: leaving 1 file(s) that are not release files for v9.99.1 in place: docs/release-reports/v9.99.0.md" "$tmp/release.log"' 'an earlier version'"'"'s report stays in the checkout, out of the release commit, and the cut says so'
 prepared="$(git -C "$tmp/release" rev-parse release/v9.99.1)"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/retry.log" 2>&1 || { cat "$tmp/retry.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" ]] && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'prepared retry neither commits nor enqueues twice'
@@ -313,6 +319,21 @@ status=0
 run "$tmp/source" --hotfix --notes "$tmp/notes.md" >"$tmp/source.log" 2>&1 || status=$?
 check '[[ "$status" != 0 ]] && ! grep -Eq "^pr (create|merge) " "$FAKE_GH_LOG"' 'delivery branch cannot cut a release'
 
+fixture "$tmp/on-branch"
+git init --quiet --bare -b main "$tmp/on-branch-origin.git"
+git -C "$tmp/on-branch" push --quiet "$tmp/on-branch-origin.git" main
+git -C "$tmp/on-branch" remote set-url origin "$tmp/on-branch-origin.git"
+git -C "$tmp/on-branch" switch --quiet -c release/v9.99.1
+draft="$(run "$tmp/on-branch" --next-version --hotfix | sed -n 's/^draft=//p')"
+mkdir -p "$tmp/on-branch/$(dirname "$draft")" "$tmp/on-branch/docs/release-reports"
+write_valid_draft "$tmp/on-branch/$draft"
+printf 'earlier report\n' >"$tmp/on-branch/docs/release-reports/v9.99.0.md"
+run "$tmp/on-branch" --dry-run --hotfix >"$tmp/on-branch.log" 2>&1 || { cat "$tmp/on-branch.log"; exit 1; }
+check '! git -C "$tmp/on-branch" cat-file -e HEAD:docs/release-reports/v9.99.0.md 2>/dev/null && [[ "$(git -C "$tmp/on-branch" status --porcelain --untracked-files=all)" == "?? docs/release-reports/v9.99.0.md" ]]' 'a cut from a release branch leaves an earlier version'"'"'s report untracked and out of the commit'
+git -C "$tmp/on-branch" push --quiet origin "$(git -C "$tmp/on-branch" commit-tree 'origin/main^{tree}' -p origin/main -m 'main moves on'):refs/heads/main"
+run "$tmp/on-branch" --dry-run --hotfix --merge-main >"$tmp/on-branch-merge.log" 2>&1 || { cat "$tmp/on-branch-merge.log"; exit 1; }
+check '[[ "$(grep -Em1 "^release: (leaving|merging)" "$tmp/on-branch-merge.log")" == "release: leaving 1 file(s) that are not release files for v9.99.1 in place: docs/release-reports/v9.99.0.md" ]] && grep -q "^release: merging origin/main into release/v9.99.1" "$tmp/on-branch-merge.log"' 'the notice for a report left in place comes before main merges into a prepared release branch'
+
 fixture "$tmp/queue-refusal"
 status=0
 FAKE_MERGE_EXIT=1 run "$tmp/queue-refusal" --version 9.99.2 --notes "$tmp/notes.md" >"$tmp/queue-refusal.log" 2>&1 || status=$?
@@ -326,11 +347,11 @@ touch "$FAKE_GH_STATE/draft" "$FAKE_GH_STATE/pending"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/sleep"
 status=0
-FAKE_QUEUE_ENABLED=false PATH="$tmp/bin:$PATH" run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
+FAKE_QUEUE_ENABLED=false FAKE_UPDATE_RESTRICTED=1 PATH="$tmp/bin:$PATH" run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
 draft_head="$(git -C "$tmp/draft" rev-parse release/v9.99.3)"
 head_checks="api repos/example/repo/commits/$draft_head/check-runs?per_page=100 --paginate --slurp"
 admission="$(grep -E "^pr (create|ready|merge) |^api repos/example/repo/commits/$draft_head/" "$FAKE_GH_LOG" || true)"
-check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "$head_checks" "$head_checks" "pr merge 77 --merge --match-head-commit $draft_head")" ]]' 'reused draft waits for a green required check on its exact head before merging directly'
+check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "$head_checks" "$head_checks" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: reused draft waits for a green required check on its exact head, then merges as admin'
 
 fixture "$tmp/required-check-failure"
 status=0

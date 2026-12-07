@@ -4,6 +4,7 @@ use crate::theme::library::ThemeLibrary;
 use crate::theme::ops::Themes;
 use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore};
 use crate::theme::{Refusal, RefusalCode, Role, Scheme, solve};
+use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp};
 use base64::Engine as _;
 use serde_json::json;
 
@@ -186,6 +187,69 @@ pub(super) async fn image<R: SessionReadModel>(
     let mut response = with_cors(bytes.into_response(), &headers);
     response.headers_mut().insert("content-type", HeaderValue::from_static(media_type));
     response.headers_mut().insert("cache-control", HeaderValue::from_static("private, max-age=31536000, immutable"));
+    response
+}
+
+/// Mint a ticket for the scene of theme `id`, which Commander puts in an
+/// iframe: a frame can't send DPoP, so the ticket in the path is the
+/// capability, bound to the minting device and its Commander origin.
+pub(super) async fn scene_ticket<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let uri = format!("/v1/theme/scene/{id}");
+    let context = match authorize(&state, HubAction::MachineRead, Scope::MachineRead, &headers, "POST", &uri) {
+        Ok(Some(context)) => context,
+        // A scene needs a paired device's live context to recheck per fetch.
+        Ok(None) => return with_cors(unauthorized(), &headers),
+        Err(error) => return with_cors(unauthorized_for(&error), &headers),
+    };
+    let Some(auth) = &state.auth else {
+        return with_cors(StatusCode::SERVICE_UNAVAILABLE.into_response(), &headers);
+    };
+    if ThemeStore::new(auth.root()).scene(&id).is_none() {
+        return with_cors(generic_not_found(), &headers);
+    }
+    let (ticket, expires) = state.scenes.issue("scene", &id, &context, Instant::now());
+    let expires_at = chrono::Utc::now() + chrono::Duration::from_std(expires.saturating_duration_since(Instant::now())).unwrap_or_default();
+    let mut response = with_cors(
+        Json(serde_json::json!({"url": format!("/v1/scenes/{ticket}/{id}"), "expires_at": expires_at.to_rfc3339()})).into_response(),
+        &headers,
+    );
+    response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
+    response
+}
+
+/// A theme's scene, under the visual-reply sandbox with script allowed
+/// ([`scene_csp`]), framed only by the
+/// minting device's Commander origin. The minting device is rechecked on
+/// every fetch, so revoking it closes the scene.
+pub(super) async fn scene<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    Path((ticket, id)): Path<(String, String)>,
+) -> Response {
+    let Some(held) = state.scenes.resolve(&ticket, Instant::now()).filter(|held| held.page == id) else {
+        return generic_not_found();
+    };
+    let Some(auth) = &state.auth else {
+        return generic_not_found();
+    };
+    if !held.context.has(Scope::MachineRead) || auth.ensure_active_context(&held.context, chrono::Utc::now()).is_err() {
+        return generic_not_found();
+    }
+    let Ok(policy) = HeaderValue::from_str(&scene_csp(&held.context.controller_origin)) else {
+        return generic_not_found();
+    };
+    let Some(html) = ThemeStore::new(auth.root()).scene(&id) else {
+        return generic_not_found();
+    };
+    let mut response = html.into_response();
+    let headers = response.headers_mut();
+    headers.insert("content-type", HeaderValue::from_static("text/html; charset=utf-8"));
+    headers.insert("content-disposition", HeaderValue::from_static("inline"));
+    headers.insert("cache-control", HeaderValue::from_static("no-store"));
+    response.extensions_mut().insert(PageContentSecurityPolicy(policy));
     response
 }
 

@@ -64,6 +64,7 @@ edit_manifest() {
 version_bump() { mkdir -p changelog.d; edit_manifest 's/^version = "1.0.0"/version = "1.0.1"/'; printf 'entry\n' >changelog.d/cas-1.md; }
 dependency_bump() { edit_manifest 's/^serde = "1"/serde = "2"/'; }
 code_edit() { printf 'sneaky\n' >cas-cli/src/a.rs; version_bump; }
+report_of() { version_bump; mkdir -p docs/release-reports; printf 'report\n' >"docs/release-reports/v$1.md"; }
 
 # check <name> <expected rc> <expected text in output> <base> <head> [env...]
 check() {
@@ -99,6 +100,10 @@ serve "$code_two" 12 "$reused"
 
 bad="$(release_head "$code_two" code_edit)"
 check "a release PR that edits code is refused and names the file" 1 "not release files: cas-cli/src/a.rs" "$code_two" "$bad"
+earlier="$(release_head "$code_two" report_of 1.0.0)"
+check "an earlier version's report is not a release file for this cut (cas-89b7)" 1 "not release files: docs/release-reports/v1.0.0.md" "$code_two" "$earlier"
+own="$(release_head "$code_two" report_of 1.0.1)"
+check "the cut's own report is a release file" 0 "Release PR admitted" "$code_two" "$own"
 dep="$(release_head "$code_two" dependency_bump)"
 check "a manifest change beyond version lines is refused" 1 "cas-cli/Cargo.toml (not only version lines)" "$code_two" "$dep"
 

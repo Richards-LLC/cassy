@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
 import { VIEW_NAMES } from "../../fixtures/fixture-names";
-import { PARTS, describeOffences, exceptionName, exceptions, specimenLooks, unresponsive } from "./theme-probe";
+import { PARTS, describeOffences, exceptionName, exceptions, specimenLooks, stillExcused, transitional, unresponsive } from "./theme-probe";
 
 // HUB-J10 step 16. Every view of the theme specimen page is rendered in the
 // default look and in the probe theme (fixtures/probe-theme.json), in both
@@ -44,13 +44,26 @@ test("HUB-J10 the probe names an element that keeps its own colour", async ({ pa
   const plant = ".conversation-unread { background: #226845 !important; }";
   const base = await specimenLooks(page, specimenUrl("theme-specimen", "light", false), false, plant);
   const themed = await specimenLooks(page, specimenUrl("theme-specimen", "light", true), true, plant);
-  const named = await describeOffences(page, unresponsive(base, themed));
+  const named = await describeOffences(page, unresponsive(base, themed, true));
   expect(named.filter(line => /conversation-unread.*background/.test(line))).not.toEqual([]);
 });
+
+// An entry that excuses an element until a task fixes it must go when it does: render its view with the
+// excuses off and require the element still to ignore the theme.
+for (const view of new Set(transitional.map(entry => entry.view))) {
+  test(`HUB-J10 the excuses for ${view} are still needed`, async ({ page }) => {
+    const base = await specimenLooks(page, specimenUrl(view!, "light", false), false);
+    const themed = await specimenLooks(page, specimenUrl(view!, "light", true), true);
+    const needed = stillExcused(base, themed);
+    expect(transitional.filter(entry => entry.view === view && !needed.includes(entry)).map(entry => `${entry.selector} (${entry.until})`),
+      `delete these entries from theme-probe-allowlist.json: the task that fixed them has landed`).toEqual([]);
+  });
+}
 
 test("HUB-J10 the probe theme turns every knob and the allowlist gives a reason for each exception", async () => {
   expect(exceptions.filter(entry => !entry.reason.trim()).map(exceptionName), "allowlist entries without a reason").toEqual([]);
   expect(new Set(exceptions.map(exceptionName)).size, "an allowlist selector appears twice").toBe(exceptions.length);
+  expect(transitional.filter(entry => !entry.view).map(entry => entry.selector), "transitional entries without the view that shows them").toEqual([]);
   // Once the surface table has landed, a knob or a part it adds must reach the probe and the specimen.
   const path = fileURLToPath(new URL("../../surface-tokens.json", import.meta.url));
   if (!existsSync(path)) return;

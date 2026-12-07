@@ -33,10 +33,18 @@ interface Look {
   allowed: number[];
 }
 
-type Exception = { reason: string } & ({ selector: string; properties?: readonly Group[] } | { paints: readonly string[] });
+/**
+ * An element by selector (`properties` limits what is excused), or a colour by token.
+ * `until` names the task that makes the element follow the theme; `view` is the view
+ * that shows it. The journey fails once the element does follow, so the entry cannot outlive its fix.
+ */
+type ByElement = { reason: string; selector: string; properties?: readonly Group[]; until?: string; view?: ViewName };
+type Exception = ByElement | { reason: string; paints: readonly string[] };
 export const exceptions = allowlist.entries as ReadonlyArray<Exception>;
 export const exceptionName = (entry: Exception) => "selector" in entry ? entry.selector : entry.paints.join(", ");
-const byElement = exceptions.filter((entry): entry is Exception & { selector: string; properties?: readonly Group[] } => "selector" in entry);
+const byElement = exceptions.filter((entry): entry is ByElement => "selector" in entry);
+/** The entries that excuse an element until a named task fixes it. */
+export const transitional = byElement.filter(entry => entry.until);
 /** Custom properties (or colours) that no theme moves; a paint of exactly one of them is not compared. */
 const heldTokens = exceptions.flatMap(entry => "paints" in entry ? entry.paints : []);
 
@@ -194,8 +202,8 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
 
 type Offence = { index: number; unchanged: string[] };
 
-/** The elements that paint something in `base` and paint the same thing in `themed`. */
-export function unresponsive(base: (Look | null)[], themed: (Look | null)[]): Offence[] {
+/** The elements that paint something in `base` and paint the same thing in `themed`; `strict` ignores the transitional entries. */
+export function unresponsive(base: (Look | null)[], themed: (Look | null)[], strict = false): Offence[] {
   if (base.length !== themed.length || base.some((look, index) => look?.tag !== themed[index]?.tag)) {
     throw new Error("the specimen renders different elements under the probe theme; the comparison needs one tree");
   }
@@ -204,7 +212,7 @@ export function unresponsive(base: (Look | null)[], themed: (Look | null)[]): Of
     const b = themed[index];
     if (!a || !b) return;
     const same = (group: Group, ...pairs: [string, string][]) =>
-      pairs.filter(([was, now]) => was !== "" && was === now && !a.allowed.some(entry => !byElement[entry].properties || byElement[entry].properties!.includes(group)))
+      pairs.filter(([was, now]) => was !== "" && was === now && !a.allowed.some(entry => !(strict && byElement[entry].until) && (!byElement[entry].properties || byElement[entry].properties!.includes(group))))
         .map(([, now]) => `${group} ${now}`);
     const unchanged = [
       ...same("color", [a.color, b.color], [a.fill, b.fill], [a.stroke, b.stroke]),
@@ -217,6 +225,18 @@ export function unresponsive(base: (Look | null)[], themed: (Look | null)[]): Of
     if (unchanged.length) offences.push({ index, unchanged });
   });
   return offences;
+}
+
+/** The transitional entries that still excuse an element ignoring the theme in these looks. */
+export function stillExcused(base: (Look | null)[], themed: (Look | null)[]): ByElement[] {
+  const used = new Set<ByElement>();
+  for (const { index, unchanged } of unresponsive(base, themed, true)) {
+    for (const entry of base[index]!.allowed) {
+      const { properties } = byElement[entry];
+      if (!properties || unchanged.some(text => (properties as readonly string[]).includes(text.split(" ")[0]))) used.add(byElement[entry]);
+    }
+  }
+  return transitional.filter(entry => used.has(entry));
 }
 
 /** One line per selector that ignored the theme, with what stayed the same. */

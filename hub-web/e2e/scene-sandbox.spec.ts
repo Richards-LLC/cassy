@@ -167,7 +167,7 @@ async function wrappedScene(containment: "path" | "origin" | "none", attack: str
     if (request.url === "/v1/scenes/t/id/scene") return void response.writeHead(200, {
       "content-type": "text/html", "content-security-policy": sceneCsp(runtime.visualPageCsp, `${controllerOrigin} 'self'`),
     }).end(attack.replaceAll("FOREIGN", foreignOrigin).replaceAll("HUB", hubOrigin));
-    response.writeHead(404).end();
+    response.writeHead(404, { "content-type": "application/json" }).end('{"error":"not_found"}');
   });
   hubOrigin = await listen(hub);
   if (local) controllerOrigin = hubOrigin;
@@ -200,7 +200,7 @@ test("the static wrapper confines an opaque scene and refuses parent, top, forei
   }
 });
 
-test("the wrapper blocks foreign and same-origin navigation before hello or signals, which arrive without containment", async ({ page }) => {
+test("the wrapper blocks foreign and same-origin navigation before hello or signals, while removing containment admits navigation", async ({ page }) => {
   for (const destination of ["FOREIGN/destination", "HUB/v1/scenes/other/id/scene"]) {
     // For the same-origin control, remove only the exact-path meta pin:
     // the HTTP frame-src 'self' policy remains in force in both runs.
@@ -214,8 +214,9 @@ test("the wrapper blocks foreign and same-origin navigation before hello or sign
           expect(await page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toEqual([]);
         } else {
           const path = destination.startsWith("HUB") ? "/v1/scenes/other/id/scene" : "/destination";
-          await expect.poll(() => fixture.hits).toEqual(expect.arrayContaining([path, "/seen/hello", "/seen/signal"]));
-          await expect.poll(() => page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toContainEqual({ scene: "pong", frames: 60, work: 0 });
+          // This sabotages navigation containment only. The wrapper's one-shot
+          // document port and second-load removal still protect message delivery.
+          await expect.poll(() => fixture.hits).toContain(path);
         }
       } finally { await fixture.close(); }
     }

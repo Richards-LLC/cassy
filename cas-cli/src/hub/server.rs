@@ -319,7 +319,7 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
             post(visual_page_ticket::<R>).options(preflight::<R>),
         )
         .route("/v1/pages/{ticket}/{artifact}", get(visual_page::<R>))
-        .route("/{*path}", options(preflight::<R>))
+        .route("/{*path}", options(preflight::<R>).get(|| async { generic_not_found() }))
         .with_state(state)
         .layer(middleware::from_fn_with_state(recovery, connection_evidence))
         .layer(middleware::from_fn_with_state(

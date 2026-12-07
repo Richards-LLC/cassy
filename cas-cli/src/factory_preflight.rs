@@ -11,7 +11,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use cas_pty::{
-    ConformanceStatus, Harness, HarnessConformanceReceipt, harness_conformance_receipts,
+    ConformanceStatus, Harness, HarnessConformanceReceipt, compare_version_to_pin,
+    harness_conformance_receipts,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1108,7 +1109,7 @@ fn classify_harnesses(
             let validates = receipt.validates_pin();
             let below_claude_floor = harness == Harness::ClaudeCode
                 && default_version.as_deref().is_some_and(|installed| {
-                    compare_claude_version_to_pin(installed, &receipt.harness_version)
+                    compare_version_to_pin(installed, &receipt.harness_version)
                         == Some(std::cmp::Ordering::Less)
                 });
             let drift = default_version
@@ -1154,10 +1155,22 @@ fn classify_harnesses(
                 remediation = Some(action);
             } else if drift {
                 state = ComponentState::Stale;
-                let action = format!(
-                    "Use validated {harness_name} {} or rerun the full matrix for the current default before updating the pin.",
-                    receipt.harness_version
-                );
+                // A newer default is usable drift (capability stays Available);
+                // only an older one is told to move back to the validated version.
+                let newer = default_version.as_deref().is_some_and(|installed| {
+                    compare_version_to_pin(installed, &receipt.harness_version)
+                        == Some(std::cmp::Ordering::Greater)
+                });
+                let action = if newer {
+                    format!(
+                        "The newer {harness_name} default is usable; rerun the typed {harness_name} conformance matrix to renew the receipt."
+                    )
+                } else {
+                    format!(
+                        "Use validated {harness_name} {} or rerun the full matrix for the current default before updating the pin.",
+                        receipt.harness_version
+                    )
+                };
                 if required {
                     findings.push(warning(
                         "harness.version_drift",
@@ -1670,43 +1683,6 @@ fn parse_version(output: &str) -> Option<String> {
                     .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
         })
         .map(ToOwned::to_owned)
-}
-
-/// Compare an observed Claude Code version with the validated receipt's pin.
-/// The CLI's version line may include a `v` prefix or `(Claude Code)` suffix.
-/// Unknown forms retain the existing generic version-drift diagnostic.
-pub(crate) fn compare_claude_version_to_pin(
-    observed: &str,
-    validated: &str,
-) -> Option<std::cmp::Ordering> {
-    fn parse(value: &str) -> Option<([u64; 3], bool)> {
-        value.split_whitespace().find_map(|word| {
-            let word =
-                word.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.' && ch != '-');
-            let word = word
-                .strip_prefix('v')
-                .or_else(|| word.strip_prefix('V'))
-                .unwrap_or(word);
-            let (core, prerelease) = word
-                .split_once('-')
-                .map_or((word, false), |(core, suffix)| (core, !suffix.is_empty()));
-            let mut parts = core.split('.');
-            let triplet = [
-                parts.next()?.parse().ok()?,
-                parts.next()?.parse().ok()?,
-                parts.next()?.parse().ok()?,
-            ];
-            parts.next().is_none().then_some((triplet, prerelease))
-        })
-    }
-
-    let (observed, observed_prerelease) = parse(observed)?;
-    let (validated, validated_prerelease) = parse(validated)?;
-    Some(
-        observed
-            .cmp(&validated)
-            .then_with(|| validated_prerelease.cmp(&observed_prerelease)),
-    )
 }
 
 /// Concise human projection of the stable report.
@@ -2834,28 +2810,6 @@ mod tests {
                 .iter()
                 .any(|finding| finding.code == "harness.claude_below_validated")
         );
-    }
-
-    #[test]
-    fn claude_version_comparison_handles_cli_suffix_prefix_and_prerelease() {
-        use std::cmp::Ordering;
-        assert_eq!(
-            compare_claude_version_to_pin("2.1.279 (Claude Code)", "2.1.280"),
-            Some(Ordering::Less)
-        );
-        assert_eq!(
-            compare_claude_version_to_pin("v2.1.280", "2.1.280"),
-            Some(Ordering::Equal)
-        );
-        assert_eq!(
-            compare_claude_version_to_pin("2.1.281", "2.1.280"),
-            Some(Ordering::Greater)
-        );
-        assert_eq!(
-            compare_claude_version_to_pin("2.1.280-beta.1", "2.1.280"),
-            Some(Ordering::Less)
-        );
-        assert_eq!(compare_claude_version_to_pin("unknown", "2.1.280"), None);
     }
 
     #[test]

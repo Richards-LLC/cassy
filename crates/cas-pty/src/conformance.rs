@@ -121,6 +121,42 @@ impl HarnessConformanceReceipt {
 
 const CLAUDE_21337_RECEIPT: &str =
     include_str!("../conformance/claude-code-2.1.337-2026-12-07.json");
+
+/// Compare an observed harness version with a validated receipt's pin, so a
+/// newer binary is usable drift and an older one is below the floor. The CLI's
+/// version line may carry a name, a `v` prefix or a build suffix (`grok 1.0.106
+/// (f5c6f2a85b5a) [stable]`, `codex-cli 0.166.0`). Unknown forms return `None`.
+pub fn compare_version_to_pin(observed: &str, validated: &str) -> Option<std::cmp::Ordering> {
+    fn parse(value: &str) -> Option<([u64; 3], bool)> {
+        value.split_whitespace().find_map(|word| {
+            let word =
+                word.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.' && ch != '-');
+            let word = word
+                .strip_prefix('v')
+                .or_else(|| word.strip_prefix('V'))
+                .unwrap_or(word);
+            let (core, prerelease) = word
+                .split_once('-')
+                .map_or((word, false), |(core, suffix)| (core, !suffix.is_empty()));
+            let mut parts = core.split('.');
+            let triplet = [
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+            ];
+            parts.next().is_none().then_some((triplet, prerelease))
+        })
+    }
+
+    let (observed, observed_prerelease) = parse(observed)?;
+    let (validated, validated_prerelease) = parse(validated)?;
+    Some(
+        observed
+            .cmp(&validated)
+            .then_with(|| validated_prerelease.cmp(&observed_prerelease)),
+    )
+}
+
 const CODEX_0149_RECEIPT: &str = include_str!("../conformance/codex-cli-0.149.1-2026-08-25.json");
 const CODEX_0156_RECEIPT: &str = include_str!("../conformance/codex-cli-0.156.0-2026-09-23.json");
 const GROK_02114_RECEIPT: &str = include_str!("../conformance/grok-build-0.2.114-2026-07-30.json");
@@ -173,6 +209,36 @@ pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, 
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn version_comparison_handles_cli_suffix_prefix_and_prerelease() {
+        use std::cmp::Ordering;
+        assert_eq!(
+            compare_version_to_pin("2.1.279 (Claude Code)", "2.1.280"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_version_to_pin("v2.1.280", "2.1.280"),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(
+            compare_version_to_pin("2.1.281", "2.1.280"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_version_to_pin("2.1.280-beta.1", "2.1.280"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_version_to_pin("grok 1.0.106 (f5c6f2a85b5a) [stable]", "1.0.40"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_version_to_pin("codex-cli 0.162.0", "0.163.0"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(compare_version_to_pin("unknown", "2.1.280"), None);
+    }
 
     #[test]
     fn claude_21337_receipt_is_typed_complete_and_passes_required_checks() {

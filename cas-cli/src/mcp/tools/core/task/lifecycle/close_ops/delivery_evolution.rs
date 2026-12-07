@@ -1153,17 +1153,18 @@ pub(super) fn line_content_presence_with_resolutions(
         &[],
         false,
         &[],
-    )
+    ).map(|proof| proof.presence)
 }
 
-pub(super) fn resolution_content_presence(
+pub(super) fn line_content_proof(
     repo: &Path,
     parent: &str,
     delivery: &str,
     target: &str,
     path: &str,
-) -> Result<Option<super::DeliveryContentPresence>, String> {
-    line_content_presence_impl(repo, parent, delivery, target, path, &[], true, &[], false, &[])
+    resolution_only: bool,
+) -> Result<WalkProof, String> {
+    line_content_presence_impl(repo, parent, delivery, target, path, &[], resolution_only, &[], false, &[])
 }
 
 /// Caller proves the final handoff's own content on this path before allowing
@@ -1189,7 +1190,7 @@ pub(super) fn line_content_presence_with_task_cycle(
         cycle,
         false,
         &[],
-    )
+    ).map(|proof| proof.presence)
 }
 
 /// Epic accounting may retire a still-live owner at an independently
@@ -1203,19 +1204,19 @@ pub(super) fn line_content_presence_with_retirements(
     path: &str,
     retirements: &[String],
 ) -> Result<Option<super::DeliveryContentPresence>, String> {
-    line_content_presence_impl(repo, parent, delivery, target, path, &[], false, &[], false, retirements)
+    line_content_presence_impl(repo, parent, delivery, target, path, &[], false, &[], false, retirements).map(|proof| proof.presence)
 }
 
 /// Only the exact-final-snapshot companion may ask whether some attributed
 /// effect survives. Use the ordinary ownership history with no draft
 /// retirement: a deleted/reverted owner cannot be resurrected by a copy.
-pub(super) fn surviving_line_content(
+pub(super) fn surviving_line_proof(
     repo: &Path,
     parent: &str,
     delivery: &str,
     target: &str,
     path: &str,
-) -> Result<Option<super::DeliveryContentPresence>, String> {
+) -> Result<WalkProof, String> {
     line_content_presence_impl(repo, parent, delivery, target, path, &[], false, &[], true, &[])
 }
 
@@ -1237,8 +1238,14 @@ type WalkKey = (
     Vec<String>,
 );
 
+#[derive(Clone)]
+pub(super) struct WalkProof {
+    pub(super) presence: Option<super::DeliveryContentPresence>,
+    pub(super) target_path: String,
+}
+
 static WALKS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<WalkKey, Option<super::DeliveryContentPresence>>>,
+    std::sync::Mutex<std::collections::HashMap<WalkKey, WalkProof>>,
 > = std::sync::OnceLock::new();
 
 /// Bound on memoized edge data; each cache is cleared when it fills.
@@ -1266,7 +1273,7 @@ pub(super) fn forget_walks() {
     }
 }
 
-fn remember_walk(key: WalkKey, answer: Option<super::DeliveryContentPresence>) {
+fn remember_walk(key: WalkKey, answer: WalkProof) {
     if let Ok(mut cache) = WALKS.get_or_init(Default::default).lock() {
         if cache.len() >= WALK_ANSWER_LIMIT {
             cache.clear();
@@ -1286,7 +1293,7 @@ fn line_content_presence_impl(
     cycle: &[String],
     allow_partial: bool,
     retirements: &[String],
-) -> Result<Option<super::DeliveryContentPresence>, String> {
+) -> Result<WalkProof, String> {
     let key = match (commit_of(repo, parent), commit_of(repo, delivery), commit_of(repo, target)) {
         (Some(parent), Some(delivery), Some(target)) => Some((
             repo.to_path_buf(),
@@ -1411,13 +1418,13 @@ fn shared_line_content_presence(
     target: &str,
     path: &str,
     starts: &[(String, String)],
-) -> Result<Vec<Option<Option<super::DeliveryContentPresence>>>, String> {
+) -> Result<Vec<Option<WalkProof>>, String> {
     let mut answers = vec![None; starts.len()];
     let mut groups = Vec::new();
     let mut walked = Vec::new();
     for (index, (parent, delivery)) in starts.iter().enumerate() {
         match walk_start(repo, parent, delivery, target, path, false, &[]) {
-            Ok(WalkStart::Answer(answer)) => answers[index] = Some(answer),
+            Ok(WalkStart::Answer(presence)) => answers[index] = Some(WalkProof { presence, target_path: path.into() }),
             Ok(WalkStart::Owners { delivery, owners, .. }) => {
                 walked.push((index, delivery.clone()));
                 groups.push((delivery, owners));
@@ -1739,9 +1746,9 @@ fn line_content_presence_uncached(
     cycle: &[String],
     allow_partial: bool,
     retirements: &[String],
-) -> Result<Option<super::DeliveryContentPresence>, String> {
+) -> Result<WalkProof, String> {
     match walk_start(repo, parent, delivery, target, path, novel_only, cycle)? {
-        WalkStart::Answer(answer) => Ok(answer),
+        WalkStart::Answer(presence) => Ok(WalkProof { presence, target_path: path.into() }),
         WalkStart::Owners { delivery, target, owners } => {
             let states = walk_owners(repo, &delivery, &target, path, owners, resolutions, cycle, retirements)?;
             walk_finish(repo, &delivery, &target, path, states, resolutions, cycle, allow_partial, retirements)
@@ -1902,7 +1909,7 @@ fn walk_finish(
     cycle: &[String],
     allow_partial: bool,
     retirements: &[String],
-) -> Result<Option<super::DeliveryContentPresence>, String> {
+) -> Result<WalkProof, String> {
     let lost = |owners: &[Option<OwnedLines>]| {
         if allow_partial {
             !owners.iter().flatten().any(|owner| !owner.positions.is_empty())
@@ -1936,9 +1943,10 @@ fn walk_finish(
         .get(target)
         .ok_or("target delivery line state is unavailable")?;
     if lost(final_owners) {
-        return Ok(Some(super::DeliveryContentPresence::Dropped {
-            paths: vec![path.to_string()],
-        }));
+        return Ok(WalkProof {
+            presence: Some(super::DeliveryContentPresence::Dropped { paths: vec![path.to_string()] }),
+            target_path: current,
+        });
     }
     let mut commits = Vec::new();
     for owner in final_owners.iter().flatten() {
@@ -1948,16 +1956,19 @@ fn walk_finish(
             }
         }
     }
-    Ok(Some(if commits.is_empty() {
-        super::DeliveryContentPresence::Present {
-            paths: vec![path.to_string()],
-        }
-    } else {
-        super::DeliveryContentPresence::Superseded {
-            paths: vec![path.to_string()],
-            commits,
-        }
-    }))
+    Ok(WalkProof {
+        presence: Some(if commits.is_empty() {
+            super::DeliveryContentPresence::Present {
+                paths: vec![path.to_string()],
+            }
+        } else {
+            super::DeliveryContentPresence::Superseded {
+                paths: vec![path.to_string()],
+                commits,
+            }
+        }),
+        target_path: current,
+    })
 }
 
 type OwnerStates = std::collections::HashMap<String, Vec<Option<OwnedLines>>>;

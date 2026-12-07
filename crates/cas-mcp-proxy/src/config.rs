@@ -373,7 +373,7 @@ fn discard_unspawnable_servers(document: &mut toml::Table) -> Vec<String> {
         .get_mut("worker_access")
         .and_then(toml::Value::as_table_mut)
     {
-        access.retain(|name, _| !removed.contains(name));
+        access.retain(|name, _| !removed.iter().any(|gone| gone == name));
     }
     removed
 }

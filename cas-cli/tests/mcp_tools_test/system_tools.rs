@@ -626,6 +626,23 @@ async fn proxy_management_resolves_displayed_safe_and_unsafe_identifiers() {
         cmcp_core::config::Config::load_from(&temp.path().join(".cas/proxy.toml")).unwrap();
     assert!(config.servers.is_empty());
 
+    // cas-1a9d: a flag or URL scheme as the stdio command is refused, nothing written.
+    for (command, args) in [("--help", "[]"), ("https", "[\"--help\"]")] {
+        let junk: SystemRequest = serde_json::from_value(serde_json::json!({
+            "action": "proxy_add",
+            "name": "serve",
+            "transport": "stdio",
+            "command": command,
+            "args": args
+        }))
+        .unwrap();
+        let error = service.system(Parameters(junk)).await.unwrap_err();
+        assert!(format!("{error:?}").contains("not an executable"), "{error:?}");
+    }
+    let config =
+        cmcp_core::config::Config::load_from(&temp.path().join(".cas/proxy.toml")).unwrap();
+    assert!(config.servers.is_empty());
+
     for command in ["before", "after"] {
         let safe: SystemRequest = serde_json::from_value(serde_json::json!({
             "action": "proxy_add",

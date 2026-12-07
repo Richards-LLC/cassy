@@ -317,6 +317,67 @@ pub enum ServerConfig {
     },
 }
 
+impl ServerConfig {
+    /// Why this entry could only ever fail to spawn (cas-1a9d): a stdio
+    /// command that is a flag (`--help`) or a URL scheme (`https`). `None`
+    /// when the entry is fine.
+    pub fn refusal(&self) -> Option<String> {
+        let Self::Stdio { command, .. } = self else {
+            return None;
+        };
+        let kind = unspawnable_command_kind(command)?;
+        Some(format!(
+            "stdio command '{command}' is {kind}, not an executable; give the launch \
+             command after the server name (a remote server takes its full https:// URL; \
+             usage: `cas mcp add --help`)"
+        ))
+    }
+}
+
+/// What a stdio `command` is when it cannot be an executable.
+fn unspawnable_command_kind(command: &str) -> Option<&'static str> {
+    let command = command.trim();
+    let scheme = command.trim_end_matches(':').to_ascii_lowercase();
+    if command.starts_with('-') {
+        Some("a flag")
+    } else if command.contains("://") || matches!(scheme.as_str(), "http" | "https" | "ws" | "wss")
+    {
+        Some("a URL scheme")
+    } else {
+        None
+    }
+}
+
+/// Drop `servers` entries whose stdio command is a flag or URL scheme, and
+/// their `worker_access` rows, from the raw document (cas-1a9d). Returns the
+/// removed names, sorted. Everything else stays as written.
+fn discard_unspawnable_servers(document: &mut toml::Table) -> Vec<String> {
+    let Some(servers) = document.get_mut("servers").and_then(toml::Value::as_table_mut) else {
+        return Vec::new();
+    };
+    let mut removed: Vec<String> = servers
+        .iter()
+        .filter(|(_, entry)| {
+            entry
+                .get("command")
+                .and_then(toml::Value::as_str)
+                .is_some_and(|command| unspawnable_command_kind(command).is_some())
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    removed.sort();
+    for name in &removed {
+        servers.remove(name);
+    }
+    if let Some(access) = document
+        .get_mut("worker_access")
+        .and_then(toml::Value::as_table_mut)
+    {
+        access.retain(|name, _| !removed.contains(name));
+    }
+    removed
+}
+
 /// Configuration scope.
 pub enum Scope {
     User,
@@ -505,6 +566,27 @@ impl Config {
         std::fs::write(path, content)
             .with_context(|| format!("failed to write {}", path.display()))?;
         Ok(())
+    }
+
+    /// One-time cleanup (cas-1a9d): remove the servers a flag-shaped
+    /// `cas mcp add <name> --help` once registered (stdio command a flag or
+    /// URL scheme) from the file at `path`, keeping every other entry as
+    /// written. Returns the removed names; empty (and no write) when clean.
+    pub fn purge_unspawnable_servers_file(path: &Path) -> Result<Vec<String>> {
+        let content = match std::fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).with_context(|| format!("failed to read {}", path.display())),
+        };
+        let mut document: toml::Table = toml::from_str(&content)
+            .with_context(|| format!("failed to parse {}", path.display()))?;
+        let removed = discard_unspawnable_servers(&mut document);
+        if !removed.is_empty() {
+            let content = toml::to_string_pretty(&document).context("failed to serialize config")?;
+            std::fs::write(path, content)
+                .with_context(|| format!("failed to write {}", path.display()))?;
+        }
+        Ok(removed)
     }
 
     /// Add or replace a server configuration.
@@ -1242,6 +1324,53 @@ allowlist = ["neon.run_sql", "neon:write", "neon/read", "run_sql", "neon.*"]
         assert!(config.servers.contains_key("srv"));
         assert!(config.remove_server("srv"));
         assert!(!config.remove_server("srv"));
+    }
+
+    /// cas-1a9d: `cas mcp add <subcommand> --help` registered the live
+    /// registry's 19 junk upstreams (17 named like CLI subcommands plus
+    /// `chrome-devtools`, all command `--help`; `canva` as `https --help`).
+    /// The cleanup removes exactly those, keeps every real server and the
+    /// rest of the file, and is a no-op the second time.
+    #[test]
+    fn purge_removes_flag_and_url_scheme_servers_and_keeps_the_rest() {
+        let mut source = String::from(
+            "allowlist = [\"violet.violet_read\"]\n\n\
+             [worker_access]\ncontext7 = \"read-only\"\nserve = \"read-only\"\n\n\
+             [servers.context7]\ntransport = \"stdio\"\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp\"]\n\n\
+             [servers.github]\ntransport = \"http\"\nurl = \"https://api.githubcopilot.com/mcp/\"\n\n\
+             [servers.canva]\ntransport = \"stdio\"\ncommand = \"https\"\nargs = [\"--help\"]\n\n",
+        );
+        let subcommands = [
+            "admit-production", "ci-watch-dry-run", "daemon", "handoff-check", "purge-test-fixtures",
+            "reap-daemon", "record-override", "record-refusal", "record-release", "release-report",
+            "report", "retrieval-parity", "serve", "shadow-review", "worker-check",
+            "worker-run-begin", "worker-run-end", "chrome-devtools",
+        ];
+        for name in subcommands {
+            source.push_str(&format!(
+                "[servers.{name}]\ntransport = \"stdio\"\ncommand = \"--help\"\nargs = []\n\n"
+            ));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("proxy.toml");
+        std::fs::write(&path, source).unwrap();
+
+        let mut removed = Config::purge_unspawnable_servers_file(&path).unwrap();
+        removed.sort();
+        let mut expected: Vec<String> = subcommands.iter().map(|name| name.to_string()).collect();
+        expected.push("canva".to_string());
+        expected.sort();
+        assert_eq!(removed, expected, "all 19 junk entries, nothing else");
+
+        let config = Config::load_from(&path).unwrap();
+        let mut kept: Vec<_> = config.servers.keys().map(String::as_str).collect();
+        kept.sort();
+        assert_eq!(kept, ["context7", "github"]);
+        assert_eq!(config.allowlist.len(), 1, "rest of the file is untouched");
+        assert!(config.worker_access.contains_key("context7"));
+        assert!(!config.worker_access.contains_key("serve"));
+        assert!(Config::purge_unspawnable_servers_file(&path).unwrap().is_empty());
+        assert!(Config::purge_unspawnable_servers_file(&dir.path().join("absent.toml")).unwrap().is_empty());
     }
 
     #[test]

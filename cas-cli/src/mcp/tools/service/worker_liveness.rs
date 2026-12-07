@@ -194,7 +194,7 @@ pub(crate) fn rfind_record_offset(
     // Bytes of the line that straddles the chunk boundary (its right part).
     let mut carry = Vec::new();
     // The rest of a line that outgrew a chunk is not a record.
-    let mut skip_line = false;
+    let mut in_long_line = false;
     while pos > 0 {
         let size = pos.min(TAIL_BYTES);
         pos -= size;
@@ -206,7 +206,7 @@ pub(crate) fn rfind_record_offset(
         while let Some(newline) = buf[..end].iter().rposition(|byte| *byte == b'\n') {
             let line = &buf[newline + 1..end];
             end = newline;
-            if std::mem::take(&mut skip_line) {
+            if std::mem::take(&mut in_long_line) {
                 continue;
             }
             if serde_json::from_slice::<Value>(line).is_ok_and(|value| matches(&value)) {
@@ -214,13 +214,13 @@ pub(crate) fn rfind_record_offset(
             }
         }
         if end > TAIL_BYTES as usize {
-            skip_line = true;
+            in_long_line = true;
         } else {
             carry = buf[..end].to_vec();
         }
     }
     // The first line has no newline before it.
-    (!skip_line && serde_json::from_slice::<Value>(&carry).is_ok_and(|value| matches(&value)))
+    (!in_long_line && serde_json::from_slice::<Value>(&carry).is_ok_and(|value| matches(&value)))
         .then_some(0)
 }
 

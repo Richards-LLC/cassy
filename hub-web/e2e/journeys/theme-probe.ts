@@ -6,6 +6,7 @@
 // probe theme ignores the theme, and is named by selector. The only exceptions
 // are the entries of theme-probe-allowlist.json, each with its reason.
 import type { Page } from "@playwright/test";
+import type { ViewName } from "../../fixtures/fixture-names";
 import allowlist from "../../theme-probe-allowlist.json" with { type: "json" };
 import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
 
@@ -29,6 +30,61 @@ interface Look {
 }
 
 export const exceptions = allowlist.entries as ReadonlyArray<{ selector: string; reason: string; properties?: readonly Group[] }>;
+
+/**
+ * The typeface and the pill radius are compared only once the probe theme turns
+ * them (surface knobs `type.*` and `radius.pill`): until then no element could
+ * follow, and the report would list every text node and every button.
+ */
+const surface = (probeTheme as { surface?: Record<string, unknown> }).surface ?? {};
+const FONT_TURNED = ["type.ui", "type.mono", "type.display"].some(knob => knob in surface);
+const PILL_TURNED = "radius.pill" in surface;
+
+/** A radius a pixel token can move: a rounded corner, not a circle (a percentage) and not a pill unless pills are turned. */
+function radiusFollowsTokens(radius: string): boolean {
+  if (radius.includes("%")) return false;
+  const px = Math.max(...radius.split(" ").map(parseFloat));
+  return px >= 1 && (px < 99 || PILL_TURNED);
+}
+
+/**
+ * The parts of Commander a theme may restyle, as slice 2's registry names them
+ * (hub-web/surface-tokens.json `parts`), each with a view of the specimen page
+ * that shows it. The journey fails when one stops being visible there, and when
+ * the registry and this table disagree.
+ */
+export const PARTS: Readonly<Record<string, { selector: string; view: ViewName }>> = {
+  "list": { selector: ".conversation-sidebar", view: "theme-specimen" },
+  "list-row": { selector: ".conversation-row", view: "theme-specimen" },
+  "project-card": { selector: ".project-card", view: "theme-specimen" },
+  "badge.unread": { selector: ".conversation-unread", view: "theme-specimen" },
+  "chip.status": { selector: ".status-chip", view: "conversation" },
+  "chip": { selector: ".chip", view: "theme-specimen" },
+  "button": { selector: ".btn", view: "theme-specimen" },
+  "icon-button": { selector: ".icon-button, .btn-icon", view: "theme-specimen" },
+  "header": { selector: ".conversation-heading", view: "theme-specimen" },
+  "context-rail": { selector: ".conversation-context", view: "theme-specimen" },
+  "thread": { selector: ".thread", view: "theme-specimen" },
+  "bubble.supervisor": { selector: ".thread .turn:not(.you) .bub", view: "theme-specimen" },
+  "bubble.operator": { selector: ".thread .turn.you .bub", view: "theme-specimen" },
+  "composer": { selector: ".conversation-composer", view: "theme-specimen" },
+  "field": { selector: ".field-control", view: "theme-specimen" },
+  "ask": { selector: ".obj.t-a, .pinned-ask", view: "theme-specimen" },
+  "attention": { selector: ".attention-item", view: "attention-notice-details" },
+  "work-row": { selector: ".work-row", view: "conversation-show-work" },
+  "code-frame": { selector: ".code-frame", view: "theme-specimen" },
+  "rich-content": { selector: ".rich-media, .rich-diagram, .rich-attachment, .rich-diff", view: "conversation-rich-content" },
+  "palette": { selector: ".command-palette", view: "command-palette" },
+  "dialog": { selector: "dialog", view: "theme-specimen" },
+  "sheet": { selector: ".launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet", view: "launch-open" },
+  "menu": { selector: ".accounts-menu, .fleet-ops-menu-items", view: "fleet-ops-menu" },
+  "toast": { selector: "#toast", view: "toast" },
+  "emoji-picker": { selector: ".emoji-picker", view: "emoji-picker" },
+  "image-viewer": { selector: ".image-viewer", view: "image-viewer" },
+  "team": { selector: ".team-panel", view: "team-tab" },
+  "release-firework": { selector: ".release-firework", view: "release-firework" },
+  "theme-chip": { selector: ".theme-chip", view: "theme-specimen" },
+};
 
 /** Reads every visible element's painted look; runs in the page. The result lines up with document order. */
 function readLooks(selectors: string[]): (Look | null)[] {
@@ -87,19 +143,20 @@ function nameElements(indexes: number[]): { selector: string; label: string }[] 
 }
 
 /** The specimen at `url`, once its fonts and its DOM have settled: the looks of every visible element. */
-export async function specimenLooks(page: Page, url: string, themed: boolean): Promise<(Look | null)[]> {
+export async function specimenLooks(page: Page, url: string, themed: boolean, plant?: string): Promise<(Look | null)[]> {
   await page.unroute("**/preview-theme.json");
   if (themed) await page.route("**/preview-theme.json", route => route.fulfill({ json: probeTheme }));
   await page.goto(url);
   await page.waitForFunction(() => document.documentElement.dataset.themeSpecimen !== undefined);
   const state = await page.evaluate(() => document.documentElement.dataset.themeSpecimen);
   if (state !== "ready") throw new Error(`the specimen did not render (themeSpecimen=${state}): ${await page.locator("#app").innerText()}`);
+  if (plant) await page.addStyleTag({ content: plant });
   await page.evaluate(async () => {
     await document.fonts.ready;
     // Late chunks (diagrams, highlighting) add elements; wait for the tree to stop changing.
     await new Promise<void>(resolve => {
-      let timer = setTimeout(done, 400);
-      const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, 400); });
+      let timer = setTimeout(done, 250);
+      const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, 250); });
       observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
       function done() { observer.disconnect(); resolve(); }
     });
@@ -127,8 +184,8 @@ export function unresponsive(base: (Look | null)[], themed: (Look | null)[]): Of
       ...same("color", [a.color, b.color], [a.fill, b.fill], [a.stroke, b.stroke]),
       ...same("background", [a.background, b.background]),
       ...same("border", ...SIDES.map((_, side): [string, string] => [a.borders[side], b.borders[side]])),
-      ...same("radius", [painted && /[1-9]/.test(a.radius) ? a.radius : "", b.radius]),
-      ...same("font", [a.font, b.font]),
+      ...same("radius", [painted && radiusFollowsTokens(a.radius) ? a.radius : "", b.radius]),
+      ...same("font", [FONT_TURNED ? a.font : "", b.font]),
       ...same("shadow", [a.shadow === "none" ? "" : a.shadow, b.shadow]),
     ];
     if (unchanged.length) offences.push({ index, unchanged });

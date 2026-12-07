@@ -1,4 +1,7 @@
 import { escapeHtml, projectTitle } from "./cloud-brand";
+import { applePlatform } from "./conversation-shell";
+import { fieldMarkup } from "./field";
+import { COLOURWAYS, type Colourway, type SchemePreference } from "./scheme";
 import type { HubSession, SessionCardSummary } from "./types";
 
 /**
@@ -44,4 +47,53 @@ export function paletteEnterTarget<T extends { readonly dataset: DOMStringMap }>
       ?? shown[0];
   }
   return shown.find((command) => command.dataset.paletteCurrent !== "true") ?? shown[0];
+}
+
+/**
+ * The command palette dialog (#command-palette), closed. `sessionCommands` is
+ * the conversations group, already built by sessionJumpCommandMarkup.
+ */
+export function commandPaletteMarkup(input: {
+  readonly sessionCommands: string;
+  readonly launch: "ready" | "grant" | undefined;
+  /** The open conversation's label; present when it can show its quality. */
+  readonly quality: string | undefined;
+  readonly infoCount: number;
+  readonly scheme: SchemePreference;
+  readonly colourway: Colourway;
+  readonly dormant: { readonly title: string; readonly hint: string };
+}): string {
+  return `
+  <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-title">
+    <section>
+      <header><h2 id="command-palette-title">Commands</h2><button id="command-palette-close" type="button" aria-label="Close command palette">×</button></header>
+      ${fieldMarkup({ kind: "search", id: "command-palette-query", name: "command", label: "Filter commands", enter: "go", attrs: { placeholder: "Type a command or conversation" } })}
+      <div class="palette-commands" data-testid="palette-commands">
+        <section class="palette-group" data-palette-group="conversations" role="group" aria-labelledby="palette-group-conversations">
+          <h3 id="palette-group-conversations" class="palette-group-heading" data-testid="palette-group-heading">Conversations</h3>
+          ${input.sessionCommands || '<p class="palette-empty">No live conversations yet.</p>'}
+        </section>
+        <section class="palette-group" data-palette-group="machines" role="group" aria-labelledby="palette-group-machines">
+          <h3 id="palette-group-machines" class="palette-group-heading" data-testid="palette-group-heading">Machines</h3>
+          ${input.launch === "ready" ? '<button type="button" class="palette-command" data-palette-action="new-session"><span>New session</span><small>Start a supervisor on a project</small></button>' : ""}
+          <button type="button" class="palette-command" id="palette-paired-machines"><span>Paired machines</span><small>Hosts, connection and last seen</small></button>
+          ${input.quality ? `<button type="button" class="palette-command" data-palette-action="quality"><span>Quality</span><small>${escapeHtml(input.quality)}, release over release</small></button>` : ""}
+          ${input.launch === "grant" ? '<button type="button" class="palette-command" data-palette-action="new-session" data-launch-grant="true"><span>New session</span><small>Asks this browser\'s permission first</small></button>' : ""}
+          ${input.infoCount > 0 ? `<button type="button" class="palette-command" data-palette-action="dismiss-info"><span>Dismiss all info</span><small>${input.infoCount} outstanding</small></button>` : ""}
+        </section>
+        <section class="palette-group" data-palette-group="appearance" role="group" aria-labelledby="palette-group-appearance">
+          <h3 id="palette-group-appearance" class="palette-group-heading" data-testid="palette-group-heading">Appearance</h3>
+          ${(["system", "light", "dark"] as const).map((scheme) => `<button type="button" class="palette-command" role="menuitemradio" aria-checked="${input.scheme === scheme}" data-palette-scheme="${scheme}"><span>Appearance · ${scheme === "system" ? "System" : scheme === "light" ? "Light" : "Dark"}</span><small data-testid="palette-command-hint">${scheme === "system" ? "Follow this device" : "Use this scheme"}</small></button>`).join("")}
+          <button type="button" class="palette-command" data-palette-action="appearance"><span>Appearance · Themes and history</span><small>Browse team themes and past looks</small></button>
+          <button type="button" class="palette-command" data-palette-action="default-theme"><span>Appearance · Default theme</span><small data-testid="palette-command-hint">${applePlatform() ? "⌘⌥0" : "Ctrl+Alt+0"}</small></button>
+          <div class="palette-colourways" role="group" aria-label="Colour">${COLOURWAYS.map(({ key, name, hint }) => `<button type="button" class="palette-command" role="menuitemradio" aria-checked="${input.colourway === key}" data-palette-colourway="${key}"><span>Colour · ${name}</span><small data-testid="palette-command-hint">${hint}</small></button>`).join("")}</div>
+        </section>
+        <details class="palette-group palette-advanced" data-palette-group="advanced">
+          <summary class="palette-group-heading" data-testid="palette-group-heading">Advanced</summary>
+          <button type="button" class="palette-command" data-palette-action="dormant"><span>${escapeHtml(input.dormant.title)}</span><small>${escapeHtml(input.dormant.hint)}</small></button>
+        </details>
+        <p class="palette-empty" id="palette-no-match" role="status" aria-label="No match" hidden></p>
+      </div>
+    </section>
+  </dialog>`;
 }

@@ -27,7 +27,7 @@ import { activityTime, filterConversationRows, groupConversationRows, machineAct
 import { ProjectNavigation, sessionProjectKey } from "./project-navigation";
 import { installedVersion } from "./project-lanes";
 import { projectCrown, updateCrownCountdowns } from "./project-crown";
-import { paletteEnterTarget, sessionJumpCommandMarkup } from "./palette-commands";
+import { commandPaletteMarkup, paletteEnterTarget, sessionJumpCommandMarkup } from "./palette-commands";
 import { HistoryPageState, ConversationHistory, supervisorWorking, waitingQuestion } from "./conversation-history";
 import { gridPlaceholder, threadBeforePanes } from "./early-thread";
 import { arrivalStore, catalogCacheStore, readMarkStore, draftStore, pendingSendStore, purgeConversations, type Arrivals, type Draft, type PendingSend } from "./conversation-store";
@@ -4879,38 +4879,15 @@ function render(captureDraft = true, stoppedSelection = false): void {
   app.innerHTML = `
     ${browserNotice ? `<p class="browser-unsupported" role="alert">${escapeHtml(browserNotice)}</p>` : ""}
     <div id="conversation-shell-anchor" hidden></div>
-    <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-title">
-      <section>
-        <header><h2 id="command-palette-title">Commands</h2><button id="command-palette-close" type="button" aria-label="Close command palette">×</button></header>
-        ${fieldMarkup({ kind: "search", id: "command-palette-query", name: "command", label: "Filter commands", enter: "go", attrs: { placeholder: "Type a command or conversation" } })}
-        <div class="palette-commands" data-testid="palette-commands">
-          <section class="palette-group" data-palette-group="conversations" role="group" aria-labelledby="palette-group-conversations">
-            <h3 id="palette-group-conversations" class="palette-group-heading" data-testid="palette-group-heading">Conversations</h3>
-            ${sessionCommands || '<p class="palette-empty">No live conversations yet.</p>'}
-          </section>
-          <section class="palette-group" data-palette-group="machines" role="group" aria-labelledby="palette-group-machines">
-            <h3 id="palette-group-machines" class="palette-group-heading" data-testid="palette-group-heading">Machines</h3>
-            ${launchAvailability() === "ready" ? '<button type="button" class="palette-command" data-palette-action="new-session"><span>New session</span><small>Start a supervisor on a project</small></button>' : ""}
-            <button type="button" class="palette-command" id="palette-paired-machines"><span>Paired machines</span><small>Hosts, connection and last seen</small></button>
-            ${selectedMachineId && selectedSession ? `<button type="button" class="palette-command" data-palette-action="quality"><span>Quality</span><small>${escapeHtml(conversationLabel(selectedMachineId, selectedSession))}, release over release</small></button>` : ""}
-            ${launchAvailability() === "grant" ? '<button type="button" class="palette-command" data-palette-action="new-session" data-launch-grant="true"><span>New session</span><small>Asks this browser\'s permission first</small></button>' : ""}
-            ${infoItems.length > 0 ? `<button type="button" class="palette-command" data-palette-action="dismiss-info"><span>Dismiss all info</span><small>${infoItems.length} outstanding</small></button>` : ""}
-          </section>
-          <section class="palette-group" data-palette-group="appearance" role="group" aria-labelledby="palette-group-appearance">
-            <h3 id="palette-group-appearance" class="palette-group-heading" data-testid="palette-group-heading">Appearance</h3>
-            ${(["system", "light", "dark"] as const).map((scheme) => `<button type="button" class="palette-command" role="menuitemradio" aria-checked="${schemePreference() === scheme}" data-palette-scheme="${scheme}"><span>Appearance · ${scheme === "system" ? "System" : scheme === "light" ? "Light" : "Dark"}</span><small data-testid="palette-command-hint">${scheme === "system" ? "Follow this device" : "Use this scheme"}</small></button>`).join("")}
-            <button type="button" class="palette-command" data-palette-action="appearance"><span>Appearance · Themes and history</span><small>Browse team themes and past looks</small></button>
-            <button type="button" class="palette-command" data-palette-action="default-theme"><span>Appearance · Default theme</span><small data-testid="palette-command-hint">${applePlatform() ? "⌘⌥0" : "Ctrl+Alt+0"}</small></button>
-            <div class="palette-colourways" role="group" aria-label="Colour">${COLOURWAYS.map(({ key, name, hint }) => `<button type="button" class="palette-command" role="menuitemradio" aria-checked="${colourwayPreference() === key}" data-palette-colourway="${key}"><span>Colour · ${name}</span><small data-testid="palette-command-hint">${hint}</small></button>`).join("")}</div>
-          </section>
-          <details class="palette-group palette-advanced" data-palette-group="advanced">
-            <summary class="palette-group-heading" data-testid="palette-group-heading">Advanced</summary>
-            <button type="button" class="palette-command" data-palette-action="dormant"><span>${escapeHtml(dormantCommandLabel(revealDormant).title)}</span><small>${escapeHtml(dormantCommandLabel(revealDormant).hint)}</small></button>
-          </details>
-          <p class="palette-empty" id="palette-no-match" role="status" aria-label="No match" hidden></p>
-        </div>
-      </section>
-    </dialog>
+    ${commandPaletteMarkup({
+      sessionCommands,
+      launch: launchAvailability(),
+      quality: selectedMachineId && selectedSession ? conversationLabel(selectedMachineId, selectedSession) : undefined,
+      infoCount: infoItems.length,
+      scheme: schemePreference(),
+      colourway: colourwayPreference(),
+      dormant: dormantCommandLabel(revealDormant),
+    })}
     ${pairDialogMarkup()}`;
   // Only what the conversation shell shows is built (cas-0546): the thread's
   // grid, the composer, the session's status and its own attention.

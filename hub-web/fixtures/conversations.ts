@@ -380,7 +380,9 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     history.acknowledge({ client_ref: 'report', notification_id: 70, target: supervisor, stamped: true });
     reply(71, 70, 'Here is the report card.', 'receipt', at(9, 52), [REPORT_CARD_ATTACHMENTS[1]!]);
   } else if (state === 'conversation-empty' || state === 'conversation-empty-long-machine') {
-    // empty.html: nothing in the thread, the last thing said as a faint echo.
+    // empty.html: nothing in the thread, the last thing said as a faint echo. conversation-empty reports a
+    // harness, the ordinary path (the provider's mark on the neutral disc); the long-machine one reports none,
+    // so its card wears the machine monogram on the action colour.
     echo = 'Promoted the hub to production on Monday.';
   } else if (state === 'conversation-terminal') {
     // cas-5c89: the operator typed at the supervisor's terminal and never sent
@@ -464,7 +466,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   };
   // Fixture respond: record the chip as an operator send answering the ask, exactly as main.ts does after the hub accepts it.
   const sessionFixture = state === 'conversation-sessions';
-  const view = new ConversationView(document, history, { supervisor, machine: machine.label, project: machine.project, header: false, working: () => working, echo: () => echo, ...(sessionFixture || state === 'conversation-empty-long-machine' ? { activity: () => ({ at: Date.now() - 120_000, label: 'supervisor → bright-robin-85' }) } : {}), hasEarlier: () => loadingEarlier, loadingEarlier: () => loadingEarlier, loadingHistory: () => state === 'conversation-opening', openingSince: () => Date.now() - 5_000, editMessage: () => {}, ...(showWork ? { work: () => workStream.events, workRows } : {}), retryMessage: (send) => { history.discardRefused(send.id); history.submit(`retry-${send.id}`, supervisor, send.text, Date.now(), send.replyTo); view.update(); }, respond: (ask, text) => { history.submit(`quick-${ask.notification_id}`, supervisor, text, Date.now(), ask.notification_id); view.update(); syncContextRail(app, { history, progress: false, attention: 0 }); } });
+  const view = new ConversationView(document, history, { supervisor, machine: machine.label, project: machine.project, header: false, working: () => working, echo: () => echo, ...(state === 'conversation-empty' ? { harness: () => 'claude' } : {}), ...(sessionFixture || state === 'conversation-empty-long-machine' ? { activity: () => ({ at: Date.now() - 120_000, label: 'supervisor → bright-robin-85' }) } : {}), hasEarlier: () => loadingEarlier, loadingEarlier: () => loadingEarlier, loadingHistory: () => state === 'conversation-opening', openingSince: () => Date.now() - 5_000, editMessage: () => {}, ...(showWork ? { work: () => workStream.events, workRows } : {}), retryMessage: (send) => { history.discardRefused(send.id); history.submit(`retry-${send.id}`, supervisor, send.text, Date.now(), send.replyTo); view.update(); }, respond: (ask, text) => { history.submit(`quick-${ask.notification_id}`, supervisor, text, Date.now(), ask.notification_id); view.update(); syncContextRail(app, { history, progress: false, attention: 0 }); } });
   const paneSlot = app.querySelector<HTMLElement>('#conversation-pane-slot')!;
   if (state === 'connection-failed-retry' || state === 'connection-fatal-browser') renderConnectionStage(paneSlot, view, state);
   else paneSlot.append(view.element);

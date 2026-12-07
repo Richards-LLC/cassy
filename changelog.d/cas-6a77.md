@@ -5,3 +5,5 @@
 ### Changed — Agent themes
 
 - **A theme no longer has to read on five machine hues** — Was: the solver also required on-action text to read on five fixed machine accent colours, which no screen painted any more. Now: the solver, the vocabulary it returns to agents and `design-tokens.json` drop that measurement, so action fills are solved against the field and foreground pairs only.
+
+- **Code-frame syntax and the release firework repaint with the theme** — Was: syntax strings and literals and the firework sparks painted the fixed status colours (green, amber, red), so no theme could change them. Now: syntax keywords, strings, literals and comments and every firework spark derive from the link, action, ink and ink2 roles a theme writes, and a lint that traces each colour token back to a role refuses a decorative surface that paints a status colour.

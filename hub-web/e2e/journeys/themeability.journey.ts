@@ -61,15 +61,17 @@ test("HUB-J10 a part's own knob reaches that part's elements and no others", asy
 // and must fade instead of moving under reduced motion and the calm switch.
 type Worn = [part: string, worn: { image: string; animation: string } | null][];
 const wear = (page: Page, parts: [string, string][]) => page.evaluate(entries => entries.map(([part, selector]) => {
+  // Not `opacityProperty`: a fade starts at opacity 0, and the part is still there.
   const element = [...document.querySelectorAll(selector)].find(match =>
-    match.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && match.getBoundingClientRect().height > 0);
+    match.checkVisibility({ visibilityProperty: true }) && match.getBoundingClientRect().height > 0);
   const style = element && getComputedStyle(element);
   return [part, style ? { image: style.backgroundImage, animation: style.animationName } : null];
 }), parts) as Promise<Worn>;
 
 for (const view of new Set(Object.values(PARTS).map(({ view: shown }) => shown))) {
   test(`HUB-J10 every skinned part of ${view} wears its skin, and fades under reduced motion and calm`, async ({ page }) => {
-    await specimenLooks(page, specimenUrl(view, "light", true), true);
+    const url = specimenUrl(view, "light", true);
+    await specimenLooks(page, url, true);
     const parts = Object.entries(PARTS).filter(([, { view: shown }]) => shown === view).map(([part, { selector }]): [string, string] => [part, selector]);
     const slug = (part: string) => part.replace(/\./g, "-");
     const names = (worn: Worn) => worn.map(([part, now]) => [part, now?.animation.split(", ")[0]]);
@@ -79,13 +81,15 @@ for (const view of new Set(Object.values(PARTS).map(({ view: shown }) => shown))
     expect(painted(moving), `parts of ${view} that do not paint their skin's gradient`).toEqual([]);
     expect(names(moving), "each part plays its enter moment").toEqual(parts.map(([part]) => [part, `sk-${slug(part)}-enter`]));
 
+    // Each setting is in force from the load: a menu or the firework rebuilds itself when it changes under them.
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await specimenLooks(page, url, true);
     const reduced = await wear(page, parts);
     expect(painted(reduced), "reduced motion keeps the paint").toEqual([]);
     expect(names(reduced), "reduced motion replaces the enter moment with a fade").toEqual(parts.map(([part]) => [part, "skin-fade"]));
 
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.evaluate(() => document.documentElement.setAttribute("data-calm", ""));
+    await specimenLooks(page, `${url}&calm=on`, true);
     const calm = await wear(page, parts);
     expect(names(calm), "the calm switch replaces the enter moment with a fade").toEqual(parts.map(([part]) => [part, "skin-fade"]));
   });

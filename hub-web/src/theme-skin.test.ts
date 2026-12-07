@@ -52,9 +52,10 @@ it("paints a skin only where colour is the theme's to set and moves it only wher
   // Colours rebind the table's tokens on the part, per scheme; sprites sit above the pattern, which sits above the gradient.
   expect(css).toContain(`${scope} { --bg-panel: light-dark(#fff4e0, #2a1f14);`);
   expect(css).toContain("--ink: #201810;");
-  expect(css).toMatch(/background-image: url\("data:image\/svg\+xml,[^"]*"\), radial-gradient\(circle[^)]*\), linear-gradient\(90deg, #ffffff 0%, light-dark\(#ffe9c4, #3a2a18cc\) 100%\);/);
-  expect(css).toContain("background-size: auto 56px, 12px 12px, auto;");
-  expect(css).toContain('cursor: url("data:image/svg+xml,');
+  expect(css).toMatch(/background-image: url\("data:image\/svg\+xml,[^"]*"\), radial-gradient\(circle[^)]*\), linear-gradient\(90deg, #ffffff 0%, light-dark\(#ffe9c4, #3a2a18cc\) 100%\) !important;/);
+  expect(css).toContain("background-size: auto 56px, 12px 12px, auto !important;");
+  // The wash and the cursor are important, so a component's own `background:` at higher specificity cannot reset them.
+  expect(css).toMatch(/cursor: url\("data:image\/svg\+xml,[^"]*"\) 0 0, auto !important;/);
   // Motion: opacity and transform only, never in the reduced-motion or calm paths, where `enter` is a fade instead.
   expect(css).toMatch(/@media \(prefers-reduced-motion: no-preference\) \{\n@keyframes sk-button-enter \{ 0% \{ opacity: 0; translate: 0px 12px; scale: 0.9; \} 100% \{ opacity: 1; translate: 0px 0px; scale: 1; \} \}/);
   expect(css).toContain(":root:not([data-calm]) :is(.btn):hover { --sk-hover: sk-button-hover 120ms cubic-bezier(0.2, 0, 0, 1) 1 both; }");

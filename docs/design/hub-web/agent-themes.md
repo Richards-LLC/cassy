@@ -167,6 +167,8 @@ A part may carry one more key, `skin`: its own colours, a fill, sprites and moti
 
 **Rails.** A skin changes no layout (it paints behind the content and moves only the compositor's properties) and loads nothing: a sprite is stored with the theme, an address on the network or a path is refused as `image_refused`, as is a sprite over its size. Ink must read on what a skin paints: the shipped contrast pairs are checked with the part's own colours, and ink is checked against every gradient stop and pattern colour laid over the part's surface (alpha included), in both schemes. A picture behind text is measured by the preview's captures. The skin is refused as `contrast_unsolvable` when ink reads below 4.5 to 1. The page's CSP does not change: images are `data:` addresses and the stylesheet is built from table text. A skin that fails the check on the device is dropped whole, and the part keeps the global tokens; the theme still loads. Under forced colours a skin is not painted.
 
+**Over the component's own CSS.** A skin's wash and cursor are `!important` in the theme's sheet, so a component's own `background:` at higher specificity cannot reset them; the first-layer rails of section 4 still outrank them (an open needs-you card keeps its fill). Colours only rebind tokens, and motion rides custom properties on the part, so neither fights a component's rules.
+
 **Motion yields.** A skin moves only when the system's reduced-motion setting and the device's "Calm" switch (Appearance, Motion; `html[data-calm]`, kept per device) both allow it. Under either, every moment stops and a part's `enter` becomes a 200 ms fade. There is no `exit` moment: a part leaves the page at once, and CSS cannot play a leave.
 
 ## 2. OKLCH contrast solver contract

@@ -203,7 +203,7 @@ export interface SkinRules {
   fade: string;
 }
 
-/** The rules of one part's skin. Each is scoped `:root :is(<part selector>)` so it outranks the components' own. */
+/** The rules of one part's skin. Each is scoped `:root :is(<part selector>)`; the wash and cursor are `!important` so the components' own rules cannot reset them. */
 export function skinRules(part: string, skin: Skin): SkinRules {
   const selector = PART_MOMENTS[part].selector, scope = `:root :is(${selector})`;
   const declarations: string[] = [];
@@ -219,11 +219,11 @@ export function skinRules(part: string, skin: Skin): SkinRules {
   const { pattern, gradient } = skin.fill ?? {};
   if (pattern) layers.push(...patternLayers(pattern.name, paint(pattern.color), pattern.size));
   if (gradient) layers.push([gradientImage(gradient), "0 0", "auto", "no-repeat"]);
+  // The wash is important: a component's own `background: ...` at higher specificity (`.obj.t-a .obj-foot .chip`) would otherwise reset the image to none. The rails still outrank it (first layer, important).
   if (layers.length) {
-    declarations.push(`background-image: ${layers.map(layer => layer[0]).join(", ")};`, `background-position: ${layers.map(layer => layer[1]).join(", ")};`);
-    declarations.push(`background-size: ${layers.map(layer => layer[2]).join(", ")};`, `background-repeat: ${layers.map(layer => layer[3]).join(", ")};`);
+    for (const [property, at] of [["image", 0], ["position", 1], ["size", 2], ["repeat", 3]] as const) declarations.push(`background-${property}: ${layers.map(layer => layer[at]).join(", ")} !important;`);
   }
-  if (cursor) declarations.push(cursor);
+  if (cursor) declarations.push(cursor.replace(";", " !important;"));
 
   const moments = Object.entries(skin.motion ?? {});
   const slots = Object.keys(SLOT_PROPERTIES).map(moment => `${SLOT_PROPERTIES[moment]}: none;`);

@@ -11,6 +11,7 @@ import { renderConversationFixture } from "./conversations";
 export async function applyFixtureLook(root: HTMLElement, params: URLSearchParams): Promise<SolvedTheme | undefined> {
   const scheme = params.get("scheme");
   if (scheme === "light" || scheme === "dark") root.dataset.scheme = scheme;
+  if (params.get("calm") === "on") root.setAttribute("data-calm", "");
   const colourway = params.get("colourway");
   if (COLOURWAYS.some(({ key }) => key === colourway) && colourway !== COLOURWAYS[0].key) root.dataset.colourway = colourway!;
   if (params.get("theme") !== "served") return undefined;
@@ -36,7 +37,7 @@ async function paintSceneStill(): Promise<void> {
  * by the existing fixture renderer so it cannot drift from the app.
  *
  * Query: `scheme=light|dark` (the capture sets the scheme here, so no media
- * emulation is needed), `colourway=<key>` for a built-in colourway, and
+ * emulation is needed), `calm=on` for the device's Calm switch, `colourway=<key>` for a built-in colourway, and
  * `theme=served` for the solved theme the capture serves beside this page as
  * `preview-theme.json` (its image as `preview-background`, its scene as `preview-scene`), re-checked by
  * theme-apply before any property is written. A bad theme paints nothing: the

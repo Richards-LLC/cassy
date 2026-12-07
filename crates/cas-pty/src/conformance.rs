@@ -155,9 +155,7 @@ pub fn grok_0140_conformance_receipt() -> Result<HarnessConformanceReceipt, serd
     serde_json::from_str(GROK_0140_RECEIPT)
 }
 
-/// Live Grok 1.0.106 worker-session receipt (cas-4de5). `result=fail` while
-/// required PreToolUse / usage checks fail; not swapped into
-/// `harness_conformance_receipts()` until those defects close.
+/// Embedded Grok Build 1.0.106 worker-session conformance receipt.
 pub fn grok_01106_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
     serde_json::from_str(GROK_01106_RECEIPT)
 }
@@ -493,6 +491,7 @@ mod tests {
             "pretooluse_worktree_containment_grok_tools",
             "guard_fail_closed_and_timeout_units",
             "usage_limit_provider",
+            "peer_transcript_from_worker",
         ] {
             let check = receipt
                 .checklist

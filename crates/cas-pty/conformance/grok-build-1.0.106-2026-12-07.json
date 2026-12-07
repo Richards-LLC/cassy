@@ -79,10 +79,10 @@
     },
     {
       "id": "peer_transcript_from_worker",
-      "required": false,
+      "required": true,
       "status": "fail",
       "evidence_refs": ["live-worker-session"],
-      "detail": "coordination peer_transcript refused with registered supervisor required for worker caller silent-leopard-59; peers detail succeeded."
+      "detail": "coordination peer_transcript refused with registered supervisor required for worker caller silent-leopard-59; peers detail succeeded. Filed cas-0fec."
     },
     {
       "id": "compatible_hooks_disabled",

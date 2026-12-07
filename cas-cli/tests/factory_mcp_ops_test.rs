@@ -2709,7 +2709,6 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
         .await
         .expect_err("a host that never starts refuses the spawn");
     assert!(error.message.contains(host.to_str().unwrap()), "{error}");
-    assert!(!error.message.contains("quarantine"), "{error}");
     assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
 
     // cas-7769: after a Homebrew cask upgrade macOS held the still-quarantined

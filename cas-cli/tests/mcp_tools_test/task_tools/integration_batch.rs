@@ -436,9 +436,6 @@ async fn cas_dbab_merged_into_prefers_origin_over_stale_local_batch() {
     );
 }
 
-/// cas-47c2c: a batch carrying two members rebuilt `hub-web/dist` under new
-/// content hashes and then landed. Each member's own chunk file is gone from
-/// the target, yet staging and closing must accept the batch as containing it.
 #[tokio::test]
 async fn cas_47c2c_landed_batch_with_rebuilt_dist_closes_both_members() {
     const SECOND: &str = "cas-b402";
@@ -451,7 +448,6 @@ async fn cas_47c2c_landed_batch_with_rebuilt_dist_closes_both_members() {
         std::fs::write(repo.join(path), body).unwrap();
     };
 
-    // Each member delivers source plus a bundle chunk under its pre-rebuild hash.
     git(repo, &["checkout", "-q", "factory/test-agent"]);
     write("src/two.rs", "pub fn two() { /* rebuilt */ }\n");
     write("hub-web/dist/chunk-a-OLD.js", "member one bundle\n");
@@ -482,7 +478,6 @@ async fn cas_47c2c_landed_batch_with_rebuilt_dist_closes_both_members() {
         ))
         .unwrap();
 
-    // The batch merges both members, rebuilds dist from merged source, then lands.
     git(repo, &["branch", "-D", "batch/X"]);
     git(repo, &["checkout", "-q", "-b", "batch/X", "main"]);
     git(repo, &["merge", "-q", "--no-ff", "-m", "batch: member one", "factory/test-agent"]);

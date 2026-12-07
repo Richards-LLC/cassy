@@ -179,8 +179,6 @@ impl CasCore {
                     .into(),
             );
         }
-        // The batch rebuilds hub-web/dist under new hashes (cas-47c2c): a drop
-        // of only regenerated artifacts beside delivered source is containment.
         let carried = ancestor(&repo, head, &tip)
             && match delivery_content_presence_in_parent(&repo, head, &tip, &[task.id.as_str()]) {
                 DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. } => true,
@@ -195,8 +193,6 @@ impl CasCore {
         let live_target = revision(&repo, &format!("origin/{target}"))
             .or_else(|| revision(&repo, &target))
             .ok_or("INTEGRATION BATCH REJECTED: target cannot be resolved")?;
-        // A batch the target already contains is proven by reachability, so no
-        // squash has to match a delta: its first parent is the evidence base.
         let base = if ancestor(&repo, &tip, &live_target) {
             revision(&repo, &format!("{tip}^1"))
                 .ok_or("INTEGRATION BATCH REJECTED: landed batch has no first parent")?

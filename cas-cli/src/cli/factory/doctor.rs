@@ -674,7 +674,7 @@ mod tests {
         CliProbe::Ok {
             path: PathBuf::from(path),
             version: if path.ends_with("claude") {
-                "2.1.280 (Claude Code)"
+                "2.1.337 (Claude Code)"
             } else {
                 "v1.2.3"
             }
@@ -896,12 +896,12 @@ mod tests {
 
     #[test]
     fn doctor_warns_below_claude_pin_without_failing_and_names_upgrade() {
-        let report = doctor_for_claude_version("2.1.279");
+        let report = doctor_for_claude_version("2.1.336");
         let row = report.rows.iter().find(|row| row.name == "Claude").unwrap();
         assert_eq!(row.state, DoctorState::Warn);
         assert!(!report.has_required_failure());
-        assert!(row.detail.contains("2.1.279"));
-        assert!(row.detail.contains("2.1.280"));
+        assert!(row.detail.contains("2.1.336"));
+        assert!(row.detail.contains("2.1.337"));
 
         assert!(
             serde_json::to_string(&report)
@@ -912,7 +912,7 @@ mod tests {
 
     #[test]
     fn doctor_accepts_claude_at_and_above_validated_floor() {
-        for version in ["2.1.280", "2.1.281"] {
+        for version in ["2.1.337", "2.1.338"] {
             let report = doctor_for_claude_version(version);
             let row = report.rows.iter().find(|row| row.name == "Claude").unwrap();
             assert_eq!(row.state, DoctorState::Ok, "{version}");

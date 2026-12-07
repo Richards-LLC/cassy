@@ -119,8 +119,8 @@ impl HarnessConformanceReceipt {
     }
 }
 
-const CLAUDE_21280_RECEIPT: &str =
-    include_str!("../conformance/claude-code-2.1.280-2026-09-23.json");
+const CLAUDE_21337_RECEIPT: &str =
+    include_str!("../conformance/claude-code-2.1.337-2026-12-07.json");
 const CODEX_0149_RECEIPT: &str = include_str!("../conformance/codex-cli-0.149.1-2026-08-25.json");
 const CODEX_0156_RECEIPT: &str = include_str!("../conformance/codex-cli-0.156.0-2026-09-23.json");
 const GROK_02114_RECEIPT: &str = include_str!("../conformance/grok-build-0.2.114-2026-07-30.json");
@@ -133,8 +133,8 @@ pub fn codex_0149_conformance_receipt() -> Result<HarnessConformanceReceipt, ser
     serde_json::from_str(CODEX_0149_RECEIPT)
 }
 
-pub fn claude_21280_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
-    serde_json::from_str(CLAUDE_21280_RECEIPT)
+pub fn claude_21337_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
+    serde_json::from_str(CLAUDE_21337_RECEIPT)
 }
 
 pub fn codex_0156_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
@@ -162,7 +162,7 @@ pub fn opencode_11823_token_plan_conformance_receipt()
 /// Later preflight work can consume this without parsing comments or Markdown.
 pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, serde_json::Error> {
     Ok(vec![
-        claude_21280_conformance_receipt()?,
+        claude_21337_conformance_receipt()?,
         codex_0156_conformance_receipt()?,
         grok_0140_conformance_receipt()?,
         opencode_11823_token_plan_conformance_receipt()?,
@@ -175,13 +175,13 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn claude_21280_receipt_is_typed_complete_and_passes_required_checks() {
-        let receipt = claude_21280_conformance_receipt().expect("embedded receipt must parse");
+    fn claude_21337_receipt_is_typed_complete_and_passes_required_checks() {
+        let receipt = claude_21337_conformance_receipt().expect("embedded receipt must parse");
         assert_eq!(receipt.schema_version, 1);
         assert_eq!(receipt.harness, Harness::ClaudeCode);
-        assert_eq!(receipt.harness_version, "2.1.280");
+        assert_eq!(receipt.harness_version, "2.1.337");
         assert_eq!(receipt.observed_default_matches_validated(), Some(true));
-        assert_eq!(receipt.validated_at, "2026-09-23");
+        assert_eq!(receipt.validated_at, "2026-12-07");
         assert!(receipt.validates_pin());
 
         let evidence_ids: HashSet<&str> = receipt
@@ -204,6 +204,7 @@ mod tests {
                 .all(|check| check.status == ConformanceStatus::Pass)
         );
         for id in [
+            "delivery_loop_park_and_verifier",
             "cassy_skill_precedence_over_user_cloud",
             "mcp_auto_background_after_two_minutes",
         ] {

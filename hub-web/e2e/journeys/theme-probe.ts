@@ -212,7 +212,8 @@ type Offence = { index: number; unchanged: string[] };
 /** The elements that paint something in `base` and paint the same thing in `themed`; `strict` ignores the transitional entries. */
 export function unresponsive(base: (Look | null)[], themed: (Look | null)[], strict = false): Offence[] {
   if (base.length !== themed.length || base.some((look, index) => look?.tag !== themed[index]?.tag)) {
-    throw new Error("the specimen renders different elements under the probe theme; the comparison needs one tree");
+    const at = base.findIndex((look, index) => look?.tag !== themed[index]?.tag);
+    throw new Error(`the specimen renders different elements under the probe theme (${base.length} against ${themed.length}${at < 0 ? "" : `, first at ${at}: ${base[at]?.tag} against ${themed[at]?.tag}`}); the comparison needs one tree`);
   }
   const offences: Offence[] = [];
   base.forEach((a, index) => {

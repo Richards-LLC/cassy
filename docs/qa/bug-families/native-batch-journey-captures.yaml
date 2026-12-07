@@ -1,0 +1,4 @@
+title: Paired Commander states need native journey captures in production batch ledgers
+statement: Every required journey has its own PASS capture bound to the candidate build, original run time and passing native test result; shell captures cannot stand for paired protocol states.
+tasks: [cas-1c43]
+journeys: [FACTORY-QA-RECEIPT, HUB-J4, HUB-J5, HUB-J13, HUB-J26]

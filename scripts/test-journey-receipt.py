@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Receipt/runner fixtures: no browser, server or live task-store writes."""
 import importlib.util
+import hashlib
 import json
 import os
 import shutil
@@ -54,6 +55,33 @@ class Folding(unittest.TestCase):
     def test_explicit_empty_impact(self):
         out, status = receipt.fold(run_plan(()), None, 0, 'not run: zero impact')
         self.assertEqual((status, out['selection_ids'], out['results'], out['native_report']), (0, [], [], None))
+
+    def test_native_capture_receipt_keeps_parts_verdicts_and_original_image_binding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            artifacts = Path(temporary)
+            root = artifacts / 'journeys/HUB-J7'
+            part = root / 'parts/supplemental'
+            part.mkdir(parents=True)
+            image = (ROOT / 'scripts/visual-qa-fixtures/batch-park/pass/127-0-0-1-52391-ranking-expanded-light-390x800.png').read_bytes()
+            capture = {'sha256': hashlib.sha256(image).hexdigest(), 'generatedAt': '2026-12-07T15:00:00Z',
+                       'source_sha': 'a' * 40, 'dist_sha256': 'd' * 64,
+                       'observedAssets': {'index': 'b' * 64, 'main': 'c' * 64},
+                       'url': 'http://127.0.0.1:52392/commander/', 'state': 'step-1',
+                       'scheme': 'light', 'viewport': {'width': 1280, 'height': 800}}
+            for directory in (root, part):
+                (directory / 'J01.png').write_bytes(image)
+                (directory / 'result.json').write_text(json.dumps({'id': 'HUB-J7', 'status': 'PASS',
+                    'stages': [{'screenshot': 'J01.png', 'capture': capture}]}))
+            for states, expected in [(['passed'], 'PASS'), (['failed', 'passed'], 'FAIL')]:
+                folded, _ = receipt.fold(run_plan(), native(('HUB-J7 main', states)), 0, '1.65.1')
+                shots = receipt.journey_captures(artifacts, folded)
+                self.assertEqual({shot['status'] for shot in shots}, {expected})
+                self.assertEqual({shot['path'] for shot in shots},
+                                 {'journeys/HUB-J7/J01.png', 'journeys/HUB-J7/parts/supplemental/J01.png'})
+                self.assertTrue(all(all(shot[key] == value for key, value in capture.items()) for shot in shots))
+            (part / 'J01.png').write_bytes(b'replaced after execution')
+            with self.assertRaises(ValueError):
+                receipt.journey_captures(artifacts, folded)
 
 
 class Tooling(unittest.TestCase):

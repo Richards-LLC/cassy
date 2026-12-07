@@ -1,6 +1,6 @@
 ---
 name: cas-commander-themes
-description: Use when the operator asks to restyle Commander (colours, corners, shadow, motion, a backdrop or other CSS) or a supervisor wants a mood theme; drives the `theme` tool. Not for editing Strata or DESIGN.md.
+description: Use when the operator asks to restyle Commander (colours, corners, shadow, motion, a backdrop or other CSS), a supervisor wants a mood theme, or the operator wants fireworks; drives the `theme` tool. Not for editing Strata or DESIGN.md.
 metadata:
   managed_by: cas
 ---
@@ -9,7 +9,7 @@ metadata:
 
 A theme is a set of Strata token values, plus optional CSS and one background image of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
 
-Any session can `read` and `preview`. Supervisors and interactive sessions can `set` and `revert`. A factory worker gets `role_refused`, so ask the supervisor.
+Any session can `read` and `preview`. Supervisors and interactive sessions can `set`, `revert` and `celebrate`. A factory worker gets `role_refused`, so ask the supervisor.
 
 ## Change the theme
 
@@ -126,6 +126,30 @@ A removed scene leaves the header saying "scene paused"; Revert drops it too. Pr
 }
 ```
 
+## Fire a show
+
+`theme action=celebrate show={...}` plays a firework show in every Commander open on this machine's hub, within a couple of seconds. A show is a list of `shells` (1 to 12, at most 900 sparks in all), each one burst you place and shape. Nothing is previewed or kept as the theme: a show is a moment.
+
+1. `theme action=read` and open `vocabulary.show`. Done when you know the `shapes` (`peony`, `ring`, `willow`, `palm`, `heart`, `star`, `spiral`, `crossette`, or `custom` with your own `[angle, speed]` pairs), the `limits` and the `colour_roles`; where it differs from this file, it wins.
+2. Write the shells. `shape` is required (and `custom` pairs for a custom shell); `x` and `y` place the burst (0 to 1 of the window from its top left), `delay` is when its rocket leaves (milliseconds, up to 8000), `size` scales it, `spread` squeezes it into an arc and `rotation` turns it (degrees), `gravity`, `trail` and `fade` set how the sparks fall and glow, and `colours` are theme roles (`action`, `link`, `ok`, `you`) or `#RRGGBB`. Anything left out takes the shape's own default.
+3. Fire it, and tell the operator in one line what you launched. `show` may also be a preset name such as `release`.
+
+This is the vocabulary's `example`: a heart, then three willows crossing over it.
+
+```json
+{
+  "name": "Heart, then three willows",
+  "shells": [
+    { "shape": "heart", "x": 0.5, "y": 0.4, "size": 1.3, "rotation": 8 },
+    { "shape": "willow", "x": 0.22, "y": 0.3, "delay": 1800, "size": 1.2, "spread": 140, "rotation": 35 },
+    { "shape": "willow", "x": 0.78, "y": 0.3, "delay": 2000, "size": 1.2, "spread": 140, "rotation": -35 },
+    { "shape": "willow", "x": 0.5, "y": 0.22, "delay": 2300, "size": 1.5, "spread": 200 }
+  ]
+}
+```
+
+One show every 10 seconds: `show_rate_limited` gives `retry_at`. Commander plays nothing under reduced motion or in a hidden tab, and a show takes no clicks; a page opened later does not replay it. `read` lists the recent shows with their authors.
+
 ## Requested or mood
 
 `intent` is your claim. It is recorded in history and shown to the operator beside your name, so the honest label is the only useful one.
@@ -152,8 +176,9 @@ The operator has their own routes: Revert on the Commander header chip or Appear
 | `css_loads_file` | The message quotes the place. Inline the asset as a `data:` image, or draw it with gradients and masks |
 | `image_refused` | Use a still PNG, JPEG or WebP (an SVG only inside a `data:` address, with no animation); convert a GIF or an animated image to one frame |
 | `render_unreadable` | `pairs` names each line, its capture and its measured ratio. Open that capture, then lower the opacity or move the layer away from the text, and preview again |
-| `out_of_bounds` | The message names the field. Also raised for no `intent`, more than one of `preview_id`, `history_id`, `colourway`, or an unknown id |
-| `role_refused` | You are a worker; ask the supervisor to set or revert |
+| `out_of_bounds` | The message names the field. Also raised for no `intent`, more than one of `preview_id`, `history_id`, `colourway`, or an unknown id; for a show it names the shell and field outside the table |
+| `role_refused` | You are a worker; ask the supervisor to set, revert or fire a show |
+| `show_rate_limited` | A show fired less than 10 seconds ago; fire again at `retry_at` |
 | `mood_themes_off` | The operator has not opted in; leave the theme alone |
 | `operator_holds_theme` | The operator chose the current theme; mood waits for Hand back |
 | `mood_rate_limited` | Wait until `retry_at` |

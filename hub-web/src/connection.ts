@@ -99,7 +99,8 @@ export interface HubCallbacks {
   onCredentialRefreshed?(machine: StoredMachine): Promise<void> | void;
   onMachineInfo?(machine: HubMachineInfo | undefined): void;
   onSessions(sessions: HubSession[], freshnessThresholdSecs?: number, stoppedSessions?: HubSession[]): void;
-  onMachineEvent(event: Record<string, unknown>): void;
+  /** `replaying` is a retained row the hub sends a new event stream before its live events. */
+  onMachineEvent(event: Record<string, unknown>, replaying?: boolean): void;
   /** `scrollback` is a pre-v3 daemon's raw pane bytes; a v3 daemon sends pane_bootstrap instead (cas-f285). */
   onSessionState(session: string, state: SessionState, scrollback?: Record<string, number[][]>): void;
   onOutput(session: string, paneId: string, data: Uint8Array): void;
@@ -2276,12 +2277,12 @@ export class HubConnectionSupervisor {
         this.recordEventRecovery("event_sequence_gap");
         // Reconnect replays retained rows, including revisions, without losing
         // the triggering live event. Deliver it before reopening the stream.
-        this.callbacks.onMachineEvent(event);
+        this.callbacks.onMachineEvent(event, false);
         this.eventAbort?.abort(new EventRecoveryError("event_sequence_gap"));
         return;
       }
     }
-    this.callbacks.onMachineEvent(event);
+    this.callbacks.onMachineEvent(event, replaying);
   }
 
   /** Retirement cannot revoke positive evidence for a send this socket wrote. */

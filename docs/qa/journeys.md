@@ -93,7 +93,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 
 - **Entry:** `/commander/` with two paired machines, each running one supervisor
 - **Goal:** I can tell which conversation has something new and get to it quickly
-- **Touches:** `hub-web/src/conversation-list.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/worker-visibility.ts`, `hub-web/src/dormant-visibility.ts`, `hub-web/src/session-selection.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/attention*.ts`, `hub-web/src/time.ts`, `hub-web/src/session-connection.ts`, `hub-web/src/connection-state-view.ts`, `hub-web/src/release-firework.*`
+- **Touches:** `hub-web/src/conversation-list.ts`, `hub-web/src/palette-commands.ts`, `hub-web/src/worker-visibility.ts`, `hub-web/src/dormant-visibility.ts`, `hub-web/src/session-selection.ts`, `hub-web/src/conversation-shell.ts`, `hub-web/src/attention*.ts`, `hub-web/src/time.ts`, `hub-web/src/session-connection.ts`, `hub-web/src/connection-state-view.ts`, `hub-web/src/release-firework.*`, `hub-web/src/firework-*`
 - **Suite:** `hub-web/e2e/journeys/find-conversation.journey.ts`, `hub-web/e2e/journeys/phone-host-line.journey.ts`, `hub-web/e2e/journeys/release-firework.journey.ts`
 - **Gaps:** none
 
@@ -118,7 +118,7 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 - Rows read project first, then machine, so two machines never look alike; the generated codename is tertiary.
 - New replies and questions waiting for me are visible on the row without opening it.
 - A visible search field finds a conversation by project, machine or supervisor; the palette does too, from anywhere.
-- The first stable version Commander sees on a paired hub plays a theme-coloured firework. Newer versions celebrate once per version across reloads. Reduced motion skips the animation. Needs-you cards remain clickable throughout.
+- The first stable version Commander sees on a paired hub plays a theme-coloured firework. Newer versions celebrate once per version across reloads. A firework show a supervisor fires plays live on every open page and never when a page is opened later; reduced motion and a hidden tab skip the animation. Needs-you cards remain clickable throughout.
 
 #### Edge paths
 

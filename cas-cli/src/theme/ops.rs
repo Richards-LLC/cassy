@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, local_background, require_portable};
+use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
     Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
@@ -138,6 +139,7 @@ impl Themes {
             .iter()
             .map(|entry| json!({"id": entry.id, "name": name_of(&entry.choice), "author": entry.author, "intent": entry.intent, "set_at": entry.set_at}))
             .collect();
+        let shows: Vec<Value> = ShowStore::new(self.store.dir()).read().map_err(unwritable)?.fired.iter().map(show::ShowRecord::summary).collect();
         let next_mood_set_at = state.last_mood_set_at.map(|last| last + mood_interval()).filter(|next| *next > now);
         let current = match &state.current {
             Some(applied) => json!(applied),
@@ -151,6 +153,7 @@ impl Themes {
             "mood_themes": state.mood_themes,
             "next_mood_set_at": next_mood_set_at,
             "history": history,
+            "shows": shows,
             "colourways": colourways(),
             "default_colourway": default_colourway(),
             "vocabulary": vocabulary(),
@@ -316,6 +319,24 @@ impl Themes {
         }
         applied["revert"] = json!("theme action=revert (back one step) or `cas theme revert` in a terminal");
         Ok(applied)
+    }
+
+    /// Fires a firework show in every Commander open on this machine's hub:
+    /// `raw` is a show, JSON text of one, or the name of a preset. The hub
+    /// announces the saved record, and each open page plays it as it arrives.
+    pub fn celebrate(&self, author: Author, raw: Value, now: DateTime<Utc>) -> Result<Value, Refusal> {
+        require_role(&author)?;
+        let show = show::validate(show::resolve(raw)?)?;
+        let duration_ms = show::duration_ms(&show);
+        let record = ShowStore::new(self.store.dir()).fire(show, author, now)?;
+        let hub_running = self.hub_running();
+        let mut fired = record.summary();
+        fired["duration_ms"] = json!(duration_ms);
+        fired["hub_running"] = json!(hub_running);
+        if !hub_running {
+            fired["note"] = json!("no Commander hub is running on this machine, so nothing played; a show is not kept for later");
+        }
+        Ok(fired)
     }
 
     /// Goes back one step, or to the default colourway.
@@ -504,6 +525,7 @@ fn vocabulary() -> Value {
 
     json!({
         "roles": roles,
+        "show": show::vocabulary(),
         "bounds": {
             "name": "1 to 40 characters, no newlines",
             "seeds": "canvas and accent, both #RRGGBB and required; an accent with chroma 0.05 or more may not have an OKLCH hue from 45 to 100 degrees, because amber means needs-you",
@@ -731,6 +753,26 @@ mod tests {
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+    }
+
+    /// A supervisor fires a show (or a preset by name) and `read` lists it with
+    /// its author; a worker is refused, and so is a second show too soon.
+    #[test]
+    fn celebrate_is_for_supervisors_and_is_listed_in_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let themes = Themes::new(temp.path());
+        let heart = || json!({"name": "Heart", "shells": [{"shape": "heart"}]});
+
+        assert_eq!(code(themes.celebrate(agent("worker"), heart(), at(0))), RefusalCode::RoleRefused);
+        let fired = themes.celebrate(agent("supervisor"), heart(), at(1)).unwrap();
+        assert_eq!((fired["seq"].as_u64(), fired["shells"].as_u64(), fired["duration_ms"].as_u64()), (Some(1), Some(1), Some(2400)));
+        assert_eq!(code(themes.celebrate(agent("supervisor"), json!("release"), at(1))), RefusalCode::ShowRateLimited);
+        assert_eq!(themes.celebrate(agent("standard"), json!("release"), at(2)).unwrap()["seq"], 2);
+
+        let read = themes.read(at(2)).unwrap();
+        assert_eq!(read["shows"][1]["name"], "Heart");
+        assert_eq!(read["shows"][1]["author"]["name"], "agile-hawk-33");
+        assert_eq!(read["vocabulary"]["show"]["example"]["shells"][0]["shape"], "heart");
     }
 
     /// A worker cannot revert either; the operator at a terminal can, and a

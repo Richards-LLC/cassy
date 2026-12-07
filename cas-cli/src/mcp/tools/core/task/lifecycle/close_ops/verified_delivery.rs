@@ -167,6 +167,10 @@ mod batch_landed_tests {
             reviewed.merge_refusal(&root, repo, &task, "main", None).is_some(),
             "a landed anchor with no batch receipt must still wait for one",
         );
+        assert!(
+            core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").is_err(),
+            "promotion waits for the same batch receipt",
+        );
 
         cas_store::defer_qa_batch_evidence(&root, &task.id, &anchor).unwrap();
         let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
@@ -180,6 +184,7 @@ mod batch_landed_tests {
         ).unwrap();
         cas_store::record_qa_batch_receipt(&root, &receipt).unwrap();
         assert_eq!(reviewed.merge_refusal(&root, repo, &task, "main", None), None);
+        core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").unwrap();
 
         git(repo, &["checkout", "-q", "factory/w"]);
         let late = commit(repo, "late.txt", "pushed after the batch receipt\n");
@@ -191,7 +196,49 @@ mod batch_landed_tests {
             reviewed.merge_refusal(&root, repo, &task, "main", None).is_some(),
             "a correction the batch receipt never named is unreviewed",
         );
+        assert!(
+            core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").is_err(),
+            "promotion refuses the same unnamed correction",
+        );
     }
+}
+
+fn landing_reference(repo: &std::path::Path, task: &Task, target: &str) -> String {
+    if !origin_remote_configured(repo) {
+        target.to_string()
+    } else {
+        preferred_live_target_ref_for_delivery(repo, target, task.delivery_mode).0
+    }
+}
+
+fn batch_receipt_covers(
+    root: &std::path::Path,
+    repo: &std::path::Path,
+    task: &Task,
+    target: &str,
+    anchor: &str,
+) -> bool {
+    crate::qa_batch::satisfying_release_verdict(root, task, repo, target, anchor)
+        .is_ok_and(|receipt| receipt.is_some())
+        || crate::qa_batch::satisfying_receipt(root, task, repo, target, anchor)
+            .is_ok_and(|receipt| receipt.is_some())
+}
+
+/// Close and promotion share this one decision: the parked anchor is past the
+/// candidate's reviewed source, landed on the target, and a batch receipt names it.
+pub(crate) fn batch_landed_anchor_carries_review(
+    root: &std::path::Path,
+    repo: &std::path::Path,
+    task: &Task,
+    candidate: &Candidate,
+    target: &str,
+) -> bool {
+    let reference = landing_reference(repo, task, target);
+    candidate.task_id == task.id
+        && task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor|
+            git_commit_is_ancestor(repo, &candidate.source_sha, anchor)
+                && git_commit_is_ancestor(repo, anchor, &reference)
+                && batch_receipt_covers(root, repo, task, target, anchor))
 }
 
 pub(super) struct ReviewedDelivery {
@@ -449,21 +496,7 @@ impl ReviewedDelivery {
                 repo, &self.repository.head_commit, self.repository.anchor_commits.clone(),
             ).is_ok_and(|bound| bound.state_digest == self.repository.state_digest)
             && self.merge_refusal(root, repo, task, target, None).is_none()
-            && self.batch_receipt_covers(root, repo, task, target, anchor)
-    }
-
-    fn batch_receipt_covers(
-        &self,
-        root: &std::path::Path,
-        repo: &std::path::Path,
-        task: &Task,
-        target: &str,
-        anchor: &str,
-    ) -> bool {
-        crate::qa_batch::satisfying_release_verdict(root, task, repo, target, anchor)
-            .is_ok_and(|receipt| receipt.is_some())
-            || crate::qa_batch::satisfying_receipt(root, task, repo, target, anchor)
-                .is_ok_and(|receipt| receipt.is_some())
+            && batch_receipt_covers(root, repo, task, target, anchor)
     }
 
     /// cas-6c33 (GH2254, GH2280): an older dispatch bound the closer's own
@@ -502,23 +535,6 @@ impl ReviewedDelivery {
             && !unlanded.iter().any(|commit| commit_is_task_attributable(repo, commit, &identity))
     }
 
-    fn batch_landed_anchor_carries_review(
-        &self,
-        root: &std::path::Path,
-        repo: &std::path::Path,
-        task: &Task,
-        target: &str,
-        reference: &str,
-    ) -> bool {
-        let Some(candidate) = self.candidate.as_ref().filter(|candidate| candidate.task_id == task.id) else {
-            return false;
-        };
-        task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor|
-            git_commit_is_ancestor(repo, &candidate.source_sha, anchor)
-                && git_commit_is_ancestor(repo, anchor, reference)
-                && self.batch_receipt_covers(root, repo, task, target, anchor))
-    }
-
     pub(super) fn merge_refusal(
         &self,
         root: &std::path::Path,
@@ -529,11 +545,7 @@ impl ReviewedDelivery {
     ) -> Option<String> {
         // Synthetic origin refs do not displace a local-only project's
         // integration authority. Published projects answer for live origin.
-        let reference = if !origin_remote_configured(repo) {
-            target.to_string()
-        } else {
-            preferred_live_target_ref_for_delivery(repo, target, task.delivery_mode).0
-        };
+        let reference = landing_reference(repo, task, target);
         // A queue publishes its own merge, not the synthetic reviewed commit.
         // The immutable candidate must bind this task's exact delivery and the
         // authoritative target must contain both its identity and all its patch.
@@ -541,7 +553,8 @@ impl ReviewedDelivery {
             // Synthetic approval never falls back to a squash receipt or bare
             // commit ancestry when its bound source/patch check fails.
             self.premerge_source_is_contained(repo, task, target, &reference)
-                || self.batch_landed_anchor_carries_review(root, repo, task, target, &reference)
+                || self.candidate.as_ref().is_some_and(|candidate|
+                    batch_landed_anchor_carries_review(root, repo, task, candidate, target))
         } else {
             // Preserve an explicit canonical squash receipt only when its full
             // tree equals this exact verified head and it is on the authoritative

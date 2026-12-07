@@ -27,7 +27,7 @@ mod epic_verdict_cache;
 mod receipt_scope;
 mod doc_fragment_gate;
 mod merge_queue_proof;
-mod verified_delivery;
+pub(crate) mod verified_delivery;
 mod epic_autoclose;
 mod epic_selfclose;
 mod epic_spec_acceptance;
@@ -9218,7 +9218,7 @@ impl CasCore {
                     && let Ok(Some(verdict)) = resolved_verdict.as_ref()
                     && verdict.status == VerificationStatus::Approved
                 {
-                    self.verify_premerge_promotion(&task, dispatch, &verdict.id)?;
+                    self.verify_premerge_promotion(&task, dispatch, &verdict.id, &close_project_root, &resolved_parent_branch)?;
                 }
 
                 // Revalidate repository-bound legacy proof even after a verdict
@@ -30394,7 +30394,7 @@ mod merge_state_gate_tests {
                 // evolves the same file. Close must reuse that immutable map.
                 git(p, &["push", "-q", "origin", "main"]);
                 let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
-                core.verify_premerge_promotion(&task, &dispatch, &verdict.id).unwrap();
+                core.verify_premerge_promotion(&task, &dispatch, &verdict.id, p, "main").unwrap();
             }
             if row == "batch-target-proof" {
                 let proof = super::super::repository_proof::capture_repository_proof_at_target(p, "main", vec![source.clone()]).unwrap();

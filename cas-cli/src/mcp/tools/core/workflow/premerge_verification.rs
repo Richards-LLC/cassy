@@ -1304,6 +1304,8 @@ impl CasCore {
         task: &Task,
         dispatch: &VerificationDispatch,
         verdict_id: &str,
+        repo: &Path,
+        target: &str,
     ) -> Result<(), McpError> {
         if dispatch.repository.as_ref().is_some_and(|proof| proof.peer_premerge.is_some()) {
             return Err(fail("Legacy peer approval cannot close this delivery; the train owner must issue its own verification cycle."));
@@ -1313,10 +1315,13 @@ impl CasCore {
             return Ok(());
         };
         // cas-b811: a parked anchor inside the reviewed source (a correction
-        // pushed after park) is this delivery; any other anchor is not.
+        // pushed after park) is this delivery, as is a landed batch member's
+        // tip that a batch receipt names; any other anchor is not.
         if !task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor| {
             git(&candidate.repository, &["merge-base", "--is-ancestor", anchor, &candidate.source_sha]).is_ok()
-        }) {
+        }) && !crate::mcp::tools::core::task::lifecycle::close_ops::verified_delivery::batch_landed_anchor_carries_review(
+            &self.cas_root, repo, task, &candidate, target,
+        ) {
             return Err(fail("landed candidate does not match this task delivery"));
         }
         let approval = Approval {
@@ -2786,7 +2791,7 @@ pub(crate) mod tests {
             run(repo, &["merge", "-q", "--no-ff", "factory/worker", "-m", "publish carried delivery"]);
             let landed = run(repo, &["rev-parse", "HEAD"]);
             carried.promote(&landed).unwrap();
-            core.verify_premerge_promotion(&task, &dispatch, &approval.verdict_id).unwrap();
+            core.verify_premerge_promotion(&task, &dispatch, &approval.verdict_id, repo, "epic/next").unwrap();
             assert!(cycle::approved(&root, repo, &task, task.deliverables.factory_branch_anchor.as_deref().unwrap(), &landed).unwrap().is_some());
             if close_delivery {
                 // Promotion alone missed the final close's ReviewedDelivery projection:
@@ -3804,7 +3809,7 @@ pub(crate) mod tests {
 
         assert_eq!(candidate_for_dispatch(&root, &walk_dispatch), Ok(None));
         assert!(candidate_for_dispatch(&root, &code_dispatch).is_err());
-        core.verify_premerge_promotion(&walk, &walk_dispatch, "ver-walk").unwrap();
+        core.verify_premerge_promotion(&walk, &walk_dispatch, "ver-walk", repo, "main").unwrap();
         let review = review_scope::inputs(&core, &walk, None, &walk_dispatch).unwrap();
         assert_eq!(review["mode"], "full");
 

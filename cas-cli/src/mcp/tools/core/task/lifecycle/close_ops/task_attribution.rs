@@ -1441,13 +1441,15 @@ pub(super) fn final_path_snapshot_proven(
             continue;
         }
         let parent = git_text(repo, &["rev-parse", &format!("{commit}^1")])?;
-        match delivery_evolution::surviving_line_content(repo, &parent, &commit, measured_target, path).ok()? {
+        let delivery_evolution::WalkProof { presence, target_path } =
+            delivery_evolution::surviving_line_proof(repo, &parent, &commit, measured_target, path).ok()?;
+        match presence {
             Some(DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. }) => return Some(true),
             None => {
                 // Binary/deletion-only effects use the delivery identity's
                 // effect proof, still bound to an attributed commit and final tree.
                 if tree_path_blob(repo, &commit, path)? == snapshot
-                    && crate::delivery_identity::effect_stands(repo, &parent, &commit, measured_target, path).ok()? {
+                    && crate::delivery_identity::effect_stands_at(repo, &parent, &commit, measured_target, path, &target_path).ok()? {
                     return Some(true);
                 }
             }
@@ -2068,14 +2070,17 @@ fn merge_tip_content_presence_selected(
                                 | DeliveryContentPresence::Superseded { .. }
                         )
                         && let Some(base) = git_text(repo, &["rev-parse", &format!("{commit}^1")])
-                        && match delivery_evolution::line_content_presence(
-                            repo, &base, merge_tip, &target_ref, &renamed,
+                        && match delivery_evolution::line_content_proof(
+                            repo, &base, merge_tip, &target_ref, &renamed, false,
                         ) {
-                            Ok(Some(DeliveryContentPresence::Present { .. }
-                                | DeliveryContentPresence::Superseded { .. })) => true,
-                            Ok(None) => crate::delivery_identity::effect_stands(
-                                repo, &base, merge_tip, &target_ref, &renamed,
-                            ).unwrap_or(false),
+                            Ok(delivery_evolution::WalkProof { presence, target_path }) => match presence {
+                                Some(DeliveryContentPresence::Present { .. }
+                                    | DeliveryContentPresence::Superseded { .. }) => true,
+                                None => crate::delivery_identity::effect_stands_at(
+                                    repo, &base, merge_tip, &target_ref, &renamed, &target_path,
+                                ).unwrap_or(false),
+                                _ => false,
+                            },
                             _ => false,
                         }
                     {

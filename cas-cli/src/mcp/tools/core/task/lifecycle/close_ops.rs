@@ -25975,23 +25975,20 @@ fn delivery_content_presence_on_target_for_paths_raw(
     // Measure them concurrently, then decide in the original order: the first
     // path that cannot be measured still decides the answer, as before.
     let proofs = measure_in_parallel(&paths, |path| {
-        let measured = if resolution_only {
-            delivery_evolution::resolution_content_presence(repo_path, &delivery_parent, delivery_commit, &target, path)
-        } else {
-            delivery_evolution::line_content_presence(repo_path, &delivery_parent, delivery_commit, &target, path)
-        };
-        match measured {
-            Ok(Some(proof @ (DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. }))) => {
-                crate::delivery_identity::mode_effect_stands(repo_path, &delivery_parent, delivery_commit, &target, path)
+        let delivery_evolution::WalkProof { presence, target_path } = delivery_evolution::line_content_proof(
+            repo_path, &delivery_parent, delivery_commit, &target, path, resolution_only,
+        )?;
+        match presence {
+            Some(proof @ (DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. })) => {
+                crate::delivery_identity::mode_effect_stands(repo_path, &delivery_parent, delivery_commit, &target, path, &target_path)
                     .map(|stands| if stands { proof } else { DeliveryContentPresence::Dropped { paths: vec![path.clone()] } })
             }
-            Ok(Some(proof)) => Ok(proof),
-            Ok(None) => match crate::delivery_identity::effect_stands(repo_path, &delivery_parent, delivery_commit, &target, path) {
+            Some(proof) => Ok(proof),
+            None => match crate::delivery_identity::effect_stands_at(repo_path, &delivery_parent, delivery_commit, &target, path, &target_path) {
                 Ok(true) => Ok(DeliveryContentPresence::Present { paths: vec![path.clone()] }),
                 Ok(false) => Ok(DeliveryContentPresence::Dropped { paths: vec![path.clone()] }),
                 Err(reason) => Err(reason),
             },
-            Err(reason) => Err(reason),
         }
     });
     for (path, proof) in paths.iter().zip(proofs) {
@@ -36115,6 +36112,46 @@ esac
         assert_eq!(delivery_content_presence_on_target(p, &added_delivery, "main"),
             DeliveryContentPresence::Present { paths: vec![added.into()] });
         assert!(crate::delivery_identity::effect_stands(p, &added_base, &added_delivery, "main", added).unwrap());
+        git(p, &["update-index", "--chmod=-x", added]);
+        git(p, &["commit", "-qm", "seed non-executable rename script"]);
+        let rename_base = head_sha(p);
+        git(p, &["checkout", "-qb", "factory/renamed"]);
+        std::fs::write(p.join(added), "echo added\necho delivered\n").unwrap();
+        git(p, &["add", added]);
+        git(p, &["update-index", "--chmod=+x", added]);
+        git(p, &["commit", "-qm", "cas-test1: change script text and executable mode"]);
+        let renamed_delivery = head_sha(p);
+        git(p, &["checkout", "-q", "main"]);
+        git(p, &["merge", "--no-ff", "factory/renamed", "-m", "merge rename delivery"]);
+        let renamed = "renamed.sh";
+        git(p, &["mv", added, renamed]);
+        git(p, &["update-index", "--chmod=-x", renamed]);
+        git(p, &["commit", "-qm", "rename script and drop executable mode"]);
+        for shared in [false, true] {
+            delivery_evolution::forget_walks();
+            if shared {
+                delivery_evolution::prewalk_line_content_presence(p, "main", &[delivery_evolution::LineRequest {
+                    parent: rename_base.clone(), delivery: renamed_delivery.clone(), path: added.into(),
+                }]);
+            }
+            assert_eq!(delivery_content_presence_on_target(p, &renamed_delivery, "main"),
+                DeliveryContentPresence::Dropped { paths: vec![added.into()] });
+        }
+        assert!(!crate::delivery_identity::mode_effect_stands(
+            p, &rename_base, &renamed_delivery, "main", added, added,
+        ).unwrap());
+        git(p, &["update-index", "--chmod=+x", renamed]);
+        git(p, &["commit", "-qm", "restore renamed script executable mode"]);
+        for shared in [false, true] {
+            delivery_evolution::forget_walks();
+            if shared {
+                delivery_evolution::prewalk_line_content_presence(p, "main", &[delivery_evolution::LineRequest {
+                    parent: rename_base.clone(), delivery: renamed_delivery.clone(), path: added.into(),
+                }]);
+            }
+            assert_eq!(delivery_content_presence_on_target(p, &renamed_delivery, "main"),
+                DeliveryContentPresence::Present { paths: vec![added.into()] });
+        }
     }
 
     /// GH #895: GitHub updates a worker branch by merging the target into it,

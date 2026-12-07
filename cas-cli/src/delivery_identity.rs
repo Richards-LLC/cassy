@@ -164,18 +164,18 @@ fn line_counts(text: &str) -> HashMap<&str, usize> {
 }
 
 /// A positive line-ownership proof cannot retain content while losing a
-/// delivered mode change. Path removal remains the ownership walk's decision.
-pub(crate) fn mode_effect_stands(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str) -> Result<bool, String> {
-    type Key = (PathBuf, String, String, String, String);
+/// delivered mode change at its resolved target path.
+pub(crate) fn mode_effect_stands(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
+    type Key = (PathBuf, String, String, String, String, String);
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<Key, bool>>> = std::sync::OnceLock::new();
     let immutable = [parent, delivery, target].iter().all(|value|
         matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    let key = (repo.to_path_buf(), parent.into(), delivery.into(), target.into(), path.into());
+    let key = (repo.to_path_buf(), parent.into(), delivery.into(), target.into(), path.into(), target_path.into());
     let cache = CACHE.get_or_init(Default::default);
     if immutable && let Some(stands) = cache.lock().ok().and_then(|cache| cache.get(&key).copied()) {
         return Ok(stands);
     }
-    let stands = mode_effect_stands_uncached(repo, parent, delivery, target, path)?;
+    let stands = mode_effect_stands_uncached(repo, parent, delivery, target, path, target_path)?;
     if immutable && let Ok(mut cache) = cache.lock() {
         if cache.len() >= 4096 { cache.clear(); }
         cache.insert(key, stands);
@@ -183,7 +183,8 @@ pub(crate) fn mode_effect_stands(repo: &Path, parent: &str, delivery: &str, targ
     Ok(stands)
 }
 
-fn mode_effect_stands_uncached(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str) -> Result<bool, String> {
+fn mode_effect_stands_uncached(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
+    let Some((target_mode, _)) = tree_entry(repo, target, target_path)? else { return Ok(false); };
     let diff = run(repo, &["diff", "--raw", "--no-renames", "-z", parent, delivery, "--", path])?;
     if !diff.status.success() { return Err("Git could not measure delivered modes".into()); }
     if diff.stdout.is_empty() { return Ok(true); }
@@ -195,7 +196,7 @@ fn mode_effect_stands_uncached(repo: &Path, parent: &str, delivery: &str, target
     let before = before.trim_start_matches(':');
     if before == "000000" || before == delivered || delivered == "000000" { return Ok(true); }
     let delivered = u32::from_str_radix(delivered, 8).map_err(|error| error.to_string())?;
-    Ok(tree_entry(repo, target, path)?.is_none_or(|(mode, _)| mode == delivered))
+    Ok(target_mode == delivered)
 }
 
 /// Whether what `delivery` changed in `path` since `parent` still stands in `target`. The
@@ -205,7 +206,11 @@ fn mode_effect_stands_uncached(repo: &Path, parent: &str, delivery: &str, target
 /// Delivered mode changes must also survive. An absent or binary path stands
 /// only as the delivery left it.
 pub fn effect_stands(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str) -> Result<bool, String> {
-    let (before, delivered, now) = (tree_entry(repo, parent, path)?, tree_entry(repo, delivery, path)?, tree_entry(repo, target, path)?);
+    effect_stands_at(repo, parent, delivery, target, path, path)
+}
+
+pub(crate) fn effect_stands_at(repo: &Path, parent: &str, delivery: &str, target: &str, path: &str, target_path: &str) -> Result<bool, String> {
+    let (before, delivered, now) = (tree_entry(repo, parent, path)?, tree_entry(repo, delivery, path)?, tree_entry(repo, target, target_path)?);
     let mode = |entry: &Option<(u32, String)>| entry.as_ref().map(|(mode, _)| *mode);
     let mode_changed = before.is_some() && mode(&before) != mode(&delivered);
     if mode_changed && mode(&delivered) != mode(&now) {

@@ -17,7 +17,7 @@ use super::library::{local_background, require_portable};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
     Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
-    ThemeSpec, colourways, contrast, css, default_colourway, solve,
+    ThemeSpec, colourways, contrast, css, default_colourway, solve, surface,
 };
 
 /// A preview is good for this long, then `set` wants a fresh one.
@@ -263,6 +263,8 @@ impl Themes {
             motion: theme.motion,
             css: theme.css,
             background_image: None,
+            surface: theme.surface,
+            parts: theme.parts,
         })
     }
 
@@ -486,12 +488,15 @@ fn vocabulary() -> Value {
             "name": "1 to 40 characters, no newlines",
             "seeds": "canvas and accent, both #RRGGBB and required; an accent with chroma 0.05 or more may not have an OKLCH hue from 45 to 100 degrees, because amber means needs-you",
             "roles": "optional overrides per scheme (light, dark) of the roles above; each is re-solved for contrast and every move is reported",
-            "radius": {"container": "8 to 20", "control": "4 to 12", "tag": "2 to 8", "order": "container > control > tag"},
+            "radius": "whole px: container, control and tag, held to the radius.* ranges in `surface`; a surface radius knob replaces the field",
+            "surface": "optional {knob: value} for the surface beyond colour: shape, type, density, depth, motion and icons; see `surface` for every knob, its range and default",
+            "parts": "optional {part: {knob: value}}: the same knobs on one named part, such as a badge, the buttons or the composer; see `surface` for the part names",
             "shadow": ["none", "soft", "standard", "firm"],
-            "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle"], "effects": ["crossfade"]},
+            "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
             "background_image": "optional absolute path on this machine of a still PNG, JPEG or WebP of up to 16 MB; it needs css, which shows it as var(--theme-background-image)",
         },
+        "surface": surface::vocabulary(),
         "css": {
             "page": "The page is solid canvas. Draw a backdrop on .conversation-shell, or on its ::before and ::after as fixed layers with z-index: -1 and pointer-events: none. The tokens are custom properties on html: --bg-root, --bg-panel, --bg-raised, --bg-hover, --bg-active, --ink, --ink-mid, --color-action, --color-verdict. Scope a rule to one scheme with html[data-scheme=\"light\"] or html[data-scheme=\"dark\"].",
             "selectors": [
@@ -517,6 +522,12 @@ fn vocabulary() -> Value {
             "radius": {"container": 14, "control": 8, "tag": 4},
             "shadow": "soft",
             "motion": {"pace": "standard", "easing": "gentle", "effects": ["crossfade"]},
+        },
+        "example_with_surface": {
+            "name": "Print shop",
+            "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"},
+            "surface": {"border.width": 3, "radius.container": 0, "radius.control": 0, "radius.tag": 0, "radius.pill": 0, "shadow.raised": "hard", "shadow.control": "hard", "type.ui": "typewriter", "type.weight.regular": 500},
+            "parts": {"badge.unread": {"radius.tag": 4}, "composer": {"density": 1.2}},
         },
         "example_with_css": {
             "name": "Rose waves",
@@ -545,7 +556,12 @@ mod tests {
     }
 
     fn forest() -> Value {
-        json!({"name": "Harbour", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}})
+        json!({
+            "name": "Harbour",
+            "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"},
+            "surface": {"type.scale": 1.2, "border.style": "dashed", "type.mono": "Fira Code, monospace"},
+            "parts": {"badge.unread": {"radius.tag": 4}},
+        })
     }
 
     fn requested(preview_id: &str) -> SetRequest {
@@ -574,6 +590,7 @@ mod tests {
         assert_eq!(code(themes.set(agent("supervisor"), requested("0123456789abcdef"), at(0))), RefusalCode::PreviewRequired);
 
         let preview = themes.preview_with(forest(), at(0), no_browser).unwrap();
+        assert_eq!(preview.summary()["theme"]["surface"], forest()["surface"]);
         assert!(preview.captures.is_err());
         assert_eq!(preview.report.pairs.iter().filter(|pair| !pair.pass).count(), 0);
 
@@ -590,6 +607,8 @@ mod tests {
         assert_eq!(read["current"]["id"], preview.preview_id);
         assert_eq!(read["owner"], "operator");
         assert_eq!(read["history"][0]["name"], "Harbour");
+        assert_eq!(read["current"]["choice"]["custom"]["surface"], forest()["surface"]);
+        assert_eq!(read["current"]["choice"]["custom"]["parts"], forest()["parts"]);
 
         let unseen = themes.preview_with(waves(), at(32), no_browser).unwrap();
         assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(33))), RefusalCode::PreviewRequired);
@@ -603,6 +622,19 @@ mod tests {
         let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(37)).unwrap();
         assert_eq!(set["seen_captures"], true);
         assert_eq!(themes.read(at(37)).unwrap()["current"]["choice"]["custom"]["css"], ROSE_WAVES);
+    }
+
+    /// Every example the vocabulary hands an agent is a spec the solver accepts,
+    /// and the surface text lists what the table holds.
+    #[test]
+    fn vocabulary_examples_solve() {
+        let vocabulary = vocabulary();
+        for example in ["example", "example_with_css", "example_with_surface"] {
+            let spec: ThemeSpec = serde_json::from_value(vocabulary[example].clone()).unwrap();
+            solve(&spec).unwrap_or_else(|refusal| panic!("{example}: {refusal}"));
+        }
+        let surface = vocabulary["surface"].as_str().unwrap();
+        assert!(surface.contains("radius.pill") && surface.contains("badge.unread") && surface.contains("typewriter"), "{surface}");
     }
 
     #[test]

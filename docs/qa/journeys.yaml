@@ -5234,6 +5234,7 @@ journeys:
   - hub-web/src/theme-paint.ts
   - hub-web/src/theme-css.ts
   - hub-web/src/theme-chip.ts
+  - hub-web/src/theme-surface.ts
   - hub-web/src/appearance-panel.ts
   - hub-web/src/appearance-panel.css
   - hub-web/src/appearanceFonts.ts
@@ -5246,6 +5247,10 @@ journeys:
   - cas-cli/src/theme/library.rs
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/viewport.ts
+  - hub-web/e2e/journeys/themeability.journey.ts
+  - hub-web/e2e/journeys/theme-probe.ts
+  - hub-web/theme-probe-allowlist.json
+  - hub-web/fixtures/probe-theme.json
   invariants:
   - HUB-J10-GOAL
   traffic:
@@ -5253,6 +5258,8 @@ journeys:
     basis: 'Accepted debt 2026-10-26: one operator and no Commander usage instrumentation; the only countable source (cas.db prompt_queue commander:* rows) sees reply sends only, so no per-journey share can be apportioned.'
   spec: hub-web/e2e/journeys/dark-theme.journey.ts
   catalog_gaps: none
+  additional_specs:
+  - hub-web/e2e/journeys/themeability.journey.ts
 - id: HUB-J11
   name: The connection drops mid-conversation and recovers
   status: live

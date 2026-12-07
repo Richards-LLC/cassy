@@ -5,7 +5,7 @@ import viteConfig from "./vite.config";
 // never change the hub build digest that vite.config.ts feeds (__HUB_BUILD__).
 export default mergeConfig(viteConfig, defineConfig({
   test: {
-    exclude: ["scripts/operator-inbox-live*.test.mjs", "scripts/operator-inbox-live.spec.mjs", "scripts/lint-markup.test.mjs", "scripts/lint-colours.test.mjs"],
+    exclude: ["scripts/operator-inbox-live*.test.mjs", "scripts/operator-inbox-live.spec.mjs", "scripts/lint-markup.test.mjs", "scripts/lint-colours.test.mjs", "scripts/lint-surface.test.mjs"],
     // cas-ad70: jsdom test files see jsdom's Web Storage on every Node.
     setupFiles: ["test/webstorage-setup.ts"],
   },

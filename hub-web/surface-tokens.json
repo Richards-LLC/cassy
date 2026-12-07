@@ -1,0 +1,114 @@
+{
+  "$description": "Commander's theme surface beyond colour: the one table of every knob a theme may turn (shape, type, density, depth, motion, icons), its bounds, and the named parts a theme may restyle on their own. hub-web/scripts/generate-tokens.mjs writes the derived tokens from it, hub-web/src/theme-surface.ts reads it to validate and write a theme's properties, and cas-cli/src/theme/surface.rs reads it to refuse a bad spec and to tell an agent the vocabulary. Nothing keeps a second copy. A bound exists only to keep Commander usable: readable type, hit sizes, layout that holds, reduced motion. Taste is the theme's. A part with a shadow level is drawn with that knob's shadow. Adding a part or a knob here is the whole change; no other file lists them.",
+  "knobs": {
+    "radius.container": { "group": "shape", "kind": "int", "min": 0, "max": 32, "default": 16, "unit": "px", "property": "--radius-container", "parts": true, "about": "Panels, cards, dialogs, sheets, the composer and code frames." },
+    "radius.control": { "group": "shape", "kind": "int", "min": 0, "max": 24, "default": 10, "unit": "px", "property": "--radius-control", "parts": true, "about": "List rows, menu items, wells nested in a card." },
+    "radius.tag": { "group": "shape", "kind": "int", "min": 0, "max": 16, "default": 6, "unit": "px", "property": "--radius-tag", "parts": true, "about": "Facts that cannot be pressed (status labels, counts, key hints, fields)." },
+    "radius.pill": { "group": "shape", "kind": "int", "min": 0, "max": 999, "default": 999, "unit": "px", "property": "--radius-pill", "parts": true, "about": "Everything you can press (buttons, chips). 0 makes every button square." },
+    "border.width": { "group": "shape", "kind": "int", "min": 1, "max": 4, "default": 1, "unit": "px", "property": "--line-width", "parts": true, "about": "Hairlines, card edges and control outlines." },
+    "border.rule": { "group": "shape", "kind": "int", "min": 1, "max": 6, "default": 2, "unit": "px", "property": "--state-rule-width", "parts": true, "about": "The heavier rules: critical edges and the open row's edge." },
+    "border.style": { "group": "shape", "kind": "enum", "default": "solid", "property": "--line-style", "parts": true, "values": { "solid": "solid", "dashed": "dashed", "dotted": "dotted", "double": "double" }, "about": "How every hairline and control outline is drawn." },
+    "focus.width": { "group": "shape", "kind": "int", "min": 2, "max": 6, "default": 2, "unit": "px", "property": "--focus-ring-width", "parts": true, "about": "The keyboard focus ring. It never goes under 2px." },
+    "type.scale": { "group": "type", "kind": "number", "min": 0.92, "max": 1.5, "default": 1, "property": "--type-scale", "parts": true, "about": "Multiplies every text size (12 to 21px steps). Below 0.92 text stops being readable." },
+    "type.leading": { "group": "type", "kind": "number", "min": 1.2, "max": 2, "default": 1.43, "property": "--line-ui", "parts": true, "about": "Line height of interface text." },
+    "type.tracking": { "group": "type", "kind": "number", "min": -0.02, "max": 0.2, "default": 0.08, "unit": "em", "property": "--tracking-label", "parts": true, "about": "Letter spacing of the small uppercase eyebrow labels." },
+    "type.weight.regular": { "group": "type", "kind": "weight", "min": 300, "max": 900, "default": 400, "property": "--weight-regular", "parts": true, "about": "Body text weight, in steps of 100." },
+    "type.weight.medium": { "group": "type", "kind": "weight", "min": 300, "max": 900, "default": 500, "property": "--weight-medium", "parts": true, "about": "The emphasised weight (names, counts), in steps of 100." },
+    "type.weight.semibold": { "group": "type", "kind": "weight", "min": 300, "max": 900, "default": 600, "property": "--weight-semibold", "parts": true, "about": "The heading weight, in steps of 100." },
+    "type.ui": { "group": "type", "kind": "font", "default": "inter", "property": "--font-ui", "fallback": "var(--font-ui-base)", "parts": true, "about": "The interface face. A preset name, or up to six family names; Inter follows as the fallback." },
+    "type.mono": { "group": "type", "kind": "font", "default": "jetbrains-mono", "property": "--font-mono", "fallback": "var(--font-mono-base)", "parts": true, "about": "Identifiers, codenames, paths, code and raw output. Same forms as type.ui." },
+    "type.display": { "group": "type", "kind": "font", "default": "inter", "property": "--font-display", "fallback": "var(--font-ui)", "parts": true, "about": "Titles: the wordmark, the list title and the connection verdict. Same forms as type.ui." },
+    "density": { "group": "density", "kind": "number", "min": 0.8, "max": 1.5, "default": 1, "property": "--density", "parts": true, "about": "Multiplies every gap, padding, margin and control height. Hit targets keep their floor (28px, 44px on touch)." },
+    "shadow.raised": { "group": "depth", "kind": "enum", "default": "none", "property": "--shadow-raised", "parts": true, "values": { "none": "var(--shadow-raised-none)", "soft": "var(--shadow-raised-soft)", "standard": "var(--shadow-raised-standard)", "firm": "var(--shadow-raised-firm)", "hard": "var(--shadow-raised-hard)" }, "about": "Panels, cards, bubbles and code frames. Overlays use the top-level shadow." },
+    "shadow.control": { "group": "depth", "kind": "enum", "default": "none", "property": "--shadow-control", "parts": true, "values": { "none": "var(--shadow-control-none)", "soft": "var(--shadow-control-soft)", "standard": "var(--shadow-control-standard)", "firm": "var(--shadow-control-firm)", "hard": "var(--shadow-control-hard)" }, "about": "Buttons and chips." },
+    "motion.chrome": { "group": "motion", "kind": "int", "min": 0, "max": 400, "default": 120, "unit": "ms", "property": "--theme-motion-chrome", "parts": false, "about": "Hover and focus changes. Replaces the pace's value. Reduced motion and pace still hold it at 0." },
+    "motion.reveal": { "group": "motion", "kind": "int", "min": 0, "max": 800, "default": 200, "unit": "ms", "property": "--theme-motion-reveal", "parts": false, "about": "Dialogs, sheets and disclosures opening. Replaces the pace's value." },
+    "icon.weight": { "group": "icons", "kind": "number", "min": 0.6, "max": 2, "default": 1, "property": "--icon-weight", "parts": true, "about": "Multiplies the stroke of every line icon (1.5 to 2.3 units at 1)." }
+  },
+  "fonts": {
+    "max_names": 6,
+    "name": "^[A-Za-z][A-Za-z0-9 .'-]{0,39}$",
+    "generics": ["serif", "sans-serif", "monospace", "cursive", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded"],
+    "refused": "symbol|dingbat|wingding|webding|emoji|icon|glyph|ornament|barcode|braille|awesome|codicon|ocr|micr",
+    "refused_about": "Symbol and icon fonts turn text into pictures. Everything else is allowed; a family the device lacks falls back to the default face.",
+    "presets": {
+      "inter": ["Inter"],
+      "jetbrains-mono": ["JetBrains Mono"],
+      "serif": ["ui-serif", "Georgia", "Times New Roman", "serif"],
+      "rounded": ["ui-rounded", "SF Pro Rounded", "Nunito", "Varela Round", "sans-serif"],
+      "humanist": ["Seravek", "Segoe UI", "Optima", "Noto Sans", "sans-serif"],
+      "geometric": ["Avenir Next", "Century Gothic", "Futura", "Montserrat", "sans-serif"],
+      "grotesk": ["Helvetica Neue", "Arial", "sans-serif"],
+      "slab": ["Rockwell", "Roboto Slab", "Zilla Slab", "serif"],
+      "typewriter": ["Courier Prime", "Courier New", "monospace"],
+      "mono": ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"]
+    }
+  },
+  "overlay": {
+    "none": { "shadow": "none", "backdrop": "rgb(20 16 10 / 0.1)" },
+    "soft": { "shadow": "0 8px 24px rgb(20 16 10 / 0.16)", "backdrop": "rgb(20 16 10 / 0.14)" },
+    "standard": { "shadow": "0 16px 40px rgb(20 16 10 / 0.24)", "backdrop": "rgb(20 16 10 / 0.18)" },
+    "firm": { "shadow": "0 24px 56px rgb(20 16 10 / 0.36)", "backdrop": "rgb(20 16 10 / 0.28)" }
+  },
+  "elevation": {
+    "$description": "The preset text behind shadow.raised and shadow.control, written to tokens.css as --shadow-<level>-<preset>. hard is an offset block in the ink colour.",
+    "raised": {
+      "none": "none",
+      "soft": "0 1px 2px rgb(20 16 10 / 0.08), 0 4px 12px rgb(20 16 10 / 0.08)",
+      "standard": "0 2px 4px rgb(20 16 10 / 0.12), 0 8px 20px rgb(20 16 10 / 0.14)",
+      "firm": "0 4px 8px rgb(20 16 10 / 0.2), 0 14px 32px rgb(20 16 10 / 0.24)",
+      "hard": "5px 5px 0 var(--ink)"
+    },
+    "control": {
+      "none": "none",
+      "soft": "0 1px 2px rgb(20 16 10 / 0.14)",
+      "standard": "0 2px 4px rgb(20 16 10 / 0.2)",
+      "firm": "0 3px 8px rgb(20 16 10 / 0.3)",
+      "hard": "3px 3px 0 var(--ink)"
+    }
+  },
+  "paces": { "still": [0, 0], "brisk": [80, 140], "standard": [120, 200] },
+  "easings": {
+    "standard": [0.2, 0, 0, 1],
+    "gentle": [0.4, 0, 0.2, 1],
+    "snappy": [0.1, 0.9, 0.2, 1],
+    "springy": [0.34, 1.56, 0.64, 1],
+    "linear": [0, 0, 1, 1]
+  },
+  "icons": {
+    "$description": "Every stroke-width an icon's markup may carry. generate-tokens.mjs writes one rule per value that multiplies it by --icon-weight; lint-markup refuses a value not listed.",
+    "strokes": [1.5, 1.6, 1.7, 1.8, 1.9, 2, 2.2, 2.3]
+  },
+  "parts": {
+    "list": { "selector": ".conversation-sidebar", "about": "The conversation list column." },
+    "list-row": { "selector": ".conversation-row", "about": "One conversation in the list." },
+    "project-card": { "selector": ".project-card", "shadow": "raised", "about": "A project's card in the list." },
+    "badge.unread": { "selector": ".conversation-unread", "about": "The unread count on a row." },
+    "chip.status": { "selector": ".status-chip", "about": "Status labels on cards, rows and the team." },
+    "chip": { "selector": ".chip", "shadow": "control", "about": "Filter, machine and project chips." },
+    "button": { "selector": ".btn", "shadow": "control", "about": "Every button." },
+    "icon-button": { "selector": ".icon-button, .btn-icon", "shadow": "control", "about": "Icon-only buttons." },
+    "header": { "selector": ".conversation-heading", "shadow": "raised", "about": "The open conversation's header panel." },
+    "context-rail": { "selector": ".conversation-context", "shadow": "raised", "about": "The context rail." },
+    "thread": { "selector": ".thread", "about": "The whole message column." },
+    "bubble.supervisor": { "selector": ".thread .turn:not(.you) .bub", "shadow": "raised", "about": "The supervisor's messages." },
+    "bubble.operator": { "selector": ".thread .turn.you .bub", "shadow": "raised", "about": "Your messages." },
+    "composer": { "selector": ".conversation-composer", "shadow": "raised", "about": "The composer panel." },
+    "field": { "selector": ".field-control", "about": "Labelled form fields." },
+    "ask": { "selector": ".obj.t-a, .pinned-ask", "shadow": "raised", "about": "Needs-you question cards. Their colours stay fixed; their shape and type are yours." },
+    "attention": { "selector": ".attention-item", "shadow": "raised", "about": "Attention timeline items." },
+    "work-row": { "selector": ".work-row", "about": "Work steps in the thread and the worker timeline." },
+    "code-frame": { "selector": ".code-frame", "shadow": "raised", "about": "Code and diff frames." },
+    "rich-content": { "selector": ".rich-media, .rich-diagram, .rich-attachment, .rich-diff", "shadow": "raised", "about": "Images, diagrams, attachments and diffs in replies." },
+    "palette": { "selector": ".command-palette", "about": "The command palette." },
+    "dialog": { "selector": "dialog", "about": "Every dialog." },
+    "sheet": { "selector": ".launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet", "about": "Full sheets: new session, accounts, appearance, quality." },
+    "menu": { "selector": ".accounts-menu, .fleet-ops-menu-items", "about": "Pop-up menus." },
+    "toast": { "selector": "#toast", "about": "The toast." },
+    "emoji-picker": { "selector": ".emoji-picker", "about": "The emoji picker." },
+    "image-viewer": { "selector": ".image-viewer", "about": "The image viewer." },
+    "team": { "selector": ".team-panel", "shadow": "raised", "about": "The Team panel and its lanes." },
+    "release-firework": { "selector": ".release-firework", "about": "The release celebration." },
+    "theme-chip": { "selector": ".theme-chip", "shadow": "control", "about": "The look control in the list header." }
+  }
+}

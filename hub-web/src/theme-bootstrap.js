@@ -12,6 +12,7 @@
   // An agent theme's boot cache. This file is copied verbatim, so it repeats
   // theme-paint.ts's allow-list; theme.test.ts runs both on the same inputs.
   const bezier = "\\d(?:\\.\\d+)?";
+  const family = "(?:\"[A-Za-z][A-Za-z0-9 .'-]{0,39}\"|[a-z][a-z-]{2,20})";
   const rules = [
     [/^--(?:light|dark)-(?:canvas|mark|surface|sunken|line|edge|ink|ink2|off|action|on-action|link|select|you|on-you)$/, /^#[0-9a-f]{6}$/i],
     [/^--radius-(?:container|control|tag)$/, /^\d{1,2}px$/],
@@ -19,6 +20,13 @@
     [/^--overlay-backdrop$/, /^rgb\(20 16 10 \/ 0\.\d{1,2}\)$/],
     [/^--theme-motion-(?:chrome|reveal)$/, /^\d{1,3}ms$/],
     [/^--theme-motion-easing$/, new RegExp(`^cubic-bezier\\(${bezier}, ${bezier}, ${bezier}, ${bezier}\\)$`)],
+    [/^--(?:radius-pill|line-width|state-rule-width|focus-ring-width)$/, /^\d{1,3}px$/],
+    [/^--(?:type-scale|line-ui|density|icon-weight)$/, /^\d(?:\.\d{1,3})?$/],
+    [/^--tracking-label$/, /^-?\d(?:\.\d{1,3})?em$/],
+    [/^--weight-(?:regular|medium|semibold)$/, /^[1-9]00$/],
+    [/^--line-style$/, /^(?:solid|dashed|dotted|double)$/],
+    [/^--shadow-(?:raised|control)$/, /^var\(--shadow-(?:raised|control)-(?:none|soft|standard|firm|hard)\)$/],
+    [/^--font-(?:ui|mono|display)$/, new RegExp(`^${family}(?:, ${family}){0,5}, var\\(--font-(?:ui|ui-base|mono-base)\\)$`)],
   ];
   let properties;
   try {

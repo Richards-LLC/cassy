@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const STROKES = new Set(JSON.parse(readFileSync(new URL('../surface-tokens.json', import.meta.url), 'utf8')).icons.strokes.map(String));
 const HOLE = '\uFFFC';
 const src = fileURLToPath(new URL('../src', import.meta.url));
 
@@ -82,6 +83,8 @@ function lintFragment(root, { looped, line, steps }) {
       if (missing) add('label-in-name', el, `aria-label "${label}" lacks the visible text "${missing.trim()}"`);
       else if (GLYPH.test(label)) add('label-in-name', el, `aria-label "${label}" speaks a decorative glyph; hide the glyph and let the text name the control`);
     }
+    const stroke = el.getAttribute('stroke-width');
+    if (stroke !== null && !stroke.includes(HOLE) && !STROKES.has(stroke.trim())) add('icon-stroke', el, `stroke-width="${stroke}" is not one of ${[...STROKES].join(', ')}; a theme's icon weight multiplies only those (hub-web/surface-tokens.json icons.strokes)`);
     const title = el.getAttribute('title');
     const spoken = nameOf(el);
     if (title !== null && el.localName !== 'iframe' && norm(title).split(' ').length >= SENTENCE_WORDS && !spoken.includes(HOLE)

@@ -24,8 +24,6 @@ export const STATUS_ROLES = ['needs', 'on-needs', 'needs-ink', 'needs-mark', 'ok
 export const EXCEPTIONS = [
   { file: 'provider-mark.ts', count: 1, reason: 'the Claude mark is a third-party brand colour' },
   { file: 'transcript-view.ts', count: 2, reason: 'terminal ANSI colours arrive with the transcript content, not from the interface' },
-  { file: 'theme.ts', count: 7, reason: 'neutral shadow presets: the theme writes the whole value, never a colour of its own' },
-  { file: 'theme-apply.ts', count: 7, reason: 'neutral shadow presets: the theme writes the whole value, never a colour of its own' },
   { file: 'cloud-brand.ts', count: 8, reason: 'lookup keys: the install icon\'s source colours, each swapped for a themed token before it paints' },
 ];
 
@@ -33,7 +31,7 @@ export const EXCEPTIONS = [
 export const TOKEN_EXCEPTIONS = [
   { name: new RegExp(`^--(?:light|dark)-(?:${[...WRITABLE_ROLES, ...STATUS_ROLES].join('|')})$`), reason: 'the colour roles: 30 a theme writes, and the status roles it cannot' },
   { name: /^--ask-rail-(?:fill|ink)$/, reason: 'the needs-you card rail, held outside every theme (generate-tokens.mjs)' },
-  { name: /^--(?:overlay-backdrop|shadow-overlay)$/, reason: 'neutral shadow presets, which a theme replaces whole' },
+  { name: /^--(?:overlay-backdrop|shadow-[\w-]+)$/, reason: 'neutral shadow presets (surface-tokens.json), which a theme replaces whole' },
 ];
 
 /**
@@ -43,14 +41,12 @@ export const TOKEN_EXCEPTIONS = [
  */
 export const FIXED_USES = [
   { file: 'accounts-panel.css', tokens: ['--state-warn', '--tint-warn', '--crit-bg'], reason: 'status: a profile that needs cleanup is warned, and Remove is critical' },
-  { file: 'accounts-panel.css', tokens: ['--shadow-overlay'], reason: 'neutral shadow preset, which a theme replaces whole' },
   { file: 'composer-uploads.css', tokens: ['--state-crit'], reason: 'status: a failed upload is critical' },
-  { file: 'image-viewer.css', tokens: ['--shadow-overlay'], reason: 'neutral shadow preset, which a theme replaces whole' },
   { file: 'quality-panel.css', tokens: ['--state-ok', '--state-warn', '--state-crit'], reason: 'status: a rubric trend and a severity are better, warning or worse' },
   { file: 'rich-content.css', tokens: ['--state-ok', '--crit-bg'], reason: 'status: an added diff line is ok and a removed one critical' },
   { file: 'styles.css', tokens: ['--state-ok', '--state-warn', '--state-crit', '--state-idle', '--tint-warn', '--tint-crit', '--warn-text', '--crit-bg'], reason: 'status: ok, warning, critical and idle dots, flags, banners and chips' },
   { file: 'styles.css', tokens: ['--ask-bg', '--ask-fg', '--ask-deep', '--ask-tint', '--ask-tint-fg', '--ask-tint-deep', '--tray-focus'], reason: 'the needs-you card and tray keep their own colours (agent-themes.md section 4)' },
-  { file: 'styles.css', tokens: ['--shadow-overlay', '--overlay-backdrop'], reason: 'neutral shadow presets, which a theme replaces whole' },
+  { file: 'styles.css', tokens: ['--overlay-backdrop'], reason: 'the modal scrim: a neutral wash, which a theme does not write' },
 ];
 
 /** Tokens that painted outside the theme and are gone; the replacement is named. */
@@ -133,7 +129,8 @@ export function fixedTokens(css) {
     if (memo.has(name)) return memo.get(name);
     const role = name.match(/^--(?:light|dark)-([a-z0-9-]+)$/)?.[1];
     let result = false;
-    if (role !== undefined && (WRITABLE_ROLES.includes(role) || STATUS_ROLES.includes(role))) result = STATUS_ROLES.includes(role);
+    if (/^--shadow-/.test(name)) result = false;
+    else if (role !== undefined && (WRITABLE_ROLES.includes(role) || STATUS_ROLES.includes(role))) result = STATUS_ROLES.includes(role);
     else if (!path.has(name)) {
       path.add(name);
       result = (values.get(name) ?? []).some((value) => colourCount(value) > 0 || [...value.matchAll(/var\((--[\w-]+)/g)].some((ref) => fixed(ref[1], path)));

@@ -1,20 +1,20 @@
 ---
 name: cas-commander-themes
-description: Use when the operator asks to restyle Commander (colours, corners, shadow, motion, a backdrop or other CSS) or a supervisor wants a mood theme; drives the `theme` tool. Not for editing Strata or DESIGN.md.
+description: Use when the operator asks to restyle Commander (colours, corners, type, density, shadow, motion, icons, a backdrop or other CSS) or a supervisor wants a mood theme; drives the `theme` tool. Not for editing Strata or DESIGN.md.
 metadata:
   managed_by: cas
 ---
 
 # Commander themes
 
-A theme is a set of Strata token values, plus optional CSS and one background image of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
+A theme is a set of Strata token values, optional surface knobs beyond colour (shape, type, density, depth, motion, icons), and optional CSS and one background image of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
 
 Any session can `read` and `preview`. Supervisors and interactive sessions can `set` and `revert`. A factory worker gets `role_refused`, so ask the supervisor.
 
 ## Change the theme
 
 1. `theme action=read`. Done when you can name `current` (with its author and intent), `owner`, `mood_themes` and the `vocabulary`. The vocabulary carries the bounds and an example spec; where it differs from this file, it wins.
-2. Write a spec shaped like the vocabulary `example`. `name` and `seeds` are required; add `roles`, `radius`, `shadow`, `motion`, `css` or `background_image` only for what the request needs, because the solver derives the rest.
+2. Write a spec shaped like the vocabulary `example`. `name` and `seeds` are required; add `roles`, `radius`, `shadow`, `motion`, `surface`, `parts`, `css` or `background_image` only for what the request needs, because the solver derives the rest.
 3. `theme action=preview spec={...}`. Done when you hold a `preview_id` and have looked at all four captures (desktop and phone, light and dark), not only the report. The solver guarantees contrast, not taste: check that the mood reads, that the amber needs-you card still stands out, and that your CSS draws what you meant at both sizes.
 4. Adjust and preview again until the captures are right. Previews are not rate limited, so iterate here; one adjustment is normal.
 5. `theme action=set preview_id=<id> intent=requested` (or `mood`, see below). Done when the result names the new `revision`. A raw spec is refused, and a preview older than 30 minutes expires.
@@ -39,11 +39,32 @@ Cloud accepts up to 64 KiB of JSON per spec and 2,000 characters per description
 | `name` | 1 to 40 characters, one line |
 | `seeds.canvas`, `seeds.accent` | `#RRGGBB`. An accent with chroma 0.05 or more may not have an OKLCH hue from 45 to 100 degrees: amber means needs-you |
 | `roles.light`, `roles.dark` | overrides of `canvas mark surface sunken line edge ink ink2 off action on-action link select you on-you`; each is a starting point the solver moves for contrast and lists in `adjusted` |
-| `radius` | `container` 8 to 20, `control` 4 to 12, `tag` 2 to 8, strictly container > control > tag |
+| `radius` | `container`, `control` and `tag` in whole px, held to the `radius.*` ranges in the vocabulary's `surface` entry. A `surface` radius knob replaces the field of the same name |
 | `shadow` | `none`, `soft`, `standard`, `firm` |
-| `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard` or `gentle`; `effects` only `crossfade`. Reduced motion always wins |
+| `motion` | `pace` `still`, `brisk` or `standard`; `easing` `standard`, `gentle`, `snappy`, `springy` or `linear`; `effects` only `crossfade`. Reduced motion always wins |
+| `surface`, `parts` | optional knobs beyond colour, see Beyond colour. The vocabulary's `surface` entry lists every knob with its range and default, and every part |
 | `css` | up to 100,000 characters. It cannot load a file: no `@import`, `image-set()` or `src()`, no backslash escape outside a string, and `url()` only for `#id` or a `data:` image |
 | `background_image` | absolute path on this machine of a still PNG, JPEG or WebP, up to 16 MB. It needs `css`, which shows it as `var(--theme-background-image)` |
+
+## Beyond colour
+
+Colour is half a look. `surface` turns knobs for the whole of Commander, and `parts` turns the same knobs on one named part (a badge, the buttons, the composer). Both are optional and sit beside `seeds` in the spec:
+
+```json
+{"surface": {"type.scale": 1.2, "border.style": "dashed", "type.ui": "rounded", "type.mono": "Fira Code, monospace"},
+ "parts": {"badge.unread": {"radius.tag": 0}, "composer": {"density": 1.2}}}
+```
+
+The knobs come in six groups: shape (corner radii, including the pill every button wears, border width and style, the focus ring), type (size scale, leading, tracking, weights, and the interface, mono and display faces), density (one multiplier for gaps, padding and control heights), depth (shadows under panels and under buttons), motion (hover and reveal durations) and icons (stroke weight). The table behind them changes, so this file lists none: `theme action=read` returns the vocabulary's `surface` entry with every knob, its range, its default, what it paints, whether a part may set it, the font presets and the part names. A type face is a preset name or up to six family names, such as `"Fira Code, monospace"`.
+
+Be bold when the request is. Two looks, as `surface` values:
+
+- Brutalist: `{"border.width": 3, "radius.container": 0, "radius.control": 0, "radius.tag": 0, "radius.pill": 0, "shadow.raised": "hard", "shadow.control": "hard", "type.ui": "typewriter"}`. Square corners, thick edges, offset block shadows and a typewriter face.
+- Soft: `{"radius.container": 28, "radius.control": 20, "radius.tag": 14, "density": 1.2, "shadow.raised": "soft", "type.ui": "rounded"}`. Big corners, roomier spacing, a rounded face.
+
+Only values that would make Commander unreadable, unusable or break its layout are refused, such as text scaled too small, a focus ring too thin, or a symbol font for words. Everything else is the theme's taste: square buttons, dashed borders, hard shadows, a monospace interface. A refusal is `out_of_bounds` and names the knob, the value you gave and the allowed range or values, so fix that one value and preview again. Go as bold as the request asks and let the refusal, not a guess, tell you where the edge is.
+
+`parts` overrides one part for just its own elements, so the rest of the page keeps the global look: `{"parts": {"badge.unread": {"radius.tag": 0}}}` squares only the unread count. A part's knob beats the same knob in `surface`. The motion knobs are the exception and are set in `surface` only. A `surface` radius knob also beats the legacy `radius` field, and a motion knob replaces the pace's duration, while pace `still` and reduced motion still hold motion at zero. Preview shows the result in all four captures, so look at the parts you touched.
 
 ## Paint with CSS
 
@@ -98,7 +119,7 @@ The operator has their own routes: Revert on the Commander header chip or Appear
 | `css_loads_file` | The message quotes the place. Inline the asset as a `data:` image, or draw it with gradients and masks |
 | `image_refused` | Use a still PNG, JPEG or WebP (an SVG only inside a `data:` address, with no animation); convert a GIF or an animated image to one frame |
 | `render_unreadable` | `pairs` names each line, its capture and its measured ratio. Open that capture, then lower the opacity or move the layer away from the text, and preview again |
-| `out_of_bounds` | The message names the field. Also raised for no `intent`, more than one of `preview_id`, `history_id`, `colourway`, or an unknown id |
+| `out_of_bounds` | The message names the field or knob and what is allowed. Also raised for no `intent`, more than one of `preview_id`, `history_id`, `colourway`, or an unknown id |
 | `role_refused` | You are a worker; ask the supervisor to set or revert |
 | `mood_themes_off` | The operator has not opted in; leave the theme alone |
 | `operator_holds_theme` | The operator chose the current theme; mood waits for Hand back |

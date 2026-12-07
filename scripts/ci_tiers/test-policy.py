@@ -242,6 +242,14 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual(self.gh_expr(steps['Check out main for the release PR admission']['if'], context), release)
                 if event == 'pull_request':
                     self.assertEqual(self.gh_expr(steps['Admit a pull request that is not a release PR']['if'], context), not release)
+                # cas-e63e9: a fork PR that changes code is refused; internal PRs, pushes and docs-only diffs are not.
+                fork = event == 'pull_request' and head_repo != 'Richards-LLC/cassy'
+                context['env.FORK_PR'] = str(self.gh_expr(fan_in['env']['FORK_PR'], context)).lower()
+                self.assertEqual(context['env.FORK_PR'], str(fork).lower())
+                refuse = steps['Refuse a fork pull request nothing validated']
+                for diff_class in ('rust-touched', 'docs-only'):
+                    self.assertEqual(self.gh_expr(refuse['if'], {**context, 'needs.ci-diff.outputs.class': diff_class}),
+                                     fork and diff_class != 'docs-only', diff_class)
                 # A failed ci-diff fails the check whatever the PR is.
                 self.assertTrue(self.gh_expr(steps['Admit a pull request that is not a release PR']['if'],
                                              {**context, 'needs.ci-diff.result': 'failure'}))
@@ -262,6 +270,18 @@ class PolicyTests(unittest.TestCase):
                        'journeys-check-needed': 'true', 'bridge-check-needed': 'true', 'script-tests-needed': 'true',
                        'run-fast-validation': 'true', 'archive-mode': ''}.items()}}
         self.assertEqual([name for name in pipeline if self.gh_expr(jobs[name].get('if', 'true'), context)], [])
+        # cas-e63e9: the refusal fails the job with the plain reason and names no runner.
+        summary = self.root / 'summary.md'
+        result = self.run_body(refuse['run'], {'GITHUB_STEP_SUMMARY': str(summary)})
+        reason = 'fork PR: Fast Validation did not run; a maintainer mirrors the commit to a factory branch'
+        self.assertEqual((result.returncode, reason in result.stdout, reason in summary.read_text()), (1, True, True))
+        # A pull request never routes the heavy slot or a Mac runner, fork or not: ci-diff's route steps skip it.
+        pr = {'github.event_name': 'pull_request', 'github.ref': 'refs/pull/1/merge', 'github.event.repository.default_branch': 'main',
+              'vars.CASSY_MAC_RUNNERS': 'enabled', 'steps.classify-diff.outputs.class': 'rust-touched',
+              'steps.classify-diff.outputs.journeys-check-needed': 'true'}
+        for step_id in ('route', 'tree-dedupe', 'mac-route'):
+            step = next(s for s in jobs['ci-diff']['steps'] if s.get('id') == step_id)
+            self.assertFalse(self.gh_expr(step['if'], pr), step_id)
 
     def test_light_job_keeps_each_folded_lane_gate_and_red_lanes_do_not_hide_later_ones_cas_9037(self):
         """CI tiers, Commander web and Slack bridge share one hosted job; each still

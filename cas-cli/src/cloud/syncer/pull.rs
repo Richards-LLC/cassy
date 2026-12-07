@@ -3021,7 +3021,7 @@ impl CloudSyncer {
                 task_store,
                 current_project_id,
                 None,
-                had_prior_watermark,
+                since.is_some(),
                 &mut result,
             )?;
             Self::record_dependency_heal(&mut result, report);

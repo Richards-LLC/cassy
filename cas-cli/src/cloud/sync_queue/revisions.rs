@@ -60,8 +60,8 @@ pub fn wire_revision(raw: &serde_json::Value) -> Option<i64> {
 
 impl SyncQueue {
     /// Rejected task writes in this pull's scope, including exhausted rows.
-    /// The bool requests one full inventory after a rejection or manual retry;
-    /// unresolved conflicts remain visible without repeating that inventory.
+    /// The bool requests one full inventory for a rejected park or manual retry;
+    /// other task writes retain their ordinary incremental-pull contract.
     pub(crate) fn task_revision_conflicts(
         &self,
         team_id: Option<&str>,
@@ -85,7 +85,9 @@ impl SyncQueue {
             let body = payload.as_deref().and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
             let origin = route.as_deref().or_else(|| body.as_ref()?.get("origin_project")?.as_str());
             if origin.is_none_or(|origin| crate::cloud::project_ids_match(origin, project_id)) {
-                conflicts.push((id, replay));
+                let parked = body.as_ref().is_some_and(|body|
+                    body.get("status").and_then(serde_json::Value::as_str) == Some("awaiting_merge"));
+                conflicts.push((id, replay && parked));
             }
         }
         Ok(conflicts)
@@ -149,7 +151,10 @@ impl SyncQueue {
                 "UPDATE sync_queue SET payload=?2,
                     retry_count=CASE WHEN last_reason='revision_conflict' THEN 0 ELSE retry_count END,
                     last_error=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_error END,
-                    last_outcome=CASE WHEN last_reason='revision_conflict' THEN 'reconciled' ELSE last_outcome END,
+                    last_outcome=CASE
+                        WHEN last_reason='revision_conflict' AND entity_type='task'
+                            AND json_extract(?2, '$.status')='awaiting_merge' THEN 'reconciled'
+                        WHEN last_reason='revision_conflict' THEN NULL ELSE last_outcome END,
                     last_reason=CASE WHEN last_reason='revision_conflict' THEN NULL ELSE last_reason END
                  WHERE id=?1",
                 params![id, payload],

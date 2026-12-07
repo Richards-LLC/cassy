@@ -3,7 +3,7 @@
 #[path = "common/mod.rs"]
 mod common;
 
-use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncQueue};
+use cas::cloud::{CloudConfig, CloudSyncer, CloudSyncerConfig, EntityType, SyncQueue, TeamProject};
 use cas::store::{self, TaskStore};
 use cas::types::{Task, TaskStatus};
 use common::TEST_TEAM;
@@ -144,7 +144,13 @@ impl Fixture {
         Mock::given(method("GET"))
             .and(path(format!("/api/teams/{TEST_TEAM}/projects")))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "projects":[{"id":"project-fixture","canonical_id":PROJECT,"name":"fixture"}]
+                "projects": [TeamProject {
+                    id: "project-fixture".into(),
+                    canonical_id: PROJECT.into(),
+                    name: "fixture".into(),
+                    contributor_count: 1,
+                    memory_count: 0,
+                }],
             })))
             .mount(&server)
             .await;
@@ -317,7 +323,11 @@ async fn conflicting_terminal_or_missing_cloud_row_stays_visible_without_blind_r
             let pulls: Vec<_> = requests
                 .iter()
                 .filter(|request| {
-                    request.method.as_str() == "GET" && request.url.path().ends_with("/pull")
+                    // Dependency reconciliation has its own full collection
+                    // reads; only entity envelopes carry this task cursor.
+                    request.method.as_str() == "GET"
+                        && request.url.path().ends_with("/pull")
+                        && !request.url.query_pairs().any(|(key, _)| key == "types")
                 })
                 .collect();
             assert_eq!(pulls.len(), 2);

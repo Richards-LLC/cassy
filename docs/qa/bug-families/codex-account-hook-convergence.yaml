@@ -1,13 +1,4 @@
-task: cas-a641
-family: codex-account-hook-convergence
-journey: Start a Codex worker using an existing integrated account
-trigger: Account hooks predate UserPromptSubmit projection
-failure: Launch trusts existing handlers but never adds the missing lifecycle event
-invariants:
-  - Selected account receives UserPromptSubmit before Codex starts
-  - Custom handlers retain their definitions and positions without automatic trust
-  - Written Cassy handlers match their stored Codex trust hashes
-  - Project layers do not acquire Cassy lifecycle handlers
-coverage:
-  - crates/cas-mux/src/backend/codex.rs::alternate_codex_home_trusts_project_and_home_hook_paths
-  - cas-cli/src/cli/hook/config_gen.rs::project_provisioning_writes_both_trust_layers_idempotently
+title: Existing Codex account hooks converge before worker launch
+statement: Selected integrated accounts receive missing lifecycle handlers before trust registration, preserving custom hook definitions and positions without trusting them; project layers retain tool hooks only.
+tasks: [cas-a641]
+journeys: [FACTORY-SPAWN]

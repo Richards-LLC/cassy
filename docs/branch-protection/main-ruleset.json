@@ -23,6 +23,7 @@
       }
     },
     { "type": "deletion" },
-    { "type": "non_fast_forward" }
+    { "type": "non_fast_forward" },
+    { "type": "update" }
   ]
 }

@@ -57,6 +57,10 @@ case "$1 $2" in
       echo 'GraphQL: Pull request is a draft (enablePullRequestAutoMerge)' >&2
       exit 1
     fi
+    if [[ -n "${FAKE_UPDATE_RESTRICTED:-}" && " $* " != *' --admin '* ]]; then
+      echo 'the base branch policy prohibits the merge' >&2
+      exit 1
+    fi
     [[ "${FAKE_MERGE_EXIT:-0}" == 0 ]] && touch "$state/admitted"
     exit "${FAKE_MERGE_EXIT:-0}" ;;
   "pr checks") cat "${FAKE_PR_CHECKS_JSON:?}" ;;
@@ -326,11 +330,11 @@ touch "$FAKE_GH_STATE/draft" "$FAKE_GH_STATE/pending"
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/sleep"
 status=0
-FAKE_QUEUE_ENABLED=false PATH="$tmp/bin:$PATH" run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
+FAKE_QUEUE_ENABLED=false FAKE_UPDATE_RESTRICTED=1 PATH="$tmp/bin:$PATH" run "$tmp/draft" --version 9.99.3 --notes "$tmp/notes.md" >"$tmp/draft.log" 2>&1 || status=$?
 draft_head="$(git -C "$tmp/draft" rev-parse release/v9.99.3)"
 head_checks="api repos/example/repo/commits/$draft_head/check-runs?per_page=100 --paginate --slurp"
 admission="$(grep -E "^pr (create|ready|merge) |^api repos/example/repo/commits/$draft_head/" "$FAKE_GH_LOG" || true)"
-check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "$head_checks" "$head_checks" "pr merge 77 --merge --match-head-commit $draft_head")" ]]' 'reused draft waits for a green required check on its exact head before merging directly'
+check '[[ "$status" == 0 && "$admission" == "$(printf "%s\n" "pr ready 77" "$head_checks" "$head_checks" "pr merge 77 --admin --merge --match-head-commit $draft_head")" ]]' 'update-restricted ruleset with no merge queue: reused draft waits for a green required check on its exact head, then merges as admin'
 
 fixture "$tmp/required-check-failure"
 status=0

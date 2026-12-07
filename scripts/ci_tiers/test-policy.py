@@ -214,8 +214,9 @@ class PolicyTests(unittest.TestCase):
         ruleset = json.loads((self.root / 'docs/branch-protection/main-ruleset.json').read_text())
         self.assertEqual([row['context'] for rule in ruleset['rules'] if rule['type'] == 'required_status_checks'
                           for row in rule['parameters']['required_status_checks']], ['Fast Validation'])
-        # cas-3169: the doc is live ruleset 20698019: no merge queue, admin bypass for the factory's direct pushes.
-        self.assertEqual(sorted(rule['type'] for rule in ruleset['rules']), ['deletion', 'non_fast_forward', 'required_status_checks'])
+        # cas-3169, cas-6187: the doc is live ruleset 20698019: no merge queue, and an `update` rule that
+        # only the admin bypass clears (the factory's direct pushes and a release PR's admin merge).
+        self.assertEqual(sorted(rule['type'] for rule in ruleset['rules']), ['deletion', 'non_fast_forward', 'required_status_checks', 'update'])
         self.assertEqual(ruleset['bypass_actors'], [{'actor_id': 5, 'actor_type': 'RepositoryRole', 'bypass_mode': 'always'}])
 
     def test_release_pr_passes_fast_validation_by_its_validated_main_base_never_by_a_rebuild_cas_3169(self):

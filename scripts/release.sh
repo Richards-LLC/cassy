@@ -453,7 +453,14 @@ open_or_update_pr() {
             wait_for_head_checks "$candidate_sha" "$required_checks"
         fi
         if ! jq -e '.isMergeQueueEnabled' <<<"$state" >/dev/null; then
-            "$gh_bin" pr merge "$pr_number" --merge --match-head-commit "$candidate_sha" >/dev/null
+            # The ruleset's `update` rule refuses a plain merge to main and only the
+            # admin role bypasses it, the same bypass worktree_merge's push to main
+            # uses. Required checks were verified green at this exact head above, so
+            # --admin never merges a head that did not earn it; --match-head-commit
+            # still pins the merge to that head.
+            local admin=()
+            [[ "$required_checks" == '[]' ]] || admin=(--admin)
+            "$gh_bin" pr merge "$pr_number" "${admin[@]}" --merge --match-head-commit "$candidate_sha" >/dev/null
             say "PR #$pr_number merged"
             return
         fi

@@ -17,11 +17,18 @@ When a new Grok Build version ships (or after `grok` upgrades on the host):
 1. Confirm the binary: `grok --version` (example: `grok 0.2.101 (… ) [stable]`).
 2. Read the local changelog: `~/.grok/CHANGELOG.md` (version sections) and, if
    useful, `~/.grok/CHANGELOG.json` (flat feature/fix list for the current install).
-   The local file only holds the last few installs, so also pull xAI's
-   [official changelog](https://x.ai/build/changelog) (`exa-search --contents --text`)
-   and Havoptic's per-version pages (`havoptic.com/r/grok-build-1.0.N`, which carry a
-   publication date), then probe the install: `grok --help`, `grok inspect --json`,
-   and the bundled `~/.grok/docs/user-guide/*.md`.
+   The local file only holds the last few installs, so pull xAI's first-party
+   per-version notes, one file per release with its date:
+   `curl -sS https://x.ai/cli/changelogs/1.0.N.external.md` (each file also carries a few
+   earlier releases; this covers every 1.0.x version, including ones the pages below
+   leave out). Fallbacks: xAI's [official changelog](https://x.ai/build/changelog)
+   (`exa-search --contents --text`, capped at 15k characters), Havoptic's per-version
+   pages (`havoptic.com/r/grok-build-1.0.N`), and
+   [xstack.grok.me/changelog](https://xstack.grok.me/changelog) for the stable, alpha
+   and enterprise channel pointers. Then probe the install: `grok --help`,
+   `grok inspect --json` (run with `GROK_FOLDER_TRUST=false` to see what a Cassy worker
+   loads) and the bundled `~/.grok/docs/user-guide/*.md`. The retained previous binary
+   in `~/.grok/downloads/` allows an A/B `--help` and `inspect` diff.
 3. Verdict each user-facing item against the **Cassy ↔ Grok touchpoints** below.
    Most TUI polish is `⏭ n/a`. Prefer items that touch permissions, session IDs,
    rules/system prompt, MCP discovery, env inheritance, transcripts, or hooks.
@@ -47,36 +54,47 @@ dependency, verify on upgrade) · 🔧 fix shipped or follow-up task filed (id n
   `grok-build-1.0.5-2026-08-25` and `grok-build-0.2.114-2026-07-30` receipts
   remain historical evidence.
 - **2026-09-23 operator decision:** Defer the audit gaps for MCP discovery health, busy-worker message delivery, compaction survival, consent popups, background liveness, and memory; these are not tracked.
-- **Locally installed stable:** **1.0.92** (`grok 1.0.92 (b06756fd6256) [stable]`,
-  checked 2026-12-07; `grok inspect --json` reports channel `stable`). That is
-  **52 patches past the 1.0.40 pin**; the 2026-10-17 check recorded 1.0.62. Live
-  `cas factory preflight` reports `grok: stale required=false
-  capability=Unavailable validated=1.0.40 live_default=1.0.92`, so the exact-version
-  pin makes Grok Unavailable after every auto-update. Pin renewal and policy are
-  filed as **cas-150e**; the PreToolUse fail-open finding as **cas-9c16**.
-- **Newer than installed (watch only, not run):** **1.0.93–1.0.98**
-  (Nov 20–Dec 1; 1.0.97 and 1.0.98 have no itemized notes) on the legacy channel,
-  and **Grok Build 2.0** (**2.0.5**, Nov 30, through **2.0.13**, Dec 5): the
-  unified Cursor-harness CLI reached with `grok update --channel unified`.
-  Nothing in this diary is validated against 2.0.
-- **Latest release-note evidence (2026-12-07):** [Havoptic's per-version mirror](https://www.havoptic.com/)
-  of xAI's notes supplies itemized notes for every release **1.0.41–1.0.96**
-  with its publication date (a day later than xAI's own date for 1.0.92; the
-  mirror truncates a few long lists: 1.0.50, 1.0.51, 1.0.74, 1.0.88).
-  xAI's official [Grok Build changelog](https://x.ai/build/changelog), retrieved
-  through Exa, covers **1.0.91–2.0.13** with dates, and the local
-  `~/.grok/CHANGELOG.md` now holds only **1.0.90–1.0.92** (it is rewritten per
-  install). The installed binary's own docs (`~/.grok/docs/user-guide/*.md`) are
-  the authority for 1.0.92 behavior, and `grok inspect --json` is a safe
-  non-model probe of what a worktree loads.
-- **Validation and source gaps:** The 1.0.41–1.0.62 gap is closed: those
-  releases now have attributed entries. Still open: **1.0.97–1.0.98** (no itemized notes),
-  historical **1.0.14–1.0.16** and **1.0.26–1.0.29**, and the earlier
-  0.2.102–0.2.103 and 0.2.107–0.2.111 gaps documented below. This sweep read
-  notes and ran non-model probes only (`grok --version`, `--help`, `inspect`);
-  it does **not** renew the conformance receipt. The 1.0.40 receipt explicitly
-  records the delegated 1.0.17 MCP-input, 1.0.8 consent-popup, 1.0.34 memory, and
-  0.2.105 compaction checks as not covered by its bounded non-interactive matrix.
+- **Locally installed stable:** **1.0.106** (`grok 1.0.106 (f5c6f2a85b5a) [stable]`,
+  checked 2026-12-07 4:31 PM ET; `grok version --json` and `grok inspect --json` report
+  channel `stable`). The host auto-updated from 1.0.92 to 1.0.106 at 4:22 PM ET on
+  2026-12-07, in the middle of this sweep (`~/.grok/bin/grok` now points at
+  `downloads/grok-1.0.106-linux-x86_64`; the 1.0.92 binary is still in
+  `~/.grok/downloads/` for A/B probes). That is **66 patches past the 1.0.40 pin**;
+  the 2026-10-17 check recorded 1.0.62. Live `cas factory preflight` reports `grok:
+  stale required=false capability=Unavailable validated=1.0.40 live_default=1.0.106`,
+  so the exact-version pin makes Grok Unavailable after every auto-update. Pin renewal
+  and policy are filed as **cas-150e**; the PreToolUse fail-open finding as
+  **cas-9c16**. The xstack release catalog (generated 1:03 PM ET the same day) lists
+  stable 1.0.104, alpha 1.0.106 and enterprise 1.0.100, so the local `[stable]` label
+  runs ahead of that catalog; whether the stable pointer has since moved is unverified.
+- **Newer than installed (watch only, not run):** **Grok Build 2.0** (**2.0.5**, Nov 30,
+  through **2.0.13**, Dec 5): the unified Cursor-harness CLI reached with
+  `grok update --channel unified`. Nothing in this diary is validated against 2.0.
+  Many 1.0.99-1.0.106 fixes are labelled "in Grok Build 2.0" and ship dormant in the
+  1.0.x binary.
+- **Latest release-note evidence (2026-12-07):** xAI's first-party per-version notes
+  (`https://x.ai/cli/changelogs/1.0.N.external.md`, one file per release with its date)
+  itemize **every release 1.0.93-1.0.106**, including 1.0.97 and 1.0.98 that the
+  [official changelog page](https://x.ai/build/changelog) and Havoptic leave without
+  items. [Havoptic's mirror](https://www.havoptic.com/) supplies notes for
+  **1.0.41-1.0.96** (a day later than xAI's own date for 1.0.92; it truncates a few
+  long lists: 1.0.50, 1.0.51, 1.0.74, 1.0.88); the official page and
+  [xstack.grok.me/changelog](https://xstack.grok.me/changelog) cover 1.0.91-2.0.13 and
+  the per-channel pointers. The local `~/.grok/CHANGELOG.md` still holds only
+  **1.0.90-1.0.92** (the 1.0.106 binary has not rewritten it). The on-disk user guide
+  (`~/.grok/docs/user-guide/*.md`) was rewritten at 4:29 PM ET and now describes
+  1.0.106 (it names `gork` and `stream-json`) while `~/.grok/.metadata_version` still
+  reads 1.0.92, so doc line numbers cited below are the 1.0.106 text.
+  `grok inspect --json` is a safe non-model probe of what a worktree loads.
+- **Validation and source gaps:** The 1.0.41-1.0.62 gap is closed: those
+  releases now have attributed entries. The 1.0.93-1.0.106 gap is closed too, with
+  first-party notes. Still open: historical **1.0.14-1.0.16** and **1.0.26-1.0.29**,
+  and the earlier 0.2.102-0.2.103 and 0.2.107-0.2.111 gaps documented below. This
+  sweep read notes and ran non-model probes only (`grok --version`, `--help`,
+  `inspect`, `version --json`, `usage`); it does **not** renew the conformance
+  receipt. The 1.0.40 receipt explicitly records the delegated 1.0.17 MCP-input,
+  1.0.8 consent-popup, 1.0.34 memory, and 0.2.105 compaction checks as not covered by
+  its bounded non-interactive matrix.
 
 ## Cassy ↔ Grok touchpoints (what a release can break)
 
@@ -144,38 +162,49 @@ At minimum, `PtyConfig::grok` sets:
   or hook config are still 👀 (config surface), but do not restore Claude-style
   stdout injection unless Grok documents a behavior change.
 
-### Touchpoint audit at 1.0.92 (2026-12-07)
+### Touchpoint audit at 1.0.106 (2026-12-07)
 
-Each touchpoint re-read against the installed binary's docs, live non-model
-probes and the Cassy code. Action rows link their filed task.
+Each touchpoint re-read against the installed binary's docs, live non-model probes
+and the Cassy code, with the retained 1.0.92 binary run side by side where behavior
+could differ. Action rows link their filed task.
 
-| Touchpoint | State at 1.0.92 | Verdict |
+| Touchpoint | State at 1.0.106 | Verdict |
 | --- | --- | --- |
-| MCP tool naming (`cas__*`) | Docs still key tools `server__tool` (07-mcp-servers.md:186); live inspect loads the `cas` stdio server from `~/.claude.json`. Wins in 1.0.72/1.0.77/1.0.89; MCP discovery-health audit stays deferred. | ✅ no action |
-| AGENTS.md / CLAUDE.md loading | Inspect shows global and project CLAUDE.md (~188 tokens) and AGENTS.md (~639) loaded. Project instructions, hooks, MCP and skills need folder trust; workers get `GROK_FOLDER_TRUST=false` only inside Cassy worktrees (crates/cas-mux/src/backend/grok.rs:52-58), verified live in an untrusted temp repo. | 🟢 covered |
-| Hooks | SessionStart still cannot inject context (10-hooks.md; only PreToolUse allow/ask and PostToolUseFailure carry `additionalContext`), so `--rules` + env stay load-bearing. Grok loads 13 hooks from `.claude/settings.json`; hooks **fail open** and Cassy's PreToolUse guard sets no `failClosed`/`onFailure` (config_gen.rs:410-425); `timeout` is read as seconds against Cassy's milliseconds (hooks.rs:233-247). | 🔧 **cas-9c16** |
-| Headless / exec mode | Cassy never spawns `grok -p`/`grok agent`; only `grok models` (capability.rs:610) and `grok --version` (factory/mod.rs:2289). 1.0.92's positional-prompt-without-TTY rule does not apply to the PTY launch (pty.rs:1222). | ⏭ n/a, no Cassy path |
-| Auth | `grok models` probe (capability.rs:610); hub row fixed at Unknown with no windows (hub/accounts.rs:93-118); `probe_account_auth` returns Unknown for Grok (capability.rs:209-223); account dirs unsupported (factory_ops.rs:54-59). 1.0.92 has `grok login/logout` and `XAI_API_KEY`, no `grok whoami` (2.0.5 adds it). | ⏭ watch; nothing to read yet |
-| Session files | `~/.grok/sessions/<url-encoded cwd>/<session-id>/{updates.jsonl,events.jsonl,signals.json,usage.json,summary.json,chat_history.jsonl}` unchanged (newest local sessions are 1.0.9x-era); `timestamp_us` added to update records; `session_search.sqlite` added (ignorable). Readers: factory_ops.rs:12311, `grok_activity_age` in cli/factory/wedged.rs, pane/mod.rs:1373, commander_mirror.rs. | 🟢 no change needed |
-| Usage / limits | `/usage` is TUI-only (04-slash-commands.md:579); per-session token/cost data sits in `usage.json` but no CLI/JSON account window exists, and Cassy's reset-line reader returns nothing for Grok (factory_ops.rs:12361-12366). | ⏭ n/a, nothing to read; not filed |
-| Interrupt | Single Ctrl+C (`turn_cancel_bytes`, pane/mod.rs:1838-1842); 1.0.85's second-press quit only matters if sent twice. | ✅ no action |
-| Version pin | Validated 1.0.40 vs installed 1.0.92; preflight reports Unavailable (capability.rs:594-607, factory_preflight.rs:1110-1140). | 🔧 **cas-150e** |
+| MCP tool naming (`cas__*`) | Docs still key tools `server__tool` (07-mcp-servers.md:192). `grok inspect --json` lists 9 MCP servers on both 1.0.92 and 1.0.106: the `cas` stdio server from `~/.claude.json` plus four read from `~/.cursor/mcp.json`; 1.0.104 now names Cursor-sourced servers in `inspect` and `mcp doctor`. Wins in 1.0.72/1.0.77/1.0.89; the MCP discovery-health audit stays deferred. | ✅ no action |
+| AGENTS.md / CLAUDE.md loading | With folder trust off, as Cassy sets it for worker checkouts (`GROK_FOLDER_TRUST=false`, crates/cas-mux/src/backend/grok.rs:52-58; 10-hooks.md:88), `inspect` in the primary checkout reports project CLAUDE.md + AGENTS.md, 13 hooks and 9 MCP servers, identical on 1.0.92 and 1.0.106. Without it an unknown folder is untrusted: 0 hooks and global instructions only. 1.0.101 adds `.cursor/rules/*.mdc` loading; Cassy writes no `.cursor/rules` file (no match in cas-cli/src or crates). | 🟢 covered |
+| Hooks | SessionStart is still observe-only: it reads a top-level `systemMessage` and nothing else (10-hooks.md:98, :593), so `--rules` + env stay load-bearing. Same 13 hooks and the same five `async` load errors on 1.0.92 and 1.0.106. Hooks **fail open** and Cassy's PreToolUse guard sets no `failClosed`/`onFailure` (config_gen.rs:410-425; `failClosed` is documented at 10-hooks.md:118 and present in the 1.0.106 binary); Grok reads `timeout` as seconds (10-hooks.md:245) against Cassy's milliseconds (config/hooks.rs:233-247). 1.0.100's fix for a prompt blocked by a submit hook needs nothing: Cassy's UserPromptSubmit handlers (hooks/handlers/handlers_middle/prompt_capture.rs, factory_inbox.rs) emit no block decision. | 🔧 **cas-9c16** |
+| Headless / exec mode | Cassy never spawns `grok -p`/`grok agent`; only `grok models` (capability.rs:610) and `grok --version` (factory/mod.rs:2289). The headless additions since 1.0.92 (`--image`, `stream-json`, faster MCP listing) do not apply to the interactive PTY launch (pty.rs:1222). | ⏭ n/a, no Cassy path |
+| Auth | `grok models` probe (capability.rs:610); hub row fixed at Unknown with no windows (hub/accounts.rs:93-118); `probe_account_auth` returns Unknown for Grok (capability.rs:209-223); account dirs unsupported (factory_ops.rs:54-59). 1.0.99's `grok about` is an alias of `grok version` here and prints only `{"currentVersion","channel"}`, no account; the `--api-key`/`--auth-token` flags it lists are absent from 1.0.106's `grok --help`, and there is no `grok whoami` (2.0.5 adds it). | ⏭ watch; nothing to read yet |
+| Session files | `~/.grok/sessions/<url-encoded cwd>/<session-id>/{updates.jsonl,events.jsonl,signals.json,summary.json,chat_history.jsonl,…}`, with `session_search.sqlite` beside the per-cwd directories (ignorable). The newest session on disk (2026-11-29, 1.0.92 era) still has that layout; no 1.0.93-1.0.106 note names a change, but none has been written by a 1.0.106 session because this sweep runs no model. Readers: factory_ops.rs:12311, `grok_activity_age` in cli/factory/wedged.rs, pane/mod.rs:1373, commander_mirror.rs. | 🟢 no change needed |
+| Usage / limits | `grok usage` exists in both binaries. `grok usage <session-id> [turn]` prints per-session JSON (tokens, `costUsdTicks` at 10^10 per USD, per-model usage; live on 1.0.106, documented at 17-sessions.md:314-338 as the replacement for reading session files). The plan's usage limit (`grok usage` with no id) works only on the background-service route; on this install's shell route both 1.0.92 and 1.0.106 exit 1 with "can't show your plan's usage here yet. Run /usage inside grok instead". Cassy reads no Grok usage: the reset-line reader returns nothing for Grok (factory_ops.rs:12361-12366) and nothing runs `grok usage` or reads usage files. | 👀 watch; plan limits unreachable here, revisit with the 2.0 decision in **cas-150e** |
+| Interrupt | Single Ctrl+C (`turn_cancel_bytes`, pane/mod.rs:1838-1842); 1.0.85's second-press quit only matters if sent twice. The 1.0.93-1.0.106 notes say nothing about Esc, Ctrl+C or the on-screen Stop control. | ✅ no action |
+| Version pin | Validated 1.0.40 vs installed 1.0.106; preflight reports Unavailable (capability.rs:594-607, factory_preflight.rs:1108-1140). Grok documents version bounds (`[cli] maximum_version` / `GROK_MAXIMUM_VERSION`, `auto_update`, `grok update --version`; 05-configuration.md:636-673) that Cassy never sets. | 🔧 **cas-150e** |
 
-Flags re-checked with `grok --help`: `--permission-mode` (incl. `bypassPermissions`),
-`-s/--session-id`, `--cwd`, `-m`, `--reasoning-effort`/`--effort` and `--rules`
-all remain; new `--system-prompt-file` (1.0.91) and `--fork-session` need no
-Cassy change, and `--image` (1.0.94) is newer than the installed binary. The
-effort vocabulary is a superset of Cassy's (adds `none` and `max`,
-14-headless-mode.md:63).
+Flags re-checked with an A/B `--help` diff of the 1.0.92 and 1.0.106 binaries:
+`--permission-mode` (incl. `bypassPermissions`), `-s/--session-id`, `--cwd`, `-m`,
+`--reasoning-effort`/`--effort` and `--rules` all remain, with no removals. The only
+differences are `--system-prompt <PROMPT_OR_PATH>` (1.0.97), the `stream-json` output
+format, `--sandbox enabled|disabled`, and repeatable `--tools`/`--disallowed-tools`
+lists (1.0.98); none needs a Cassy change. The effort vocabulary is a superset of
+Cassy's (adds `none` and `max`, 14-headless-mode.md:63).
 
 ## Index
 
 | Grok version | Headline | Cassy verdict | Pointer |
 | --- | --- | --- | --- |
 | 2.0.5–2.0.13 (not installed) | Unified Cursor-harness CLI (`grok update --channel unified`) · `grok whoami`/`about` · stream-json headless | 👀 watch | this doc |
-| 1.0.97–1.0.98 (not installed) | No itemized notes | — (source gap) | this doc |
-| 1.0.93–1.0.96 (not installed) | `grok mcp list-tools/login` · `--image` · permission-prompt polish | 👀 / ⏭ | this doc |
-| 1.0.92 (installed) | Headless-without-TTY prompts · `grok inspect` headless hooks · pin 52 patches stale | 🔧 **cas-150e** / ✅ / 🟢 | this doc |
+| 1.0.106 (installed) | `gork` alias · Shift+Tab out of Plan restores the permission mode · mostly Grok Build 2.0 fixes | ✅ / ⏭ | this doc |
+| 1.0.105 | Click-copy and long-session-load fixes | ⏭ | this doc |
+| 1.0.104 | `grok inspect`/`mcp doctor` name Cursor MCP servers · `/model` refresh · HTML table paste | ✅ / ⏭ | this doc |
+| 1.0.103 | `/btw`, shell-link and 2.0 session-reload fixes | ⏭ | this doc |
+| 1.0.102 | Plugin-install git hint · MCP startup chip removed · 2.0 fixes | ⏭ | this doc |
+| 1.0.101 | `.cursor/rules/*.mdc` loading · `/context` lists loaded rules (2.0) | ✅ / ⏭ | this doc |
+| 1.0.100 | Submit-hook block no longer re-sent · stream-json tool-call fields · MCP sign-in fallback | ✅ / ⏭ | this doc |
+| 1.0.99 | `grok about` · `generate-rule` · `--api-key`/`--auth-token` · `--resume=-N` · MCP sign-in via client metadata | 👀 / ⏭ | this doc |
+| 1.0.98 | Repeated flags accepted · MCP-sign-in URL copy · faster headless start | ✅ / ⏭ | this doc |
+| 1.0.97 | `--system-prompt` path · stream-json · `--sandbox enabled` · `grok install <v>` · update safety | 🔧 **cas-150e** / ⏭ | this doc |
+| 1.0.93–1.0.96 | `grok mcp list-tools/login` · `--image` · permission-prompt polish | 👀 / ⏭ | this doc |
+| 1.0.92 | Headless-without-TTY prompts · `grok inspect` headless hooks · pin 52 patches stale at the time | 🔧 **cas-150e** / ✅ / 🟢 | this doc |
 | 1.0.91 | `--system-prompt-file` · MCP oversized-result spill (20 KB) · headless `-p` parsing | ✅ / 👀 / ⏭ | this doc |
 | 1.0.90 | Model-removed fallback · sandbox profile errors · settings saves | 🟢 / ⏭ | this doc |
 | 1.0.89 | Live `grok mcp disable` · inspect MCP sources · provider-hang fix | 🟢 | this doc |
@@ -283,7 +312,7 @@ effort vocabulary is a superset of Cassy's (adds `none` and `max`,
 
 Reviewed 2026-12-07. Source: [xAI's official changelog](https://x.ai/build/changelog)
 via Exa, **2.0.5 — Nov 30** through **2.0.13 — Dec 5**. Nothing here was run; the
-installed binary is 1.0.92 on the legacy channel.
+installed binary is 1.0.106 on the legacy channel.
 
 - **2.0 merges Grok's TUI with Cursor's agent harness** (third-party models, JS
   workflows, agent messaging, Remote Control, cloud send) and is reached with
@@ -295,22 +324,164 @@ installed binary is 1.0.92 on the legacy channel.
 - **`grok whoami`, `grok about` (text/JSON), `--api-key`/`--auth-token`.** → 👀
   **watch — auth probe.** A real account probe could replace the `grok models`
   call (cas-cli/src/capability.rs:610) and the Unknown hub row
-  (cas-cli/src/hub/accounts.rs:93-118); none exists in 1.0.92, so nothing to
-  build yet and nothing filed.
+  (cas-cli/src/hub/accounts.rs:93-118); on 1.0.106 `grok about` is only an alias of
+  `grok version` (version and channel, no account) and `grok whoami` is absent, so
+  nothing to build yet and nothing filed.
 - **Cursor rule/MCP discovery (`.cursor/rules/*.mdc`, `~/.cursor/mcp.json`),
   `/context` listing loaded AGENTS.md, headless `--output-format stream-json`,
   `--system-prompt` file path, `--resume=-N`, `--add-dir`, `grok acp`.** → ⏭
   **n/a** until the channel decision; Cassy launches an interactive PTY.
 
-### 1.0.97–1.0.98 (not installed) — release-note source gap
+### 1.0.106 — `gork` alias · Plan-mode permission restore · Grok Build 2.0 fixes (installed)
 
-Reviewed 2026-12-07. Havoptic lists **1.0.97** (Nov 30) and **1.0.98** (Dec 1) with
-only a pointer to xAI's changelog, and the xAI page text retrieved through Exa
-has no itemized 1.0.97/1.0.98 section. → — **source gap.** Nothing is inferred.
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.106 — 2026-12-06**), plus
+live `grok --version`, `--help`, `version --json` and `inspect --json` on 1.0.106 and
+an A/B diff against the retained 1.0.92 binary (see the touchpoint audit above).
 
-### 1.0.93–1.0.96 (not installed) — `--image` · `grok mcp list-tools` · permission-prompt polish
+- **`gork` is a command alias for the same CLI.** → ✅ **no action.** Cassy spawns
+  `grok` by name.
+- **Shift+Tab out of Plan restores the previous permission mode.** → ✅ **no
+  action:** workers launch `--permission-mode bypassPermissions` and never enter Plan
+  (pty.rs:1941-1942).
+- **Terminal and selection polish (Ctrl+], VS Code/Cursor terminal reply, drag copy)
+  and faster session-content search.** → ⏭ **n/a.**
+- **Thirteen fixes labelled "in Grok Build 2.0"** (login refresh, `/loop`, HTTP/1.1
+  fallback, third-party-model compaction, fork `/compact`). → ⏭ **n/a** until the
+  2.0 channel decision in **cas-150e**.
+- **Pin and docs.** The install is **66 patches past the pin**; **cas-150e** carries
+  the receipt and policy work. The on-disk user guide now describes 1.0.106.
 
-Reviewed 2026-12-07. Source: xAI changelog (1.0.93 — Nov 20, 1.0.94 — Nov 25,
+### 1.0.105 — click-copy and long-session-load fixes
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.105 — 2026-12-05**; alpha
+pointer only on the xstack catalog).
+
+- **Clicking beside text on the question card or dashboard peek no longer copies
+  stray characters.** → ⏭ **n/a.**
+- **Long session loads no longer drop earlier turns after 30 seconds.** → ⏭ **n/a:**
+  a resume behavior; Cassy resumes no Grok sessions.
+
+### 1.0.104 — Cursor MCP servers named in `inspect` · `/model` refresh · HTML table paste
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.104 — 2026-12-04**; the
+xstack catalog lists it as the stable pointer on 2026-12-05).
+
+- **`grok inspect` and `grok mcp doctor` name servers from `~/.cursor/mcp.json` or a
+  project's `.cursor/mcp.json`, and doctor quotes a working `--trust` command.** → ✅
+  **no action.** It only reports what Grok already loaded: `inspect` on both 1.0.92 and
+  1.0.106 lists four servers from `~/.cursor/mcp.json` beside Cassy's `cas`.
+- **`/model` shows newly added models when opened; tables paste as HTML.** → ⏭ **n/a.**
+- **`grok usage` on a `/btw` session includes the source session's usage, and about
+  ten other Grok Build 2.0 queue, rewind and `/compact` fixes.** → ⏭ **n/a.**
+
+### 1.0.103 — `/btw` · shell-link and 2.0 session-reload fixes
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.103 — 2026-12-03**).
+
+- **Collapsed shell commands drop the separate link row; folded `/btw` rows scroll
+  into view; `/compact`, `/rewind` and `/context` fixes in Grok Build 2.0.** → ⏭
+  **n/a:** TUI behavior Cassy does not read or drive.
+- **Reading saved session details no longer stalls a 2.0 session when slow.** → ⏭
+  **n/a.**
+
+### 1.0.102 — plugin-install git hint · MCP startup chip removed · 2.0 fixes
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.102 — 2026-12-02**).
+
+- **The MCP startup chip leaves the top row (`/mcps` still lists each server).** → ⏭
+  **n/a.** No Cassy code matches Grok's startup chip, `Retrying` rows or other TUI
+  text (searched cas-cli/src and crates).
+- **Plugin install failures explain a missing git; failed plugin auto-updates are
+  reported; the installer prints one line on success.** → ⏭ **n/a:** Cassy installs no
+  Grok plugins.
+- **Sign-in shows why an account was refused, `/context`, `/rewind` and Send Now
+  fixes, and an Execute-script kill fix (all Grok Build 2.0).** → ⏭ **n/a.**
+
+### 1.0.101 — `.cursor/rules/*.mdc` loading · 2.0 rewind, fork and `/compact` fixes
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.101 — 2026-12-02**).
+
+- **`.cursor/rules/*.mdc` files load by their frontmatter (`alwaysApply`, `globs`,
+  `description`).** → ✅ **no action.** Cassy generates no `.cursor/rules` file (no
+  match in cas-cli/src or crates); Grok's Cursor-compat surfaces were already enabled
+  by default on 1.0.92 (`externalCompat` in `inspect`).
+- **A failed start with exit status 127 explains the shell could not find the
+  command; `/context` lists loaded AGENTS.md and rules (2.0).** → ⏭ **n/a.**
+- **Fork-into-worktree, rewind and `/compact` fixes, dashboard `+ N more`.** → ⏭
+  **n/a.**
+
+### 1.0.100 — submit-hook block no longer re-sent · stream-json tool-call fields
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.100 — 2026-12-02**; the
+xstack catalog lists it as the enterprise pointer).
+
+- **A prompt blocked by a submit hook is not sent to the model on the next turn.** →
+  ✅ **no action.** Cassy's UserPromptSubmit handlers
+  (cas-cli/src/hooks/handlers/handlers_middle/prompt_capture.rs, factory_inbox.rs)
+  emit no block decision, so no Cassy turn is affected. The block mechanics are
+  documented at 10-hooks.md:118.
+- **Headless `--output-format stream-json` writes file reads as `readToolCall` and
+  shell commands as `shellToolCall`.** → ⏭ **n/a:** Cassy has no headless path.
+- **MCP sign-in continues when the saved credential store cannot be read; `--add-dir`
+  works again in Grok Build 2.0; fork, rewind and Send Now fixes.** → ⏭ **n/a:** the
+  `cas` MCP server is stdio with no OAuth.
+
+### 1.0.99 — `grok about` · `generate-rule` · `--api-key`/`--auth-token` · `--resume=-N`
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.99 — 2026-12-01**).
+
+- **`grok about` shows version, account and system details in text or JSON.** → 👀
+  **watch — auth probe.** On the installed 1.0.106 `about` is an alias of `grok
+  version` and prints only `{"currentVersion","channel"}`: no account detail reaches
+  the 1.0.x harness, so there is nothing for the `grok models` probe
+  (cas-cli/src/capability.rs:610) or the Unknown hub row
+  (cas-cli/src/hub/accounts.rs:93-118) to read. Nothing filed.
+- **`--api-key` and `--auth-token` flags match their environment variables;
+  `[auth]` command changes take effect; MCP sign-in works with client-metadata-only
+  servers.** → ⏭ **n/a:** neither flag appears in 1.0.106's `grok --help` (a 2.0
+  surface) and Cassy uses neither.
+- **`--resume=-N` resumes the Nth most recent session; `grok generate-rule` writes
+  rule files interactively; tool lists from flags and headers combine the same with
+  `-p`.** → ⏭ **n/a:** Cassy starts a fresh `--session-id` per conversation
+  (pty.rs:1943-1944) and ships its own rules through `--rules`.
+- **Cloud-send (`&`, `grok cloud send`), remote-control, attachment-order and
+  reconnect fixes; faster image checks and cloud uploads.** → ⏭ **n/a.**
+
+### 1.0.98 — repeated flags accepted · faster headless start
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.98 — 2026-12-01**). The
+official changelog page and Havoptic list no items for it; the first-party file does.
+
+- **Repeated flags are accepted: switches turn on, single-value flags keep the last
+  value, tool lists join.** → ✅ **no action.** Cassy passes each Grok flag once
+  (`--rules` at pty.rs:1965, `--permission-mode` at pty.rs:1942).
+- **`--stream-partial-output` refuses early in text/json headless runs; faster headless
+  start; clearer `grok update` write and network errors; marketplace `list --format
+  json`; MCP sign-in URLs easier to copy over SSH or tmux.** → ⏭ **n/a.**
+
+### 1.0.97 — `--system-prompt` path · stream-json · `--sandbox enabled` · `grok install <v>`
+
+Reviewed 2026-12-07. Source: xAI per-version notes (**1.0.97 — 2026-11-30**). Also
+without items on the official page and Havoptic.
+
+- **`grok install <version>` is an alias for `grok update --version <version>`; `grok
+  update` refuses a download that reports the wrong version, and automatic updates no
+  longer get stuck after one.** → 🔧 **recorded on cas-150e** as pin-policy input.
+  These and Grok's documented version bounds (`[cli] maximum_version`,
+  `GROK_MAXIMUM_VERSION`, `auto_update`; 05-configuration.md:636-673) are the levers
+  for holding a validated build; Cassy sets none of them (no match in cas-cli/src or
+  crates).
+- **`--system-prompt` accepts a file path; `--sandbox enabled` starts the workspace
+  sandbox; headless `--output-format stream-json`; `NODE_EXTRA_CA_CERTS` trusted for
+  HTTPS and MCP.** → ⏭ **n/a:** Cassy's role text rides `--rules` (pty.rs:1965) and
+  passes neither flag; it has no headless path.
+- **Session pickers show open sessions; `--resume=-1`; nested subagents indent in the
+  Tasks pane; marketplace `--git-ref`; auto-theme detection; shell integration without
+  the welcome card.** → ⏭ **n/a.**
+
+### 1.0.93–1.0.96 — `--image` · `grok mcp list-tools` · permission-prompt polish
+
+Reviewed 2026-12-07. Source: xAI per-version notes (1.0.93 — Nov 20, 1.0.94 — Nov 25,
 1.0.95 and 1.0.96 — Nov 30).
 
 - **`grok mcp list-tools <name>` / `grok mcp login <name>` (1.0.94).** → 👀
@@ -321,8 +492,11 @@ Reviewed 2026-12-07. Source: xAI changelog (1.0.93 — Nov 20, 1.0.94 — Nov 25
   path and launches `bypassPermissions`.
 - **`--sandbox disabled` starts unconfined when no such profile exists.** → ⏭
   **n/a:** Cassy never passes `--sandbox`.
+- **Queued follow-ups send after one second even when Enter repeats (1.0.93), then
+  immediately again (1.0.94).** → ⏭ **n/a:** busy-worker message delivery is a
+  deferred audit gap (2026-09-23).
 
-### 1.0.92 — headless-without-TTY prompts · `grok inspect` headless hooks · MCP images (installed)
+### 1.0.92 — headless-without-TTY prompts · `grok inspect` headless hooks · MCP images
 
 Backfilled 2026-12-07. Sources: local `~/.grok/CHANGELOG.md` (**1.0.92 — 2026-11-19**),
 xAI changelog, and live `grok --version` / `grok inspect --json` / `grok --help`.

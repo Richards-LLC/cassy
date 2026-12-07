@@ -353,10 +353,23 @@ pub(crate) use peer::legacy_peer_approval;
 pub(crate) const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
 
 fn proof_candidate_key(proof: &RepositoryProofBoundary) -> Result<Option<String>, String> {
-    let message = git(
-        Path::new(&proof.repository_root),
-        &["show", "-s", "--format=%B", &proof.head_commit],
-    )?;
+    commit_candidate_key(Path::new(&proof.repository_root), &proof.head_commit)
+}
+
+/// The immutable candidate manifest whose synthetic commit is exactly `head`:
+/// how a QA receipt's staging commit names the review that produced it.
+pub(crate) fn candidate_at_head(root: &Path, repo: &Path, head: &str) -> Option<Candidate> {
+    let key = commit_candidate_key(repo, head).ok()??;
+    let bytes = std::fs::read(root.join("verification-candidates").join(&key).join("candidate.json")).ok()?;
+    let candidate: Candidate = serde_json::from_slice(&bytes).ok()?;
+    (candidate.cas_root == root
+        && candidate.proof.head_commit == head
+        && candidate_manifest_key(&candidate).ok()? == key)
+        .then_some(candidate)
+}
+
+fn commit_candidate_key(repo: &Path, head: &str) -> Result<Option<String>, String> {
+    let message = git(repo, &["show", "-s", "--format=%B", head])?;
     let Some(key) = message.strip_prefix(CANDIDATE_COMMIT_PREFIX) else {
         return Ok(None);
     };
@@ -1304,6 +1317,8 @@ impl CasCore {
         task: &Task,
         dispatch: &VerificationDispatch,
         verdict_id: &str,
+        repo: &Path,
+        target: &str,
     ) -> Result<(), McpError> {
         if dispatch.repository.as_ref().is_some_and(|proof| proof.peer_premerge.is_some()) {
             return Err(fail("Legacy peer approval cannot close this delivery; the train owner must issue its own verification cycle."));
@@ -1313,10 +1328,13 @@ impl CasCore {
             return Ok(());
         };
         // cas-b811: a parked anchor inside the reviewed source (a correction
-        // pushed after park) is this delivery; any other anchor is not.
+        // pushed after park) is this delivery, as is a landed batch member's
+        // tip that a batch receipt names; any other anchor is not.
         if !task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor| {
             git(&candidate.repository, &["merge-base", "--is-ancestor", anchor, &candidate.source_sha]).is_ok()
-        }) {
+        }) && !crate::mcp::tools::core::task::lifecycle::close_ops::verified_delivery::batch_landed_anchor_carries_review(
+            &self.cas_root, repo, task, &candidate, target,
+        ) {
             return Err(fail("landed candidate does not match this task delivery"));
         }
         let approval = Approval {
@@ -2786,7 +2804,7 @@ pub(crate) mod tests {
             run(repo, &["merge", "-q", "--no-ff", "factory/worker", "-m", "publish carried delivery"]);
             let landed = run(repo, &["rev-parse", "HEAD"]);
             carried.promote(&landed).unwrap();
-            core.verify_premerge_promotion(&task, &dispatch, &approval.verdict_id).unwrap();
+            core.verify_premerge_promotion(&task, &dispatch, &approval.verdict_id, repo, "epic/next").unwrap();
             assert!(cycle::approved(&root, repo, &task, task.deliverables.factory_branch_anchor.as_deref().unwrap(), &landed).unwrap().is_some());
             if close_delivery {
                 // Promotion alone missed the final close's ReviewedDelivery projection:
@@ -3804,7 +3822,7 @@ pub(crate) mod tests {
 
         assert_eq!(candidate_for_dispatch(&root, &walk_dispatch), Ok(None));
         assert!(candidate_for_dispatch(&root, &code_dispatch).is_err());
-        core.verify_premerge_promotion(&walk, &walk_dispatch, "ver-walk").unwrap();
+        core.verify_premerge_promotion(&walk, &walk_dispatch, "ver-walk", repo, "main").unwrap();
         let review = review_scope::inputs(&core, &walk, None, &walk_dispatch).unwrap();
         assert_eq!(review["mode"], "full");
 

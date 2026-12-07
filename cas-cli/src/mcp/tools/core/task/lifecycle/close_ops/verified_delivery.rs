@@ -82,6 +82,229 @@ mod missing_manifest_tests {
     }
 }
 
+#[cfg(test)]
+mod batch_landed_tests {
+    use super::*;
+
+    fn git(repo: &std::path::Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .arg("-C").arg(repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    fn commit(repo: &std::path::Path, path: &str, body: &str) -> String {
+        std::fs::write(repo.join(path), body).unwrap();
+        git(repo, &["add", path]);
+        git(repo, &["commit", "-qm", path]);
+        git(repo, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn batch_receipt_carries_an_anchor_past_the_reviewed_source_cas_47c2c() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        git(repo, &["config", "user.name", "t"]);
+        git(repo, &["config", "user.email", "t@example.invalid"]);
+        let base = commit(repo, ".gitignore", ".cas/\nLEDGER.md\nvisual-qa/\nartifacts/\n");
+        git(repo, &["checkout", "-q", "-b", "factory/w"]);
+        let source = commit(repo, "work.txt", "delivery\n");
+        git(repo, &["checkout", "-q", "main"]);
+        let root = crate::store::init_cas_dir(repo).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\n").unwrap();
+        env.set("CAS_ROOT", &root);
+        env.set("CAS_CLONE_PATH", repo);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing("candidate-owner".into());
+        let recorder = cas_types::Agent::new_with_role(
+            "candidate-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        );
+        core.open_agent_store().unwrap().register(&recorder).unwrap();
+        let tasks = core.open_task_store().unwrap();
+        let mut task = Task::new("cas-47c2".into(), "Batch member".into());
+        task.origin_project = Some("fixture".into());
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(source.clone());
+        task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+            work_target: cas_types::WorkTarget { repo_selector: "project:fixture".into(), target_branch: "main".into() },
+            branch: "factory/w".into(), assignee: "worker".into(), base_sha: base.clone(),
+        });
+        tasks.add(&task).unwrap();
+        let mut owner = Task::new("cas-47c3".into(), "Browser walk".into());
+        owner.origin_project = task.origin_project.clone();
+        owner.execution_note = Some("no-code".into());
+        tasks.add(&owner).unwrap();
+
+        let candidate = core.build_completion_candidate(&task, repo, "factory/w", "main").unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &root, &task.id, "candidate-owner", "candidate-owner",
+            &cas_types::VerificationProofBoundary::task_at(candidate.proof.clone()),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        let mut verdict = cas_types::Verification::new("ver-47c2".into(), task.id.clone());
+        verdict.provenance = cas_types::VerificationProvenance::System;
+        verdict.dispatch_id = Some(dispatch.id.clone());
+        cas_store::add_system_verification(&root, &verdict).unwrap();
+        let connection = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        cas_store::resolve_verification_dispatch_with_conn(&connection, &dispatch.id, "candidate-owner", None, true).unwrap();
+
+        git(repo, &["checkout", "-q", "factory/w"]);
+        let anchor = commit(repo, "fix.txt", "correction after the solo review\n");
+        git(repo, &["checkout", "-q", "main"]);
+        git(repo, &["branch", "batch", "factory/w"]);
+        let mut batch_task = Task::new("cas-47c4".into(), "Batch build".into());
+        batch_task.origin_project = task.origin_project.clone();
+        batch_task.status = TaskStatus::AwaitingMerge;
+        batch_task.deliverables.factory_branch_anchor = Some(anchor.clone());
+        batch_task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
+            work_target: cas_types::WorkTarget { repo_selector: "project:fixture".into(), target_branch: "main".into() },
+            branch: "batch".into(), assignee: "worker".into(), base_sha: base,
+        });
+        tasks.add(&batch_task).unwrap();
+        let batch = core.build_completion_candidate(&batch_task, repo, "batch", "main").unwrap();
+        let batch_dispatch = cas_store::create_verification_dispatch_bound(
+            &root, &batch_task.id, "candidate-owner", "candidate-owner",
+            &cas_types::VerificationProofBoundary::task_at(batch.proof.clone()),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        let staging = batch.proof.head_commit.clone();
+        git(repo, &["merge", "-q", "--ff-only", &staging]);
+        task.deliverables.factory_branch_anchor = Some(anchor.clone());
+        tasks.update(&task).unwrap();
+
+        let reviewed = current(&root, &task).unwrap().unwrap();
+        assert!(
+            reviewed.merge_refusal(&root, repo, &task, "main", None).is_some(),
+            "a landed anchor with no batch receipt must still wait for one",
+        );
+        assert!(
+            core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").is_err(),
+            "promotion waits for the same batch receipt",
+        );
+
+        cas_store::defer_qa_batch_evidence(&root, &task.id, &anchor).unwrap();
+        let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
+        let sweep = crate::qa_batch::production_tests::write_sweep(repo, &staging);
+        let (ledger, artifact) = crate::qa_batch::production_tests::publish_walk(
+            &artifacts, &root, repo, &owner, &task.id, &staging, Some(&sweep),
+        );
+        let receipt = crate::qa_batch::prepare_receipt(
+            &root, &recorder, "external-reviewer", std::slice::from_ref(&task.id), &staging,
+            &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
+        ).unwrap();
+        cas_store::record_qa_batch_receipt(&root, &receipt).unwrap();
+        assert!(
+            reviewed.merge_refusal(&root, repo, &task, "main", None).is_some(),
+            "a batch QA receipt without the batch's approved code verification carries nothing",
+        );
+        assert!(
+            core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").is_err(),
+            "promotion needs the batch's approved code verification too",
+        );
+
+        let mut batch_verdict = cas_types::Verification::new("ver-47c4".into(), batch_task.id.clone());
+        batch_verdict.provenance = cas_types::VerificationProvenance::System;
+        batch_verdict.dispatch_id = Some(batch_dispatch.id.clone());
+        cas_store::add_system_verification(&root, &batch_verdict).unwrap();
+        cas_store::resolve_verification_dispatch_with_conn(&connection, &batch_dispatch.id, "candidate-owner", None, true).unwrap();
+        assert_eq!(reviewed.merge_refusal(&root, repo, &task, "main", None), None);
+        core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").unwrap();
+
+        git(repo, &["checkout", "-q", "factory/w"]);
+        let late = commit(repo, "late.txt", "pushed after the batch receipt\n");
+        git(repo, &["checkout", "-q", "main"]);
+        git(repo, &["merge", "-q", "--no-ff", "-m", "late", "factory/w"]);
+        task.deliverables.factory_branch_anchor = Some(late);
+        tasks.update(&task).unwrap();
+        assert!(
+            reviewed.merge_refusal(&root, repo, &task, "main", None).is_some(),
+            "a correction the batch receipt never named is unreviewed",
+        );
+        assert!(
+            core.verify_premerge_promotion(&task, &dispatch, &verdict.id, repo, "main").is_err(),
+            "promotion refuses the same unnamed correction",
+        );
+    }
+}
+
+fn landing_reference(repo: &std::path::Path, task: &Task, target: &str) -> String {
+    if !origin_remote_configured(repo) {
+        target.to_string()
+    } else {
+        preferred_live_target_ref_for_delivery(repo, target, task.delivery_mode).0
+    }
+}
+
+fn batch_covering_receipt(
+    root: &std::path::Path,
+    repo: &std::path::Path,
+    task: &Task,
+    target: &str,
+    anchor: &str,
+) -> Option<cas_store::QaBatchReceipt> {
+    crate::qa_batch::satisfying_release_verdict(root, task, repo, target, anchor)
+        .ok()
+        .flatten()
+        .or_else(|| crate::qa_batch::satisfying_receipt(root, task, repo, target, anchor).ok().flatten())
+}
+
+fn batch_receipt_covers(
+    root: &std::path::Path,
+    repo: &std::path::Path,
+    task: &Task,
+    target: &str,
+    anchor: &str,
+) -> bool {
+    batch_covering_receipt(root, repo, task, target, anchor).is_some()
+}
+
+/// The batch whose candidate is the receipt's staging commit was itself
+/// approved, and that approved candidate contains the parked anchor.
+fn batch_code_review_approves(
+    root: &std::path::Path,
+    repo: &std::path::Path,
+    anchor: &str,
+    staging: &str,
+) -> bool {
+    let Some(batch) = premerge_verification::candidate_at_head(root, repo, staging) else {
+        return false;
+    };
+    let Some(batch_task) = crate::store::open_task_store(root)
+        .ok()
+        .and_then(|tasks| tasks.get(&batch.task_id).ok())
+    else {
+        return false;
+    };
+    current(root, &batch_task).ok().flatten()
+        .and_then(|reviewed| reviewed.candidate)
+        .is_some_and(|reviewed| {
+            reviewed.proof.head_commit == staging && git_commit_is_ancestor(repo, anchor, &reviewed.source_sha)
+        })
+}
+
+/// Close and promotion share this one decision: the parked anchor is past the
+/// candidate's reviewed source, landed on the target, a batch receipt names it,
+/// and the batch that receipt walked carries an approved code verification.
+pub(crate) fn batch_landed_anchor_carries_review(
+    root: &std::path::Path,
+    repo: &std::path::Path,
+    task: &Task,
+    candidate: &Candidate,
+    target: &str,
+) -> bool {
+    let reference = landing_reference(repo, task, target);
+    candidate.task_id == task.id
+        && task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor|
+            git_commit_is_ancestor(repo, &candidate.source_sha, anchor)
+                && git_commit_is_ancestor(repo, anchor, &reference)
+                && batch_covering_receipt(root, repo, task, target, anchor).is_some_and(|receipt|
+                    batch_code_review_approves(root, repo, anchor, &receipt.staging_sha)))
+}
+
 pub(super) struct ReviewedDelivery {
     pub(super) dispatch: String,
     pub(super) repository: cas_types::RepositoryProofBoundary,
@@ -336,11 +559,8 @@ impl ReviewedDelivery {
             && super::super::repository_proof::capture_repository_proof_at_target(
                 repo, &self.repository.head_commit, self.repository.anchor_commits.clone(),
             ).is_ok_and(|bound| bound.state_digest == self.repository.state_digest)
-            && self.merge_refusal(repo, task, target, None).is_none()
-            && (crate::qa_batch::satisfying_release_verdict(root, task, repo, target, anchor)
-                .is_ok_and(|receipt| receipt.is_some())
-                || crate::qa_batch::satisfying_receipt(root, task, repo, target, anchor)
-                    .is_ok_and(|receipt| receipt.is_some()))
+            && self.merge_refusal(root, repo, task, target, None).is_none()
+            && batch_receipt_covers(root, repo, task, target, anchor)
     }
 
     /// cas-6c33 (GH2254, GH2280): an older dispatch bound the closer's own
@@ -381,6 +601,7 @@ impl ReviewedDelivery {
 
     pub(super) fn merge_refusal(
         &self,
+        root: &std::path::Path,
         repo: &std::path::Path,
         task: &Task,
         target: &str,
@@ -388,11 +609,7 @@ impl ReviewedDelivery {
     ) -> Option<String> {
         // Synthetic origin refs do not displace a local-only project's
         // integration authority. Published projects answer for live origin.
-        let reference = if !origin_remote_configured(repo) {
-            target.to_string()
-        } else {
-            preferred_live_target_ref_for_delivery(repo, target, task.delivery_mode).0
-        };
+        let reference = landing_reference(repo, task, target);
         // A queue publishes its own merge, not the synthetic reviewed commit.
         // The immutable candidate must bind this task's exact delivery and the
         // authoritative target must contain both its identity and all its patch.
@@ -400,6 +617,8 @@ impl ReviewedDelivery {
             // Synthetic approval never falls back to a squash receipt or bare
             // commit ancestry when its bound source/patch check fails.
             self.premerge_source_is_contained(repo, task, target, &reference)
+                || self.candidate.as_ref().is_some_and(|candidate|
+                    batch_landed_anchor_carries_review(root, repo, task, candidate, target))
         } else {
             // Preserve an explicit canonical squash receipt only when its full
             // tree equals this exact verified head and it is on the authoritative

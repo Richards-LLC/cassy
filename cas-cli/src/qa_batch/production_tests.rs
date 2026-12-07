@@ -479,21 +479,15 @@ fn walk_validate_holds_a_sweep_missing_a_matrix_frame_or_from_another_served_can
     }
 }
 
-/// The paired WebSocket journey's own frames count, with the same build,
-/// freshness, native verdict and image checks as the strict browser sweep.
-#[test]
-fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() {
-    let (directory, head) = committed(&[("hub-web/dist/app.js", "candidate bundle")]);
-    let repo = directory.path();
-    let ledger_dir = repo.join("ledger");
-    let base_capture = write_sweep(&ledger_dir, &head);
+/// A native journey capture and receipt bound to the existing candidate sweep.
+fn native_capture(ledger_dir: &Path, head: &str, journey: &str) -> (String, serde_json::Value) {
     let sweep: serde_json::Value = serde_json::from_slice(&std::fs::read(ledger_dir.join(crate::qa_evidence::BATCH_VISUAL_REPORT)).unwrap()).unwrap();
     let sha = sweep["screenshots"][1]["sha256"].as_str().unwrap();
-    std::fs::create_dir_all(ledger_dir.join("journeys/journey-a")).unwrap();
-    let cited = "journeys/journey-a/J02.png";
-    std::fs::write(ledger_dir.join(cited), CAPTURE).unwrap();
+    std::fs::create_dir_all(ledger_dir.join(format!("journeys/{journey}"))).unwrap();
+    let cited = format!("journeys/{journey}/J02.png");
+    std::fs::write(ledger_dir.join(&cited), CAPTURE).unwrap();
     let captures = serde_json::json!([{
-        "journey": "journey-a", "status": "PASS", "path": cited, "sha256": sha,
+        "journey": journey, "status": "PASS", "path": cited, "sha256": sha,
         "url": "http://127.0.0.1:52392/commander/", "state": "step-2",
         "scheme": "light", "viewport": {"width": 1280, "height": 800},
         "generatedAt": chrono::Utc::now().to_rfc3339(), "source_sha": head,
@@ -502,19 +496,33 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
     let receipt = serde_json::json!({
         "schema": 1, "producer": "journey-eval", "head_sha": head,
         "created_at": chrono::Utc::now().to_rfc3339(), "suite_exit": 0, "errors": [],
-        "selection_ids": ["journey-a"],
-        "results": [{"id": "journey-a", "status": "PASS", "passed": 1, "failed": 0, "skipped": 0}],
+        "selection_ids": [journey],
+        "results": [{"id": journey, "status": "PASS", "passed": 1, "failed": 0, "skipped": 0}],
         "build": {"source_sha": head, "dist_sha256": "d".repeat(64)}, "captures": captures,
     });
-    let validate = |receipt: &serde_json::Value, id: &str| {
+    (cited, receipt)
+}
+
+/// The paired WebSocket journey's own frames count, with the same build,
+/// freshness, native verdict and image checks as the strict browser sweep.
+#[test]
+fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() {
+    let (directory, head) = committed(&[("hub-web/dist/app.js", "candidate bundle")]);
+    let repo = directory.path();
+    let ledger_dir = repo.join("ledger");
+    let base_capture = write_sweep(&ledger_dir, &head);
+    let (cited, receipt) = native_capture(&ledger_dir, &head, "journey-a");
+    let validate = |receipt: &serde_json::Value, id: &str, verdict: crate::qa_ledger::Verdict| {
         std::fs::write(ledger_dir.join(crate::qa_evidence::BATCH_JOURNEY_REPORT), receipt.to_string()).unwrap();
-        let (body, report) = walk_ledger(&head, &[("M01", "/ranking/ [expanded]", base_capture.as_str()), (id, "/commander/ [step-2]", cited)]);
+        let (body, mut report) = walk_ledger(&head, &[("M01", "/ranking/ [expanded]", base_capture.as_str()), (id, "/commander/ [step-2]", cited.as_str())]);
+        report.rows[1].verdict = verdict;
         production::Walk {
             candidate: Some((cas_store::ProductionCandidate { base_sha: head.clone(), source_sha: head.clone(), tree: head.clone() }, repo.to_path_buf())),
             carry: None, journeys: BTreeMap::from([("journey-a".into(), 2)]), template_journeys: Default::default(),
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
-    validate(&receipt, "journey-a").unwrap();
+    validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).unwrap();
+    assert!(validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Fail).is_err());
     let corruptions: &[(&str, fn(&mut serde_json::Value))] = &[
         ("candidate", |run| run["build"]["source_sha"] = "0".repeat(40).into()),
         ("candidate build", |run| run["captures"][0]["observedAssets"]["main"] = "0".repeat(64).into()),
@@ -529,11 +537,47 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
     for (case, corrupt) in corruptions {
         let mut run = receipt.clone();
         corrupt(&mut run);
-        assert!(validate(&run, "journey-a").is_err(), "accepted corruption: {case}");
+        assert!(validate(&run, "journey-a", crate::qa_ledger::Verdict::Pass).is_err(), "accepted corruption: {case}");
     }
-    assert!(validate(&receipt, "other-journey").is_err(), "a frame cannot attest another journey");
-    std::fs::write(ledger_dir.join(cited), b"replaced after the run").unwrap();
-    assert!(validate(&receipt, "journey-a").is_err());
+    assert!(validate(&receipt, "other-journey", crate::qa_ledger::Verdict::Pass).is_err(), "a frame cannot attest another journey");
+    std::fs::write(ledger_dir.join(&cited), b"replaced after the run").unwrap();
+    assert!(validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).is_err());
+}
+
+#[test]
+fn worker_close_requires_a_sweep_capture_and_ignores_native_journey_receipts() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let (directory, head) = committed(&[("hub-web/dist/app.js", "candidate bundle")]);
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    let dir = repo.join("ledger");
+    let swept = write_sweep(&dir, &head);
+    let (native, receipt) = native_capture(&dir, &head, "HUB-J7");
+    let task = Task::new("cas-walk".into(), "Close evidence".into());
+    let close = |receipt: &serde_json::Value, id: &str, cell: &str, capture: &str, verdict: &str| {
+        std::fs::write(dir.join(crate::qa_evidence::BATCH_JOURNEY_REPORT), receipt.to_string()).unwrap();
+        let (body, _) = walk_ledger(&head, &[(id, cell, capture)]);
+        let body = if verdict == "FAIL" {
+            body.replace("FAIL=0; PASS=1", "FAIL=1; PASS=0").replace("| PASS |", "| FAIL |")
+        } else { body };
+        std::fs::write(dir.join("LEDGER.md"), body).unwrap();
+        crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(
+            &root, &task, &dir, repo, &head, None,
+        )
+    };
+    // Native PASS and FAIL rows cannot replace worker close's route-sweep evidence.
+    for verdict in ["PASS", "FAIL"] {
+        assert!(close(&receipt, "HUB-J7", "/commander/ [step-2]", &native, verdict).is_err());
+    }
+    // A stale or failed evaluation beside a valid sweep does not change close admission.
+    let mut stale = receipt.clone();
+    stale["created_at"] = "2000-01-01T00:00:00Z".into();
+    let mut failed = receipt.clone();
+    failed["results"][0]["status"] = "FAIL".into();
+    for receipt in [&receipt, &stale, &failed] {
+        close(receipt, "M01", "/ranking/ [expanded]", &swept, "PASS").unwrap();
+    }
 }
 
 /// A repository whose HEAD commits `files`, and that commit.

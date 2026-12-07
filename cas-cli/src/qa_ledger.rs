@@ -560,7 +560,7 @@ pub(crate) fn check_visual_capture(
             return None;
         }
         let path = evidence_cell_path(&dir, &row.evidence_path)?;
-        screenshots.iter().any(|shot| shot.path == path && shot.cell == row.cell && shot.journey.as_ref().is_none_or(|id| id == &row.id) && capture_matches(&path, &shot.sha256))
+        screenshots.iter().any(|shot| shot.path == path && shot.cell == row.cell && capture_matches(&path, &shot.sha256))
             .then_some(path)
     });
     capture.map(|path| vec![ledger, path]).ok_or_else(|| {

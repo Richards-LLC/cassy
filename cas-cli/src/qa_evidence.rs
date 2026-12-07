@@ -1301,7 +1301,6 @@ fn check_visual_build(run: &VisualQaRun, report: &Path, revision: &str, repo: &P
 }
 
 pub(crate) struct BatchVisualCapture {
-    pub journey: Option<String>,
     pub path: PathBuf,
     pub cell: String,
     pub sha256: String,
@@ -1346,7 +1345,7 @@ pub(crate) fn missing_frame(captures: &[BatchVisualCapture], states: &[Option<St
     states.iter().find_map(|state| {
         BATCH_SWEEP_VIEWPORTS.iter().find_map(|&(width, height)| BATCH_SWEEP_SCHEMES.iter().find_map(|scheme| {
             let seen = captures.iter().any(|shot| {
-                shot.journey.is_none() && shot.state == *state
+                shot.state == *state
                     && shot.scheme == *scheme
                     && shot.viewport == Some((width, height))
                     && crate::qa_ledger::capture_matches(&shot.path, &shot.sha256)
@@ -1389,9 +1388,7 @@ pub(crate) fn batch_visual_evidence(
     let origins: std::collections::BTreeSet<String> = targets.iter().filter_map(|target| url_origin(target)).collect();
     let served = format!("{origins:?} {:?}", run.build);
     let template_only = !run.screenshots.is_empty() && run.screenshots.iter().all(|shot| shot.template_build.is_some());
-    let journey_captures = batch_journey_captures(&dir, not_before, head, run.build.as_ref())?;
-    if !journey_captures.is_empty() { reports.push(dir.join(BATCH_JOURNEY_REPORT)); }
-    let mut captures: Vec<_> = run.screenshots.into_iter().filter_map(|shot| {
+    let captures = run.screenshots.into_iter().filter_map(|shot| {
         let page = url::Url::parse(&shot.url).ok()?;
         let origin = url_origin(&shot.url)?;
         if !is_sha256(&shot.sha256) || !targets.iter().any(|target| url_origin(target).as_deref() == Some(origin.as_str())) {
@@ -1408,7 +1405,6 @@ pub(crate) fn batch_visual_evidence(
         let path = resolve_bundle_file(sweep_dir, "visual screenshot", &shot.path).ok()?;
         let size = |key: &str| shot.viewport.get(key).and_then(serde_json::Value::as_u64);
         Some(BatchVisualCapture {
-            journey: None,
             path,
             cell,
             sha256: shot.sha256,
@@ -1417,11 +1413,10 @@ pub(crate) fn batch_visual_evidence(
             viewport: size("width").zip(size("height")),
         })
     }).collect();
-    captures.extend(journey_captures);
     Ok(BatchSweep { reports, captures, served, template_only })
 }
 
-/// Native Playwright results augment the strict resting sweep; they never replace it.
+/// Native Playwright results are evidence only for production walk journeys.
 pub(crate) const BATCH_JOURNEY_REPORT: &str = "journey-receipt.json";
 
 #[derive(Deserialize)]
@@ -1467,7 +1462,7 @@ struct BatchJourneyCapture {
     shot: VisualQaScreenshot,
 }
 
-fn batch_journey_captures(dir: &Path, not_before: i64, head: &str, build: Option<&VisualQaBuild>) -> Result<Vec<BatchVisualCapture>, String> {
+pub(crate) fn batch_journey_captures(dir: &Path, not_before: i64, head: &str) -> Result<Vec<(String, BatchVisualCapture)>, String> {
     if !dir.join(BATCH_JOURNEY_REPORT).try_exists().map_err(|error| error.to_string())? { return Ok(Vec::new()); }
     let report = resolve_bundle_file(dir, "journey receipt", BATCH_JOURNEY_REPORT).map_err(|error| error.problem)?;
     let refused = |problem: &str| format!("{}: {problem}", report.display());
@@ -1489,7 +1484,11 @@ fn batch_journey_captures(dir: &Path, not_before: i64, head: &str, build: Option
             || result.status != "PASS" || result.passed == 0 || result.failed != 0 || result.skipped != 0) {
         return Err(refused("journey tests did not all pass"));
     }
-    let build = build.ok_or_else(|| refused("journey captures need the candidate entry-asset binding"))?;
+    // Only Walk::validate calls this after validating its strict resting sweep.
+    // Worker close evidence never reads the native receipt.
+    let sweep_report = resolve_bundle_file(dir, "visual_qa_json", BATCH_VISUAL_REPORT).map_err(|error| error.problem)?;
+    let sweep = read_visual_qa_run(&sweep_report, "Production walk")?;
+    let build = sweep.build.ok_or_else(|| refused("journey captures need the candidate entry-asset binding"))?;
     let mut captures = Vec::new();
     for capture in run.captures {
         if capture.status != "PASS" || !run.results.iter().any(|result| result.id == capture.journey) {
@@ -1511,10 +1510,10 @@ fn batch_journey_captures(dir: &Path, not_before: i64, head: &str, build: Option
             return Err(refused("journey screenshot hash mismatch or unreadable image"));
         }
         let size = |key: &str| shot.viewport.get(key).and_then(serde_json::Value::as_u64);
-        captures.push(BatchVisualCapture {
-            journey: Some(capture.journey), path, cell, sha256: shot.sha256,
+        captures.push((capture.journey, BatchVisualCapture {
+            path, cell, sha256: shot.sha256,
             state: shot.state, scheme: shot.scheme.unwrap_or_default(), viewport: size("width").zip(size("height")),
-        });
+        }));
     }
     Ok(captures)
 }

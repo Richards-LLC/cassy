@@ -38,12 +38,13 @@ This pass does not replace fixture, unit or integration tests. Time-box every pa
    Playwright CLI by default (MCP for exploratory walks) and `cas-playwright-debug` for failures
    and for the chrome-devtools tool's perf, network and console evidence.
    - Register long-lived servers through `cas-servers`; never substitute fixtures.
-   - For a production batch with paired browser journeys, run the project's native journey runner
+   - For a production batch walk, run the project's native journey runner
      on the candidate into the ledger directory. Retain `journey-receipt.json` and its `journeys/`
      captures beside the strict resting sweep. A journey PASS row uses that journey's id, the
      capture's URL path/fragment plus `[step-N]` cell, and its recorded screenshot path. The receipt
      must record passing native tests, candidate/build hashes, observed entry assets and original
-     capture times; shell frames cannot stand for paired states.
+     capture times; shell frames cannot stand for paired states. Native captures count only as
+     production walk PASS rows; worker close evidence still uses the existing route-sweep rules.
 5. Grep the touched feature for `MIN_`, `MAX_`, `_MINUTES`, `_MS`, `_SECS`, `THRESHOLD`, `GRACE`,
    `DEBOUNCE` and `RETRY`; record whether each constant is predictable from the user's visible
    contract. For terminal states, dump all visible text across surfaces and flag contradictory

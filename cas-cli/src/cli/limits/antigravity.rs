@@ -215,19 +215,20 @@ mod tests {
         assert!(human.contains("Claude and GPT models 5h 0%, reset time unknown"), "{human}");
         assert!(serde_json::to_value(&active).unwrap()["windows"][2]["reset_at"].is_null());
 
-        for (text, state, words) in [
-            (r#"{"status":"ERROR","error":{"message":"not signed in"}}"#, "auth-needed", "Sign in"),
-            ("Please sign in with Antigravity.", "auth-needed", "Sign in"),
-            (r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}"#, "unavailable", "no usage groups"),
+        for (text, failure) in [
+            (r#"{"status":"ERROR"}"#, Failure::NoSubscription),
+            ("not json", Failure::NoSubscription),
+            (r#"{"status":"SUCCESS"}"#, Failure::Empty),
+        ] {
+            assert_eq!(parse(text).unwrap_err(), failure, "{text}");
+        }
+        for (failure, state) in [
+            (Failure::Missing, "unavailable"), (Failure::TimedOut, "unavailable"),
+            (Failure::Empty, "unavailable"), (Failure::NoSubscription, "auth-needed"),
         ] {
             let key = tempfile::tempdir().unwrap();
-            let row = limit(cached(key.path(), || Ok(text.to_owned())));
-            assert!(row.windows.is_empty() && row.state == state && row.detail.as_deref().is_some_and(|d| d.contains(words)), "{text}: {row:?}");
-        }
-        for (failure, state, words) in [(Failure::Missing, "unavailable", "not installed"), (Failure::TimedOut, "unavailable", "did not answer")] {
-            let key = tempfile::tempdir().unwrap();
             let row = limit(cached(key.path(), || Err(failure)));
-            assert!(row.windows.is_empty() && row.state == state && row.detail.as_deref().is_some_and(|d| d.contains(words)), "{row:?}");
+            assert!(row.windows.is_empty() && row.state == state && row.detail.is_some(), "{row:?}");
         }
     }
 

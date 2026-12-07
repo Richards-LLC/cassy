@@ -346,13 +346,11 @@ fn scan_codex_message(
     }
 }
 
-/// Substrings a record of the latest Codex turn must contain: its start, its
-/// end, or an assistant reaction. Other lines are never parsed.
 const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
     "task_started",
     "turn_started",
     "task_complete",
-    "turn_completed",
+    "turn_complete",
     "turn_aborted",
     "\"error\"",
     "agent_message",
@@ -361,7 +359,7 @@ const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
 
 fn scan_codex_turns(path: &Path) -> HarnessObservations {
     let mut observations = HarnessObservations::default();
-    super::worker_liveness::rev_records(path, CODEX_TURN_RECORD_MARKERS, |value| {
+    super::worker_liveness::rev_rollout_records(path, CODEX_TURN_RECORD_MARKERS, |value| {
         let Some(at) = json_timestamp(value) else {
             return ControlFlow::Continue(());
         };
@@ -412,7 +410,7 @@ pub(crate) fn codex_turn_end_kind(value: &Value) -> Option<&str> {
         .filter(|kind| {
             matches!(
                 *kind,
-                "turn_completed" | "task_complete" | "turn_aborted" | "error"
+                "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" | "error"
             )
         })
 }
@@ -1036,11 +1034,37 @@ mod tests {
         records.push(event("2026-07-31T20:08:00Z", "task_complete", "latest"));
         records.push(tool_output("x".repeat(300_000)));
         write(&records);
-        let truncated_start = event("2026-07-31T20:09:00Z", "task_started", "truncated");
+        let unterminated_start = event("2026-07-31T20:09:00Z", "task_started", "unterminated");
         let mut file = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
-        file.write_all(&truncated_start[..truncated_start.len() - 2]).unwrap();
+        file.write_all(&unterminated_start).unwrap();
         let completed = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
         assert_eq!(completed.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
         assert_eq!(completed.completion.unwrap().at, ts("2026-07-31T20:08:00Z"));
+    }
+
+    #[test]
+    fn oversized_codex_turn_records_are_classified_at_any_chunk_alignment() {
+        const CHUNK: usize = 256 * 1024;
+        let temp = tempfile::tempdir().unwrap();
+        let rollout = temp.path().join("rollout.jsonl");
+        for end_kind in ["task_complete", "turn_complete", "turn_aborted"] {
+            for bloat in [0, 700_000] {
+                for padding in [0, CHUNK - 1, CHUNK, 100_000] {
+                    let body = "x".repeat(bloat);
+                    let records = [
+                        format!(r#"{{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{{"type":"task_started","turn_id":"latest","extra":"{body}"}}}}"#),
+                        format!(r#"{{"timestamp":"2026-07-31T20:07:00Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{body}"}}]}}}}"#),
+                        format!(r#"{{"timestamp":"2026-07-31T20:08:00Z","type":"event_msg","payload":{{"type":"{end_kind}","turn_id":"latest","last_agent_message":"{body}"}}}}"#),
+                        "p".repeat(padding),
+                    ];
+                    std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
+                    let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+                    let case = format!("{end_kind} bloat {bloat} padding {padding}");
+                    assert_eq!(got.wake.map(|wake| wake.at), Some(ts("2026-07-31T20:01:02Z")), "{case}");
+                    assert_eq!(got.reaction.map(|reaction| reaction.at), Some(ts("2026-07-31T20:07:00Z")), "{case}");
+                    assert_eq!(got.completion.map(|end| end.at), Some(ts("2026-07-31T20:08:00Z")), "{case}");
+                }
+            }
+        }
     }
 }

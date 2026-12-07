@@ -8,7 +8,8 @@ This is the index layer. Deep per-EPIC working notes live in their own dated fil
 (e.g. `2026-06-02-cc160-hook-surface.md`); this diary links out to them.
 
 Sibling ledgers for the other supported harnesses: `codex-changelog-diary.md` and
-`grok-changelog-diary.md`.
+`grok-changelog-diary.md`; `antigravity-changelog-diary.md` seeds a fourth, not yet a Cassy
+harness.
 
 ## How to update
 

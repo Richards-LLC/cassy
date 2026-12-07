@@ -1,8 +1,10 @@
 # Codex CLI Changelog Diary — Cassy Response Ledger
 
 A living, **newest-first** ledger of OpenAI Codex CLI releases and how Cassy responded to
-each. Sibling to `claude-code-changelog-diary.md` and `grok-changelog-diary.md` —
+each. Sibling to `claude-code-changelog-diary.md`, `grok-changelog-diary.md` and
+`antigravity-changelog-diary.md` —
 Cassy supports three harnesses (`cli=claude` / `cli=codex` / `cli=grok`), so we track Codex drift too.
+(Antigravity is tracked ahead of support, not yet a harness.)
 
 Codex has no `CHANGELOG.md`; release notes live on the GitHub **releases page**.
 

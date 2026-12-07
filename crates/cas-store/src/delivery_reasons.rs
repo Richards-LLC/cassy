@@ -33,6 +33,7 @@ pub enum DeliveryReason {
     CandidatePreparing,
     VerifierQueued,
     VerifierRunning,
+    VerifierRejected,
     AwaitingMergeOwner,
     Held(String),
     CiPending,
@@ -60,6 +61,7 @@ impl DeliveryReason {
             Self::CandidatePreparing => "candidate_preparing".into(),
             Self::VerifierQueued => "verifier_queued".into(),
             Self::VerifierRunning => "verifier_running".into(),
+            Self::VerifierRejected => "verifier_rejected".into(),
             Self::AwaitingMergeOwner => "awaiting_merge_owner".into(),
             Self::Held(gate) => format!("held:{gate}"),
             Self::CiPending => "ci_pending".into(),
@@ -97,6 +99,7 @@ impl DeliveryReason {
             "candidate_preparing" => Self::CandidatePreparing,
             "verifier_queued" => Self::VerifierQueued,
             "verifier_running" => Self::VerifierRunning,
+            "verifier_rejected" => Self::VerifierRejected,
             "awaiting_merge_owner" => Self::AwaitingMergeOwner,
             "ci_pending" => Self::CiPending,
             "ci_red" => Self::CiRed,
@@ -117,7 +120,7 @@ impl DeliveryReason {
     }
 }
 
-pub(crate) fn reason_for_state(state: WorkerDeliveryState) -> DeliveryReason {
+fn reason_for_state(state: WorkerDeliveryState) -> DeliveryReason {
     use WorkerDeliveryState as State;
     match state {
         State::AwaitingVerification => DeliveryReason::VerifierQueued,
@@ -165,12 +168,36 @@ pub fn record_delivery_reason_with_conn(
     if repeated {
         return Ok(false);
     }
+    insert_reason(conn, task_id, &code, detail, actor, at)?;
+    Ok(true)
+}
+
+pub(crate) fn record_delivery_event_reason(
+    conn: &Connection,
+    task_id: &str,
+    event_id: &str,
+    state: WorkerDeliveryState,
+    actor: &str,
+    at: DateTime<Utc>,
+) -> Result<()> {
+    conn.execute_batch(DELIVERY_REASON_SCHEMA)?;
+    insert_reason(conn, task_id, &reason_for_state(state).code(), Some(event_id), actor, at)
+}
+
+fn insert_reason(
+    conn: &Connection,
+    task_id: &str,
+    code: &str,
+    detail: Option<&str>,
+    actor: &str,
+    at: DateTime<Utc>,
+) -> Result<()> {
     conn.execute(
         "INSERT INTO delivery_reasons (task_id, reason, detail, actor, at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![task_id, code, detail, actor, at.to_rfc3339()],
     )?;
-    Ok(true)
+    Ok(())
 }
 
 /// For a site whose own work must not fail because the timeline could not be
@@ -271,11 +298,12 @@ pub fn delivery_reasons_for_task(root: &Path, task_id: &str) -> Result<Vec<Deliv
     )
 }
 
-/// Every task's reasons recorded at or after `since`, grouped by task and
-/// oldest first. A database that predates the table has none.
-pub fn delivery_reasons_since(
+/// Reasons in the reporting window, including the previous reason per task
+/// and transitions at the closing boundary.
+pub fn delivery_reasons_in_window(
     conn: &Connection,
     since: DateTime<Utc>,
+    until: DateTime<Utc>,
 ) -> Result<Vec<DeliveryReasonRow>> {
     if !table_exists(conn, "delivery_reasons")? {
         return Ok(Vec::new());
@@ -283,8 +311,11 @@ pub fn delivery_reasons_since(
     rows_from(
         conn,
         "SELECT task_id, reason, detail, actor, at FROM delivery_reasons
-         WHERE julianday(at) >= julianday(?1) ORDER BY task_id, id",
-        params![since.to_rfc3339()],
+         WHERE julianday(at) BETWEEN julianday(?1) AND julianday(?2)
+            OR id IN (SELECT MAX(id) FROM delivery_reasons
+                      WHERE julianday(at) < julianday(?1) GROUP BY task_id)
+         ORDER BY task_id, id",
+        params![since.to_rfc3339(), until.to_rfc3339()],
     )
 }
 
@@ -353,8 +384,8 @@ pub fn format_delivery_timeline(rows: &[DeliveryReasonRow]) -> String {
 }
 
 /// Worker-delivery transitions in `[since, until)` with no reason row for the
-/// same task within a minute. The delivery store writes both in one
-/// transaction, so any count above zero is a transition that skipped it.
+/// exact event. Older rows used the transaction, state and shared write stamp
+/// before the event ID was recorded.
 pub fn unnamed_delivery_transitions(
     conn: &Connection,
     since: DateTime<Utc>,
@@ -369,7 +400,13 @@ pub fn unnamed_delivery_transitions(
          WHERE julianday(e.created_at) >= julianday(?1) AND julianday(e.created_at) < julianday(?2)
            AND NOT EXISTS (
              SELECT 1 FROM delivery_reasons r WHERE r.task_id = t.task_id
-               AND ABS(julianday(r.at) - julianday(e.created_at)) * 86400.0 <= 60.0)"
+               AND (r.detail = e.id OR (r.at = e.created_at AND r.detail IN (
+                   t.id || ' ' || e.state,
+                   CASE
+                     WHEN e.state = 'stale' AND e.detail LIKE 'proof scope corrected: %'
+                       THEN t.id || ' proof scope corrected'
+                     WHEN e.state = 'changes_requested' THEN t.id || ' changes requested'
+                   END))))"
     } else {
         "SELECT COUNT(*) FROM worker_delivery_events e
          WHERE julianday(e.created_at) >= julianday(?1) AND julianday(e.created_at) < julianday(?2)"
@@ -490,7 +527,7 @@ mod tests {
         conn.execute(
             "INSERT INTO worker_delivery_events (id, transaction_id, state, actor_agent_id, detail, created_at)
              VALUES ('wde-unnamed', ?1, 'awaiting_merge', 'supervisor-session', NULL, ?2)",
-            params![transaction.id, (Utc::now() + Duration::minutes(5)).to_rfc3339()],
+            params![transaction.id, (transaction.created_at + Duration::seconds(30)).to_rfc3339()],
         )
         .unwrap();
         assert_eq!(unnamed_delivery_transitions(&conn, window.0, window.1).unwrap(), 1);
@@ -510,7 +547,8 @@ mod tests {
         );
         assert!(DeliveryReason::parse("").is_none());
         assert!(DeliveryReason::parse("stuck").is_none());
-        assert!(delivery_reasons_since(&conn, Utc::now() - Duration::hours(1)).unwrap().is_empty());
+        let now = Utc::now();
+        assert!(delivery_reasons_in_window(&conn, now - Duration::hours(1), now).unwrap().is_empty());
     }
 
     #[test]
@@ -528,7 +566,7 @@ mod tests {
         ] {
             record_delivery_reason_with_conn(&conn, "cas-a", &reason, Some(detail), "a", at(minutes)).unwrap();
         }
-        let rows = delivery_reasons_since(&conn, start - Duration::minutes(1)).unwrap();
+        let rows = delivery_reasons_in_window(&conn, at(-1), at(32)).unwrap();
         assert_eq!(codes(&rows), ["parked", "ci_pending", "ci_green", "landed"]);
         let minutes: Vec<_> = reason_spans(&rows).iter().map(|s| (s.reason.clone(), s.minutes())).collect();
         assert_eq!(

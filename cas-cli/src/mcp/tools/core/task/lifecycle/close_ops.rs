@@ -27,7 +27,7 @@ mod epic_verdict_cache;
 mod receipt_scope;
 mod doc_fragment_gate;
 mod merge_queue_proof;
-mod verified_delivery;
+pub(crate) mod verified_delivery;
 mod epic_autoclose;
 mod epic_selfclose;
 mod epic_spec_acceptance;
@@ -8910,7 +8910,7 @@ impl CasCore {
             // Exact approved B must land, even when legacy branch selection
             // or patch-equivalence admitted its earlier merged anchor A.
             if let Some(reviewed) = reviewed_delivery.as_ref()
-                && let Some(refusal) = reviewed.merge_refusal(&close_project_root, &task, &resolved_parent_branch, req.commit_receipt.as_deref())
+                && let Some(refusal) = reviewed.merge_refusal(&self.cas_root, &close_project_root, &task, &resolved_parent_branch, req.commit_receipt.as_deref())
             {
                 return Ok(Self::tool_error(refusal));
             }
@@ -9218,7 +9218,7 @@ impl CasCore {
                     && let Ok(Some(verdict)) = resolved_verdict.as_ref()
                     && verdict.status == VerificationStatus::Approved
                 {
-                    self.verify_premerge_promotion(&task, dispatch, &verdict.id)?;
+                    self.verify_premerge_promotion(&task, dispatch, &verdict.id, &close_project_root, &resolved_parent_branch)?;
                 }
 
                 // Revalidate repository-bound legacy proof even after a verdict
@@ -14077,7 +14077,7 @@ pub(crate) fn factory_branch_merge_conflict_paths(
 /// merged line by line. `hub-web/dist/**` is the Commander bundle; a project
 /// may mark any other output `linguist-generated` in `.gitattributes`.
 fn regenerable_build_artifact(repo_path: &std::path::Path, path: &str) -> bool {
-    if path.starts_with("hub-web/dist/") {
+    if path != REFERENCE_HISTORY_LEDGER && crate::qa_pass::is_generated_artifact(path) {
         return true;
     }
     std::process::Command::new("git")
@@ -14589,7 +14589,7 @@ pub(super) fn artifact_left_to_regeneration_rule(
 /// match one branch verbatim. The delivery still has to carry source, and every
 /// source path it delivered was proven present (it is not in `dropped`).
 /// Returns the decision note, or `None` when the drop must stand.
-fn regenerated_artifact_drop_note(
+pub(crate) fn regenerated_artifact_drop_note(
     repo_path: &std::path::Path,
     anchor: &str,
     dropped: &[String],
@@ -14610,6 +14610,24 @@ fn regenerated_artifact_drop_note(
         dropped.join(", "),
         source.join(", "),
     ))
+}
+
+fn without_regenerated_artifacts(
+    repo_path: &std::path::Path,
+    paths: Vec<String>,
+) -> (Option<String>, Vec<String>) {
+    let (artifacts, source): (Vec<_>, Vec<_>) = paths
+        .iter()
+        .cloned()
+        .partition(|path| regenerable_build_artifact(repo_path, path));
+    if artifacts.is_empty() || source.is_empty() {
+        return (None, paths);
+    }
+    let note = format!(
+        "{} regenerated build artifact path(s) are rebuilt by the target and not measured as dropped content (cas-47c2c)",
+        artifacts.len()
+    );
+    (Some(note), source)
 }
 
 
@@ -15441,6 +15459,7 @@ fn anchored_delivery_content_gate_unbounded(
                     with_ledger(note)
                 )));
             }
+            let (artifact_note, paths) = without_regenerated_artifacts(repo_path, paths);
             match validated_delivery_drop_review(
                 repo_path,
                 anchor,
@@ -15449,6 +15468,10 @@ fn anchored_delivery_content_gate_unbounded(
                 supervisor_override_reason,
             ) {
                 Ok(Some(review)) => {
+                    let review = match artifact_note {
+                        Some(note) => format!("{review}; {note}"),
+                        None => review,
+                    };
                     return Some(MergeStateGateOutcome::ProceedWithNote(format!(
                         "DECISION: reviewed delivery content supersession accepted for task {task_id}; {}",
                         with_ledger(review)
@@ -20074,6 +20097,7 @@ pub(crate) fn validate_task_commit_receipt(
             } else if let Some(note) = regenerated_artifact_drop_note(repo_path, &full_receipt, &paths) {
                 Some(format!(" Regenerated build artifacts: {note}."))
             } else {
+                let (artifact_note, paths) = without_regenerated_artifacts(repo_path, paths);
                 let review = validated_delivery_drop_review(
                     repo_path,
                     &full_receipt,
@@ -20087,7 +20111,10 @@ pub(crate) fn validate_task_commit_receipt(
                         paths.join(", ")
                     ));
                 }
-                review.map(|review| format!(" Explicit reviewed-drop authorization: {review}."))
+                review.map(|review| format!(
+                    " Explicit reviewed-drop authorization: {review}.{}",
+                    artifact_note.map(|note| format!(" {note}.")).unwrap_or_default()
+                ))
             }
         }
         DeliveryContentPresence::Unknown { reason } => {
@@ -30367,7 +30394,7 @@ mod merge_state_gate_tests {
                 // evolves the same file. Close must reuse that immutable map.
                 git(p, &["push", "-q", "origin", "main"]);
                 let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
-                core.verify_premerge_promotion(&task, &dispatch, &verdict.id).unwrap();
+                core.verify_premerge_promotion(&task, &dispatch, &verdict.id, p, "main").unwrap();
             }
             if row == "batch-target-proof" {
                 let proof = super::super::repository_proof::capture_repository_proof_at_target(p, "main", vec![source.clone()]).unwrap();
@@ -30427,10 +30454,10 @@ mod merge_state_gate_tests {
                     if row == "released-train" {
                         let mut unpublished = task.clone();
                         unpublished.deliverables.green_merge_commit = Some(candidate.proof.head_commit.clone());
-                        assert!(reviewed.merge_refusal(p, &unpublished, "main", None).is_some());
+                        assert!(reviewed.merge_refusal(&root, p, &unpublished, "main", None).is_some());
                     }
                     assert_eq!(
-                        reviewed.merge_refusal(p, &task, "main", Some(&landed)).is_none(),
+                        reviewed.merge_refusal(&root, p, &task, "main", Some(&landed)).is_none(),
                         matches!(row, "queue-landed" | "methodology-cleared" | "released-train" | "queue-target-progress" | "same-line-evolved" | "batch-target-proof" | "release-inventory-target" | "corrected-after-park" | "moved-base" | "stack-landed"), "containment guard: {row}",
                     );
                 },
@@ -37758,6 +37785,60 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
                 assert!(message.contains("DELIVERY CONTENT DROPPED"), "{message}")
             }
             other => panic!("a bundle-only drop has no source proof: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn reviewed_drop_ignores_regenerated_chunks_beside_dropped_source_cas_47c2c() {
+        let dir = init_factory_repo("worker");
+        let p = dir.path();
+        git(p, &["checkout", "-q", "main"]);
+        std::fs::create_dir_all(p.join("hub-web/src")).unwrap();
+        std::fs::create_dir_all(p.join("hub-web/dist")).unwrap();
+        std::fs::write(p.join("hub-web/src/a.ts"), "export const a = 0;\n").unwrap();
+        git(p, &["add", "hub-web"]);
+        git(p, &["commit", "-q", "-m", "build: seed Commander"]);
+        git(p, &["checkout", "-q", "-B", "factory/worker", "main"]);
+        std::fs::write(p.join("hub-web/src/a.ts"), "export const a = 1;\n").unwrap();
+        std::fs::write(p.join("hub-web/dist/chunk-OLD.js"), "var a=1;\n").unwrap();
+        std::fs::create_dir_all(p.join(".codex/agents")).unwrap();
+        std::fs::write(p.join(".codex/agents/task-verifier.toml"), "name = \"projection\"\n").unwrap();
+        git(p, &["add", "hub-web", ".codex"]);
+        git(p, &["commit", "-q", "-m", "cas-test1: a with its bundle chunk and generated projection"]);
+        let anchor = rev_parse_local(p, "HEAD");
+        git(p, &["checkout", "-q", "main"]);
+        git(p, &["merge", "-q", "--no-ff", "-s", "ours", "factory/worker", "-m", "merge (dropped)"]);
+        std::fs::write(p.join("hub-web/src/a.ts"), "export const a = 2;\n").unwrap();
+        git(p, &["add", "hub-web"]);
+        git(p, &["commit", "-q", "-m", "feat: a moves past the delivery"]);
+        let superseding = rev_parse_local(p, "HEAD");
+
+        let mut task = worker_task("worker");
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        let req = base_req(&task.id);
+        let judge = |reason: Option<String>| {
+            let mut window = window_at(0, "cas-47c2c");
+            window.identity.task_id = Some(task.id.clone());
+            window.supervisor_override_reason = reason;
+            run_factory_branch_merge_gate_with_attribution(
+                &task, &req, "main", p,
+                TaskCommitAttribution { receipt: None, window: Some(&window) },
+            )
+        };
+
+        match judge(None) {
+            MergeStateGateOutcome::Reject(message) => {
+                assert!(message.lines().any(|line| line == "Dropped path(s): hub-web/src/a.ts"), "{message}");
+                assert!(!message.contains("chunk-OLD") && !message.contains("task-verifier.toml"), "{message}");
+            }
+            other => panic!("dropped source must be refused without a review: {other:?}"),
+        }
+        match judge(Some(format!("reviewed-drop: {superseding} -- a.ts moved on"))) {
+            MergeStateGateOutcome::ProceedWithNote(note) => {
+                assert!(note.contains(&superseding) && note.contains("2 regenerated build artifact path(s)"), "{note}");
+            }
+            other => panic!("a review of the source alone must cover the delivery: {other:?}"),
         }
     }
 

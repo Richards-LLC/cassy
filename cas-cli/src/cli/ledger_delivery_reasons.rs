@@ -20,12 +20,13 @@ struct ReasonMinutes {
 }
 
 pub(super) fn build(db: &Connection, (since, until): Span) -> Result<DeliveryReasons> {
-    let rows: Vec<_> = cas_store::delivery_reasons_since(db, since)?
-        .into_iter()
-        .filter(|row| row.at < until)
-        .collect();
+    let rows = cas_store::delivery_reasons_in_window(db, since, until)?;
     let mut by_reason = BTreeMap::<String, (Vec<f64>, usize)>::new();
-    for span in cas_store::reason_spans(&rows) {
+    for mut span in cas_store::reason_spans(&rows) {
+        if span.from >= until || (span.from < since && span.to.is_some_and(|to| to <= since)) {
+            continue;
+        }
+        span.from = span.from.max(since);
         let entry = by_reason.entry(span.reason.clone()).or_default();
         match span.minutes() {
             Some(minutes) => entry.0.push(minutes),
@@ -80,13 +81,16 @@ mod tests {
     #[test]
     fn the_scorecard_names_the_median_minutes_of_each_reason() {
         let db = Connection::open_in_memory().unwrap();
-        use DeliveryReason::{AwaitingMergeOwner, Landed, Parked};
+        use DeliveryReason::{AwaitingMergeOwner, CiGreen, CiPending, Landed, Parked, VerifierQueued};
         let start = Utc::now() - Duration::hours(3);
         let held = || DeliveryReason::held("G-178");
         let deliveries = [
             ("cas-a", vec![(0, Parked), (1, held()), (11, AwaitingMergeOwner), (41, Landed)]),
             ("cas-b", vec![(0, Parked), (1, held()), (31, AwaitingMergeOwner), (33, Landed)]),
             ("cas-c", vec![(100, Parked)]),
+            ("cas-d", vec![(-11, CiPending), (10, CiGreen), (120, Landed)]),
+            ("cas-e", vec![(-5, VerifierQueued), (121, Landed)]),
+            ("cas-f", vec![(-5, AwaitingMergeOwner), (-1, Landed)]),
         ];
         for (task, steps) in deliveries {
             for (minutes, reason) in steps {
@@ -101,6 +105,9 @@ mod tests {
         assert_eq!(reasons.by_reason["held:G-178"].minutes.median, Some(20.0));
         assert_eq!(reasons.by_reason["awaiting_merge_owner"].minutes.median, Some(16.0));
         assert_eq!(reasons.by_reason["parked"].open, 1);
+        assert_eq!(reasons.by_reason["ci_pending"].minutes.median, Some(11.0));
+        assert_eq!(reasons.by_reason["ci_green"].minutes.median, Some(110.0));
+        assert_eq!(reasons.by_reason["verifier_queued"].open, 1);
         assert!(!reasons.by_reason.contains_key("landed"));
         assert_eq!(reasons.unnamed_transitions, 0);
     }

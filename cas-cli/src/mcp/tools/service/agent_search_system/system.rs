@@ -948,6 +948,11 @@ impl CasService {
             }
         };
 
+        // cas-1a9d: a flag or URL scheme as the stdio command never spawns.
+        if let Some(refusal) = server_config.refusal() {
+            return Err(Self::error(ErrorCode::INVALID_PARAMS, refusal));
+        }
+
         let proxy_path = self.inner.cas_root.join("proxy.toml");
         let mut config = Config::load_from(&proxy_path).map_err(|e| {
             Self::error(

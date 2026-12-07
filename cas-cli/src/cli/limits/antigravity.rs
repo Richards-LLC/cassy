@@ -16,11 +16,8 @@ use crate::account_registry::UsageWindow;
 
 const PROGRAM: &str = "agy";
 const CACHE_PROVIDER: &str = "antigravity";
-/// A live call holds a usage read no longer than this.
 const TIMEOUT: Duration = Duration::from_secs(3);
-/// An answer, including a failure, is reused for this long, so a hung or
-/// signed-out `agy` costs one timeout per minute rather than one per read.
-const FRESH_SECS: i64 = 60;
+const CACHE_TTL_SECS: i64 = 60;
 
 /// Documented shape, not published by Google; fields we don't use are ignored.
 #[derive(Deserialize)]
@@ -70,8 +67,7 @@ impl Failure {
     }
 }
 
-/// A label from the CLI, without control characters.
-fn label(raw: Option<&str>) -> String {
+fn sanitized_label(raw: Option<&str>) -> String {
     raw.unwrap_or_default().chars().filter(|c| !c.is_control()).collect::<String>().trim().to_owned()
 }
 
@@ -92,9 +88,9 @@ pub(super) fn parse(text: &str) -> Result<Vec<UsageWindow>, Failure> {
     let groups = payload.command.and_then(|command| command.data).map(|data| data.groups).unwrap_or_default();
     let mut windows = Vec::new();
     for group in groups {
-        let group_name = label(group.name.as_deref());
+        let group_name = sanitized_label(group.name.as_deref());
         for bucket in group.buckets {
-            let window = label(bucket.window.as_deref());
+            let window = sanitized_label(bucket.window.as_deref());
             let name = [group_name.as_str(), window.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
             windows.push(UsageWindow {
                 name: if name.is_empty() { "usage".into() } else { name },
@@ -107,7 +103,6 @@ pub(super) fn parse(text: &str) -> Result<Vec<UsageWindow>, Failure> {
     if windows.is_empty() { Err(Failure::Empty) } else { Ok(windows) }
 }
 
-/// Stdout of one bounded run. A child still running at the deadline is killed.
 fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Failure> {
     use std::io::Read;
     let mut child = Command::new(program).args(args)
@@ -122,13 +117,11 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Failur
     });
     let deadline = Instant::now() + timeout;
     loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let wait = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(100));
-                let text = receiver.recv_timeout(wait).unwrap_or_default();
-                return if status.success() { Ok(text) } else { Err(Failure::NoSubscription) };
-            }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(Some(status)) if status.success() => return receiver.recv_timeout(remaining).map_err(|_| Failure::TimedOut),
+            Ok(Some(_)) => return Err(Failure::NoSubscription),
+            Ok(None) if !remaining.is_zero() => std::thread::sleep(remaining.min(Duration::from_millis(20))),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -146,7 +139,7 @@ pub(crate) fn usage() -> AccountUsage {
 fn cached(key_dir: &Path, read: impl FnOnce() -> Result<String, Failure>) -> AccountUsage {
     let key = (CACHE_PROVIDER, key_dir.to_owned());
     let hit = super::usage_cache().lock().ok().and_then(|cache| cache.get(&key).cloned()).filter(|usage| {
-        usage.observed_at.is_some_and(|at| (0..FRESH_SECS).contains(&Utc::now().signed_duration_since(at).num_seconds()))
+        usage.observed_at.is_some_and(|at| (0..CACHE_TTL_SECS).contains(&Utc::now().signed_duration_since(at).num_seconds()))
     });
     if let Some(usage) = hit {
         return usage;
@@ -165,15 +158,18 @@ fn cached(key_dir: &Path, read: impl FnOnce() -> Result<String, Failure>) -> Acc
     usage
 }
 
-/// The `cas limits` row: one window per group × window, or a plain unavailable row.
+pub(crate) fn state(usage: &AccountUsage) -> &'static str {
+    if !usage.windows.is_empty() { "active" } else if usage.rejected { "auth-needed" } else { "unavailable" }
+}
+
 pub(super) fn limit(usage: AccountUsage) -> AccountLimit {
+    let state = state(&usage);
     if usage.windows.is_empty() {
-        let state = if usage.rejected { "auth-needed" } else { "unavailable" };
         return super::unavailable("antigravity", "antigravity", state, usage.note.as_deref().unwrap_or("usage unknown; agy gave no reading"));
     }
     AccountLimit {
         account: "antigravity".into(), provider: "antigravity".into(), plan: usage.plan,
-        state: "active".into(), source: "agy usage".into(), observed_at: usage.observed_at,
+        state: state.into(), source: "agy usage".into(), observed_at: usage.observed_at,
         windows: usage.windows.into_iter().map(|window| LimitWindow {
             name: window.name, used_percent: window.used_percent,
             reset_at: window.resets_at.map(|at| at.to_rfc3339()), spend_dollars: None,
@@ -242,16 +238,18 @@ mod tests {
         assert_eq!(calls.get(), 1, "a failure is an answer too");
         assert!(first.windows.is_empty() && first.note == second.note);
         let cache_key = (CACHE_PROVIDER, key.path().to_owned());
-        super::super::usage_cache().lock().unwrap().get_mut(&cache_key).unwrap().observed_at = Some(Utc::now() - chrono::Duration::seconds(FRESH_SECS + 1));
+        super::super::usage_cache().lock().unwrap().get_mut(&cache_key).unwrap().observed_at = Some(Utc::now() - chrono::Duration::seconds(CACHE_TTL_SECS + 1));
         cached(key.path(), &read);
         assert_eq!(calls.get(), 2, "an answer older than a minute is read again");
 
         assert_eq!(run("agy-is-not-installed-here", &[], Duration::from_secs(1)), Err(Failure::Missing));
         #[cfg(unix)]
         {
-            let started = Instant::now();
-            assert_eq!(run("sleep", &["5"], Duration::from_millis(200)), Err(Failure::TimedOut));
-            assert!(started.elapsed() < Duration::from_secs(3));
+            for script in ["sleep 5", "sleep 5 & exit 0"] {
+                let started = Instant::now();
+                assert_eq!(run("sh", &["-c", script], Duration::from_millis(200)), Err(Failure::TimedOut), "{script}");
+                assert!(started.elapsed() < Duration::from_secs(1), "{script}: {:?}", started.elapsed());
+            }
             assert_eq!(run("false", &[], Duration::from_secs(2)), Err(Failure::NoSubscription));
         }
     }

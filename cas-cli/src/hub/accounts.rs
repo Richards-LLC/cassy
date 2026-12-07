@@ -129,8 +129,6 @@ pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalo
     Ok(Catalog { accounts: rows, quota_source })
 }
 
-/// Antigravity has no account folders to manage: one machine-wide subscription,
-/// read live from `agy usage --json` (cached, bounded), listed like Grok's one row.
 fn antigravity_row(usage: crate::cli::limits::AccountUsage) -> Row {
     Row {
         key: "antigravity:default".into(),

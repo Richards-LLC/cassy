@@ -45,7 +45,6 @@ code.accounts-sub { font-family: var(--font-mono); }
    Without a label column the bar starts flush with its header. */
 .accounts-row .meter-window { display: none; }
 .accounts-row .meter { grid-template-columns: minmax(3rem, 1fr) auto; grid-template-areas: "bar value" "when when"; }
-/* Antigravity spans the row with one meter per model group and window, each named; one label width keeps the bars aligned. */
 .accounts-row .accounts-windows .meter-window { display: block; }
 .accounts-row .accounts-windows .meter { grid-template-columns: minmax(6rem, 40%) minmax(3rem, 1fr) auto; grid-template-areas: "label bar value" "label when when"; }
 .accounts-why { flex-basis: 100%; font-weight: var(--weight-regular); }

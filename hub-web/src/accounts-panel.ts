@@ -32,7 +32,6 @@ function recommended(rows: readonly AccountRow[]): AccountRow | undefined {
 }
 const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["grok", "Grok"], ["antigravity", "Antigravity"]] as const;
 const PROVIDER_NAME: Record<AccountRow["provider"], string> = { claude: HARNESS_NAME.claude, codex: HARNESS_NAME.codex, grok: HARNESS_NAME.grok, antigravity: "Antigravity" };
-/** One login per machine, listed for its usage alone: no profiles to manage. */
 const oneAccount = (row: AccountRow) => row.provider === "grok" || row.provider === "antigravity";
 /** Removable stale logins and duplicates sort into one cleanup group per machine; protected accounts stay in their provider group. */
 const needsCleanup = (row: AccountRow) => !oneAccount(row) && row.capabilities.remove === null && (row.duplicate_of !== null || row.login_state === "stale_login");
@@ -276,7 +275,6 @@ export class AccountsSheet {
     return `${summary}${cols}${groups}${gateway}${manage ? "" : this.grantCallout(machine)}`;
   }
 
-  /** Antigravity's meters: one per model group and window, each named as `agy usage` names it. */
   private antigravityCells(account: AccountRow): string {
     if (!account.windows.length) return `<div class="accounts-cell accounts-span"><p class="accounts-quiet" data-testid="antigravity-unavailable">Not read · ${escapeHtml(account.reason ?? "Antigravity usage is unavailable.")}</p></div>`;
     return `<div class="accounts-cell accounts-span accounts-windows">${namedReadings(account.windows, account.usage_observed_at).map(({ name, reading }) => meterMarkup(reading, { labelled: true, name })).join("")}</div>`;
@@ -330,11 +328,9 @@ export class AccountsSheet {
     const menuTriggerId = `accounts-more:${encodeURIComponent(machine.id)}:${encodeURIComponent(account.key)}`;
     const actions = grok || antigravity ? "" : `<div class="accounts-actions" role="group" aria-label="Actions for ${escapeHtml(account.display_name)}">${this.usageChecks.markup(machine.id, account.key)}<div class="accounts-more" data-testid="account-actions"><button type="button" id="${menuTriggerId}" class="accounts-more-toggle" ${menuButtonAttributes} aria-label="${label}" title="More actions">⋯</button><div class="accounts-menu-popup" hidden><div class="accounts-menu" role="menu" aria-labelledby="${menuTriggerId}">${this.usageChecks.markup(machine.id, account.key, "menu")}${operations.map(button).join("")}</div>${reasons ? `<p class="accounts-quiet" data-testid="accounts-readonly">${escapeHtml(reasons)}</p>` : ""}</div></div></div>`;
     const loggedIn = account.login_state === "logged_in";
-    // Antigravity never reaches the login branch: it has no `cas` login.
-    const login = account.provider === "antigravity" ? "" : accountLoginCommand(account.provider, account.name);
     const cells = grok ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet" data-testid="accounts-readonly">Grok uses one account and doesn't report usage.</p></div>`
-      : antigravity ? this.antigravityCells(account)
-      : !loggedIn && !checked ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet">Not read · ${account.login_state === "stale_login" ? "stale login" : "logged out"}</p><div class="accounts-login"><code>${escapeHtml(login)}</code><button type="button" ${attrs} data-login aria-label="Copy login command for ${escapeHtml(account.display_name)}">Copy</button></div></div>`
+      : account.provider === "antigravity" ? this.antigravityCells(account)
+      : !loggedIn && !checked ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet">Not read · ${account.login_state === "stale_login" ? "stale login" : "logged out"}</p><div class="accounts-login"><code>${escapeHtml(accountLoginCommand(account.provider, account.name))}</code><button type="button" ${attrs} data-login aria-label="Copy login command for ${escapeHtml(account.display_name)}">Copy</button></div></div>`
       // A duplicate is the same login twice: say so and offer the fix, rather than repeat its twin's meters.
       : account.duplicate_of ? `<div class="accounts-cell accounts-span accounts-duplicate"><p class="accounts-quiet" data-duplicate-of>Same login as ${duplicateName(account.duplicate_of, accounts)}</p>${grok ? "" : button("remove")}</div>`
       : shown.every(reading => reading.kind === "off_hub") ? `<div class="accounts-cell accounts-span" data-testid="account-not-on-hub"><p class="accounts-quiet">${NOT_ON_HUB}</p></div>`

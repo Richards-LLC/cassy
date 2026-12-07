@@ -5237,11 +5237,10 @@ journeys:
   - A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
   - A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
   - A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
-  - A navigated document holding its load open gets no channel and window pongs cannot keep it alive — a pending foreign load gets no state, signal or ping, and window pongs cannot prevent watchdog removal
-  - The scene receives only an anonymous count and the local afternoon bucket — the fixture receives the v1 count and bucket while its cat rests
+  - A scene navigating after the hello loses its channel even with a pending load and window pongs — a pending foreign load gets no state, signal or ping, and window pongs cannot prevent watchdog removal
+  - The scene receives only the local afternoon bucket — the fixture receives the single fixed v1 local-time signal and the captured afternoon sky is pale
   - A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
-  - A real status refresh observes the merge and the cat walks — a Git-backed merge receipt starts the fixture's cat moving, with before and after captures
-  - Evening changes the sky and reduced motion stills the cat — the fixture pauses while hidden, resumes on return, darkens toward evening and stills under reduced motion
+  - Evening darkens the sky — the scene receives the local evening bucket and the captured sky darkens
   owner_groups:
   - commander_runtime
   - commander_dependencies
@@ -5253,7 +5252,7 @@ journeys:
   - hub-web/src/theme-css.ts
   - hub-web/src/theme-chip.ts
   - hub-web/src/scene-layer.ts
-  - hub-web/scenes/merge-cat.html
+  - hub-web/scenes/daylight-sky.html
   - hub-web/scenes/claw-clip.html
   - hub-web/test/scene-channel.ts
   - hub-web/src/appearance-panel.ts

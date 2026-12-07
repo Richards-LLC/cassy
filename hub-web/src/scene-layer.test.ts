@@ -90,34 +90,20 @@ it("draws a still frame when the theme's own pace is still", () => {
   expect(lastState()).toMatchObject({ still: true });
 });
 
-it("sends only the three fixed v1 signals, with local time buckets and an anonymous nonnegative count", () => {
+it("sends only a fixed v1 local-time bucket and stops sending after removal", () => {
   vi.setSystemTime(new Date(2026, 11, 7, 5));
   mount();
   loaded();
-  expect(signals()).toEqual([
-    { scene: "signal", version: 1, type: "time-of-day", bucket: "night" },
-    { scene: "signal", version: 1, type: "needs-you", count: 0 },
-  ]);
-  layer!.setNeedsYou(3);
-  layer!.setNeedsYou(3);
-  layer!.mergeLanded();
-  expect(signals().slice(2)).toEqual([
-    { scene: "signal", version: 1, type: "needs-you", count: 3 },
-    { scene: "signal", version: 1, type: "merge-landed" },
-  ]);
+  expect(signals()).toEqual([{ scene: "signal", version: 1, type: "time-of-day", bucket: "night" }]);
   for (const [hour, bucket] of [[6, "morning"], [12, "afternoon"], [18, "evening"], [22, "night"]] as const) {
     vi.setSystemTime(new Date(2026, 11, 7, hour));
     document.dispatchEvent(new Event("visibilitychange"));
     expect(signals().at(-1)).toEqual({ scene: "signal", version: 1, type: "time-of-day", bucket });
   }
-  for (const invalid of [-1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-    layer!.setNeedsYou(1);
-    layer!.setNeedsYou(invalid);
-    expect(signals().at(-1)).toEqual({ scene: "signal", version: 1, type: "needs-you", count: 0 });
-  }
+  expect(signals()).toHaveLength(5);
   layer!.remove();
   const before = [...sent];
-  layer!.mergeLanded(); layer!.setNeedsYou(4);
+  document.dispatchEvent(new Event("visibilitychange"));
   vi.advanceTimersByTime(1000);
   expect(sent).toEqual(before);
 });
@@ -130,8 +116,6 @@ it("ignores a scene trying to drive Commander with messages to its parent", asyn
   const stored = vi.spyOn(Storage.prototype, "setItem");
   for (const data of [
     { scene: "state", still: true, paused: true, dark: true },
-    { scene: "signal", version: 1, type: "merge-landed" },
-    { scene: "signal", version: 1, type: "needs-you", count: 99 },
     { action: "theme_changed", revision: 99, colourway: "moss" },
     { action: "request_merge", task_id: "cas-untrusted" },
     { scene: "pong", frames: 60, work: 0 },
@@ -178,15 +162,14 @@ it("suspends a scene after three heartbeats over budget, and one good one starts
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
 });
 
-it("transfers once, ignores window pongs even before another load, and removes a silent navigated document", () => {
+it("transfers once and ignores window pongs after the hello even before another load", () => {
   mount();
   loaded();
   beat(5);
   const windowMessages = vi.mocked(frame.contentWindow!.postMessage);
-  // The WindowProxy survives navigation; a document that never finishes loading has no port.
+  // After the hello, the WindowProxy survives navigation but the next document has no port.
   for (let i = 0; i < 3; i++) {
     window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null", data: { scene: "pong", frames: 60, work: 0 } }));
-    layer!.setNeedsYou(i + 1);
     vi.advanceTimersByTime(1000);
   }
   expect(suspended).toHaveBeenCalledOnce();

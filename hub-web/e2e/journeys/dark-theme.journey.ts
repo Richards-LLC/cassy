@@ -435,7 +435,7 @@ test("HUB-J10 an agent theme and the Appearance sheet run under the hosted polic
 // cas-a4b12: a theme's scene is script an agent wrote, framed behind the panels.
 const sceneTheme = (name: string, scene: string) => ({ ...FOREST, name, scene });
 const CLAW_CLIP = readFileSync(new URL("../../scenes/claw-clip.html", import.meta.url), "utf8");
-const MERGE_CAT = readFileSync(new URL("../../scenes/merge-cat.html", import.meta.url), "utf8");
+const DAYLIGHT_SKY = readFileSync(new URL("../../scenes/daylight-sky.html", import.meta.url), "utf8");
 const sceneFrame = (page: Page) => page.locator("iframe.scene-frame");
 const insideScene = (page: Page) => page.frameLocator("iframe.scene-frame").locator("html");
 const sceneAnimations = async (page: Page) => (await (await sceneFrame(page).elementHandle())!.contentFrame())!.evaluate(() => document.getAnimations().filter((animation) => animation.playState === "running").length);
@@ -450,45 +450,26 @@ const heavyScene = (ms: number) => `<!doctype html><script>addEventListener("mes
   }; port.start();
 });</script>`;
 
-test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky (cas-8319)", journeyPart, async ({ page, journey }, testInfo) => {
+test("HUB-J10 the scene follows local time from afternoon to evening (cas-8319)", journeyPart, async ({ page, journey }, testInfo) => {
   test.skip(await phoneLayout(page), "the desktop scene capture owns this fixture walk");
   const theme = new ThemeDouble("atlas");
-  theme.agentSets(sceneTheme("Cat at dusk", MERGE_CAT), SUPERVISOR);
-  const progress = { total: 3, merged: 0, merges_per_hour: 0, last_merged_at: null as string | null };
-  const world = {
-    agents: [],
-    tasks: [{ id: "cas-cat", title: "Cat scene", status: "awaiting_merge", epic_id: "cas-scene", delivery_state: undefined as "merged" | undefined, updated_at: new Date(journeyNow()).toISOString() }],
-    epics: [{ id: "cas-scene", progress }], focused_epic: "cas-scene", spawnNames: [],
-  };
-  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme, fleet: { [PELICAN]: world } });
+  theme.agentSets(sceneTheme("Sky at dusk", DAYLIGHT_SKY), SUPERVISOR);
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
   const afternoon = new Date(journeyNow()); afternoon.setUTCHours(12, 0, 0, 0);
   await page.clock.setSystemTime(afternoon);
-  const cat = page.frameLocator("iframe.scene-frame").locator("#cat");
-  const position = () => cat.evaluate(node => getComputedStyle(node).transform);
-  const signalMerge = async () => {
-    progress.merged++;
-    progress.last_merged_at = new Date(journeyNow()).toISOString();
-    world.tasks[0]!.delivery_state = "merged";
-    await hub.emitMachineEvent("atlas", "fleet_changed", PELICAN);
-    await expect(page.getByText(`${progress.merged} of ${progress.total} merged`, { exact: true })).toBeVisible();
-  };
+  const sky = () => page.frameLocator("iframe.scene-frame").locator("body").evaluate(node => getComputedStyle(node).backgroundImage);
   let scenePolicy: string | undefined;
   page.on("response", response => {
     if (new URL(response.url()).pathname.startsWith("/v1/scenes/")) scenePolicy = response.headers()["content-security-policy"];
   });
-  let resting: string;
-  await journey.stage("The scene receives only an anonymous count and the local afternoon bucket", async () => {
+  await journey.stage("The scene receives only the local afternoon bucket", async () => {
     await journey.open();
     await conversationRow(page).click();
-    await expect(page.getByTestId("status-task").filter({ hasText: "cas-cat" })).toBeVisible();
     await expect(insideScene(page)).toHaveAttribute("data-time", "afternoon");
-    await expect(insideScene(page)).toHaveAttribute("data-needs-you", "0");
     await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts");
     expect(scenePolicy).toBe(`sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors ${new URL(page.url()).origin}`);
-    await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
-    resting = await position();
-    await testInfo.attach("scene-before-merge.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+    await testInfo.attach("scene-afternoon.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
   });
   await journey.stage("A scene posting commands to its parent changes nothing", async () => {
     const commander = () => page.evaluate(() => ({
@@ -498,64 +479,28 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     }));
     const before = await commander();
     const operations = [...hub.operations];
-    await cat.evaluate(() => {
+    await insideScene(page).evaluate(() => {
       for (const message of [
         { scene: "state", dark: true, paused: true, still: true },
-        { scene: "signal", version: 1, type: "merge-landed" },
-        { scene: "signal", version: 1, type: "needs-you", count: 99 },
+        { scene: "signal", version: 1, type: "time-of-day", bucket: "night" },
         { action: "theme_changed", colourway: "moss", revision: 99 },
-        { action: "request_merge", task_id: "cas-cat" },
         { scene: "pong", frames: 60, work: 0 },
-        { scene: "pong", frames: 1, work: 999, action: "request_merge" },
+        { scene: "pong", frames: 1, work: 999, action: "theme_changed" },
       ]) for (let i = 0; i < 3; i++) parent.postMessage(message, "*");
     });
     await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     expect(await commander()).toEqual(before);
     expect(hub.operations).toEqual(operations);
     await expect(sceneFrame(page)).toHaveCount(1);
-    await expect(insideScene(page)).not.toHaveClass(/\bwalking\b/);
   });
-  await journey.stage("A real status refresh observes the merge and the cat walks", async () => {
-    await signalMerge();
-    await expect(insideScene(page)).toHaveClass(/\bwalking\b/);
-    await expect.poll(position, { message: "the cat moves after Commander's merge signal" }).not.toBe(resting);
-    // Capture a deterministic point in the scene's real animation, also when CI omits stage recording.
-    await cat.evaluate(node => { for (const animation of node.getAnimations()) { animation.pause(); animation.currentTime = 3000; } });
-    await testInfo.attach("scene-merge-landed.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
-    await cat.evaluate(node => { for (const animation of node.getAnimations()) animation.play(); });
-  });
-  await journey.stage("Evening changes the sky and reduced motion stills the cat", async () => {
-    const before = await page.frameLocator("iframe.scene-frame").locator("body").evaluate(node => getComputedStyle(node).backgroundImage);
-    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
-    await page.evaluate(() => {
-      Object.defineProperty(document, "hidden", { configurable: true, value: true });
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect(insideScene(page)).toHaveClass(/\bpaused\b/);
-    expect(await sceneAnimations(page)).toBe(0);
-    const paused = await position();
-    await signalMerge();
-    expect(await sceneAnimations(page)).toBe(0);
-    expect(await position()).toBe(paused);
+  await journey.stage("Evening darkens the sky", async () => {
+    const before = await sky();
     const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
     await page.clock.setSystemTime(evening);
-    await page.evaluate(() => {
-      Reflect.deleteProperty(document, "hidden");
-      document.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect(insideScene(page)).not.toHaveClass(/\bpaused\b/);
-    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(insideScene(page)).toHaveAttribute("data-time", "evening");
-    const after = await page.frameLocator("iframe.scene-frame").locator("body").evaluate(node => getComputedStyle(node).backgroundImage);
-    expect(after).not.toBe(before);
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(insideScene(page)).toHaveClass(/\bstill\b/);
-    expect(await sceneAnimations(page)).toBe(0);
-    const still = await position();
-    await signalMerge();
-    expect(await sceneAnimations(page)).toBe(0);
-    expect(await position()).toBe(still);
-    await testInfo.attach("scene-evening-still.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
+    expect(await sky()).not.toBe(before);
+    await testInfo.attach("scene-evening.png", { body: await sceneFrame(page).screenshot(), contentType: "image/png" });
   });
 });
 
@@ -599,6 +544,18 @@ test("HUB-J10 an agent's scene plays behind the panels, follows the screen and s
   });
 
   await journey.stage("Reduced motion stills the scene", async () => {
+    await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(insideScene(page)).toHaveClass(/\bpaused\b/);
+    expect(await sceneAnimations(page)).toBe(0);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(insideScene(page)).not.toHaveClass(/\bpaused\b/);
     await expect.poll(() => sceneAnimations(page)).toBeGreaterThan(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(insideScene(page)).toHaveClass(/\bstill\b/);
@@ -657,7 +614,7 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
     expect(elsewhere, "the frame did go there; the second-load rail is what removed it").toEqual(["https://elsewhere.test/"]);
   });
 
-  await journey.stage("A navigated document holding its load open gets no channel and window pongs cannot keep it alive", async () => {
+  await journey.stage("A scene navigating after the hello loses its channel even with a pending load and window pongs", async () => {
     let held: import("@playwright/test").Route | undefined;
     const received: string[] = [];
     await page.route("https://elsewhere.test/hold", route => { held = route; });
@@ -679,7 +636,7 @@ test("HUB-J10 a scene that hangs, overruns or wanders off is taken away and the 
     await expect.poll(() => Boolean(held), { message: "the foreign document has a pending load" }).toBe(true);
     expect(await insideScene(page).evaluate(() => document.readyState)).not.toBe("complete");
     await expect(sceneFrame(page)).toHaveAttribute("sandbox", "allow-scripts");
-    // This changes a real signal while the foreign document owns the same WindowProxy.
+    // Navigation after the hello loses this port; only an ambient Date bucket was ever sent.
     const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
     await page.clock.setSystemTime(evening);
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));

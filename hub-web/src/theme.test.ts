@@ -144,44 +144,20 @@ it("names an operator's pick \"you\" in the header chip and an unset look \"defa
 });
 
 it("puts a theme's scene behind the panels, and any other look, Revert included, takes it away", async () => {
-  const channels = stubSceneChannels();
+  stubSceneChannels();
   const dusk = applied("dusk", "#222222", LATE);
   Object.assign((dusk.choice as { custom: SolvedTheme }).custom, { scene: "<!doctype html><title>dusk</title>" });
   expect(parseThemeState(hubState(1, dusk))?.current?.choice).toMatchObject({ custom: { scene: "<!doctype html><title>dusk</title>" } });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   const { host, calls } = fakeHost({ a: hubState(1, dusk) });
   const themes = new ThemeController(host);
-  themes.setSceneNeedsYou(2);
   await themes.sync("a");
   await vi.waitFor(() => expect(document.querySelector("iframe.scene-frame")?.getAttribute("src")).toBe("https://a.test/v1/scenes/t/dusk"));
   expect(calls).toContain("scene a dusk");
 
   // A scene that navigates itself is taken away and the header says so, until the look changes.
-  const frame = document.querySelector<HTMLIFrameElement>("iframe.scene-frame")!;
-  const hello = vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {});
+  const frame = document.querySelector("iframe.scene-frame")!;
   frame.dispatchEvent(new Event("load"));
-  expect(hello).toHaveBeenCalledOnce();
-  const post = channels[0]!.port1.postMessage;
-  expect(post).toHaveBeenCalledWith({ scene: "signal", version: 1, type: "needs-you", count: 2 });
-  themes.setSceneNeedsYou(0);
-  expect(post).toHaveBeenLastCalledWith({ scene: "signal", version: 1, type: "needs-you", count: 0 });
-  const epics = (at: string | null) => [{ id: "private-epic", progress: { total: 2, merged: at ? 1 : 0, last_merged_at: at, merges_per_hour: 0 } }];
-  themes.observeSceneMerges("a", epics(EARLY), []);
-  post.mockClear();
-  themes.observeSceneMerges("a", epics(EARLY), []);
-  themes.observeSceneMerges("a", epics(LATE), []);
-  themes.observeSceneMerges("a", epics(EARLY), []);
-  themes.observeSceneMerges("a", epics(LATE), []);
-  expect(post.mock.calls).toEqual([[{ scene: "signal", version: 1, type: "merge-landed" }]]);
-  post.mockClear();
-  themes.observeSceneMerges("a", [], [{ id: "standalone" }]);
-  themes.observeSceneMerges("a", [], [{ id: "standalone", delivery_state: "merged" }]);
-  themes.observeSceneMerges("a", [], [{ id: "standalone", delivery_state: "merged" }]);
-  expect(post.mock.calls).toEqual([[{ scene: "signal", version: 1, type: "merge-landed" }]]);
-  post.mockClear();
-  themes.observeSceneMerges("a", [], Array.from({ length: 1024 }, (_, i) => ({ id: `departed-${i}` })));
-  themes.observeSceneMerges("a", [], [{ id: "standalone", delivery_state: "merged" }]);
-  expect(post).not.toHaveBeenCalled(); // Evicted receipts seed silently on reappearance.
   frame.dispatchEvent(new Event("load"));
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
   expect(themes.snapshot().scenePaused).toBe(true);

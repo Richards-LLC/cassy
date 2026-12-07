@@ -1,3 +1,0 @@
-### Fixed — QA ledgers
-
-- **A ledger parked on another machine checks clean where it merges** — Was: evidence fetched from a peer's park landed flat as `art-<id>-<name>`, so the ledger's cited paths held nothing and `cas qa ledger check` and the merge gate refused a valid ledger with "PASS capture is missing" until someone copied files by hand; same-named captures in different folders could not be told apart. Now: before judging a ledger, the check and the merge gate restore the ledger and each capture it cites at the path the park published (named by the park's evidence manifest), so two `baseline.json` files in different folders stay distinct. The publishing machine gets no such help: a capture missing there is still refused.

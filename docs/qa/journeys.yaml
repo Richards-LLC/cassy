@@ -3517,6 +3517,11 @@ bug_families:
     tasks: [cas-3d05]
     invariants: [HUB-J22-GOAL, HUB-J4-IMAGE-INSPECTION]
     journeys: [HUB-J22, HUB-J4]
+  native-batch-journey-captures:
+    title: Paired Commander states need native journey captures in production batch ledgers
+    statement: Every required journey has its own PASS capture bound to the candidate build, original run time and passing native test result; shell captures cannot stand for paired protocol states.
+    tasks: [cas-1c43]
+    journeys: [FACTORY-QA-RECEIPT, HUB-J4, HUB-J5, HUB-J13, HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

@@ -7,6 +7,118 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.82.0] - 2026-12-07
+
+### Fixed — Production batch QA
+
+- **Native journey captures count in production batches** — Production batch walk ledgers can cite native Playwright journey screenshots. Journey evidence must carry passing native results, the candidate source/build identity, matching observed entry assets, original capture times and matching screenshot hashes. The strict resting sweep remains required. Worker close evidence keeps its existing route-sweep rules and ignores native journey receipts.
+
+### Fixed — QA impact
+
+- **Bug family problems no longer blame the journey registry** — Was: every problem in `docs/qa/bug-families/*.yaml` counted into "Journey registry has N validation problem(s)", so a clean `journeys.yaml` still warned on every task. Now: that count covers `journeys.yaml` only, and family-file problems get their own "Bug family files have N validation problem(s)" warning that names the files.
+
+### Added — Commander
+
+- **`! command` in the Commander composer** — Was: a message starting with `!` was sent as prose, so a shell step meant leaving Commander for a terminal. Now: on a Claude Code supervisor it is typed into the pane as the operator's own shell line and its output returns on a "! command" card; other harnesses refuse it in the composer and name themselves. A device without pane input or the control lease is refused by the hub.
+- **Team themes in Appearance** — Compare saved themes by their swatches and descriptions, then preview and apply a favourite from the gallery.
+- **Create a pairing link from Commander** — Was: a read-only pairing link could only be made with `cas hub pair` in a terminal, which refuses an agent's context and cannot take a typed confirmation from a session pane. Now: from Commands, a verified operator device with `pane:input` confirms a dialog that names where the link opens and the read-only scopes, and sees the link and its QR in the conversation. The hub mints only read-only scopes for that device, records an audit row for every request, and `cas hub pair` still refuses agents.
+
+### Fixed — Scorecard
+
+- **`cas ledger backfill` finishes at its default 30 days** — Was: one worker turn with hundreds of separate tool calls carried a tool timeline too large for a ledger row; the store refused it on every retry, so the backfill stopped with "historical turn writes are pending" and only a shorter `--days` window got past it. Now: that turn is recorded with its tool time left unsplit, so the backfill completes. A store that genuinely refuses writes still stops the backfill with the same error.
+
+### Added — Batch QA
+
+- **Frame evidence reaches the existing independent reviewer** — Batch QA
+  inventories sweep screenshots and functional-walk captures, including Frame
+  index entries. Optional ledger-bound design/UX annotations and coverage counts
+  reach the existing independent reviewer. Missing, substituted or failing frame
+  annotations and omitted declared states log and count without holding a PASS
+  receipt or requiring another review.
+
+### Added — Scene themes in the team library
+
+- **Scene payloads checked before upload** — Scene themes carry their HTML and inline assets through the team library. Saving checks a measured 32 KiB scene cap and Cloud's 64 KiB JSON spec budget before uploading, and reports both the size and cap when either is exceeded. Library loads check the same limits; themes without a scene retain their existing behavior.
+
+### Added — Park advisories
+
+- **Park lists fixed sleeps added to journey specs** — Was: a delivery could add `page.waitForTimeout` to a Playwright journey spec and the sleep reached review and the merge queue unnoticed; a reload that hid a missing result passed the same way. Now: park records one advisory (G-180) naming the file and line of each `waitForTimeout` the delivery adds to a `*.journey.*` spec, and it never refuses a park. The pre-merge verifier flags an added full reload when no assertion of that step's own result precedes it, and passes a persistence check that asserts the result before and after the reload.
+
+### Added — Skills
+
+- **`cas-memory-audit` finds outdated memories and archives them reversibly** — Was: checking a project's memories for stale, superseded or off-project entries meant reading them by hand, with no fixed classes, no evidence standard and no way to undo a cleanup. Now: the builtin skill classifies every memory as keep, outdated (citing the file, version or command output that shows the claim false), ephemeral, off-project, duplicate or unsure; surfaces plaintext secrets and conflicts with AGENTS.md or CLAUDE.md as separate operator decisions; reports a dry-run table with ID lists; and archives only what the operator approves, with the ID list kept so `memory action=unarchive` undoes it. `cas-memory-management` now points to it.
+- **`cas-text-audit` runs the agent-text audit in any project** — Was: finding out which AGENTS.md lines, rules, skills and spec docs earn their context meant redoing the prose-versus-checks analysis by hand, with no fixed order or prune rule. Now: the builtin skill walks four phases (inventory every agent-facing file and classify each claim as restates-code, enforceable or judgment; turn enforceable claims into checks with negative controls and delete the prose; run the blinded A/B/C ablation with `scripts/text-ablation.py` under the pre-registered prune rule; publish the scorecard and delete what the rule drops). `cas-writing-for-agents` and `cas-test-audit` now point to it for audits.
+
+### Fixed — Memory
+
+- **Memories refuse to store credentials** — Was: `memory remember` and `memory update` stored whatever they were given, so an API key pasted into a memory was kept, searched and synced; one audit found three user API keys in a single memory. Now: both refuse a title or content holding a secret-shaped value (API token, bearer token, JWT, cookie or authorization header value), naming the field and never the value, and point to the Commander secret request that saves it under `~/.cas/private/creds/<project>`. Redaction placeholders such as `REDACTED` are still stored, and an old memory that holds a secret can still be rewritten redacted. `cas doctor` gains a "memory secrets" row that lists the ids of existing memories holding one, without printing the values. The API-token check now also catches the hyphen form (`sk-live-…`).
+
+### Added — QA
+
+- **Message templates in batch visual QA** — Email and notification template
+  sources select their journeys in both registry modes. Candidate-built static
+  previews carry actual HTML hashes into sweep screenshots and independent
+  review. Missing combinations and stale previews are counted advisories;
+  existing review rejections still bind.
+
+### Fixed — Factory
+
+- **A recycle held by a live build now reports once when the build never ends** — Was: a recycle that met a worker's own still-running build waited with no deadline, so a stuck build left the request pending and silent forever. Now: that wait uses the same 10-minute hold as a pending close; a build still running after it fails the request with one message to the supervisor and is left running.
+- **A delivery parked on another machine merges when its task declares no target** — Was: `worktree_merge allow_trunk=true` refused a pushed delivery whose task had no declared target with "Worktree not found" (G-102) because only a local worker checkout was searched, although the branch was on origin; a delivery with a target merged from origin. Now: a parked delivery resolves from its pushed branch and recorded tip whether or not the task declares a target, and without one it still needs `allow_trunk=true` to merge to trunk.
+
+### Fixed — Task close
+
+- **A batch branch with several merged lanes closes inside its time budget** — Was: closing a task whose branch held four merged factory tips refused with "CLOSE GATE TIMED OUT: Delivery merged into its target before close" every time, because each gate walked the delivery again and asked git the same ancestry question over and again (780 `git merge-base --is-ancestor` probes for 65 distinct pairs, 38 s of the 53 s budget). Now: one close keeps its commit-to-commit ancestry answers, so each pair is asked once; a moved branch is resolved afresh on every question and a probe git could not answer is never remembered.
+
+### Added — Commander themes
+
+- **Agents get one path for painting a scene, and a second example** — Was: the `cas-commander-themes` skill said nothing about scenes, so an agent had only the vocabulary's one example, a claw clip blowing across a windy sky, to copy. Now: the skill has a short "Paint a live scene" section with the contract as a table (frame, sandbox, state, still frame, lite mode on a phone, pause, heartbeat and CPU budget) and a skeleton to copy, and the vocabulary offers a second example, `example_with_weather`: a person with a red umbrella walking into rain and hopping puddles, drawn on a canvas. Both examples preview and set through the theme tool, show a still frame under reduced motion and a lighter draw on a phone, and stay inside the frame budget.
+- **A theme can paint a live scene behind the panels** — Was: a theme was colours, optional CSS and one still image, so nothing in Commander could move on its own. Now: an agent can add a `scene` (one self-contained HTML document of up to 100,000 bytes) to a theme. Commander runs it in a sandboxed frame behind the panels with no network, no access to the page and no navigation. It draws one still frame under reduced motion, goes light on a phone, pauses in a hidden tab, and is taken away with "scene paused" in the header when it stops answering or overruns its CPU budget. Preview photographs the scene's still frame and measures the text with it present; a scene cannot be set unseen, and Revert removes it. The first scene, a claw clip tumbling across a windy sky with a small person chasing it, is the vocabulary's `example_with_scene`.
+
+### Fixed — Hooks
+
+- **Plan mode is refused in a Cassy project** — Was: the generated PreToolUse matchers never selected `EnterPlanMode`, so the H-52 refusal only fired when the handler was called directly, and `TodoWrite` reached it only because `Write` matches it as a substring. Now: the default and factory matchers name `TodoWrite` and `EnterPlanMode`, saved default configs missing them converge to the same matcher, and the tracked `.claude/settings.json` carries both.
+
+### Fixed — Commander
+
+- **The look chip stays after you change the theme** — Was: the header look chip, the control that opens Appearance, vanished as soon as you picked a theme yourself. Now: it is always there, reads "<theme> · you" for your own look (the default theme when none is set), and still opens Appearance.
+
+### Changed — Fixy sync and Draft items
+
+- **`cas fixy sync` skips Done items and holds Drafts out of the queue** — Was: sync created a task for every assigned item, including finished ones, and Fixy's new Draft status was treated like To Do. Now: a Done item with no linked task creates nothing; a Draft item becomes a blocked task labelled `fixy-draft`, absent from `task ready`. When the item moves to To Do, the next sync lifts that hold, and moving it back to Draft holds an open task again. Sync never lifts a block it did not set. Workspaces without a Draft status behave as before.
+
+### Fixed — Cloud task sync
+
+- **A delivery parked on another machine reaches the lead even after a concurrent target fix** — Was: when the lead corrected a task's target in the same minute a peer parked it, the lead skipped the park as a stale lifecycle write, kept the task Open with no parked branch, and `worktree_merge` could only say "retry after sync", so the delivery sat unmergeable. Now: the park wins the task's state on both machines and the lead's target correction is kept; if a sync still leaves the lead behind, the refusal names `cas cloud sync` and `cas cloud conflicts`.
+
+### Fixed — Peer messages
+
+- **Peer supervisors name the user they act for** — Was: a supervisor acting for another team member reached yours with the same "peer supervisor" envelope as your own machine's, so it passed for your own peer. Now: it arrives as "Supervisor X@machine acting for <user> (another member of this team, not you)" with `user=` on the message tag, its blocker reads as an ask and never drives parks, answers or build routes, and merging or adopting a delivery from that user's agent is refused until the operator records a recovery decision for the task's epic. `coordination peers` lists other users' supervisors last, under their own heading. Needs the Cassy Cloud change that returns the sender's user; without it messages arrive as before.
+
+### Changed — QA batch walk
+
+- **The batch walk sweeps each affected main journey on the served candidate** — Was: a production batch receipt needed one browser sweep at a single viewport and a PASS row per affected journey that any capture from that sweep could back, so a walk could skip the 320px phone width, dark mode or a journey step, and nothing tied the sweep to the origin and build it ran on. Now: the walk is the live `main_journeys` of the candidate's registry that the rendered delivery affects, each swept by its own runner call into `walk/<journey>/visual-qa` with one state per registry step (`step-1` to `step-N`); every sweep, and the base sweep, must hold a frame at 320x568, 390x844 and 1440x900 in light and dark, or the receipt is held with the missing frame named. A journey sweep from another local origin or build than the base sweep is refused as `PRODUCTION_BATCH_QA_BUILD_MISMATCH`. A rendered delivery with no main journey still owes the changed-state capture in the base sweep.
+
+### Fixed — Task start
+
+- **A CODEMAP or PRODUCT_OVERVIEW refresh task is no longer told never to edit them** — Was: every task's start checks said "never edit .claude/CODEMAP.md or docs/PRODUCT_OVERVIEW.md", and C-42 failed any lane commit that touched them, even when the assigned task was to refresh exactly those files. Now: a task whose title or description says to refresh, regenerate or rebuild CODEMAP or PRODUCT_OVERVIEW drops that line, and C-42 passes a lane commit whose message says the same; every other task keeps both.
+
+### Fixed — QA ledgers
+
+- **A ledger parked on another machine checks clean where it merges** — Was: evidence fetched from a peer's park landed flat as `art-<id>-<name>`, so the ledger's cited paths held nothing and `cas qa ledger check` and the merge gate refused a valid ledger with "PASS capture is missing" until someone copied files by hand; same-named captures in different folders could not be told apart. Now: before judging a ledger, the check and the merge gate restore the ledger and each capture it cites at the path the park published (named by the park's evidence manifest), so two `baseline.json` files in different folders stay distinct. The publishing machine gets no such help: a capture missing there is still refused.
+
+### Fixed — CI
+
+- **A fork PR no longer passes Fast Validation untested** — Was: a pull request from a fork showed the required `Fast Validation` check green in seconds with every code job skipped. Now: it fails with "fork PR: Fast Validation did not run; fork code is not run on maintainer runners, so a maintainer reviews it" unless the diff is docs-only; internal PRs, factory pushes and docs-only skips are unchanged, and fork PRs still never reach a self-hosted runner.
+
+### Changed — Worker port ranges
+
+- **Hermetic stacks take their ports from the worker's range** — Was: a project's hermetic Playwright stack kept fixed app and emulator ports, so a second worker on the same machine waited for the first (about 10 minutes in one report). Now: the `cas-servers` and `cas-playwright-tests` skills tell projects to derive every port from `CAS_PORT_BASE` (20 ports per worker, never shared), and the Playwright config example reads it instead of fixed numbers.
+
+### Fixed — Commander themes
+
+- **Scene size guidance matches the team library** — Commander theme guidance distinguishes the 100,000-byte local scene limit from the team library limits: 32 KiB for a scene including inline assets and 64 KiB for the full JSON spec.
+
 ## [4.81.0] - 2026-12-07
 
 ### Fixed — Worktree sweep

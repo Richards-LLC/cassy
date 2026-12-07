@@ -8,6 +8,7 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const { values } = parseArgs({ options: {
   source: { type: "string", default: here("../../docs/design/design-tokens.json") },
   strata: { type: "string", default: here("../design-tokens.json") },
+  surface: { type: "string", default: here("../surface-tokens.json") },
   output: { type: "string", default: here("../src/tokens.css") },
   check: { type: "boolean", default: false },
 } });
@@ -20,6 +21,7 @@ try {
   };
   const house = lookup(JSON.parse(readFileSync(values.source, "utf8")));
   const strata = lookup(JSON.parse(readFileSync(values.strata, "utf8")));
+  const surface = JSON.parse(readFileSync(values.surface, "utf8"));
   const token = (path) => house(`${path}.$value`);
   const type = (step, field) => house(`typography.scale.${step}.$value.${field}`);
   const family = (role) => token(`typography.family.${role}`).map((name) => name.includes(" ") ? `"${name}"` : name).join(", ");
@@ -65,34 +67,71 @@ try {
   const roleVars = (key) => Object.fromEntries(SCHEMES.flatMap((scheme) => [...NEUTRAL, ...ACCENT].map((role) => [`--${scheme}-${role}`, hex(rolePath(key, scheme, role))])));
   const statusVars = Object.fromEntries(SCHEMES.flatMap((scheme) => STATUS.map((role) => [`--${scheme}-${role}`, hex(rolePath("", scheme, role))])));
 
+  // Every knob in surface-tokens.json has its default written here, so a theme that sets nothing paints what Commander always has. The house tokens say the same thing for the knobs they also name; a table that drifts from them fails the build.
+  const knobText = (name) => {
+    const knob = surface.knobs[name];
+    if (knob.kind === "enum") return knob.values[knob.default];
+    if (knob.kind === "font") return knob.fallback;
+    return `${knob.default}${knob.unit ?? ""}`;
+  };
+  const agrees = [
+    ["radius.container", strata("radius.container.$value")], ["radius.control", strata("radius.control.$value")], ["radius.tag", strata("radius.tag.$value")],
+    ["radius.pill", strata("radius.button.$value")], ["border.width", token("chart.hairline")],
+    ["type.weight.regular", String(type("caption", "fontWeight"))], ["type.weight.medium", String(type("hero-number", "fontWeight"))], ["type.weight.semibold", String(type("heading", "fontWeight"))],
+    ["type.tracking", type("eyebrow", "letterSpacing")], ["type.leading", (parseFloat(type("caption", "lineHeight")) / parseFloat(type("caption", "fontSize"))).toFixed(2)],
+    ["motion.chrome", `${token("motion.chrome")}`.replace(/ms$/, "") + "ms"], ["motion.reveal", `${token("motion.reveal")}`.replace(/ms$/, "") + "ms"],
+  ].filter(([name, house]) => knobText(name) !== house).map(([name, house]) => `${name} defaults to ${knobText(name)} in surface-tokens.json but the house tokens say ${house}`);
+  if (`${surface.paces.standard[0]}ms` !== `${token("motion.chrome")}` || `${surface.paces.standard[1]}ms` !== `${token("motion.reveal")}`) agrees.push("paces.standard differs from the house motion durations");
+  if (surface.easings.standard.join(", ") !== token("motion.easing").join(", ")) agrees.push("easings.standard differs from the house easing");
+  if (surface.overlay.standard.shadow !== strata("elevation.overlay.$value")) agrees.push("overlay.standard.shadow differs from the house overlay shadow");
+  if (agrees.length) throw new Error(`surface-tokens.json drifted from the house tokens:\n${agrees.join("\n")}`);
+
+  // One unit of type and of space. Every size a component sets is a multiple of one of them, so type.scale and density move all of it; the floors keep what can be pressed pressable.
+  const pixels = (value) => {
+    const match = /^(\d+(?:\.\d+)?)px$/.exec(value);
+    if (!match) throw new Error(`Not a pixel length: ${value}`);
+    return match[1];
+  };
+  const typed = (value) => `calc(${pixels(value)} * var(--type-unit))`;
+  const spaced = (value) => `calc(${pixels(value)} * var(--space-unit))`;
+  const floored = (floor, value) => `max(${floor}px, ${spaced(value)})`;
+  // Declared on :root and again on every named part, so a scale or density a part sets re-resolves inside it.
+  const derived = {
+    "--type-unit": "calc(1px * var(--type-scale))",
+    "--space-unit": "calc(1px * var(--density))",
+    "--icon-stroke": "calc(2px * var(--icon-weight))",
+    "--fs-xs": typed(type("eyebrow", "fontSize")),
+    "--fs-meta": typed("13px"),
+    "--fs-base": typed(type("caption", "fontSize")),
+    "--fs-terminal": typed("13px"),
+    "--fs-md": typed(type("ledger", "fontSize")),
+    "--fs-lg": typed(type("lede", "fontSize")),
+    "--fs-verdict": `clamp(${typed("24px")}, 3vw, ${typed(type("title", "fontSize"))})`,
+    ...Object.fromEntries([1, 2, 3, 4, 6, 8, 12, 16].map((step) => [`--space-${step}`, spaced(token(`space.${step}`))])),
+    "--card-padding": spaced("12px"),
+    "--card-gap": spaced("8px"),
+    "--button-height": floored(28, "40px"),
+    "--button-compact-height": floored(28, "28px"),
+    "--rail-item-min": floored(44, "44px"),
+    "--pill-status-height": spaced("24px"),
+    "--pill-action-height": floored(28, "32px"),
+    "--btn-h": floored(28, "36px"),
+    "--btn-pad": "var(--space-3)",
+  };
+  const elevation = Object.fromEntries(["raised", "control"].flatMap((level) => Object.entries(surface.elevation[level]).map(([preset, text]) => [`--shadow-${level}-${preset}`, text])));
+  const knobDefaults = Object.fromEntries(Object.entries(surface.knobs).filter(([, knob]) => !knob.property.startsWith("--theme-motion-")).map(([name, knob]) => [knob.property, knobText(name)]));
+
   const common = {
     "--color-transparent": "transparent",
     "--overlay-backdrop": strata("elevation.scrim.$value"),
     "--tint-base": "transparent",
-    "--font-ui": family("body"),
-    "--font-mono": family("mono"),
-    "--fs-xs": type("eyebrow", "fontSize"),
-    "--fs-meta": "13px",
-    "--fs-base": type("caption", "fontSize"),
-    "--fs-terminal": "13px",
-    "--fs-md": type("ledger", "fontSize"),
-    "--fs-lg": type("lede", "fontSize"),
-    "--fs-verdict": `clamp(24px, 3vw, ${type("title", "fontSize")})`,
-    "--weight-regular": type("caption", "fontWeight"),
-    "--weight-medium": type("hero-number", "fontWeight"),
-    "--weight-semibold": type("heading", "fontWeight"),
-    "--tracking-label": type("eyebrow", "letterSpacing"),
-    "--line-ui": (parseFloat(type("caption", "lineHeight")) / parseFloat(type("caption", "fontSize"))).toFixed(2),
+    "--font-ui-base": family("body"),
+    "--font-mono-base": family("mono"),
+    ...knobDefaults,
+    ...elevation,
+    ...derived,
     "--line-terminal": "1.35",
     "--root-font-size": "16px",
-    ...Object.fromEntries([1, 2, 3, 4, 6, 8, 12, 16].map((step) => [`--space-${step}`, token(`space.${step}`)])),
-    "--radius-container": strata("radius.container.$value"),
-    "--radius-control": strata("radius.control.$value"),
-    "--radius-tag": strata("radius.tag.$value"),
-    "--radius-pill": strata("radius.button.$value"),
-    "--line-width": token("chart.hairline"),
-    "--state-rule-width": "2px",
-    "--focus-ring-width": "2px",
     "--shadow-overlay": strata("elevation.overlay.$value"),
     "--rule-verdict": token("chart.mark-decisive"),
     "--rule-hero": "3px",
@@ -100,21 +139,12 @@ try {
     "--conversation-rail-width": "382px",
     "--worker-collapsed-width": "240px",
     "--toolbar-height": "72px",
-    "--button-height": "40px",
-    "--button-compact-height": "28px",
     "--dialog-width": "520px",
     "--terminal-state-width": "360px",
     "--pair-detail-label-width": "140px",
     "--mobile-pane-min-width": "260px",
     "--mobile-attention-label-width": "200px",
-    "--rail-item-min": "44px",
-    "--card-padding": "12px",
-    "--card-gap": "8px",
-    "--pill-status-height": "24px",
-    "--pill-action-height": "32px",
     // The button system's properties (styles.css "Buttons"): the quiet default-size button. `.btn` restates them on itself, so a dark well's inks reach it.
-    "--btn-h": "36px",
-    "--btn-pad": "var(--space-3)",
     "--btn-bg": "var(--color-transparent)",
     "--btn-fg": "var(--ink)",
     "--btn-edge": "var(--color-transparent)",
@@ -194,6 +224,14 @@ try {
       "--ask-rail-fill": `${askFill} !important`, "--ask-rail-ink": `${askInk} !important`,
       background: "var(--ask-rail-fill) !important", color: "var(--ask-rail-ink) !important",
     })) + "\n}\n\n";
+  // The named parts (surface-tokens.json "parts"): derived tokens again on each, so a part's own scale or density re-resolves inside it; the part's depth; every line icon's stroke.
+  const parts = Object.values(surface.parts);
+  const anyOf = (selectors) => `:is(${selectors.join(", ")})`;
+  const depth = ["raised", "control"].map((level) => [level, parts.filter((part) => part.shadow === level).map((part) => part.selector)]).filter(([, selectors]) => selectors.length);
+  const strokes = surface.icons.strokes.map((width) => `svg[stroke-width="${width}"]:not(.rich-diagram svg),\nsvg :is(path, circle, line)[stroke-width="${width}"]:not(.rich-diagram *) {\n  stroke-width: calc(${width} * var(--icon-weight));\n}\n`);
+  const surfaceRules = `/* Parts: a theme may set any knob on one of these (surface-tokens.json "parts"). */\n${plain(anyOf(parts.map((part) => part.selector)), derived)}\n`
+    + depth.map(([level, selectors]) => plain(anyOf(selectors), { "box-shadow": `var(--shadow-${level})` })).join("")
+    + `\n/* Line icons: the stroke each icon's markup names, times the theme's icon weight (lint-markup refuses a value not listed). */\n${strokes.join("")}\n`;
   const output = "/* Generated by hub-web/scripts/generate-tokens.mjs. Do not edit.\n * Source: hub-web/design-tokens.json (Strata colour, radius, elevation) + docs/design/design-tokens.json (type, space, motion).\n */\n\n"
     + rails
     + plain("html", { ...statusVars, ...roleVars(colourways[0]) })
@@ -204,6 +242,7 @@ try {
     + "\n@media (prefers-color-scheme: dark) {\n" + indent(block(":root", dark)) + "\n}\n\n"
     + block('html[data-scheme="light"]', light, "light") + "\n"
     + block('html[data-scheme="dark"]', dark, "dark") + "\n"
+    + surfaceRules
     + "@media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {\n" + indent(plain(":root, html:root[data-scheme]", { "--conversation-rail-width": "374px" })) + "\n}\n\n"
     + accentBlocks + "\n"
     // Dialog inputs are not wells: the pairing fields are --panel fields with a

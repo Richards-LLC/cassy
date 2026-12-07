@@ -152,7 +152,8 @@ function readLooks([selectors, tokens]: readonly [string[], string[]]): (Look | 
       font: own ? style.fontFamily : "",
       fill: shape && style.fill !== "none" && fills(element) ? free(paint(style.fill)) : "",
       stroke: shape && style.stroke !== "none" ? free(paint(style.stroke)) : "",
-      background: clear(style.backgroundColor) && !gradient ? "" : gradient ? `${style.backgroundColor} ${gradient}` : free(style.backgroundColor),
+      // An element with a colour is judged by that colour: a skin's wash lies over any part, and would make a fixed colour look themed. The skinned-part journey checks the wash itself.
+      background: clear(style.backgroundColor) ? (gradient ? `${style.backgroundColor} ${gradient}` : "") : free(style.backgroundColor),
       borders: edges.map(free),
       radius: style.borderRadius,
       shadow: style.boxShadow,

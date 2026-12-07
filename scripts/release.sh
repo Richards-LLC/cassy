@@ -316,10 +316,11 @@ lint_release_draft() {
 prepare() {
     local base_version version current prepared_commit drafts=() prepared_drafts=()
     fetch_base
-    sync_with_base
     base_version="$(version_at "$remote/$base")"
     [[ "$base_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "cannot read $base's version"
     version="$(next_version "$base_version")"
+    say_left_in_place "$version"
+    sync_with_base
     current="$(version_at HEAD)"
     prepared_commit="$(git log -1 --format=%H --grep="^release: v${version//./[.]}$" "$remote/$base..HEAD")"
     if [[ -n "$notes_file" && ! -f "$notes_file" ]]; then
@@ -367,15 +368,10 @@ prepare() {
         git add -- .claude/CODEMAP.md
     fi
     git add -- CHANGELOG.md Cargo.lock "${release_manifests[@]}" hub-web/dist
-    local file left=()
+    local file
     while IFS= read -r -d '' file; do
-        if release_file_for_version "$file" "$version"; then
-            git add -A -- "$file"
-        else
-            left+=("$file")
-        fi
+        ! release_file_for_version "$file" "$version" || git add -A -- "$file"
     done < <(git ls-files -z --modified --others --exclude-standard -- "${release_doc_paths[@]}")
-    say_left_in_place "$version" "${left[@]}"
     # Promotion deleted the changelog.d fragments it folded in (cas-f2be).
     if git ls-files --error-unmatch changelog.d >/dev/null 2>&1; then
         git add -- changelog.d
@@ -537,18 +533,19 @@ publish_branch() {
 release_worktree=""
 carried_files=()
 
-# Files the cut did not take stay exactly where they are (cas-89b7).
 say_left_in_place() {
-    local version="$1"
-    shift
-    (( $# == 0 )) || say "leaving $# file(s) that are not release files for v$version in place: $*"
+    local version="$1" file left=()
+    while IFS= read -r -d '' file; do
+        release_file_for_version "$file" "$version" || left+=("$file")
+    done < <(git -C "$invoking_root" ls-files --others --exclude-standard -z -- "${release_doc_paths[@]}")
+    (( ${#left[@]} == 0 )) || say "leaving ${#left[@]} file(s) that are not release files for v$version in place: ${left[*]}"
 }
 
 # The cut from main runs in its own worktree so the invoking checkout keeps its
 # branch. Untracked release docs and a pending CODEMAP refresh in the invoking
 # checkout ride the release commit, exactly as they did when it switched branch.
 enter_release_worktree() {
-    local parent file left=()
+    local parent file
     parent="$(git rev-parse --path-format=absolute --git-common-dir)/release-worktrees"
     mkdir -p "$parent"
     release_worktree="$(mktemp -d "$parent/XXXXXX")"
@@ -561,15 +558,11 @@ enter_release_worktree() {
     repo_root="$release_worktree"
     script_dir="$repo_root/scripts"
     while IFS= read -r -d '' file; do
-        if release_file_for_version "$file" "$version"; then
-            mkdir -p "$(dirname "$file")"
-            cp "$invoking_root/$file" "$file"
-            carried_files+=("$file")
-        else
-            left+=("$file")
-        fi
+        release_file_for_version "$file" "$version" || continue
+        mkdir -p "$(dirname "$file")"
+        cp "$invoking_root/$file" "$file"
+        carried_files+=("$file")
     done < <(git -C "$invoking_root" ls-files --others --exclude-standard -z -- "${release_doc_paths[@]}")
-    say_left_in_place "$version" "${left[@]}"
     if [[ -f "$invoking_root/.claude/CODEMAP.md" ]] \
         && ! git -C "$invoking_root" diff --quiet HEAD -- .claude/CODEMAP.md; then
         cp "$invoking_root/.claude/CODEMAP.md" .claude/CODEMAP.md

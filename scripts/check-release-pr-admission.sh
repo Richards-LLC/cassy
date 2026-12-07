@@ -40,7 +40,7 @@ version_lines_only() {
 
 # Print the files of <base>..<head> that are not release files for <version>;
 # with a fourth argument also let documentation through, as CI's own docs-only
-# class does. The path rule is scripts/release-files.sh, shared with release.sh.
+# class does.
 unreleasable() {
     local file
     git diff --name-only --no-renames "$1" "$2" | while IFS= read -r file; do

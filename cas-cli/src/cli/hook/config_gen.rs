@@ -958,15 +958,17 @@ fn configure_codex_dir_excluding(codex_dir: &Path, layer: CodexHookLayer, skip_c
 pub(crate) fn provision_codex_project_excluding(project_root: &Path, skip_config: bool, skip_hooks: bool) -> anyhow::Result<bool> {
     if !skip_config && !skip_hooks { return provision_codex_project(project_root); }
     let configured = configure_codex_project_files(project_root, skip_config, skip_hooks)?;
+    let mut user_changed = false;
     if !skip_hooks {
         let home = cas_pty::codex_home().ok_or_else(|| anyhow::anyhow!("could not resolve Codex home"))?;
+        user_changed = cas_pty::prepare_cas_user_hooks_in(&home.join("config.toml"), &home.join("hooks.json"))?;
         match cas_pty::ensure_project_trusted_in(&home.join("config.toml"), project_root)? {
             cas_pty::CodexTrustOutcome::Skipped(reason) => anyhow::bail!("Codex project trust could not be verified: {reason}"),
             _ => {}
         }
         cas_pty::ensure_cas_hooks_trusted_in(&home.join("config.toml"), &project_root.join(".codex/hooks.json"))?;
     }
-    Ok(configured)
+    Ok(configured || user_changed)
 }
 
 pub fn provision_codex_project(project_root: &Path) -> anyhow::Result<bool> {
@@ -985,6 +987,8 @@ fn provision_codex_project_with_config(
     user_config_path: &Path,
 ) -> anyhow::Result<bool> {
     let configured = configure_codex_mcp_server(project_root)?;
+    let user_hooks = user_config_path.with_file_name("hooks.json");
+    let user_changed = cas_pty::prepare_cas_user_hooks_in(user_config_path, &user_hooks)?;
     match cas_pty::ensure_project_trusted_in(user_config_path, project_root)? {
         cas_pty::CodexTrustOutcome::Added(_) | cas_pty::CodexTrustOutcome::AlreadyPresent => {}
         cas_pty::CodexTrustOutcome::Skipped(reason) => {
@@ -993,7 +997,7 @@ fn provision_codex_project_with_config(
     }
     let hooks_path = project_root.join(".codex/hooks.json");
     cas_pty::ensure_cas_hooks_trusted_in(user_config_path, &hooks_path)?;
-    Ok(configured)
+    Ok(configured || user_changed)
 }
 
 /// Configure and trust the user-level Codex installation. User-level hooks do
@@ -1193,6 +1197,8 @@ mod codex_provision_tests {
         let user_home = TempDir::new().unwrap();
         let user_config = user_home.path().join("config.toml");
         std::fs::write(&user_config, "model = \"gpt-5\"\n# retain this\n").unwrap();
+        let user_hooks = user_home.path().join("hooks.json");
+        std::fs::write(&user_hooks, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}]}}"#).unwrap();
 
         assert!(provision_codex_project_with_config(project.path(), &user_config).unwrap());
         let after_first = std::fs::read_to_string(&user_config).unwrap();
@@ -1216,6 +1222,9 @@ mod codex_provision_tests {
         let post_key = format!("{}:post_tool_use:0:0", hooks_path.display());
         assert!(state.get(&pre_key).is_some());
         assert!(state.get(&post_key).is_some());
+        let user: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&user_hooks).unwrap()).unwrap();
+        assert_eq!(user["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"], "CAS_HOOK_HARNESS=codex cas hook UserPromptSubmit");
+        assert!(state.get(format!("{}:user_prompt_submit:0:0", user_hooks.display())).is_some());
         assert!(after_first.contains("# retain this"));
 
         assert!(

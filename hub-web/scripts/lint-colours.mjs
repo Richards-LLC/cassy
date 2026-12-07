@@ -66,7 +66,7 @@ const COLOUR_PROPERTY = `(?:fill|stroke|stop-color|flood-color|lighting-color|co
 const COLOUR_NAME = new RegExp(`^${COLOUR_PROPERTY}$`, 'i');
 const DECLARATION = new RegExp(`(?<![\\w-])${COLOUR_PROPERTY}\\s*[:=]\\s*\\\\?["']?([^;"'}<>\`]*)`, 'gi');
 const HEX = /(?<![\w&])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
-const FUNCTION = /\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\(/gi;
+const FUNCTION = /(?<![\w-])(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|device-cmyk)\(|(?<![\w-])color\((?!\s*from\b)/gi;
 const LITERALS = [HEX, FUNCTION];
 /** The named colours in a value: whole words, not part of a name, a path or a function call. */
 const namedWords = (value) => [...value.matchAll(/(?<![\w./#-])[a-z]+(?![\w./(-])/gi)].filter((word) => NAMED.has(word[0].toLowerCase()));

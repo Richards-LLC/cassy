@@ -3,9 +3,9 @@
     "property-disallowed-list": ["backdrop-filter", "-webkit-backdrop-filter"],
     "color-no-hex": true,
     "color-named": "never",
-    "function-disallowed-list": ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch"],
+    "function-disallowed-list": ["rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "device-cmyk"],
     "declaration-property-value-disallowed-list": {
-      "/.*/": ["/gradient\\(/i"],
+      "/.*/": ["/gradient\\(/i", "/(?<![\\w-])color\\((?!\\s*from\\b)/i"],
       "/^(?!--)/": [
         "/var\\(--font-display/",
         "/(?<!sans-)\\bserif\\b/i"

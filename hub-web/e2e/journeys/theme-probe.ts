@@ -188,18 +188,20 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
   if (plant) await page.addStyleTag({ content: plant });
   await page.evaluate(async () => {
     await document.fonts.ready;
-    // A preview loads when it first scrolls into view, and a larger theme pushes it below the fold: bring each into view so both looks load the same previews.
-    for (const preview of document.querySelectorAll("commander-media-preview")) {
-      preview.scrollIntoView({ block: "center" });
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
     // Late chunks (diagrams, highlighting) add elements; wait for the tree to stop changing.
-    await new Promise<void>(resolve => {
+    const settle = () => new Promise<void>(resolve => {
       let timer = setTimeout(done, 250);
       const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, 250); });
       observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
       function done() { observer.disconnect(); resolve(); }
     });
+    await settle();
+    // A preview loads when it first scrolls into view, and a larger theme pushes it out of view: bring each into view so both looks load the same previews.
+    for (const preview of document.querySelectorAll("commander-media-preview")) {
+      preview.scrollIntoView({ block: "center" });
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    await settle();
   });
   for (const entry of exceptions) if (!entry.reason.trim()) throw new Error(`theme-probe-allowlist.json: "${exceptionName(entry)}" has no reason`);
   return page.evaluate(readLooks, [byElement.map(entry => entry.selector), heldTokens] as const);

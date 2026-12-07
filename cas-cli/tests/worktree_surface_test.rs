@@ -5614,13 +5614,13 @@ printf '%s\n' "$peer" > '{}'
         let answer = PeerEnvelope {
             id: "review-answer".into(), sender_name: "reviewer".into(), sender_agent_id: "peer".into(),
             machine: "prowl".into(), session: None, repo: "protected".into(),
-            in_reply_to: Some("ask-pr37".into()), kind: Some(PeerMessageKind::Answer), scope: PeerScope::Project,
+            in_reply_to: Some("ask-pr37".into()), kind: Some(PeerMessageKind::Answer), scope: PeerScope::Project, user: None,
         };
         let prompt = if route_reply {
             render_prompt(&ClaimedPeerMessage {
                 id: "f8728e4c-2b3f-4900-ae02-2cb61b6abcea".into(), project_id: "protected".into(),
                 recipient_agent_id: "merge-supervisor".into(), sender_agent_id: "peer".into(),
-                sender_name: "reviewer".into(), sender_machine_id: None, sender_label: Some("prowl".into()),
+                sender_name: "reviewer".into(), sender_machine_id: None, sender_label: Some("prowl".into()), sender_user: None, sender_own: None,
                 sender_session: None, summary: None, created_at: chrono::Utc::now().to_rfc3339(), attempts: 0,
                 body: "<cas-peer-intent kind=\"answer\"/>\n<cas-message-quiet/>\ncas-0ff3 is staffed on soundwave with wise-falcon-13.".into(),
                 in_reply_to: Some("352ce5f9-f209-4042-b324-9e4c708c6826".into()), scope: PeerScope::Project,

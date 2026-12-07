@@ -376,6 +376,29 @@ mod tests {
         (env, temp, root, conn)
     }
 
+    #[test]
+    fn another_users_delivery_needs_the_operators_decision_cas_bb45() {
+        let (_env, _temp, root, _conn) = fixture();
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let mut epic = cas_types::Task::new("cas-bb45-epic".into(), "epic".into());
+        epic.task_type = cas_types::TaskType::Epic;
+        let mut task = cas_types::Task::new("cas-bb45-task".into(), "delivery".into());
+        task.assignee = Some("factory/daring-kestrel-83".into());
+        tasks.add(&epic).unwrap();
+        tasks.add(&task).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(
+            task.id.clone(), epic.id.clone(), cas_types::DependencyType::ParentChild,
+        )).unwrap();
+        let realbuddy = |agent: &str| (agent == "daring-kestrel-83").then(|| "realbuddy@example.com".to_string());
+
+        let refusal = foreign_delivery_refusal_with(&root, &task, realbuddy).expect("another user's delivery is held");
+        assert!(refusal.contains("realbuddy@example.com") && refusal.contains("operator"), "{refusal}");
+        assert!(foreign_delivery_refusal_with(&root, &task, |_| None).is_none(), "an own-account or unknown agent is not held");
+
+        crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
+        assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_none(), "the operator's decision releases it");
+    }
+
     fn pr_merge(root: &std::path::Path, sender: &str, pr: u64) -> Option<String> {
         merge_refusal(root, sender, "cosmic-shark-29", None, &MergeSubject { pr: Some(pr), ..Default::default() })
     }

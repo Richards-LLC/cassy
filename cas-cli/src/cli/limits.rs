@@ -137,7 +137,20 @@ fn collect_limits() -> LimitsReport {
         _ => gateway_limit(label, account),
     }).collect();
     accounts.push(collect_exa());
+    accounts.push(grok_limit());
     LimitsReport { accounts }
+}
+
+/// Grok has no reader: `grok usage` prints the plan's limit only from Grok's
+/// background service, and Cassy's workers run its interactive shell, where it
+/// exits 1 (docs/notes/grok-changelog-diary.md).
+fn grok_limit() -> AccountLimit {
+    unavailable(
+        "grok",
+        "grok",
+        "unavailable",
+        "Not reported by Grok: it prints plan usage only from its background service, which Cassy's workers do not use.",
+    )
 }
 
 /// The home gateway's reading for one login, or why there is none.
@@ -854,6 +867,15 @@ mod tests {
         assert!(collect_claude("fixture", &dir).windows.iter().all(|window| window.used_percent.is_none()));
         fs::write(dir.join(".claude.json"), r#"{"oauthAccount":{"accountUuid":"new-account"}}"#).unwrap();
         assert!(collect_claude("fixture", &dir).windows.is_empty(), "a re-login invalidates old capacity");
+    }
+
+    #[test]
+    fn cas_3c50_grok_row_says_its_usage_is_not_reported() {
+        let row = grok_limit();
+        assert!(row.windows.is_empty() && row.state == "unavailable", "{row:?}");
+        let human = render_human(&LimitsReport { accounts: vec![row] });
+        let human = human.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(human.contains("grok - unavailable [none] Not reported by Grok:"), "{human}");
     }
 
     #[test]

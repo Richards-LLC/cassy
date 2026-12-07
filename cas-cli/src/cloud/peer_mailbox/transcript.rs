@@ -99,6 +99,13 @@ pub fn request(
     ))
 }
 
+fn is_claude_conversation(record: &serde_json::Value) -> bool {
+    matches!(
+        record.get("type").and_then(serde_json::Value::as_str),
+        Some("user" | "assistant")
+    )
+}
+
 fn excerpt(
     root: &Path,
     recipient: &Agent,
@@ -126,10 +133,11 @@ fn excerpt(
         .cc_session_id
         .as_deref()
         .ok_or("supervisor transcript session is unavailable")?;
+    let cli = crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent);
     let path = crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
         root.parent().and_then(Path::to_str),
         session,
-        crate::mcp::tools::service::factory_ops::worker_cli_from_agent(&agent),
+        cli,
         agent
             .metadata
             .get("supervisor_account_dir")
@@ -160,20 +168,13 @@ fn excerpt(
     // An actively appended or capped tail may end mid-record. Only complete
     // JSONL records reach the existing structural/text secret redactors.
     let raw = raw.rsplit_once('\n').map_or("", |(complete, _)| complete);
+    let claude = cli == cas_mux::SupervisorCli::Claude;
     let scrubbed = raw
         .lines()
         .filter_map(|line| {
             serde_json::from_str::<serde_json::Value>(line)
                 .ok()
-                // Claude Code 2.1.300+ `api-request*` records carry the system
-                // prompt, tool schemas and replayed messages (up to 40 KB each);
-                // matching them fills the reply with schema, not conversation.
-                .filter(|value| {
-                    !value
-                        .get("type")
-                        .and_then(|t| t.as_str())
-                        .is_some_and(|t| t.starts_with("api-request"))
-                })
+                .filter(|value| !claude || is_claude_conversation(value))
                 .map(|value| crate::ai_enrichment::redact_json(&value).to_string())
         })
         .collect::<Vec<_>>()

@@ -1,7 +1,7 @@
 .release-firework {
-  --firework-gold: #f5a623;
-  --firework-coral: #f14b78;
-  --firework-cyan: #12aeb6;
+  --firework-lead: var(--color-verdict);
+  --firework-deep: color-mix(in oklab, var(--color-action) 60%, var(--ink));
+  --firework-quiet: var(--ink-mid);
   --firework-radius: clamp(100px, 34vmin, 190px);
   --firework-launch: 780ms;
   position: fixed;
@@ -23,7 +23,7 @@
   inset: -5px auto auto -3px;
   width: 6px;
   height: 10px;
-  background: var(--firework-gold);
+  background: var(--firework-lead);
   animation: release-firework-rise var(--firework-launch) ease-out both;
 }
 
@@ -52,10 +52,10 @@
   animation: release-firework-burst 1500ms var(--firework-launch) both;
 }
 
-.release-firework-spark:nth-child(6n + 3) { background: var(--firework-gold); }
-.release-firework-spark:nth-child(6n + 4) { background: var(--firework-coral); }
-.release-firework-spark:nth-child(6n + 5) { background: var(--firework-cyan); }
-.release-firework-spark:nth-child(6n + 6) { background: var(--state-ok); }
+.release-firework-spark:nth-child(6n + 3) { background: var(--firework-lead); }
+.release-firework-spark:nth-child(6n + 4) { background: var(--firework-deep); }
+.release-firework-spark:nth-child(6n + 5) { background: var(--firework-quiet); }
+.release-firework-spark:nth-child(6n + 6) { background: var(--ink); }
 .release-firework-spark:nth-child(3n) { width: 5px; }
 
 @keyframes release-firework-rise {

@@ -6,7 +6,7 @@ Explicitly tagged source becomes easier to scan after it is already readable, wi
 
 ## Hero form
 
-An annotated specimen in the existing filename / Wrap / Copy frame: violet keywords, teal strings, quiet comments and warm literals on the reading well.
+An annotated specimen in the existing filename / Wrap / Copy frame: link-coloured keywords, accent-mixed strings, quiet comments and semibold ink literals on the reading well, all in the applied theme.
 
 ## Emotional register
 
@@ -28,7 +28,7 @@ Design: hub-web/DESIGN.md; component syntax roles proposed below. Existing label
 
 ## Syntax palette proposal
 
-Per supervisor direction DESIGN.md is unchanged. The existing code-frame well and type use its tokens. Component-scoped syntax roles in code-frame.css are independent of application severity: keyword #5B3FE0 / #C4B5FD, string #14635F / #81D8CB, literal #854321 / #DCB590; comment reuses ink-mid. Forced colors use CanvasText. Colors are tested against the real rendered well in both schemes; this proposal is explicit rather than a new undocumented global palette.
+Component-scoped syntax roles in code-frame.css take the theme's measured text colours, so every theme keeps them readable on the frame's surface: keyword is `--color-verdict`, string a 60% mix of `--color-action` into `--ink`, literal `--ink` in semibold, and comment reuses ink-mid. Every one derives from a role a theme writes, and a mix of two measured text roles lies between their contrasts. The fixed violet, teal and warm hues they replaced could fall under 4.5:1 on a theme's own surface, and the status colours (ok, needs-ink) are no alias for syntax because no theme can repaint them. Forced colors use CanvasText. Colors are tested against the real rendered well in both schemes.
 
 ## Measured budgets and constraints
 

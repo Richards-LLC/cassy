@@ -462,7 +462,7 @@ describe('conversation evidence', () => {
       } finally { vi.useRealTimers(); }
     });
   });
-  it('renders the Pebble row: machine accent on every row of a machine, waiting and unread as distinct affordances', () => {
+  it('renders the Pebble row: no per-machine colour class, waiting and unread as distinct affordances', () => {
     const list = new ConversationList(); const container = document.createElement('nav'); document.body.replaceChildren(container);
     const base = { session: 's', freshness: 'Catalog checked just now', connection: 'Live', attention: 0, unread: 0, selected: false };
     list.render(container, [
@@ -471,9 +471,7 @@ describe('conversation evidence', () => {
       { ...base, key: 'atlas-linux:c', machineId: 'atlas-linux', supervisor: 'steady-heron-2', projectDir: '/projects/petra-stella-cloud', host: 'Atlas · Linux', when: 'Tue' },
     ], vi.fn());
     const [waiting, unread, quiet] = [...container.children] as HTMLButtonElement[];
-    expect(waiting.className).toBe('conversation-row machine-accent-0');
-    expect(quiet.className).toBe('conversation-row machine-accent-0');
-    expect(unread.className).toBe('conversation-row machine-accent-1');
+    expect([waiting, unread, quiet].map((row) => row.className)).toEqual(['conversation-row', 'conversation-row', 'conversation-row']);
     expect(waiting.querySelector('.conversation-avatar')?.textContent).toBe('A');
     // cas-da546: one line, role then machine; the card names the project.
     expect(waiting.querySelector('.conversation-role')?.textContent).toBe('Supervisor');
@@ -497,7 +495,7 @@ describe('conversation evidence', () => {
   });
   it('titles a conversation with no project by its codename, not a status phrase (cas-1ca1 F03)', () => {
     const header = document.createElement('div');
-    header.innerHTML = conversationShellMarkup({ selected: true, supervisor: 'calm-otter-4', host: 'Atlas · Linux', machineId: 'a', loaded: true, paired: true });
+    header.innerHTML = conversationShellMarkup({ selected: true, supervisor: 'calm-otter-4', host: 'Atlas · Linux', loaded: true, paired: true });
     expect(header.querySelector('.conversation-identity h1')?.textContent).toBe('calm-otter-4');
     expect(header.querySelectorAll('h1')).toHaveLength(1);
     expect(header.querySelector('.host-where')?.textContent).toBe('Atlas · Linux');
@@ -640,12 +638,11 @@ describe('conversation evidence', () => {
     const rows = app.querySelectorAll('.conversation-row').length;
     expect(rows).toBe(6);
     expect(app.querySelector('.hub-footer-meta span')?.textContent).toContain(String(rows));
-    expect(new Set([...app.querySelectorAll('.conversation-row')].map((row) => row.className)).size).toBe(3);
     expect([...app.querySelectorAll('.project-card-name')].map((project) => project.textContent)).toContain('petra-stella-cloud');
   });
-  it('puts the selected machine accent on the shell root and a compose FAB in the operator colour', () => {
-    const shell = conversationShellMarkup({ selected: true, supervisor: 'patient-pelican-9', projectDir: '/projects/cas-src', host: 'Atlas · Linux', machineId: 'atlas-linux', loaded: true, paired: true });
-    expect(shell).toContain('class="conversation-shell thread-open machine-accent-0"');
+  it('puts a compose FAB in the operator colour on the shell', () => {
+    const shell = conversationShellMarkup({ selected: true, supervisor: 'patient-pelican-9', projectDir: '/projects/cas-src', host: 'Atlas · Linux', loaded: true, paired: true });
+    expect(shell).toContain('class="conversation-shell thread-open"');
     expect(shell).toContain('id="compose-fab" class="compose-fab"');
     expect(conversationShellMarkup({ selected: false, loaded: true, paired: true })).toContain('class="conversation-shell" data-testid="conversation-shell">');
   });
@@ -664,7 +661,7 @@ describe('conversation evidence', () => {
   });
   it('renders one Pebble header above the thread with the back link, Raw output, Interrupt, avatar, badge and connection slot', () => {
     const shell = document.createElement('div');
-    shell.innerHTML = conversationShellMarkup({ selected: true, supervisor: 'patient-pelican-9', projectDir: '/projects/cas-src', host: 'Atlas · Linux', machineId: 'atlas-linux', loaded: true, paired: true });
+    shell.innerHTML = conversationShellMarkup({ selected: true, supervisor: 'patient-pelican-9', projectDir: '/projects/cas-src', host: 'Atlas · Linux', loaded: true, paired: true });
     const main = shell.querySelector('.conversation-main')!;
     expect(main.querySelectorAll('header')).toHaveLength(1);
     const header = main.querySelector('header.conversation-heading.thead')!;
@@ -710,7 +707,7 @@ describe('conversation evidence', () => {
     template.innerHTML = composerMarkup('x');
     const grid = document.createElement('section'); grid.id = 'conversation-stage';
     const attention = document.createElement('section'); attention.id = 'attention-panel'; attention.hidden = true;
-    app.append(arrangeConversationShell(document, { selected: true, supervisor: 'patient-pelican-9', projectDir: '/projects/cas-src', machineId: 'atlas-linux', loaded: true, paired: true }, { grid, composer: template.content.firstElementChild as HTMLElement, attention }));
+    app.append(arrangeConversationShell(document, { selected: true, supervisor: 'patient-pelican-9', projectDir: '/projects/cas-src', loaded: true, paired: true }, { grid, composer: template.content.firstElementChild as HTMLElement, attention }));
     expect(app.querySelector('#conversation-pane-slot > #conversation-stage')).toBe(grid);
     expect(app.querySelector<HTMLElement>('#conversation-attention-slot > #attention-panel')?.hidden).toBe(false);
     const composer = app.querySelector<HTMLElement>('#conversation-composer-slot > .message.conversation-composer')!;
@@ -727,7 +724,6 @@ describe('conversation evidence', () => {
     expect(send.textContent).toBeTruthy();
     expect(send.getAttribute('aria-label')).toBeTruthy();
     expect(send.querySelector('.send-glyph')).not.toBeNull();
-    expect(app.querySelector('.conversation-shell')?.classList.contains('machine-accent-0')).toBe(true);
     // Dressing twice (every re-render) never stacks a second clip or label.
     dressComposer(composer, 'patient-pelican-9');
     expect(composer.querySelectorAll('.composer-clip')).toHaveLength(1); expect(send.querySelectorAll('.send-label')).toHaveLength(1);

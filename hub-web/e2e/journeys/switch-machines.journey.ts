@@ -37,8 +37,20 @@ async function within(what: string, events: () => number, allowance: number, rea
   if (outcome !== "ready") throw new Error(`${what}: still not so after ${seen} protocol events (allowance ${allowance})`);
 }
 
-// A third machine, paired mid-journey. Its id sorts before both others and
-// hashes to Atlas's accent, which is exactly what used to re-colour the fleet.
+// The theme's action colour as the browser resolves it: what an avatar paints.
+async function actionColour(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const probe = document.createElement("i");
+    probe.style.color = "var(--color-action)";
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  });
+}
+
+// A third machine, paired mid-journey. Its id sorts before both others, which
+// is what used to re-colour the fleet; it must change nothing now.
 const ALPHA: Machine = {
   id: "alpha",
   label: "Alpha · Linux",
@@ -67,14 +79,17 @@ test("HUB-J8 switch between machines without losing my place", async ({ page, jo
 
   await journey.stage("Start a draft on the Linux machine", async () => {
     await journey.open();
-    // Each machine wears its own accent: the row avatars differ, and the
-    // header avatar matches the row that was opened (journey F16).
+    // A machine is known by its initial, and every avatar wears the theme's
+    // action colour, so a theme repaints the whole rail (cas-6a77).
     const avatar = (project: string) => conversationRow(page, project).getByTestId("conversation-avatar");
-    const colour = (locator: ReturnType<typeof avatar>) => locator.evaluate((element) => getComputedStyle(element).backgroundColor);
-    expect(await colour(avatar("cas-src"))).not.toBe(await colour(avatar("gabber-studio")));
+    const action = await actionColour(page);
+    await expect(avatar("cas-src")).toHaveText("A");
+    await expect(avatar("gabber-studio")).toHaveText("S");
+    await expect(avatar("cas-src")).toHaveCSS("background-color", action);
+    await expect(avatar("gabber-studio")).toHaveCSS("background-color", action);
     await conversationRow(page, "cas-src").click();
     await expect(headingTitle(page)).toHaveText("cas-src");
-    expect(await heading(page).getByTestId("conversation-avatar").evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(await colour(avatar("cas-src")));
+    await expect(heading(page).getByTestId("conversation-avatar")).toHaveCSS("background-color", action);
     await expect(hostLine(page, `Atlas · Linux · ${PELICAN}`)).toContainText(`Atlas · Linux · ${PELICAN}`);
     await composer.fill("Draft: ask about the flaky pairing test");
   });
@@ -155,14 +170,11 @@ test("HUB-J8 switch between machines without losing my place", async ({ page, jo
     await expect.poll(() => page.evaluate(() => document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
   });
 
-  await journey.stage("Pair a third machine; the others keep their colours", async () => {
-    // cas-50a7: each machine's accent is stored when it first pairs, so a new
-    // pairing never re-colours the fleet, and a third machine gets its own.
+  await journey.stage("Pair a third machine; the others keep their place", async () => {
+    // A new pairing changes neither the initials nor the colour of the machines already there.
     await expect(composer).toBeVisible();
     const avatar = (project: string) => conversationRow(page, project).getByTestId("conversation-avatar");
-    const colour = (project: string) => avatar(project).evaluate((element) => getComputedStyle(element).backgroundColor);
-    const atlas = await colour("cas-src");
-    const studio = await colour("gabber-studio");
+    const action = await actionColour(page);
     await page.goto("about:blank");
     await page.goto(`./#pair=A1pha0xZt1nA4wLr9cYp2KdJ6sHf0uEiMgTxBvNyRaQ&hub=alpha&hub_url=${encodeURIComponent("https://alpha.test")}&machine=${encodeURIComponent("Alpha · Linux")}&scopes=machine:read,session:read,pane:read,pane:input,message:send,pane:interrupt`);
     const dialog = page.getByRole("dialog", { name: /^(?:Pair a machine|Machine authorized)$/ });
@@ -172,19 +184,20 @@ test("HUB-J8 switch between machines without losing my place", async ({ page, jo
     const back = page.getByRole("button", { name: "Conversations", exact: true });
     if (await back.isVisible().catch(() => false)) await back.click();
     await within("the paired machine's sessions are listed", () => hub.catalogFetchCount("alpha"), 3, () => conversationRow(page, "orion").isVisible());
-    expect(await colour("cas-src"), "Atlas keeps its accent").toBe(atlas);
-    expect(await colour("gabber-studio"), "Studio keeps its accent").toBe(studio);
-    expect(await colour("orion"), "the new machine gets its own accent").not.toBe(atlas);
-    expect(await colour("orion")).not.toBe(studio);
+    await expect(avatar("cas-src"), "Atlas keeps its initial").toHaveText("A");
+    await expect(avatar("gabber-studio"), "Studio keeps its initial").toHaveText("S");
+    await expect(avatar("orion"), "the new machine wears the theme's action colour").toHaveCSS("background-color", action);
     // And after a reload, from storage.
     await page.reload();
     await expect(conversationRow(page, "orion")).toBeVisible();
     // cas-c9a3: rows refill their markup as each machine's catalog lands after
     // the reload (conversation-list.ts sets innerHTML when it changes), so a
     // one-shot read can hit an avatar that was just replaced and read "".
-    // The colour is asserted on the avatar as rendered, re-resolved until it is.
-    await expect(avatar("cas-src"), "Atlas keeps its accent after a reload").toHaveCSS("background-color", atlas);
-    await expect(avatar("gabber-studio"), "Studio keeps its accent after a reload").toHaveCSS("background-color", studio);
+    // The avatar is asserted as rendered, re-resolved until it is.
+    await expect(avatar("cas-src"), "Atlas keeps its initial and colour after a reload").toHaveText("A");
+    await expect(avatar("cas-src")).toHaveCSS("background-color", action);
+    await expect(avatar("gabber-studio"), "Studio keeps its initial and colour after a reload").toHaveText("S");
+    await expect(avatar("gabber-studio")).toHaveCSS("background-color", action);
     // cas-7752: the draft started on the Linux machine survived the pair link
     // opened in this tab and the reload: it is there when I return to it...
     await conversationRow(page, "cas-src").click();

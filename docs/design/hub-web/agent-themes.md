@@ -49,7 +49,7 @@ A **theme spec** is what an agent or the Appearance sheet sends. A **solved them
 | `background_image` | absolute path on the agent's machine | Optional, and only with `css`. A still PNG, JPEG or WebP of up to 16 MB (section 4). |
 | `scene` | one HTML document | Optional, up to 100,000 bytes locally: inline script, CSS, SVG and canvas, `data:` assets only (section 4, Scenes). To save to the team library, keep the scene at or below 32 KiB including inline assets and the whole JSON spec at or below 64 KiB. |
 
-**Solved theme:** `{ solver: 1, name, light: {15 roles: hex}, dark: {15 roles: hex}, radius, shadow, motion, surface?, parts?, css?, background?: {id, media_type}, scene? }`. Token values are hex, whole px, numbers, enums and font names, and nothing else; `surface` and `parts` are the spec's, checked against the table; `css` and `scene` are the spec's text as sent, and `background.id` names the image the hub kept. Status colours (`needs`, `ok`, `danger`, …), machine accents and layout sizes are not part of a theme.
+**Solved theme:** `{ solver: 1, name, light: {15 roles: hex}, dark: {15 roles: hex}, radius, shadow, motion, surface?, parts?, css?, background?: {id, media_type}, scene? }`. Token values are hex, whole px, numbers, enums and font names, and nothing else; `surface` and `parts` are the spec's, checked against the table; `css` and `scene` are the spec's text as sent, and `background.id` names the image the hub kept. Status colours (`needs`, `ok`, `danger`, …) and layout sizes are not part of a theme.
 
 **How a client applies it.** Commander keeps an adopted stylesheet with a single rule, `html[data-theme="custom"]`. It writes each allow-listed property name with `style.setProperty`: `--light-*`, `--dark-*`, `--radius-container|control|tag`, `--shadow-overlay`, `--overlay-backdrop`, `--theme-motion-*` and the surface knobs of section 1a. The browser re-checks each value's shape and never parses style text for the tokens. The theme's `css` goes into a second adopted sheet (section 4). This is the same mechanism as `html[data-colourway]`, so the scheme blocks, print set, more-contrast and forced-colours rules in `tokens.css` keep working unchanged.
 
@@ -144,11 +144,11 @@ Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-
 
 ## 2. OKLCH contrast solver contract
 
-- **One pair list.** The `PAIRS`, wash and machine-accent checks in `hub-web/scripts/generate-tokens.mjs` move into a `$contrast` block in `hub-web/design-tokens.json`. Two readers use it: the generator, which still refuses a bad built-in colourway, and the Rust solver. Neither keeps its own copy.
+- **One pair list.** The `PAIRS` and wash checks in `hub-web/scripts/generate-tokens.mjs` move into a `$contrast` block in `hub-web/design-tokens.json`. Two readers use it: the generator, which still refuses a bad built-in colourway, and the Rust solver. Neither keeps its own copy.
 - **Pure and deterministic.** `solve(spec) -> Solved | Refusal`. The same spec always gives the same bytes, and output carries `solver: 1`.
 - **Derivation.** Neutral fields take the canvas hue, with chroma capped at 0.05 to keep the flat look. They sit at Slate's measured lightness offsets from canvas: in light, surface is above canvas, and mark and sunken are below; in dark, surface is above mark, mark above canvas, and sunken lowest. Accent roles take the accent hue. The scheme that the canvas does not anchor is mirrored in lightness with the same hues.
-- **Order.** Fields are solved first (`canvas mark surface sunken select you action`), then the foregrounds on them. Status colours and machine accents are fixed, so a field's lightness is also constrained by the status inks that must read on it.
-- **Moves.** Only lightness moves, by bisection as in T3; hue and chroma stay, mapped into the sRGB gamut. Every pair in `$contrast` must pass in both schemes: text at least 4.5:1, marks at least 3:1, plus the washes and `on-action` on all five machine accents. Each pair of adjacent tone steps must differ by at least 0.02 ΔL, so depth stays tone.
+- **Order.** Fields are solved first (`canvas mark surface sunken select you action`), then the foregrounds on them. Status colours are fixed, so a field's lightness is also constrained by the status inks that must read on it.
+- **Moves.** Only lightness moves, by bisection as in T3; hue and chroma stay, mapped into the sRGB gamut. Every pair in `$contrast` must pass in both schemes: text at least 4.5:1, marks at least 3:1, plus the washes. Each pair of adjacent tone steps must differ by at least 0.02 ΔL, so depth stays tone.
 - **Report.** `{ pairs: [{fg, bg, scheme, ratio, floor, pass}], adjusted: [{role, scheme, from, to, because: "<fg> on <bg>"}] }`.
 - **Refusal.** When no lightness satisfies a constraint, nothing is saved. The refusal has code `contrast_unsolvable` and names the pairs. An amber-band accent is refused with `accent_reserved_hue`, and an out-of-range bound with `out_of_bounds`.
 
@@ -254,7 +254,7 @@ The `crossfade` effect uses `document.startViewTransition` only when reduced mot
 
 - CSS that loads a file, images that move, and CSS or an image that leaves a line of text unreadable on the rendered page.
 - Anything the table does not bound for usability: type below 0.92 of scale, a focus ring under 2px, hit targets under their floor, symbol or icon fonts, and layout sizes.
-- Status colours, machine accents, and amber or orange accents.
+- Status colours, and amber or orange accents.
 - Motion over 800 ms, and any way to turn reduced motion off, to move while the pace is `still`, or to repaint the needs-you card or a status colour.
 - An agent `set` without a preview; worker sets; mood sets without opt-in, faster than every 5 minutes, or while the operator holds the theme.
 - An agent writing another machine's hub, or another person's Commander.

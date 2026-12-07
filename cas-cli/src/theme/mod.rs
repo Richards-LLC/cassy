@@ -287,8 +287,8 @@ pub enum PairKind {
     ToneStep,
 }
 
-/// One measured pair. `fg` and `bg` are role or status names; a wash or a
-/// machine accent is named in `bg`. In a `render_unreadable` refusal `fg` is
+/// One measured pair. `fg` and `bg` are role or status names; a wash is named
+/// in `bg`. In a `render_unreadable` refusal `fg` is
 /// a line of text on the captured page and `bg` the capture it was read in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PairCheck {

@@ -845,14 +845,18 @@ fn launch_with_runner(
 fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
-    let replaced = cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
-        .ok().flatten().is_none_or(|latest| latest.id != dispatch.id);
-    if !retired || replaced || super::self_review::is_dispatch(&core.cas_root, &dispatch.id).unwrap_or(false) {
+    if !retired || super::self_review::is_dispatch(&core.cas_root, &dispatch.id).unwrap_or(false) {
         return;
     }
+    let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
+        .ok().flatten().filter(|latest| latest.id != dispatch.id)
+    {
+        Some(latest) => format!("Review {} replaced it and now holds this delivery.", latest.id),
+        None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
+    };
     let detail = format!(
-        "The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. Request it again: {}",
-        dispatch.id, retry_call(&core.cas_root, dispatch));
+        "The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. {next}",
+        dispatch.id);
     if let Err(error) = notice(core, dispatch, &detail, &format!("{}:retired", dispatch.id), "decision", None) {
         tracing::warn!(dispatch_id = %dispatch.id, %error, "retired review notice not recorded");
     }
@@ -2333,8 +2337,9 @@ mod tests {
     #[test]
     fn a_review_retired_past_its_deadline_drops_the_queued_merge_once_cas_e5de() {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
-        let (_dir, core, _owner, mut rows) = contention_fixture(&["cas-e5de-retired"]);
+        let (_dir, core, owner, mut rows) = contention_fixture(&["cas-e5de-retired", "cas-e5de-replaced"]);
         env.set("CAS_ROOT", &core.cas_root);
+        let (replaced_task, replaced) = rows.pop().unwrap();
         let (task, dispatch) = rows.pop().unwrap();
         let root = core.cas_root.clone();
         let (retire_root, id) = (root.clone(), dispatch.id.clone());
@@ -2356,6 +2361,21 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0", [&dispatch.id], |row| row.get(0))
             .unwrap();
         assert_eq!(told, 1, "the dropped queued merge wakes the owner once");
+
+        cas_store::invalidate_verification_dispatch_for_proof_drift(&root, &replaced.id).unwrap();
+        let successor = cas_store::create_verification_dispatch_bound(
+            &root, &replaced_task.id, &owner.id, &owner.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        notify_retired(&core, &replaced);
+        notify_retired(&core, &replaced);
+        let told_replaced: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0",
+                [&replaced.id, &successor.id], |row| row.get(0),
+            ).unwrap();
+        assert_eq!(told_replaced, 1, "a replaced review still drops its queued merge once, naming its successor");
     }
 
     /// GH #2141: Codex's safety filter refused a review of a credential-read

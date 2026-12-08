@@ -400,7 +400,9 @@ impl MutationResponseReceipt {
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
-        } else if let Some((dispatch, batch)) = &queued {
+        } else if let Some((dispatch, batch)) = &queued
+            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch)
+        {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
         }
         if let Ok(answer) = &mut result {

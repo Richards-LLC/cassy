@@ -6163,16 +6163,19 @@ impl FactoryDaemon {
         loop_progress: &super::loop_watchdog::LoopProgress,
     ) {
         let (delivery_events, prompts, _unfiltered_data) = delivery;
-        tracing::debug!(
-            target: "cas::coordination",
-            stage = "director_refresh",
-            channel = "director_events",
-            event_count = delivery_events.len(),
-            stale_event_count = events.len().saturating_sub(delivery_events.len()),
-            prompt_count = prompts.len(),
-            tick_interval_ms,
-            "director refresh tick processed"
-        );
+        // An idle tick carries nothing worth a trace line once a second.
+        if !events.is_empty() || !prompts.is_empty() {
+            tracing::debug!(
+                target: "cas::coordination",
+                stage = "director_refresh",
+                channel = "director_events",
+                event_count = delivery_events.len(),
+                stale_event_count = events.len().saturating_sub(delivery_events.len()),
+                prompt_count = prompts.len(),
+                tick_interval_ms,
+                "director refresh tick processed"
+            );
+        }
 
         // Record events for export
         loop_progress.enter(super::loop_watchdog::LoopPhase::RefreshRelays);

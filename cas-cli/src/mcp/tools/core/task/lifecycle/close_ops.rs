@@ -21198,28 +21198,8 @@ impl EpicGitSnapshot {
             .filter(|anchor| is_safe_git_refname(anchor))
             .map(str::to_string)
             .collect::<std::collections::BTreeSet<_>>();
-        if !anchors.is_empty() {
-            // A file-fed batch avoids pipe backpressure and lets the shared
-            // bounded runner reap Git and descendants on the same deadline.
-            use std::io::{Seek, Write};
-            if let Ok(mut input) = tempfile::tempfile() {
-                let written = anchors.iter().try_for_each(|anchor| writeln!(input, "{anchor}"));
-                if written.is_ok() && input.rewind().is_ok() {
-                    if let Ok(output) = Command::new("git")
-                        .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
-                        .current_dir(repo_path)
-                        .measurement_output_with_stdin(std::process::Stdio::from(input))
-                        && output.status.success()
-                    {
-                        for (anchor, line) in anchors.iter().zip(String::from_utf8_lossy(&output.stdout).lines()) {
-                            if line.split_whitespace().nth(1) == Some("commit") {
-                                snapshot.resolved_anchors.insert(anchor.clone());
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        snapshot.resolved_anchors =
+            existing_commits(repo_path, anchors.iter().map(String::as_str));
 
         snapshot
     }
@@ -21592,15 +21572,214 @@ fn child_delivery_target<'a>(child: &'a Task, epic_target: &'a str) -> &'a str {
         .unwrap_or(epic_target)
 }
 
+/// Branch tips under `refs/heads` and `refs/remotes/origin`, keyed like
+/// `main` or `origin/main`. One `git for-each-ref` serves every epic of a
+/// status refresh. A deleted branch is simply absent, so nothing asks git
+/// about a name that no longer resolves.
+#[derive(Debug, Default)]
+pub(crate) struct RefTips {
+    tips: std::collections::HashMap<String, String>,
+    fingerprint: u64,
+}
+
+impl RefTips {
+    pub(crate) fn read(repo_path: &std::path::Path, budget: std::time::Duration) -> Option<Self> {
+        use std::hash::{Hash, Hasher};
+        let _scope = epic_measurement::Scope::new(budget);
+        let output = std::process::Command::new("git")
+            .args(["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin"])
+            .current_dir(repo_path)
+            .measurement_output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        output.stdout.hash(&mut hasher);
+        let tips = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| {
+                let (refname, commit) = line.split_once(' ')?;
+                Some((EpicGitSnapshot::canonical_refname(refname)?, commit.to_string()))
+            })
+            .collect();
+        Some(Self { tips, fingerprint: hasher.finish() })
+    }
+
+    pub(crate) fn tip(&self, name: &str) -> Option<&str> {
+        self.tips.get(name).map(String::as_str)
+    }
+
+    /// Changes whenever any listed ref moves, appears or disappears.
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.fingerprint
+    }
+}
+
+/// Answers that depend only on commit ids, kept across status refreshes:
+/// they cannot change, so a refresh over unchanged refs asks git nothing.
+#[derive(Default)]
+struct CommitFacts {
+    existing: std::collections::HashSet<(std::path::PathBuf, String)>,
+    uncontained: std::collections::HashMap<(std::path::PathBuf, Vec<String>, Vec<String>), std::collections::HashSet<String>>,
+    ancestor: std::collections::HashMap<(std::path::PathBuf, String, String), bool>,
+    committed_at: std::collections::HashMap<(std::path::PathBuf, String), i64>,
+}
+
+const COMMIT_FACTS_CAP: usize = 16_384;
+
+fn commit_facts() -> std::sync::MutexGuard<'static, CommitFacts> {
+    static FACTS: std::sync::LazyLock<std::sync::Mutex<CommitFacts>> =
+        std::sync::LazyLock::new(Default::default);
+    let mut facts = FACTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if facts.existing.len() + facts.uncontained.len() + facts.ancestor.len() + facts.committed_at.len()
+        > COMMIT_FACTS_CAP
+    {
+        *facts = CommitFacts::default();
+    }
+    facts
+}
+
+#[cfg(test)]
+pub(crate) fn forget_commit_facts() {
+    *commit_facts() = CommitFacts::default();
+}
+
+fn is_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The ids in `ids` that name commits, from one batched `git cat-file`.
+fn existing_commits<'a>(
+    repo_path: &std::path::Path,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashSet<String> {
+    // A file-fed batch avoids pipe backpressure and lets the shared bounded
+    // runner reap Git and descendants on the same deadline.
+    use std::io::{Seek, Write};
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let mut found = std::collections::HashSet::new();
+    if ids.is_empty() {
+        return found;
+    }
+    let Ok(mut input) = tempfile::tempfile() else { return found };
+    if ids.iter().try_for_each(|id| writeln!(input, "{id}")).is_err() || input.rewind().is_err() {
+        return found;
+    }
+    if let Ok(output) = std::process::Command::new("git")
+        .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
+        .current_dir(repo_path)
+        .measurement_output_with_stdin(std::process::Stdio::from(input))
+        && output.status.success()
+    {
+        for (id, line) in ids.iter().zip(String::from_utf8_lossy(&output.stdout).lines()) {
+            if line.split_whitespace().nth(1) == Some("commit") {
+                found.insert((*id).to_string());
+            }
+        }
+    }
+    found
+}
+
+/// Whether every id names a commit: tips and earlier answers first, git only
+/// for ids not seen before.
+fn commits_exist(repo_path: &std::path::Path, ids: &std::collections::BTreeSet<&str>, tips: &RefTips) -> bool {
+    let tip_ids: std::collections::HashSet<&str> = tips.tips.values().map(String::as_str).collect();
+    let unknown: Vec<&str> = {
+        let facts = commit_facts();
+        ids.iter()
+            .copied()
+            .filter(|id| !tip_ids.contains(id) && !facts.existing.contains(&(repo_path.to_path_buf(), id.to_string())))
+            .collect()
+    };
+    if unknown.is_empty() {
+        return true;
+    }
+    let found = existing_commits(repo_path, unknown.iter().copied());
+    let all = unknown.iter().all(|id| found.contains(*id));
+    commit_facts().existing.extend(found.into_iter().map(|id| (repo_path.to_path_buf(), id)));
+    all
+}
+
+/// The anchors not reachable from any target id; one `git rev-list` per
+/// distinct (anchors, targets) pair.
+fn uncontained_anchors(
+    repo_path: &std::path::Path,
+    anchors: &std::collections::BTreeSet<&str>,
+    targets: &std::collections::BTreeSet<&str>,
+) -> Option<std::collections::HashSet<String>> {
+    let key = (
+        repo_path.to_path_buf(),
+        anchors.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+        targets.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+    );
+    if let Some(known) = commit_facts().uncontained.get(&key) {
+        return Some(known.clone());
+    }
+    let output = std::process::Command::new("git")
+        .arg("rev-list").args(anchors).arg("--not").args(targets)
+        .current_dir(repo_path).measurement_output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let uncontained: std::collections::HashSet<String> =
+        std::str::from_utf8(&output.stdout).ok()?.lines().map(str::to_string).collect();
+    commit_facts().uncontained.insert(key, uncontained.clone());
+    Some(uncontained)
+}
+
+/// Whether `commit` is on `target` or `origin/<target>`, read from `tips`.
+pub(crate) fn commit_landed(repo_path: &std::path::Path, tips: &RefTips, commit: &str, target: &str) -> bool {
+    if !is_commit_id(commit) {
+        return false;
+    }
+    [tips.tip(target), tips.tip(&format!("origin/{target}"))].into_iter().flatten().any(|tip| {
+        let key = (repo_path.to_path_buf(), commit.to_string(), tip.to_string());
+        if let Some(&known) = commit_facts().ancestor.get(&key) {
+            return known;
+        }
+        let answer = std::process::Command::new("git")
+            .args(["merge-base", "--is-ancestor", commit, tip])
+            .current_dir(repo_path)
+            .measurement_status()
+            .ok()
+            .and_then(|status| match status.code() {
+                Some(0) => Some(true),
+                Some(1) => Some(false),
+                _ => None,
+            });
+        if let Some(answer) = answer {
+            commit_facts().ancestor.insert(key, answer);
+        }
+        answer.unwrap_or(false)
+    })
+}
+
+/// Committer time of a commit id, asked of git once.
+pub(crate) fn commit_time(repo_path: &std::path::Path, commit: &str) -> Option<i64> {
+    if !is_commit_id(commit) {
+        return None;
+    }
+    let key = (repo_path.to_path_buf(), commit.to_string());
+    if let Some(&known) = commit_facts().committed_at.get(&key) {
+        return Some(known);
+    }
+    let unix = last_commit_unix(repo_path, commit)?;
+    commit_facts().committed_at.insert(key, unix);
+    Some(unix)
+}
+
 /// Ancestry-based display only: immutable task delivery anchors reachable
-/// from their recorded targets count as historical merges. One batched Git
-/// read per target replaces per-child close/content proofs. This produces no
-/// reusable close verdict; close gates and squash reconciliation keep their
-/// full content/lost-work checks below. Unreadable or timed-out input is None.
+/// from their recorded targets count as historical merges. Targets come from
+/// the refresh's shared `tips`, and every git answer is kept by commit id, so
+/// unchanged refs cost no git at all. This produces no reusable close verdict;
+/// close gates and squash reconciliation keep their full content/lost-work
+/// checks below. Unreadable or timed-out input is None.
 pub(crate) fn collect_epic_ancestry_merges(
     subtasks: &[Task],
     parent_branch: &str,
     repo_path: &std::path::Path,
+    tips: &RefTips,
     budget: std::time::Duration,
 ) -> Option<std::collections::HashSet<String>> {
     use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -21615,34 +21794,26 @@ pub(crate) fn collect_epic_ancestry_merges(
         return Some(merged);
     }
     let _scope = epic_measurement::Scope::new(budget);
-    let snapshot = EpicGitSnapshot::collect(repo_path, parent_branch, subtasks);
+    let all_anchors: BTreeSet<&str> = groups.values().flatten()
+        .filter_map(|child| child.deliverables.factory_branch_anchor.as_deref())
+        .collect();
+    if !all_anchors.iter().all(|anchor| anchor.len() == 40 && is_commit_id(anchor))
+        || !commits_exist(repo_path, &all_anchors, tips)
+    {
+        return None;
+    }
     for (target, children) in groups {
-        let targets: BTreeSet<_> = [target.to_string(), format!("origin/{target}")]
-            .iter()
-            .filter_map(|name| snapshot.ref_info(name).map(|info| info.commit.clone()))
-            .collect();
+        // Captured immutable target ids, so ref movement cannot mix two
+        // repository states within this display measurement.
+        let targets: BTreeSet<&str> = [tips.tip(target), tips.tip(&format!("origin/{target}"))]
+            .into_iter().flatten().collect();
         if targets.is_empty() {
             return None;
         }
-        let mut anchors = BTreeSet::new();
-        for child in &children {
-            let anchor = child.deliverables.factory_branch_anchor.as_deref()?;
-            if anchor.len() != 40 || !anchor.bytes().all(|byte| byte.is_ascii_hexdigit())
-                || !snapshot.commit_exists(anchor)
-            {
-                return None;
-            }
-            anchors.insert(anchor);
-        }
-        // Use captured immutable target SHAs, so ref movement cannot mix
-        // two repository states within this display measurement.
-        let output = std::process::Command::new("git")
-            .arg("rev-list").args(&anchors).arg("--not").args(&targets)
-            .current_dir(repo_path).measurement_output().ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let uncontained = std::str::from_utf8(&output.stdout).ok()?.lines().collect::<HashSet<_>>();
+        let anchors: BTreeSet<&str> = children.iter()
+            .filter_map(|child| child.deliverables.factory_branch_anchor.as_deref())
+            .collect();
+        let uncontained = uncontained_anchors(repo_path, &anchors, &targets)?;
         for child in children {
             if !uncontained.contains(child.deliverables.factory_branch_anchor.as_deref()?) {
                 merged.insert(child.id.clone());

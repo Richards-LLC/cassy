@@ -993,6 +993,37 @@ fn run_work<T: Send + 'static>(
     }
 }
 
+/// How often one lane logs a job kind that keeps running over budget.
+const OVER_BUDGET_LOG_INTERVAL: Duration = Duration::from_secs(60);
+
+/// A job polled every second that always runs over budget would otherwise
+/// log a WARN every second. Each lane logs a kind once per
+/// [`OVER_BUDGET_LOG_INTERVAL`], counting the runs it held back.
+#[derive(Default)]
+struct OverBudgetLog(HashMap<&'static str, (Instant, u64)>);
+
+impl OverBudgetLog {
+    /// `Some(suppressed)` when this over-budget run is logged.
+    fn admit(&mut self, kind: &'static str, now: Instant) -> Option<u64> {
+        match self.0.get_mut(kind) {
+            Some((last, suppressed))
+                if now.saturating_duration_since(*last) < OVER_BUDGET_LOG_INTERVAL =>
+            {
+                *suppressed += 1;
+                None
+            }
+            Some((last, suppressed)) => {
+                *last = now;
+                Some(std::mem::take(suppressed))
+            }
+            None => {
+                self.0.insert(kind, (now, 0));
+                Some(0)
+            }
+        }
+    }
+}
+
 fn run_lane<T: Send + 'static>(
     shared: &Shared<T>,
     lane: Lane,
@@ -1001,6 +1032,7 @@ fn run_lane<T: Send + 'static>(
     writer: Option<Arc<dyn WriteExecutor>>,
 ) {
     let mut context: Option<Box<dyn std::any::Any>> = None;
+    let mut over_budget_log = OverBudgetLog::default();
     let slot = &shared.lanes[&lane];
     loop {
         let next = {
@@ -1068,7 +1100,7 @@ fn run_lane<T: Send + 'static>(
             tracing::error!(lane = ?lane, kind = spec.kind, key = %spec.key, message = %panicked.message, "factory job panicked");
         }
         let over_budget = elapsed > spec.budget;
-        if over_budget {
+        if over_budget && let Some(suppressed) = over_budget_log.admit(spec.kind, finished) {
             tracing::warn!(
                 target: "cas::loop_watchdog",
                 lane = ?lane,
@@ -1076,6 +1108,7 @@ fn run_lane<T: Send + 'static>(
                 key = %spec.key,
                 elapsed_ms = elapsed.as_millis() as u64,
                 budget_ms = spec.budget.as_millis() as u64,
+                suppressed,
                 "factory job over budget"
             );
         }
@@ -1118,6 +1151,19 @@ mod tests {
             generation,
             budget: Duration::from_millis(100),
         }
+    }
+
+    /// A QueueSelect that always takes ~200 ms of its 100 ms budget, polled
+    /// every second, logs once a minute with the count it held back.
+    #[test]
+    fn over_budget_log_admits_a_kind_once_per_interval() {
+        let mut log = OverBudgetLog::default();
+        let start = Instant::now();
+        let admitted: Vec<_> = (0..=120)
+            .filter_map(|second| log.admit("QueueSelect", start + Duration::from_secs(second)))
+            .collect();
+        assert_eq!(admitted, [0, 59, 59]);
+        assert_eq!(log.admit("DirectorSnapshot", start), Some(0), "kinds are counted apart");
     }
 
     fn wait_for<T: Send + 'static>(runtime: &JobRuntime<T>, count: usize) -> Vec<JobResult<T>> {

@@ -327,10 +327,16 @@ fn poll_spawn_queue(
         Some(mut pending) => {
             // Rows this poll just took are not stalled.
             pending.retain(|row| !requests.iter().any(|taken| taken.id == row.id));
-            super::queue_and_events::stalled_spawn_requests(&pending, chrono::Utc::now(),
+            let now = chrono::Utc::now();
+            super::queue_and_events::stalled_spawn_requests(&pending, now,
                 chrono::Duration::seconds(super::queue_and_events::SPAWN_QUEUE_STALL_AGE_SECS), &request.reported)
                 .into_iter().map(|row| {
                     let target = row.factory_session.as_deref().unwrap_or("(unscoped)");
+                    if super::queue_and_events::spawn_request_orphaned(row, &request.session, now,
+                        |name| crate::ui::factory::metadata_path(name).exists())
+                    {
+                        return (row.id, drop_orphaned_spawn_request(request, row.id, row.action.as_str(), target));
+                    }
                     let detail = format!("Spawn request {} ({}) has been queued since {} without being dequeued. It targets factory session '{}' while this daemon is session '{}'. No worker will start for it until a daemon for that session drains it.", row.id, row.action.as_str(), row.created_at.to_rfc3339(), target, request.session);
                     tracing::warn!(request_id = row.id, "cas-2702: spawn request stalled in the queue without being dequeued");
                     append_spawn_audit(&request.cas_dir, &request.session, Some(row.id), None, "dequeue", "stalled", &detail);
@@ -340,6 +346,25 @@ fn poll_spawn_queue(
         None => Vec::new(),
     };
     Some(Ok(SpawnBatch { requests, stalled }))
+}
+
+/// Mark a row for an ended session processed, so no later daemon start
+/// reports it again.
+fn drop_orphaned_spawn_request(request: &SpawnPollRequest, id: i64, action: &str, target: &str) -> String {
+    let cas_dir = request.cas_dir.clone();
+    let dropped = super::jobs::on_writer(SPAWN_QUEUE_POLL, move || {
+        super::prompt_queue_jobs::job_thread_spawn_queue(&cas_dir)
+            .and_then(|queue| Ok(queue.mark_processed(id)?))
+            .map_err(|error| error.to_string())
+    })
+    .map_err(|error| error.to_string())
+    .and_then(|dropped| dropped);
+    let (outcome, detail) = match dropped {
+        Ok(()) => ("cancelled", format!("Spawn request {id} ({action}) dropped: its factory session '{target}' has ended, so no daemon will dequeue it.")),
+        Err(error) => ("stalled", format!("Spawn request {id} ({action}) targets ended factory session '{target}'; dropping it failed: {error}")),
+    };
+    append_spawn_audit(&request.cas_dir, &request.session, Some(id), None, "dequeue", outcome, &detail);
+    detail
 }
 
 pub(crate) const WAKE_GATE_READ: &str = "WakeGateRead";

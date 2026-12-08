@@ -1383,6 +1383,9 @@ pub struct FactoryApp {
     /// Target retirement and worktree removal run independently of control and delivery.
     /// Names remain reserved until these results have been applied.
     worktree_cleanup_jobs: Vec<render_and_ops::epic_workers::WorkerCleanupJob>,
+    /// Modification time of the cleanup queue as of the last pass that left
+    /// nothing to retry. An unchanged queue is not reopened on the next tick.
+    worker_cleanup_queue_settled: Option<std::time::SystemTime>,
     /// Index of the currently selected worker tab (0-based, used in tabbed mode)
     pub selected_worker_tab: usize,
     /// Use tabbed worker view instead of side-by-side (config preference)

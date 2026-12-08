@@ -22,7 +22,7 @@ Address fixture contract hints when running changed tests. Follow [the real
 producer](../../cas-writing-tests/references/mocking.md#choose-the-boundary)
 before fixing a cast or untyped mock. Add the fixture and producer source locations
 to the existing proof when they matter to the result, using the same evidence as
-[Fake seams](../../cas-qa-craft/references/verifier-evidence-gate.md#fake-seams).
+[Fake seams](../../cas-qa-craft/references/release-quality-review.md#lenses).
 A hint is not a verdict and does not request another review.
 
 Before rewording user-facing text, grep the tests for the old wording. Measure

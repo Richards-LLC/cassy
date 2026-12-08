@@ -441,7 +441,7 @@ fn receipt_drift(repo: &Path, qa: &QaConfig, receipt: &cas_store::QaBatchReceipt
     Some(crate::qa_pass::rendered_surface_paths(qa, &paths))
 }
 
-// gate-audit[has_production_waiver]: selector Revalidates the G-94 waiver already issued and logged for this exact source, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
+// gate-audit[has_production_waiver]: selector Revalidates the production waiver already issued and logged for this exact source, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
 pub(crate) fn admit_scoped(
     root: &Path, repo: &Path, candidate: &ProductionCandidate, candidate_sha: Option<&str>, waiver_task: Option<&str>,
     scope: &[(String, String)],

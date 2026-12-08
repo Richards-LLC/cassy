@@ -3012,7 +3012,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
             let root = crate::store::init_cas_dir(dir.path()).unwrap();
             std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
             super::super::tests::commit_file(repo, "README.md", "base\n", "base");
-            std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nmode = 'batch'\nevidence_gate = false\nindependent_pass = false\n").unwrap();
+            std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nmode = 'batch'\nevidence_gate = false\n").unwrap();
             env.set("CAS_ROOT", &root);
             env.set("CAS_AGENT_ROLE", "worker");
             env.set("CAS_FACTORY_MODE", "1");

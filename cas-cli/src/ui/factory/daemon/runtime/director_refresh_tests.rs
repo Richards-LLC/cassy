@@ -2272,7 +2272,6 @@ fn idle_worker_with_task(
             task_title: "running".into(),
             task_status: cas_types::TaskStatus::InProgress,
             close_rejected_reason: Some("proof required".into()),
-            pending_qa: None,
         }),
     }
 }

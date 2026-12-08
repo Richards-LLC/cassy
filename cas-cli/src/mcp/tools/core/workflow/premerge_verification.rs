@@ -3322,7 +3322,7 @@ pub(crate) mod tests {
         let base = commit_file(repo, ".gitignore", ".cas/\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/w"]);
         let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n[qa]\nevidence_gate=false\nindependent_pass=false\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n[qa]\nevidence_gate=false\n").unwrap();
         let core = CasCore::with_daemon(root.clone(), None, None);
         let worker = Agent::new_with_role("worker-id".into(), "w".into(), AgentRole::Worker);
         let owner = Agent::new_with_role("owner-id".into(), "owner".into(), AgentRole::Supervisor);

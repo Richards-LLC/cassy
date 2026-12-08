@@ -1389,16 +1389,12 @@ fn delivery_range_before_and_after_merge() {
         range_paths(&fx.repo, &from, &to).unwrap(),
         vec!["ui.tsx".to_string()]
     );
-    assert_eq!(
-        crate::qa_pass::integrated_paths(&fx.repo, &tip, "main", None).unwrap(),
-        vec!["ui.tsx".to_string()]
-    );
     let integration = git_ok(&fx.repo, &["rev-parse", "HEAD"]);
     let integration_range = delivery_range(&fx.repo, &integration, "main", None).unwrap();
 
     // cas-a173: a squash is itself on the target's first-parent chain.
     // A later docs merge must not replace its app.css delivery with an empty
-    // content range (independent QA) or the docs delta (evidence bundles).
+    // content range or the docs delta.
     git_ok(&fx.repo, &["checkout", "-q", "-b", "factory/squash"]);
     commit(&fx.repo, "app.css", 15);
     git_ok(&fx.repo, &["checkout", "-q", "main"]);
@@ -1411,12 +1407,9 @@ fn delivery_range_before_and_after_merge() {
     git_ok(&fx.repo, &["merge", "-q", "--no-ff", "docs", "-m", "merge docs"]);
     let (from, to) = delivery_range(&fx.repo, &squash, "main", None).unwrap();
     assert_eq!(
-        (
-            crate::qa_pass::integrated_paths(&fx.repo, &squash, "main", None),
-            range_paths(&fx.repo, &from, &to),
-        ),
-        (Some(vec!["app.css".to_string()]), Some(vec!["app.css".to_string()])),
-        "both QA gates must measure the squash delivery itself"
+        range_paths(&fx.repo, &from, &to),
+        Some(vec!["app.css".to_string()]),
+        "the evidence gate must measure the squash delivery itself"
     );
     // cas-420af: a fast-forward can integrate an entire delivery, rather
     // than one squash. Its recorded base must retain all three commits even
@@ -1435,22 +1428,11 @@ fn delivery_range_before_and_after_merge() {
     commit(&fx.repo, "later.rs", 6);
     let (from, to) = delivery_range(&fx.repo, &ff_head, "main", Some(&ff_base)).unwrap();
     assert_eq!(
-        (
-            crate::qa_pass::integrated_paths(&fx.repo, &ff_head, "main", Some(&ff_base)),
-            range_paths(&fx.repo, &from, &to),
-        ),
-        (
-            Some(vec!["first.html".into(), "second.css".into(), "third.md".into()]),
-            Some(vec!["first.html".into(), "second.css".into(), "third.md".into()]),
-        ),
-        "both QA gates must retain the whole FF delivery from recorded base {ff_base}"
+        range_paths(&fx.repo, &from, &to),
+        Some(vec!["first.html".into(), "second.css".into(), "third.md".into()]),
+        "the evidence gate must retain the whole FF delivery from recorded base {ff_base}"
     );
     assert_eq!(delivery_range(&fx.repo, &integration, "main", Some(&base)), Some(integration_range));
-    assert_eq!(
-        crate::qa_pass::integrated_paths(&fx.repo, &tip, "main", None).unwrap(),
-        vec!["ui.tsx".to_string()],
-        "the ordinary merged delivery keeps its content range"
-    );
 }
 
 #[test]
@@ -2832,21 +2814,6 @@ fn identical_tree_merge_accepts_repaired_ledger_without_reexecuting_gh1395() {
     ).expect("the original execution covers the identical merged tree");
     assert_eq!(std::fs::read(fx.bundle_dir().join("trace.zip")).unwrap(), original_trace);
     assert_eq!(std::fs::read(fx.bundle_dir().join("receipt.webm")).unwrap(), original_receipt);
-
-    // The implementer bundle does not silently approve the independent QA
-    // round at B. Carrying A's verdict remains a separate logged operation.
-    let mut task = cas_types::Task::new(TASK.into(), "Reviewed delivery".into());
-    task.demo_statement = "Reviewed flow works".into();
-    let now = chrono::Utc::now();
-    let pass = cas_types::QaPass {
-        id: "qapass-A".into(), task_id: TASK.into(), round: 1,
-        implementer_agent_id: "worker".into(), branch: "delivery".into(),
-        bound_head: executed.clone(), qa_task_id: Some("qa-A".into()),
-        reviewer_agent_id: Some("reviewer".into()), state: cas_types::QaPassState::Passed,
-        summary: Some("reviewed A".into()), issues_json: None, ledger_path: None,
-        issuer_agent_id: None, requested_at: now, deadline_at: now, resolved_at: Some(now),
-    };
-    assert!(crate::qa_pass::merge_gate(&task, &crate::config::QaConfig::default(), &[pass], &fx.head).is_err());
 
     let merged = fx.head.clone();
     git_ok(&fx.repo, &["checkout", "-q", "--orphan", "unrelated"]);

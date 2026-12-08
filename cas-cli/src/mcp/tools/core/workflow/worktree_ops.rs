@@ -2433,9 +2433,6 @@ impl CasCore {
         if local.as_deref() == Some(pushed.as_str()) {
             return Ok(None);
         }
-        // The approved pushed tip merges whatever the worker's branch holds. A worker that
-        // kept working while parked has its local-only commits and dirty files moved to a
-        // side branch, and is told, rather than blocking the merge.
         if git.resolve_commit(&pushed).is_none() {
             git.fetch_branch(branch).map_err(|error| format!("Cannot fetch {branch}: {error}"))?;
         }
@@ -2443,13 +2440,27 @@ impl CasCore {
         let checkout = checkouts.iter()
             .find(|checkout| checkout.branch.as_deref() == Some(branch) && checkout.path.exists())
             .map(|checkout| checkout.path.as_path());
+        let local_only = local.as_deref().is_some_and(|tip| !git.is_ancestor(tip, &pushed));
+        // Only a parked delivery whose pushed tip is the approved one merges over a worker
+        // that kept working: its local-only commits and dirty files move to a side branch,
+        // and the worker is told. Any other mismatch still refuses.
+        let approved = task.status == cas_types::TaskStatus::AwaitingMerge
+            && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
+            && task.deliverables.factory_branch_anchor.as_deref().is_none_or(|anchor| anchor == pushed);
+        if !approved {
+            if local_only {
+                return Err(crate::gates::tag("G-59", format!("Local {branch} contains work absent from its pushed tip")));
+            }
+            if let Some(path) = checkout {
+                return Err(crate::gates::tag("G-59", format!("Local {branch} is checked out at {}; pull the worker checkout before merging", path.display())));
+            }
+        }
         let dirty = match checkout {
             Some(path) => git.classify_dirty_status(path)
                 .map(|dirty| dirty.is_blocked() || !dirty.warnings.is_empty())
                 .map_err(|error| format!("Cannot inspect {}: {error}", path.display()))?,
             None => false,
         };
-        let local_only = local.as_deref().is_some_and(|tip| !git.is_ancestor(tip, &pushed));
         if let Some(tip) = local.as_deref().filter(|_| local_only || dirty) {
             let side = format!("preserved/{branch}-{}", &tip[..tip.len().min(8)]);
             let preserved = (|| -> Result<(), String> {
@@ -9013,6 +9024,7 @@ mod cas_6b42_peer_delivery_tests {
         task.status = TaskStatus::AwaitingMerge;
         task.assignee = Some("worker".into());
         task.deliverables.parked_branch = Some("factory/worker".into());
+        task.deliverables.factory_branch_anchor = Some(pushed.clone());
 
         assert_eq!(core.parked_merge_source_for_task(&repo, "factory/worker", &task, None), Ok(None));
 
@@ -9420,11 +9432,6 @@ mod cas_6b42_peer_delivery_tests {
             )).unwrap();
             let merge = || core.worktree_merge(branch, false, Some(&task.id), false, None, false, None);
             let target_before = git(&repo, &["rev-parse", "main"]);
-            git(&repo, &["worktree", "add", "-q", checkout.to_str().unwrap(), branch]);
-            let private = merge().await.expect_err("a live checkout with unpublished work must refuse");
-            assert_eq!(private.code, rmcp::model::ErrorCode::INVALID_PARAMS);
-            assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), local);
-            git(&repo, &["worktree", "remove", checkout.to_str().unwrap()]);
             git(&repo, &["branch", "-D", branch]);
 
             std::fs::write(publisher.join("startup.rs"), "unparked remote change\n").unwrap();

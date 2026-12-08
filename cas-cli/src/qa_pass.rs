@@ -18,13 +18,14 @@ pub use github_gate::github_merge_refusal;
 /// Label carried by every Cassy-created QA work item.
 pub const QA_PASS_LABEL: &str = "qa-pass";
 
-/// Why a delivery needs the independent pass (empty when it does not).
+/// Why a delivery is user-facing (empty when it is not).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QaEligibility {
     pub reasons: Vec<String>,
 }
 
 impl QaEligibility {
+    #[cfg(test)]
     pub fn is_eligible(&self) -> bool {
         !self.reasons.is_empty()
     }

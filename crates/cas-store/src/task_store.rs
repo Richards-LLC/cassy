@@ -107,6 +107,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_origin_project ON tasks(origin_project);
+-- Assignee lookups match COLLATE NOCASE; the plain assignee index cannot serve them.
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee_nocase ON tasks(assignee COLLATE NOCASE);
 
 -- Store-owned generations and receipts let callers couple external durable
 -- intent to a task mutation without teaching this layer about an outbox.

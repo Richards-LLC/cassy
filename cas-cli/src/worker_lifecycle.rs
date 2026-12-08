@@ -160,13 +160,41 @@ fn retire(root: &Path, worker: &Agent, task: &Task) -> crate::Result<()> {
 }
 
 pub(crate) fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
-    let tasks = crate::store::open_task_store(root)?.list(None)?;
     let agents = crate::store::open_agent_store(root)?;
-    for worker in agents.list(None)?.into_iter().filter(|agent| {
-        agent.role == AgentRole::Worker
-            && agent.factory_session.as_deref() == Some(session)
-            && agent.is_alive()
-    }) {
+    let workers: Vec<_> = agents
+        .list(None)?
+        .into_iter()
+        .filter(|agent| {
+            agent.role == AgentRole::Worker
+                && agent.factory_session.as_deref() == Some(session)
+                && agent.is_alive()
+        })
+        .collect();
+    if workers.is_empty() {
+        return Ok(());
+    }
+    // Read only the live workers' tasks this pass acts on, never the backlog.
+    let store = crate::store::open_task_store(root)?;
+    let mut owners: Vec<&str> = workers.iter().flat_map(|w| [w.name.as_str(), w.id.as_str()]).collect();
+    owners.sort_unstable();
+    owners.dedup();
+    let mut ids = store.ids_by_assignees_and_statuses(
+        &owners,
+        &[TaskStatus::Closed, TaskStatus::Cancelled, TaskStatus::InProgress, TaskStatus::Blocked],
+    )?;
+    ids.extend(workers.iter().filter_map(|w| w.metadata.get(TASK_BINDING).cloned()));
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    let mut tasks = Vec::with_capacity(ids.len());
+    for id in ids {
+        match store.get(&id) {
+            Ok(task) => tasks.push(task),
+            Err(cas_store::StoreError::TaskNotFound(_) | cas_store::StoreError::NotFound(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    tasks.sort_by(|a, b| a.priority.cmp(&b.priority).then(b.created_at.cmp(&a.created_at)));
+    for worker in workers {
         let assigned: Vec<_> = tasks
             .iter()
             .filter(|task| {

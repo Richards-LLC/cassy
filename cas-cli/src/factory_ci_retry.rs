@@ -31,9 +31,8 @@ pub(crate) struct Retry {
     /// forever or acquire a new lease every time the daemon reads them.
     #[serde(default)]
     pub armed_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// cas-fef6: the cancelled check runs this intent already re-ran, once.
-    /// Empty until a rerun was requested; those checks stay the latest result
-    /// until the rerun's own check runs appear.
+    /// Cancelled checks for which this intent already requested one replacement.
+    /// They can remain the latest checks until the new run appears.
     #[serde(default)]
     pub ci_rerun: Vec<u64>,
     #[serde(default)]
@@ -116,8 +115,8 @@ pub(crate) enum CiStatus {
     Red,
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
-    /// `repo`, and the ids of the cancelled `checks` they hold.
-    Cancelled { repo: String, runs: Vec<String>, checks: Vec<u64> },
+    /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
+    Cancelled { sha: String, repo: String, runs: Vec<String>, checks: Vec<u64> },
     Stopped(String),
 }
 
@@ -133,6 +132,19 @@ fn git(repo: &Path, args: &[&str]) -> Result<String> {
         output.status
     );
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn has_factory_lane_ci(repo: &Path, sha: &str) -> bool {
+    git(repo, &["show", &format!("{sha}:.github/workflows/lane.yml")])
+        .ok()
+        .and_then(|workflow| serde_yaml::from_str::<serde_yaml::Value>(&workflow).ok())
+        .is_some_and(|workflow| {
+            let push = &workflow["on"]["push"];
+            push.as_mapping().is_some_and(|filters| filters.len() == 1)
+                && push["branches"].as_sequence().is_some_and(|branches| {
+                    branches.len() == 1 && branches[0].as_str() == Some("factory/**")
+                })
+        })
 }
 
 fn source_matches(request: &Retry) -> Result<bool> {
@@ -349,8 +361,8 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
     Ok(())
 }
 
-/// Record the one rerun (and the checks it replaces) before requesting it, so a
-/// crash can never repeat it. False when a newer supervisor intent replaced this one.
+/// Remember which cancelled checks the replacement covers. False when a newer
+/// supervisor intent replaced this one.
 fn mark_rerun(root: &Path, request: &Retry, checks: &[u64]) -> Result<bool> {
     let dir = directory(root);
     let path = dir.join(format!("{}.json", request.task));
@@ -552,12 +564,32 @@ async fn attempt(
     let lane = request.fast_lane.then(|| crate::fast_lane::configured(root)).flatten();
     match retry_ci_status(lane.as_ref(), &request.sha, &request.target, &request.repo, &request.ci_sha) {
         CiStatus::Pending => return Ok(false),
-        // cas-fef6: a lane job that hits its timeout reports `cancelled`, and
-        // nothing replaces it. Re-run it once and keep waiting while the
-        // original cancelled checks are still the latest; stop only when a
-        // check the rerun created is cancelled too.
-        CiStatus::Cancelled { repo, runs, checks } => {
+        CiStatus::Cancelled { sha, repo, runs, checks } => {
             if request.ci_rerun.is_empty() {
+                let worker = task.as_ref()
+                    .filter(|_| !request.fast_lane)
+                    .and_then(|_| request.branch.strip_prefix("factory/"))
+                    .filter(|worker| !worker.starts_with("candidate/"));
+                if let Some(worker) = worker
+                    && has_factory_lane_ci(&request.repo, &sha)
+                {
+                    source?;
+                    use crate::worktree::git::{GitOperations, TargetPushOutcome};
+                    let candidate = format!("factory/candidate/{worker}/{sha}");
+                    let git = GitOperations::new(request.repo.clone());
+                    let outcome = git.publish_pinned_source_to_origin(
+                        &candidate,
+                        &sha,
+                        Duration::from_secs(120),
+                    );
+                    if matches!(outcome, TargetPushOutcome::Pushed { .. } | TargetPushOutcome::AlreadyCurrent { .. }) {
+                        // Retrying the same ref and SHA is a no-op on origin.
+                        mark_rerun(root, request, &checks)?;
+                        return Ok(false);
+                    }
+                    notice(&format!("candidate CI for {sha} could not be published ({})", outcome.push_state_label()), false)?;
+                    return Ok(true);
+                }
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }

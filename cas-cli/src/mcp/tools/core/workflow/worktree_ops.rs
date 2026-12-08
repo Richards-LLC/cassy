@@ -192,11 +192,13 @@ pub(crate) fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, s
                 return CiStatus::Stopped(crate::factory_ci_retry::CI_CANCELLED_STOP.into());
             };
             let output = fetch_branch_ci(sha, cwd, &repo, &binary);
-            let (runs, checks) = cancelled_workflow_runs(&output);
+            let (runs, checks) = cancelled_workflow_runs(&output, |run_id| {
+                workflow_run_cancelled(run_id, cwd, &repo, &binary)
+            });
             if runs.is_empty() {
                 CiStatus::Stopped(crate::factory_ci_retry::CI_CANCELLED_STOP.into())
             } else {
-                CiStatus::Cancelled { repo, runs, checks }
+                CiStatus::Cancelled { sha: sha.clone(), repo, runs, checks }
             }
         }
         BranchCiState::Pending { .. } | BranchCiState::CodePending { .. } => CiStatus::Pending,
@@ -633,12 +635,8 @@ fn covering_code_ci(
         .find(|state| covers(state))
 }
 
-/// cas-c59e: the lane's concurrency group cancels a commit's run when a newer push
-/// starts, so once the tip's run has finished, a code commit's cancelled jobs will
-/// never finish or rerun. That is not pending; judge what the run did prove. A docs
-/// tip proves nothing about the code, so with no passed code check this needs the
-/// same override as docs-only success. `None` when nothing was superseded, or a job
-/// is still running in a run that was not cancelled.
+/// A green docs tip cannot replace cancelled code checks. Reuse code evidence
+/// from settled checks or wait for a replacement when no code check passed.
 fn superseded_code_ci(
     branch: &str,
     sha: &str,
@@ -677,9 +675,10 @@ fn superseded_code_ci(
     Some(match classify_branch_ci_response(branch, sha, remaining) {
         state @ BranchCiState::Red { .. } => state,
         state @ BranchCiState::Green { .. } if executed_code_check => state,
-        _ => BranchCiState::UnvalidatedCode {
+        _ => BranchCiState::CodePending {
             sha: sha.to_string(),
-            reason: "a newer push cancelled its CI run before any code check passed".to_string(),
+            url: None,
+            waiting_for_rerun: true,
         },
     })
 }
@@ -697,7 +696,7 @@ fn check_run_workflow_id(run: &serde_json::Value) -> Option<&str> {
 
 /// Workflow runs, and the ids of their cancelled check runs, for the checks
 /// whose every run at this commit was cancelled.
-fn cancelled_workflow_runs(output: &GhApiOutput) -> (Vec<String>, Vec<u64>) {
+fn cancelled_workflow_runs(output: &GhApiOutput, run_cancelled: impl Fn(&str) -> bool) -> (Vec<String>, Vec<u64>) {
     let parsed: Option<serde_json::Value> =
         output.success.then(|| serde_json::from_slice(&output.stdout).ok()).flatten();
     let Some(runs) = parsed.as_ref().and_then(|value| value.get("check_runs")).and_then(serde_json::Value::as_array) else {
@@ -706,11 +705,13 @@ fn cancelled_workflow_runs(output: &GhApiOutput) -> (Vec<String>, Vec<u64>) {
     let (latest, _) = select_latest_check_runs(runs);
     let (mut ids, mut checks): (Vec<String>, Vec<u64>) = Default::default();
     for run in runs {
-        let replaced = latest.iter().any(|kept| kept.get("name") == run.get("name") && run.get("name").is_some());
+        let replaced = latest.iter().any(|kept| !std::ptr::eq(*kept, run)
+            && kept.get("name") == run.get("name") && run.get("name").is_some());
         if !replaced
-            && run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")
             && let Some(id) = check_run_workflow_id(run)
             && let Some(check) = run.get("id").and_then(serde_json::Value::as_u64)
+            && (run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")
+                || check_run_unfinished(run) && run_cancelled(id))
         {
             if !ids.iter().any(|known| known == id) {
                 ids.push(id.to_string());
@@ -6906,12 +6907,11 @@ mod tests {
         }
     }
 
-    /// cas-c59e: a newer push cancels the code commit's lane run, and the docs tip
-    /// runs Docs Lint only. Nothing can finish at that commit any more, so it is not
-    /// pending. What the cancelled run did prove decides; the docs tip proves nothing.
+    /// A docs tip can reuse completed code evidence. With only cancelled code
+    /// checks the merge stays pending until the replacement supplies a verdict.
     #[cfg(unix)]
     #[test]
-    fn cancelled_code_run_under_a_green_docs_tip_is_not_pending_cas_c59e() {
+    fn cancelled_code_run_under_a_green_docs_tip_waits_for_validation() {
         let mut env = crate::test_support::TestEnvGuard::new();
         let job = |name: &str, status: &str, conclusion: Option<&str>| serde_json::json!({
             "name": name, "status": status, "conclusion": conclusion,
@@ -6923,8 +6923,8 @@ mod tests {
         for (jobs, workflow_conclusion, expected) in [
             // The incident: one job passed; GitHub still lists another as running.
             (vec![validated.clone(), lingering.clone()], "\"cancelled\"", "green"),
-            (vec![cancelled], "\"cancelled\"", "unvalidated"),
-            (vec![lingering.clone()], "\"cancelled\"", "unvalidated"),
+            (vec![cancelled], "\"cancelled\"", "replacement"),
+            (vec![lingering.clone()], "\"cancelled\"", "replacement"),
             // That job's own run is still going, so this is genuinely pending.
             (vec![validated, lingering], "null", "pending"),
         ] {
@@ -6941,8 +6941,8 @@ mod tests {
                     assert!(matches!(&state, BranchCiState::Green { sha, .. } if *sha == code_sha), "{state:?}");
                     assert_eq!(admit_branch_ci(&state), Ok(()));
                 }
-                "unvalidated" => {
-                    assert!(matches!(state, BranchCiState::UnvalidatedCode { .. }));
+                "replacement" => {
+                    assert!(matches!(state, BranchCiState::CodePending { waiting_for_rerun: true, .. }));
                     assert!(admit_branch_ci(&state).is_err());
                 }
                 _ => {
@@ -6970,7 +6970,7 @@ mod tests {
         for (tip_response, expected) in [
             (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, CiStatus::Pending),
             // cas-fef6: no newer run; the armed retry gets the run to re-run.
-            (r#"{"check_runs":[]}"#, CiStatus::Cancelled { repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
+            (r#"{"check_runs":[]}"#, CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
         ] {
             crate::test_paths::warm_stub(&fake_gh, &format!(
                 "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/cas\"}}'; exit 0; fi\ncase \"$4\" in\n*/{code_sha}/check-runs) printf '%s\\n' '{cancelled}' ;;\n*/{tip}/check-runs) printf '%s\\n' '{tip_response}' ;;\n*) exit 97 ;;\nesac\n"
@@ -7045,17 +7045,21 @@ mod tests {
                 _ => {}
             }
         }
-        for (checks, expected) in [
-            (incident, CiStatus::Green),
-            (fan_in_cancelled, CiStatus::Cancelled {
-                repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
-            }),
+        for (checks, green) in [
+            (incident, true),
+            (fan_in_cancelled, false),
         ] {
             let (repo, code_sha, _tip) = delivery_ci_fixture_with(true, &checks.to_string(), "");
             env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
             let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
-            assert_eq!(admit_branch_ci(&state).is_ok(), expected == CiStatus::Green, "{state:?}");
-            assert_eq!(super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha), expected);
+            assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
+            let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
+            let expected = if green { CiStatus::Green } else {
+                CiStatus::Cancelled {
+                    sha: code_sha, repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
+                }
+            };
+            assert_eq!(status, expected);
         }
     }
 

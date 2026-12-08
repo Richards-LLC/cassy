@@ -136,33 +136,54 @@ pub(crate) fn journey_evidence_rule() -> String {
         and the capture's cell is the journey's page plus `[step-N]`. It is the only source for a journey that needs live hub \
         state, which a mocked-HTTP sweep cannot reach. SWEEP: the journey's own `runVisualQa` call (the walk_matrix arrays; states \
         step-1 to step-<the journey's registry steps>) into walk/<journey>/visual-qa on the same served origin and build as the \
-        base sweep. A base-sweep frame, a capture from another build, or a row whose id is another journey is not journey evidence.")
+        base sweep. A base-sweep frame, a capture from another build, or a row whose id is another journey is not journey evidence. \
+        FALLBACK: each walk_fallbacks entry is a rendered delivery that selects no walk_journeys entry; it owes its own PASS row, whose id \
+        is that delivery's task id, citing a base-sweep capture of its changed state. A PASS row of any other id does not stand in for it.")
+}
+
+/// What a walk of some deliveries owes: the rendered journeys they select, each with its registry
+/// step count, and the deliveries that select none, each of which owes a changed-state cell of its own.
+#[derive(Default)]
+pub(super) struct Owed {
+    pub(super) journeys: BTreeMap<String, usize>,
+    pub(super) fallbacks: BTreeSet<String>,
+}
+
+impl Owed {
+    fn add(&mut self, delivery: &str, journeys: Vec<(String, usize)>) {
+        if journeys.is_empty() {
+            self.fallbacks.insert(delivery.to_owned());
+        }
+        self.journeys.extend(journeys);
+    }
 }
 
 /// The required walk's build, asset identity, and evidence fields.
-fn requirements(head: &str, assets: Option<&str>, journeys: Option<&BTreeMap<String, usize>>) -> String {
-    let journeys = match journeys {
+fn requirements(head: &str, assets: Option<&str>, owed: Option<&Owed>) -> String {
+    let list = |ids: Option<Vec<&str>>| match ids {
         None => "unresolved".to_owned(),
-        Some(journeys) if journeys.is_empty() => "none".to_owned(),
-        Some(journeys) => journeys.keys().map(String::as_str).collect::<Vec<_>>().join(","),
+        Some(ids) if ids.is_empty() => "none".to_owned(),
+        Some(ids) => ids.join(","),
     };
+    let journeys = list(owed.map(|owed| owed.journeys.keys().map(String::as_str).collect()));
+    let fallbacks = list(owed.map(|owed| owed.fallbacks.iter().map(String::as_str).collect()));
     let assets = match assets {
         Some("") => "none",
         Some(hash) => hash,
         None => "unresolved",
     };
-    format!("walk_build={head} walk_asset_hash={assets} walk_bundle={BATCH_VISUAL_REPORT} walk_sweep={} walk_matrix={} walk_journeys={journeys} walk_journey_evidence={JOURNEY_EVIDENCE_ID}",
+    format!("walk_build={head} walk_asset_hash={assets} walk_bundle={BATCH_VISUAL_REPORT} walk_sweep={} walk_matrix={} walk_journeys={journeys} walk_fallbacks={fallbacks} walk_journey_evidence={JOURNEY_EVIDENCE_ID}",
         BATCH_SWEEP_FLAGS.replace(' ', ","), batch_matrix())
 }
 
-/// The walk a ledger records for a production candidate: the candidate and the rendered journeys
-/// its covered deliveries affect, each with its registry step count. `verification action=batch_receipt`
+/// The walk a ledger records for a production candidate: the candidate and what its covered
+/// deliveries owe (`Owed`). `verification action=batch_receipt`
 /// and `cas qa ledger check` both build and validate it here, so they refuse the same ledgers.
 #[derive(Default)]
 pub(crate) struct Walk {
     pub(super) candidate: Option<(ProductionCandidate, PathBuf)>,
     pub(super) carry: Option<ProductionCarry>,
-    pub(super) journeys: BTreeMap<String, usize>,
+    pub(super) owed: Owed,
     pub(super) template_journeys: BTreeSet<String>,
 }
 
@@ -180,7 +201,7 @@ impl Walk {
         }
         self.candidate = Some((candidate, repo.to_path_buf()));
         self.carry = carry;
-        self.journeys.extend(journeys);
+        self.owed.add(&task.id, journeys);
         let qa = Config::load(root).map_err(|error| error.to_string())?.qa();
         let target = branch(root, repo).ok_or("no production branch")?;
         let paths = delivery_paths(root, repo, task, anchor, &target)?;
@@ -190,7 +211,8 @@ impl Walk {
     }
 
     /// The candidate, assets and carry a strict production ledger attests: a base sweep of the
-    /// walk matrix with a PASS row citing one of its frames, and for each affected journey its own
+    /// walk matrix with a PASS row citing one of its frames, one such row of its own (id: the task
+    /// id) for each delivery that selects no journey, and for each affected journey its own
     /// sweep (`walk/<journey>/`) of the matrix at states `step-1..step-<steps>` with a PASS row for
     /// the journey citing one of its frames. A passing native journey may supply its own frame
     /// instead, bound to the same candidate and observed entry assets. Every route sweep came
@@ -204,7 +226,7 @@ impl Walk {
             return Err(refusal);
         }
         let assets = asset_hash(&repo, &candidate.tree);
-        let required = requirements(head, assets.as_deref(), Some(&self.journeys));
+        let required = requirements(head, assets.as_deref(), Some(&self.owed));
         let mut builds = body.lines().filter_map(|line| line.strip_prefix("build: ")).map(str::trim);
         if builds.next() != Some(head) || builds.next().is_some() {
             return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head} {required}"));
@@ -221,14 +243,18 @@ impl Walk {
                 None => Ok(sweep),
             }
         };
-        let base = swept(&dir, &[None], self.journeys.keys().all(|id| self.template_journeys.contains(id)))?;
-        if passing_rows(&dir, report, &base.captures).is_empty() {
+        let base = swept(&dir, &[None], self.owed.journeys.keys().all(|id| self.template_journeys.contains(id)))?;
+        let cells = passing_rows(&dir, report, &base.captures);
+        if let Some(delivery) = self.owed.fallbacks.iter().find(|delivery| !cells.contains(&delivery.as_str())) {
+            return Err(refused(format!("walk_fallback_missing={delivery} (this delivery selects no walk journey and has no PASS row of its own citing a capture of its changed state from this candidate's base sweep). {}", journey_evidence_rule())));
+        }
+        if cells.is_empty() {
             return Err(refused("at least one PASS row must cite a capture of the changed state from this candidate's browser run".into()));
         }
-        let native = if self.journeys.keys().any(|id| !self.template_journeys.contains(id)) {
+        let native = if self.owed.journeys.keys().any(|id| !self.template_journeys.contains(id)) {
             crate::qa_evidence::batch_journey_captures(&dir, not_before, head).map_err(&refused)?
         } else { Vec::new() };
-        for (journey, steps) in &self.journeys {
+        for (journey, steps) in &self.owed.journeys {
             if self.template_journeys.contains(journey) { continue; }
             if native.iter().any(|(id, capture)| id == journey
                 && passing_rows(&dir, report, std::slice::from_ref(capture)).contains(&journey.as_str())) { continue; }
@@ -301,16 +327,18 @@ pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Re
     }
 }
 
-/// The rendered journeys the deliveries in `scope` affect at `head`, with their step counts: the sweeps its walk owes.
-fn scope_journeys(root: &Path, repo: &Path, scope: &[(String, String)], head: &str) -> Result<BTreeMap<String, usize>, String> {
+/// What the deliveries in `scope` owe a walk at `head`: its sweeps and changed-state cells.
+fn scope_owed(root: &Path, repo: &Path, scope: &[(String, String)], head: &str) -> Result<Owed, String> {
     let branch = branch(root, repo).ok_or("no production branch")?;
     let tasks = open_task_store(root).map_err(|error| error.to_string())?;
-    let mut journeys = BTreeMap::new();
+    let mut owed = Owed::default();
     for (id, anchor) in scope {
         let task = tasks.get(id).map_err(|error| error.to_string())?;
-        journeys.extend(rendered_journeys(root, repo, &task, anchor, &branch, head)?.unwrap_or_default());
+        if let Some(journeys) = rendered_journeys(root, repo, &task, anchor, &branch, head)? {
+            owed.add(id, journeys);
+        }
     }
-    Ok(journeys)
+    Ok(owed)
 }
 
 pub(crate) fn affected(
@@ -421,7 +449,7 @@ pub(crate) fn admit_scoped(
     }
     let named = candidate_sha.unwrap_or(&candidate.source_sha);
     let assets = asset_hash(repo, &candidate.tree);
-    let required = requirements(named, assets.as_deref(), scope_journeys(root, repo, scope, named).ok().as_ref());
+    let required = requirements(named, assets.as_deref(), scope_owed(root, repo, scope, named).ok().as_ref());
     Err(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
         staff the browser walk of this candidate as its own no-code QA task. Its ledger carries `build: {named}`; \
         the report of a sweep run with the walk_sweep flags against this build sits beside the ledger at walk_bundle, \
@@ -503,7 +531,7 @@ fn walked_deliveries(root: &Path, walk: &Task, head: &str) -> Result<Option<(Pat
 pub(crate) fn walk_requirements(root: &Path, walk: &Task, head: &str) -> Option<String> {
     let (repo, scope) = walked_deliveries(root, walk, head).ok()??;
     let assets = asset_hash(&repo, head);
-    Some(requirements(head, assets.as_deref(), scope_journeys(root, &repo, &scope, head).ok().as_ref()))
+    Some(requirements(head, assets.as_deref(), scope_owed(root, &repo, &scope, head).ok().as_ref()))
 }
 
 pub(crate) fn admit_tip(

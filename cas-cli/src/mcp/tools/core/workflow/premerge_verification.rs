@@ -3930,7 +3930,7 @@ pub(crate) mod tests {
             let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
             let sweep = crate::qa_batch::production_tests::write_sweep(repo, &staging);
             let (ledger, artifact) = crate::qa_batch::production_tests::publish_walk(
-                &artifacts, &root, repo, &owner, &parked.id, &staging, Some(&sweep),
+                &artifacts, &root, repo, &owner, &parked.id, &staging, &[(parked.id.as_str(), Some(sweep.as_str()))],
             );
             let recorder = cas_types::Agent::new_with_role("candidate-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor);
             let receipt = crate::qa_batch::prepare_receipt(

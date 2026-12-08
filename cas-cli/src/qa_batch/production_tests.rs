@@ -56,15 +56,18 @@ pub(crate) fn write_sweep(dir: &Path, revision: &str) -> String {
     sweep_of(dir, "http://127.0.0.1:52391", revision, &[None])
 }
 
-/// The text of the ledger a walk of build `build` publishes covering `covering`: citing the sweep
-/// capture `cited`, or a row not run.
-fn walk_text(covering: &str, build: &str, cited: Option<&str>) -> String {
-    let (counts, row) = match cited {
-        Some(path) => ("PASS=1; NOT EXERCISED=0", format!("| M01 | /ranking/ [expanded] | Ranking visible (src/index.html:1) | visible: Ranking | PASS | real-build | {path} | - |")),
-        None => ("PASS=0; NOT EXERCISED=1", "| M01 | /ranking/ [expanded] | Ranking visible (src/index.html:1) | not run | NOT EXERCISED: browser unavailable | real-build | - | - |".into()),
-    };
+/// The text of the ledger a walk of build `build` publishes covering `covering`: a row `(id, cited)`
+/// each, citing the sweep capture `cited` or not run. A rendered delivery that selects no journey owes
+/// the row whose id is its task id.
+fn walk_text(covering: &str, build: &str, rows: &[(&str, Option<&str>)]) -> String {
+    let passed = rows.iter().filter(|(_, cited)| cited.is_some()).count();
+    let matrix: String = rows.iter().map(|(id, cited)| match cited {
+        Some(path) => format!("| {id} | /ranking/ [expanded] | Ranking visible (src/index.html:1) | visible: Ranking | PASS | real-build | {path} | - |\n"),
+        None => format!("| {id} | /ranking/ [expanded] | Ranking visible (src/index.html:1) | not run | NOT EXERCISED: browser unavailable | real-build | - | - |\n"),
+    }).collect();
     format!(
-        "schema: 2\nbuild: {build}\ncovers: {covering}\ncells=1; FAIL=0; {counts}\nlabels: real-build=1\n{}\n{row}\n", crate::qa_ledger::HEADER,
+        "schema: 2\nbuild: {build}\ncovers: {covering}\ncells={n}; FAIL=0; PASS={passed}; NOT EXERCISED={}\nlabels: real-build={n}\n{}\n{matrix}",
+        rows.len() - passed, crate::qa_ledger::HEADER, n = rows.len(),
     )
 }
 
@@ -84,11 +87,11 @@ fn publish_text(
 }
 
 /// The ledger the no-code walk task `owner` publishes in `dir` for build `build`, covering
-/// `covering`: citing the sweep capture `cited`, or a row not run. Its path and artifact id.
+/// `covering`, with these `rows` (see `walk_text`). Its path and artifact id.
 pub(crate) fn publish_walk(
-    artifacts: &cas_store::SqliteArtifactStore, root: &Path, dir: &Path, owner: &Task, covering: &str, build: &str, cited: Option<&str>,
+    artifacts: &cas_store::SqliteArtifactStore, root: &Path, dir: &Path, owner: &Task, covering: &str, build: &str, rows: &[(&str, Option<&str>)],
 ) -> (std::path::PathBuf, String) {
-    publish_text(artifacts, root, dir, owner, &walk_text(covering, build, cited))
+    publish_text(artifacts, root, dir, owner, &walk_text(covering, build, rows))
 }
 
 #[test]
@@ -179,10 +182,10 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         cas_store::record_qa_batch_receipt(&root, &receipt).map_err(|error| error.to_string())?;
         Ok::<_, String>(receipt)
     };
-    let receive_for = |covering: &str, head: &str, build: &str, cited: Option<&str>| {
-        receive_text(covering, head, &walk_text(covering, build, cited), head == build)
+    let receive_for = |covering: &str, head: &str, build: &str, rows: &[(&str, Option<&str>)]| {
+        receive_text(covering, head, &walk_text(covering, build, rows), head == build)
     };
-    let receive = |head: &str, build: &str, cited: Option<&str>| receive_for(&task.id, head, build, cited);
+    let receive = |head: &str, build: &str, cited: Option<&str>| receive_for(&task.id, head, build, &[(task.id.as_str(), cited)]);
     let candidate = production::merge_tree_candidate(repo, &base, &source).unwrap();
     let admit = || production::admit(&root, repo, "main", &candidate, Some(&source), None);
     // cas-fbe2: a raw `gh pr merge` goes through the real pre-tool entry; a `gh` stub reports
@@ -229,7 +232,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         for field in [
             "action=batch_receipt".to_owned(), format!("staging_sha={source}"), format!("walk_build={source}"),
             format!("walk_bundle={}", crate::qa_evidence::BATCH_VISUAL_REPORT), "walk_journeys=none".to_owned(),
-            format!("walk_journey_evidence={}", production::JOURNEY_EVIDENCE_ID),
+            format!("walk_fallbacks={}", task.id), format!("walk_journey_evidence={}", production::JOURNEY_EVIDENCE_ID),
         ] {
             assert!(fields.contains(&field.as_str()), "{field}: {error}");
         }
@@ -276,8 +279,13 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let walked = sweep(&source);
     assert_eq!(code(receive(&source, &source, None).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     assert_eq!(code(receive(&source, &source, Some("unrelated.png")).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    // cas-c706: the delivery selects no journey, so its own row is its changed-state cell. An
+    // unrelated PASS on the same sweep cannot stand in for that row left not exercised.
+    let error = receive_for(&owner.id, &source, &source, &[("M01", Some(walked.as_str())), (task.id.as_str(), None)]).unwrap_err();
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
     // cas-0d3a: a captured PASS row does not make up for a FAIL row beside it, nor for a dropped `build:`.
-    let good = walk_text(&task.id, &source, Some(&walked));
+    let good = walk_text(&task.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
     let failed = good.replace("cells=1; FAIL=0; PASS=1", "cells=2; FAIL=1; PASS=1").replace("real-build=1", "real-build=1, fixture=1")
         + "| M02 | /ranking/ [collapsed] | Ranking hidden (src/index.html:1) | visible: Ranking | FAIL | fixture | - | cas-defect |\n";
     for (text, refusal) in [
@@ -288,7 +296,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     }
     // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
     // task; naming it records the receipt for every delivery the merge carries.
-    let walk_receipt = receive_for(&owner.id, &source, &source, Some(&walked)).unwrap();
+    let walk_receipt = receive_for(&owner.id, &source, &source, &[(task.id.as_str(), Some(walked.as_str()))]).unwrap();
     // The receipt names the walked deliveries, yet the verifier reads the walk owner's receipts to learn it was recorded.
     assert!(production::task_receipts(&root, &owner.id).iter().any(|receipt| receipt["id"] == walk_receipt.id.as_str()));
     admit().unwrap();
@@ -317,7 +325,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert_eq!(waiver_candidate(), Ok(Some(candidate.clone())), "the prepared candidate is bound without regenerating");
     let walked = sweep(&synthetic);
     let receipt = receive(&synthetic, &synthetic, Some(&walked)).unwrap();
-    let (ledger, _) = publish_walk(&artifacts, &root, repo, &owner, &task.id, &synthetic, Some(&walked));
+    let (ledger, _) = publish_walk(&artifacts, &root, repo, &owner, &task.id, &synthetic, &[(task.id.as_str(), Some(walked.as_str()))]);
     std::fs::write(repo.join("functional-only.png"), CAPTURE).unwrap();
     let annotation = serde_json::json!({"frame":walked, "sha256":"0".repeat(64), "verdict":"FAIL",
         "reviewer":"external-reviewer", "design":"hub-web/DESIGN.md", "ux":"confirmation checked",
@@ -454,8 +462,10 @@ fn edit_report(dir: &Path, change: impl Fn(&mut serde_json::Value)) {
 
 /// The result of validating a walk of `head` whose base sweep is served at 52391 and whose one
 /// journey, `journey-a` with two steps, is swept at `origin`; each `edit_*` changes that sweep's report.
+/// The batch also carries delivery `cas-bare`, which selects no journey: `base_row` is the id of the
+/// PASS row citing the base sweep.
 fn validate_walk(
-    repo: &Path, ledger_dir: &Path, head: &str, origin: &str,
+    repo: &Path, ledger_dir: &Path, head: &str, origin: &str, base_row: &str,
     edit_base: impl Fn(&mut serde_json::Value), edit_journey: impl Fn(&mut serde_json::Value),
 ) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(ledger_dir);
@@ -465,12 +475,15 @@ fn validate_walk(
     edit_report(ledger_dir, edit_base);
     edit_report(&sweep_dir, edit_journey);
     let step = format!("walk/journey-a/visual-qa/{}", frame_name(Some("step-1"), 390, 844, "light"));
-    let (body, report) = walk_ledger(head, &[("M01", "/ranking/ [expanded]", base_capture.as_str()), ("journey-a", "/ranking/ [step-1]", step.as_str())]);
+    let (body, report) = walk_ledger(head, &[(base_row, "/ranking/ [expanded]", base_capture.as_str()), ("journey-a", "/ranking/ [step-1]", step.as_str())]);
     let candidate = cas_store::ProductionCandidate { base_sha: head.into(), source_sha: head.into(), tree: head.into() };
     production::Walk {
         candidate: Some((candidate, repo.to_path_buf())),
         carry: None,
-        journeys: std::collections::BTreeMap::from([("journey-a".to_owned(), 2)]),
+        owed: production::Owed {
+            journeys: std::collections::BTreeMap::from([("journey-a".to_owned(), 2)]),
+            fallbacks: std::collections::BTreeSet::from(["cas-bare".to_owned()]),
+        },
         template_journeys: Default::default(),
     }.validate(&repo.join(".cas"), head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
 }
@@ -492,7 +505,7 @@ fn walk_validate_holds_a_sweep_missing_a_matrix_frame_or_from_another_served_can
     let served = "http://127.0.0.1:52391";
     let keep = |_: &mut serde_json::Value| {};
     let walk = |origin: &str, edit_base: &dyn Fn(&mut serde_json::Value), edit_journey: &dyn Fn(&mut serde_json::Value)| {
-        validate_walk(&repo, &ledger_dir, &head, origin, edit_base, edit_journey)
+        validate_walk(&repo, &ledger_dir, &head, origin, "cas-bare", edit_base, edit_journey)
     };
     walk(served, &keep, &keep).unwrap();
     for (result, code, frame) in [
@@ -502,6 +515,10 @@ fn walk_validate_holds_a_sweep_missing_a_matrix_frame_or_from_another_served_can
             "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED", "[step-1] 320x568 dark"),
         (walk(served, &keep, &|report| report["screenshots"].as_array_mut().unwrap().retain(|shot| shot["state"] != "step-2")),
             "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED", "[step-2] 320x568 light"),
+        // cas-c706: the matched journey's PASS and another row's PASS on the base sweep do not
+        // stand in for the unmatched delivery's own changed-state cell.
+        (validate_walk(&repo, &ledger_dir, &head, served, "M01", &keep, &keep),
+            "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED", "walk_fallback_missing=cas-bare"),
         (walk("http://127.0.0.1:52392", &keep, &keep), "PRODUCTION_BATCH_QA_BUILD_MISMATCH", "walk/journey-a ran on"),
         (walk(served, &keep, &|report| report["build"]["sha256"] = "b".repeat(64).into()), "PRODUCTION_BATCH_QA_BUILD_MISMATCH", "walk/journey-a ran on"),
     ] {
@@ -549,7 +566,8 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
         report.rows[1].verdict = verdict;
         production::Walk {
             candidate: Some((cas_store::ProductionCandidate { base_sha: head.clone(), source_sha: head.clone(), tree: head.clone() }, repo.to_path_buf())),
-            carry: None, journeys: BTreeMap::from([("journey-a".into(), 2)]), template_journeys: Default::default(),
+            carry: None, owed: production::Owed { journeys: BTreeMap::from([("journey-a".into(), 2)]), ..Default::default() },
+            template_journeys: Default::default(),
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).unwrap();

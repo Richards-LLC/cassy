@@ -1007,38 +1007,11 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // ========================================================================
-    // INDEPENDENT QA MERGE GUARD (cas-619f)
-    //
-    // Raw `git merge factory/<worker>` is the documented supervisor merge
-    // path, so the "a user-facing delivery cannot merge without an
-    // independent QA pass" rule has to hold here, not only in
-    // `worktree_merge`. Denies only when a parked, QA-bound delivery's
-    // current tip lacks a passed or waived round; everything else is
-    // untouched, and unreadable state fails open to the close backstop.
-    // ========================================================================
-    // gate[H-24 pre-tool]: Independent QA merge (supervisor)
-    if tool_name == "Bash"
-        && crate::harness_policy::is_supervisor(input)
-        && let Some(root) = cas_root
-        && let Some(cmd) = input
-            .tool_input
-            .as_ref()
-            .and_then(|ti| ti.get("command").and_then(|v| v.as_str()))
-        && let Some(refusal) =
-            crate::qa_pass::supervisor_merge_refusal(root, std::path::Path::new(&input.cwd), cmd)
-        && let Some(denial) = refuse(input, Some(root), crate::gates::tag("H-24", refusal), warnings)
-    {
-        return Ok(denial);
-    }
-
     // cas-2ee2 (GH #1023): a pull request merged on GitHub skips both Cassy
     // merge paths, and any agent holding a `gh` token can do it, so the raw
-    // GitHub merge check applies to every role. (The supervisor already got
-    // it through `supervisor_merge_refusal` above.)
-    // gate[H-25 pre-tool]: GitHub raw merge QA (non-supervisor)
+    // GitHub merge check (PR head CI, production receipt) applies to every role.
+    // gate[H-25 pre-tool]: GitHub raw merge (PR CI and production receipt)
     if tool_name == "Bash"
-        && !crate::harness_policy::is_supervisor(input)
         && let Some(root) = cas_root
         && let Some(cmd) = input
             .tool_input
@@ -8923,7 +8896,6 @@ mod workspace_contract_tests {
             "/home/u/.local/bin/cas config set factory.supervisor_only_mcp ''",
             "env -u CLAUDECODE cas config set factory.worker_credential_env GH_TOKEN",
             "bash -c 'cas config set qa.evidence_gate false'",
-            "setsid cas config set qa.independent_pass false",
             "cas config set release.claude_account_allowlist a@example.com",
             "cas config reset slack.transport",
         ] {

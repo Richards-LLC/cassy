@@ -1435,7 +1435,6 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     ineligible = competing.clone();
     ineligible.last_heartbeat -= chrono::Duration::seconds(crate::factory_supervisor_overlap::SUPERVISOR_LIVE_SECS + 1);
     assert!(train_parks::authorize(&owner.cas, &task, &ineligible).is_err());
-    assert!(cas_store::list_qa_passes(&owner.cas,&task.id).unwrap().is_empty());
     assert_eq!(crate::store::open_task_store_local(&owner.cas).unwrap().get(&task.id).unwrap().status,crate::types::TaskStatus::AwaitingMerge);
     assert!(cas_store::get_latest_verification_dispatch(&owner.cas,&task.id).unwrap().is_none());
     let mut unparked = task.clone();

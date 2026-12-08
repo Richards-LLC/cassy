@@ -29,7 +29,6 @@ struct Decisions {
 /// deliveries, recorded with the decision and shown to the operator.
 pub const WAIVES: &[(&str, &str)] = &[
     ("G-56", "a reviewed-drop: reason; the named target commits must still cover every dropped path"),
-    ("G-64", "the independent QA pass for the cited contained commit"),
     ("G-70", "the missing pre-merge approval"),
     // cas-bb45: any delivery of the epic, contained or not.
     ("G-95", "merging or adopting a delivery whose agent belongs to another team member"),

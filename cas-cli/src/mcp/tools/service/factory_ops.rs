@@ -5762,13 +5762,27 @@ impl CasService {
                 outside_scope_worker_count,
             )
         );
-        for (name, observation) in &liveness_rows {
-            if !agents.iter().any(|agent| &agent.name == name) {
+        let not_live: Vec<_> = liveness_rows
+            .iter()
+            .filter(|(name, _)| !agents.iter().any(|agent| &agent.name == name))
+            .collect();
+        if !compact {
+            for (name, observation) in &not_live {
                 output.push_str(&format!("{} | {name}\n", observation.detail()));
             }
         }
         output.push_str(&daemon_health_section);
         output.push_str(&undelivered_section);
+        // cas-cce1: everything above the cut is urgent and stays first; the
+        // compact view puts the live roster here and bounds only what follows.
+        let urgent_len = output.len();
+        if compact && !not_live.is_empty() {
+            let rows: Vec<_> = not_live
+                .iter()
+                .map(|(name, observation)| format!("{name} ({})", observation.state.as_str()))
+                .collect();
+            output.push_str(&format!("Not live ({}): {}\n", rows.len(), rows.join(", ")));
+        }
         if duplicate_registrations_filtered > 0 {
             output.push_str(&format!(
                 "Collapsed {duplicate_registrations_filtered} superseded registry row(s) for: {}\n\n",
@@ -6116,10 +6130,13 @@ impl CasService {
         output.push_str(&peers_section);
         output.push('\n');
 
+        // cas-cce1: rendered apart from `output` so the compact view can put
+        // the live roster right under the scope header, out of the byte bound.
+        let mut workers_section = String::new();
         if workers.is_empty() {
-            output.push_str("Workers: None active\n");
+            workers_section.push_str("Workers: None active\n");
         } else {
-            output.push_str(&format!("Workers ({}):\n", workers.len()));
+            workers_section.push_str(&format!("Workers ({}):\n", workers.len()));
             for agent in workers {
                 let elapsed = (chrono::Utc::now() - agent.last_heartbeat).num_seconds();
                 let since = format!("{elapsed}s ago");
@@ -6706,12 +6723,12 @@ impl CasService {
                     let resets = if usage_limited {
                         worker_usage_reset_lines(agent, transcript_path_for_worker.as_deref(), now)
                     } else { String::new() };
-                    output.push_str(&format!(
+                    workers_section.push_str(&format!(
                         "  liveness: {execution} | {} (heartbeat: {since}){availability}{held_label}{clone_info}{model_info}{context_info}{activity_info}{task_info}{inbox_info}{rehome_info}{resets}\n",
                         agent.name,
                     ));
                 } else {
-                    output.push_str(&format!(
+                    workers_section.push_str(&format!(
                         "  liveness: {execution} | {} (heartbeat: {}){}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n    session: {}\n",
                         &agent.name,
                         since,
@@ -6745,10 +6762,14 @@ impl CasService {
                         crate::mcp::tools::service::opencode_liveness::render_status(
                             opencode_observation.as_ref(),
                         );
-                    output.push_str(opencode_info.trim_start_matches('\n'));
-                    output.push('\n');
+                    workers_section.push_str(opencode_info.trim_start_matches('\n'));
+                    workers_section.push('\n');
                 }
             }
+        }
+
+        if !compact {
+            output.push_str(&workers_section);
         }
 
         // GH #60: spawn lifecycle — which request produced which worker, and
@@ -6776,7 +6797,13 @@ impl CasService {
         output.push_str(&format!("\n{binary_versions}\n"));
         output.push_str(&crate::supervisor_continuity::status_section(&self.inner.cas_root));
         Ok(Self::success(if compact {
-            bounded_tool_summary(&output, "factory action=worker_status full=true")
+            // cas-cce1: live workers are the answer, so they are never cut;
+            // only the context after them is bounded.
+            format!(
+                "{}{workers_section}\n{}",
+                &output[..urgent_len],
+                bounded_tool_summary(&output[urgent_len..], "factory action=worker_status full=true"),
+            )
         } else { output }))
     }
 
@@ -7456,6 +7483,7 @@ impl CasService {
     }
 
     pub(super) async fn coordination_peer_transcript(&self, req: CoordinationRequest) -> Result<CallToolResult, McpError> {
+        use crate::cloud::peer_mailbox::transcript::Refused;
         let root = self.inner.cas_root.clone();
         let sender = self.inner.get_registered_agent_id_read_only()?;
         let output = tokio::task::spawn_blocking(move || {
@@ -7466,8 +7494,11 @@ impl CasService {
                 req.limit.unwrap_or(2),
             )
         }).await.map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
-            .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
-        Ok(Self::success(output))
+            .map_err(|e| match e {
+                Refused::Forbidden(m) => Self::error(ErrorCode::INVALID_REQUEST, m),
+                Refused::Invalid(m) => Self::error(ErrorCode::INVALID_PARAMS, m),
+            })?;
+        Ok(Self::success(output.into_text()))
     }
 
     /// `coordination action=peers` (cas-e477): the live supervisors of this

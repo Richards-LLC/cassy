@@ -32,6 +32,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::BufRead;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +98,7 @@ pub(crate) fn latest_turn_observations(
 ) -> HarnessObservations {
     match cli {
         cas_mux::SupervisorCli::Claude => scan_claude_turns(artifact_path, None, true),
-        cas_mux::SupervisorCli::Codex => scan_codex_turns(artifact_path, None, true),
+        cas_mux::SupervisorCli::Codex => scan_codex_turns(artifact_path),
         cas_mux::SupervisorCli::Grok => scan_grok(artifact_path, None, true),
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
@@ -345,60 +346,55 @@ fn scan_codex_message(
     }
 }
 
-fn scan_codex_turns(
-    path: &Path,
-    after: Option<DateTime<Utc>>,
-    latest: bool,
-) -> HarnessObservations {
+const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
+    "task_started",
+    "turn_started",
+    "task_complete",
+    "turn_complete",
+    "turn_aborted",
+    "\"error\"",
+    "agent_message",
+    "\"assistant\"",
+];
+
+fn scan_codex_turns(path: &Path) -> HarnessObservations {
     let mut observations = HarnessObservations::default();
-    for_each_turn_jsonl(path, latest, |value| {
+    super::worker_liveness::rev_rollout_records(path, CODEX_TURN_RECORD_MARKERS, |value| {
         let Some(at) = json_timestamp(value) else {
-            return;
+            return ControlFlow::Continue(());
         };
-        if after.is_some_and(|floor| at < floor) {
-            return;
-        }
-
         if codex_turn_start_id(value).is_some() {
-            record(
-                &mut observations.wake,
-                ArtifactObservation {
-                    at,
-                    evidence: format!(
-                        "Codex rollout {} contains event_msg.payload.type=task_started/turn_started",
-                        path.display()
-                    ),
-                },
-                latest,
-            );
-            return;
+            observations.wake = Some(ArtifactObservation {
+                at,
+                evidence: format!(
+                    "Codex rollout {} contains event_msg.payload.type=task_started/turn_started",
+                    path.display()
+                ),
+            });
+            return ControlFlow::Break(());
         }
-
-        let wake_at = observations.wake.as_ref().map(|observation| observation.at);
-        if wake_at.is_some_and(|wake_at| at >= wake_at) && codex_is_assistant_reaction(value) {
-            record(
-                &mut observations.reaction,
-                ArtifactObservation {
-                    at,
-                    evidence: format!(
-                        "Codex rollout {} contains an assistant response after the observed turn start",
-                        path.display()
-                    ),
-                },
-                latest,
-            );
+        if observations.reaction.is_none() && codex_is_assistant_reaction(value) {
+            observations.reaction = Some(ArtifactObservation {
+                at,
+                evidence: format!(
+                    "Codex rollout {} contains an assistant response after the observed turn start",
+                    path.display()
+                ),
+            });
         }
-        if let Some(kind) = codex_turn_end_kind(value) {
-            record(
-                &mut observations.completion,
-                ArtifactObservation {
-                    at,
-                    evidence: format!("Codex rollout {} contains {kind}", path.display()),
-                },
-                latest,
-            );
+        if observations.completion.is_none()
+            && let Some(kind) = codex_turn_end_kind(value)
+        {
+            observations.completion = Some(ArtifactObservation {
+                at,
+                evidence: format!("Codex rollout {} contains {kind}", path.display()),
+            });
         }
+        ControlFlow::Continue(())
     });
+    if observations.wake.is_none() {
+        observations.reaction = None;
+    }
     discard_reaction_before_wake(&mut observations);
     discard_completion_before_wake(&mut observations);
     observations
@@ -414,7 +410,7 @@ pub(crate) fn codex_turn_end_kind(value: &Value) -> Option<&str> {
         .filter(|kind| {
             matches!(
                 *kind,
-                "turn_completed" | "task_complete" | "turn_aborted" | "error"
+                "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" | "error"
             )
         })
 }
@@ -991,5 +987,84 @@ mod tests {
         let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
         assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
         assert!(got.reaction.is_none());
+    }
+
+    #[test]
+    fn latest_codex_turn_start_survives_a_rollout_larger_than_the_tail_window() {
+        let temp = tempfile::tempdir().unwrap();
+        let rollout = temp.path().join("rollout.jsonl");
+        let event = |at: &str, kind: &str, turn: &str| {
+            format!(r#"{{"timestamp":"{at}","type":"event_msg","payload":{{"type":"{kind}","turn_id":"{turn}"}}}}"#)
+                .into_bytes()
+        };
+        let tool_output = |output: String| {
+            format!(
+                r#"{{"timestamp":"2026-07-31T20:05:00Z","type":"response_item","payload":{{"type":"function_call_output","call_id":"call_1","output":"{output}"}}}}"#
+            )
+            .into_bytes()
+        };
+        let quoted_start = tool_output(r#"{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}"#.into());
+        let assistant = br#"{"timestamp":"2026-07-31T20:07:00Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}"#.to_vec();
+        let invalid_utf8 = b"\xff\xfe not json".to_vec();
+        let write = |records: &[Vec<u8>]| {
+            let mut bytes = Vec::new();
+            for record in records {
+                bytes.extend_from_slice(record);
+                bytes.push(b'\n');
+            }
+            std::fs::write(&rollout, bytes).unwrap();
+        };
+        let mut records = vec![
+            event("2026-07-31T20:00:00Z", "task_started", "ended"),
+            event("2026-07-31T20:00:10Z", "task_complete", "ended"),
+            event("2026-07-31T20:01:02Z", "task_started", "latest"),
+            invalid_utf8,
+            tool_output("x".repeat(300_000)),
+            tool_output("x".repeat(700_000)),
+            quoted_start,
+            tool_output("x".repeat(300_000)),
+            assistant,
+        ];
+        write(&records);
+        let running = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(running.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
+        assert_eq!(running.reaction.unwrap().at, ts("2026-07-31T20:07:00Z"));
+        assert!(running.completion.is_none());
+
+        records.push(event("2026-07-31T20:08:00Z", "task_complete", "latest"));
+        records.push(tool_output("x".repeat(300_000)));
+        write(&records);
+        let unterminated_start = event("2026-07-31T20:09:00Z", "task_started", "unterminated");
+        let mut file = std::fs::OpenOptions::new().append(true).open(&rollout).unwrap();
+        file.write_all(&unterminated_start).unwrap();
+        let completed = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(completed.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
+        assert_eq!(completed.completion.unwrap().at, ts("2026-07-31T20:08:00Z"));
+    }
+
+    #[test]
+    fn oversized_codex_turn_records_are_classified_at_any_chunk_alignment() {
+        const CHUNK: usize = 256 * 1024;
+        let temp = tempfile::tempdir().unwrap();
+        let rollout = temp.path().join("rollout.jsonl");
+        for end_kind in ["task_complete", "turn_complete", "turn_aborted"] {
+            for bloat in [0, 700_000] {
+                for padding in [0, CHUNK - 1, CHUNK, 100_000] {
+                    let body = "x".repeat(bloat);
+                    let records = [
+                        format!(r#"{{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{{"type":"task_started","turn_id":"latest","extra":"{body}"}}}}"#),
+                        format!(r#"{{"timestamp":"2026-07-31T20:07:00Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{body}"}}]}}}}"#),
+                        format!(r#"{{"timestamp":"2026-07-31T20:08:00Z","type":"event_msg","payload":{{"type":"{end_kind}","turn_id":"latest","last_agent_message":"{body}"}}}}"#),
+                        "p".repeat(padding),
+                    ];
+                    std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
+                    let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+                    let case = format!("{end_kind} bloat {bloat} padding {padding}");
+                    assert_eq!(got.wake.map(|wake| wake.at), Some(ts("2026-07-31T20:01:02Z")), "{case}");
+                    assert_eq!(got.reaction.map(|reaction| reaction.at), Some(ts("2026-07-31T20:07:00Z")), "{case}");
+                    assert_eq!(got.completion.map(|end| end.at), Some(ts("2026-07-31T20:08:00Z")), "{case}");
+                }
+            }
+        }
     }
 }

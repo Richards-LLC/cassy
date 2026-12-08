@@ -232,7 +232,8 @@ impl ServerHandler for CasService {
         async move {
             let start = std::time::Instant::now();
             info!(method = "tools/list", "MCP tools/list START");
-            let tools = self.tool_definitions();
+            let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
+            let tools = super::tool_schema::mark_always_loaded(self.tool_definitions(), &role);
             info!(
                 method = "tools/list",
                 count = tools.len(),
@@ -3772,9 +3773,9 @@ mod tests {
         }
     }
 
-    /// cas-b538: the CLAUDE.md block, these server instructions and the worker
-    /// launch contract name one tool list per role. Each surface's list is
-    /// read back from its rendered text, in order.
+    /// cas-b538: these server instructions and the worker launch contract name
+    /// one tool list per role. Each surface's list is read back from its
+    /// rendered text, in order.
     #[test]
     fn every_surface_names_the_same_role_tool_lists() {
         use cas_types::tool_contract::{SUPERVISOR_TOOLS, WORKER_TOOLS};
@@ -3784,14 +3785,6 @@ mod tests {
                 .map(|rest| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
                 .collect()
         };
-
-        let block = crate::cli::build_cas_section();
-        let queries: Vec<Vec<String>> = block
-            .split("ToolSearch(query=\"select:")
-            .skip(1)
-            .map(|rest| prefixed(rest.split('"').next().unwrap_or_default(), "mcp__cas__"))
-            .collect();
-        assert_eq!(queries, [WORKER_TOOLS.to_vec(), SUPERVISOR_TOOLS.to_vec()], "{block}");
 
         let contract = cas_pty::claude_worker_contract("worker-a");
         let load = contract.split(" Load ").nth(1).and_then(|rest| rest.split(';').next()).unwrap_or_default();

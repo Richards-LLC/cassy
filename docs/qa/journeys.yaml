@@ -5248,11 +5248,14 @@ journeys:
   - Revert takes the scene away — the chip's Revert brings back the previous colourway and the frame is gone
   - A scene that stops answering is taken away while the panels stay usable — a scene stuck in an endless loop leaves the conversation list clickable, and after three silent seconds its frame goes and the header says "scene paused"
   - A scene that overruns its frame budget is taken away — a scene that burns most of each second is taken away after three heartbeats and the header says "scene paused"
-  - A scene that navigates itself away is taken away — a scene that sends its own frame to another address is removed on its second load and the header says "scene paused"
-  - A scene navigating after the hello loses its channel even with a pending load and window pongs — a pending foreign load gets no state, signal or ping, and window pongs cannot prevent watchdog removal
-  - The scene receives only the local afternoon bucket — the fixture receives the single fixed v1 local-time signal and the captured afternoon sky is pale
+  - A scene that navigates itself away is taken away — the trusted wrapper blocks the foreign address and the header says "scene paused"
+  - Parsing navigation cannot receive a port or signals at a foreign destination — no foreign request or port reaches the receiver, and the silent frame is removed
+  - Load-handler navigation cannot receive a port or signals at a foreign destination — no foreign request or port reaches the receiver, and the silent frame is removed
+  - The scene receives only an anonymous count and the local afternoon bucket — the nested fixture receives the fixed v1 schemas without names, ids or text
   - A scene posting commands to its parent changes nothing — theme, storage, URL and fleet operations stay unchanged after hostile messages
-  - Evening darkens the sky — the scene receives the local evening bucket and the captured sky darkens
+  - A real status refresh observes the merge and the cat walks — the actual producer drives the nested scene and its animation is captured
+  - Evening changes the sky and reduced motion stills the cat — hidden tabs pause it and reduced motion stills it
+  - Foreign window and port pongs cannot keep a silent scene alive — the watchdog removes the frame despite forged telemetry
   owner_groups:
   - commander_runtime
   - commander_dependencies
@@ -5266,7 +5269,12 @@ journeys:
   - hub-web/src/theme-surface.ts
   - hub-web/src/theme-skin.ts
   - hub-web/src/scene-layer.ts
-  - hub-web/scenes/daylight-sky.html
+  - hub-web/scenes/merge-cat.html
+  - cas-cli/src/hub/scene_wrapper.js
+  - cas-cli/src/hub/scene_wrapper.html
+  - hub-web/e2e/scene-sandbox.spec.ts
+  - cas-cli/src/hub/visual_pages.rs
+  - cas-cli/src/theme/capture.rs
   - hub-web/scenes/claw-clip.html
   - hub-web/scenes/rain-walk.html
   - hub-web/test/scene-channel.ts

@@ -55,6 +55,7 @@ mod error;
 pub mod gateway_key;
 pub mod input_queue;
 pub mod opencode;
+pub mod parity;
 mod pty;
 pub mod store_isolation;
 pub mod violet_env;
@@ -66,18 +67,19 @@ pub use claude_trust::{
 pub use codex_hook_warning::{CapabilityState, CodexCapabilityEvidence, detect_codex_capabilities};
 pub use codex_trust::{
     CODEX_HOOK_REVIEW_FAILURE, CODEX_HOOK_REVIEW_MARKER, CODEX_PRE_TOOL_TIMEOUT_SECS,
-    CODEX_TRUST_TIMEOUT_HINT, CodexHookReadiness, CodexHookTrust, CodexLaunchReadiness,
-    CodexTrustOutcome, codex_home, codex_launch_readiness,
+    CODEX_TRUST_TIMEOUT_HINT, CodexHookHashing, CodexHookIdentity, CodexHookReadiness,
+    CodexHookTrust, CodexLaunchReadiness, CodexTrustOutcome, codex_home, codex_launch_readiness,
     ensure_cas_hooks_trusted, ensure_cas_hooks_trusted_in, ensure_project_trusted,
-    ensure_project_trusted_in, prepare_cas_tool_hooks_in, prepare_codex_project_hooks_in,
+    ensure_project_trusted_in, prepare_cas_tool_hooks_in, prepare_cas_user_hooks_in, prepare_codex_project_hooks_in,
     update_codex_config_locked,
 };
 
 pub use conformance::{
     ConformanceCheck, ConformanceEvidence, ConformanceStatus, Harness, HarnessConformanceReceipt,
     ServingIdentity, ServingRoute, codex_0149_conformance_receipt, codex_0156_conformance_receipt,
-    compare_version_to_pin, grok_0140_conformance_receipt, grok_02114_conformance_receipt,
-    harness_conformance_receipts, opencode_11823_token_plan_conformance_receipt,
+    compare_version_to_pin, grok_01106_conformance_receipt, grok_0140_conformance_receipt,
+    grok_02114_conformance_receipt, harness_conformance_receipts,
+    opencode_11823_token_plan_conformance_receipt,
 };
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};

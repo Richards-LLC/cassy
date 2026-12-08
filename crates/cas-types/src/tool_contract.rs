@@ -13,10 +13,15 @@ pub const WORKER_TOOLS: &[&str] = &["task", "memory", "search", "coordination"];
 /// Cassy MCP tools a factory supervisor loads: the worker set plus `factory`.
 pub const SUPERVISOR_TOOLS: &[&str] = &["task", "memory", "search", "coordination", "factory"];
 
-/// The Claude Code `ToolSearch` query that loads `tools` under `prefix`.
-pub fn toolsearch_query(prefix: &str, tools: &[&str]) -> String {
-    let names: Vec<String> = tools.iter().map(|tool| format!("{prefix}{tool}")).collect();
-    format!("select:{}", names.join(","))
+/// The tools the MCP server publishes as always loaded for `role`
+/// (`CAS_AGENT_ROLE`): a supervisor's set, otherwise the worker set. A client
+/// with tool search starts every other Cassy tool deferred (cas-2c0f).
+pub fn always_loaded_tools(role: &str) -> &'static [&'static str] {
+    if role.eq_ignore_ascii_case("supervisor") {
+        SUPERVISOR_TOOLS
+    } else {
+        WORKER_TOOLS
+    }
 }
 
 /// The worker test rule as a literal, defining [`WORKER_TEST_RULE`]. The H-03

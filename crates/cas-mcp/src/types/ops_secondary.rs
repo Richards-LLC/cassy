@@ -1058,7 +1058,7 @@ pub struct CoordinationRequest {
     pub detail: Option<bool>,
 
     /// Select one peer supervisor; implies detail.
-    #[schemars(description = "peers: supervisor name or name@machine; peer_transcript: own-account supervisor selector")]
+    #[schemars(description = "peers: supervisor name or name@machine; peer_transcript: own-account supervisor selector; a worker names its own supervisor")]
     #[serde(default)]
     pub peer: Option<String>,
 

@@ -4,13 +4,13 @@
  * network and no same origin (cas-cli/src/hub/visual_pages.rs `scene_csp`);
  * this layer is the other half. It keeps the frame inert, tells the scene
  * whether to stand still, go light or pause, and takes the frame away when
- * the scene stops answering, overruns its budget or completes a second load.
+ * the scene stops answering, overruns its budget or navigates itself.
  *
- * First load transfers a document-owned MessagePort with { scene: "hello", version: 1 }.
+ * The trusted wrapper relays a document-owned MessagePort with { scene: "hello", version: 1 }.
  * Commander <-> scene, only through that port (never through the frame's WindowProxy):
  *   Commander: { scene: "state", still, lite, paused, dark } on load and on any change
  *   Commander: { scene: "ping" } every second while the tab is visible
- *   Commander: the fixed v1 local-time bucket below, with no operator activity or text
+ *   Commander: the three fixed v1 SceneSignal shapes below, with no application identifiers or text
  *   scene:     { scene: "pong", frames, work } frames drawn and ms of draw work since the last pong
  */
 import { PHONE_MEDIA_QUERY } from "./viewport";
@@ -20,12 +20,16 @@ export interface SceneOptions {
   still: boolean;
   /** The scene was taken away; the theme says "scene paused". */
   onSuspend: () => void;
+  needsYou?: number;
 }
 
-/** The only signal is ambient local time, which any scene can already read from Date. */
-type SceneSignal = { scene: "signal"; version: 1; type: "time-of-day"; bucket: "morning" | "afternoon" | "evening" | "night" };
+/** Application data is deliberately limited to these three versioned shapes. */
+type SceneSignal =
+  | { scene: "signal"; version: 1; type: "time-of-day"; bucket: "morning" | "afternoon" | "evening" | "night" }
+  | { scene: "signal"; version: 1; type: "merge-landed" }
+  | { scene: "signal"; version: 1; type: "needs-you"; count: number };
 
-export interface SceneLayer { remove(): void }
+export interface SceneLayer { remove(): void; setNeedsYou(count: number): void; mergeLanded(): void }
 
 const PING_MS = 1000;
 /** A scene that has not answered for this long is stuck, not slow. */
@@ -44,13 +48,13 @@ function pong(data: unknown): { frames: number; work: number } | undefined {
   return scene === "pong" && counted(frames) && Number.isSafeInteger(frames) && counted(work) ? { frames, work } : undefined;
 }
 
-export function mountScene(url: string, { still, onSuspend }: SceneOptions): SceneLayer {
+export function mountScene(url: string, { still, onSuspend, needsYou = 0 }: SceneOptions): SceneLayer {
   const root = document.documentElement;
   const frame = document.createElement("iframe");
   frame.className = "scene-frame";
-  // Down twice, as for a visual reply: the attribute here and the hub's CSP sandbox on the response.
-  // No allow-same-origin, popups or top navigation, and the attribute outlives any navigation of the frame.
-  frame.setAttribute("sandbox", "allow-scripts");
+  // Only the fixed, hashed hub wrapper has same-origin. Its inner agent frame
+  // retains allow-scripts alone and an independent deny-network response CSP.
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
   frame.setAttribute("referrerpolicy", "no-referrer");
   frame.setAttribute("allow", "");
   frame.setAttribute("aria-hidden", "true");
@@ -63,15 +67,19 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
   let port: MessagePort | undefined;
   const send = (message: object) => port?.postMessage(message);
   const sendState = () => send({ scene: "state", still: still || motion.matches, lite: phone.matches, paused: document.hidden, dark: root.dataset.scheme === "dark" });
-  let bucket: SceneSignal | undefined;
+  const signal = (message: SceneSignal) => { if (!removed && loads === 1) send(message); };
+  let bucket: SceneSignal & { type: "time-of-day" } | undefined;
   const sendTime = () => {
     if (removed || loads !== 1) return;
     const hour = new Date().getHours();
     const next = hour < 6 || hour >= 22 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
     if (next === bucket?.bucket) return;
     bucket = { scene: "signal", version: 1, type: "time-of-day", bucket: next };
-    send(bucket);
+    signal(bucket);
   };
+  const count = (value: number) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  let waiting = count(needsYou);
+  const sendNeedsYou = () => signal({ scene: "signal", version: 1, type: "needs-you", count: waiting });
 
   let loads = 0, overruns = 0, heardAt = Date.now();
   let removed = false;
@@ -120,7 +128,7 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
   document.addEventListener("visibilitychange", onVisibility);
   motion.addEventListener("change", sendState);
   phone.addEventListener("change", sendState);
-  // A second load means the scene navigated itself somewhere else.
+  // The trusted wrapper must never navigate or reload.
   frame.addEventListener("load", () => {
     if (removed) return;
     if (++loads > 1) { suspend(); return; }
@@ -129,11 +137,21 @@ export function mountScene(url: string, { still, onSuspend }: SceneOptions): Sce
     port = channel.port1;
     port.onmessage = onMessage;
     port.start();
-    frame.contentWindow?.postMessage({ scene: "hello", version: 1 }, "*", [channel.port2]);
+    frame.contentWindow?.postMessage({ scene: "hello", version: 1 }, new URL(url, location.href).origin, [channel.port2]);
     sendState();
     sendTime();
+    sendNeedsYou();
   });
   root.setAttribute("data-scene", "");
   document.body.prepend(frame);
-  return { remove };
+  return {
+    remove,
+    setNeedsYou(value) {
+      const next = count(value);
+      if (waiting === next) return;
+      waiting = next;
+      sendNeedsYou();
+    },
+    mergeLanded() { signal({ scene: "signal", version: 1, type: "merge-landed" }); },
+  };
 }

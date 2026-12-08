@@ -26,7 +26,7 @@ export async function applyFixtureLook(root: HTMLElement, params: URLSearchParam
 
 /** The scene as Commander mounts it, told to hold still; the page waits for its first frame so the photograph has it. */
 async function paintSceneStill(): Promise<void> {
-  mountScene(new URL("preview-scene", window.location.href).href, { still: true, onSuspend: () => undefined });
+  mountScene(new URL("preview-scene/wrapper", window.location.href).href, { still: true, onSuspend: () => undefined });
   const frame = document.querySelector("iframe.scene-frame");
   await new Promise<void>(resolve => { frame?.addEventListener("load", () => resolve(), { once: true }); window.setTimeout(resolve, 3000); });
 }

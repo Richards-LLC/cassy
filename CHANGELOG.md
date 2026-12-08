@@ -7,6 +7,37 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.83.0] - 2026-12-07
+
+### Fixed — Factory
+
+- **Harness auto-updates no longer take Grok offline** — Was: Cassy trusted exactly Grok 1.0.40, so the host's auto-update to a newer Grok marked Grok `Unavailable` on every probe and routing skipped it. Now: a Grok at or above the validated 1.0.40 stays `Available` and `cas factory preflight` shows it as version drift (validated versus live); only an older Grok, a missing binary or a failed login is `Unavailable`. Codex's feature probe likewise reads any Codex at or above the reviewed 0.163.0 instead of only that exact build.
+
+### Fixed — Task close
+
+- **A delivery that landed inside a batch can close** — Was: a member of a walked batch was refused because its own solo review never landed, even when the member had moved past the reviewed source and the batch receipt bound its new tip. Rebuilt `hub-web/dist` chunk files and the generated task-verifier projections counted as dropped content that a reviewed-drop could not cover, and staging `merged_into` on an already-landed batch was refused too. Now: a batch receipt that binds the member's current tip stands as its landing proof once that tip carries everything the solo review approved and the batch the receipt walked has an approved code verification that contains it, generated output is not measured as dropped beside real source, and an already-landed batch can be staged. Close's promotion check answers with the same receipt-bound decision, so a member that passes the merge gate is not refused at promotion for sitting past its solo source. A dropped source change or a tip the receipt never named is still refused.
+- **A branch that moves during a close no longer corrupts the remembered ancestry answers** — Was: the close resolved a branch name to a commit for its cache key, then asked git about the name, so a branch that moved in between stored another commit pair's answer under that key. Now: when the name resolves, git is asked about the resolved commits, so the stored answer is always for the pair named by its key.
+
+### Fixed — Releases
+
+- **A release PR with auto-merge but no merge queue is merged, not skipped** — Was: `scripts/release.sh` counted a pending auto-merge request as admission even when the merge queue was off, so it skipped the required-check wait and the admin merge, reported success, and the PR sat blocked. Now: with the queue off only a merged PR counts as admitted, so the release waits for the required checks at the exact head and merges as admin; with the queue on, a queue entry or an auto-merge request still counts.
+- **Release PR merges under the update-restricted main ruleset** — Was: `scripts/release.sh` ran a plain `gh pr merge`, which the ruleset's new `update` rule refused, so the release PR sat blocked with its required check green. Now: once every required check is green at the PR's exact head it merges with `--admin --merge --match-head-commit`, the same admin bypass the factory's merge to main uses; a missing, failing or other-head check still refuses, and the ruleset doc names the admin operator as the actor that merges to main.
+- **A release cut takes only files admission accepts** — Was: `scripts/release.sh` carried an earlier version's untracked `docs/release-reports` files into the release commit, release admission refused the PR, and the cut had already removed them from the invoking checkout. Now: one rule, `scripts/release-files.sh`, decides what a release for a version may contain; the cut and admission both use it, files it leaves out stay in place, and the cut names them in one line before it commits.
+
+### Added — Commander
+
+- **Scenes follow local daylight** — Scenes receive one versioned local time-of-day bucket over a MessagePort, so their sky can darken toward evening. The signal carries only information available from Date. Commander ignores scene window messages; the script-only sandbox, response policy and motion controls stay in place.
+- **A supervisor fires custom firework shows** — Was: Commander's only firework was the fixed one that plays once per release. Now: `theme action=celebrate show={...}` plays a show on every Commander open on that machine within a couple of seconds, each shell with its own shape (peony, ring, willow, palm, heart, star, spiral, crossette or your own angle-and-speed list), place, size, spread, rotation, gravity, colours and delay. Out-of-bounds shows are refused naming the field, workers get `role_refused`, and one show plays every 10 seconds. Reduced motion and hidden tabs play nothing and a page opened later does not replay an old show. The release firework is now one preset of the same renderer.
+
+### Fixed — Factory delivery timelines
+
+- **Delivery timelines for ordinary factory tasks** — Ordinary factory deliveries show the wait from park through verification and merge even when they have no worker receipt. The time-sink scorecard includes waits that began before the reporting window and checks each transaction event for its own reason.
+
+### Fixed — Delivery verification
+
+- **Content gates share the delivery boundary** — G-56 now measures the same source range as review gates, so a worker syncing its target does not inherit imported files as delivery obligations. Explicit task-attributed ranges retain their recorded boundary.
+- **Executable changes must survive** — A reverted executable bit no longer counts as present just because the script's blob is unchanged. Renamed scripts retain the same mode requirement at their resolved target path.
+
 ## [4.82.0] - 2026-12-07
 
 ### Fixed — Production batch QA

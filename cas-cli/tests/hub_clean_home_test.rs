@@ -1855,7 +1855,7 @@ esac
         ("/", 200),
         ("/v1/health", 200),
         ("/v1/sessions", 401),
-        ("/missing", 405),
+        ("/missing", 404),
     ] {
         let response = response_even_for_error(ureq::get(&format!(
             "http://127.0.0.1:{trusted_backend_port}{path}"

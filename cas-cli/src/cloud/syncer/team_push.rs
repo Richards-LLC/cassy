@@ -145,6 +145,14 @@ impl CloudSyncer {
     }
 
     pub fn push_team(&self, team_id: &str) -> Result<SyncResult, CasError> {
+        self.push_team_filtered(team_id, false)
+    }
+
+    pub(super) fn push_reconciled_team_tasks(&self, team_id: &str) -> Result<SyncResult, CasError> {
+        self.push_team_filtered(team_id, true)
+    }
+
+    fn push_team_filtered(&self, team_id: &str, reconciled_only: bool) -> Result<SyncResult, CasError> {
         crate::store::detect::guard_implicit_worktree_write(
             self.queue.cas_dir(),
             "start cloud sync",
@@ -190,9 +198,13 @@ impl CloudSyncer {
         // re-enqueue them via enqueue_for_team on failure, which resets
         // retry_count to 0 (ON CONFLICT DO UPDATE) — preventing items from
         // ever reaching the `failed` bucket (defect B / cas-8dd8).
-        let queued = self
+        let queued = if reconciled_only {
+            let items = self.queue.reconciled_tasks(Some(team_id), self.config.max_retries)?;
+            for item in &items { self.queue.record_row_outcome(item.id, "retrying", None)?; }
+            items
+        } else { self
             .queue
-            .pending_for_team(team_id, usize::MAX, self.config.max_retries)?;
+            .pending_for_team(team_id, usize::MAX, self.config.max_retries)? };
 
         if queued.is_empty() {
             result.duration_ms = start.elapsed().as_millis() as u64;

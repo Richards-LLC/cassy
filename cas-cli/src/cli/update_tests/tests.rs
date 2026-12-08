@@ -3074,7 +3074,7 @@ fn cas_6718_update_repairs_managed_git_drift_and_is_idempotent() {
     std::fs::write(project.join(".claude/settings.json"), original_settings).unwrap();
     let config_path = root.join("config.toml");
     let mut config: toml_edit::DocumentMut = std::fs::read_to_string(&config_path).unwrap().parse().unwrap();
-    config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(17);
+    config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(300_000);
     std::fs::write(config_path, config.to_string()).unwrap();
     let store = crate::store::open_rule_store(&root).unwrap();
     let mut rule = store.get("rule-fixture").unwrap();
@@ -3085,7 +3085,7 @@ fn cas_6718_update_repairs_managed_git_drift_and_is_idempotent() {
     let settings: serde_json::Value = serde_json::from_slice(
         &std::fs::read(project.join(unchanged[0])).unwrap()).unwrap();
     assert!(settings["hooks"]["PreToolUse"].as_array().unwrap().iter()
-        .any(|group| group["hooks"][0]["timeout"] == 17));
+        .any(|group| group["hooks"][0]["timeout"] == 300));
 
     let linked = env.home().join("linked");
     cas_6718_git(&project, &[
@@ -3115,7 +3115,7 @@ fn cas_6718_update_repairs_managed_git_drift_and_is_idempotent() {
     };
     let working = hook_timeouts(&std::fs::read_to_string(linked.join(unchanged[0])).unwrap());
     let committed = hook_timeouts(&cas_6718_git(&linked, &["show", "HEAD:.claude/settings.json"]));
-    assert!(working.contains(&17) && committed.contains(&17), "working: {working:?}, committed: {committed:?}");
+    assert!(working.contains(&300) && committed.contains(&300), "working: {working:?}, committed: {committed:?}");
 
     let fresh = env.home().join("fresh-consumer");
     std::fs::create_dir_all(fresh.join(".claude")).unwrap();
@@ -3243,7 +3243,7 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
     // those prior Cassy bytes rather than blaming them on the operator.
     let config_path = root.join("config.toml");
     let mut config: toml_edit::DocumentMut = std::fs::read_to_string(&config_path).unwrap().parse().unwrap();
-    config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(17);
+    config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(300_000);
     std::fs::write(config_path, config.to_string()).unwrap();
     let (result, output) = capture_phase(true, || execute(&args, &update_test_cli(true), Some(&root)));
     result.unwrap();
@@ -3252,7 +3252,7 @@ fn cas_6718_update_preserves_project_edits_hooks_and_existing_staging() {
         "settings written by the previous sync are not a user conflict: {receipt}");
     let settings: serde_json::Value = serde_json::from_slice(&std::fs::read(project.join(".claude/settings.json")).unwrap()).unwrap();
     assert!(settings["hooks"]["PreToolUse"].as_array().unwrap().iter()
-        .any(|group| group["hooks"][0]["timeout"] == 17));
+        .any(|group| group["hooks"][0]["timeout"] == 300));
     // Ignore exceptions and staged edits to owned text are both preflight conflicts.
     for (path, suffix) in [
         (".gitignore", "\n!/AGENTS.md\n"),
@@ -3548,7 +3548,7 @@ fn retired_cassy_ignore_lines_are_repaired_and_real_conflicts_fail_cas_3199() {
     if prior_receipt.exists() { std::fs::remove_file(prior_receipt).unwrap(); }
     let config_path = root.join("config.toml");
     let mut config: toml_edit::DocumentMut = std::fs::read_to_string(&config_path).unwrap().parse().unwrap();
-    config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(17);
+    config["hooks"]["pre_tool_use"]["timeout"] = toml_edit::value(300_000);
     std::fs::write(config_path, config.to_string()).unwrap();
     let (result, output) = capture_phase(true, || execute(&args, &update_test_cli(true), Some(&root)));
     result.unwrap();

@@ -2,7 +2,7 @@
 //! unknown values and explicit defaults must survive an update byte for byte.
 use super::io::{atomic_replace_project_config, lock_project_config};
 use crate::config::Config;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     fs,
     io::Write,
@@ -11,15 +11,26 @@ use std::{
 };
 use toml_edit::{Decor, Item, RawString, Table, Value};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct ConfigRetirement {
     pub path: PathBuf,
+    #[serde(deserialize_with = "known_status")]
     pub status: &'static str,
     pub removed: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// A receipt read back from a refresh worker names one of the statuses
+/// `retire_config` writes; anything else is a corrupt receipt.
+fn known_status<'de, D: Deserializer<'de>>(deserializer: D) -> Result<&'static str, D::Error> {
+    let status = String::deserialize(deserializer)?;
+    ["unchanged", "missing", "planned", "repaired", "failed"]
+        .into_iter()
+        .find(|known| *known == status)
+        .ok_or_else(|| serde::de::Error::custom(format!("unknown config retirement status {status}")))
 }
 
 /// Missing/current files cause no writes, including lock/backup creation.

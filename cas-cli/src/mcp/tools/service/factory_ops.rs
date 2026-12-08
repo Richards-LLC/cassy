@@ -12146,6 +12146,9 @@ pub(crate) fn resolve_transcript(
         }
         // cas-7296 owns CAS↔OpenCode transcript mapping; invent no real path.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
+        // agy mints its own conversation id, so the Cassy session id names no
+        // transcript file; invent no path until the hook records the real one.
+        cas_mux::SupervisorCli::Agy => TranscriptResolution::Synthesized(String::new()),
     }
 }
 
@@ -12254,7 +12257,7 @@ fn default_transcript_roots(cli: cas_mux::SupervisorCli) -> Vec<std::path::PathB
         cas_mux::SupervisorCli::Codex => default_codex_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Claude => default_claude_projects_dirs(),
         // cas-7296 owns OpenCode transcript roots; shared SQLite is not a transcript.
-        cas_mux::SupervisorCli::OpenCode => Vec::new(),
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => Vec::new(),
     }
 }
 
@@ -13125,7 +13128,7 @@ fn worker_status_transcript_path_for_account(
             None => transcript_path_fast(clone_path, session_id),
         },
         // cas-7296 owns OpenCode worker-status session mapping.
-        cas_mux::SupervisorCli::OpenCode => None,
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => None,
     }
 }
 
@@ -13451,7 +13454,7 @@ fn worker_status_path_from_resolution(
         cas_mux::SupervisorCli::Grok => transcript_path_from_resolution(resolution),
         cas_mux::SupervisorCli::Claude => transcript_path_from_resolution(resolution),
         // cas-7296 owns OpenCode transcript evidence.
-        cas_mux::SupervisorCli::OpenCode => None,
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => None,
     }
 }
 

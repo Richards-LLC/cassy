@@ -12,6 +12,8 @@ pub enum Harness {
     CodexCli,
     GrokBuild,
     OpenCode,
+    /// Google Antigravity CLI (`agy`). EPIC cas-1314.
+    AntigravityCli,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]

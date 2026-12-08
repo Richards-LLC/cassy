@@ -3392,6 +3392,9 @@ pub fn required_factory_agents_for(harness: SupervisorCli) -> &'static [&'static
         SupervisorCli::Claude | SupervisorCli::Grok | SupervisorCli::OpenCode => {
             REQUIRED_FACTORY_AGENTS
         }
+        // agy's native subagents are unproven (capability Unknown), so Cassy
+        // installs no agent files; its verifier route is the supervisor's.
+        SupervisorCli::Agy => &[],
     }
 }
 
@@ -3402,6 +3405,8 @@ pub fn skill_catalog_for_harness(harness: SupervisorCli) -> &'static [BuiltinFil
         SupervisorCli::Codex => CODEX_BUILTIN_SKILLS,
         SupervisorCli::Grok => GROK_BUILTIN_SKILLS,
         SupervisorCli::OpenCode => opencode_builtin_skills(),
+        // The Grok catalog is prefix-neutral; agy reads it from `.agents/skills`.
+        SupervisorCli::Agy => GROK_BUILTIN_SKILLS,
     }
 }
 
@@ -3452,6 +3457,7 @@ pub fn agent_catalog_for_harness(harness: SupervisorCli) -> &'static [BuiltinFil
         SupervisorCli::Codex => CODEX_BUILTIN_AGENTS,
         SupervisorCli::Grok => GROK_BUILTIN_AGENTS,
         SupervisorCli::OpenCode => opencode_builtin_agents(),
+        SupervisorCli::Agy => NO_AGENTS,
     }
 }
 
@@ -3465,6 +3471,7 @@ pub fn required_dir_for(cap: &RequiredCapability, harness: SupervisorCli) -> Opt
         // OpenCode projects the Claude catalog in-process and normalizes its
         // tool names; no user-level skill directory is written.
         SupervisorCli::OpenCode => cap.claude,
+        SupervisorCli::Agy => cap.grok,
     }
 }
 
@@ -3768,6 +3775,7 @@ pub fn mark_missing_owned_references_for_replacement(
         // OpenCode keeps builtin references in the generated primary-agent
         // projection; its user-level config has no reference ledger.
         SupervisorCli::OpenCode => opencode_builtin_skills(),
+        SupervisorCli::Agy => GROK_BUILTIN_SKILLS,
     };
     let mut state = BuiltinReferenceState::load(target_dir)?;
     let mut marked = 0;
@@ -4377,6 +4385,9 @@ pub fn sync_all_builtins_for_harness(
         // OpenCode receives this catalog through OPENCODE_CONFIG_CONTENT; no
         // user-level skill tree is written by the sync command.
         SupervisorCli::OpenCode => Ok(SyncResult::default()),
+        // agy's global customization root is `~/.gemini/config`; skills are
+        // the Grok catalog (prefix-neutral), with no agent files.
+        SupervisorCli::Agy => sync_all_builtins_inner(target_dir, NO_AGENTS, GROK_BUILTIN_SKILLS),
     }
 }
 
@@ -4429,6 +4440,11 @@ pub(crate) fn sync_all_builtins_for_project_excluding(
             let skills = filtered_project_skills(harness, opencode_builtin_skills(), project_root);
             sync_project_catalog(harness, &project_root.join(".opencode"), NO_AGENTS, &skills, None, excluded)
         }
+        // agy reads project skills from `.agents/skills`.
+        SupervisorCli::Agy => {
+            let skills = filtered_project_skills(harness, GROK_BUILTIN_SKILLS, project_root);
+            sync_project_catalog(harness, &project_root.join(".agents"), NO_AGENTS, &skills, None, excluded)
+        }
     }
 }
 
@@ -4468,6 +4484,7 @@ pub fn harness_installed_for_user(harness: SupervisorCli) -> bool {
                 .unwrap_or_else(|| home.join(".config"));
             config.join("opencode").is_dir() || home.join(".opencode").is_dir()
         }
+        SupervisorCli::Agy => home.join(".gemini").is_dir(),
     }
 }
 
@@ -4709,6 +4726,7 @@ pub fn builtin_gitignore_entries(harnesses: &[SupervisorCli]) -> Vec<String> {
             }
             SupervisorCli::Grok => (".grok", GROK_BUILTIN_AGENTS, GROK_BUILTIN_SKILLS, None),
             SupervisorCli::OpenCode => (".opencode", NO_AGENTS, opencode_builtin_skills(), None),
+            SupervisorCli::Agy => (".agents", NO_AGENTS, GROK_BUILTIN_SKILLS, None),
         };
 
         for builtin in agents.iter().chain(skills.iter()) {
@@ -5152,6 +5170,7 @@ pub fn prune_stale_user_skills_for_harness(
         // OpenCode has no user-level skill tree; the process-local projection
         // is installed by its generated primary-agent config.
         SupervisorCli::OpenCode => &[],
+        SupervisorCli::Agy => GROK_BUILTIN_SKILLS,
     };
     let keep = builtin_skill_dir_names(builtins);
     prune_stale_cas_skill_dirs(&harness_dir.join("skills"), &keep)
@@ -5206,6 +5225,7 @@ pub fn install_parity_for_harness(harness: SupervisorCli, target_dir: &Path) -> 
         }
         SupervisorCli::Grok => install_parity(target_dir, GROK_BUILTIN_AGENTS, GROK_BUILTIN_SKILLS),
         SupervisorCli::OpenCode => InstallParity::default(),
+        SupervisorCli::Agy => install_parity(target_dir, NO_AGENTS, GROK_BUILTIN_SKILLS),
     }
 }
 
@@ -5389,7 +5409,28 @@ pub fn preview_all_builtins_for_harness(
         // OpenCode has no user-level skill tree to preview; its process-local
         // projection is rendered at launch.
         SupervisorCli::OpenCode => Ok(Vec::new()),
+        SupervisorCli::Agy => preview_catalog_changes(NO_AGENTS, GROK_BUILTIN_SKILLS, target_dir),
     }
+}
+
+/// Preview a fixed agent and skill catalog against `target_dir`.
+fn preview_catalog_changes(
+    agents: &[BuiltinFile],
+    skills: &[BuiltinFile],
+    target_dir: &Path,
+) -> std::io::Result<Vec<BuiltinChange>> {
+    let mut changes = Vec::new();
+    for builtin in agents.iter().chain(skills.iter()) {
+        if let Some((old, new)) = preview_builtin(builtin, target_dir)? {
+            changes.push(BuiltinChange {
+                path: builtin.path.to_string(),
+                old_content: old.clone(),
+                new_content: new,
+                is_new: old.is_empty(),
+            });
+        }
+    }
+    Ok(changes)
 }
 
 /// Preview the stack-aware managed files used by a project sync.
@@ -5402,6 +5443,7 @@ pub fn preview_all_builtins_for_project(
         SupervisorCli::Codex => project_root.join(".codex"),
         SupervisorCli::Grok => project_root.join(".grok"),
         SupervisorCli::OpenCode => project_root.join(".opencode"),
+        SupervisorCli::Agy => project_root.join(".agents"),
     };
     let (agents, skills): (&[BuiltinFile], Vec<BuiltinFile>) = match harness {
         SupervisorCli::Claude => {
@@ -5419,6 +5461,10 @@ pub fn preview_all_builtins_for_project(
         SupervisorCli::OpenCode => (
             NO_AGENTS,
             filtered_project_skills(harness, opencode_builtin_skills(), project_root),
+        ),
+        SupervisorCli::Agy => (
+            NO_AGENTS,
+            filtered_project_skills(harness, GROK_BUILTIN_SKILLS, project_root),
         ),
     };
     let mut changes = Vec::new();

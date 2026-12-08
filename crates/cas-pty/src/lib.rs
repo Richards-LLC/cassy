@@ -88,8 +88,8 @@ pub use pty::{
     claude_supports_chrome_flag, claude_supports_flag, expand_claude_selector, expand_codex_home,
 };
 pub use pty::{
-    ContractRole, PROTECTED_OPERATOR_ENV, claude_supervisor_contract, claude_worker_contract,
-    rendered_contract_surface,
+    ContractRole, PROTECTED_OPERATOR_ENV, agy_supervisor_contract, agy_worker_contract,
+    claude_supervisor_contract, claude_worker_contract, rendered_contract_surface,
 };
 pub use pty::{
     CODEX_WORKER_STARTUP_PREFIX, Pty, PtyConfig, PtyEvent, TOOL_CACHE_ENV, TOOL_OUTPUT_TOKENS_ENV,

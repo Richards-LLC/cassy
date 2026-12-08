@@ -23,6 +23,12 @@ pub enum SupervisorCli {
     /// are pinned by the OpenCode 1.18.23 hosted-token-plan receipt. Subagent
     /// support remains disabled because it was not part of the retained run.
     OpenCode,
+    /// Google Antigravity CLI (`agy` 1.5.x). Namespaces MCP tools as
+    /// `mcp_<server>_<tool>` (for the `cas` server: `mcp_cas_task`). Carries the
+    /// worker contract in its `-i` initial prompt (no `--rules` flag), takes
+    /// Ctrl+C to cancel a turn, and gates tools through `.agents/hooks.json`.
+    /// See EPIC cas-1314.
+    Agy,
 }
 
 impl FromStr for SupervisorCli {
@@ -34,6 +40,7 @@ impl FromStr for SupervisorCli {
             "codex" => Ok(Self::Codex),
             "grok" => Ok(Self::Grok),
             "opencode" => Ok(Self::OpenCode),
+            "agy" => Ok(Self::Agy),
             _ => Err(format!("unsupported harness: {s}")),
         }
     }

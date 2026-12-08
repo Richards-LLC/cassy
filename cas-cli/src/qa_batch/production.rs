@@ -239,7 +239,7 @@ impl Walk {
         let base = swept(&dir, &[None], self.owed.journeys.keys().all(|id| self.template_journeys.contains(id)))?;
         let cells = passing_rows(&dir, report, &base.captures);
         if let Some(delivery) = self.owed.fallbacks.iter().find(|delivery| !cells.contains(&delivery.as_str())) {
-            return Err(refused(format!("walk_fallback_missing={delivery}: this delivery selects no walk journey and has no PASS row of its own citing a capture of its changed state from this candidate's base sweep. {}", journey_evidence_rule())));
+            return Err(refused(format!("walk_fallback_missing={delivery} (this delivery selects no walk journey and has no PASS row of its own citing a capture of its changed state from this candidate's base sweep). {}", journey_evidence_rule())));
         }
         if cells.is_empty() {
             return Err(refused("at least one PASS row must cite a capture of the changed state from this candidate's browser run".into()));

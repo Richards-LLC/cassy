@@ -264,7 +264,8 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     // cas-c706: the delivery selects no journey, so its own row is its changed-state cell. An
     // unrelated PASS on the same sweep cannot stand in for that row left not exercised.
     let error = receive_for(&owner.id, &source, &source, &[("M01", Some(walked.as_str())), (task.id.as_str(), None)]).unwrap_err();
-    assert!(error.starts_with("PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED") && error.contains(&format!("walk_fallback_missing={}", task.id)), "{error}");
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
     // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
     // task; naming it records the receipt for every delivery the merge carries.
     let walk_receipt = receive_for(&owner.id, &source, &source, &[(task.id.as_str(), Some(walked.as_str()))]).unwrap();

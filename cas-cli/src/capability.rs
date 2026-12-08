@@ -572,19 +572,35 @@ pub(crate) fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
     }
 }
 
-/// npm links `codex` to `@openai/codex/bin/codex.js` and ships the native
-/// binaries in a sibling platform package, for example
+/// npm Codex's platform package and target triple for this machine, as
+/// `@openai/codex/bin/codex.js` maps them.
+pub fn npm_codex_platform() -> Option<(&'static str, &'static str)> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => Some(("codex-linux-x64", "x86_64-unknown-linux-musl")),
+        ("linux", "aarch64") => Some(("codex-linux-arm64", "aarch64-unknown-linux-musl")),
+        ("macos", "x86_64") => Some(("codex-darwin-x64", "x86_64-apple-darwin")),
+        ("macos", "aarch64") => Some(("codex-darwin-arm64", "aarch64-apple-darwin")),
+        _ => None,
+    }
+}
+
+/// npm links `codex` to `@openai/codex/bin/codex.js`, which finds the native
+/// binaries with `require.resolve("@openai/<platform>")`: nested in the codex
+/// package's own `node_modules`, or in any ancestor's, such as the sibling
 /// `@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/`.
 fn npm_vendored_host(codex_js: &Path) -> Option<std::path::PathBuf> {
-    let scope = codex_js.parent()?.parent()?.parent()?;
-    std::fs::read_dir(scope)
-        .ok()?
-        .flatten()
-        .filter(|package| package.file_name().to_string_lossy().starts_with("codex-"))
-        .filter_map(|package| std::fs::read_dir(package.path().join("vendor")).ok())
-        .flatten()
-        .flatten()
-        .map(|target| target.path().join("bin/codex-code-mode-host"))
+    let (package, triple) = npm_codex_platform()?;
+    codex_js
+        .ancestors()
+        .skip(1)
+        .filter(|dir| dir.file_name().is_some_and(|name| name != "node_modules"))
+        .map(|dir| {
+            dir.join("node_modules/@openai")
+                .join(package)
+                .join("vendor")
+                .join(triple)
+                .join("bin/codex-code-mode-host")
+        })
         .find(|host| host.is_file())
 }
 

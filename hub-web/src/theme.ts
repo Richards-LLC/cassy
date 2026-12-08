@@ -134,6 +134,9 @@ export const authorLabel = (applied: AppliedTheme): string => applied.author.nam
 /** "Forest night · agile-hawk-33 · mood": the verdict line and the header chip say the same thing. */
 export const themeVerdict = (applied: AppliedTheme | undefined): string =>
   applied ? `${choiceName(applied.choice)} · ${authorLabel(applied)} · ${applied.intent}` : `${COLOURWAYS[0].name} · default`;
+/** One step back, or from a first look to the default: the machine falls back to it when no earlier entry exists. The default alone has nowhere to go. */
+const canRevert = (history: readonly AppliedTheme[]): boolean =>
+  history.length > 1 || (history.length === 1 && !("colourway" in history[0]!.choice && history[0]!.choice.colourway === DEFAULT_COLOURWAY));
 const choiceKey = (applied: AppliedTheme): string => "custom" in applied.choice ? `custom:${applied.id}` : `colourway:${applied.choice.colourway}`;
 
 export interface ThemeHost {
@@ -247,7 +250,7 @@ export class ThemeController {
     const reference = this.reference();
     return {
       look: this.shown, history: reference?.history ?? [], owner: reference?.owner ?? "open", moodThemes: reference?.mood_themes ?? false,
-      hubs: this.host.hubs().length, canRevert: (reference?.history.length ?? 0) > 1, scenePaused: this.scenePaused,
+      hubs: this.host.hubs().length, canRevert: canRevert(reference?.history ?? []), scenePaused: this.scenePaused,
     };
   }
 

@@ -88,25 +88,42 @@ const CUT_FIRST: [(&str, &str); 4] = [
     ("- Close reason: ", "Close reason"),
 ];
 
-/// `advisory` within `limit` bytes, with any cut lines named; `None` when it
-/// still does not fit once every cuttable line is gone.
+const CLOSE_CHECKS: &str = "📋 Close checks";
+
+/// `text` without its last close-check line, or without the heading once no
+/// line is left, and the label the cut is named by.
+fn cut_last_check(text: &str) -> Option<(String, String)> {
+    let heading = text.find(CLOSE_CHECKS)?;
+    let start = text[heading..].rfind("\n- ").map_or(heading, |at| heading + at + 1);
+    let end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+    let line = text[start..end].trim_start_matches("- ");
+    let label = line.split([':', '(']).next().unwrap_or(line).trim();
+    let cut_from = if start > heading { start - 1 } else { start };
+    Some((format!("{}{}", &text[..cut_from], &text[end..]), crate::mcp::tools::truncate_str(label, 40)))
+}
+
+/// `advisory` within `limit` bytes, with every cut named. The named lines go
+/// first, then every other close check from the last up. The warnings ahead of
+/// them stay whole; `None` when they alone do not fit.
 pub(crate) fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
     let mut text = advisory.to_string();
-    let mut cut: Vec<&str> = Vec::new();
-    let mut next = CUT_FIRST.iter();
+    let mut cut: Vec<String> = Vec::new();
+    let mut named = CUT_FIRST.iter();
     loop {
         let note = if cut.is_empty() { String::new() } else { format!("\nCut for length, saved in full: {}.", cut.join(", ")) };
         if text.len() + note.len() <= limit {
             return Some(text + &note);
         }
-        let (prefix, name) = next.next()?;
-        let mut kept: String = text.split_inclusive('\n').filter(|line| !line.starts_with(prefix)).collect();
-        if kept.len() != text.len() {
+        let (mut kept, label) = match named.next() {
+            Some((prefix, name)) => (text.split_inclusive('\n').filter(|line| !line.starts_with(prefix)).collect(), name.to_string()),
+            None => cut_last_check(&text)?,
+        };
+        if kept != text {
             while kept.contains("\n\n\n") {
                 kept = kept.replace("\n\n\n", "\n\n");
             }
             text = kept.trim_end_matches('\n').to_string();
-            cut.push(name);
+            cut.push(label);
         }
     }
 }

@@ -1,6 +1,6 @@
 ### Changed — Task start and park
 
-- **Task start fits one response** — Was: close checks plus the test principle often overflowed the start response, so the worker got only "Start advisories exceed the response budget" and had to read the saved notes. Now: the start response keeps every check that can refuse a park and cuts the lowest-value lines first (test principle, Proof, Dead code, Close reason), names what it cut, and leaves the full list in the saved start context.
+- **Task start fits one response** — Was: close checks plus the test principle often overflowed the start response, so the worker got only "Start advisories exceed the response budget" and had to read the saved notes. Now: the start response keeps every check that can refuse a park and cuts the lowest-value lines first (test principle, Proof, Dead code, Close reason, then each remaining close check from the last up), names what it cut, and leaves the full list in the saved start context. Only when the warnings ahead of the close checks (blockers, unanchored task, worktree) overflow on their own does it still defer to the saved notes.
 
 ### Removed — Task start and park
 

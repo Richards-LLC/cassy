@@ -46,8 +46,9 @@ async fn start_checks_ban_generated_doc_edits_except_for_a_refresh_task_cas_cd84
 }
 
 /// The brief start response must hold the checks that can refuse a park. A full
-/// response cuts the test principle first and says so; one that cannot fit even
-/// then defers to the saved start context.
+/// response cuts the test principle first and says so, then every other close
+/// check from the last up, so one very long line (a wide task's proof targets)
+/// never pushes the whole advisory out of the response.
 #[tokio::test]
 async fn start_advisory_cuts_the_lowest_value_line_first_and_names_it() {
     let mut env = TestEnvGuard::temp_home();
@@ -63,4 +64,14 @@ async fn start_advisory_cuts_the_lowest_value_line_first_and_names_it() {
     assert!(!cut.contains('🧪') && cut.contains("- Branch:"), "{cut}");
     assert!(cut.ends_with("Cut for length, saved in full: test principle."), "{cut}");
     assert!(cut_to_fit(&advisory, 50).is_none());
+
+    let mut wide = task.clone();
+    wide.proof_targets = (0..60).map(|i| format!("cas-cli mcp::tools::core::task::lifecycle::close_ops::target_{i:03}")).collect();
+    let wide_advisory = format!("{}\n\n🧪 {}", core.close_requirements(&wide), crate::task_assignment::TEST_PRINCIPLE);
+    assert!(wide_advisory.contains("target_059") && wide_advisory.len() > 4000, "{wide_advisory}");
+    for limit in [1400, 900, 500] {
+        let fit = cut_to_fit(&wide_advisory, limit).unwrap_or_else(|| panic!("nothing fits {limit} bytes"));
+        assert!(fit.len() <= limit && !fit.contains("target_059"), "{limit}: {fit}");
+        assert!(fit.contains("saved in full:") && fit.contains("Proof targets"), "{limit}: {fit}");
+    }
 }

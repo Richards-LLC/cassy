@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 use cas_store::{KnownRepo, KnownRepoStore};
@@ -34,11 +33,7 @@ pub struct LaunchRoot {
 /// path by themselves: both target kinds are revalidated on every use.
 pub fn resolve_launch_target(target: &LaunchTarget) -> Result<LaunchRoot> {
     let path = match target {
-        LaunchTarget::Project { id } => list_projects(&[])?
-            .into_iter()
-            .find(|project| &project.id == id)
-            .map(|project| project.path)
-            .context("project is not available")?,
+        LaunchTarget::Project { id } => known_project_path(id)?,
         LaunchTarget::Browse { root_id, path } => {
             let roots = configured_launch_roots()?;
             let root = roots
@@ -93,42 +88,30 @@ fn stable_id(prefix: &str, path: &Path) -> String {
     format!("{prefix}-{}", hex::encode(&digest[..16]))
 }
 
-fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(path)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let value = std::str::from_utf8(&output.stdout).ok()?.trim();
-    if value.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(value))
-}
-
 /// A registered linked checkout resolves to its main root. A nested folder,
 /// bare repository, missing path, or separate gitdir layout is not selectable.
+///
+/// Read from the `.git` entries directly: this runs for every registered repo
+/// on every launch and project listing, where a `git` spawn per repo cost 2 s
+/// on macOS (cas-5805).
 fn canonical_main_repo(path: &Path) -> Option<PathBuf> {
     let candidate = path.canonicalize().ok()?;
-    if !candidate.is_dir() {
-        return None;
-    }
-    let checkout = git_output(&candidate, &["rev-parse", "--show-toplevel"])?
-        .canonicalize()
-        .ok()?;
-    if checkout != candidate {
-        return None;
-    }
-    let common = git_output(&candidate, &["rev-parse", "--git-common-dir"])?;
-    let common = if common.is_absolute() {
-        common
+    let dot_git = candidate.join(".git");
+    // A main checkout's `.git` is the common dir; a linked one is a file
+    // `gitdir: <main>/.git/worktrees/<name>` whose `commondir` names it.
+    let (git_dir, common) = if dot_git.is_dir() {
+        (dot_git.clone(), dot_git)
     } else {
-        candidate.join(common)
+        let pointer = fs::read_to_string(&dot_git).ok()?;
+        let target = pointer.lines().find_map(|l| l.strip_prefix("gitdir:"))?;
+        let git_dir = candidate.join(target.trim());
+        let common = fs::read_to_string(git_dir.join("commondir")).ok()?;
+        let common = git_dir.join(common.trim());
+        (git_dir, common)
     };
+    if !git_dir.join("HEAD").is_file() {
+        return None;
+    }
     let common = common.canonicalize().ok()?;
     if common.file_name()? != ".git" {
         return None;
@@ -145,6 +128,26 @@ fn registry_rows() -> Result<Vec<KnownRepo>> {
         return Ok(Vec::new());
     }
     open_host_known_repo_store()?.list().map_err(Into::into)
+}
+
+/// The listed project with this id. Only the match pays the disposable-root
+/// check, which spawns git; a launch must not pay it for every known repo.
+fn known_project_path(id: &str) -> Result<PathBuf> {
+    registry_rows()?
+        .iter()
+        .filter_map(|row| canonical_main_repo(&row.path))
+        .find(|main| stable_id("project", main) == id)
+        .filter(|main| !is_disposable(main))
+        .context("project is not available")
+}
+
+fn is_disposable(main: &Path) -> bool {
+    registry_skip(main).is_some_and(|skip| {
+        !matches!(
+            skip,
+            crate::store::known_repos::RegistrySkip::BareFolderIdentity(_)
+        )
+    })
 }
 
 pub fn list_projects(sessions: &[HubSession]) -> Result<Vec<ProjectEntry>> {
@@ -179,14 +182,7 @@ fn projects_from_rows(
         let Some(main) = canonical_main_repo(&row.path) else {
             continue;
         };
-        if skip_disposable
-            && registry_skip(&main).is_some_and(|skip| {
-                !matches!(
-                    skip,
-                    crate::store::known_repos::RegistrySkip::BareFolderIdentity(_)
-                )
-            })
-        {
+        if skip_disposable && is_disposable(&main) {
             continue;
         }
         let entry = projects
@@ -386,6 +382,7 @@ fn browse_in(root: BrowseRoot, path: &str) -> Result<BrowseResult> {
 mod tests {
     use super::*;
     use chrono::Duration;
+    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
         let result = Command::new("git")
@@ -505,6 +502,62 @@ mod tests {
         let projects = projects_from_rows(Vec::new(), &sessions, true);
         let listed: Vec<_> = projects.iter().map(|p| (p.path.clone(), p.running_session.as_deref())).collect();
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);
+    }
+
+    /// cas-5805: a launch resolves its project from the registry without a
+    /// `git` process per known repo (2 per repo cost 2.1 s for 41 repos on macOS).
+    #[cfg(unix)]
+    #[test]
+    fn launching_a_known_project_spawns_no_git_for_the_known_repos() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let (_temp, main, linked) = fixture();
+        let others = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
+        let mut registered = vec![main.clone(), linked];
+        for index in 0..8 {
+            let repo = others.path().join(format!("repo-{index}"));
+            fs::create_dir(&repo).unwrap();
+            git(&repo, &["init"]);
+            registered.push(repo);
+        }
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        for repo in &registered {
+            crate::store::known_repos::register_repo_strict(repo).unwrap();
+        }
+
+        let path = std::env::var_os("PATH").unwrap();
+        let real_git = std::env::split_paths(&path)
+            .map(|dir| dir.join("git"))
+            .find(|git| git.is_file())
+            .unwrap();
+        let shim = env.home().join("shim");
+        let log = env.home().join("git-spawns.log");
+        fs::create_dir(&shim).unwrap();
+        let script = shim.join("git");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+                log.display(),
+                real_git.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let shimmed = std::env::join_paths(std::iter::once(shim).chain(std::env::split_paths(&path)));
+        env.set("PATH", shimmed.unwrap());
+
+        let main = main.canonicalize().unwrap();
+        let id = stable_id("project", &main);
+        let root = resolve_launch_target(&LaunchTarget::Project { id }).unwrap();
+        assert_eq!(root.path, main);
+        // Only the launched project is probed; the nine other rows cost nothing.
+        let spawns = fs::read_to_string(&log).unwrap_or_default();
+        let own = format!("-C {} ", main.display());
+        assert!(
+            spawns.lines().all(|spawn| spawn.starts_with(&own)),
+            "git spawned for a repo other than the launch target:\n{spawns}"
+        );
     }
 
     #[test]

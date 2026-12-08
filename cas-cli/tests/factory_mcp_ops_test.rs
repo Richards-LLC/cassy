@@ -2749,30 +2749,43 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
         assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
     }
 
-    // cas-7769: an npm install links `codex` to `@openai/codex/bin/codex.js`
-    // and keeps the host in a sibling platform package's vendor tree.
+    // cas-7769: an npm install links `codex` to `@openai/codex/bin/codex.js`,
+    // which resolves its platform package from a sibling or, as Codex 0.174.0
+    // installs it, from the codex package's own node_modules.
     let codex = home.join("fake-bin/codex");
-    let openai = home.join("npm/lib/node_modules/@openai");
-    let codex_js = openai.join("codex/bin/codex.js");
-    let vendored = "codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host";
-    std::fs::create_dir_all(codex_js.parent().unwrap()).unwrap();
-    std::fs::create_dir_all(openai.join(vendored).parent().unwrap()).unwrap();
-    std::fs::copy(&codex, &codex_js).unwrap();
-    let warm = std::process::Command::new(&codex_js).output().unwrap();
-    assert!(warm.status.success(), "{warm:?}");
-    std::fs::remove_file(&codex).unwrap();
-    std::os::unix::fs::symlink(&codex_js, &codex).unwrap();
+    let (package, triple) = cas::capability::npm_codex_platform().expect("npm Codex platform");
+    let vendored = format!("@openai/{package}/vendor/{triple}/bin/codex-code-mode-host");
     std::fs::remove_file(&host).unwrap();
-    cas::test_paths::warm_stub(&openai.join(vendored), "#!/bin/sh\nexec /bin/sleep 30\n");
-    let mut spawn = factory_req("spawn_workers");
-    spawn.count = Some(1);
-    spawn.cli = Some("codex".to_string());
-    let error = env
-        .service
-        .factory_request(Parameters(spawn))
-        .await
-        .expect_err("a vendored host that never starts refuses the spawn");
-    assert!(error.message.contains(vendored), "{error}");
+    for (codex_package, vendored) in [
+        (
+            "sibling/node_modules/@openai/codex",
+            format!("sibling/node_modules/{vendored}"),
+        ),
+        (
+            "nested/node_modules/@openai/codex",
+            format!("nested/node_modules/@openai/codex/node_modules/{vendored}"),
+        ),
+    ] {
+        let codex_js = home.join(codex_package).join("bin/codex.js");
+        std::fs::create_dir_all(codex_js.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(home.join(&vendored).parent().unwrap()).unwrap();
+        std::fs::copy(&codex, &codex_js).unwrap();
+        let warm = std::process::Command::new(&codex_js).output().unwrap();
+        assert!(warm.status.success(), "{warm:?}");
+        std::fs::remove_file(&codex).unwrap();
+        std::os::unix::fs::symlink(&codex_js, &codex).unwrap();
+        cas::test_paths::warm_stub(&home.join(&vendored), "#!/bin/sh\nexec /bin/sleep 30\n");
+        let mut spawn = factory_req("spawn_workers");
+        spawn.count = Some(1);
+        spawn.cli = Some("codex".to_string());
+        let error = env
+            .service
+            .factory_request(Parameters(spawn))
+            .await
+            .expect_err("a vendored host that never starts refuses the spawn");
+        assert!(error.message.contains(&vendored), "{error}");
+    }
+    assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
     cas::test_paths::warm_stub(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n");
     cas::test_paths::warm_stub(&host, "#!/bin/sh\nexec /bin/sleep 30\n");
 

@@ -293,6 +293,19 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       }
     });
 
+    await journey.stage("A first agent theme is one click from undone, here and in the other window", async () => {
+      theme.agentSets(FOREST, SUPERVISOR);
+      for (const tab of [page, other]) {
+        await expect(html(tab)).toHaveAttribute("data-theme", "custom");
+        await expect(tab.getByTestId("theme-chip").getByRole("button", { name: "Revert" })).toBeVisible();
+      }
+      await page.getByTestId("theme-chip").getByRole("button", { name: "Revert" }).click();
+      for (const tab of [page, other]) {
+        await expect(html(tab)).not.toHaveAttribute("data-theme");
+        await expect(tab.getByTestId("theme-chip")).not.toContainText(SUPERVISOR.name);
+      }
+    });
+
     await journey.stage("Choosing a colourway in one window repaints the other", async () => {
       await openCommands(page);
       await commandPalette(page).locator('[data-palette-colourway="moss"]').click();

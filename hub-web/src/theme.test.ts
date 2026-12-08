@@ -127,6 +127,18 @@ it("restores the default at once when the machine cannot be told, and its older 
   expect(calls.filter(call => call.startsWith("revert default"))).toEqual(["revert default a", "revert default a"]);
 });
 
+it("offers Revert for a first agent theme, which the machine reverts to the default, but not for the default alone", async () => {
+  const slate: AppliedTheme = { id: "colourway:slate", choice: { colourway: "slate" }, author: { name: "operator", role: "operator" }, intent: "manual", set_at: EARLY };
+  const { host, states } = fakeHost({ a: hubState(1, applied("night", "#111111", EARLY)) });
+  const themes = new ThemeController(host);
+  await themes.sync("a");
+  expect(themes.snapshot().canRevert).toBe(true);
+
+  states.a = hubState(2, slate);
+  await themes.sync("a", { revision: 2 });
+  expect(themes.snapshot().canRevert).toBe(false);
+});
+
 it("boots the cached theme through theme-bootstrap.js exactly as theme-paint.ts restores it", () => {
   const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "theme-bootstrap.js"), "utf8");
   const valid = themeProperties(solved("night", "#102030"));

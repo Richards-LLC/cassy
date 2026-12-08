@@ -138,27 +138,27 @@ impl CasError {
                  This creates a .cas/ directory with the SQLite database.",
             ),
             CasError::EntryNotFound(_) => Some(
-                "Use 'cas list' to see all entries, or 'cas search <query>' to find entries.\n\
+                "Use `mcp__cas__memory action=list` to see all entries, or `mcp__cas__search action=search query=<text>` to find entries.\n\
                  Entry IDs are in the format 'cas-XXXX' (8 hex characters).",
             ),
             CasError::RuleNotFound(_) => Some(
-                "Use 'cas rules list' to see all rules.\n\
+                "Use `mcp__cas__rule action=list` to see all rules.\n\
                  Rule IDs are in the format 'rule-NNN'.",
             ),
             CasError::TaskNotFound(_) => Some(
-                "Use 'cas task list' to see all tasks.\n\
+                "Use `mcp__cas__task action=list` to see all tasks.\n\
                  Task IDs are in the format 'cas-XXXX' (8 hex characters).",
             ),
             CasError::SkillNotFound(_) => Some(
-                "Use 'cas skill list' to see all skills.\n\
+                "Use `mcp__cas__skill action=list` to see all skills.\n\
                  Skill IDs are in the format 'cas-skXX'.",
             ),
             CasError::EntityNotFound(_) => Some(
-                "Use 'cas entity list' to see all entities.\n\
+                "Use `mcp__cas__search action=entity_list` to see all entities.\n\
                  Entity IDs are in the format 'ent-XXXX'.",
             ),
             CasError::RelationshipNotFound(_) => Some(
-                "Use 'cas entity relationships' to see all relationships.\n\
+                "Use `mcp__cas__search action=entity_show id=<entity-id>` to see an entity's relationships.\n\
                  Relationship IDs are in the format 'rel-XXXX'.",
             ),
             CasError::InvalidEntryType(_) => Some(
@@ -171,7 +171,7 @@ impl CasError {
             ),
             CasError::InvalidTaskStatus(_) => Some(
                 "Valid task statuses: open, in_progress, blocked, closed\n\
-                 Use 'cas task start <id>' to set to in_progress.",
+                 Use `mcp__cas__task action=start id=<id>` to set to in_progress.",
             ),
             CasError::InvalidRuleCategory(_) => Some(
                 "Valid rule categories: general, convention, security, performance, architecture, error-handling\n\
@@ -179,13 +179,12 @@ impl CasError {
             ),
             CasError::SimilarEntryExists { .. } => Some(
                 "A similar entry already exists. Options:\n\
-                 - Use '--force' to add anyway\n\
-                 - Use 'cas show <id>' to view the existing entry\n\
-                 - Use 'cas update <id>' to update the existing entry",
+                 - Use `mcp__cas__memory action=get id=<id>` to view the existing entry\n\
+                 - Use `mcp__cas__memory action=update id=<id>` to update the existing entry",
             ),
             CasError::CircularDependency(_, _) => Some(
                 "Task dependencies cannot form cycles.\n\
-                 Use 'cas task dep tree <id>' to visualize the dependency graph.",
+                 Use `mcp__cas__task action=dep_list id=<id>` to view the dependency graph.",
             ),
             CasError::Database(_) => Some(
                 "Database error occurred. Try:\n\

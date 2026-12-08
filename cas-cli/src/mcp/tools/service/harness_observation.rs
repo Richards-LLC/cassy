@@ -594,7 +594,8 @@ fn json_timestamp(value: &Value) -> Option<DateTime<Utc>> {
 }
 
 /// A top-level textual user record: the Claude turn-start boundary. Local
-/// commands never reach the model, and an interrupt record ends a turn.
+/// commands and bash-mode (`!`) input and output never reach the model, and an
+/// interrupt record ends a turn.
 pub(crate) fn claude_user_text(value: &Value) -> Option<&str> {
     claude_text(value).filter(|text| !text.trim_start().starts_with(CLAUDE_INTERRUPT))
 }
@@ -610,7 +611,7 @@ fn claude_text(value: &Value) -> Option<&str> {
         return None;
     }
     let content = value.pointer("/message/content")?;
-    let local_command = |text: &str| ["<command-name>", "<local-command-stdout>", "<local-command-caveat>"]
+    let local_command = |text: &str| ["<command-name>", "<local-command-stdout>", "<local-command-caveat>", "<bash-input>", "<bash-stdout>"]
         .iter().any(|prefix| text.trim_start().starts_with(prefix));
     if let Some(text) = content.as_str() {
         return (!text.trim().is_empty() && !local_command(text)).then_some(text);
@@ -929,6 +930,8 @@ mod tests {
                 r#"{"timestamp":"2026-07-31T20:01:05Z","type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>The command below was run directly in Claude Code</local-command-caveat>"}}"#,
                 r#"{"timestamp":"2026-07-31T20:01:06Z","type":"user","message":{"role":"user","content":"<command-name>/mcp</command-name><command-message>mcp</command-message><command-args>reconnect cas</command-args>"}}"#,
                 r#"{"timestamp":"2026-07-31T20:01:07Z","type":"user","message":{"role":"user","content":"<local-command-stdout>Successfully reconnected to cas</local-command-stdout>"}}"#,
+                r#"{"timestamp":"2026-07-31T20:01:07.500Z","type":"user","message":{"role":"user","content":"<bash-input>ls</bash-input>"}}"#,
+                r#"{"timestamp":"2026-07-31T20:01:07.600Z","type":"user","message":{"role":"user","content":"<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>"}}"#,
             ],
         );
 

@@ -46,7 +46,7 @@ pub(crate) use server::gateway_accounts::{quota_on, shared_quota};
 pub use auth::{
     AUDIT_HEALTH_FILE, AUDIT_LOG_FILE, AuditHealth, AuditWriterReport, AuthRefusal, AuthStoreUnavailable,
     audit_writer_report,
-    read_audit_health,
+    paired_browsers, read_audit_health,
 };
 pub use auth::{
     AccountEnrollment, InstallationAction, InstallationProof, AuthContext, AuthStore, DeviceCredential, DeviceSession, DeviceSummary, LeaseSummary,

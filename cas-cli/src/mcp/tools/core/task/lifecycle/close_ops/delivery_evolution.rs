@@ -1142,29 +1142,21 @@ pub(super) fn line_content_presence_with_resolutions(
     path: &str,
     resolutions: &[String],
 ) -> Result<Option<super::DeliveryContentPresence>, String> {
-    line_content_presence_impl(
-        repo,
-        parent,
-        delivery,
-        target,
-        path,
-        resolutions,
-        false,
-        &[],
-        false,
-        &[],
-    ).map(|proof| proof.presence)
+    line_content_proof(repo, parent, delivery, target, path, resolutions, false).map(|proof| proof.presence)
 }
 
+/// The ownership walk with the target path it resolved to, so a caller can
+/// also hold the delivered mode (`mode_effect_stands`) at that path.
 pub(super) fn line_content_proof(
     repo: &Path,
     parent: &str,
     delivery: &str,
     target: &str,
     path: &str,
+    resolutions: &[String],
     resolution_only: bool,
 ) -> Result<WalkProof, String> {
-    line_content_presence_impl(repo, parent, delivery, target, path, &[], resolution_only, &[], false, &[])
+    line_content_presence_impl(repo, parent, delivery, target, path, resolutions, resolution_only, &[], false, &[])
 }
 
 /// Caller proves the final handoff's own content on this path before allowing

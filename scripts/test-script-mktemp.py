@@ -9,7 +9,7 @@ import sys
 SOURCE_SUFFIXES = {"", ".sh", ".bash", ".zsh", ".ksh", ".bats", ".py", ".js", ".mjs", ".yaml", ".yml"}
 REMOVED_HELPER = re.compile(r"\b(?:cas-mktemp[.]sh|cas[_]mktemp)\b")
 CALL_OR_LITERAL = re.compile(
-    r"""(?P<call>(?:^|\$\(|\x60|[;&|]|\b(?:if|elif|then|else|do)\b)[ \t]*"""
+    r"""(?P<call>(?:^|\x60|[;&|(]|\{(?=[ \t])|\b(?:if|elif|then|else|do)\b)[ \t]*"""
     r"""(?:(?:!|command|exec|env|[A-Za-z_]\w*=[^ \t]+)[ \t]+)*"""
     r"""["']?(?:[\w./-]*/)?mktemp["']?(?=$|[ \t)\x60;|&<>]))"""
     r"""|'(?:(?!\$\(|\x60)[^'])*'"""

@@ -512,7 +512,7 @@ pub(super) fn register_coordination_lease_telemetry_and_missing(registry: &mut C
         key: "factory.tool_output_tokens",
         section: "factory",
         name: "Agent Shell Output Cap (tokens)",
-        description: "Most tokens one shell/exec tool call returns into a factory agent's context. Claude panes get BASH_MAX_OUTPUT_LENGTH at four characters per token; Codex panes get tool_output_token_limit. Read when the factory daemon starts; a CAS_FACTORY_TOOL_OUTPUT_TOKENS value in the shell wins. 0 leaves each harness at its own default.",
+        description: "Most tokens one shell/exec tool call returns into a factory agent's context. A Claude pane keeps the head and tail of a successful Bash result over it (four characters per token); a Codex pane gets tool_output_token_limit. Read when the factory daemon starts; a CAS_FACTORY_TOOL_OUTPUT_TOKENS value in the shell wins. 0 leaves each harness at its own default.",
         value_type: ConfigType::Int,
         default: "4000",
         constraint: Constraint::Range(0, 100000),

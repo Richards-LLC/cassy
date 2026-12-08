@@ -107,6 +107,8 @@ pub(crate) fn emit_turn_checked(root: &Path, original: &NewQualityEvent, aliases
         && matches!(old.payload, QualityPayload::Turn { notice_kind: None, .. }) {
         let legacy_key = format!("turn_detail|{}", event.natural_key);
         event.natural_key = legacy_key.clone();
+        // A replayed history cannot say which task held the turn; the row it supersedes did.
+        event.task_id = event.task_id.or(old.task_id.clone());
         let prior = cas_store::quality_event_by_id(root, &event.id())?;
         let QualityPayload::Turn { supersedes, notice_kind, .. } = &mut event.payload else { unreachable!() };
         *supersedes = Some(prior.map_or(old.id, |row| row.id));

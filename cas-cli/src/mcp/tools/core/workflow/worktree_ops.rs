@@ -4124,8 +4124,8 @@ impl CasCore {
         let not_parked_here = |next: String| McpError {
             code: ErrorCode::INVALID_PARAMS,
             message: Cow::from(format!(
-                "DELIVERY NOT PARKED HERE: task {} is {:?} in this store; {next}. No merge was attempted.",
-                task.id, task.status,
+                "DELIVERY NOT PARKED HERE: task {} is {:?} in this store; {next}. If it is already parked there, run `cas cloud sync`, then retry; if the task is still {:?} after the sync, `cas cloud conflicts` lists the peer row this store refused. No merge was attempted.",
+                task.id, task.status, task.status,
             )),
             data: None,
         };
@@ -4135,10 +4135,7 @@ impl CasCore {
         let git = crate::worktree::GitOperations::new(repo.to_path_buf());
         let Some(mut tip) = git.resolve_commit(&format!("refs/heads/{branch}")) else {
             return Err(if !worker_known {
-                not_parked_here(format!(
-                    "not parked here yet; run `cas cloud sync`, then retry. If the task is still {:?} after the sync, `cas cloud conflicts` lists the peer row this store refused",
-                    task.status,
-                ))
+                not_parked_here("no branch for it here yet".into())
             } else {
                 refuse("the approved local branch is missing".into())
             });
@@ -4491,7 +4488,7 @@ impl CasCore {
             agent.as_ref().map(|agent| agent.name.as_str()).unwrap_or(caller.as_str()),
             agent.as_ref().and_then(|agent| agent.factory_session.as_deref()),
             &crate::peer_ask_gate::MergeSubject {
-                task_id: task_id.map(str::to_string), pr, any_pr: false,
+                task_id: task_id.map(str::to_string), pr, ..Default::default()
             },
             accepted_override_codes,
         )

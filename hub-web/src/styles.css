@@ -2046,6 +2046,15 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer) > *,
 #conversation-cassy { flex: none; align-self: center; margin-inline-start: var(--space-2); overflow: clip; }
 #conversation-cassy.loaded { display: block; position: relative; }
 .badge-brief .conversation-cassy-time { position: absolute; width: var(--line-width); height: var(--line-width); overflow: hidden; clip-path: inset(50%); }
+/* A thread pane under 30rem (the rail open beside the list on a narrow desktop): the actions take their own row
+   under the identity, so the machine and the loaded version keep the whole line instead of what the buttons leave. */
+@media (min-width: 53.001rem) {
+  @container conversation-thread-heading (max-width: 30rem) {
+    .conversation-topline { flex-wrap: wrap; row-gap: var(--space-2); }
+    .conversation-identity { flex: 1 0 100%; }
+    .conversation-header-actions { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  }
+}
 @container conversation-thread-heading (max-width: 27rem) {
   .conversation-cassy-time { position: absolute; width: var(--line-width); height: var(--line-width); overflow: hidden; clip-path: inset(50%); }
 }
@@ -3698,7 +3707,9 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
   /* Reserve the draft's full line when its controls and project placeholder cannot fit together. */
   .conversation-composer:has(#message-emoji) { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "field field" "clip send" "status status"; }
   .conversation-composer:has(#message-emoji):has(.composer-uploads:not([hidden])) { grid-template-areas: "uploads uploads" "field field" "clip send" "status status"; }
-  .conversation-composer:has(#message-emoji) .composer-actions { justify-content: flex-end; }
+  /* A pane too narrow for every control in one row wraps them: flex-end alone spills the first ones back over the attach button. */
+  .conversation-composer:has(#message-emoji) .composer-actions { justify-content: flex-end; flex-wrap: wrap; }
+  .conversation-composer:has(#message-emoji) .composer-clip { align-self: start; }
 }
 .conversation-composer textarea { font-family: var(--font-ui), "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji"; }
 
@@ -3965,6 +3976,8 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 }
 :root .conversation-identity .conversation-model { flex: none; margin-inline-end: var(--space-2); color: var(--ink); font: var(--weight-medium) var(--fs-meta)/1.25 var(--font-ui); }
 :root .conversation-identity .conversation-host { position: relative; min-width: 0; }
+/* fitConversationHost: the model label yields to the machine and the loaded badge in a header too narrow for all three. */
+:root .conversation-identity .conversation-host.model-aside > .conversation-model { position: absolute; width: var(--line-width); height: var(--line-width); min-width: 0; margin: 0; overflow: hidden; clip: rect(0, 0, 0, 0); clip-path: inset(50%); white-space: nowrap; }
 /* cas-8526: the short landscape header keeps its host line as a 1px clipped absolute box; the relative above must not undo it. */
 @media (max-height: 30rem) { :root .conversation-identity .conversation-host { position: absolute; } }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {

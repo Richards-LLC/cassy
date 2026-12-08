@@ -526,6 +526,11 @@ pub enum HookSpecificOutput {
     PostToolUse {
         #[serde(rename = "additionalContext", skip_serializing_if = "Option::is_none")]
         additional_context: Option<String>,
+        /// Replaces the tool result the model reads (Claude Code: the whole
+        /// `tool_response` object, not a string; cas-b143 shortens an
+        /// oversized Bash result with it).
+        #[serde(rename = "updatedToolOutput", skip_serializing_if = "Option::is_none")]
+        updated_tool_output: Option<serde_json::Value>,
     },
     /// Context the subagent itself receives. A native subagent never fires
     /// SessionStart, so this is its only startup context.
@@ -631,9 +636,30 @@ impl HookOutput {
         Self {
             hook_specific_output: Some(HookSpecificOutput::PostToolUse {
                 additional_context: Some(context),
+                updated_tool_output: None,
             }),
             ..Default::default()
         }
+    }
+
+    /// This PostToolUse output with the tool result the model reads replaced,
+    /// keeping any `additionalContext` it already carries. Other events keep
+    /// their output unchanged: the schema allows the field on PostToolUse only.
+    pub fn with_updated_tool_output(mut self, output: serde_json::Value) -> Self {
+        self.hook_specific_output = match self.hook_specific_output.take() {
+            None => Some(HookSpecificOutput::PostToolUse {
+                additional_context: None,
+                updated_tool_output: Some(output),
+            }),
+            Some(HookSpecificOutput::PostToolUse {
+                additional_context, ..
+            }) => Some(HookSpecificOutput::PostToolUse {
+                additional_context,
+                updated_tool_output: Some(output),
+            }),
+            other => other,
+        };
+        self
     }
 
     /// SubagentStart hookSpecificOutput — `additionalContext` reaches the

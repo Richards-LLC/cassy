@@ -533,6 +533,14 @@ impl DeviceSession {
         self.preview_until.is_some_and(|until| until <= now)
     }
 
+    /// Whether the hub would still authenticate this device at `now`.
+    fn accepted(&self, now: DateTime<Utc>) -> bool {
+        self.revoked_at.is_none()
+            && !self.preview_ended(now)
+            && self.expires_at >= now
+            && self.last_used_at + Duration::days(CREDENTIAL_IDLE_DAYS) >= now
+    }
+
     /// The request context this device authenticates as. A preview device
     /// never carries more than the read-only scopes.
     fn request_context(&self) -> AuthContext {
@@ -551,6 +559,26 @@ impl DeviceSession {
             preview: self.preview_until.is_some(),
         }
     }
+}
+
+/// How many browsers are paired to the hub at `root` with a credential it
+/// still accepts at `now`. Pairing is all `auth.json` records: whether a page
+/// is open is known only inside the running hub. Read the way the hub's own
+/// readers read it, without the lock (the file is replaced by atomic rename),
+/// so a CLI or MCP call never opens the store the hub owns. No file means no
+/// browser was ever paired; `None` is a file that could not be read.
+pub fn paired_browsers(root: &Path, now: DateTime<Utc>) -> Option<usize> {
+    #[derive(Deserialize)]
+    struct Paired {
+        devices: Vec<DeviceSession>,
+    }
+    let bytes = match fs::read(root.join("auth.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+    };
+    let paired: Paired = serde_json::from_slice(&bytes).ok()?;
+    Some(paired.devices.iter().filter(|device| device.accepted(now)).count())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1035,7 +1063,7 @@ impl AuthStore {
         max_scopes: BTreeSet<Scope>,
         now: DateTime<Utc>,
     ) -> Result<PairingInvitation> {
-        validate_origin(controller_origin)?;
+        let controller_origin = canonical_origin(controller_origin)?;
         anyhow::ensure!(
             !max_scopes.is_empty(),
             "pairing scope ceiling cannot be empty"
@@ -1046,7 +1074,7 @@ impl AuthStore {
         state.pairings.push(PairingRecord {
             token_hash: hash_b64(token.as_bytes()),
             hub_id: self.0.machine_id.clone(),
-            controller_origin: controller_origin.into(),
+            controller_origin: controller_origin.clone(),
             max_scopes: max_scopes.clone(),
             created_at: now,
             expires_at,
@@ -1058,7 +1086,7 @@ impl AuthStore {
         Ok(PairingInvitation {
             url: pairing_invitation_url(
                 PairingInvitationTarget::LocalCommander,
-                controller_origin,
+                &controller_origin,
                 &token,
                 &self.0.machine_id,
                 &max_scopes,
@@ -1067,7 +1095,7 @@ impl AuthStore {
             token,
             expires_at,
             scopes: max_scopes,
-            controller_origin: controller_origin.to_owned(),
+            controller_origin,
             hub_id: self.0.machine_id.clone(),
             prefill: PairingPrefill::default(),
         })
@@ -2105,6 +2133,13 @@ fn verify_dpop(
 }
 
 pub(super) fn validate_origin(origin: &str) -> Result<()> {
+    canonical_origin(origin).map(drop)
+}
+
+/// The origin as a browser reports it (`location.origin`: lowercase host,
+/// default port dropped). The installation protocol compares origins byte for
+/// byte, so a pairing must be stored and linked under this spelling.
+pub(super) fn canonical_origin(origin: &str) -> Result<String> {
     let parsed = url::Url::parse(origin).context("invalid controller origin")?;
     anyhow::ensure!(
         (parsed.scheme() == "https" || parsed.scheme() == "http")
@@ -2116,7 +2151,7 @@ pub(super) fn validate_origin(origin: &str) -> Result<()> {
             && parsed.fragment().is_none(),
         "invalid controller origin"
     );
-    Ok(())
+    Ok(parsed.origin().ascii_serialization())
 }
 
 fn secure_regular_file(path: &Path) -> Result<()> {

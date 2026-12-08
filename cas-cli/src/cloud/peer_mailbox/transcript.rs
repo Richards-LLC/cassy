@@ -227,7 +227,7 @@ fn excerpt(
     let cli = crate::mcp::tools::service::factory_ops::supervisor_cli_from_agent(&agent);
     // No cwd: a Codex rollout is matched by cwd when its id does not name the
     // session, and a shared cwd is not authority to disclose that transcript.
-    let path = crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
+    let path = crate::mcp::tools::service::factory_ops::resolve_peer_transcript_path_for_account(
         None,
         session,
         cli,
@@ -361,4 +361,60 @@ pub(super) fn serve(
         recipient_project_id: Some(message.project_id.clone()),
     })?;
     Ok(Some(PeerAckOutcome::Delivered))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestEnvGuard;
+
+    fn agy_supervisor(session: &str) -> Agent {
+        let mut agent = Agent::new(format!("cc-{session}"), "supervisor-1".into());
+        agent.role = AgentRole::Supervisor;
+        agent.cc_session_id = Some(session.into());
+        agent.metadata.insert("supervisor_cli".into(), "agy".into());
+        agent
+    }
+
+    fn query(pattern: &str) -> Query {
+        Query {
+            session: "current".into(),
+            pattern: pattern.into(),
+            context: 0,
+        }
+    }
+
+    /// agy's own conversation id is not the Cassy session id; the pairing the
+    /// hooks recorded finds the transcript, and a session sharing the machine
+    /// but with no pairing reads nothing.
+    #[test]
+    fn an_agy_supervisor_excerpt_reads_its_own_redacted_conversation_only() {
+        let env = TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(&env.home().join("proj")).unwrap();
+        let state = cas_pty::agy_state_dir().unwrap();
+        let logs = state.join("brain/conv-mine/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("transcript.jsonl"),
+            concat!(
+                r#"{"step":"USER_INPUT","text":"ship the widget fix","api_key":"hunter2-planted"}"#,
+                "\n",
+                r#"{"step":"PLANNER_RESPONSE","text":"unrelated reply"}"#,
+                "\n",
+            ),
+        )
+        .unwrap();
+        cas_pty::record_agy_conversation_in(&state, "cas-sup-1", "conv-mine").unwrap();
+
+        let (session, text, scan_truncated) =
+            excerpt(&root, &agy_supervisor("cas-sup-1"), &query("widget")).unwrap();
+        assert_eq!(session, "cas-sup-1");
+        assert!(text.contains("ship the widget fix"), "{text}");
+        assert!(!text.contains("hunter2-planted"), "{text}");
+        assert!(!text.contains("unrelated reply"), "{text}");
+        assert!(!scan_truncated);
+
+        let refused = excerpt(&root, &agy_supervisor("cas-sup-2"), &query("widget")).unwrap_err();
+        assert_eq!(refused, "supervisor transcript is unavailable");
+    }
 }

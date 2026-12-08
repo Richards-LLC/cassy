@@ -18,6 +18,7 @@ use crate::cli::hook::config_gen::{
 };
 
 pub(crate) mod config_gen;
+mod agy_adapter;
 mod native_pre_tool;
 pub use native_pre_tool::{execute_native_pre_tool_use, is_native_codex_pre_tool};
 pub use crate::cli::hook::config_gen::{
@@ -321,6 +322,13 @@ fn execute_event(event: &str, cli: &Cli) -> anyhow::Result<()> {
 
     let output = process_hook_input(event, input, false)?;
 
+    // agy reads its own reply shape and blocks only on exit 0 plus `deny`.
+    if agy_adapter::is_agy() {
+        let sealed = std::env::var_os(cas_pty::PRE_TOOL_SEAL_ENV).is_some();
+        println!("{}", agy_adapter::printable_output(event, &output, sealed));
+        return Ok(());
+    }
+
     // Output JSON to stdout
     println!("{}", serde_json::to_string(&output)?);
 
@@ -342,6 +350,12 @@ pub(crate) fn process_hook_input(
     let handled = if native {
         input.map_err(anyhow::Error::from)
             .and_then(|text| native_pre_tool::process_native_input(&text))
+    } else if agy_adapter::is_agy() && event == "PreToolUse" {
+        // A panic exits non-zero, which agy treats as "allow".
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle_event_input(event, input)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("PreToolUse hook panicked")))
     } else {
         handle_event_input(event, input)
     };
@@ -362,7 +376,14 @@ fn handle_event_input(
     event: &str,
     input: Result<String, io::Error>,
 ) -> anyhow::Result<crate::hooks::HookOutput> {
-    let mut input: HookInput = serde_json::from_str(&input?)
+    let text = input?;
+    let text = if agy_adapter::is_agy() {
+        agy_adapter::record_conversation(&text);
+        agy_adapter::to_claude_input(&text)?
+    } else {
+        text
+    };
+    let mut input: HookInput = serde_json::from_str(&text)
         .map_err(|error| anyhow::anyhow!("Failed to parse hook input: {error}"))?;
     if input.agent_role.is_none() {
         input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();

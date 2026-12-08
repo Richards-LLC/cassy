@@ -1140,12 +1140,17 @@ pub(crate) fn worker_spawn_prompt(
     let startup = format!(
         "Cassy worker startup: run {worker_prefix}coordination action=whoami. Your session is automatically registered; do not call session_start.\nSuccessful task action=start is authoritative assignment acceptance; no prose ACK is required.\n"
     );
-    let message = if worker_cli == cas_mux::SupervisorCli::Claude {
-        // Claude consumes its role contract in this initial prompt; the other
-        // harnesses already carry it in their native developer/rules surface.
-        format!("{}\n\n{startup}\n{message}", cas_mux::claude_worker_contract(worker_name))
-    } else {
-        format!("{startup}\n{message}")
+    // Claude and agy have no rules flag, so their role contract rides this
+    // initial prompt; the other harnesses carry it in their native
+    // developer/rules surface.
+    let contract = match worker_cli {
+        cas_mux::SupervisorCli::Claude => Some(cas_mux::claude_worker_contract(worker_name)),
+        cas_mux::SupervisorCli::Agy => Some(cas_mux::agy_worker_contract(worker_name)),
+        _ => None,
+    };
+    let message = match contract {
+        Some(contract) => format!("{contract}\n\n{startup}\n{message}"),
+        None => format!("{startup}\n{message}"),
     };
     crate::prompt_revalidation::attach_assignment_envelope(&message, Some(task_id))
 }

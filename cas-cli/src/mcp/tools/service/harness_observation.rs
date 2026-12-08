@@ -66,6 +66,9 @@ pub(crate) fn observations_after_delivery(
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
+        // agy's transcript.jsonl shape is not yet parsed: observations stay
+        // unknown rather than implying delivery or a turn.
+        cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
     }
 }
 
@@ -103,6 +106,9 @@ pub(crate) fn latest_turn_observations(
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
+        // agy's transcript.jsonl shape is not yet parsed: observations stay
+        // unknown rather than implying delivery or a turn.
+        cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
     }
 }
 

@@ -523,7 +523,7 @@ pub(crate) fn activity_fresh_window(cli: cas_mux::SupervisorCli) -> Duration {
         cas_mux::SupervisorCli::Claude => TRANSCRIPT_FRESH_WINDOW,
         cas_mux::SupervisorCli::Grok => GROK_TRANSCRIPT_FRESH_WINDOW,
         // cas-7296 owns OpenCode liveness; zero never invents freshness.
-        cas_mux::SupervisorCli::OpenCode => Duration::ZERO,
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => Duration::ZERO,
     }
 }
 
@@ -705,7 +705,7 @@ pub(crate) fn has_in_flight_tool_call<R: Read>(
         cas_mux::SupervisorCli::Claude => claude_has_pending_tool_call(&lines),
         cas_mux::SupervisorCli::Codex => codex_has_pending_tool_call(&lines),
         // cas-7296 owns OpenCode tool-activity evidence.
-        cas_mux::SupervisorCli::OpenCode => false,
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => false,
     }
 }
 
@@ -864,7 +864,7 @@ pub(crate) fn effective_transcript_age(
             transcript_mtime_age(path)
         }
         // cas-7296 owns OpenCode session activity; shared DB mtime is invalid.
-        cas_mux::SupervisorCli::OpenCode => None,
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => None,
     }
 }
 
@@ -880,7 +880,7 @@ fn effective_crash_signature(path: &Path, cli: cas_mux::SupervisorCli) -> bool {
     match cli {
         cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Codex => false,
         // cas-7296 owns OpenCode crash evidence.
-        cas_mux::SupervisorCli::OpenCode => false,
+        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => false,
         cas_mux::SupervisorCli::Claude => {
             transcript_has_crash_signature(path, CRASH_SIGNATURE_TAIL_LINES)
         }
@@ -1662,6 +1662,9 @@ pub(crate) fn environ_candidate_score(cmdline: Option<&[u8]>) -> i32 {
         if base == "opencode" || base.starts_with("opencode-") {
             return 100;
         }
+        if base == "agy" {
+            return 100;
+        }
     }
     // Common tool descendants of a worker — keep above cas-serve but well
     // below the harness so a busy cargo child doesn't win when codex is
@@ -1924,7 +1927,7 @@ fn is_root_harness(root_pid: u32, parent_pid: u32, root_agent: Option<&str>, raw
     let executable = raw.split(|byte| *byte == 0).next()
         .and_then(|arg| std::str::from_utf8(arg).ok())
         .and_then(|arg| Path::new(arg).file_name()?.to_str());
-    matches!(executable, Some("claude" | "codex" | "grok" | "opencode"))
+    matches!(executable, Some("claude" | "codex" | "grok" | "opencode" | "agy"))
         && root_agent.is_some_and(|root| agent_name_from_cmdline(raw).as_deref() == Some(root))
 }
 
@@ -2205,6 +2208,7 @@ fn macos_kill_identity_matches(
         cas_mux::SupervisorCli::Codex => "codex",
         cas_mux::SupervisorCli::Grok => "grok",
         cas_mux::SupervisorCli::OpenCode => "opencode",
+        cas_mux::SupervisorCli::Agy => "agy",
     };
     // `cas serve` may overwrite the tracked PID, but it is an MCP child,
     // not the harness to which the lease belongs. Match the registered

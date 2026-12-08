@@ -459,7 +459,8 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
             "turn_ended" => (Liveness::WaitingForInput, kind),
             _ => return None,
         },
-        SupervisorCli::OpenCode => return None,
+        // agy transcript events are not parsed yet (see harness_observation).
+        SupervisorCli::OpenCode | SupervisorCli::Agy => return None,
     };
     Some(TurnEvent {
         at,
@@ -947,7 +948,7 @@ fn is_harness_command(raw: &[u8]) -> bool {
             .unwrap_or("");
         // codex-code-mode-host inherits the worker identity but is a tool
         // sidecar, so accepting arbitrary codex-* names recreates false life.
-        matches!(name, "codex" | "claude" | "grok" | "opencode")
+        matches!(name, "codex" | "claude" | "grok" | "opencode" | "agy")
     })
 }
 

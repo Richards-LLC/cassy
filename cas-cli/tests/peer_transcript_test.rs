@@ -267,6 +267,26 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
         agent.cc_session_id = Some(format!("{id}-session"));
         open_agent_store(&root).unwrap().register(&agent).unwrap();
     }
+    // A registered Codex or Grok supervisor writes `supervisor_cli`, never
+    // `worker_cli`. `bare` is a Codex supervisor not yet bound to its rollout.
+    for (id, cli, session) in [
+        ("cx", "codex", "0198a000-cx"),
+        ("gk", "grok", "0198b000-gk"),
+        ("bare", "codex", "codex-bare"),
+    ] {
+        let mut supervisor = Agent::new(id.into(), format!("{id}-sup"));
+        supervisor.role = AgentRole::Supervisor;
+        supervisor.cc_session_id = Some(session.into());
+        supervisor
+            .metadata
+            .insert("supervisor_cli".into(), cli.into());
+        let mut worker = Agent::new(format!("{id}-w"), format!("{id}-wrk"));
+        worker.role = AgentRole::Worker;
+        for agent in [&mut supervisor, &mut worker] {
+            agent.factory_session = Some(format!("fs-{id}"));
+            open_agent_store(&root).unwrap().register(agent).unwrap();
+        }
+    }
     let user = |text: String| json!({"type":"user", "message":{"role":"user", "content":text}});
     let mut records = vec![
         user("OWN-MATCH /mcp".into()),
@@ -282,6 +302,30 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     let records: Vec<_> = records.iter().map(Value::to_string).collect();
     std::fs::write(transcript, records.join("\n") + "\n").unwrap();
+    // Native layouts: Codex rollouts are named by the thread id and open with
+    // the cwd; Grok keeps one directory per session id under the cwd.
+    let meta = json!({"type":"session_meta", "payload":{"cwd":dir.path()}}).to_string();
+    let body = records.join("\n") + "\n";
+    let rollouts = env.home().join(".codex/sessions/2026/12/07");
+    std::fs::create_dir_all(&rollouts).unwrap();
+    std::fs::write(
+        rollouts.join("rollout-2026-12-07T00-00-00-0198a000-cx.jsonl"),
+        format!("{meta}\n{body}"),
+    )
+    .unwrap();
+    // Same cwd, other session: a cwd match alone must not disclose this one.
+    std::fs::write(
+        rollouts.join("rollout-2026-12-07T00-00-01-0198c000-other.jsonl"),
+        format!("{meta}\n{body}"),
+    )
+    .unwrap();
+    let grok = env
+        .home()
+        .join(".grok/sessions")
+        .join(dir.path().to_str().unwrap().replace('/', "%2F"))
+        .join("0198b000-gk");
+    std::fs::create_dir_all(&grok).unwrap();
+    std::fs::write(grok.join("updates.jsonl"), &body).unwrap();
 
     let call = |caller: &str, peer: &str, session: &str| {
         let core = CasCore::with_daemon(root.clone(), None, None);
@@ -294,8 +338,13 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
         async move { service.coordination(Parameters(request)).await }
     };
 
-    for peer in ["sup-1", "supervisor"] {
-        let reply = text(call("worker", peer, "current").await.unwrap());
+    for (caller, peer) in [
+        ("worker", "sup-1"),
+        ("worker", "supervisor"),
+        ("cx-w", "supervisor"),
+        ("gk-w", "supervisor"),
+    ] {
+        let reply = text(call(caller, peer, "current").await.unwrap());
         assert!(reply.contains("OWN-MATCH"), "{reply}");
         assert!(!reply.contains("fixture-secret"), "{reply}");
         assert!(reply.contains("output_truncated=true"), "{reply}");
@@ -314,4 +363,8 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
             "{caller} {peer} {session}"
         );
     }
+    // Registered and on this machine, but no rollout is named for its session:
+    // the other Codex rollout sharing its cwd stays unreadable.
+    let error = call("bare-w", "supervisor", "current").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
 }

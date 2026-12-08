@@ -4,7 +4,7 @@ use cas_store::{EventStore, SqliteEventStore};
 use cas_types::Event;
 
 use crate::mcp::tools::core::task::lifecycle::close_ops::RefTips;
-use crate::store::{find_cas_root_ignoring_env, open_prompt_queue_store};
+use crate::store::{open_prompt_queue_store, project_cas_root};
 
 use crate::bridge::server::types::{
     AgentLatestActivityJson, AgentSummaryJson, AgentTrailJson, EpicCountsJson, EpicProgressJson,
@@ -34,11 +34,11 @@ pub(crate) fn cas_root_for_session_with_fallback(
         // A hub serves several projects; its launch environment does not own
         // the selected session's agents, lifecycle or operator queue.
         match project_cas_root(&project) {
-            Ok(root) => return Ok(root),
-            Err(_) if fallback.is_some() => {
+            Some(root) => return Ok(root),
+            None if fallback.is_some() => {
                 // Fall through to fallback root.
             }
-            Err(e) => bail!(e),
+            None => bail!("No Cassy project store found for {}", project.display()),
         }
     }
 
@@ -50,29 +50,6 @@ pub(crate) fn cas_root_for_session_with_fallback(
     };
 
     Ok(fallback.to_path_buf())
-}
-
-/// How long a project directory's store answers hub reads, and how long a
-/// directory without a store stays unresolved.
-const PROJECT_ROOT_TTL: std::time::Duration = std::time::Duration::from_secs(600);
-const UNRESOLVED_ROOT_TTL: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// The store a project directory resolves to, ignoring ambient `CAS_ROOT`.
-/// Hub catalog and status reads ask this for every listed session several
-/// times a second, and each answer takes a git probe. An answer is kept while
-/// its store is still there; a directory that gains a `.cas` resolves again.
-pub(crate) fn project_cas_root(project_dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    type Roots = TimedAnswers<std::path::PathBuf, Result<std::path::PathBuf, String>>;
-    static ROOTS: std::sync::LazyLock<Roots> = std::sync::LazyLock::new(Default::default);
-    remembered(
-        &ROOTS,
-        project_dir.to_path_buf(),
-        |dir, age, root| match root {
-            Ok(root) => age < PROJECT_ROOT_TTL && root.is_dir(),
-            Err(_) => age < UNRESOLVED_ROOT_TTL && !dir.join(".cas").exists(),
-        },
-        || find_cas_root_ignoring_env(project_dir).map_err(|error| error.to_string()),
-    )
 }
 
 pub(crate) fn filter_events_for_session_agents(
@@ -468,27 +445,27 @@ type TimedAnswers<K, V> = std::sync::Mutex<std::collections::HashMap<K, (std::ti
 
 /// A repository's location and identity take several git probes and change
 /// rarely, while the hub refreshes status every few seconds. `fresh` decides,
-/// from its key, age and value, whether an answer still serves.
+/// from its age and value, whether an answer still serves.
 fn remembered<K: Eq + std::hash::Hash, V: Clone>(
     answers: &TimedAnswers<K, V>,
     key: K,
-    fresh: impl Fn(&K, std::time::Duration, &V) -> bool,
+    fresh: impl Fn(std::time::Duration, &V) -> bool,
     ask: impl FnOnce() -> V,
 ) -> V {
     let lock = || answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((at, answer)) = lock().get(&key)
-        && fresh(&key, at.elapsed(), answer)
+        && fresh(at.elapsed(), answer)
     {
         return answer.clone();
     }
     let answer = ask();
     let mut answers = lock();
-    answers.retain(|key, (at, answer)| fresh(key, at.elapsed(), answer));
+    answers.retain(|_, (at, answer)| fresh(at.elapsed(), answer));
     answers.insert(key, (std::time::Instant::now(), answer.clone()));
     answer
 }
 
-fn within_identity_ttl<K, V>(_: &K, age: std::time::Duration, _: &V) -> bool {
+fn within_identity_ttl<V>(age: std::time::Duration, _: &V) -> bool {
     age < STATUS_IDENTITY_TTL
 }
 
@@ -532,7 +509,7 @@ fn refresh_tips<'a>(
             Some(stamp) => remembered(
                 &TIPS,
                 (repo.to_path_buf(), stamp),
-                |_, age, tips| age < REF_TIPS_TTL && tips.is_some(),
+                |age, tips| age < REF_TIPS_TTL && tips.is_some(),
                 || RefTips::read(repo, budget),
             ),
             None => RefTips::read(repo, budget),

@@ -790,7 +790,7 @@ fn project_display_name(cas_root: &std::path::Path) -> Option<String> {
 
 fn session_cas_root(session: &SessionInfo) -> Option<std::path::PathBuf> {
     let project_dir = session.metadata.project_dir.as_deref()?;
-    crate::bridge::server::session::project_cas_root(std::path::Path::new(project_dir)).ok()
+    crate::store::project_cas_root(std::path::Path::new(project_dir))
 }
 
 impl LocalSessionReadModel {

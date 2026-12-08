@@ -6,7 +6,7 @@
 //! For unified session metadata (worker count, epic ID, etc.), use
 //! `cas_factory::SessionSummary`.
 
-use crate::store::{find_cas_root_from, find_cas_root_ignoring_env, open_agent_store};
+use crate::store::{find_cas_root_from, open_agent_store};
 use crate::ui::factory::protocol::{AgentInfo, SessionMetadata};
 use cas_factory::{SessionState, SessionSummary, SessionType};
 use chrono::Utc;
@@ -716,8 +716,10 @@ impl SessionInfo {
     fn live_registry_worker_names(&self, override_policy: RootOverride) -> Option<Vec<String>> {
         let project_dir = self.metadata.project_dir.as_deref()?;
         let cas_root = match override_policy {
-            RootOverride::Honor => find_cas_root_from(Path::new(project_dir)).ok()?,
-            RootOverride::Ignore => find_cas_root_ignoring_env(Path::new(project_dir)).ok()?,
+            RootOverride::Honor if cas_core::env_overlay::var("CAS_ROOT").is_ok() => {
+                find_cas_root_from(Path::new(project_dir)).ok()?
+            }
+            _ => crate::store::project_cas_root(Path::new(project_dir))?,
         };
         let agent_store = open_agent_store(&cas_root).ok()?;
         let agents = agent_store.list(None).ok()?;

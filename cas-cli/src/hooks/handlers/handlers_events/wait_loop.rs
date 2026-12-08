@@ -55,7 +55,7 @@ pub(super) fn gh_poll_warning(input: &HookInput) -> Option<String> {
         }
     });
     polls.then(|| {
-        "⚠️ GITHUB CI POLL: each pass spends the GitHub quota every agent shares; wait with one reminder and end the turn: `coordination action=remind remind_event=ci_completed cross_session=true remind_filter='{\"sha\":\"<40-hex sha>\"}'`. The factory daemon's watcher reads CI once for every subscriber and wakes you when the runs finish."
+        "⚠️ GITHUB CI POLL: each pass spends the GitHub quota every agent shares; wait with one reminder and end the turn: `coordination action=remind remind_event=ci_completed cross_session=true remind_message=\"CI done\" remind_filter='{\"sha\":\"<40-hex sha>\"}'`. The factory daemon's watcher reads CI once for every subscriber and wakes you when the runs finish."
             .to_string()
     })
 }

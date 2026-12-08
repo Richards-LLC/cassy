@@ -245,8 +245,8 @@ pub fn parse(body: &str, min_rows: usize) -> Report {
     // without accepting a URL suffix or a clock time as a citation.
     let cited = regex::Regex::new(r#"(?x)
         (?:^|[\s(\[`"'])
-        /?(?:(?:[A-Za-z0-9_.-]+|\([A-Za-z0-9_.-]+\)|\[[A-Za-z0-9_.-]+\])/)*
-        [A-Za-z0-9_.-]*[A-Za-z_][A-Za-z0-9_.-]*:[1-9][0-9]*
+        /?(?:(?:[A-Za-z0-9_.-]+|\([A-Za-z0-9_.-]+\)|\[\[?[A-Za-z0-9_.-]+\]\]?)/)*
+        (?:\[\[?[A-Za-z0-9_.-]+\]\]?)?[A-Za-z0-9_.-]*[A-Za-z_][A-Za-z0-9_.-]*:[1-9][0-9]*
         (?:$|[\s)\]`"',.;])
     "#).unwrap();
     let user_outcome = regex::Regex::new(r"(?:^|;\s*)(?:visible|terminal|http):\s*[^;\s]").unwrap();
@@ -882,6 +882,8 @@ mod tests {
             ("schema: 2", "Usage (skills/local-image/scripts/gen:213)", "terminal: Usage: app", "PASS", None),
             ("schema: 2", "Usage [source: README:3]", "terminal: Usage: app", "PASS", None),
             ("schema: 2", "Updated task [source: app/explorer/(protected)/tasks/[id]/TaskDetailClient.tsx:638]", "visible: task updated", "PASS", None),
+            ("schema: 2", "Item page [source: pages/items/[itemId].tsx:12]", "visible: item shown", "PASS", None),
+            ("schema: 2", "Docs page [source: app/[[...slug]]/page.tsx:3]", "visible: docs shown", "PASS", None),
             ("schema: 2", "Usage (skills/local-image/scripts/gen:0)", "terminal: Usage: app", "PASS", Some("expectation_source")),
             ("schema: 2", "Usage at 12:30", "terminal: Usage: app", "PASS", Some("expectation_source")),
             ("schema: 2", "Usage https://example.com/scripts/gen.py:213", "terminal: Usage: app", "PASS", Some("expectation_source")),

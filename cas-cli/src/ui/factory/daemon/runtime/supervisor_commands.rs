@@ -158,11 +158,10 @@ fn registered_cassy_server(root: &std::path::Path, session: &str, supervisor: &s
 
 /// The installed build a reconnect would bring the supervisor to, if its live Cassy MCP runs another.
 fn lagging_build(root: &std::path::Path, session: &str, supervisor: &str, attempted: Option<&str>) -> Option<String> {
+    let server = registered_cassy_server(root, session, supervisor)?;
     let (version, build) = crate::factory_binary_skew::installed_identity()?;
     let installed = format!("{version} ({})", build.as_deref().unwrap_or("build hash unavailable"));
-    if attempted == Some(installed.as_str()) { return None; }
-    let server = registered_cassy_server(root, session, supervisor)?;
-    if server.is_installed_build(&version, build.as_deref()) { return None; }
+    if attempted == Some(installed.as_str()) || server.is_installed_build(&version, build.as_deref()) { return None; }
     // `/mcp reconnect` needs a Claude Code that has it; an unverified one is left to Commander.
     verify_claude_reload_version(root, session, supervisor).ok()?;
     Some(installed)
@@ -705,7 +704,8 @@ impl FactoryDaemon {
             auto.scan = Some(tokio::task::spawn_blocking(move || lagging_build(&root, &session, &supervisor, attempted.as_deref())));
         }
         let Some(installed) = auto.lagging.clone().filter(|installed| auto.attempted.as_ref() != Some(installed)) else { return };
-        if self.supervisor_commands.restart.is_some() || self.supervisor_commands.records.values()
+        // Unrestored receipts may hold a queued command; a restart or an operator command in flight owns the prompt.
+        if !self.supervisor_commands.restored || self.supervisor_commands.restart.is_some() || self.supervisor_commands.records.values()
             .any(|record| matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive) { return; }
         if auto.idle.as_ref().is_none_or(|job| !job.is_finished()) {
             if auto.idle.is_none() && auto.idle_polled.is_none_or(|at| at.elapsed() >= COMMAND_READINESS_POLL) {
@@ -715,7 +715,7 @@ impl FactoryDaemon {
             }
             return;
         }
-        let idle = auto.idle.take().and_then(futures_util::FutureExt::now_or_never).and_then(Result::ok).flatten();
+        let idle = auto.idle.take().and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
         let Some(pane) = self.app.mux.supervisor() else { return };
         let Some(text) = Command::ReloadCassy.mapping(pane.harness()) else { return };
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
@@ -1169,6 +1169,21 @@ mod tests {
         assert_eq!(idle("factory-b"), None);
     }
 
+    struct Child(std::process::Child);
+    impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
+    fn process() -> Child { Child(std::process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
+    /// Register `pid` as the supervisor's live Cassy MCP, running `version`.
+    fn record(daemon: &FactoryDaemon, pid: u32, version: Option<&str>) {
+        use cas_store::HistoryStore;
+        let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
+        let mut agent = store.get("single-sup").unwrap();
+        agent.pid = Some(pid);
+        crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
+        store.update(&agent).unwrap();
+        let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339());
+        epoch.pid = Some(pid.into()); epoch.version = version.map(str::to_owned);
+        cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch).unwrap();
+    }
     /// The daemon's poll loop samples PTY silence; these fixtures do not run it.
     fn quiet_for(daemon: &mut FactoryDaemon, name: &str, quiet: Duration) {
         let bytes = daemon.app.mux.pane_bytes_received(name).unwrap();
@@ -1271,19 +1286,6 @@ mod tests {
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
         // The fixture servers record this test binary's own build hash.
         *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
-        struct Child(std::process::Child);
-        impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
-        fn process() -> Child { Child(std::process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
-        fn record(daemon: &FactoryDaemon, pid: u32, version: Option<&str>) {
-            let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
-            let mut agent = store.get("single-sup").unwrap();
-            agent.pid = Some(pid);
-            crate::mcp::daemon::stamp_pid_fingerprint(&mut agent, pid);
-            store.update(&agent).unwrap();
-            let mut epoch = crate::history::epochs::current_daemon_epoch(&Utc::now().to_rfc3339());
-            epoch.pid = Some(pid.into()); epoch.version = version.map(str::to_owned);
-            cas_store::SqliteHistoryStore::open(daemon.app.cas_dir()).unwrap().record_epoch(&epoch).unwrap();
-        }
         let command: Command = serde_json::from_str("\"mcp\"").unwrap();
         let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
@@ -1468,6 +1470,53 @@ mod tests {
             assert!(reload_observation(daemon.app.cas_dir(), &daemon.session_name, &name, old.0.id()).is_some_and(|(phase, _)| phase == Phase::Unconfirmed),
                 "the same-version replacement on the old build does not prove the reload");
         }
+    }
+    /// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
+    /// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per
+    /// installed build, at the turn boundary and never into an open turn.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14() {
+        use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_busy_supervisor_on_an_older_cassy_reconnects_once_when_its_turn_ends_cas_cc14") { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Claude).await;
+        let name = daemon.app.supervisor_name().to_owned();
+        daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
+        let old = process();
+        record(&daemon, old.0.id(), Some("9.99.1"));
+        let store = crate::store::open_agent_store(daemon.app.cas_dir()).unwrap();
+        let mut agent = store.get("single-sup").unwrap();
+        agent.cc_session_id = Some("auto-reload".into());
+        store.update(&agent).unwrap();
+        let projects = dirs::home_dir().unwrap().join(".claude/projects/fixture");
+        std::fs::create_dir_all(&projects).unwrap();
+        let transcript = projects.join("auto-reload.jsonl");
+        let at = Utc::now();
+        let row = |kind: &str, message: serde_json::Value, ms: i64| serde_json::json!({"type":kind,"sessionId":"auto-reload","version":"2.1.316","timestamp":at + chrono::Duration::milliseconds(ms),"message":message});
+        let open = row("user", serde_json::json!({"role":"user","content":"keep working"}), 0);
+        std::fs::write(&transcript, format!("{open}\n")).unwrap();
+        let typed = || std::fs::read(root.path().join("input")).unwrap();
+        // The daemon loop's order: restore receipts, then look at the build.
+        async fn pass(daemon: &mut FactoryDaemon) {
+            daemon.advance_queued_command();
+            daemon.advance_auto_reload();
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while daemon.supervisor_commands.auto_reload.lagging.is_none() { pass(&mut daemon).await; }
+        }).await.expect("the lagging build is found while the turn is open");
+        for _ in 0..60 { pass(&mut daemon).await; }
+        assert!(typed().is_empty(), "an open turn receives no reconnect");
+        std::fs::write(&transcript, format!("{open}\n{}\n", row("assistant", serde_json::json!({"role":"assistant","stop_reason":"end_turn"}), 1))).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !typed().ends_with(b"\r") { pass(&mut daemon).await; }
+        }).await.expect("the reconnect is typed at the turn boundary");
+        // The old server is still registered: a later scan finds it behind and types nothing more.
+        daemon.supervisor_commands.auto_reload.scanned = None;
+        for _ in 0..60 { pass(&mut daemon).await; }
+        assert_eq!(String::from_utf8_lossy(&typed()).matches("/mcp reconnect cas").count(), 1, "one reconnect per installed build");
     }
     #[tokio::test(flavor = "current_thread")]
     async fn finish_accepts_an_idle_supervisor_with_a_repainting_background_shell_cas_88ca() {

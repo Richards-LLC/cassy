@@ -676,7 +676,7 @@ pub(crate) fn render(snapshot: &Snapshot, session: Option<&str>) -> String {
 }
 
 
-const FLEET_PICKUP: &str = "No operator action is needed for version skew. Workers pick up the installed build before their next queued task, and supervisors pick it up on their next session. The updater requests an in-place daemon reload.";
+const FLEET_PICKUP: &str = "Workers pick up the installed build before their next queued task. A Claude supervisor reconnects Cassy itself when its turn ends; any other supervisor needs Reload Cassy in Commander. The updater requests an in-place daemon reload.";
 
 /// cas-2d41: true when this worker's live MCP server is older than `installed`.
 pub(crate) fn agent_mcp_older_than(cas_root: &Path, installed: &str, agent_name: &str) -> bool {

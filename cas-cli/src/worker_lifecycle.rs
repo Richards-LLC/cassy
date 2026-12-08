@@ -19,6 +19,12 @@ pub(crate) fn ensure_assignment(
     }
     crate::task_assignment::ensure_worker_staffing(task)?;
     let task_id = task.id.as_str();
+    if task.labels.iter().any(|label| label == cas_store::FIXY_DRAFT_HOLD) {
+        return Err(format!(
+            "Task {task_id} is held as a Fixy Draft and is neither ready nor startable; \
+             move its Fixy item out of Draft and run `cas fixy sync` to lift the hold"
+        ));
+    }
     let previous = worker
         .metadata
         .get(TASK_BINDING)
@@ -392,6 +398,36 @@ mod tests {
                 tasks.get(&second.id).unwrap().assignee.as_deref(),
                 Some(fresh.name.as_str())
             );
+            // A Fixy Draft is held out of ready: a fresh worker is neither assigned
+            // nor started on it until the hold lifts.
+            let mut held = worker.clone();
+            held.id = format!("{cli}-held-session");
+            held.name = format!("{cli}-held-worker");
+            agents.register(&held).unwrap();
+            let mut draft = Task::new(format!("cas-{cli}-draft"), "Plan".into());
+            draft.status = TaskStatus::Blocked;
+            draft.labels.push(cas_store::FIXY_DRAFT_HOLD.into());
+            tasks.add(&draft).unwrap();
+            let assign = || serde_json::from_value(serde_json::json!({
+                "action":"update", "id":draft.id, "assignee":held.name,
+            })).unwrap();
+            assert!(service.task(Parameters(assign())).await.is_err());
+            assert!(tasks.get(&draft.id).unwrap().assignee.is_none());
+            // Assigned before sync held it, the worker's start still refuses.
+            draft.assignee = Some(held.name.clone());
+            tasks.update(&draft).unwrap();
+            let held_core = CasCore::with_daemon(root.clone(), None, None);
+            held_core.set_agent_id_for_testing(held.id.clone());
+            assert!(held_core
+                .cas_task_start(Parameters(crate::mcp::tools::IdRequest { id: draft.id.clone() }))
+                .await
+                .is_err());
+            assert_eq!(tasks.get(&draft.id).unwrap().status, TaskStatus::Blocked);
+            draft.assignee = None;
+            draft.labels.clear();
+            tasks.update(&draft).unwrap();
+            service.task(Parameters(assign())).await.unwrap();
+            assert_eq!(tasks.get(&draft.id).unwrap().assignee.as_deref(), Some(held.name.as_str()));
             for request in [
                 serde_json::json!({"action":"update", "assignee":fresh.name, "task_ids":[first.id, second.id]}),
                 serde_json::json!({"action":"spawn_workers", "task_ids":[first.id, second.id]}),

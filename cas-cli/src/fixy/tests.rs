@@ -163,9 +163,10 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
                "updatedAt": "2026-12-01T00:00:00.000Z"})
     };
     let mut draft = item("a4", "Plan billing");
-    draft["status"] = json!("s-draft");
+    // The API's casing of a custom status ID need not match the workspace's.
+    draft["status"] = json!("S-DRAFT");
     let mut done = item("a5", "Shipped already");
-    done["status"] = json!("s-done");
+    done["status"] = json!("S-DONE");
     let items = Arc::new(Mutex::new(vec![item("a1", "Fix login"), item("a2", "Add export"), item("a3", "Tidy footer"), draft, done]));
     let fake = Fake::start({
         let items = items.clone();

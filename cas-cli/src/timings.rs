@@ -27,15 +27,9 @@ use serde::{Deserialize, Serialize};
 const FILE: &str = "timings.jsonl";
 const MAX_BYTES: u64 = 96 * 1024;
 const KEEP_MARKS: usize = 600;
-/// Runs of one kind a summary covers, newest first.
 const WINDOW_RUNS: usize = 20;
-/// A phase is an outlier when its latest value is more than this times its median.
 const OUTLIER_FACTOR: f64 = 2.0;
-/// Fewer runs than this have no meaningful median to exceed.
 const OUTLIER_MIN_RUNS: usize = 3;
-/// A gap this small is noise whatever its ratio.
-const OUTLIER_FLOOR_SECS: f64 = 0.1;
-/// How long the hub waits to see a launched session listed.
 const LISTED_WAIT: Duration = Duration::from_secs(600);
 
 /// Names the update parent hands its post-swap child, so both write one run.
@@ -59,36 +53,31 @@ impl Kind {
         }
     }
 
-    /// The ordered marks of a run: the origin, then each phase by the mark that ends it.
+    /// The ordered marks of a run: the origin, then each phase by the mark that
+    /// ends it. `harness_boot` starts the supervisor's CLI, `daemon_up` is the
+    /// session listed in the hub's metadata, `download_install` is one updater
+    /// call, `first_exec` is the new binary's first run (macOS first-run check
+    /// included) and `daemon_reload` is the running sessions' daemons re-executing.
     pub fn chain(self) -> &'static [&'static str] {
         match self {
-            // The hub accepts the click, resolves and spawns the daemon; the
-            // daemon starts the supervisor's CLI (`harness_boot`) and publishes
-            // the session, which lists it (`daemon_up`); Cassy's MCP server
-            // lists its tools, the SessionStart hook finishes, the first prompt
-            // is accepted.
             Kind::Launch => &[
                 "accepted", "resolve_target", "probe_profiles", "probe_environment", "spawn",
                 "harness_boot", "daemon_up", "mcp_ready", "session_hooks", "first_prompt",
             ],
-            // `download_install` is one phase: the updater downloads, unpacks and
-            // swaps in a single call. `first_exec` runs the new binary for the
-            // first time, so it includes macOS's first-run check.
             Kind::Update => &[
                 "started", "release_check", "download_install", "macos_identity", "first_exec",
-                "hub_reload", "project_refresh",
+                "hub_reload", "daemon_reload", "project_refresh",
             ],
-            // A factory daemon re-executes into the new build, or Reload Cassy
-            // brings a supervisor's MCP server up on it.
             Kind::Reload => &["requested", "daemon_reexec", "mcp_reload"],
         }
     }
 
-    /// Marks off the chain, reported as seconds since the origin. The Commander
-    /// new-session dialog closes on the first listing that holds the session.
+    /// Marks off the chain, reported as seconds since the origin. `listed` is
+    /// the first sessions listing that holds the launched session, as the hub
+    /// sent it; the Commander dialog closes a poll later.
     pub fn milestones(self) -> &'static [&'static str] {
         match self {
-            Kind::Launch => &["dialog_close"],
+            Kind::Launch => &["listed"],
             Kind::Update | Kind::Reload => &[],
         }
     }
@@ -126,7 +115,6 @@ impl Mark {
     }
 }
 
-/// Test builds never touch the real file; a test passes its own path.
 fn global_path() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
@@ -174,8 +162,13 @@ pub fn read(path: &Path) -> Vec<Mark> {
 
 /// Record a mark on this machine. Best effort: timing never breaks the work it times.
 pub fn mark(kind: Kind, run: &str, name: &str) {
+    mark_as(kind, run, name, env!("CARGO_PKG_VERSION"));
+}
+
+/// A mark stamped with the version of the build the run is about, not the writer's.
+pub fn mark_as(kind: Kind, run: &str, name: &str, version: &str) {
     if let Some(path) = global_path() {
-        let _ = append(&path, &Mark::now(kind, run, name));
+        let _ = append(&path, &Mark { v: Some(version.to_owned()), ..Mark::now(kind, run, name) });
     }
 }
 
@@ -257,8 +250,6 @@ impl Trace {
     }
 }
 
-// ---- the hub waits for a launched session to be listed --------------------
-
 static AWAITING_LISTED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// The hub accepted a launch: note when the first listing holds this session.
@@ -269,8 +260,7 @@ pub fn expect_listed(session: &str) {
     }
 }
 
-/// A listing went out. The Commander dialog closes on the first listing that
-/// holds its session, so that is the `dialog_close` mark.
+/// A listing went out: the first one that holds a launched session is its `listed` mark.
 pub fn note_listed<'a>(listed: impl Iterator<Item = &'a str>) {
     let Ok(mut waiting) = AWAITING_LISTED.lock() else { return };
     if waiting.is_empty() {
@@ -279,12 +269,10 @@ pub fn note_listed<'a>(listed: impl Iterator<Item = &'a str>) {
     for name in listed {
         if let Some(index) = waiting.iter().position(|(session, _)| session == name) {
             let (session, _) = waiting.remove(index);
-            mark(Kind::Launch, &session, "dialog_close");
+            mark(Kind::Launch, &session, "listed");
         }
     }
 }
-
-// ---- one update run spans the old process and its post-swap child ---------
 
 static UPDATE: Mutex<Option<Trace>> = Mutex::new(None);
 
@@ -356,14 +344,33 @@ impl Drop for UpdateWait {
 /// Reload Cassy brought a supervisor's MCP server up on the new build. The
 /// request time is the daemon's own record of when the command arrived.
 pub fn reload_observed(session: &str, requested_ms: i64) {
+    reload_served(&format!("{session}-{requested_ms}"), requested_ms, env!("CARGO_PKG_VERSION"));
+}
+
+fn reload_served(run: &str, requested_ms: i64, version: &str) {
     if let Some(path) = global_path() {
-        let run = format!("{session}-{requested_ms}");
-        let _ = append(&path, &Mark::at(Kind::Reload, &run, "requested", requested_ms));
-        let _ = append(&path, &Mark::now(Kind::Reload, &run, "mcp_reload"));
+        for (name, t) in [("requested", requested_ms), ("mcp_reload", chrono::Utc::now().timestamp_millis())] {
+            let _ = append(&path, &Mark { v: Some(version.to_owned()), ..Mark::at(Kind::Reload, run, name, t) });
+        }
     }
 }
 
-// ---- reading a run back ---------------------------------------------------
+static AUTO_RELOAD: Mutex<Option<i64>> = Mutex::new(None);
+
+/// The MCP front saw its binary replaced and starts bringing up the new backend.
+pub fn auto_reload_noticed() {
+    if let Ok(mut noticed) = AUTO_RELOAD.lock() {
+        *noticed = Some(chrono::Utc::now().timestamp_millis());
+    }
+}
+
+/// The new backend of that front is serving, on `version`.
+pub fn auto_reload_served(version: &str) {
+    let noticed = AUTO_RELOAD.lock().ok().and_then(|mut noticed| noticed.take());
+    if let Some(requested_ms) = noticed {
+        reload_served(&format!("front-{}-{requested_ms}", std::process::id()), requested_ms, version);
+    }
+}
 
 /// One run's phases and milestones, in seconds.
 #[derive(Debug, Clone, PartialEq)]
@@ -444,8 +451,7 @@ fn stat(name: &str, values: &[f64]) -> Option<PhaseStat> {
     let last = *values.last()?;
     let median = median(values);
     let outlier = values.len() >= OUTLIER_MIN_RUNS
-        && last > OUTLIER_FACTOR * median
-        && last - median > OUTLIER_FLOOR_SECS;
+        && last > OUTLIER_FACTOR * median;
     Some(PhaseStat { name: name.to_owned(), median, last, outlier })
 }
 
@@ -515,7 +521,7 @@ mod tests {
 
         let found = runs(Kind::Launch, &marks("r", &[
             ("accepted", 10_000), ("resolve_target", 12_000), ("spawn", 20_000), ("harness_boot", 21_500),
-            ("dialog_close", 24_000), ("daemon_up", 21_000), ("mcp_ready", 22_000),
+            ("listed", 24_000), ("daemon_up", 21_000), ("mcp_ready", 22_000),
         ]));
         let run = &found[0];
         let phase = |name: &str| run.phases.iter().find(|(phase, _)| phase == name).map(|(_, secs)| *secs);
@@ -524,7 +530,7 @@ mod tests {
         assert_eq!(phase("harness_boot"), Some(1.5));
         assert_eq!(phase("daemon_up"), Some(0.0), "an earlier arrival adds nothing after a later one");
         assert_eq!(phase("mcp_ready"), Some(0.5));
-        assert_eq!(run.milestones, vec![("dialog_close".to_owned(), 14.0)]);
+        assert_eq!(run.milestones, vec![("listed".to_owned(), 14.0)]);
         assert_eq!(run.total, None, "a run that never reached first_prompt has no total");
 
         for index in 0..2_000 {

@@ -486,8 +486,8 @@ pub(crate) fn admit_scoped(
         Some(id) => format!("log one waiver instead: `verification action=qa_waive task_id={id} head_sha={} summary=<why>`",
             candidate.source_sha),
         None => format!("log one waiver per delivery, each bound to its own delivery tip: {}",
-            scope.iter().map(|(id, tip)| format!("`verification action=qa_waive task_id={id} summary=<why>` (tip {tip})"))
-                .collect::<Vec<_>>().join("; ")),
+            scope.iter().map(|(id, tip)| format!("`verification action=qa_waive task_id={id} summary=<why>` for delivery_tip={tip}"))
+                .collect::<Vec<_>>().join(" and ")),
     };
     Err(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
         staff the browser walk of this candidate as its own no-code QA task, or under the epic that owns these deliveries. Its ledger carries `build: {named}`; \
@@ -497,7 +497,7 @@ pub(crate) fn admit_scoped(
         `cas qa ledger check <ledger path> --task <the walk task>` applies these rules before publishing. Then record it: \
         `verification action=batch_receipt task_ids=<the walk task> staging_sha={named} \
         ledger_artifact_id=<ledger artifact> ledger_path=<ledger path> ledger_author=<who walked it>`. \
-        Or, when the supervisor accepts the delivery without a walk, {waiver}; it carries to this merge while the \
+        Or, when the supervisor accepts the delivery without a walk, {waiver} — it carries to this merge while the \
         tip and its diff stay unchanged and the target only moves forward",
         candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule()))
 }

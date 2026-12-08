@@ -6788,6 +6788,21 @@ impl CasCore {
             task = rebound;
         }
 
+        // gate[G-181 park integrity]: A close during a worker's context checkpoint would park partial work
+        if matches!(task.status, TaskStatus::InProgress | TaskStatus::Blocked)
+            && self.caller_is_task_assignee(&task)
+            && self.get_agent_id().ok()
+                .and_then(|id| self.open_agent_store().ok()?.get(&id).ok())
+                .is_some_and(|agent| crate::worker_lifecycle::checkpoint_in_flight(&agent))
+        {
+            return Ok(Self::tool_error(crate::gates::tag("G-181", format!(
+                "CHECKPOINT IN FLIGHT: Cassy asked you to checkpoint {id}, and a close would park partial work as awaiting_merge. \
+                 Commit, push, write HANDOFF.md, then send `{prefix}coordination action=message target=supervisor kind=respawn task_id={id} summary=Checkpoint message=<return contract>`. \
+                 The replacement worker continues this task and closes it when done.",
+                id = task.id, prefix = crate::mcp::tools::core::guidance::caller_prefix(),
+            ))));
+        }
+
         if super::super::repeat_review::settle(&self.cas_root, &task.id)
             .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?.is_some()
         {

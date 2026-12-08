@@ -768,7 +768,10 @@ fn qa_impact_still_warns_when_journeys_yaml_itself_is_broken() {
     write(
         repo,
         crate::qa_registry::DEFAULT_PATH,
-        &CLEAN_REGISTRY.replace("invariants: [INV]", "invariants: [GONE]"),
+        // A dotted id that spells a family subject must still count as a journey problem.
+        &CLEAN_REGISTRY
+            .replace("id: deals", "id: bug_families.stale")
+            .replace("invariants: [INV]", "invariants: [GONE]"),
     );
     write(
         repo,
@@ -784,9 +787,8 @@ fn qa_impact_still_warns_when_journeys_yaml_itself_is_broken() {
         "{warnings:?}"
     );
     assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("docs/qa/bug-families/stale.yaml")),
+        warnings.iter().any(|w| w.starts_with("Bug family files have 1 validation problem(s)")
+            && w.contains("docs/qa/bug-families/stale.yaml")),
         "{warnings:?}"
     );
 }

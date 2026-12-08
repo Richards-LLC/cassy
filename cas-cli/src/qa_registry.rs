@@ -437,6 +437,9 @@ pub struct Problem {
     pub code: String,
     pub subject: String,
     pub message: String,
+    /// Key of the bug family this problem was found in; unset for `journeys.yaml` content.
+    #[serde(skip)]
+    pub family: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -590,6 +593,7 @@ impl ValidationReport {
             code: code.into(),
             subject: subject.into(),
             message: message.into(),
+            family: None,
         });
     }
 
@@ -598,6 +602,7 @@ impl ValidationReport {
             code: code.into(),
             subject: subject.into(),
             message: message.into(),
+            family: None,
         });
     }
 
@@ -716,8 +721,9 @@ fn present(value: Option<&str>) -> bool {
 impl Registry {
     /// The `bug-families/` file holding the family a problem is about, if it came from one.
     pub fn problem_family_file(&self, problem: &Problem) -> Option<&str> {
-        let key = problem.subject.strip_prefix("bug_families.")?;
-        self.family_files.get(key).map(String::as_str)
+        self.family_files
+            .get(problem.family.as_deref()?)
+            .map(String::as_str)
     }
 
     /// Resolve shared groups after the journey's direct owners in declared group order.
@@ -1179,6 +1185,7 @@ impl Registry {
         }
         self.validate_labels(&mut report);
         for (name, family) in &self.bug_families {
+            let first = report.problems.len();
             let subject = format!("bug_families.{name}");
             if family.title.trim().is_empty() {
                 report.problem("bug_family", &subject, "title is required");
@@ -1211,6 +1218,9 @@ impl Registry {
                         format!("unknown journey {journey:?}"),
                     );
                 }
+            }
+            for problem in &mut report.problems[first..] {
+                problem.family = Some(name.clone());
             }
         }
         for name in self.owner_groups.keys() {

@@ -8,7 +8,7 @@ import { createPairingDraft } from "../src/pairing-draft";
 import { DEFAULT_PAIRING_SCOPES } from "../src/pairing-relay";
 import type { Scope } from "../src/types";
 import type { AppliedTheme, SolvedTheme } from "../src/theme";
-import { applyFixtureLook, renderThemeSpecimen } from "./theme-specimen";
+import { applyFixtureLook, markProbes, renderThemeSpecimen } from "./theme-specimen";
 import { LaunchSheet, type LaunchHost, type LaunchProfiles, type LaunchResult } from "../src/launch-session";
 import { renderComponentView } from "./component-views";
 import { COMPONENT_VIEWS, type ComponentView, type FixtureName, type ViewName } from "./fixture-names";
@@ -237,8 +237,9 @@ export async function renderFixtureView(app: HTMLDivElement, name: ViewName): Pr
     await renderThemeSpecimen(app);
     return;
   }
+  const params = new URLSearchParams(window.location.search);
   try {
-    await applyFixtureLook(document.documentElement, new URLSearchParams(window.location.search));
+    await applyFixtureLook(document.documentElement, params);
   } catch (error) {
     app.textContent = `Theme refused: ${error instanceof Error ? error.message : String(error)}`;
     document.documentElement.dataset.themeSpecimen = "refused";
@@ -250,5 +251,6 @@ export async function renderFixtureView(app: HTMLDivElement, name: ViewName): Pr
   else if (name.startsWith("fleet-ops-")) renderFleetOpsFixture(app, name as FixtureName);
   else if (/^(?:pairing|launch|accounts|appearance)/.test(name)) await renderDialogFixture(app, name as FixtureName);
   else renderConversationFixture(app, name as FixtureName);
+  await markProbes(document.documentElement, params, document.body);
   document.documentElement.dataset.themeSpecimen = "ready";
 }

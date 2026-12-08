@@ -214,7 +214,7 @@ impl Themes {
                 pairs: unreadable.clone(),
                 ..Refusal::new(
                     RefusalCode::RenderUnreadable,
-                    format!("the theme's css or image leaves text unreadable on the page; the captures are in {}", folder.display()),
+                    format!("the theme's css, image, scene or skin leaves text unreadable on the page; the captures are in {}", folder.display()),
                 )
             });
         }

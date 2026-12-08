@@ -9,7 +9,7 @@
 //! the theme carries (nothing is fetched), motion is opacity and transform, and
 //! text stays readable on whatever the skin paints behind it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -106,6 +106,7 @@ struct Section {
 struct PartMoments {
     #[serde(default)]
     moments: BTreeMap<String, String>,
+    view: Option<String>,
 }
 
 struct Table {
@@ -378,6 +379,18 @@ pub(super) fn any(parts: &BTreeMap<String, BTreeMap<String, Value>>) -> bool {
     parts.values().any(|knobs| knobs.contains_key(KEY))
 }
 
+/// The views, beyond the specimen, that show a part whose skin carries a
+/// sprite. A sprite is a picture behind the part's text and only a render can
+/// say the text still reads, so preview measures each of these views too.
+pub(super) fn sprite_views(parts: &BTreeMap<String, BTreeMap<String, Value>>) -> Vec<String> {
+    let views: BTreeSet<&String> = parts
+        .iter()
+        .filter(|(_, knobs)| knobs.get(KEY).and_then(|skin| skin.get("sprites")).and_then(Value::as_object).is_some_and(|sprites| !sprites.is_empty()))
+        .filter_map(|(part, _)| SKINS.parts.get(part)?.view.as_ref())
+        .collect();
+    views.into_iter().cloned().collect()
+}
+
 /// Refuses a skin whose colours, fill, sprites or motion are not in the table or
 /// are out of its bounds, and sprites that together weigh more than the table allows.
 pub(super) fn check(parts: &BTreeMap<String, BTreeMap<String, Value>>) -> Result<(), Refusal> {
@@ -398,7 +411,8 @@ pub(super) fn check(parts: &BTreeMap<String, BTreeMap<String, Value>>) -> Result
 /// Refuses a theme whose skins leave text unreadable: every pair of the shipped
 /// list that a part's colours touch holds with them, and ink reads on every
 /// colour the skin paints behind the part, in both schemes. A picture behind
-/// the text is measured by the preview's captures instead.
+/// the text is measured by the preview's captures instead, on every view that
+/// shows the part ([`sprite_views`]).
 pub(super) fn check_readable(
     parts: &BTreeMap<String, BTreeMap<String, Value>>,
     light: &BTreeMap<Role, String>,
@@ -490,7 +504,7 @@ pub(super) fn vocabulary() -> String {
     );
     let _ = writeln!(
         out,
-        "  sprites: {{slot: \"data:image/png;base64,...\"}}: a still PNG, JPEG, WebP or SVG the theme carries, at most {} bytes each and {} together across the theme; an address on the network or a path is refused (image_refused). Slots: {}.",
+        "  sprites: {{slot: \"data:image/png;base64,...\"}}: a still PNG, JPEG, WebP or SVG the theme carries, at most {} bytes each and {} together across the theme; an address on the network or a path is refused (image_refused). A sprite sits behind the part's text, so preview photographs the part and refuses render_unreadable where the text no longer reads. Slots: {}.",
         section.sprites.max_bytes,
         section.sprites.max_total_bytes,
         section.sprites.slots.0.iter().map(|(name, slot)| format!("{name} ({})", slot.about)).collect::<Vec<_>>().join(" "),

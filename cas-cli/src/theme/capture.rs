@@ -3,6 +3,9 @@
 //! [`capture`] serves the embedded `theme-specimen.html` from a throwaway
 //! loopback listener, photographs it with a headless browser at desktop and
 //! phone size in both schemes, and keeps the newest [`KEEP_PREVIEWS`] folders.
+//! A theme whose skins carry sprites on parts the specimen does not show (the
+//! toast, a sheet) also has those parts' views measured, so a picture behind
+//! their text is checked where the text is.
 //! It blocks: a caller on an async runtime uses `spawn_blocking`.
 //!
 //! A machine with no usable browser gets [`CapturesUnavailable`] saying why and
@@ -20,11 +23,11 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::render::{self, Line};
 use super::store::ThemeChoice;
-use super::{PairCheck, PairKind, Scheme};
+use super::{PairCheck, PairKind, Scheme, skin};
 
 /// Preview folders kept under `previews/`, newest first.
 pub const KEEP_PREVIEWS: usize = 20;
@@ -114,16 +117,25 @@ fn unavailable(why: impl Into<String>, fix: impl Into<String>) -> CapturesUnavai
 
 /// Photographs `choice` into `<previews_dir>/<choice id>/{desktop,phone}-{light,dark}.png`.
 /// A folder that already holds all four, and the rendered check's verdict
-/// where the theme needs one, is returned as it is.
+/// where the theme needs one and the verdict measured the views it needs, is returned as it is.
 pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
     let browser = BrowserSearch::from_env().find()?;
     run(&browser, crate::hub::commander_capture_asset, previews_dir, choice)
 }
 
+/// `unreadable.json`: the views it measured beyond the specimen, so a verdict from before a part had a view is measured again.
+#[derive(Serialize, Deserialize)]
+struct Verdict {
+    views: Vec<String>,
+    unreadable: Vec<PairCheck>,
+}
+
 enum Job<'a> {
     Still(&'a Capture),
-    Check { viewport: Viewport, scheme: Scheme, plain: bool },
+    Check { view: Option<&'a str>, viewport: Viewport, scheme: Scheme, plain: bool },
 }
+
+type Measured = (Option<String>, Viewport, Scheme, bool, Vec<Line>);
 
 fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
     if assets(SPECIMEN).is_none() {
@@ -140,12 +152,17 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
         })
         .collect();
     let checked = matches!(choice, ThemeChoice::Custom(theme) if theme.paints_freely());
+    let views = match choice {
+        ThemeChoice::Custom(theme) => skin::sprite_views(&theme.parts),
+        ThemeChoice::Colourway(_) => Vec::new(),
+    };
     let verdict = dir.join(UNREADABLE);
     if planned.iter().all(|capture| std::fs::metadata(&capture.path).is_ok_and(|meta| meta.len() > 0)) {
         if !checked {
             return Ok(Shots { captures: planned, unreadable: Vec::new() });
         }
-        if let Some(unreadable) = std::fs::read(&verdict).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+        let saved = std::fs::read(&verdict).ok().and_then(|bytes| serde_json::from_slice::<Verdict>(&bytes).ok());
+        if let Some(Verdict { unreadable, .. }) = saved.filter(|saved| saved.views == views) {
             return Ok(Shots { captures: planned, unreadable });
         }
     }
@@ -168,9 +185,11 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
     };
     let mut jobs: Vec<Job> = planned.iter().map(Job::Still).collect();
     if checked {
-        for capture in &planned {
-            for plain in [false, true] {
-                jobs.push(Job::Check { viewport: capture.viewport, scheme: capture.scheme, plain });
+        for view in std::iter::once(None).chain(views.iter().map(|view| Some(view.as_str()))) {
+            for capture in &planned {
+                for plain in [false, true] {
+                    jobs.push(Job::Check { view, viewport: capture.viewport, scheme: capture.scheme, plain });
+                }
             }
         }
     }
@@ -186,11 +205,18 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
                 while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let done = match job {
                         Job::Still(capture) => shoot(browser, &page(capture.scheme), capture.viewport.size(), &capture.path, false).map(|_| ()),
-                        Job::Check { viewport, scheme, plain } => {
+                        Job::Check { view, viewport, scheme, plain } => {
+                            let view = *view;
                             let look = if *plain { "&look=plain" } else { "" };
+                            let shown = view.map_or_else(String::new, |view| format!("&view={view}"));
                             let name = format!("{}-{}{}", viewport.name(), scheme_name(*scheme), if *plain { "-plain" } else { "" });
-                            check_shots(browser, &format!("{}{look}", page(*scheme)), *viewport, &scratch.path().join(name))
-                                .map(|lines| measured.lock().expect("measured lines").push((*viewport, *scheme, *plain, lines)))
+                            let stem = scratch.path().join(view.map_or_else(|| name.clone(), |view| format!("{view}-{name}")));
+                            check_shots(browser, &format!("{}{look}{shown}", page(*scheme)), *viewport, &stem).map(|lines| {
+                                if let (Some(view), false) = (view, *plain) {
+                                    let _ = std::fs::copy(stem.with_extension("ink.png"), dir.join(format!("{view}-{}-{}.png", viewport.name(), scheme_name(*scheme))));
+                                }
+                                measured.lock().expect("measured lines").push((view.map(str::to_owned), *viewport, *scheme, *plain, lines))
+                            })
                         }
                     };
                     if let Err(failure) = done {
@@ -207,7 +233,7 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
     }
     let unreadable = unreadable(measured.into_inner().expect("measured lines"));
     if checked {
-        let saved = serde_json::to_vec(&unreadable).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&verdict, bytes));
+        let saved = serde_json::to_vec(&Verdict { views: views.clone(), unreadable: unreadable.clone() }).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&verdict, bytes));
         saved.map_err(no_disk)?;
     }
     prune(previews_dir);
@@ -227,18 +253,19 @@ fn check_shots(browser: &Path, page: &str, viewport: Viewport, stem: &Path) -> R
     Err(unavailable("the specimen page did not settle into one layout for the rendered contrast check", "preview again"))
 }
 
-fn unreadable(measured: Vec<(Viewport, Scheme, bool, Vec<Line>)>) -> Vec<PairCheck> {
+fn unreadable(measured: Vec<Measured>) -> Vec<PairCheck> {
     let floor_2dp = |ratio: f64| (ratio * 100.0).floor() / 100.0;
     let mut unreadable = Vec::new();
-    for (viewport, scheme, plain, themed) in &measured {
+    for (view, viewport, scheme, plain, themed) in &measured {
         if *plain {
             continue;
         }
-        let baseline = measured.iter().find(|(v, s, plain, _)| *plain && v == viewport && s == scheme).map(|(.., lines)| lines.as_slice()).unwrap_or_default();
+        let baseline = measured.iter().find(|(w, v, s, plain, _)| *plain && w == view && v == viewport && s == scheme).map(|(.., lines)| lines.as_slice()).unwrap_or_default();
+        let shown = view.as_ref().map_or_else(|| "page".to_owned(), |view| format!("{view} view"));
         unreadable.extend(render::unreadable(themed, baseline).into_iter().map(|line| PairCheck {
             kind: PairKind::Contrast,
             fg: line.label,
-            bg: format!("the page ({}, {})", viewport.name(), scheme_name(*scheme)),
+            bg: format!("the {shown} ({}, {})", viewport.name(), scheme_name(*scheme)),
             scheme: *scheme,
             ratio: floor_2dp(line.ratio),
             floor: floor_2dp(line.floor),
@@ -572,6 +599,10 @@ mod tests {
     }
 
     fn checking_browser(dir: &Path, themed: [u8; 3]) -> PathBuf {
+        checking_browser_for(dir, themed, "")
+    }
+
+    fn checking_browser_for(dir: &Path, themed: [u8; 3], themed_on: &str) -> PathBuf {
         let flat = |name: &str, rgb: [u8; 3]| {
             let mut encoder = png::Encoder::new(File::create(dir.join(name)).unwrap(), 4, 4);
             encoder.set_color(png::ColorType::Rgb);
@@ -584,10 +615,11 @@ mod tests {
         let path = dir.join("checking-browser.sh");
         let script = format!(
             "#!/bin/sh\nfor arg in \"$@\"; do case \"$arg\" in --screenshot=*) out=\"${{arg#--screenshot=}}\" ;; http*) url=\"$arg\" ;; esac; done\n\
-             case \"$url\" in *look=plain*check=ink*) shot=plain-ink ;; *check=ink*) shot=themed-ink ;; *) shot=ground ;; esac\n\
+             case \"$url\" in *look=plain*check=ink*) shot=plain-ink ;; *{1}*check=ink*) shot=themed-ink ;; *check=ink*) shot=plain-ink ;; *) shot=ground ;; esac\n\
              cp '{0}'/$shot.png \"$out\"\necho \"$url\" >> '{0}'/runs.log\n\
              printf '<html data-theme-probes=\"4 4|0 0 4 4 4.5 7 p Gate run failed\">'\n",
-            dir.display()
+            dir.display(),
+            themed_on
         );
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -616,6 +648,39 @@ mod tests {
         }
         assert_eq!(run(&browser, stub_assets, &previews, &choice).unwrap(), shots);
         assert_eq!(runs(faded.path()), 20);
+    }
+
+    #[test]
+    fn a_sprite_that_hides_a_parts_text_is_caught_in_the_view_that_shows_it() {
+        let cover = "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%204%204%27%3E%3Crect%20width=%274%27%20height=%274%27/%3E%3C/svg%3E";
+        for (part, view) in [("toast", "toast"), ("dialog", "pairing-step-1")] {
+            let spec = serde_json::json!({"name": "Cover", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}, "parts": {part: {"skin": {"sprites": {"cover": cover}}}}});
+            let choice = ThemeChoice::Custom(crate::theme::solve(&serde_json::from_value(spec).unwrap()).unwrap().theme);
+            let dir = tempfile::tempdir().unwrap();
+            let previews = dir.path().join("previews");
+            // The folder an earlier build left: four captures and a verdict that measured the specimen alone.
+            let earlier = previews.join(choice.id());
+            std::fs::create_dir_all(&earlier).unwrap();
+            for shot in ["desktop-light", "desktop-dark", "phone-light", "phone-dark"] {
+                std::fs::write(earlier.join(format!("{shot}.png")), b"png").unwrap();
+            }
+            std::fs::write(earlier.join(UNREADABLE), "[]").unwrap();
+
+            let shots = run(&checking_browser_for(dir.path(), [200; 3], &format!("view={view}")), stub_assets, &previews, &choice).unwrap();
+            assert_eq!(shots.unreadable.len(), 4, "the specimen reads; only the {part}'s view is named: {:?}", shots.unreadable);
+            for pair in &shots.unreadable {
+                assert!(!pair.pass && pair.ratio < 2.0 && pair.bg.starts_with(&format!("the {view} view (")), "{pair:?}");
+            }
+            let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+            assert_eq!(
+                (runs.lines().count(), runs.lines().filter(|url| url.contains(&format!("&view={view}&"))).count()),
+                (36, 16),
+                "the specimen's 20 runs and the view's ink and ground shots, themed and plain"
+            );
+            assert!(earlier.join(format!("{view}-desktop-light.png")).is_file(), "the themed view is kept beside the captures");
+            assert_eq!(run(&checking_browser_for(dir.path(), [200; 3], &format!("view={view}")), stub_assets, &previews, &choice).unwrap(), shots, "the new verdict is reused");
+            assert_eq!(std::fs::read_to_string(dir.path().join("runs.log")).unwrap().lines().count(), 36);
+        }
     }
 
     /// A scene alone makes a theme one that paints freely: it is photographed

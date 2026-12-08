@@ -92,7 +92,7 @@ export const PARTS: Readonly<Record<string, { selector: string; view: ViewName }
   "code-frame": { selector: ".code-frame", view: "theme-specimen" },
   "rich-content": { selector: ".rich-media, .rich-diagram, .rich-attachment, .rich-diff", view: "conversation-rich-content" },
   "palette": { selector: ".command-palette", view: "command-palette" },
-  "dialog": { selector: "dialog", view: "theme-specimen" },
+  "dialog": { selector: "dialog", view: "pairing-step-1" },
   "sheet": { selector: ".launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet", view: "launch-open" },
   "menu": { selector: ".accounts-menu, .fleet-ops-menu-items", view: "fleet-ops-menu" },
   "toast": { selector: "#toast", view: "toast" },

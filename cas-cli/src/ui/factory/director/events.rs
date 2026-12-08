@@ -327,8 +327,6 @@ pub enum DeliveryHold {
     OutsideFactory,
     /// A blocker note was added after the delivery last parked.
     BlockerNote,
-    /// An independent QA pass is pending or claimed for the delivery.
-    QaPassOpen,
     /// A decision note recorded after the delivery last parked holds its
     /// merge (cas-58d3), e.g. "the merge is held until after the cut".
     SupervisorDecision,

@@ -1,9 +1,7 @@
-//! Independent QA and polish pass (cas-619f): eligibility and the QA work
-//! item. Storage, the no-self-review rule and round accounting live in
-//! `cas_store::qa_pass_store`; this module decides *whether* a delivery
-//! needs a pass and what the reviewer is told to do.
-//!
-//! Design: `docs/qa/independent-qa-pass.md`.
+//! The user-facing predicate, waiver binding and round-bundle checks behind
+//! the visual-evidence gate, `qa_waive` and `qa_record`. Storage and round
+//! accounting live in `cas_store::qa_pass_store`. The per-task pass that used
+//! to gate merge and close is retired: `docs/qa/independent-qa-pass.md`.
 
 use std::path::Path;
 use std::process::Command;
@@ -1215,38 +1213,38 @@ mod tests {
         ]);
         let reasons = user_facing_reasons(&task(), &qa, Some(&cas_0d16), &[]);
         assert!(!reasons.reasons.iter().any(|reason| reason.starts_with("path:")), "{reasons:?}");
-        assert!(!delivery_eligibility(&task(), &qa, Some(&cas_0d16), &[]).is_eligible());
+        assert!(!user_facing_reasons(&task(), &qa, Some(&cas_0d16), &[]).is_eligible());
 
         let mut mixed = cas_0d16.clone();
         mixed.push("hub-web/src/styles.css".to_string());
         let reasons = user_facing_reasons(&task(), &qa, Some(&mixed), &[]);
         assert_eq!(reasons.reasons, vec!["path:hub-web/src/styles.css (**/*.css)".to_string()]);
-        assert!(delivery_eligibility(&task(), &qa, Some(&mixed), &[]).is_eligible());
+        assert!(user_facing_reasons(&task(), &qa, Some(&mixed), &[]).is_eligible());
     }
 
     #[test]
     fn eligibility_from_demo_journeys_or_surface_path() {
         let qa = QaConfig::default();
         let backend = paths(&["cas-cli/src/lib.rs"]);
-        assert!(!delivery_eligibility(&task(), &qa, Some(&backend), &[]).is_eligible());
+        assert!(!user_facing_reasons(&task(), &qa, Some(&backend), &[]).is_eligible());
 
         let mut demo = task();
         demo.demo_statement = "Type a reply and see it land".to_string();
         assert_eq!(
-            delivery_eligibility(&demo, &qa, Some(&backend), &[]).reasons,
+            user_facing_reasons(&demo, &qa, Some(&backend), &[]).reasons,
             vec!["demo_statement".to_string()]
         );
         // Unknown diff: the demo statement alone still qualifies.
-        assert!(delivery_eligibility(&demo, &qa, None, &[]).is_eligible());
+        assert!(user_facing_reasons(&demo, &qa, None, &[]).is_eligible());
 
         let css = paths(&["docs/x.md", "hub-web/src/a.css"]);
         assert_eq!(
-            delivery_eligibility(&task(), &qa, Some(&css), &[]).reasons,
+            user_facing_reasons(&task(), &qa, Some(&css), &[]).reasons,
             vec!["path:hub-web/src/a.css (**/*.css)".to_string()]
         );
         let ts = paths(&["hub-web/src/composer-markup.ts"]);
         assert_eq!(
-            delivery_eligibility(&task(), &qa, Some(&ts), &["HUB-J5".to_string()]).reasons,
+            user_facing_reasons(&task(), &qa, Some(&ts), &["HUB-J5".to_string()]).reasons,
             vec!["journeys:HUB-J5".to_string()]
         );
     }
@@ -1257,7 +1255,7 @@ mod tests {
         let mut labelled = task();
         labelled.labels = vec!["ui".to_string(), "hub".to_string()];
         let backend = paths(&["cas-cli/src/lib.rs"]);
-        assert!(!delivery_eligibility(&labelled, &qa, Some(&backend), &[]).is_eligible());
+        assert!(!user_facing_reasons(&labelled, &qa, Some(&backend), &[]).is_eligible());
     }
 
     #[test]
@@ -1274,14 +1272,14 @@ mod tests {
         ] {
             let changed = paths(&only);
             assert!(
-                !delivery_eligibility(&demo, &qa, Some(&changed), &["HUB-J1".to_string()])
+                !user_facing_reasons(&demo, &qa, Some(&changed), &["HUB-J1".to_string()])
                     .is_eligible(),
                 "{only:?} must never be gated"
             );
         }
         // One real surface file among them is enough.
         let mixed = paths(&["docs/a.md", "hub-web/src/styles.css"]);
-        assert!(delivery_eligibility(&task(), &qa, Some(&mixed), &[]).is_eligible());
+        assert!(user_facing_reasons(&task(), &qa, Some(&mixed), &[]).is_eligible());
     }
 
     #[test]
@@ -1331,18 +1329,6 @@ mod tests {
         let paths = changed_paths_for_delivery(repo, "main", "HEAD").unwrap();
         assert!(paths.iter().any(|path| path == "app.vue"), "{paths:?}");
         assert!(user_facing_reasons(&task(), &QaConfig::default(), Some(&paths), &[]).is_eligible());
-
-        let delivery_head = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(repo)
-            .output()
-            .unwrap();
-        let delivery_head = String::from_utf8(delivery_head.stdout).unwrap();
-        git(&["switch", "-q", "main"]);
-        git(&["merge", "-q", "--no-ff", "-m", "land worker", "factory/worker"]);
-        let integrated = integrated_paths(repo, delivery_head.trim(), "main", None).unwrap();
-        assert!(integrated.iter().any(|path| path == "app.vue"), "{integrated:?}");
-        assert!(!integrated.iter().any(|path| path == "incoming.vue"), "{integrated:?}");
     }
 
     /// A git repo for the cas-6c75 regression: `main` with a base commit and
@@ -1391,10 +1377,9 @@ mod tests {
 
     /// cas-6c75 (GH #1048): park at A, a round dispatched for A, a sibling
     /// lands, the worker rebases to T (same change). The waiver used to record
-    /// @A, and worktree_merge, which checks the branch tip T, refused it every
-    /// time. It now binds to T, and the merge gate accepts it.
+    /// @A, never the branch tip T. It now binds to T.
     #[test]
-    fn waiver_after_a_rebase_binds_to_the_current_tip_and_the_merge_accepts_it_gh_1048() {
+    fn waiver_after_a_rebase_binds_to_the_current_tip_gh_1048() {
         let (dir, git) = rebase_repo();
         let repo = dir.path();
         let cas = tempfile::tempdir().unwrap();
@@ -1420,34 +1405,6 @@ mod tests {
         .unwrap();
         assert_eq!(chosen.head, tip);
         assert_eq!(chosen.advanced_from.as_deref(), Some(anchor.as_str()));
-
-        cas_store::waive_qa_pass(
-            cas.path(),
-            "cas-ui1",
-            "supervisor",
-            "worker",
-            "factory/worker",
-            &chosen.head,
-            "rebased; reviewed content unchanged",
-            chrono::Utc::now(),
-        )
-        .unwrap();
-        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
-        let qa = QaConfig { mode: crate::config::QaMode::PerTask, ..Default::default() };
-        assert_eq!(
-            merge_gate(&task, &qa, &passes, &tip),
-            Ok(()),
-            "worktree_merge accepts the waiver"
-        );
-
-        // The old binding: a waiver on the pre-rebase anchor never covers the tip.
-        let mut stale = passes.clone();
-        for pass in &mut stale {
-            if pass.state == cas_types::QaPassState::Waived {
-                pass.bound_head = anchor.clone();
-            }
-        }
-        let refusal = merge_gate(&task, &qa, &stale, &tip).unwrap_err();
     }
 
     /// cas-6c75 (GH #1078): the branch and the open dispatch are both at the
@@ -1469,7 +1426,7 @@ mod tests {
     }
 
     /// New commits on top of the parked tip are unreviewed work: the waiver
-    /// stays on the parked tip and the merge of the new tip still refuses.
+    /// stays on the parked tip.
     #[test]
     fn waiver_never_jumps_to_a_tip_that_adds_unreviewed_work() {
         let (dir, git) = rebase_repo();
@@ -1498,21 +1455,17 @@ mod tests {
     }
 
     #[test]
-    fn epics_qa_items_and_disabled_config_are_never_eligible() {
-        let mut qa = QaConfig::default();
+    fn epics_and_qa_items_are_never_user_facing() {
+        let qa = QaConfig::default();
         let css = paths(&["a.css"]);
         let mut epic = task();
         epic.task_type = TaskType::Epic;
         epic.demo_statement = "demo".to_string();
-        assert!(!delivery_eligibility(&epic, &qa, Some(&css), &[]).is_eligible());
+        assert!(!user_facing_reasons(&epic, &qa, Some(&css), &[]).is_eligible());
 
         let mut qa_item = task();
         qa_item.labels = vec![QA_PASS_LABEL.to_string()];
-        assert!(!delivery_eligibility(&qa_item, &qa, Some(&css), &[]).is_eligible());
-
-        qa.independent_pass = false;
-        assert!(!delivery_eligibility(&task(), &qa, Some(&css), &[]).is_eligible());
-        // The shared predicate ignores the gate flag.
+        assert!(!user_facing_reasons(&qa_item, &qa, Some(&css), &[]).is_eligible());
         assert!(user_facing_reasons(&task(), &qa, Some(&css), &[]).is_eligible());
     }
 
@@ -1535,184 +1488,6 @@ mod tests {
             requested_at: now,
             deadline_at: now,
             resolved_at: None,
-        }
-    }
-
-    #[test]
-    fn merge_gate_requires_a_satisfying_round_for_the_exact_head() {
-        use cas_types::QaPassState::*;
-        let qa = QaConfig { mode: crate::config::QaMode::PerTask, ..Default::default() };
-        let mut demo = task();
-        demo.demo_statement = "Reply lands".to_string();
-
-        // No recorded round: the park judged it not user-facing (or it
-        // predates the gate), so merge is not blocked here.
-        assert!(merge_gate(&demo, &qa, &[], "aaaa1111bbbb").is_ok());
-
-        let pending = merge_gate(&demo, &qa, &[pass("aaaa1111bbbb", Pending)], "aaaa1111bbbb")
-            .unwrap_err();
-
-        assert!(pending.contains("cas-qa1"), "{pending}");
-
-        assert!(merge_gate(&demo, &qa, &[pass("aaaa1111bbbb", Passed)], "aaaa1111bbbb").is_ok());
-        assert!(merge_gate(&demo, &qa, &[pass("aaaa1111bbbb", Waived)], "aaaa1111bbbb").is_ok());
-        // A pass for an older tip does not cover new commits.
-        assert!(merge_gate(&demo, &qa, &[pass("aaaa1111bbbb", Passed)], "cccc2222").is_err());
-        assert!(merge_gate(&demo, &qa, &[pass("aaaa1111bbbb", Failed)], "aaaa1111bbbb").is_err());
-    }
-
-    #[test]
-    fn branch_lookup_binds_the_recorded_round_after_reassignment() {
-        use cas_types::QaPassState::*;
-        let qa = QaConfig::default();
-        let mut delivery = task();
-        delivery.assignee = Some("replacement".to_string());
-        let pending = pass("aaaa1111", Pending);
-        assert!(branch_binds_task(
-            &delivery,
-            &qa,
-            &[pending.clone()],
-            "factory/impl",
-            "replacement"
-        ));
-        assert!(!branch_binds_task(
-            &delivery,
-            &qa,
-            &[pending.clone()],
-            "factory/unrelated",
-            "replacement"
-        ));
-        assert!(merge_gate(&delivery, &qa, &[pending], "aaaa1111").is_err());
-        assert!(merge_gate(&delivery, &qa, &[pass("aaaa1111", Waived)], "aaaa1111").is_ok());
-    }
-
-    #[test]
-    fn no_code_tasks_and_withdrawn_rounds_never_bind_the_gate_cas_5c38() {
-        use cas_types::QaPassState::*;
-        let qa = QaConfig::default();
-        let mut no_code = task();
-        no_code.demo_statement = "The dashboard shows the tenant".to_string();
-        no_code.execution_note = Some("no-code".to_string());
-        // Nothing user-facing in the diff (none at all, or docs/tests only).
-        assert!(!delivery_eligibility(&no_code, &qa, None, &[]).is_eligible());
-        assert!(!delivery_eligibility(&no_code, &qa, Some(&[]), &[]).is_eligible());
-        let docs = vec!["docs/runbook.md".to_string()];
-        assert!(!delivery_eligibility(&no_code, &qa, Some(&docs), &[]).is_eligible());
-        // cas-2387: a no-code declaration never hides user-facing code.
-        let css = vec!["web/app.css".to_string()];
-        assert!(delivery_eligibility(&no_code, &qa, Some(&css), &[]).is_eligible());
-        assert!(merge_gate(&no_code, &qa, &[pass("aaaa1111", Pending)], "aaaa1111").is_err());
-
-        let mut withdrawn = pass("aaaa1111", Superseded);
-        withdrawn.summary = Some(format!("{}demo_statement cleared", cas_types::QA_PASS_WITHDRAWN_PREFIX));
-        assert!(withdrawn.is_withdrawn());
-        assert!(!gate_applies(&task(), &qa, &[withdrawn.clone()]));
-        // A tip that merely moved still binds: superseded is not withdrawn.
-        assert!(gate_applies(&task(), &qa, &[pass("aaaa1111", Superseded)]));
-        assert!(gate_applies(&task(), &qa, &[withdrawn, pass("bbbb2222", Failed)]));
-    }
-
-    #[test]
-    fn merge_gate_binds_only_recorded_rounds() {
-        let qa = QaConfig::default();
-        let waived = pass("old-tip", cas_types::QaPassState::Waived);
-        assert!(merge_gate(&task(), &qa, &[waived.clone()], "new-tip").is_ok(),
-            "a historical waiver must not opt batch deliveries back into per-task QA");
-        let mut per_task = qa.clone();
-        per_task.mode = crate::config::QaMode::PerTask;
-        assert!(merge_gate(&task(), &per_task, &[waived.clone()], "new-tip").is_err());
-        let mut requested = pass("new-tip", cas_types::QaPassState::Pending);
-        requested.round = waived.round + 1;
-        assert!(merge_gate(&task(), &qa, &[waived, requested], "new-tip").is_err(),
-            "a newer explicit QA request still gates the delivery");
-        assert!(merge_gate(&task(), &qa, &[], "aaaa1111").is_ok());
-        // A path-eligible delivery is bound once the park recorded a round.
-        assert!(
-            merge_gate(
-                &task(),
-                &qa,
-                &[pass("aaaa1111", cas_types::QaPassState::Pending)],
-                "aaaa1111"
-            )
-            .is_err()
-        );
-        let mut disabled = QaConfig::default();
-        disabled.independent_pass = false;
-        assert!(
-            merge_gate(
-                &task(),
-                &disabled,
-                &[pass("aaaa1111", cas_types::QaPassState::Pending)],
-                "aaaa1111"
-            )
-            .is_ok()
-        );
-    }
-
-    #[test]
-    fn merge_commands_name_the_factory_branches_they_integrate() {
-        assert_eq!(
-            factory_branches_merged_by("git merge --no-ff factory/zealous-cheetah-52"),
-            vec!["factory/zealous-cheetah-52".to_string()]
-        );
-        assert_eq!(
-            factory_branches_merged_by(
-                "cd /repo && git fetch && git merge --no-edit origin/factory/a-1 factory/b-2"
-            ),
-            vec!["factory/a-1".to_string(), "factory/b-2".to_string()]
-        );
-        assert!(factory_branches_merged_by("git merge --abort").is_empty());
-        assert!(factory_branches_merged_by("git merge epic/x").is_empty());
-        assert!(factory_branches_merged_by("git log factory/a-1").is_empty());
-        assert!(factory_branches_merged_by("echo 'git merge factory/a-1' | wl-copy").is_empty());
-        assert!(factory_branches_merged_by("git log --format 'merge' factory/a-1").is_empty());
-    }
-
-    #[test]
-    fn independent_pass_paths_preserve_prior_evidence_cas_6813() {
-        let root = tempfile::TempDir::new().unwrap();
-        let old = pass("cb310b7be6deb4a4871f1c9e362be6cce16b47e0", cas_types::QaPassState::Passed);
-        let old_dir = round_dir(root.path(), &old);
-        let legacy = root.path().join(&old.task_id).join("independent-qa/round-1");
-        let files = [
-            ("LEDGER.md", b"accepted ledger".as_slice()),
-            ("bundle.json", b"accepted bundle".as_slice()),
-            ("trace.zip", b"accepted trace".as_slice()),
-        ];
-        for dir in [&old_dir, &legacy] {
-            std::fs::create_dir_all(dir).unwrap();
-            for (name, bytes) in files { std::fs::write(dir.join(name), bytes).unwrap(); }
-        }
-        assert_eq!(round_dir(root.path(), &old), old_dir);
-        // Corrected head with a reused round, and a fresh pass on the same
-        // head: neither may reuse a prior pass's local capture directory.
-        for (head, id) in [
-            ("69ffa4c84dd908f94474774aea02949e788ccbaa", "qapass-corrected"),
-            (old.bound_head.as_str(), "qapass-recheck"),
-            ("69ffa4c84dd908f94474774aea02949e788ccbaa", old.id.as_str()),
-        ] {
-            let mut next = old.clone();
-            next.bound_head = head.into();
-            next.id = id.into();
-            next.state = cas_types::QaPassState::Pending;
-            let dir = round_dir(root.path(), &next);
-            assert_ne!(dir, old_dir);
-            assert_ne!(dir, legacy);
-            assert_eq!(round_dir(root.path(), &next), dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            for (name, _) in files { std::fs::write(dir.join(name), b"new evidence").unwrap(); }
-            for reasons in [vec!["demo_statement".into()], vec!["api:server/**".into()]] {
-                let description = qa_task_description(&task(), &next, &reasons, &dir, "main");
-                assert!(description.contains(dir.join("LEDGER.md").to_str().unwrap()));
-                if !api_only_reasons(&reasons) {
-                    assert!(description.contains(dir.join("bundle.json").to_str().unwrap()));
-                }
-            }
-            for prior in [&old_dir, &legacy] {
-                for (name, bytes) in files {
-                    assert_eq!(std::fs::read(prior.join(name)).unwrap(), bytes);
-                }
-            }
         }
     }
 
@@ -1743,65 +1518,6 @@ mod tests {
         // Historical explicit evidence paths did not carry a pass_id.
         write("independent-qa", "aaaa1111", None);
         assert!(validate_round_bundle(&ledger, &round, cas_types::QaVerdict::Approved).is_ok());
-    }
-
-    /// cas-6eb1: the generated QA task states the rejection bar, the evidence
-    /// contract and how to reopen after recording, so the reviewer needs no
-    /// supervisor brief and no installed skill reference to decide.
-    #[test]
-    fn qa_task_description_states_the_rejection_bar_and_evidence_path() {
-        let special = qa_task_description(&task(), &pass("aaaa1111", cas_types::QaPassState::Pending),
-            &["demo_statement".into()], Path::new("/artifacts/qa"), "epic/{a,b}!e");
-        // pin: the baseline command must preserve the configured parent ref.
-        assert!(special.contains("git merge-base 'epic/{a,b}!e' aaaa1111"), "{special}");
-        assert!(special.contains("--target 'epic/{a,b}!e' --side both"), "{special}");
-        let round = pass("aaaa1111", cas_types::QaPassState::Pending);
-        let text = qa_task_description(
-            &task(),
-            &round,
-            &["demo_statement".to_string()],
-            Path::new("/artifacts/cas-ui1/independent-qa/round-1"),
-            "epic/x",
-        );
-        assert!(text.contains(QA_REJECTION_BAR), "{text}");
-        for pinned in [
-            "Rejection bar. Decide by this, not by impression",
-            "scores below 3",
-            "below 4 on a public surface",
-            "page's older backlog",
-            "a regression caused by the delivery",
-            "finding the base build does not have",
-            "the delivery's stated purpose, an acceptance criterion, the demo statement, or a journey invariant its diff adds or edits is not met on the running build, even if base shares the same failure",
-            "is pre-existing only when it falls outside the delivery's stated purpose, acceptance criteria and demo statement, and outside any journey invariant its diff adds or edits",
-            "\"scope\": \"pre-existing\"",
-            "visual_qa_status \"scoped\"",
-            "files.visual_qa_baseline_json",
-            "matchMedia('(forced-colors: active)').matches",
-            "Keyboard-only must reach and complete the demo's primary action",
-            "NOT EXERCISED, never PASS, and rejects",
-            "/artifacts/cas-ui1/independent-qa/round-1/bundle.json with producer \"independent-qa\"",
-            "head_sha aaaa1111",
-            "never the production URL",
-            "Recording closes this QA task and cannot be revised",
-            "cas deliverable capture --task cas-ui1 --target epic/x --side both",
-            "asking for request_changes on cas-ui1",
-        ] {
-            assert!(text.contains(pinned), "missing {pinned:?} in:\n{text}");
-        }
-    }
-
-    #[test]
-    fn cas_bb7e_qa_task_brief_uses_the_reviewers_harness_prefix() {
-        let text = qa_task_description(
-            &task(),
-            &pass("aaaa1111", cas_types::QaPassState::Pending),
-            &["demo_statement".to_string()],
-            Path::new("/artifacts/cas-ui1/independent-qa/round-1"),
-            "epic/x",
-        );
-        assert!(text.contains(crate::builtins::TOOL_NAMING_LINE), "{text}");
-        assert!(text.contains("{prefix}verification action=qa_record task_id=cas-ui1"), "{text}");
-        assert!(!text.contains("mcp__cas__verification action=qa_record"), "{text}");
     }
 
     /// cas-a6a3 (GH #1007): a round claiming `visual_qa_status: pass` needs
@@ -2303,113 +2019,6 @@ mod tests {
         (dir, git)
     }
 
-    /// cas-0c988: the reviewer passed T1. A sibling UI lane lands; the worker
-    /// rebases and regenerates the build output (the dist now differs), the
-    /// reviewed source does not. The verdict carries to T2, logged, and the
-    /// merge gate accepts T2 with no new review.
-    #[test]
-    fn a_rebased_tip_with_the_same_source_patch_keeps_its_qa_verdict_cas_0c988() {
-        let (dir, git) = dist_repo();
-        let repo = dir.path();
-        let cas = tempfile::tempdir().unwrap();
-        let reviewed = git(&["rev-parse", "HEAD"]);
-        let task = parked(&reviewed);
-        dispatch(cas.path(), &reviewed);
-        let now = chrono::Utc::now();
-        cas_store::claim_qa_pass(cas.path(), "cas-ui1", "reviewer", now).unwrap();
-        cas_store::resolve_qa_pass(
-            cas.path(),
-            "cas-ui1",
-            "reviewer",
-            cas_types::QaVerdict::Approved,
-            "approved at 390 and 1280",
-            None,
-            "/ledger/LEDGER.md",
-            now,
-        )
-        .unwrap();
-
-        // A sibling lane lands on main: other source, other build output.
-        git(&["switch", "-q", "main"]);
-        std::fs::write(repo.join("hub-web/src/list.ts"), "export const rows = 5;\n").unwrap();
-        std::fs::write(repo.join("hub-web/dist/app.js"), "gap=4 rows=5\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "sibling list"]);
-        // The worker rebases; the dist conflicts and is regenerated.
-        git(&["switch", "-q", "factory/worker"]);
-        git(&["reset", "-q", "--hard", "main"]);
-        std::fs::write(repo.join("hub-web/src/composer.ts"), "export const gap = 8;\n").unwrap();
-        std::fs::write(repo.join("hub-web/dist/app.js"), "gap=8 rows=5\n").unwrap();
-        git(&["commit", "-q", "-am", "composer spacing"]);
-        let rebased = git(&["rev-parse", "HEAD"]);
-        assert_ne!(rebased, reviewed);
-        assert!(!is_rebased_copy(repo, &reviewed, &rebased, "main"), "the whole patch differs (dist)");
-        assert_eq!(
-            source_patch_id(repo, &reviewed, "main"),
-            source_patch_id(repo, &rebased, "main"),
-            "the reviewed source patch is byte-identical"
-        );
-        assert!(source_patch_id(repo, &rebased, "main").is_some());
-
-        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
-        let qa = QaConfig::default();
-        assert!(merge_gate(&task, &qa, &passes, &rebased).is_err(), "not yet carried");
-        let carried = carry_verdict(cas.path(), repo, &task, &passes, &rebased, Some("main"))
-            .expect("the verdict carries to the rebased tip");
-        assert_eq!(carried.bound_head, rebased);
-        assert_eq!(carried.state, cas_types::QaPassState::Passed);
-        assert_eq!(carried.reviewer_agent_id.as_deref(), Some("reviewer"));
-        assert_eq!(carried.ledger_path.as_deref(), Some("/ledger/LEDGER.md"));
-        let summary = carried.summary.clone().unwrap_or_default();
-        assert!(summary.contains(&format!("carried over from @{}", &reviewed[..8])), "{summary}");
-        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
-        assert_eq!(merge_gate(&task, &qa, &passes, &rebased), Ok(()));
-        // Idempotent: the tip is covered now, nothing more is recorded.
-        assert!(carry_verdict(cas.path(), repo, &task, &passes, &rebased, Some("main")).is_none());
-        // cas-aedd: a follow-up commit that only regenerates the build output
-        // carries with no target, from the tip it descends from.
-        std::fs::write(repo.join("hub-web/dist/app.js"), "gap=8 rows=5 min\n").unwrap();
-        git(&["commit", "-q", "-am", "rebuild"]);
-        let rebuilt = git(&["rev-parse", "HEAD"]);
-        let carried = carry_verdict(cas.path(), repo, &task, &passes, &rebuilt, None)
-            .expect("a build-output-only follow-up keeps the verdict");
-        assert_eq!(carried.bound_head, rebuilt);
-    }
-
-    /// cas-0c988: a rebase that also changed the reviewed source keeps no
-    /// verdict; a failed round never carries.
-    #[test]
-    fn a_changed_source_patch_or_a_failed_round_does_not_carry_cas_0c988() {
-        let (dir, git) = dist_repo();
-        let repo = dir.path();
-        let cas = tempfile::tempdir().unwrap();
-        let reviewed = git(&["rev-parse", "HEAD"]);
-        let task = parked(&reviewed);
-        dispatch(cas.path(), &reviewed);
-        let now = chrono::Utc::now();
-        cas_store::claim_qa_pass(cas.path(), "cas-ui1", "reviewer", now).unwrap();
-        cas_store::resolve_qa_pass(cas.path(), "cas-ui1", "reviewer",
-            cas_types::QaVerdict::Approved, "ok", None, "/l/LEDGER.md", now).unwrap();
-        std::fs::write(repo.join("hub-web/src/composer.ts"), "export const gap = 12;\n").unwrap();
-        git(&["commit", "-q", "-a", "--amend", "-m", "composer spacing, retuned"]);
-        let changed = git(&["rev-parse", "HEAD"]);
-        assert_ne!(source_patch_id(repo, &reviewed, "main"), source_patch_id(repo, &changed, "main"));
-        let passes = cas_store::list_qa_passes(cas.path(), "cas-ui1").unwrap();
-        assert!(carry_verdict(cas.path(), repo, &task, &passes, &changed, Some("main")).is_none());
-
-        let mut failed = passes.clone();
-        for pass in &mut failed {
-            pass.state = cas_types::QaPassState::Failed;
-        }
-        // Same source as the reviewed tip again, under a new sha.
-        std::fs::write(repo.join("hub-web/src/composer.ts"), "export const gap = 8;\n").unwrap();
-        git(&["commit", "-q", "-a", "--amend", "-m", "composer spacing, again"]);
-        let same_source = git(&["rev-parse", "HEAD"]);
-        assert_ne!(same_source, reviewed);
-        assert_eq!(source_patch_id(repo, &reviewed, "main"), source_patch_id(repo, &same_source, "main"));
-        assert!(carry_verdict(cas.path(), repo, &task, &failed, &same_source, Some("main")).is_none());
-    }
-
     #[test]
     fn style_files_outside_a_custom_list_still_owe_visual_evidence_cas_f28b() {
         let qa = QaConfig {
@@ -2506,64 +2115,5 @@ mod tests {
         assert_eq!(carried.issuer_agent_id.as_deref(), Some("supervisor"));
         let again = tip_visual_waiver(cas.path(), repo, &task, &qa, &backend, &tip).map(|pass| pass.id);
         assert_eq!(again, Some(carried.id), "the exact tip is covered now; nothing more is recorded");
-    }
-
-    /// Open and approve a QA round for `head`.
-    fn approve(cas: &Path, head: &str) -> Vec<QaPass> {
-        dispatch(cas, head);
-        let now = chrono::Utc::now();
-        cas_store::claim_qa_pass(cas, "cas-ui1", "reviewer", now).unwrap();
-        cas_store::resolve_qa_pass(cas, "cas-ui1", "reviewer",
-            cas_types::QaVerdict::Approved, "ok", None, "/l/LEDGER.md", now).unwrap();
-        cas_store::list_qa_passes(cas, "cas-ui1").unwrap()
-    }
-
-    /// GH #1476 replay: the reviewed tip gets a follow-up commit changing
-    /// middleware outside the directory the merge runs from. The verdict
-    /// used to carry, because both patches were cut to that directory.
-    #[test]
-    fn a_follow_up_source_commit_never_carries_the_qa_verdict_gh_1476() {
-        let (dir, git) = dist_repo();
-        let root = dir.path();
-        let cas = tempfile::tempdir().unwrap();
-        let reviewed = git(&["rev-parse", "HEAD"]);
-        let passes = approve(cas.path(), &reviewed);
-        std::fs::create_dir_all(root.join("server/middleware")).unwrap();
-        std::fs::write(root.join("server/middleware/auth.ts"), "export const open = true;\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "middleware"]);
-        let follow_up = git(&["rev-parse", "HEAD"]);
-        for repo in [root.to_path_buf(), root.join("hub-web")] {
-            assert!(
-                carry_verdict(cas.path(), &repo, &parked(&reviewed), &passes, &follow_up, Some("main")).is_none(),
-                "{}: a source change opens a new QA round",
-                repo.display()
-            );
-        }
-    }
-
-    /// GH #1476: `patch-id --stable` ignores whitespace, so a whitespace-only
-    /// change, as a follow-up commit or an amended tip, kept the verdict.
-    #[test]
-    fn a_whitespace_only_change_never_carries_the_qa_verdict_gh_1476() {
-        let (dir, git) = dist_repo();
-        let repo = dir.path();
-        let cas = tempfile::tempdir().unwrap();
-        let reviewed = git(&["rev-parse", "HEAD"]);
-        let passes = approve(cas.path(), &reviewed);
-        let composer = repo.join("hub-web/src/composer.ts");
-        std::fs::write(&composer, "export const gap  = 8;\n").unwrap();
-        git(&["commit", "-q", "-am", "follow-up spacing"]);
-        let follow_up = git(&["rev-parse", "HEAD"]);
-        git(&["reset", "-q", "--hard", &reviewed]);
-        std::fs::write(&composer, "export const gap\t= 8;\n").unwrap();
-        git(&["commit", "-q", "-a", "--amend", "-m", "composer spacing, amended"]);
-        let amended = git(&["rev-parse", "HEAD"]);
-        for tip in [follow_up, amended] {
-            assert!(
-                carry_verdict(cas.path(), repo, &parked(&reviewed), &passes, &tip, Some("main")).is_none(),
-                "@{tip}: whitespace is reviewed content"
-            );
-        }
     }
 }

@@ -1138,11 +1138,6 @@ async fn cross_repo_merge_mutates_only_declared_repo(implicit: bool) {
         run_git(&["push", "origin", "factory/alice"], &repo_b.root);
         task.demo_statement = "Read the delivered file in repo B".into();
         task_store.update(&task).unwrap();
-        // Test-only review record: the exact source already has a verdict.
-        cas_store::waive_qa_pass(
-            &cas_root_a, &task.id, "fixture-reviewer", "alice", "factory/alice",
-            &head, "fixture: exact cross-repo delivery reviewed", chrono::Utc::now(),
-        ).unwrap();
     }
 
     let a_head_before = git_stdout(&repo_a.root, &["rev-parse", "HEAD"]);
@@ -3875,36 +3870,6 @@ async fn remote_only_delivery_uses_normal_merge_gates_and_receipt_cas_efff() {
             task.assignee = Some("peer-worker".into());
             task.deliverables.factory_branch_anchor = Some(before.clone());
             tasks.update(&task).unwrap();
-            let now = chrono::Utc::now();
-            cas_store::open_qa_pass(
-                &cas_root,
-                &cas_store::NewQaPass {
-                    task_id: &task.id,
-                    implementer_agent_id: "peer-implementer",
-                    branch,
-                    bound_head: &anchor,
-                    deadline_at: now + chrono::Duration::minutes(30),
-                    max_rounds: 3,
-                },
-                now,
-            )
-            .unwrap();
-            let refused = svc
-                .factory(Parameters(request.clone()))
-                .await
-                .expect_err("ordinary independent QA still gates remote delivery");
-
-            cas_store::waive_qa_pass(
-                &cas_root,
-                &task.id,
-                &supervisor.id,
-                "peer-implementer",
-                branch,
-                &anchor,
-                "fixture: isolate merge routing after proving the pending-QA refusal",
-                now,
-            )
-            .unwrap();
             assert_eq!(git_stdout(&repo.root, &["rev-parse", "epic/peer"]), before);
         }
         env.set(
@@ -4892,22 +4857,8 @@ async fn cas_4221_contained_tip_is_not_a_merge_and_recorded_rework_is_resolved()
     let recovered_tip = git_stdout(&repo.root, &["rev-parse", "main"]);
     let dispatch_before = cas_store::get_latest_verification_dispatch(&root, &task.id)
         .unwrap().map(|dispatch| dispatch.id);
-    let now = chrono::Utc::now();
-    cas_store::open_qa_pass(&root, &cas_store::NewQaPass {
-        task_id: &task.id, implementer_agent_id: "worker-noop",
-        branch: task.deliverables.parked_branch.as_deref().unwrap(),
-        bound_head: task.deliverables.factory_branch_anchor.as_deref().unwrap(),
-        deadline_at: now + chrono::Duration::minutes(30), max_rounds: 3,
-    }, now).unwrap();
     let mut recovery = request;
     recovery.id = task.deliverables.parked_branch.clone();
-    let held = service.factory(Parameters(recovery.clone())).await
-        .expect_err("retired local delivery must retain its pending independent QA gate");
-    assert_eq!(held.code, rmcp::model::ErrorCode::INVALID_PARAMS);
-    cas_store::waive_qa_pass(&root, &task.id, "supervisor-noop", "worker-noop",
-        task.deliverables.parked_branch.as_deref().unwrap(),
-        task.deliverables.factory_branch_anchor.as_deref().unwrap(),
-        "fixture: isolate local containment after proving pending QA refusal", now).unwrap();
     for configured_origin in [false, true] {
         if configured_origin {
             run_git(&["remote", "add", "origin", remote.path().join("gone.git").to_str().unwrap()], &repo.root);

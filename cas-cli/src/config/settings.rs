@@ -591,11 +591,6 @@ pub struct QaConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry_sweep: Option<String>,
 
-    /// cas-619f: dispatch an independent QA + polish pass (a different agent
-    /// than the implementer) before a user-facing factory delivery merges.
-    #[serde(default = "default_independent_pass")]
-    pub independent_pass: bool,
-
     /// cas-0cd5: refuse the implementer's close of a user-facing delivery
     /// until its cas-qa-craft evidence bundle (or, for demo-only non-web
     /// deliveries, its evidence ledger) is valid for the delivered head.
@@ -681,10 +676,6 @@ pub fn default_preflight_hook_timeout_secs() -> u32 {
     120
 }
 
-pub fn default_independent_pass() -> bool {
-    true
-}
-
 pub fn default_evidence_gate() -> bool {
     true
 }
@@ -766,7 +757,6 @@ impl Default for QaConfig {
             registry: QaRegistryConfig::default(),
             user_facing_labels: default_user_facing_labels(),
             telemetry_sweep: None,
-            independent_pass: default_independent_pass(),
             evidence_gate: default_evidence_gate(),
             terminal_render_paths: default_terminal_render_paths(),
             terminal_interaction_paths: default_terminal_interaction_paths(),

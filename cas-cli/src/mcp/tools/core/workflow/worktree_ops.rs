@@ -8689,7 +8689,7 @@ mod cas_6b42_peer_delivery_tests {
         let root = crate::store::init_cas_dir(&repo).unwrap();
         env.set("CAS_ROOT", &root);
         std::fs::write(root.join("config.toml"),
-            "[project]\ncanonical_id='parked-peer-merge'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+            "[project]\ncanonical_id='parked-peer-merge'\n[verification]\nenabled=false\n",
         ).unwrap();
         let server = MockServer::start().await;
         crate::cloud::CloudConfig {
@@ -9199,7 +9199,7 @@ mod cas_6b42_peer_delivery_tests {
         env.set("CAS_ROOT", &cas_dir);
         std::fs::write(
             cas_dir.join("config.toml"),
-            "[project]\ncanonical_id='cas-src'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+            "[project]\ncanonical_id='cas-src'\n[verification]\nenabled=false\n",
         ).unwrap();
         let agents = crate::store::open_agent_store(&cas_dir).unwrap();
         agents.register(&cas_types::Agent::new_with_role(

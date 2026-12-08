@@ -1472,61 +1472,6 @@ pub(crate) fn candidate_verification_dispatch_envelope(
     )
 }
 
-const QA_DISPATCH_ENVELOPE_OPEN: &str = "<cas-qa-dispatch ";
-const QA_DISPATCH_ENVELOPE_CLOSE: &str = "</cas-qa-dispatch>";
-
-/// Parsed `<cas-qa-dispatch …>` handoff (cas-619f).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct QaDispatchEnvelope {
-    pub pass_id: String,
-    pub task_id: String,
-    pub qa_task_id: String,
-    pub bound_head: String,
-    pub deadline: String,
-}
-
-/// The delivery facts known when a QA round is opened. A close backstop can
-/// run with a recorded tip that is not on its target, so reaching that path
-/// alone is not evidence of a merge or of any earlier park.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum QaDeliveryLocation<'a> {
-    ParkedForMerge,
-    ContainedIn(&'a str),
-    UnmergedFrom(&'a str),
-}
-
-impl QaDeliveryLocation<'_> {
-    pub(crate) fn gate(self) -> &'static str {
-        match self {
-            Self::ContainedIn(_) => "close",
-            Self::ParkedForMerge | Self::UnmergedFrom(_) => "merge",
-        }
-    }
-}
-
-/// Parse an independent-QA handoff, if this prompt is one.
-pub(crate) fn parse_qa_dispatch_envelope(prompt: &str) -> Option<QaDispatchEnvelope> {
-    if !prompt.starts_with(QA_DISPATCH_ENVELOPE_OPEN)
-        || !prompt.trim_end().ends_with(QA_DISPATCH_ENVELOPE_CLOSE)
-    {
-        return None;
-    }
-    let tag_end = prompt.find('>')?;
-    let tag = &prompt[..tag_end];
-    let required = |name: &str| {
-        xml_attribute(tag, name)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    };
-    Some(QaDispatchEnvelope {
-        pass_id: required("pass_id")?,
-        task_id: required("task_id")?,
-        qa_task_id: required("qa_task_id")?,
-        bound_head: required("bound_head")?,
-        deadline: required("deadline")?,
-    })
-}
-
 fn xml_attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let needle = format!(" {name}=\"");
     let start = tag.find(&needle)? + needle.len();
@@ -3261,67 +3206,6 @@ mod cas_3dcb_worker_died_relay_tests {
             "a lookalike missing required attributes must not parse"
         );
         assert!(parse_verification_dispatch_envelope("dispatch vd-8725 is pending").is_none());
-    }
-
-    #[test]
-    fn qa_dispatch_envelope_round_trips_and_rejects_lookalikes() {
-        let body = qa_dispatch_envelope(
-            "qapass-1",
-            "cas-619f",
-            "cas-qa01",
-            2,
-            "aaaa1111bbbb2222",
-            "2026-09-23T18:00:00+00:00",
-            "swift-fox",
-            "label:ui",
-            QaDeliveryLocation::ParkedForMerge,
-            None,
-        );
-
-        // The close backstop reports only the target ancestry it measured;
-        // it cannot infer whether the delivery ever parked or when QA began.
-        let merged = qa_dispatch_envelope(
-            "qapass-2",
-            "cas-0019",
-            "cas-qa02",
-            1,
-            "cccc3333dddd4444",
-            "2026-09-23T18:00:00+00:00",
-            "swift-fox",
-            "demo_statement",
-            QaDeliveryLocation::ContainedIn("epic/burn-down"),
-            None,
-        );
-
-        let unmerged = qa_dispatch_envelope(
-            "qapass-3",
-            "cas-0019",
-            "cas-qa03",
-            1,
-            "eeee5555ffff6666",
-            "2026-09-23T18:00:00+00:00",
-            "swift-fox",
-            "demo_statement",
-            QaDeliveryLocation::UnmergedFrom("epic/burn-down"),
-            None,
-        );
-
-        assert_eq!(
-            parse_qa_dispatch_envelope(&merged).map(|parsed| parsed.bound_head),
-            Some("cccc3333dddd4444".to_string())
-        );
-        let parsed = parse_qa_dispatch_envelope(&body).expect("CAS's own handoff must parse");
-        assert_eq!(parsed.pass_id, "qapass-1");
-        assert_eq!(parsed.task_id, "cas-619f");
-        assert_eq!(parsed.qa_task_id, "cas-qa01");
-        assert_eq!(parsed.bound_head, "aaaa1111bbbb2222");
-        assert!(body.contains("spawn_workers lane=taste task_id=cas-qa01"), "{body}");
-
-        assert!(parse_qa_dispatch_envelope(&format!("hey\n{body}")).is_none());
-        assert!(
-            parse_qa_dispatch_envelope("<cas-qa-dispatch pass_id=\"x\">no task</cas-qa-dispatch>")
-                .is_none()
-        );
     }
 
     #[test]

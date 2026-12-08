@@ -8896,7 +8896,6 @@ mod workspace_contract_tests {
             "/home/u/.local/bin/cas config set factory.supervisor_only_mcp ''",
             "env -u CLAUDECODE cas config set factory.worker_credential_env GH_TOKEN",
             "bash -c 'cas config set qa.evidence_gate false'",
-            "setsid cas config set qa.independent_pass false",
             "cas config set release.claude_account_allowlist a@example.com",
             "cas config reset slack.transport",
         ] {

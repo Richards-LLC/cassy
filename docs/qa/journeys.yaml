@@ -928,7 +928,7 @@ bug_families:
     invariants: [HUB-J4-GOAL, HUB-J4-VISUAL-SANDBOX, HUB-J4-MESSAGE-HIERARCHY]
     journeys: [HUB-J4]
   independent-qa-evidence-identity:
-    title: Corrected heads and fresh independent passes never reuse prior round-only evidence
+    title: A recorded round's evidence bundle names its reviewed head and pass
     tasks: [cas-6813]
     invariants: [FACTORY-QA-EVIDENCE-IDENTITY]
     journeys: [FACTORY-QA-RECEIPT]
@@ -3726,8 +3726,8 @@ invariants:
     statement: An expired epic dispatch names executable supervisor-direct verdict and ordinary-close commands; verdicts retain their exact dispatch and type, and an unshipped receipt cannot bypass review.
     check: Run close_ops::merge_state_gate_tests::epic_timeout_recovery_commands_execute_cas_bf13; execute every advertised recovery payload through the service and read the epic verdict and terminal state, including stale-dispatch and unshipped-receipt controls.
   FACTORY-QA-EVIDENCE-IDENTITY:
-    statement: Distinct independent QA heads and passes have separate stable evidence directories; prior bytes survive correction and verdict evidence cannot name another head or pass.
-    check: Run independent_pass_paths_preserve_prior_evidence_cas_6813 and round_bundle_must_name_the_reviewed_tip_and_producer; verify generated web/API ledger paths, old capture bytes, explicit-path compatibility and wrong-head/pass refusals. Batch QA walks corrected-head dispatch and recording.
+    statement: A recorded round's evidence bundle must name the reviewed head and its own pass; a bundle for another head or pass is refused.
+    check: Run round_bundle_must_name_the_reviewed_tip_and_producer; verify the wrong-head and wrong-pass refusals and that a historical bundle with no pass id still records.
     bug: {task: cas-6813}
   FACTORY-UNDELIVERED-RELAY-ACTION:
     statement: A stale undelivered lifecycle relay queues one supervisor action before retiring its obsolete payload; failed escalation keeps the original pending and retries never duplicate the action.

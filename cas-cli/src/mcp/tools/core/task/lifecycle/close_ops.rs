@@ -8325,9 +8325,9 @@ impl CasCore {
         // cas-0cd5: the implementer's QA evidence must be valid for the
         // delivered head before the delivery may park for merge (and before
         // its post-merge re-close can finish). Runs ahead of the merge gate
-        // so an unevidenced user-facing delivery never parks and never gets an
-        // independent reviewer spawned (cas-619f). A live supervisor's
-        // override (already validated above) waives it with a logged reason.
+        // so an unevidenced user-facing delivery never parks. A live
+        // supervisor's override (already validated above) waives it with a
+        // logged reason.
         // cas-38e7: epics no longer need a full-suite journey receipt; the
         // merge queue runs the journeys once.
         let mut registry_upkeep_notices = Vec::new();
@@ -8378,7 +8378,7 @@ impl CasCore {
             }).flatten();
             let qa_receipt = squash_anchor.as_deref().or(delivery_receipt)
                 .or(released_head.as_deref());
-            // As in independent QA, an integrated receipt without a recorded
+            // An integrated receipt without a recorded
             // boundary owns its own delta, not a creation-time Git window.
             let qa_window = commit_receipt_window.as_ref().filter(|_| has_recorded_qa_boundary);
             let attributed_paths = qa_window.and_then(|window| {
@@ -8805,7 +8805,7 @@ impl CasCore {
                         // this cycle survives the park (`record_park`). When
                         // the measured tip descends from it through this
                         // task's own commits only, the tip is the delivery:
-                        // advance first, so the park, its QA round and its
+                        // advance first, so the park and its
                         // merge request all name the tip.
                         // cas-4b3f: snapshot the factory branch's current
                         // tip so later retries anchor to THIS task's own
@@ -8875,8 +8875,7 @@ impl CasCore {
                         }
                     }
                     let qa_anchor = anchor.clone();
-                    // G7 never refuses a park. Snapshot the attributed delivery
-                    // before QA dispatch, even if independent QA is disabled.
+                    // G7 never refuses a park: snapshot the attributed delivery.
                     let impact_warning = qa_anchor.as_deref().and_then(|head| {
                         self.attach_delivery_qa_impact(&task, &close_project_root,
                             &resolved_parent_branch, head).err()
@@ -30377,7 +30376,7 @@ mod merge_state_gate_tests {
                 tasks.update(&task).unwrap();
                 assert_eq!(super::super::review_tier::tier_for_delivery(&task, p).unwrap().tier,
                     super::super::review_tier::VerificationTier::Adversarial);
-                std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-192b0-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n[qa]\nevidence_gate = false\nindependent_pass = false\n").unwrap();
+                std::fs::write(root.join("config.toml"), "[project]\ncanonical_id = 'cas-192b0-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = 'worker'\n[qa]\nevidence_gate = false\n").unwrap();
             }
             let core = CasCore::with_daemon(root.clone(), None, None);
             core.set_agent_id_for_testing("supervisor-id".into());
@@ -32416,7 +32415,7 @@ esac
     /// A reopened delivery remains on origin after its retired author's
     /// checkout switches to unrelated work. Exercise the public close entry,
     /// rather than manufacturing pre-close hook evidence directly.
-    async fn retired_worker_receipt_close_cas_9ffa(status: TaskStatus, published: bool, qa_request: bool) {
+    async fn retired_worker_receipt_close_cas_9ffa(status: TaskStatus, published: bool) {
         use crate::mcp::CasService;
         use crate::store::{
             open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store,
@@ -32459,7 +32458,7 @@ esac
         // No local delivery branch can authorize this close. Only the pushed
         // per-task ref may establish the supervisor's explicit boundary.
         git(p, &["branch", "-D", branch]);
-        if status == TaskStatus::InProgress && published && !qa_request {
+        if status == TaskStatus::InProgress && published {
             git(p, &["branch", branch, &original]);
         }
         assert!(!git_commit_is_ancestor(p, &corrected, "main"));
@@ -32491,7 +32490,7 @@ esac
         task.status = status;
         task.task_type = TaskType::Bug;
         task.risk = vec![TaskRisk::None];
-        task.demo_statement = "Corrected delivery can receive an independent QA round".into();
+        task.demo_statement = "Corrected delivery renders the fix".into();
         task.deliverables.factory_branch_anchor = Some(original.clone());
         task.deliverables.parked_branch = Some(branch.into());
         task.deliverables.work_target = Some(WorkTarget {
@@ -32499,73 +32498,42 @@ esac
         });
         task.notes = "Reopened after request_changes; assignee retired before re-parking".into();
         store.add(&task).unwrap();
-        let response = if qa_request {
-            env.set("CAS_AGENT_ROLE", "supervisor");
-            let request = serde_json::from_value(serde_json::json!({
-                "action": "qa_request", "task_id": task.id, "head_sha": corrected,
-                "summary": "Inspect the reopened corrected delivery of the retired worker",
-            })).unwrap();
-            service.verification(Parameters(request)).await.unwrap_or_else(|error| {
-                CasCore::tool_error(error.message.to_string())
-            })
-        } else {
-            let request = serde_json::from_value(serde_json::json!({
-                "action": "close", "id": task.id, "supervisor_override": true,
-                "commit_receipt": corrected, "reason": "Inspected the pushed corrected delivery of the retired worker",
-            })).unwrap();
-            service.task(Parameters(request)).await.unwrap()
-        };
+        let request = serde_json::from_value(serde_json::json!({
+            "action": "close", "id": task.id, "supervisor_override": true,
+            "commit_receipt": corrected, "reason": "Inspected the pushed corrected delivery of the retired worker",
+        })).unwrap();
+        let response = service.task(Parameters(request)).await.unwrap();
         let text = response.content.into_iter().filter_map(|content| match content {
             rmcp::model::ContentBlock::Text(text) => Some(text.text), _ => None,
         }).collect::<Vec<_>>().join("\n");
         let after = store.get(&task.id).unwrap();
-        let rounds = cas_store::list_qa_passes(&cas_dir, &task.id).unwrap();
         if published {
             assert!(!text.contains("PRE-CLOSE HOOK CONTEXT REJECTED"), "{text}");
-            if qa_request {
-                assert!(text.contains("INDEPENDENT QA DISPATCHED"), "{text}");
-                assert_eq!(after.status, status, "QA request must not waive the close gates: {text}");
-            } else {
-                assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
-                assert_eq!(after.status, TaskStatus::AwaitingMerge, "{text}");
-                assert_eq!(after.deliverables.factory_branch_anchor.as_deref(), Some(corrected.as_str()), "{text}");
-            }
+            assert!(text.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{text}");
+            assert_eq!(after.status, TaskStatus::AwaitingMerge, "{text}");
+            assert_eq!(after.deliverables.factory_branch_anchor.as_deref(), Some(corrected.as_str()), "{text}");
             assert_eq!(after.deliverables.parked_branch.as_deref(), Some(branch), "{text}");
-            assert_eq!(rounds.len(), 1, "{text}");
-            assert_eq!(rounds[0].bound_head, corrected, "{text}");
-            assert_eq!(rounds[0].branch.strip_prefix("origin/").unwrap_or(&rounds[0].branch), branch, "{text}");
         } else {
             assert_eq!(response.is_error, Some(true), "{text}");
             assert_eq!(after.status, status, "unpublished delivery must not be parked: {text}");
             assert_eq!(after.deliverables.factory_branch_anchor.as_deref(), Some(original.as_str()));
-            assert!(rounds.is_empty(), "unpublished delivery must not dispatch QA: {text}");
         }
         assert_eq!(rev_parse_local(&wt, "HEAD"), rev_parse_local(&wt, "factory/retired-raven-9ffa-cas-other"));
     }
 
     #[tokio::test]
     async fn supervisor_parks_reopened_retired_workers_pushed_receipt_cas_9ffa() {
-        retired_worker_receipt_close_cas_9ffa(TaskStatus::Open, true, false).await;
+        retired_worker_receipt_close_cas_9ffa(TaskStatus::Open, true).await;
     }
 
     #[tokio::test]
     async fn supervisor_parks_inprogress_retired_workers_pushed_receipt_cas_9ffa() {
-        retired_worker_receipt_close_cas_9ffa(TaskStatus::InProgress, true, false).await;
+        retired_worker_receipt_close_cas_9ffa(TaskStatus::InProgress, true).await;
     }
 
     #[tokio::test]
     async fn supervisor_refuses_unpublished_retired_workers_receipt_cas_9ffa() {
-        retired_worker_receipt_close_cas_9ffa(TaskStatus::Open, false, false).await;
-    }
-
-    #[tokio::test]
-    async fn supervisor_requests_qa_for_reopened_pushed_receipt_cas_9ffa() {
-        retired_worker_receipt_close_cas_9ffa(TaskStatus::Open, true, true).await;
-    }
-
-    #[tokio::test]
-    async fn supervisor_qa_request_refuses_unpublished_receipt_cas_9ffa() {
-        retired_worker_receipt_close_cas_9ffa(TaskStatus::Open, false, true).await;
+        retired_worker_receipt_close_cas_9ffa(TaskStatus::Open, false).await;
     }
 
     /// cas-f1f4 (GH #1087): the gabber-studio cas-4c7d sequence through the
@@ -32644,7 +32612,6 @@ esac
         task.task_type = TaskType::Bug;
         task.risk = vec![TaskRisk::None];
         task.deliverables.factory_branch_anchor = Some(anchor_a.clone());
-        // User-facing, so the park dispatches an independent QA round.
         task.demo_statement = "Open the composer and the stacked card renders".into();
         task.deliverables.work_target = Some(WorkTarget {
             repo_selector: "project:cas-f1f4-fixture".into(),
@@ -32676,9 +32643,6 @@ esac
             parked.deliverables.factory_branch_anchor.as_deref(),
             Some(source_tip.as_str())
         );
-        let rounds = cas_store::list_qa_passes(&cas_dir, &task.id).unwrap();
-        assert_eq!(rounds.len(), 1, "{text}");
-        assert_eq!(rounds[0].bound_head, source_tip, "{text}");
 
         assert!(!cas_store::has_active_verification_dispatch(&cas_dir, &task.id).unwrap());
         let request = serde_json::from_value(serde_json::json!({
@@ -33847,7 +33811,7 @@ esac
                 &[],
             )
             .is_eligible(),
-            "the older lane's EntryBox.tsx must not dispatch QA for this Python delivery",
+            "the older lane's EntryBox.tsx must not make this Python delivery user-facing",
         );
     }
 
@@ -33900,7 +33864,7 @@ esac
         assert!(docs_journeys.is_empty(), "a docs-only diff maps to no journey: {docs_journeys:?}");
         assert!(
             !crate::qa_pass::user_facing_reasons(&task, &qa, Some(&docs), &docs_journeys).is_eligible(),
-            "a docs-only park dispatches no independent QA",
+            "a docs-only park is not user-facing",
         );
 
         let lane = crate::qa_pass::changed_paths_for_delivery(repo, "main", "factory/worker").unwrap();
@@ -34962,7 +34926,7 @@ esac
     /// merge-recovery `task start`, which moved the lease window past those
     /// commits and retired the old anchor. The rebased commits name the task,
     /// so they are still this task's unmerged delivery: MERGE REQUIRED, not a
-    /// silent pass that later reads as "merged without a QA round".
+    /// silent pass that later reads as "merged without a delivery".
     #[test]
     fn merge_recovery_rebase_before_restart_is_still_this_tasks_delivery_cas_08f9() {
         let dir = init_factory_repo("worker");

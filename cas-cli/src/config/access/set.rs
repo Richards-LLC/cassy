@@ -1066,13 +1066,6 @@ impl Config {
                 };
                 self.qa.get_or_insert_with(QaConfig::default).mode = mode;
             }
-            "qa.independent_pass" => {
-                let qa = self.qa.get_or_insert_with(QaConfig::default);
-                qa.independent_pass = value
-                    .trim()
-                    .parse()
-                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
-            }
             "qa.evidence_gate" => {
                 let qa = self.qa.get_or_insert_with(QaConfig::default);
                 qa.evidence_gate = value

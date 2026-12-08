@@ -863,6 +863,7 @@
         "revert": {}
       }
     },
+    "timings": {},
     "tools": {
       "subcommands": {
         "init": {}

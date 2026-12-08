@@ -223,20 +223,27 @@ impl Fixture {
 
 const BUILT: &str = r#"echo "{\"candidate_dir\":\"/art/$7\",\"receipt_file\":\"/art/$7/RECEIPT.json\",\"revision\":\"$7\",\"version\":\"cas 9.9.9\",\"sha256\":\"hash-of-$7\"}""#;
 
-fn namespaces_available() -> bool {
-    let probe = Command::new("bwrap")
-        .args([
-            "--dev-bind",
-            "/",
-            "/",
-            "--unshare-user",
-            "--unshare-pid",
-            "--proc",
-            "/proc",
-            "--",
-            "true",
-        ])
-        .output();
+/// A probe independent of the production one, for the host's own sandbox.
+fn sandbox_available() -> bool {
+    let probe = if cfg!(target_os = "macos") {
+        Command::new("/usr/bin/sandbox-exec")
+            .args(["-p", "(version 1)(allow default)", "true"])
+            .output()
+    } else {
+        Command::new("bwrap")
+            .args([
+                "--dev-bind",
+                "/",
+                "/",
+                "--unshare-user",
+                "--unshare-pid",
+                "--proc",
+                "/proc",
+                "--",
+                "true",
+            ])
+            .output()
+    };
     match probe {
         Ok(output) if output.status.success() => true,
         outcome => {
@@ -245,7 +252,7 @@ fn namespaces_available() -> bool {
                 Err(error) => error.to_string(),
             };
             eprintln!(
-                "SKIP candidate sandbox/detached-session coverage: namespaces unavailable ({reason}); run on the supervisor host"
+                "SKIP candidate sandbox/detached-session coverage: sandbox unavailable ({reason}); run on the supervisor host"
             );
             false
         }
@@ -254,9 +261,9 @@ fn namespaces_available() -> bool {
 
 #[tokio::test]
 async fn worker_request_builds_in_the_daemon_and_tells_only_the_worker() {
-    let namespaces = namespaces_available();
+    let sandbox = sandbox_available();
     for sandboxed in [false, true] {
-        if sandboxed && !namespaces {
+        if sandboxed && !sandbox {
             continue;
         }
         let mut fixture = Fixture::new();
@@ -352,7 +359,7 @@ async fn refused_requests_name_why_and_queue_nothing() {
     mark_runner_live(&fixture.cas_root).unwrap();
     record_sandbox_state(
         &fixture.cas_root,
-        sandbox_problem("macos", "bwrap", Path::new("true")).as_deref(),
+        sandbox_problem("macos", "cas-test-no-such-sandbox-exec", Path::new("true")).as_deref(),
     )
     .unwrap();
     let reply = fixture.request(OWN_TASK, &fixture.head).await;
@@ -364,17 +371,55 @@ async fn refused_requests_name_why_and_queue_nothing() {
 
 #[test]
 fn sandbox_probe_runs_the_real_sandbox_from_this_process() {
-    if !cfg!(target_os = "linux") {
-        let reason = sandbox_problem(std::env::consts::OS, "bwrap", Path::new("true")).unwrap();
-
+    let os = std::env::consts::OS;
+    if !matches!(os, "linux" | "macos") {
+        let reason = sandbox_problem(os, sandbox_tool(os), Path::new("true")).unwrap();
         eprintln!("SKIP real sandbox probe: {reason}");
         return;
     }
     assert_eq!(
-        sandbox_problem("linux", "bwrap", Path::new("true")).is_none(),
-        namespaces_available()
+        sandbox_problem(os, sandbox_tool(os), Path::new("true")).is_none(),
+        sandbox_available()
     );
-    let missing = sandbox_problem("linux", "cas-test-no-such-bwrap", Path::new("true")).unwrap();
+    assert!(sandbox_problem(os, "cas-test-no-such-sandbox", Path::new("true")).is_some());
+}
+
+/// cas-fa1c2: every macOS host used to be refused outright, so no macOS factory
+/// could walk a candidate build. It now gets a Seatbelt sandbox that hides the
+/// same credential stores; only a host with no sandbox at all is refused.
+#[test]
+fn macos_builds_in_a_seatbelt_sandbox_that_hides_the_credential_stores() {
+    let mut env = TestEnvGuard::temp_home();
+    let temp = TempDir::new().unwrap();
+    let store = temp.path().join("operator-store");
+    std::fs::create_dir(&store).unwrap();
+    env.set("VERCEL_CONFIG_DIR", &store);
+    // Takes `sandbox-exec`'s `-D name=value` and `-p profile` flags, then runs the program.
+    let stand_in = temp.path().join("sandbox-exec");
+    crate::test_paths::warm_stub(
+        &stand_in,
+        "#!/bin/sh\nwhile [ \"$1\" = -D ] || [ \"$1\" = -p ]; do shift 2; done\nexec \"$@\"\n",
+    );
+    let stand_in = stand_in.to_str().unwrap();
+
+    assert_eq!(sandbox_problem("macos", stand_in, Path::new("/bin/echo")), None);
+    let command = sandboxed_command("macos", stand_in, Path::new("/opt/cas")).unwrap();
+    let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    let parameter = args
+        .iter()
+        .find(|arg| arg.ends_with(&format!("={}", store.display())))
+        .expect("the store is passed as a parameter");
+    let name = parameter.split('=').next().unwrap();
+    let profile = &args[args.iter().position(|arg| arg == "-p").unwrap() + 1];
+    assert!(profile.contains("(allow default)"), "{profile}");
+    assert!(
+        profile.contains(&format!("(deny file-read* file-write* (subpath (param \"{name}\")))")),
+        "{profile}"
+    );
+    assert_eq!(args.last().unwrap(), "/opt/cas");
+
+    let refusal = sandbox_problem("windows", "bwrap", Path::new("/bin/echo")).unwrap();
+    assert!(refusal.contains("windows does not have"), "{refusal}");
 }
 
 #[test]
@@ -515,12 +560,50 @@ async fn busy_machine_or_refused_admission_keeps_the_request_queued() {
     );
 }
 
-#[cfg(target_os = "linux")]
+/// The PID of a unix-socket peer, as this process sees it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn peer_pid(stream: &std::os::unix::net::UnixStream) -> libc::pid_t {
+    use std::os::fd::AsRawFd;
+    #[cfg(target_os = "linux")]
+    unsafe {
+        let mut credentials: libc::ucred = std::mem::zeroed();
+        let mut size = std::mem::size_of_val(&credentials) as libc::socklen_t;
+        assert_eq!(
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&mut credentials as *mut libc::ucred).cast(),
+                &mut size,
+            ),
+            0
+        );
+        credentials.pid
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let mut pid: libc::pid_t = 0;
+        let mut size = std::mem::size_of_val(&pid) as libc::socklen_t;
+        assert_eq!(
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERPID,
+                (&mut pid as *mut libc::pid_t).cast(),
+                &mut size,
+            ),
+            0
+        );
+        pid
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn hung_build_kills_detached_children_releases_locks_and_reports_timeout() {
-    let namespaces = namespaces_available();
+    let sandbox = sandbox_available();
     for sandboxed in [false, true] {
-        if sandboxed && !namespaces {
+        if sandboxed && !sandbox {
             continue;
         }
         let mut fixture = Fixture::new();
@@ -529,8 +612,8 @@ async fn hung_build_kills_detached_children_releases_locks_and_reports_timeout()
         let socket = socket_dir.path().join("pids.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         let recorded = pids.clone();
-        // SO_PEERCRED gives the test's PID view even when the build mounts a
-        // private /proc. Capture owned PIDs without opening the host /proc to it.
+        // The socket peer's credentials give the test's PID view even when the build
+        // mounts a private /proc. Capture owned PIDs without opening the host /proc to it.
         let recorder = std::thread::spawn(move || {
             use std::os::fd::AsRawFd;
             let mut pids = Vec::new();
@@ -545,21 +628,7 @@ async fn hung_build_kills_detached_children_releases_locks_and_reports_timeout()
                     "hung child did not register"
                 );
                 let (stream, _) = listener.accept().unwrap();
-                let mut credentials: libc::ucred = unsafe { std::mem::zeroed() };
-                let mut size = std::mem::size_of_val(&credentials) as libc::socklen_t;
-                assert_eq!(
-                    unsafe {
-                        libc::getsockopt(
-                            stream.as_raw_fd(),
-                            libc::SOL_SOCKET,
-                            libc::SO_PEERCRED,
-                            (&mut credentials as *mut libc::ucred).cast(),
-                            &mut size,
-                        )
-                    },
-                    0
-                );
-                pids.push(credentials.pid.to_string());
+                pids.push(peer_pid(&stream).to_string());
             }
             std::fs::write(recorded, pids.join(" ")).unwrap();
         });
@@ -570,11 +639,11 @@ import fcntl, os, signal, socket, subprocess
 from pathlib import Path
 lock = open(Path(os.environ['HOME'])/'.cas/candidate-build.lock', 'w')
 fcntl.flock(lock, fcntl.LOCK_EX)
-subprocess.Popen(['python3','-c', "import signal,socket; s=socket.socket(socket.AF_UNIX); s.connect('__SOCKET__'); signal.pause()"], start_new_session=__DETACHED__)
+subprocess.Popen(['python3','-c', "import signal,socket; s=socket.socket(socket.AF_UNIX); s.connect('__SOCKET__'); signal.pause()"], start_new_session=True)
 s = socket.socket(socket.AF_UNIX)
 s.connect('__SOCKET__')
 signal.pause()
-PY"#.replace("__SOCKET__", socket.to_str().unwrap()).replace("__DETACHED__", if sandboxed { "True" } else { "False" });
+PY"#.replace("__SOCKET__", socket.to_str().unwrap());
         let mut runner = fixture.runner(&body);
         if sandboxed {
             runner.build_command = sandboxed_builder_command;
@@ -601,12 +670,9 @@ PY"#.replace("__SOCKET__", socket.to_str().unwrap()).replace("__DETACHED__", if 
         recorder.join().unwrap();
         let mut survivors = Vec::new();
         for pid in std::fs::read_to_string(&pids).unwrap().split_whitespace() {
-            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-            if !status.is_empty()
-                && !status
-                    .lines()
-                    .any(|line| line.starts_with("State:") && line.contains('Z'))
-            {
+            let state = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+            let state = String::from_utf8_lossy(&state.stdout);
+            if !state.trim().is_empty() && !state.trim_start().starts_with('Z') {
                 survivors.push(pid.to_owned());
                 unsafe {
                     libc::kill(pid.parse().unwrap(), libc::SIGKILL);

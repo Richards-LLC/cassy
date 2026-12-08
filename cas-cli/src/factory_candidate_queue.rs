@@ -302,13 +302,21 @@ fn fetch_bounded(program: &Path, repo: &Path, branch: &str) -> Result<()> {
     }
 }
 
-/// The leader is still owned and unreaped when its group is signalled. For a
-/// sandboxed build, killing its PID-namespace init also kills detached sessions
-/// (ChildScope starts npm/Cargo in new sessions, outside this process group).
+/// The leader is still owned and unreaped when its group is signalled. A
+/// bubblewrap sandbox dies with its PID-namespace init, detached sessions
+/// included (ChildScope starts npm/Cargo in new sessions, outside this process
+/// group). Seatbelt has no PID namespace, so the tree is read first and every
+/// descendant is killed with the group.
 fn stop_child(child: &mut std::process::Child) -> Result<()> {
     #[cfg(unix)]
-    unsafe {
-        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+    {
+        let descendants = descendants_of(child.id());
+        unsafe {
+            libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
+            for pid in descendants {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
     }
     #[cfg(not(unix))]
     child.kill()?;
@@ -316,10 +324,48 @@ fn stop_child(child: &mut std::process::Child) -> Result<()> {
     Ok(())
 }
 
-/// Uses the worker's credential-store policy, with a private PID namespace so
-/// every build descendant, including a new session, dies with the sandbox.
+/// Every live descendant of `root`, from one read of the process table. A
+/// process that already left the tree by double-forking is not found here, but
+/// it still runs inside its inherited sandbox.
+#[cfg(unix)]
+fn descendants_of(root: u32) -> Vec<libc::pid_t> {
+    let Ok(table) = Command::new("ps").args(["-axo", "pid=,ppid="]).stdin(Stdio::null()).output() else {
+        return Vec::new();
+    };
+    let edges: Vec<(libc::pid_t, libc::pid_t)> = String::from_utf8_lossy(&table.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace().map(str::parse::<libc::pid_t>);
+            Some((fields.next()?.ok()?, fields.next()?.ok()?))
+        })
+        .collect();
+    let mut found = vec![root as libc::pid_t];
+    let mut next = 0;
+    while next < found.len() {
+        let parent = found[next];
+        next += 1;
+        for (pid, _) in edges.iter().filter(|(_, ppid)| *ppid == parent) {
+            if !found.contains(pid) {
+                found.push(*pid);
+            }
+        }
+    }
+    found.remove(0);
+    found
+}
+
+/// Uses the worker's credential-store policy on every host. Linux adds a private
+/// PID namespace, so every build descendant, including a new session, dies with
+/// the sandbox; macOS gets the same from `stop_child`'s sweep of the process tree.
 fn sandboxed_builder_command(program: &Path) -> Result<Command> {
-    sandboxed_command("bwrap", program)
+    let os = std::env::consts::OS;
+    sandboxed_command(os, sandbox_tool(os), program)
+}
+
+/// The sandbox binary of a host: bubblewrap on Linux, the system's Seatbelt on
+/// macOS, named absolutely so nothing earlier on PATH can stand in for it.
+fn sandbox_tool(os: &str) -> &'static str {
+    if os == "macos" { "/usr/bin/sandbox-exec" } else { "bwrap" }
 }
 
 /// bwrap execs the program itself, so `/proc/self/exe` would name bwrap there.
@@ -342,10 +388,32 @@ fn sandbox_visible_program(program: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-fn sandboxed_command(bwrap: &str, program: &Path) -> Result<Command> {
-    if !cfg!(target_os = "linux") {
-        bail!("queued candidate builds require Linux bubblewrap credential and process isolation");
+/// Every operator credential store a build must not see, each with its resolved
+/// path beside it, because both sandboxes match a store by the path it resolves to.
+fn credential_stores() -> Vec<PathBuf> {
+    let mut stores =
+        cas_pty::store_isolation::operator_credential_stores(|name| std::env::var_os(name));
+    for store in stores.clone() {
+        if let Ok(resolved) = store.canonicalize() {
+            if !stores.contains(&resolved) {
+                stores.push(resolved);
+            }
+        }
     }
+    stores
+}
+
+fn sandboxed_command(os: &str, tool: &str, program: &Path) -> Result<Command> {
+    match os {
+        "linux" => bubblewrap_command(tool, program),
+        "macos" => Ok(seatbelt_command(tool, program)),
+        other => bail!(
+            "queued candidate builds need Linux bubblewrap or macOS Seatbelt isolation, which {other} does not have"
+        ),
+    }
+}
+
+fn bubblewrap_command(bwrap: &str, program: &Path) -> Result<Command> {
     let program = sandbox_visible_program(program)?;
     let mut command = Command::new(bwrap);
     command.args([
@@ -358,16 +426,7 @@ fn sandboxed_command(bwrap: &str, program: &Path) -> Result<Command> {
         "/proc",
         "--die-with-parent",
     ]);
-    let mut stores =
-        cas_pty::store_isolation::operator_credential_stores(|name| std::env::var_os(name));
-    for store in stores.clone() {
-        if let Ok(resolved) = store.canonicalize() {
-            if !stores.contains(&resolved) {
-                stores.push(resolved);
-            }
-        }
-    }
-    for store in stores {
+    for store in credential_stores() {
         match std::fs::metadata(&store) {
             Ok(metadata) if metadata.is_dir() => {
                 command
@@ -387,6 +446,24 @@ fn sandboxed_command(bwrap: &str, program: &Path) -> Result<Command> {
     Ok(command)
 }
 
+/// The macOS counterpart of the bubblewrap mask: everything else, network
+/// included, stays as the daemon sees it. A store is denied for reading and
+/// writing, and its path travels as a `-D` parameter, never as profile text.
+fn seatbelt_command(sandbox_exec: &str, program: &Path) -> Command {
+    let mut command = Command::new(sandbox_exec);
+    let mut profile = String::from("(version 1)\n(allow default)\n");
+    for (index, store) in credential_stores().iter().enumerate() {
+        let mut definition = std::ffi::OsString::from(format!("STORE{index}="));
+        definition.push(store);
+        command.arg("-D").arg(definition);
+        profile.push_str(&format!(
+            "(deny file-read* file-write* (subpath (param \"STORE{index}\")))\n"
+        ));
+    }
+    command.arg("-p").arg(profile).arg(program);
+    command
+}
+
 /// Compilation needs tools, caches and locale, never daemon identity, API
 /// tokens, SSH agents or arbitrary inherited provider variables.
 fn allow_build_environment(command: &mut Command) {
@@ -401,19 +478,19 @@ fn allow_build_environment(command: &mut Command) {
 /// Why this process cannot run a queued build, tried with the build's own argv
 /// and environment. Only the daemon's answer counts: a worker's `cas serve` is
 /// usually confined in ways the daemon is not.
-fn sandbox_problem(os: &str, bwrap: &str, program: &Path) -> Option<String> {
-    if os != "linux" {
-        return Some(format!(
-            "queued candidate builds need Linux bubblewrap isolation, which {os} does not have"
-        ));
-    }
-    let mut probe = match sandboxed_command(bwrap, program) {
+fn sandbox_problem(os: &str, tool: &str, program: &Path) -> Option<String> {
+    let mut probe = match sandboxed_command(os, tool, program) {
         Ok(probe) => probe,
         Err(error) => return Some(format!("{error:#}")),
     };
     allow_build_environment(&mut probe);
     probe.arg("--version");
     let output = run_sandbox_probe(probe, |started| started.elapsed());
+    let name = if os == "macos" {
+        "Seatbelt (`sandbox-exec`)"
+    } else {
+        "bubblewrap (`bwrap`)"
+    };
     match output {
         Ok(output) if output.status.success() => None,
         Ok(output) => Some(format!(
@@ -421,9 +498,9 @@ fn sandbox_problem(os: &str, bwrap: &str, program: &Path) -> Option<String> {
             String::from_utf8_lossy(&output.stderr).trim()
         )),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Some("bubblewrap (`bwrap`) is not installed on this host".to_owned())
+            Some(format!("{name} is not installed on this host"))
         }
-        Err(error) => Some(format!("could not run bubblewrap: {error}")),
+        Err(error) => Some(format!("could not run {name}: {error}")),
     }
 }
 
@@ -895,7 +972,8 @@ pub(crate) fn spawn_runner(
                     return;
                 }
                 match initialize_runner(&runner.cas_root, || {
-                    let problem = sandbox_problem(std::env::consts::OS, "bwrap", &runner.program);
+                    let os = std::env::consts::OS;
+                    let problem = sandbox_problem(os, sandbox_tool(os), &runner.program);
                     if let Some(problem) = &problem {
                         tracing::warn!(%problem, "queued candidate builds are refused on this daemon");
                     }

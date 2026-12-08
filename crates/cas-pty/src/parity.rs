@@ -127,7 +127,8 @@ pub const FEATURES: &[Feature] = &[
                 Codex,
                 by_test("cas-cli/src/cli/hook/config_gen.rs", CODEX_CONTEXT_HOOK_TEST),
             ),
-            (Grok, Cell::Gap("cas-d2f3")),
+            // Live Grok firing receipt: art-3864251e (cas-d2f3), UserPromptSubmit exit 0.
+            (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
         ],
     },
     Feature {
@@ -142,7 +143,8 @@ pub const FEATURES: &[Feature] = &[
                     "test_configure_codex_merges_hooks_and_is_idempotent",
                 ),
             ),
-            (Grok, Cell::Gap("cas-d2f3")),
+            // Live Grok firing receipt: art-3864251e (cas-d2f3), Stop exit 0.
+            (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
         ],
     },
     Feature {
@@ -180,7 +182,8 @@ pub const FEATURES: &[Feature] = &[
         id: "delivery_loop",
         what: "commit, push, self-review and park run from a worker",
         cells: &[
-            (Claude, Cell::Gap("cas-d2f3")),
+            // Live Claude park+verifier: art-3864251e (cas-d2f3); cas-6582 / cas-bdd1.
+            (Claude, by_receipt("delivery_loop_park_and_verifier")),
             (Codex, Cell::Gap("cas-956b")),
             (Grok, by_receipt("worker_task_edit_commit_lifecycle")),
         ],

@@ -1,3 +1,0 @@
-### Changed — Verification
-
-- **Only correctness and safety findings reject a delivery** — Was: a verifier finding about test shape (impact `signal`) or a user-experience gap rejected the delivery even when the verifier read the code as verified, so one test-shape nit cost three rejections and three review rounds. Now: only an explicit `impact=correctness` or `impact=safety` can reject, and a finding without impact never rejects; `signal`, `user_experience` and `improvement` findings are recorded as warnings and the verdict approves, and the verifier prompt limits rejection to a correctness defect, a security or data-loss risk, or an unimplemented criterion and treats supervisor decisions as binding.

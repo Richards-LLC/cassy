@@ -1,4 +1,0 @@
-### Fixed — QA
-
-- **A production walk accepts a delivery's own PASS row whatever its cell says** — Was: a delivery that selects no walk journey was refused with `walk_fallback_missing` even when its own PASS row cited a capture the base sweep lists with the same bytes, because the row's cell had to equal the sweep's page path (for example `light-1440x900` vs `/dashboard/analytics?tab=events`), and the refusal never said which check failed. Now: the cited file binds the row; a capture the sweep doesn't list, or whose bytes differ, still refuses, and `walk_fallback_rows=line<N>:<condition>` names the failing check per row.
-- **Ledger source citations with bracketed file names count as cited** — Was: `pages/items/[itemId].tsx:12` or `app/[[...slug]]/page.tsx:3` in an expected cell counted as uncited. Now: both are citations.

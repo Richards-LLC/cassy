@@ -132,9 +132,9 @@ test("HUB-J10 the probe theme turns every knob and the allowlist gives a reason 
   // Once the surface table has landed, a knob or a part it adds must reach the probe and the specimen.
   const path = fileURLToPath(new URL("../../surface-tokens.json", import.meta.url));
   if (!existsSync(path)) return;
-  const table = JSON.parse(readFileSync(path, "utf8")) as { knobs: Record<string, unknown>; parts: Record<string, { selector: string }> };
+  const table = JSON.parse(readFileSync(path, "utf8")) as { knobs: Record<string, unknown>; parts: Record<string, { selector: string; view?: string }> };
   const turned = Object.keys((probeTheme as { surface?: Record<string, unknown> }).surface ?? {});
   expect(Object.keys(table.knobs).filter(knob => !turned.includes(knob)), "surface knobs fixtures/probe-theme.json leaves at their default").toEqual([]);
-  expect(Object.fromEntries(Object.entries(PARTS).map(([part, { selector }]) => [part, selector])), "PARTS in theme-probe.ts and the `parts` of surface-tokens.json").toEqual(
-    Object.fromEntries(Object.entries(table.parts).map(([part, { selector }]) => [part, selector])));
+  expect(Object.fromEntries(Object.entries(PARTS).map(([part, { selector, view }]) => [part, [selector, view]])), "PARTS in theme-probe.ts and the `parts` of surface-tokens.json (a part with no view is on the specimen)").toEqual(
+    Object.fromEntries(Object.entries(table.parts).map(([part, { selector, view }]) => [part, [selector, view ?? "theme-specimen"]])));
 });

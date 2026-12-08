@@ -25,9 +25,9 @@ pub(crate) const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
 pub(crate) struct MergeSubject {
     pub(crate) task_id: Option<String>,
     pub(crate) pr: Option<u64>,
-    /// The PR's head branch, when known: with the PR number it names the
-    /// delivery a merge integrates when no task is named.
     pub(crate) branch: Option<String>,
+    /// `owner/repo` the PR merges in, when known.
+    pub(crate) repo: Option<String>,
     /// A PR merge whose number could not be resolved: every explicitly scoped
     /// hold applies (fail closed).
     pub(crate) any_pr: bool,
@@ -163,9 +163,6 @@ fn merge_refusal_with_owner(
     None
 }
 
-/// The deliveries a merge integrates: the named task, else the open assigned
-/// tasks the PR binds by its recorded number or its head branch, the way the
-/// QA merge guard binds them.
 fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
     let Ok(store) = crate::store::open_task_store(cas_root) else { return Vec::new(); };
     if let Some(id) = subject.task_id.as_deref() {
@@ -180,6 +177,12 @@ fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::
                     let worker = implementer.strip_prefix("factory/").unwrap_or(implementer.as_str());
                     crate::qa_pass::delivery_branch(task, &[], worker, |candidate| candidate == branch) == branch
                 })
+        })
+        .filter(|task| {
+            crate::qa_pass::github_gate::repository_in_scope(
+                subject.repo.as_deref(),
+                crate::qa_pass::github_gate::task_origin_slug(cas_root, task).as_deref(),
+            )
         })
         .collect()
 }
@@ -248,8 +251,7 @@ fn foreign_delivery_refusal_with(
 
 /// A supervisor's raw `gh pr merge`: every merge in `command` resolves to
 /// its PR the way the QA merge guard does; an unresolvable merge is held by
-/// every explicitly scoped hold. Whether or not an ask is open, a PR whose
-/// delivery is another user's agent's needs the operator's decision (cas-bb45).
+/// every explicitly scoped hold.
 #[cfg(test)]
 pub(crate) fn github_merge_refusal(
     cas_root: &Path,
@@ -292,9 +294,10 @@ fn github_merge_refusal_with_owner(
         .iter()
         .find_map(|merge| {
             let branch = crate::qa_pass::github_gate::merge_head_branch(cwd, merge);
+            let repo = crate::qa_pass::github_gate::merge_target_slug(cwd, merge);
             let subject = match crate::qa_pass::github_gate::merge_pr_number(cwd, merge) {
-                Ok(pr) => MergeSubject { task_id: None, pr: Some(pr), branch, any_pr: false },
-                Err(_) => MergeSubject { task_id: None, pr: None, branch, any_pr: true },
+                Ok(pr) => MergeSubject { task_id: None, pr: Some(pr), branch, repo, any_pr: false },
+                Err(_) => MergeSubject { task_id: None, pr: None, branch, repo, any_pr: true },
             };
             let mut accepted = Vec::new();
             let refusal = merge_refusal_with_owner(cas_root, supervisor_agent_id, supervisor_name, operator_session, &subject, &mut accepted, owner);
@@ -428,7 +431,6 @@ mod tests {
         (env, temp, root, conn)
     }
 
-    /// A delivery task under an epic, assigned to `daring-kestrel-83`.
     fn foreign_lane(root: &std::path::Path) -> (std::sync::Arc<dyn cas_store::TaskStore>, cas_types::Task, cas_types::Task) {
         let tasks = crate::store::open_task_store(root).unwrap();
         let mut epic = cas_types::Task::new("cas-bb45-epic".into(), "epic".into());
@@ -459,9 +461,6 @@ mod tests {
         assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_none());
     }
 
-    /// The raw merge reaches the ownership guard through its PR with no open
-    /// ask and no task id: by the head branch the PR is built from, or by the
-    /// PR number the delivery recorded.
     #[test]
     fn a_raw_merge_of_another_users_pr_needs_the_operators_decision_cas_bb45() {
         let (mut env, temp, root, _conn) = fixture();
@@ -471,20 +470,30 @@ mod tests {
             "#!/bin/sh\nprintf '%s' '{{\"number\":4300,\"headRefName\":\"{head}\",\"headRefOid\":\"abc\"}}'\n"));
         stub("factory/daring-kestrel-83");
         env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
+        let git = |args: &[&str]| assert!(
+            std::process::Command::new("git").args(args).current_dir(temp.path()).status().unwrap().success());
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "https://github.com/acme/cassy.git"]);
         let merge = |command: &str, owner: &dyn Fn(&str) -> Option<String>| github_merge_refusal_with_owner(
             &root, temp.path(), command, "sup-soundwave", "cosmic-shark-29", None, &mut Vec::new(), owner);
 
-        for command in ["gh pr merge 4300 --merge", "gh pr merge factory/daring-kestrel-83 --merge"] {
+        for command in [
+            "gh pr merge 4300 --merge",
+            "gh pr merge factory/daring-kestrel-83 --merge",
+            "gh pr merge 4300 --repo acme/cassy --merge",
+        ] {
             let refused = merge(command, &realbuddy).unwrap_or_else(|| panic!("{command} must be held"));
             assert!(refused.contains("ANOTHER USER'S DELIVERY") && refused.contains(&task.id), "{refused}");
         }
         assert!(merge("gh pr merge 4300 --merge", &|_| None).is_none(), "an agent of the supervisor's own account merges freely");
+        assert!(merge("gh pr merge 4300 --repo acme/other --merge", &realbuddy).is_none(), "the same branch in another repository is another delivery");
 
         stub("feature/unrelated");
         assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "a PR no delivery binds is not another user's");
         task.deliverables.delivery_pr_number = Some(4300);
         tasks.update(&task).unwrap();
         assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_some(), "the recorded PR number binds the delivery");
+        assert!(merge("gh pr merge 4300 --repo acme/other --merge", &realbuddy).is_none(), "the same PR number in another repository is another delivery");
 
         crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
         assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "the operator's decision releases it");

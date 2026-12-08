@@ -974,6 +974,14 @@ pub enum ReviewImpact {
     Improvement,
 }
 
+impl ReviewImpact {
+    /// Only a correctness defect or a security/data-loss risk can reject.
+    /// Test shape, user-experience polish, wording and style record as warnings.
+    pub fn blocks(self) -> bool {
+        matches!(self, Self::Correctness | Self::Safety)
+    }
+}
+
 /// An issue found during verification
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationIssue {
@@ -1089,7 +1097,7 @@ impl VerificationIssue {
 
 pub fn review_issue_blocks_today(issue: &VerificationIssue) -> bool {
     issue.is_blocking()
-        && issue.impact != Some(ReviewImpact::Improvement)
+        && issue.impact.is_some_and(ReviewImpact::blocks)
         && issue.triage.reach != FindingReach::Theoretical
 }
 

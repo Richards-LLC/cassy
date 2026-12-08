@@ -135,7 +135,7 @@ fn worker_self_review_is_advisory_and_never_approves_merge_cas_634f5() {
             let response = root.join("response.json");
             let issues = if status == "rejected" {
                 serde_json::json!([{
-                    "file":"src/lib.rs", "category":"correctness", "problem":"Missing required behavior", "severity":"blocking",
+                    "file":"src/lib.rs", "category":"correctness", "impact":"correctness", "problem":"Missing required behavior", "severity":"blocking",
                     "triage":{"severity":"broken","reach":"secondary","repro":"src/lib.rs lacks required() in the fixture"}
                 }])
             } else {

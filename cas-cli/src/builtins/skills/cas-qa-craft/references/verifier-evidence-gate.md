@@ -85,7 +85,7 @@ Respect the planned division of work: a child implementing its assigned slice ne
 Record one explicit `PLAN-FIT:` line in the verdict summary:
 
 - **VERIFIED**: every applicable planned obligation is implemented and proven; cite the plan sections and evidence, including a receipt for each measurable target.
-- **NOT VERIFIED**: the delivery or card is narrower than its assigned plan scope, a planned field or behaviour is omitted, or an applicable plan target was missed. Set `status=rejected` for missing behavior or a false/lost signal, name every such omission or missed target as blocking; PLAN-FIT style differences alone are improvements, and include a supervisor decision question: restore the planned scope/outcome, or obtain an authorized plan revision? Do not broaden the worker's assignment yourself. An owner, follow-up or non-blocking label does not excuse a known plan miss.
+- **NOT VERIFIED**: the delivery or card is narrower than its assigned plan scope, a planned field or behaviour is omitted, or an applicable plan target was missed. Set `status=rejected` only for planned behavior that is not implemented; a missed measurement, false/lost test signal or style difference is a warning that names the omission. Do not broaden the worker's assignment yourself.
 - **INCONCLUSIVE**: the referenced plan cannot be read, the assigned slice is ambiguous, or outcome evidence is unavailable. State the missing source or proof and ask the supervisor to resolve it; use `status=supervisor_call` only if no known rejection condition applies. Never approve by assuming plan fit.
 - **NOT APPLICABLE**: no parent epic, referenced plan or applicable plan target exists after checking dependencies and evidence. State that reason; do not invent a plan.
 
@@ -155,7 +155,7 @@ Report `FAKE-SEAM: VERIFIED|NOT VERIFIED|INCONCLUSIVE|NOT APPLICABLE`, mapping
 each fake's test file:line to the real contract file:line and allowed output.
 An impossible variant/value is a non-blocking fixture-fidelity improvement unless
 it hides a real failure or falsely claims proof of an acceptance criterion. For
-that lost/false signal, reject with `impact=signal`, naming the fake, the real
+that lost/false signal, warn with `impact=signal`, naming the fake, the real
 contract and the behavior whose proof is invalid. Request a contract-valid fixture;
 never weaken the real contract to make a fake pass.
 
@@ -174,4 +174,4 @@ in the summary; fixture fidelity without behavior or proof impact does not block
 
 ## Verdict recording
 
-- Categories describe the defect, not whether it blocks: `correctness`, `todo_comment`, `temporal_shortcut`, `placeholder`, `stub`, `dead_code`, `incomplete_close_reason`, `code_duplication`, `error_handling`, `performance`, `security`, `naming`, `pattern_inconsistency`, `missing_edge_case`, `readability`, `unnecessary_complexity`, `missing_validation`, `resource_leak`. Issue severity stays `blocking` or `warning`; put the impact rating in the problem text.
+- Categories describe the defect, not whether it blocks: `correctness`, `todo_comment`, `temporal_shortcut`, `placeholder`, `stub`, `dead_code`, `incomplete_close_reason`, `code_duplication`, `error_handling`, `performance`, `security`, `naming`, `pattern_inconsistency`, `missing_edge_case`, `readability`, `unnecessary_complexity`, `missing_validation`, `resource_leak`. Issue severity stays `blocking` or `warning`; set `impact=correctness|safety` on every finding that rejects; a finding without impact never rejects.

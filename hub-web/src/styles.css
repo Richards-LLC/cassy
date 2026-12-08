@@ -26,6 +26,8 @@ html {
   font-weight: var(--weight-regular);
   background: var(--bg-root);
   color: var(--text-hi);
+  /* Inherited: every native radio, checkbox and progress bar takes the theme's action colour. */
+  accent-color: var(--color-action);
 }
 
 body {
@@ -1829,6 +1831,8 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer) > *,
 .conversation-list-title :is(h1, h2) { min-width: 0; }
 .conversation-list-tools { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
 .conversation-list-title :is(h1, h2) { font: var(--weight-semibold) calc(22 * var(--type-unit))/1.2 var(--font-display); letter-spacing: -0.015em; margin: 0 calc(6 * var(--space-unit)); }
+/* A theme's display face may have one weight (a poster face): draw it as cut, never smeared into a synthetic bold. */
+.conversation-list-title :is(h1, h2), .cloud-brand, .conversation-welcome h2, .terminal-connecting-title { font-synthesis-weight: none; }
 /* Header controls are text buttons (P15, cas-9616): no chip on the paper, the hover step on hover. */
 .conversation-list-title button { font-size: var(--fs-meta); color: var(--ink); background: var(--color-transparent); }
 /* ...except the first-run Pair a machine on a phone, which is the primary action (P3). */
@@ -2593,7 +2597,7 @@ button.chip:disabled { cursor: default; }
 #conversation-attention, .conversation-context .context-sheet-close { display: none; }
 .conversation-context .workers { display: none; }
 .conversation-welcome { margin: auto; padding: var(--space-8); max-width: 60ch; }
-.conversation-welcome h2 { font: var(--weight-medium) var(--fs-verdict)/1.2 var(--font-display); }
+.conversation-welcome h2 { font: var(--weight-medium) var(--fs-verdict)/1.2 var(--font-display); text-wrap: balance; }
 .conversation-welcome p { color: var(--text-mid); line-height: 1.6; }
 .conversation-eyebrow { font-size: var(--fs-xs); letter-spacing: var(--tracking-label); color: var(--color-action); }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
@@ -2892,7 +2896,7 @@ button.chip:disabled { cursor: default; }
 button.launch-opt { width: 100%; background: var(--color-transparent); }
 label.launch-opt:hover { background: var(--bg-hover); }
 label.launch-opt.is-on { background: var(--bg-active); border-color: var(--color-action); }
-.launch-opt input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; accent-color: var(--color-action); }
+.launch-opt input { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; }
 .launch-opt-t { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .launch-opt-n { display: flex; flex-wrap: wrap; align-items: center; gap: calc(2 * var(--space-unit)) var(--space-2); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .launch-opt-m { color: var(--ink-mid); font-size: var(--fs-xs); line-height: 1.4; overflow-wrap: anywhere; }
@@ -3499,7 +3503,7 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 /* cas-d898: in a narrow card an unused Most recent slot gives way; the supervisor name keeps its width and ellipsizes only when it alone exceeds the line (less its two gaps). */
 .project-card .conversation-role { max-width: calc(100% - var(--space-2)); overflow: hidden; text-overflow: ellipsis; }
 .project-card .conversation-session-slot[aria-hidden="true"] { flex: 0 10000000 auto; min-width: 0; overflow: hidden; }
-.conversation-word { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mid); font-size: var(--fs-xs); }
+.conversation-word { flex: none; max-width: 100%; margin-inline-start: 0.3em; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mid); font-size: var(--fs-xs); }
 .project-card .conversation-who:has(> .conversation-word) { flex-wrap: wrap; row-gap: 0; }
 .conversation-word.ask { color: var(--warn-text); }
 .project-card .conversation-row.machine-off .conversation-role { color: var(--ink-mid); font-weight: var(--weight-regular); }
@@ -3948,7 +3952,8 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 :root .needs-you-section { border-radius: var(--radius-container); }
 :root .conversation-tabs [role="tab"] { border-radius: var(--radius-control) var(--radius-control) 0 0; }
 @media (min-width: 721px) {
-  :root .conversation-main > .conversation-tabs { margin: var(--space-2) var(--space-2) 0; border-radius: var(--radius-container); }
+  /* The first tab's rule starts clear of the bar's own corner, however round a theme makes it. */
+  :root .conversation-main > .conversation-tabs { margin: var(--space-2) var(--space-2) 0; padding-inline: max(var(--space-4), var(--radius-container)); border-radius: var(--radius-container); }
   :root .conversation-main.team-open > .conversation-tabs { border-radius: var(--radius-container) var(--radius-container) 0 0; }
   :root .conversation-main > .team-panel { margin: 0 var(--space-2) var(--space-2); border-radius: 0 0 var(--radius-container) var(--radius-container); }
 }

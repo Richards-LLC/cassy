@@ -771,6 +771,7 @@ async fn launch_profiles_follow_the_resolved_projects_account_policy() {
         let response = app.clone().oneshot(Request::get(&uri).header("origin", "https://controller.example").body(Body::empty()).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
         let body: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["agy"], serde_json::json!({"installed": false, "profiles": []}), "{body}");
         let chosen = body["codex"]["profiles"].as_array().unwrap().iter().find(|row| row.get("recommendation").is_some());
         assert_eq!(chosen.map(|row| row["name"].as_str().unwrap()), Some(expected), "{body}");
     }

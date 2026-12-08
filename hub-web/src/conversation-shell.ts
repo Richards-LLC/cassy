@@ -436,7 +436,12 @@ export function loadedBadgeContent(doc: Document, parts: { version: string; time
   return [spoken("cassy "), parts.version, time];
 }
 
-/** Fit the supporting host line to the identity's available width. */
+/**
+ * Fit the supporting host line to the identity's available width. The machine
+ * and the loaded badge never leave it. When the badge's time and then the
+ * model label are what keep the machine from its room, they step aside (still
+ * heard), as the model already does on a phone.
+ */
 export function fitConversationHost(root: ParentNode): void {
   const identity = root.querySelector<HTMLElement>(".conversation-identity");
   const host = identity?.querySelector<HTMLElement>(".conversation-host");
@@ -456,22 +461,35 @@ export function fitConversationHost(root: ParentNode): void {
   // cas-d043 QA round 1: on a phone the header's codename shows whole or
   // steps aside, never as a cut slot beside the machine.
   const phoneHeader = identity.ownerDocument.defaultView?.matchMedia?.("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)").matches === true;
+  // Measured whole: a label already stepped aside would read as no width and stay aside for good.
+  host.classList.remove("badge-brief", "model-aside");
   const harnessWidth = harness?.getBoundingClientRect().width ?? 0;
-  const fit = (): void => {
+  let modelRoom = harnessWidth > 1 ? harnessWidth + 8 : 0;
+  const where = host.querySelector<HTMLElement>(":scope > .host-where");
+  const machine = where?.querySelector<HTMLElement>(":scope > .host-machine");
+  const fit = (): number => {
     const badgeWidth = badge
       ? badge.getBoundingClientRect().width + (parseFloat(getComputedStyle(badge).marginInlineStart) || 0)
       : 0;
-    const hostRoom = room - badgeWidth - (control?.getBoundingClientRect().width ?? 0) - (harnessWidth > 1 ? harnessWidth + 8 : 0);
-    fitMachineLine(where, hostRoom, phoneHeader);
+    const hostRoom = room - badgeWidth - (control?.getBoundingClientRect().width ?? 0) - modelRoom;
+    // A header with no room left still draws the machine, ellipsised, never a zero-width line.
+    fitMachineLine(where, room > 0 ? Math.max(hostRoom, 1) : hostRoom, phoneHeader);
+    return hostRoom;
   };
-  const where = host.querySelector<HTMLElement>(":scope > .host-where");
+  let hostRoom = fit();
   // The machine name outranks the loaded time: when the full badge leaves the
   // machine cut short, the time steps aside (still heard) and the line refits.
-  host.classList.remove("badge-brief");
-  fit();
-  const machine = where?.querySelector<HTMLElement>(":scope > .host-machine");
-  if (badge?.querySelector(".conversation-cassy-time") && machine && machine.scrollWidth > machine.clientWidth + 1) {
+  // The visible machine is the line's width, not the machine's own: a machine
+  // beside a showing codename keeps its width and the line clips it.
+  if (badge?.querySelector(".conversation-cassy-time") && machine && where && Math.min(machine.clientWidth, where.clientWidth) + 1 < machine.scrollWidth) {
     host.classList.add("badge-brief");
+    hostRoom = fit();
+  }
+  // It outranks the model label too, once the machine is left less than it keeps beside a codename.
+  const keep = machine ? Math.min(machine.scrollWidth, MACHINE_KEEP_CH * parseFloat(getComputedStyle(host).fontSize) * 0.6) : 0;
+  if (modelRoom > 0 && hostRoom < keep) {
+    host.classList.add("model-aside");
+    modelRoom = 0;
     fit();
   }
 }

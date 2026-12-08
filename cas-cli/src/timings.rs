@@ -158,6 +158,11 @@ pub fn append(path: &Path, mark: &Mark) -> io::Result<()> {
     Ok(())
 }
 
+/// This machine's marks, oldest first.
+pub fn recorded() -> Vec<Mark> {
+    global_path().map(|path| read(&path)).unwrap_or_default()
+}
+
 /// Every readable mark, oldest first. A damaged line is skipped.
 pub fn read(path: &Path) -> Vec<Mark> {
     let mut text = String::new();
@@ -286,28 +291,27 @@ static UPDATE: Mutex<Option<Trace>> = Mutex::new(None);
 /// The old process starts an update. Nothing is written until the binary
 /// really swaps, so a check that finds nothing leaves no run.
 pub fn update_begin() {
+    let mut trace = Trace::new(Kind::Update);
+    trace.mark("started");
     if let Ok(mut update) = UPDATE.lock() {
-        *update = Some(Trace::new(Kind::Update));
-        if let Some(trace) = update.as_mut() {
-            trace.mark("started");
-        }
+        *update = Some(trace);
     }
 }
 
 pub fn update_mark(name: &str) {
-    if let Ok(mut update) = UPDATE.lock() {
-        if let Some(trace) = update.as_mut() {
-            trace.mark(name);
-        }
+    if let Ok(mut update) = UPDATE.lock()
+        && let Some(trace) = update.as_mut()
+    {
+        trace.mark(name);
     }
 }
 
 /// The binary swapped: name the run and write what was gathered.
 pub fn update_commit() {
-    if let Ok(mut update) = UPDATE.lock() {
-        if let Some(trace) = update.as_mut() {
-            trace.bind(&format!("update-{}", chrono::Utc::now().timestamp_millis()));
-        }
+    if let Ok(mut update) = UPDATE.lock()
+        && let Some(trace) = update.as_mut()
+    {
+        trace.bind(&format!("update-{}", chrono::Utc::now().timestamp_millis()));
     }
 }
 
@@ -319,17 +323,50 @@ pub fn update_run() -> Option<String> {
 /// The post-swap child joins the run its parent committed.
 pub fn update_adopt() {
     let Some(run) = std::env::var(UPDATE_RUN_ENV).ok().filter(|run| !run.is_empty()) else { return };
+    let mut trace = Trace::new(Kind::Update);
+    trace.bind(&run);
     if let Ok(mut update) = UPDATE.lock() {
-        let mut trace = Trace::new(Kind::Update);
-        trace.bind(&run);
         *update = Some(trace);
+    }
+}
+
+/// While held, the operator is answering a prompt. The wait is no phase: when
+/// it ends, the marks gathered so far slide past it.
+pub struct UpdateWait(Instant);
+
+impl UpdateWait {
+    pub fn begin() -> Self {
+        Self(Instant::now())
+    }
+}
+
+impl Drop for UpdateWait {
+    fn drop(&mut self) {
+        if let Ok(mut update) = UPDATE.lock()
+            && let Some(trace) = update.as_mut()
+        {
+            let waited = i64::try_from(self.0.elapsed().as_millis()).unwrap_or(0);
+            for held in &mut trace.held {
+                held.t += waited;
+            }
+        }
+    }
+}
+
+/// Reload Cassy brought a supervisor's MCP server up on the new build. The
+/// request time is the daemon's own record of when the command arrived.
+pub fn reload_observed(session: &str, requested_ms: i64) {
+    if let Some(path) = global_path() {
+        let run = format!("{session}-{requested_ms}");
+        let _ = append(&path, &Mark::at(Kind::Reload, &run, "requested", requested_ms));
+        let _ = append(&path, &Mark::now(Kind::Reload, &run, "mcp_reload"));
     }
 }
 
 // ---- reading a run back ---------------------------------------------------
 
 /// One run's phases and milestones, in seconds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RunTimes {
     pub run: String,
     pub phases: Vec<(String, f64)>,
@@ -374,17 +411,16 @@ fn run_times(kind: Kind, run: &str, times: &BTreeMap<&str, i64>) -> Option<(i64,
 }
 
 /// One phase across the recent runs of a machine.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PhaseStat {
     pub name: String,
     pub median: f64,
     pub last: f64,
-    pub runs: usize,
     /// The latest run took more than twice the median.
     pub outlier: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Summary {
     pub runs: usize,
     pub phases: Vec<PhaseStat>,
@@ -410,7 +446,7 @@ fn stat(name: &str, values: &[f64]) -> Option<PhaseStat> {
     let outlier = values.len() >= OUTLIER_MIN_RUNS
         && last > OUTLIER_FACTOR * median
         && last - median > OUTLIER_FLOOR_SECS;
-    Some(PhaseStat { name: name.to_owned(), median, last, runs: values.len(), outlier })
+    Some(PhaseStat { name: name.to_owned(), median, last, outlier })
 }
 
 /// Medians, outliers and the slowest phase over the newest `WINDOW_RUNS` runs
@@ -519,7 +555,7 @@ mod tests {
         assert_eq!(summary.runs, 4);
         assert_eq!((stat("resolve_target").median, stat("resolve_target").outlier), (4.0, false));
         assert_eq!((stat("spawn").median, stat("spawn").last, stat("spawn").outlier), (2.0, 9.0, true));
-        assert_eq!(stat("probe_profiles").outlier, false, "a steady phase is not flagged");
+        assert!(!stat("probe_profiles").outlier, "a steady phase is not flagged");
         assert_eq!(summary.slowest.as_deref(), Some("resolve_target"));
         assert_eq!(summary.total.as_ref().map(|total| (total.median, total.last)), Some((13.5, 20.0)));
 

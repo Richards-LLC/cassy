@@ -117,9 +117,17 @@ fn recording_candidate(
 
 const COMMANDER_DIST: &str = "hub-web/dist";
 
-/// Git hashes the entire published bundle, including lazy chunks and static assets.
-fn asset_hash(repo: &Path, tree: &str) -> Option<String> {
-    git_text(repo, &["ls-tree", "-d", "--object-only", tree, "--", COMMANDER_DIST])
+/// The committed built-asset directory a walk is bound to: the project's `qa.asset_root`, else
+/// Cassy's own Commander bundle.
+fn asset_root(qa: &QaConfig) -> &str {
+    Some(qa.asset_root.trim().trim_end_matches('/')).filter(|root| !root.is_empty()).unwrap_or(COMMANDER_DIST)
+}
+
+/// Git hashes the entire published bundle, including lazy chunks and static assets. A tree that
+/// commits none has the empty identity: its walk is bound by `ProductionCandidate::tree` and
+/// by rendered-path drift.
+fn asset_hash(repo: &Path, qa: &QaConfig, tree: &str) -> Option<String> {
+    git_text(repo, &["ls-tree", "-d", "--object-only", tree, "--", asset_root(qa)])
 }
 
 /// The id of the one rule for a walk journey's evidence. The merge refusal, `cas qa ledger check`
@@ -159,7 +167,7 @@ impl Owed {
 }
 
 /// The required walk's build, asset identity, and evidence fields.
-fn requirements(head: &str, assets: Option<&str>, owed: Option<&Owed>) -> String {
+fn requirements(head: &str, qa: &QaConfig, assets: Option<&str>, owed: Option<&Owed>) -> String {
     let list = |ids: Option<Vec<&str>>| match ids {
         None => "unresolved".to_owned(),
         Some(ids) if ids.is_empty() => "none".to_owned(),
@@ -167,12 +175,17 @@ fn requirements(head: &str, assets: Option<&str>, owed: Option<&Owed>) -> String
     };
     let journeys = list(owed.map(|owed| owed.journeys.keys().map(String::as_str).collect()));
     let fallbacks = list(owed.map(|owed| owed.fallbacks.iter().map(String::as_str).collect()));
+    // The root is named only when it bound something or the project configured it.
+    let root = match (assets, qa.asset_root.trim()) {
+        (Some(""), "") => String::new(),
+        _ => format!(" walk_asset_root={}", asset_root(qa)),
+    };
     let assets = match assets {
         Some("") => "none",
         Some(hash) => hash,
         None => "unresolved",
     };
-    format!("walk_build={head} walk_asset_hash={assets} walk_bundle={BATCH_VISUAL_REPORT} walk_sweep={} walk_matrix={} walk_journeys={journeys} walk_fallbacks={fallbacks} walk_journey_evidence={JOURNEY_EVIDENCE_ID}",
+    format!("walk_build={head} walk_asset_hash={assets}{root} walk_bundle={BATCH_VISUAL_REPORT} walk_sweep={} walk_matrix={} walk_journeys={journeys} walk_fallbacks={fallbacks} walk_journey_evidence={JOURNEY_EVIDENCE_ID}",
         BATCH_SWEEP_FLAGS.replace(' ', ","), batch_matrix())
 }
 
@@ -225,8 +238,9 @@ impl Walk {
         if let Some(refusal) = report.fail_cells_refusal() {
             return Err(refusal);
         }
-        let assets = asset_hash(&repo, &candidate.tree);
-        let required = requirements(head, assets.as_deref(), Some(&self.owed));
+        let qa = Config::load(root).map_err(|error| error.to_string())?.qa();
+        let assets = asset_hash(&repo, &qa, &candidate.tree);
+        let required = requirements(head, &qa, assets.as_deref(), Some(&self.owed));
         let mut builds = body.lines().filter_map(|line| line.strip_prefix("build: ")).map(str::trim);
         if builds.next() != Some(head) || builds.next().is_some() {
             return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head} {required}"));
@@ -235,7 +249,6 @@ impl Walk {
         let asset_hash = assets.ok_or_else(|| refused("cannot read the candidate asset tree".into()))?;
         let dir = ledger.parent().ok_or("ledger has no directory")?.canonicalize().map_err(|error| refused(error.to_string()))?;
         let not_before = crate::qa_evidence::committer_time(&repo, head).ok_or_else(|| refused("cannot read the candidate commit time".into()))?;
-        let qa = Config::load(root).map_err(|error| refused(error.to_string()))?.qa();
         let swept = |sweep_dir: &Path, states: &[Option<String>], templates_only: bool| -> Result<crate::qa_evidence::BatchSweep, String> {
             let sweep = crate::qa_evidence::batch_visual_evidence(sweep_dir, not_before, head, Some(&candidate.base_sha), &repo, &qa.registry.path).map_err(&refused)?;
             match if templates_only && sweep.template_only { None } else { missing_frame(&sweep.captures, states) } {
@@ -391,17 +404,17 @@ pub(crate) fn admit(
 fn rendered_drift(repo: &Path, qa: &QaConfig, walked: &str, current: &str) -> Option<Vec<String>> {
     let paths = changed_paths(repo, walked, current)?;
     let mut rendered = crate::qa_pass::rendered_surface_paths(qa, &paths);
-    if asset_hash(repo, walked)? != asset_hash(repo, current)? {
-        rendered.push(COMMANDER_DIST.into());
+    if asset_hash(repo, qa, walked)? != asset_hash(repo, qa, current)? {
+        rendered.push(asset_root(qa).into());
     }
     Some(rendered)
 }
 
 fn receipt_drift(repo: &Path, qa: &QaConfig, receipt: &cas_store::QaBatchReceipt, base: &str, tree: &str) -> Option<Vec<String>> {
     let walked = receipt.production_candidate.as_ref()?;
-    let walked_assets = receipt.production_asset_hash.clone().or_else(|| asset_hash(repo, &walked.tree))?;
-    if walked_assets != asset_hash(repo, tree)? {
-        return Some(vec![COMMANDER_DIST.into()]);
+    let walked_assets = receipt.production_asset_hash.clone().or_else(|| asset_hash(repo, qa, &walked.tree))?;
+    if walked_assets != asset_hash(repo, qa, tree)? {
+        return Some(vec![asset_root(qa).into()]);
     }
     let paths = changed_paths(repo, &walked.tree, tree).or_else(|| {
         // An imported receipt can outlive its candidate tree. The saved asset hash
@@ -448,8 +461,8 @@ pub(crate) fn admit_scoped(
         drift.get_or_insert(format!(" walked_base_sha={} {paths}", walked.base_sha));
     }
     let named = candidate_sha.unwrap_or(&candidate.source_sha);
-    let assets = asset_hash(repo, &candidate.tree);
-    let required = requirements(named, assets.as_deref(), scope_owed(root, repo, scope, named).ok().as_ref());
+    let assets = asset_hash(repo, &qa, &candidate.tree);
+    let required = requirements(named, &qa, assets.as_deref(), scope_owed(root, repo, scope, named).ok().as_ref());
     Err(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
         staff the browser walk of this candidate as its own no-code QA task. Its ledger carries `build: {named}`; \
         the report of a sweep run with the walk_sweep flags against this build sits beside the ledger at walk_bundle, \
@@ -477,10 +490,10 @@ pub(crate) fn covering_walk(
         .collect();
     if walks.is_empty() { return false; }
     let Some(current) = surface(candidate, target) else { return false };
-    let Some(assets) = asset_hash(repo, candidate) else { return false };
+    let Some(assets) = asset_hash(repo, qa, candidate) else { return false };
     walks.into_iter().any(|(receipt, walked)| {
         let ledger = Path::new(&receipt.ledger_path);
-        asset_hash(repo, &walked.tree).as_deref() == Some(assets.as_str())
+        asset_hash(repo, qa, &walked.tree).as_deref() == Some(assets.as_str())
             && surface(&receipt.staging_sha, &walked.base_sha).as_deref() == Some(current.as_str())
             && ledger.parent().zip(crate::qa_evidence::committer_time(repo, &receipt.staging_sha)).is_some_and(|(dir, not_before)|
                 crate::qa_evidence::batch_visual_evidence(dir, not_before, &receipt.staging_sha, Some(&walked.base_sha), repo, &qa.registry.path).is_ok())
@@ -530,8 +543,9 @@ fn walked_deliveries(root: &Path, walk: &Task, head: &str) -> Result<Option<(Pat
 /// must publish, in the fields of the merge refusal that asked for it.
 pub(crate) fn walk_requirements(root: &Path, walk: &Task, head: &str) -> Option<String> {
     let (repo, scope) = walked_deliveries(root, walk, head).ok()??;
-    let assets = asset_hash(&repo, head);
-    Some(requirements(head, assets.as_deref(), scope_owed(root, &repo, &scope, head).ok().as_ref()))
+    let qa = Config::load(root).ok()?.qa();
+    let assets = asset_hash(&repo, &qa, head);
+    Some(requirements(head, &qa, assets.as_deref(), scope_owed(root, &repo, &scope, head).ok().as_ref()))
 }
 
 pub(crate) fn admit_tip(

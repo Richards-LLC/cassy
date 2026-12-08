@@ -1261,6 +1261,33 @@ fn scanner_ignores_container_and_home_archive_without_creating_stores() {
     assert!(!container.join(".cas").exists());
 }
 
+/// The prowl incident: `~/OrbStack` is an NFS view of the VM disks, 15,471
+/// directories and 42 s of a host-wide update, and nothing in it is a project.
+#[test]
+fn scanner_skips_a_virtual_mount_but_still_finds_the_project_beside_it() {
+    let guard = crate::test_env_guard::TestEnvGuard::temp_home();
+    let home = guard.home().to_path_buf();
+    let orbstack = home.join("OrbStack");
+    let in_mount = orbstack.join("docker/volumes/vol");
+    let beside = home.join("Workspace/real");
+    make_project(&in_mount);
+    make_project(&beside);
+    discovery_probe::TEST_VIRTUAL_MOUNTS
+        .lock()
+        .unwrap()
+        .push(canonical_path(&orbstack));
+
+    let mut scanned = BTreeSet::new();
+    scan_for_projects(&home, MAX_SCAN_DEPTH, &mut scanned);
+    assert!(scanned.contains(&beside), "{scanned:?}");
+    assert!(!scanned.contains(&in_mount), "walked the mount: {scanned:?}");
+
+    // A mount the operator names as a scan root is theirs to walk.
+    let mut named = BTreeSet::new();
+    scan_for_projects(&orbstack, MAX_SCAN_DEPTH, &mut named);
+    assert!(named.contains(&in_mount), "{named:?}");
+}
+
 #[test]
 fn refresh_cloud_phases_leave_unlinked_project_unlinked() {
     let guard = crate::test_env_guard::TestEnvGuard::temp_home();

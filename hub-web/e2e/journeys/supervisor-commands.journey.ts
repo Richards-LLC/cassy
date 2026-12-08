@@ -232,6 +232,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(lane()).toHaveAttribute("data-update-version", "9.99.2");
         await expect(word()).toHaveAttribute("data-build-state", "next");
       });
+      // cas-cc14: a supervisor that is always mid-turn keeps its old server after the install ends.
+      await journey.stage("Once the install is over, a supervisor still on the old server is named, not left updating", async () => {
+        Object.assign(machine.sessions[0]!, { installed_at: journeyStamp(-5 * 60_000), supervisor_build: { state: "restart_needed" as const, version: "9.99.1" } });
+        await hub.announceCatalog("atlas", { added: [PELICAN] });
+        await expect(lane()).toHaveAttribute("data-lane-state", "reload");
+        await expect(lane().getByTestId("lane-state")).toHaveText("1 supervisor needs Reload Cassy");
+        await expect(word()).toHaveText("needs Reload Cassy");
+      });
       await journey.stage("The card settles on the new build once its MCP registers", async () => {
         Object.assign(machine.sessions[0]!, { mcp_version: "9.99.2", mcp_reload_needed: false, mcp_loaded_at: "2026-12-05T14:03:00Z", supervisor_build: { state: "current" as const, version: "9.99.2" } });
         await hub.announceCatalog("atlas", { added: [PELICAN] });

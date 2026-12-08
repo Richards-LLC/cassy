@@ -440,6 +440,92 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     ensure_deferred_close(&peer_root, &task, Some(&landed), None).unwrap();
 }
 
+/// cas-9a64: a project with no `hub-web/dist` records its walk and the merge is admitted; the
+/// bundle it commits under `qa.asset_root` binds that walk, and a refusal names that root.
+#[test]
+fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let directory = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    std::fs::create_dir_all(repo.join("apps/site/dist")).unwrap();
+    std::fs::write(repo.join("apps/site/dist/app.js"), "export const theme = 'rose';\n").unwrap();
+    git(repo, &["add", ".gitignore", "apps/site/dist/app.js"]);
+    git(repo, &["commit", "-qm", "base"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "factory/worker"]);
+    std::fs::create_dir_all(repo.join("apps/site/src")).unwrap();
+    std::fs::write(repo.join("apps/site/src/index.html"), "<h1>Ranking</h1>\n").unwrap();
+    git(repo, &["add", "apps/site/src/index.html"]);
+    git(repo, &["commit", "-qm", "feat(cas-rendered): ranking"]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n[qa]\nasset_root='apps/site/dist'\n").unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let recorder = Agent::new_with_role("supervisor".into(), "supervisor".into(), AgentRole::Supervisor);
+    agents.register(&recorder).unwrap();
+    agents.register(&Agent::new_with_role("worker".into(), "worker".into(), AgentRole::Worker)).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut task = Task::new("cas-rendered".into(), "Ranking panel".into());
+    task.status = TaskStatus::AwaitingMerge;
+    task.assignee = Some("worker".into());
+    task.origin_project = Some("candidate-fixture".into());
+    task.deliverables.record_park(Some("factory/worker"), Some(&source), Some("worker"));
+    tasks.add(&task).unwrap();
+    let mut owner = Task::new("cas-batch".into(), "Browser walk".into());
+    owner.origin_project = task.origin_project.clone();
+    owner.execution_note = Some("no-code".into());
+    tasks.add(&owner).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &task.id, &source).unwrap();
+    let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
+    let admit = |base: &str| production::admit_tip(&root, repo, "main", base, &source, None);
+    let fields = |error: &str| error.split_ascii_whitespace().map(str::to_owned).collect::<Vec<_>>();
+
+    // Unwalked: the refusal names the project's own asset root, never Cassy's.
+    let error = admit(&base).unwrap_err();
+    assert_eq!(fields(&error)[0], "PRODUCTION_BATCH_QA_REQUIRED");
+    assert!(fields(&error).contains(&"walk_asset_root=apps/site/dist".to_owned()), "{error}");
+    assert!(!error.contains("hub-web"), "{error}");
+
+    // The walk of the candidate is recorded, and the ledger check agrees with the receipt.
+    let walked = write_sweep(repo, &source);
+    let text = walk_text(&task.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
+    let (ledger, artifact) = publish_text(&artifacts, &root, repo, &owner, &text);
+    let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
+    assert!(local.diagnostics.iter().all(|d| d.code != "production_walk"), "{:?}", local.diagnostics);
+    let receipt = prepare_receipt(
+        &root, &recorder, "external-reviewer", &[task.id.clone()], &source,
+        &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
+    ).unwrap();
+    cas_store::record_qa_batch_receipt(&root, &receipt).unwrap();
+    let bundle = git(repo, &["rev-parse", &format!("{source}:apps/site/dist")]);
+    assert_eq!(receipt.production_asset_hash.as_deref(), Some(bundle.as_str()));
+    admit(&base).unwrap();
+
+    // Production moves under the walk with a rebuilt bundle and no changed source path.
+    git(repo, &["checkout", "-q", "--detach", &base]);
+    std::fs::write(repo.join("apps/site/dist/app.js"), "export const theme = 'violet';\n").unwrap();
+    git(repo, &["commit", "-qam", "rebuild the bundle"]);
+    let moved = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    for reference in ["refs/heads/main", "refs/remotes/origin/main"] {
+        git(repo, &["update-ref", reference, &moved]);
+    }
+    let error = admit(&moved).unwrap_err();
+    assert_eq!(fields(&error)[0], "PRODUCTION_BATCH_QA_REQUIRED");
+    assert!(fields(&error).contains(&"drifted_paths=apps/site/dist".to_owned()), "{error}");
+}
+
 /// The ledger body and parsed rows of a walk of `head` whose PASS rows are `(id, cell, capture)`.
 fn walk_ledger(head: &str, rows: &[(&str, &str, &str)]) -> (String, crate::qa_ledger::Report) {
     let matrix: String = rows.iter().map(|(id, cell, capture)| format!(

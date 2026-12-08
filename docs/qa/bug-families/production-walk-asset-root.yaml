@@ -1,0 +1,3 @@
+title: Production QA walks bind the project's configured asset root, not only Commander's hub-web/dist
+tasks: [cas-9a64]
+journeys: [FACTORY-MERGE, FACTORY-QA-RECEIPT]

@@ -14,7 +14,12 @@ task evidence directory (`visual-qa/visual-qa.json`) and a PASS or FAIL row in
 `LEDGER.md` citing a changed-state PNG from that run. A strict sweep with findings
 can be compared with a separate strict base sweep (`visual-qa-baseline/visual-qa.json`)
 over the same pages. API-only and demo-only deliveries do not need this evidence.
-A logged supervisor waiver can waive the park requirement. Cassy defers the
+A logged supervisor waiver can waive the park requirement. That paragraph describes
+`qa.visual_gate = "delivery"`. Under the default `qa.visual_gate = "release"`,
+park, review and merge do not require visual evidence, a walk or a waiver. The
+release batch walk is the only visual check, and it holds the release when it
+fails. A delivery whose own sweep fails, with no base sweep showing that the
+findings came before it, is still held at park. Cassy defers the
 journey walk, not the visual sweep, and does
 not automatically dispatch a per-task QA pass. Resolved batch mode owns park
 proof even when target refs are unavailable; unavailable ancestry does not

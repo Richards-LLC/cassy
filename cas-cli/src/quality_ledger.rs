@@ -531,9 +531,9 @@ pub(crate) fn rendered_escape(cas_root: &Path, bug: &cas_types::Task) {
         }
         let git = |args: &[&str]| crate::git_evidence::git_text(&repo, args);
         let shipped = crate::qa_batch::resolved_delivery_anchor(&repo, &delivery, &target)
-            .and_then(|anchor| git(&["tag", "--contains", &anchor, "--sort=creatordate"]))
+            .and_then(|anchor| git(&["tag", "--contains", anchor.as_str(), "--sort=creatordate"]))
             .and_then(|tags| tags.lines().find_map(cas_store::normalize_release_version))
-            .or_else(|| git(&["describe", "--tags", "--abbrev=0", &target])
+            .or_else(|| git(&["describe", "--tags", "--abbrev=0", target.as_str()])
                 .and_then(|tag| cas_store::normalize_release_version(&tag)));
         let Some(version) = shipped else { continue };
         let mut event = NewQualityEvent::new(

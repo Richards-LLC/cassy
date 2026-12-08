@@ -824,7 +824,7 @@ async fn rendered_fast_lane_batch_park_requires_visual_evidence() {
     git(&f.worker_path, &["commit", "-q", "-m", &format!("fix({ID}): localize ranking")]);
     git(&f.worker_path, &["push", "-q", "origin", LANE]);
     std::fs::write(f.cas_dir().join("config.toml"), format!(
-        "[project]\ncanonical_id='{PROJECT}'\n[qa]\nmode='batch'\n[fast_lane]\nenabled=true\npaths=['crates/**','hub-web/**']\nmerge_checks=['PR gate']\n"
+        "[project]\ncanonical_id='{PROJECT}'\n[qa]\nmode='batch'\nvisual_gate='delivery'\n[fast_lane]\nenabled=true\npaths=['crates/**','hub-web/**']\nmerge_checks=['PR gate']\n"
     )).unwrap();
     let tasks = open_task_store(&f.cas_dir()).unwrap();
     let mut task = tasks.get(ID).unwrap();

@@ -2586,7 +2586,8 @@ pub(crate) mod tests {
         env.set("CAS_ROOT", &root);
         env.set("CAS_CLONE_PATH", repo);
         env.set("CAS_AGENT_ROLE", "supervisor");
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n").unwrap();
+        // The per-delivery walk under test; `qa.visual_gate=release` (the default) moves it to the release walk.
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n[qa]\nvisual_gate='delivery'\n").unwrap();
         let branch = "factory/worker";
         let checkout = root.join("worktrees/worker");
         run(repo, &["worktree", "add", "-qb", branch, checkout.to_str().unwrap(), "main"]);
@@ -2672,6 +2673,11 @@ pub(crate) mod tests {
         automatic::approved(&core, &dispatch).await.unwrap();
         let reported = refusals();
         assert!(reported.iter().any(|refusal| crate::gates::codes_in(refusal).contains(&"G-92")), "{reported:?}");
+        // qa.visual_gate=release: the same approved rendered delivery merges with no walk.
+        std::fs::remove_file(root.join("operator/project-hold.json")).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n").unwrap();
+        let merged = core.worktree_merge(branch, false, Some(&task.id), true, Some(false), false, None).await;
+        assert!(matches!(&merged, Ok(result) if result.is_error != Some(true)), "{merged:?}");
     }
 
     #[test]
@@ -3620,7 +3626,7 @@ pub(crate) mod tests {
         let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
         run(repo, &["checkout", "-q", "main"]);
         let root = crate::store::init_cas_dir(repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\nvisual_gate='delivery'\n[verification]\nenabled=true\n").unwrap();
         env.set("CAS_ROOT", &root);
         let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing("candidate-owner".into());
@@ -4087,7 +4093,8 @@ pub(crate) mod tests {
     /// the owner of the visual evidence; a branch without it still owes the bundle or a waiver.
     #[test]
     fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a70e() {
-        for (name, extra_config, owned) in [("gated", "", true), ("ungated", "[factory]\nepic_base_branch='staging'\n", false)] {
+        // qa.visual_gate=release (the default): the release walk owns the surface, so none is measured.
+        for (name, extra_config, owned) in [("gated", "", Some(true)), ("ungated", "[factory]\nepic_base_branch='staging'\n", Some(false)), ("release", "", None)] {
             let BatchDelivery { _env, dir, root, core, task, .. } = batch_delivery("cas-a70e");
             let repo = dir.path();
             run(repo, &["checkout", "-q", "factory/w"]);
@@ -4098,7 +4105,8 @@ pub(crate) mod tests {
             parked.deliverables.factory_branch_anchor = Some(anchor.clone());
             tasks.update(&parked).unwrap();
             cas_store::defer_qa_batch_evidence(&root, &parked.id, &anchor).unwrap();
-            let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+            let mut config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+            if owned.is_none() { config = config.replace("visual_gate='delivery'\n", ""); }
             std::fs::write(root.join("config.toml"), format!("{config}{extra_config}")).unwrap();
             let candidate = core.build_verification_candidate_sync(&parked, repo, "factory/w", "main",
                 context_digest(&root, &parked).unwrap(), None).unwrap();
@@ -4109,9 +4117,9 @@ pub(crate) mod tests {
             let context = input.lines()
                 .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
                 .find(|value| value.get("qa").is_some()).unwrap();
-            assert_eq!(context["qa"]["rendered_surface"], true, "{name}");
+            assert_eq!(context["qa"]["rendered_surface"], owned.map_or(serde_json::Value::Null, |_| true.into()), "{name}");
             assert_eq!(context["qa"]["visual_evidence_present"], false, "{name}");
-            assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned, "{name}");
+            assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned.unwrap_or(false), "{name}");
         }
     }
 

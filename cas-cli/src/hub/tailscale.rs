@@ -94,9 +94,7 @@ impl TailscaleServeManager {
         if env::var_os("TAILSCALE_SOCKET").is_none() {
             let socket = match manager.owned_receipt().ok().flatten() {
                 Some(receipt) => receipt.socket,
-                None => fs::read(manager.state_dir.join(TEARDOWN_RECEIPT_FILE)).ok()
-                    .and_then(|bytes| serde_json::from_slice::<TailscaleTeardownReceipt>(&bytes).ok())
-                    .and_then(|receipt| receipt.socket),
+                None => manager.last_teardown().and_then(|receipt| receipt.socket),
             };
             manager.socket = socket.filter(|socket| !socket.is_empty()).map(OsString::from);
         }
@@ -131,10 +129,13 @@ impl TailscaleServeManager {
         self
     }
 
+    fn last_teardown(&self) -> Option<TailscaleTeardownReceipt> {
+        let bytes = fs::read(self.state_dir.join(TEARDOWN_RECEIPT_FILE)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
     pub(crate) fn last_https_port(&self) -> Option<u16> {
-        fs::read(self.state_dir.join(TEARDOWN_RECEIPT_FILE)).ok()
-            .and_then(|bytes| serde_json::from_slice::<TailscaleTeardownReceipt>(&bytes).ok())
-            .map(|receipt| receipt.https_port).filter(|port| *port != 0)
+        self.last_teardown().map(|receipt| receipt.https_port).filter(|port| *port != 0)
     }
 
     pub(crate) fn cli_available(&self) -> bool {
@@ -209,6 +210,11 @@ impl TailscaleServeManager {
         };
         let before = self.serve_status()?;
         let handlers = handlers_on_port(&before, https_port);
+        let dead_own_mapping = || {
+            self.dead_recorded_mapping(https_port, &handlers).is_some()
+                || dead_known_target(prior_target.as_ref(), https_port, &handlers)
+                || self.dead_torn_down_mapping(https_port, &handlers)
+        };
         let created_by_cas = if handlers.is_empty() {
             true
         } else {
@@ -223,8 +229,7 @@ impl TailscaleServeManager {
                 anyhow::ensure!(
                     (previous.https_port == https_port
                         && handlers == vec![("/".to_owned(), previous.local_target.clone())])
-                        || self.dead_recorded_mapping(https_port, &handlers).is_some()
-                        || dead_known_target(prior_target.as_ref(), https_port, &handlers),
+                        || dead_own_mapping(),
                     "{}", self.mapping_conflict(https_port)
                 );
                 self.run(&[
@@ -238,9 +243,7 @@ impl TailscaleServeManager {
                 );
                 remove_receipt_if_present(&self.state_dir.join(RECEIPT_FILE))?;
                 true
-            } else if self.dead_recorded_mapping(https_port, &handlers).is_some()
-                || dead_known_target(prior_target.as_ref(), https_port, &handlers)
-            {
+            } else if dead_own_mapping() {
                 self.run(&[
                     "serve".into(),
                     format!("--https={https_port}"),
@@ -361,6 +364,15 @@ impl TailscaleServeManager {
         } else {
             None
         }
+    }
+
+    /// A stop that ran while Tailscale reported no Serve config removes the
+    /// receipt and process record, then the mapping reappears once Tailscale
+    /// is back up. The teardown receipt is the remaining proof Cassy made it.
+    fn dead_torn_down_mapping(&self, https_port: u16, handlers: &[(String, String)]) -> bool {
+        self.last_teardown().is_some_and(|teardown| {
+            dead_known_target(Some(&(teardown.https_port, teardown.local_target)), https_port, handlers)
+        })
     }
 
     fn rollback_created(&self, https_port: u16, local_target: &str) -> Result<()> {
@@ -973,6 +985,78 @@ mod tests {
                 .unwrap()
                 .contains("serve --https=443 off")
         );
+    }
+
+    /// Replays a hub stop while Tailscale reported no Serve config: the stop
+    /// drops the receipt, then `tailscale up` brings the old shim mapping back.
+    #[cfg(unix)]
+    fn shim_orphaned_by_stopped_teardown(
+        temp: &Path,
+        shim_port: u16,
+    ) -> (TailscaleServeManager, PathBuf, PathBuf, String) {
+        let (binary, state, calls) = stateful_mock(temp);
+        let manager = TailscaleServeManager::with_executable(temp.join("hub"), &binary);
+        let target = manager.ensure(shim_port, 443).unwrap().local_target;
+        let parked = temp.join("serve-state-while-stopped");
+        fs::rename(&state, &parked).unwrap();
+        assert!(manager.disable_owned().unwrap().is_none());
+        fs::rename(&parked, &state).unwrap();
+        assert!(manager.owned_receipt().unwrap().is_none());
+        (manager, state, calls, target)
+    }
+
+    #[cfg(unix)]
+    fn dead_loopback_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn own_dead_shim_left_by_stopped_teardown_is_replaced() {
+        let temp = private_tempdir();
+        let (manager, state, _calls, _old) =
+            shim_orphaned_by_stopped_teardown(temp.path(), dead_loopback_port());
+
+        let next = manager.ensure(4174, 443).unwrap();
+
+        assert!(next.created_by_cas);
+        assert_eq!(fs::read_to_string(&state).unwrap(), "http://127.0.0.1:4174");
+        assert_eq!(manager.owned_receipt().unwrap().unwrap(), next);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn own_live_shim_left_by_stopped_teardown_is_refused() {
+        let temp = private_tempdir();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (manager, state, calls, old) = shim_orphaned_by_stopped_teardown(
+            temp.path(),
+            listener.local_addr().unwrap().port(),
+        );
+
+        let error = manager.ensure(4174, 443).unwrap_err().to_string();
+
+        assert!(error.contains("already owned"), "{error}");
+        assert_eq!(fs::read_to_string(&state).unwrap(), old);
+        assert!(!fs::read_to_string(calls).unwrap().contains("serve --https=443 off"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn foreign_dead_route_after_stopped_teardown_is_refused() {
+        let temp = private_tempdir();
+        let (manager, state, calls, old) =
+            shim_orphaned_by_stopped_teardown(temp.path(), dead_loopback_port());
+        let foreign = std::iter::repeat_with(|| format!("http://127.0.0.1:{}", dead_loopback_port()))
+            .find(|target| *target != old)
+            .unwrap();
+        fs::write(&state, &foreign).unwrap();
+
+        let error = manager.ensure(4174, 443).unwrap_err().to_string();
+
+        assert!(error.contains("already owned"), "{error}");
+        assert_eq!(fs::read_to_string(&state).unwrap(), foreign);
+        assert!(!fs::read_to_string(calls).unwrap().contains("serve --https=443 off"));
     }
 
     #[cfg(unix)]

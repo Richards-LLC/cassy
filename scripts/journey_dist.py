@@ -110,6 +110,17 @@ def admission_refusal(log: Path) -> str | None:
                  if line.startswith(ADMISSION_PREFIX)), None)
 
 
+def admission_wait(log: Path) -> float | None:
+    """Seconds the build waited for host memory admission, if it was admitted."""
+    prefix = 'host memory admission: '
+    for line in log.read_text(errors='replace').splitlines():
+        if line.startswith(prefix):
+            event = json.loads(line[len(prefix):])
+            if event.get('reason') == 'admitted':
+                return event['elapsed_s']
+    return None
+
+
 def build_snapshot(repo: Path, source: str, artifacts: Path, compared: dict | None = None,
                    role: str = 'worker') -> dict:
     check_source(repo, source, compared)
@@ -140,6 +151,9 @@ def build_snapshot(repo: Path, source: str, artifacts: Path, compared: dict | No
         raise NotStarted(f'journey snapshot build not started: memory admission: {refusal}; see {log}')
     if result.returncode:
         raise ValueError(f'journey snapshot build failed (exit {result.returncode}); see {log}')
+    waited = admission_wait(log)
+    if waited is not None:
+        print(f'journey-dist: host_memory admitted the snapshot build after {waited:g}s', file=sys.stderr)
     check_source(repo, source, compared)
     value = {'schema': 1, 'source_sha': source, 'dist_path': str(dist),
              'dist_sha256': dist_hash(dist)}

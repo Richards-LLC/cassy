@@ -7,6 +7,9 @@ effort = "high"
 [defaults.codex]
 model = "gpt-6.1-sol"
 effort = "high"
+# A ChatGPT-account Codex catalogue that does not list the stock model moves a
+# registry-default spawn and the daemon verifier to the first of these it lists.
+fallbacks = ["codex_sol_6", "codex_sol"]
 
 [defaults.grok]
 model = "grok-4.5"

@@ -189,35 +189,76 @@ fn launch_account(
     ), !selection.exhausted.is_empty()))
 }
 
-fn launch_accounts(root: &Path) -> Result<(cas_mux::SupervisorCli, crate::account_registry::Account, Option<String>), (String, bool)> {
+/// A verifier launch: the account, the model when it is not the recipe's, and
+/// the notice naming any fallback (a Claude account or a fallback model).
+struct Launch {
+    cli: cas_mux::SupervisorCli,
+    account: crate::account_registry::Account,
+    model: Option<String>,
+    notice: Option<String>,
+}
+
+/// cas-3857: the verifier's model on a Codex account. A ChatGPT account whose
+/// catalogue lacks the recipe's model runs the next registry fallback it lists
+/// (returned with the model it replaced); one that lists none is `Err`.
+fn codex_verifier_model(account: &crate::account_registry::Account) -> Result<(String, Option<String>), String> {
+    let recipe = verifier_recipe(cas_mux::SupervisorCli::Codex)?;
+    let installed = || crate::factory_auth_health::installed_codex_version(
+        crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
+    );
+    let model = crate::factory_auth_health::codex_model_for_account(&account.folder, &recipe.model, chrono::Utc::now(), &installed)
+        .ok_or_else(|| format!("codex account {} lists neither {} nor its registry fallbacks", account.name, recipe.model))?;
+    let replaced = (!model.eq_ignore_ascii_case(&recipe.model)).then(|| recipe.model.clone());
+    Ok((model, replaced))
+}
+
+fn launch_accounts(root: &Path) -> Result<Launch, (String, bool)> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
-    match launch_account(Provider::Codex, root) {
-        Ok(account) => Ok((SupervisorCli::Codex, account, None)),
-        Err((codex, codex_exhausted)) => match launch_account(Provider::Claude, root) {
-            Ok(account) => Ok((SupervisorCli::Claude, account, Some(codex))),
-            Err((claude, claude_exhausted)) => Err((format!("{codex}; {claude}"), codex_exhausted || claude_exhausted)),
+    let (codex, codex_exhausted) = match launch_account(Provider::Codex, root) {
+        Ok(account) => match codex_verifier_model(&account) {
+            Ok((model, replaced)) => {
+                let notice = replaced.map(|from| format!(
+                    "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
+                ));
+                return Ok(Launch { cli: SupervisorCli::Codex, account, model: Some(model), notice });
+            }
+            Err(reason) => (reason, false),
         },
+        Err(refusal) => refusal,
+    };
+    match launch_account(Provider::Claude, root) {
+        Ok(account) => {
+            let notice = Some(format!("Automatic verifier ran on Claude account {}: {codex}.", account.name));
+            Ok(Launch { cli: SupervisorCli::Claude, account, model: None, notice })
+        }
+        Err((claude, claude_exhausted)) => Err((format!("{codex}; {claude}"), codex_exhausted || claude_exhausted)),
     }
 }
 
-fn command(
-    root: &Path,
-    output: &Path,
-    cli: cas_mux::SupervisorCli,
-    account: &str,
-) -> Result<Command, String> {
+fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::RouteRecipe, String> {
     let recipe_name = match cli {
         cas_mux::SupervisorCli::Codex => "codex_sol_6_1",
         cas_mux::SupervisorCli::Claude => "claude_opus_5_5",
         other => return Err(format!("unsupported verifier harness: {other:?}")),
     };
-    let recipe = cas_factory::registry()
+    cas_factory::registry()
         .map_err(|e| e.to_string())?
         .recipes
         .get(recipe_name)
-        .ok_or_else(|| format!("verifier recipe {recipe_name} missing"))?;
-    let model = &recipe.model;
+        .ok_or_else(|| format!("verifier recipe {recipe_name} missing"))
+}
+
+/// `model` replaces the recipe's model (a Codex fallback, cas-3857); effort stays the recipe's.
+fn command(
+    root: &Path,
+    output: &Path,
+    cli: cas_mux::SupervisorCli,
+    account: &str,
+    model: Option<&str>,
+) -> Result<Command, String> {
+    let recipe = verifier_recipe(cli)?;
+    let model = model.unwrap_or(&recipe.model);
     let effort = recipe.default_effort;
     let environment =
         crate::hub::launch_env::resolve_for_project(cli, Some(account), Some(root))
@@ -787,7 +828,7 @@ fn run_with_failover(
 ) -> Result<(HarnessRun, Option<String>), String> {
     let mut attempted = std::collections::HashSet::new();
     loop {
-        let (cli, account, fallback) = match launch_accounts(root) {
+        let Launch { cli, account, model, notice } = match launch_accounts(root) {
             Ok(candidate) => candidate,
             Err((detail, exhausted)) if exhausted || !attempted.is_empty() => {
                 return Ok((HarnessRun::AccountsExhausted(detail), None));
@@ -804,7 +845,7 @@ fn run_with_failover(
             *output = attempt_output(root, dispatch)?;
             std::fs::copy(input, output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?;
         }
-        let mut command = command(root, output, cli, &account.name)?;
+        let mut command = command(root, output, cli, &account.name, model.as_deref())?;
         command.current_dir(worktree);
         // Codex streams its transcript to stderr; Claude prints nothing until
         // it exits, so its session transcript is the progress signal.
@@ -829,9 +870,6 @@ fn run_with_failover(
             }
             continue;
         }
-        let notice = fallback.map(|reason| format!(
-            "Automatic verifier ran on Claude account {}: {reason}.", account.name,
-        ));
         return Ok((HarnessRun::Exited(result), notice));
     }
 }
@@ -2295,6 +2333,28 @@ mod tests {
         assert_eq!((stalled.0.is_none(), stalled.1.as_str()), (true, ""), "a silent review is stopped at its deadline");
         assert!(!ceiling.2.is_empty(), "the ceiling review was progressing");
         assert_eq!((ceiling.0.is_none(), ceiling.1.as_str()), (true, ""), "no extension passes the ceiling");
+    }
+
+    /// cas-3857 (2026-12-07): the verifier crashed with model_not_found on a
+    /// ChatGPT account whose catalogue lacks gpt-6.1-sol. It now runs the next
+    /// listed registry model and names the model it replaced.
+    #[test]
+    fn verifier_runs_the_next_listed_model_when_the_account_lacks_its_recipe_cas_3857() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+        let mut account = crate::account_selection::tests::row(crate::accounts::Provider::Codex, "review", 6, 30.0, 10.0);
+        account.folder = home.path().to_path_buf();
+        let catalogue = |slugs: &[&str]| std::fs::write(home.path().join("models_cache.json"), serde_json::json!({
+            "fetched_at": chrono::Utc::now(), "client_version": "99.0.0",
+            "models": slugs.iter().map(|slug| serde_json::json!({"slug": slug})).collect::<Vec<_>>(),
+        }).to_string()).unwrap();
+
+        catalogue(&["gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"]);
+        assert_eq!(codex_verifier_model(&account), Ok(("gpt-6-sol".to_string(), Some("gpt-6.1-sol".to_string()))));
+        catalogue(&["gpt-6.1-sol"]);
+        assert_eq!(codex_verifier_model(&account), Ok(("gpt-6.1-sol".to_string(), None)));
+        catalogue(&["gpt-6-astra"]);
+        assert!(codex_verifier_model(&account).is_err());
     }
 
     #[test]

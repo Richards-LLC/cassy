@@ -101,6 +101,82 @@ fn equivalent(original: &Candidate, current: &Candidate) -> Result<bool,String> 
         .is_some_and(|(old,new)| old == new))
 }
 
+/// A re-park on the same target: the tip only gained commits that leave the
+/// delivery's own patch unchanged outside generated output (a target merge, a
+/// regenerated hub-web/dist). The patch is read against the current target, so
+/// a target edit beside a delivered hunk, or any new delivery commit, differs.
+fn merge_only(original: &Candidate, current: &Candidate) -> bool {
+    let repo = &current.repository;
+    original.repository == *repo && original.task_id == current.task_id
+        && original.source_branch == current.source_branch
+        && original.target_branch == current.target_branch
+        && git(repo, &["merge-base", "--is-ancestor", &original.source_sha, &current.source_sha]).is_ok()
+        && git(repo, &["merge-base", "--is-ancestor", &original.target_sha, &current.target_sha]).is_ok()
+        && crate::qa_pass::source_patch_id(repo, &original.source_sha, &current.target_sha)
+            .zip(crate::qa_pass::source_patch_id(repo, &current.source_sha, &current.target_sha))
+            .is_some_and(|(reviewed, carried)| reviewed == carried)
+}
+
+/// Same target: merge-only. A retarget keeps its stricter automatic-merge proof.
+fn carries(original: &Candidate, current: &Candidate) -> Result<bool,String> {
+    if original.target_branch == current.target_branch { Ok(merge_only(original, current)) } else { equivalent(original, current) }
+}
+
+const PLAN_SCOPE_FILE: &str = "plan-scope.json";
+
+/// The plan scope the reviewer was dispatched under. The context digest also
+/// hashes the park's close text, so it differs at every park and cannot say
+/// whether the plan itself moved.
+pub(super) fn record_scope(root: &Path, task: &Task, candidate: &Candidate) -> Result<(),String> {
+    write_once(&candidate.directory()?.join(PLAN_SCOPE_FILE), &scope(root, task)?)
+}
+
+fn read_scope(original: &Candidate) -> Option<String> {
+    serde_json::from_slice(&std::fs::read(original.directory().ok()?.join(PLAN_SCOPE_FILE)).ok()?).ok()
+}
+
+/// An approved delivery re-parked on its own target needs no retarget intent:
+/// the same delivery cycle and the plan scope the verifier saw are the proof.
+fn may_mint(core: &CasCore, task: &Task, dispatch: &VerificationDispatch, original: &Candidate, plan: &str, tip: &str) -> Option<bool> {
+    if dispatch.state != cas_types::VerificationDispatchState::Resolved || read_scope(original).as_deref() != Some(plan)
+        || dispatch.receipt().ok()?.transaction().is_some()
+        || task.deliverables.factory_branch_anchor.as_deref() != Some(tip) { return Some(false); }
+    let conn = crate::qa_batch::release_close::read_connection(&core.cas_root).ok()?;
+    Some(cycle::receipt_cycle(&conn, dispatch).ok()?? == cycle::current(&conn, task, tip).ok()??)
+}
+
+/// A running verifier owes its dispatch a verdict, unless its candidate only
+/// merges the target into a tip an earlier dispatch of the same delivery cycle
+/// and plan scope already approved: then a supervisor verdict loses nothing.
+pub(crate) fn merges_target_only(core: &CasCore, task: &Task, running: &VerificationDispatch) -> bool {
+    let proven = || -> Result<bool,String> {
+        let root = &core.cas_root;
+        if running.receipt()?.transaction().is_some() { return Ok(false); }
+        let Some(current) = original_candidate_for_dispatch(root, running)? else { return Ok(false) };
+        let conn = crate::qa_batch::release_close::read_connection(root)?;
+        let Some(running_cycle) = cycle::receipt_cycle(&conn, running)? else { return Ok(false) };
+        let plan = scope(root, task)?;
+        let verdicts = core.open_verification_store().map_err(|e| e.message.to_string())?
+            .get_for_task(&task.id).map_err(|e| e.to_string())?;
+        let earlier_ids: std::collections::BTreeSet<&str> = verdicts.iter()
+            .filter_map(|v| v.dispatch_id.as_deref()).filter(|id| *id != running.id).collect();
+        for id in earlier_ids {
+            let Ok(earlier) = cas_store::get_verification_dispatch(root, id) else { continue };
+            if !matches!(earlier.state, cas_types::VerificationDispatchState::Resolved | cas_types::VerificationDispatchState::Invalidated)
+                || verdict(root, &earlier)?.is_none() { continue; }
+            let Ok(Some(reviewed)) = original_candidate_for_dispatch(root, &earlier) else { continue };
+            if cycle::receipt_cycle(&conn, &earlier)?.as_deref() == Some(running_cycle.as_str())
+                && read_scope(&reviewed).as_deref() == Some(plan.as_str())
+                && merge_only(&reviewed, &current) { return Ok(true); }
+        }
+        Ok(false)
+    };
+    proven().unwrap_or_else(|error| {
+        tracing::warn!(task_id = %task.id, dispatch_id = %running.id, %error, "merge-only check failed; the running verifier keeps its dispatch");
+        false
+    })
+}
+
 fn read_mapping(original: &Candidate) -> Result<Option<Mapping>,String> {
     let path = original.directory()?.join("carryover.json");
     match std::fs::read(&path) {
@@ -135,7 +211,7 @@ pub(super) fn mapped(root: &Path, dispatch: &VerificationDispatch, original: &Ca
         return Err("carry candidate does not match its immutable repository proof".into());
     }
     repository_proof::verify_repository_proof(&candidate.proof).map_err(|e|e.to_string())?;
-    if !equivalent(original,&candidate)? { return Err("carried candidate changed reviewed content".into()); }
+    if !carries(original,&candidate)? { return Err("carried candidate changed reviewed content".into()); }
     Ok(Some(candidate))
 }
 
@@ -145,23 +221,40 @@ pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, targ
     let Some(verdict) = verdict(&core.cas_root,dispatch).map_err(fail)? else { return Ok(None) };
     let Some(original) = original_candidate_for_dispatch(&core.cas_root,dispatch).map_err(fail)? else { return Ok(None) };
     let Some(work_target) = task.deliverables.work_target.as_ref().filter(|t|t.target_branch == target) else { return Ok(None) };
+    let same_target = original.target_branch == target;
     let semantic_scope = scope(&core.cas_root,task).map_err(fail)?;
     let path = authorization_path(&original,work_target,&semantic_scope).map_err(fail)?;
-    let auth: Authorization = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(fail)?,
+    let (auth, minted): (Authorization, bool) = match std::fs::read(&path) {
+        Ok(bytes) => (serde_json::from_slice(&bytes).map_err(fail)?, false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && same_target => {
+            // An unchanged tip is the ordinary re-park, kept by the approval it already holds.
+            let Ok(tip) = git(repo,&["rev-parse",source]) else { return Ok(None) };
+            if tip == original.source_sha || !may_mint(core,task,dispatch,&original,&semantic_scope,&tip).unwrap_or(false) { return Ok(None); }
+            (Authorization { dispatch_id:dispatch.id.clone(), verdict_id:verdict.id.clone(), target:work_target.clone(),
+                scope:semantic_scope.clone(), cycle:task.deliverables.delivery_cycle }, true)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(fail(e)),
     };
     if auth.dispatch_id != dispatch.id || auth.verdict_id != verdict.id || auth.target != *work_target
         || auth.scope != semantic_scope || auth.cycle != task.deliverables.delivery_cycle { return Ok(None); }
     let source_sha = git(repo,&["rev-parse",source]).map_err(fail)?;
+    if same_target && source_sha == original.source_sha { return Ok(None); }
+    // The normal path refreshes before it builds a candidate; a refusal there is its own to report.
+    if same_target && task.delivery_mode != cas_types::DeliveryMode::LocalMerge
+        && refresh_review_target(repo,target).is_err() { return Ok(None); }
     let target_sha = review_target(repo,target).map_err(fail)?;
     let mut preview = original.clone();
+    preview.source_branch = source.into();
     preview.source_sha = source_sha;
     preview.target_sha = target_sha;
     preview.target_branch = target.into();
-    preview.tree = regenerated_merge_tree(repo,&preview.target_sha,&preview.source_sha).map_err(fail)?;
-    if !equivalent(&original,&preview).map_err(fail)? { return Ok(None); }
+    if !same_target {
+        preview.tree = regenerated_merge_tree(repo,&preview.target_sha,&preview.source_sha).map_err(fail)?;
+    }
+    if !carries(&original,&preview).map_err(fail)? { return Ok(None); }
+    // Persist the minted intent before the mapping that `mapped` re-reads it from.
+    if minted { write_once(&path,&auth).map_err(fail)?; }
     let candidate = core.build_verification_candidate(task,repo,source,target,digest.into(),None)?;
     candidate.validate(&core.cas_root,task).map_err(fail)?;
     let current = core.open_task_store()?.get(&task.id).map_err(fail)?;

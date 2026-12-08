@@ -86,6 +86,7 @@ pub fn handle_user_prompt_submit(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
+    crate::timings::supervisor_launch_mark("first_prompt");
     // === FACTORY TURN-START INBOX CONTEXT (cas-7a01) ===
     //
     // cas-7a01 (GH #155): this is the *only* place in Cassy that reads the

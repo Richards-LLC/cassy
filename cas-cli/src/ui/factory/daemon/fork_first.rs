@@ -409,6 +409,7 @@ impl DaemonInitPhase {
         // Create mux - this spawns the selected agent PTYs.
         let mut mux = if worker_host { Mux::worker_host(mux_config)? } else { Mux::factory(mux_config)? };
         if !worker_host { mux.focus(&supervisor_name); }
+        if !worker_host { crate::timings::launch_mark(&self.session_name, "harness_boot"); }
 
         // Supervisor done
         if !worker_host { self.send_agent_progress(&supervisor_name, true, 1.0, true)?; }

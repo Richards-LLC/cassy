@@ -1867,6 +1867,7 @@ fn refresh_all_projects_with_user_refresh(
                 .or_insert_with(|| refresh_project_head(args, cli, store));
             !head.migration.failed()
         });
+        crate::timings::update_mark("daemon_reload");
     }
 
     live::set_activity("finding projects");
@@ -4609,6 +4610,7 @@ fn perform_update(
     use self_update::Status;
     use self_update::update::ReleaseUpdate;
 
+    crate::timings::update_begin();
     let updater = configure_updater(args, current_version, cli, io::stdin().is_terminal())
         .map_err(|error| binary_install_failure(cli, current_version, error))?;
     let updater = updater.build()
@@ -4621,6 +4623,7 @@ fn perform_update(
     // Check what we're updating to
     let latest = updater.get_latest_release()
         .map_err(|error| binary_install_failure(cli, current_version, error.into()))?;
+    crate::timings::update_mark("release_check");
     let target_version = args
         .version
         .as_ref()
@@ -4640,6 +4643,7 @@ fn perform_update(
                 notes: Vec::new(),
             });
         }
+        let _answering = crate::timings::UpdateWait::begin();
         confirm_install(current_version, &target_version)?;
     }
 
@@ -4656,11 +4660,14 @@ fn perform_update(
         install_error(&error, current_version, &target_version),
     ))?;
     if matches!(&status, Status::Updated(_)) {
+        crate::timings::update_mark("download_install");
+        crate::timings::update_commit();
         // A new updater can remove quarantine before the first child launch.
         // An older parent cannot, so execute_post_swap repeats this before
         // relaunching the hub and leaves the installed binary clean.
         remove_quarantine_if_present(&installed_binary)?;
         stabilize_macos_identity(&installed_binary);
+        crate::timings::update_mark("macos_identity");
     }
 
     // cas-91ba: once the binary is swapped, THIS process is the old image.
@@ -4935,6 +4942,8 @@ impl std::fmt::Display for PostSwapRefreshFailure {
 impl std::error::Error for PostSwapRefreshFailure {}
 
 fn execute_post_swap(args: &UpdateArgs, cli: &Cli, current_version: &str) -> anyhow::Result<()> {
+    crate::timings::update_adopt();
+    crate::timings::update_mark("first_exec");
     // cas-bacf: Commander shows "Updating" until the reloaded MCPs register.
     let _updating = (!args.dry_run).then(|| crate::factory_binary_skew::UpdateInFlight::begin(current_version));
     let first_launch_ms = post_swap_first_launch_ms()?;
@@ -4955,6 +4964,7 @@ fn execute_post_swap(args: &UpdateArgs, cli: &Cli, current_version: &str) -> any
     let (hub_restart, hub_output) =
         capture_phase(!cli.json, || super::hub::restart_stale_hub(current_version, cli));
     let hub_restart = hub_restart?;
+    crate::timings::update_mark("hub_reload");
     print_indented(&binary_phase_remainder(&hub_output, current_version, Some(&hub_restart)))?;
 
     // These are the phases that must not run in the pre-update image. To the
@@ -4973,6 +4983,7 @@ fn execute_post_swap(args: &UpdateArgs, cli: &Cli, current_version: &str) -> any
             )
         })
     })?;
+    crate::timings::update_mark("project_refresh");
     if hub_proof.action == "failed" {
         anyhow::bail!(
             "hub recovery failed after one retry: {}; {}",
@@ -5006,6 +5017,9 @@ fn build_post_swap_command_with_receipt(
     if let Some(receipt_path) = receipt_path {
         command.args(["--refresh-receipt"]);
         command.arg(receipt_path);
+    }
+    if let Some(run) = crate::timings::update_run() {
+        command.env(crate::timings::UPDATE_RUN_ENV, run);
     }
     command
 }

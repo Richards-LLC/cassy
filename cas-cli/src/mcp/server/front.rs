@@ -516,6 +516,7 @@ async fn watch_updates(
         // Failures and incompatibility suppress this image until the next
         // install. A drain timeout alone permits another idle-boundary attempt.
         attempted = Some(installed);
+        crate::timings::auto_reload_noticed();
         match spawn(&program, true) {
             Ok(mut backend) => {
                 let (retry, deferred) = tokio::sync::oneshot::channel();
@@ -568,6 +569,7 @@ pub(super) async fn run() -> Result<()> {
         while let Some(event) = event_rx.recv().await {
             match event {
                 Event::Serving { version, pid: Some(backend_pid), image: serving_image } => {
+                    crate::timings::auto_reload_served(&version);
                     if let Ok(mut image) = image.lock() { *image = serving_image; }
                     eprintln!("[Cassy] MCP serving backend {version} (PID {backend_pid}); stable front {} (PID {pid})", env!("CARGO_PKG_VERSION"));
                     state = Some(ServingState { front_pid: pid,

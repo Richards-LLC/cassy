@@ -1102,6 +1102,7 @@ impl FactoryDaemon {
                     if !output.is_empty() { record.receipt.output = output; }
                     if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Observed {
                         self.supervisor_commands.badge_polled = None;
+                        crate::timings::reload_observed(&self.session_name, record.at.timestamp_millis());
                         crate::quality_ledger::intervention(self.app.cas_dir(), cas_store::InterventionKind::McpReconnect,
                             format!("commander_mcp|{}|{}", record.receipt.device_id, record.receipt.client_ref),
                             None, Some(&record.receipt.device_id), None);

@@ -93,6 +93,8 @@ fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Resu
         "Daemon did not send its welcome"
     );
     let nonce = uuid::Uuid::new_v4().to_string();
+    let reload_run = format!("{session}-{}", chrono::Utc::now().timestamp_millis());
+    crate::timings::mark(crate::timings::Kind::Reload, &reload_run, "requested");
     let frame = encode_message(&ClientMessage::Reexec {
         binary: binary.to_path_buf(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -124,6 +126,8 @@ fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Resu
                     "Daemon changed PID during reexec: {pid} -> {}",
                     receipt.pid
                 );
+                let name = if receipt.fallback || receipt.error.is_some() { "reexec_rolled_back" } else { "daemon_reexec" };
+                crate::timings::mark_as(crate::timings::Kind::Reload, &reload_run, name, &receipt.version);
                 return Ok(receipt);
             }
             DaemonMessage::Error {

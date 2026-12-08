@@ -24,6 +24,7 @@ pub fn handle_session_start(
     input: &HookInput,
     cas_root: Option<&Path>,
 ) -> Result<HookOutput, MemError> {
+    let _hooks_done = crate::timings::SupervisorMarkOnDrop("session_hooks");
     let snapshot_reset_error = cas_root.and_then(|root| crate::state_snapshot::reset(root, input));
     let timer = TraceTimer::new();
 

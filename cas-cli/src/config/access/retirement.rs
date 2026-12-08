@@ -2,7 +2,7 @@
 //! unknown values and explicit defaults must survive an update byte for byte.
 use super::io::{atomic_replace_project_config, lock_project_config};
 use crate::config::Config;
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     fs,
     io::Write,
@@ -20,6 +20,43 @@ pub(crate) struct ConfigRetirement {
     pub backup: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// A retirement read back from a refresh worker's receipt. `status` is a
+/// `&'static str`, which serde would borrow from the input, so it is read as a
+/// string and mapped to one of the statuses `retire_config` writes; any other
+/// is a corrupt receipt.
+impl<'de> Deserialize<'de> for ConfigRetirement {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        #[derive(Deserialize)]
+        struct Wire {
+            path: PathBuf,
+            status: String,
+            removed: Vec<String>,
+            #[serde(default)]
+            backup: Option<PathBuf>,
+            #[serde(default)]
+            error: Option<String>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let status = ["unchanged", "missing", "planned", "repaired", "failed"]
+            .into_iter()
+            .find(|known| *known == wire.status)
+            .ok_or_else(|| {
+                D::Error::custom(format!(
+                    "unknown config retirement status {}",
+                    wire.status
+                ))
+            })?;
+        Ok(Self {
+            path: wire.path,
+            status,
+            removed: wire.removed,
+            backup: wire.backup,
+            error: wire.error,
+        })
+    }
 }
 
 /// Missing/current files cause no writes, including lock/backup creation.

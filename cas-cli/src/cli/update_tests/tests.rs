@@ -910,6 +910,7 @@ fn project_table_plain_uses_phase_glyphs_and_compact_project_names() {
         cloud: ProjectPhase::Failed("timeout".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: Vec::new(),
     }];
 
@@ -930,6 +931,54 @@ fn project_table_plain_uses_phase_glyphs_and_compact_project_names() {
 
 
 
+/// cas-c738: a refresh worker hands its receipt to the sweep as JSON, so every
+/// phase outcome, the retired-config record, the documents and the timings
+/// must come back as they went, and an unknown phase name must be refused.
+#[test]
+fn a_refresh_worker_receipt_round_trips_to_the_sweep() {
+    let receipt = ProjectRefreshReceipt {
+        project: PathBuf::from("/home/alice/projects/demo"),
+        unregistered: true,
+        retired_toml: Some(crate::config::ConfigRetirement {
+            path: PathBuf::from("/home/alice/projects/demo/.cas/config.toml"),
+            status: "repaired",
+            removed: vec!["sync.interval".to_owned()],
+            backup: Some(PathBuf::from("/home/alice/projects/demo/.cas/config.toml.bak")),
+            error: None,
+        }),
+        migration: ProjectPhase::Ok("v248".to_owned()),
+        search_index: ProjectPhase::Planned("rebuild".to_owned()),
+        skills: ProjectPhase::Failed("skills dir unreadable".to_owned()),
+        membership: ProjectPhase::Skipped("not cloud-linked".to_owned()),
+        cloud: ProjectPhase::Warning("4 queued".to_owned()),
+        details: "migrated\n".to_owned(),
+        phase_details: vec![(true, "a".to_owned()), (false, "b".to_owned())],
+        documents: vec![
+            ("migration", vec![serde_json::json!({"schema_status": "current"})]),
+            ("cloud_sync", Vec::new()),
+        ],
+        timings: PhaseTimings {
+            migration: std::time::Duration::from_millis(1500),
+            ..Default::default()
+        },
+    };
+
+    let wire = serde_json::to_vec(&receipt).unwrap();
+    let back: ProjectRefreshReceipt = serde_json::from_slice(&wire).unwrap();
+
+    assert_eq!(
+        serde_json::to_value(&back).unwrap(),
+        serde_json::to_value(&receipt).unwrap()
+    );
+    assert_eq!(back.retired_toml.as_ref().map(|r| r.status), Some("repaired"));
+    assert_eq!(back.documents[0].0, "migration");
+    assert_eq!(back.timings.total(), std::time::Duration::from_millis(1500));
+
+    let mut corrupt: serde_json::Value = serde_json::from_slice(&wire).unwrap();
+    corrupt["documents"][0][0] = serde_json::json!("not_a_phase");
+    assert!(serde_json::from_value::<ProjectRefreshReceipt>(corrupt).is_err());
+}
+
 #[test]
 fn non_ok_phase_details_include_phase_summary_when_capture_is_empty() {
     let receipt = ProjectRefreshReceipt {
@@ -943,6 +992,7 @@ fn non_ok_phase_details_include_phase_summary_when_capture_is_empty() {
         cloud: ProjectPhase::Warning("12 queued".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, String::new()),
             (true, String::new()),
@@ -971,6 +1021,7 @@ fn cloud_warning_summary_stays_under_the_non_ok_project_row() {
         cloud: ProjectPhase::Warning("4 queued".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, String::new()),
             (true, String::new()),
@@ -1546,6 +1597,8 @@ fn post_swap_mode_is_a_terminal_update_path() {
         from: Some("3.7.7".to_owned()),
         refresh_receipt: None,
         render_fixture: None,
+        refresh_project: None,
+        project_receipt: None,
     };
     let cli = Cli {
         json: true,
@@ -1835,6 +1888,7 @@ fn refresh_receipt_records_partial_failure_before_refresh_returns_error() {
         cloud: ProjectPhase::Failed("cloud sync: project registration missing".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: Vec::new(),
     }];
     let receipt = project_refresh_receipt_json(
@@ -2158,6 +2212,8 @@ fn update_test_args() -> UpdateArgs {
         from: None,
         refresh_receipt: None,
         render_fixture: None,
+        refresh_project: None,
+        project_receipt: None,
     }
 }
 
@@ -2533,7 +2589,7 @@ fn worker_update_is_scoped_to_its_own_worktree_cas_49c0() {
         WorkerUpdatePlan::SyncWorktree(worktree.to_path_buf()),
         "a worker's --sync writes its own worktree, not the main checkout"
     );
-    for mode in [UpdateMode::AllProjects, UpdateMode::Register, UpdateMode::User, UpdateMode::Full, UpdateMode::SchemaOnly] {
+    for mode in [UpdateMode::AllProjects, UpdateMode::Register, UpdateMode::User, UpdateMode::Full, UpdateMode::SchemaOnly, UpdateMode::Refresh] {
         match worker_update_plan(Some("worker"), Some(worktree), mode) {
             WorkerUpdatePlan::Refuse(message) => assert!(
                 message.contains("cas update --sync") && message.contains(&worktree.display().to_string()),
@@ -2576,6 +2632,7 @@ fn skipped_phases_print_no_details_block_snapshot_cas_8030() {
         cloud: ProjectPhase::Skipped("not cloud-linked".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, "[OK] Migrations current".to_owned()),
             (false, "[SKIP] membership: not cloud-linked".to_owned()),
@@ -2593,6 +2650,7 @@ fn skipped_phases_print_no_details_block_snapshot_cas_8030() {
         cloud: ProjectPhase::Ok("synced".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, "[OK] Migrations current".to_owned()),
             (false, "[WARN] search index: index busy, retry later".to_owned()),
@@ -2636,6 +2694,7 @@ fn dry_run_planned_phases_keep_their_details_block_cas_937a() {
         cloud: ProjectPhase::Skipped("dry run".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![(
             false,
             "[DRY RUN] migration: would apply 2 migrations\n".to_owned(),

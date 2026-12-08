@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::Args;
+use serde::{Deserialize, Serialize};
 
 use crate::builtins::{
     SyncResult, ensure_builtin_gitignore, harness_installed_for_user,
@@ -46,6 +47,7 @@ mod fixture;
 mod live;
 #[cfg(target_os = "macos")]
 mod macos_signing;
+mod pool;
 mod preview;
 
 /// Wrap the warning's prose without dropping words or adding elision. The
@@ -428,6 +430,25 @@ pub struct UpdateArgs {
     /// terminal review captures. Reads no store and changes nothing.
     #[arg(long = "render-fixture", hide = true, value_name = "JSON")]
     pub render_fixture: Option<PathBuf>,
+
+    /// Refresh exactly one project, as a worker of the host-wide sweep, and
+    /// write its receipt. The sweep runs one worker per concurrent project.
+    #[arg(
+        long = "refresh-project",
+        hide = true,
+        value_name = "PATH",
+        requires = "project_receipt"
+    )]
+    pub refresh_project: Option<PathBuf>,
+
+    /// File where that worker writes its machine-readable receipt.
+    #[arg(
+        long = "project-receipt",
+        hide = true,
+        value_name = "FILE",
+        requires = "refresh_project"
+    )]
+    pub project_receipt: Option<PathBuf>,
 }
 
 /// cas-49c0: which `cas update` mode a run asked for, for the worker scope.
@@ -441,11 +462,14 @@ pub(crate) enum UpdateMode {
     SchemaOnly,
     Check,
     Full,
+    Refresh,
 }
 
 impl UpdateMode {
     fn of(args: &UpdateArgs) -> Self {
-        if args.post_swap {
+        if args.refresh_project.is_some() {
+            Self::Refresh
+        } else if args.post_swap {
             Self::PostSwap
         } else if args.register.is_some() {
             Self::Register
@@ -556,6 +580,15 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
         }
     }
 
+    if let (Some(project), Some(receipt)) = (&args.refresh_project, &args.project_receipt) {
+        let token = std::env::var(pool::SWEEP_TOKEN_ENV).ok();
+        anyhow::ensure!(
+            pool::launched_by_sweep(receipt, token.as_deref()),
+            "--refresh-project is the host-wide sweep's own worker; run `cas update --all-projects`"
+        );
+        return run_project_worker(args, cli, project, receipt);
+    }
+
     if let Some(path) = &args.register {
         return register_project(path, cli);
     }
@@ -648,8 +681,9 @@ pub fn startup_config_notices(cli: &Cli) -> impl Drop + use<> {
         fn drop(&mut self) {}
     }
     let native = matches!(&cli.command, Some(crate::cli::Commands::Update(args))
-        if args.post_swap || (args.render_fixture.is_none() && !(args.sync && args.dry_run)
-            && matches!(UpdateMode::of(args), UpdateMode::Full | UpdateMode::AllProjects)));
+        if args.refresh_project.is_none()
+            && (args.post_swap || (args.render_fixture.is_none() && !(args.sync && args.dry_run)
+                && matches!(UpdateMode::of(args), UpdateMode::Full | UpdateMode::AllProjects))));
     Scope {
         _notices: native.then(|| {
             crate::config::RetiredNoticeScope::begin(replay_retired_config_notices, cli.verbose)
@@ -999,7 +1033,7 @@ fn registration_receipt(project: &Path, outcome: &Registration) -> serde_json::V
 /// Outcome printed in the final all-projects receipt. Phase failures are kept
 /// as data so one bad checkout never prevents the remaining projects from
 /// becoming current.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 enum ProjectPhase {
     Ok(String),
     Skipped(String),
@@ -1066,6 +1100,64 @@ impl ProjectPhase {
     }
 }
 
+/// How long each phase of one project's refresh took (cas-c738), so a slow
+/// sweep names its slow phase. A phase that did not run took no time.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+struct PhaseTimings {
+    migration: Duration,
+    search_index: Duration,
+    skills: Duration,
+    membership: Duration,
+    cloud: Duration,
+}
+
+impl PhaseTimings {
+    /// Phases run one after another, so their sum is the project's own work.
+    fn total(&self) -> Duration {
+        self.migration + self.search_index + self.skills + self.membership + self.cloud
+    }
+
+    fn summary(&self) -> String {
+        let secs = |duration: Duration| format!("{:.1}s", duration.as_secs_f64());
+        format!(
+            "time: migration {} · index {} · skills {} · member {} · cloud {} · total {}",
+            secs(self.migration),
+            secs(self.search_index),
+            secs(self.skills),
+            secs(self.membership),
+            secs(self.cloud),
+            secs(self.total()),
+        )
+    }
+
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "migration": self.migration.as_secs_f64(),
+            "search_index": self.search_index.as_secs_f64(),
+            "skills": self.skills.as_secs_f64(),
+            "membership": self.membership.as_secs_f64(),
+            "cloud_sync": self.cloud.as_secs_f64(),
+            "total": self.total().as_secs_f64(),
+        })
+    }
+}
+
+/// How the project loop of one sweep spent its time (cas-c738).
+#[derive(Debug, Clone, Copy, Default)]
+struct SweepTiming {
+    /// Finding the projects, before any is refreshed.
+    discovery: Duration,
+    /// Refreshing every project, start to last receipt.
+    projects: Duration,
+    /// Projects refreshed at once: 1 is the serial sweep.
+    jobs: usize,
+    /// Projects a worker process refreshed.
+    workers: usize,
+}
+
+/// A project receipt crosses from a `--refresh-project` worker to the sweep as
+/// JSON, so every field is plain data.
+#[derive(Serialize, Deserialize)]
 struct ProjectRefreshReceipt {
     project: PathBuf,
     /// Found by the filesystem scan rather than the host registry. Refreshed
@@ -1081,7 +1173,38 @@ struct ProjectRefreshReceipt {
     details: String,
     phase_details: Vec<(bool, String)>,
     /// `--json`: the documents each phase printed, nested into the receipt.
+    #[serde(deserialize_with = "known_phase_documents")]
     documents: Vec<(&'static str, Vec<serde_json::Value>)>,
+    timings: PhaseTimings,
+}
+
+/// The phase names a receipt's documents are filed under.
+const DOCUMENT_PHASES: [&str; 7] = [
+    "migration",
+    "docs_upkeep",
+    "search_index",
+    "skills",
+    "membership",
+    "cloud_sync",
+    "binding_reconciliation",
+];
+
+/// A receipt read back from a worker names only phases this binary files
+/// documents under; anything else is a corrupt receipt.
+fn known_phase_documents<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<(&'static str, Vec<serde_json::Value>)>, D::Error> {
+    use serde::de::Error as _;
+    Vec::<(String, Vec<serde_json::Value>)>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(phase, documents)| {
+            DOCUMENT_PHASES
+                .into_iter()
+                .find(|known| *known == phase)
+                .map(|known| (known, documents))
+                .ok_or_else(|| D::Error::custom(format!("unknown phase {phase}")))
+        })
+        .collect()
 }
 
 impl ProjectRefreshReceipt {
@@ -1764,9 +1887,12 @@ struct ProjectHead {
     output: String,
     docs: Vec<serde_json::Value>,
     upkeep_notes: Vec<String>,
+    /// What the head took, whenever it ran: the receipt's migration time.
+    elapsed: Duration,
 }
 
 fn refresh_project_head(args: &UpdateArgs, cli: &Cli, cas_root: &Path) -> ProjectHead {
+    let started = Instant::now();
     // Remove ignored TOML before migrations and managed-file readers load
     // config. Ownership/discovery is unchanged; never initialize a store.
     let retired_toml = crate::config::retire_config(cas_root, args.dry_run);
@@ -1800,7 +1926,7 @@ fn refresh_project_head(args: &UpdateArgs, cli: &Cli, cas_root: &Path) -> Projec
         };
         name_store_lock_holders(phase, cas_root)
     });
-    ProjectHead { retired_toml, migration, output, docs, upkeep_notes }
+    ProjectHead { retired_toml, migration, output, docs, upkeep_notes, elapsed: started.elapsed() }
 }
 
 fn refresh_all_projects_with_user_refresh(
@@ -1871,6 +1997,7 @@ fn refresh_all_projects_with_user_refresh(
     }
 
     live::set_activity("finding projects");
+    let discovery_started = Instant::now();
     let mut discovery = discover_local_projects(current_cas_root);
     for project in std::mem::take(&mut discovery.projects) {
         if discovery.git_projects.contains(&project) {
@@ -1882,108 +2009,52 @@ fn refresh_all_projects_with_user_refresh(
             });
         }
     }
-    let mut receipts = Vec::with_capacity(discovery.projects.len());
+    let discovery_time = discovery_started.elapsed();
 
     // One lifecycle pass and runtime/socket inventory for this whole invocation,
     // including every project and every channel. Dry-run never reaps records.
     let runtime_inventory = crate::coordination::binding_repair::RuntimeSnapshot::capture(!args.dry_run);
     let names = findings::display_names(discovery.projects.iter().map(PathBuf::as_path));
-    for (index, project) in discovery.projects.iter().enumerate() {
-        live::set_activity(format!(
-            "{} of {} · {}",
-            index + 1,
-            discovery.projects.len(),
-            names[index]
-        ));
-        let project = project.clone();
-        let cas_root = project.join(".cas");
-        let mut details = String::new();
-        let mut documents: Vec<(&'static str, Vec<serde_json::Value>)> = Vec::new();
-        // Run each phase independently. A malformed database must be visible
-        // in the receipt, but must not leave another project stale.
-        let ProjectHead { retired_toml, migration, output, docs, upkeep_notes } = early
-            .remove(&cas_root.canonicalize().unwrap_or_else(|_| cas_root.clone()))
-            .unwrap_or_else(|| refresh_project_head(args, cli, &cas_root));
-        details.push_str(&output);
-        documents.push(("migration", docs));
-        if !upkeep_notes.is_empty() {
-            documents.push(("docs_upkeep", vec![serde_json::json!({"changes": upkeep_notes})]));
-        }
-        let mut phase_details = vec![(migration.is_ok(), output)];
+    let total = discovery.projects.len();
+    let projects_started = Instant::now();
 
-        // cas-91a3 / cas-3af4: every later phase reads this project's store
-        // with the current schema (rules.origin_project, operator_authority,
-        // ...). A store the migration phase could not bring current fails
-        // those reads with "no such column", which buried the one actionable
-        // cause. Skip them, each naming the same reason.
-        let schema_gate = (!args.dry_run)
-            .then(|| store_schema_gate(&cas_root, &migration))
-            .flatten();
-        let (search_index, skills, membership, cloud) = if let Some(reason) = &schema_gate {
-            let skipped = || ProjectPhase::Skipped(reason.clone());
-            // One message, not four: a failed migration already says why
-            // (and who holds the store); otherwise the first skipped phase
-            // carries the reason and the rest stay quiet in the details.
-            for index in 0..4 {
-                phase_details.push((migration.failed() || index > 0, String::new()));
-            }
-            (skipped(), skipped(), skipped(), skipped())
-        } else {
-            let (search_index, output, docs) = capture_phase_documents(cli, || {
-                repair_project_search_index(&cas_root, args.dry_run, cli)
-            });
-            details.push_str(&output);
-            documents.push(("search_index", docs));
-            phase_details.push((search_index.is_ok(), output));
-            let (skills, output, docs) = capture_phase_documents(cli, || {
-                refresh_project_files(cli, &cas_root, args.dry_run)
-            });
-            details.push_str(&output);
-            documents.push(("skills", docs));
-            phase_details.push((skills.is_ok(), output));
-            let (membership, output, docs) = capture_phase_documents(cli, || {
-                refresh_project_membership(&cas_root, args.dry_run)
-            });
-            details.push_str(&output);
-            documents.push(("membership", docs));
-            phase_details.push((membership.is_ok(), output));
-            let ((cloud, _summaries), output, docs) = capture_phase_documents(cli, || {
-                sync_project_cloud(&cas_root, args.dry_run, cli)
-            });
-            details.push_str(&output);
-            documents.push(("cloud_sync", docs));
-            // cas-9021: Slack channel bindings ride the cloud row; a project
-            // with nothing to reconcile keeps today's receipt shape.
-            let (bindings, binding_output, binding_docs) = capture_phase_documents(cli, || {
-                bindings::reconcile_project_bindings(&cas_root, args.dry_run, cli.json, &runtime_inventory)
-            });
-            let mut output = output;
-            let cloud = match bindings {
-                Some(bindings) => {
-                    details.push_str(&binding_output);
-                    output.push_str(&binding_output);
-                    documents.push(("binding_reconciliation", binding_docs));
-                    with_binding_reconciliation(cloud, bindings)
-                }
-                None => cloud,
-            };
-            phase_details.push((cloud.is_ok(), output));
-            (search_index, skills, membership, cloud)
-        };
-        let skills = with_config_retirement(skills, &retired_toml, ".cas/config.toml");
+    // cas-c738: refresh several projects at once, each in a worker process of
+    // its own, because a phase captures the whole process's output. A project
+    // whose head already ran ahead of the sweep (a running session's daemon is
+    // waiting on it) is refreshed here, first, and so is every project when
+    // the host runs one at a time.
+    let store_key = |project: &Path| {
+        let cas_root = project.join(".cas");
+        cas_root.canonicalize().unwrap_or(cas_root)
+    };
+    let jobs = refresh_jobs(args);
+    let workers = (jobs > 1).then(|| pool::Workers::start(args, cli)).flatten();
+    let (pooled, local): (Vec<usize>, Vec<usize>) = (0..total).partition(|&index| {
+        workers.is_some() && !early.contains_key(&store_key(&discovery.projects[index]))
+    });
+    let (pooled, local) = if pooled.len() > 1 {
+        (pooled, local)
+    } else {
+        (Vec::new(), (0..total).collect())
+    };
+
+    let mut slots: Vec<Option<ProjectRefreshReceipt>> = (0..total).map(|_| None).collect();
+    let mut finish = |index: usize, mut receipt: ProjectRefreshReceipt| {
+        let project = &discovery.projects[index];
+        let cas_root = project.join(".cas");
         crate::config::represented_retired_config(&cas_root);
 
         // Registration is what makes discovery converge: a project the scan had
         // to find this time is in the registry for every later run, and for
         // every other Cassy entry point that reads it.
-        let unregistered = discovery.unregistered.contains(&project);
-        if unregistered && !args.dry_run && !migration.failed() {
-            crate::store::known_repos::register_repo(&project);
+        receipt.unregistered = discovery.unregistered.contains(project);
+        if receipt.unregistered && !args.dry_run && !receipt.migration.failed() {
+            crate::store::known_repos::register_repo(project);
         }
 
         // The post-swap child runs the new binary. Old MCP processes cannot
         // notify on their own; emit one durable notice after migration.
-        if args.post_swap && !args.dry_run && !migration.failed() {
+        if args.post_swap && !args.dry_run && !receipt.migration.failed() {
             if let Err(error) = crate::factory_binary_skew::notify_after_install(
                 &cas_root, env!("CARGO_PKG_VERSION"),
             ) {
@@ -1991,26 +2062,60 @@ fn refresh_all_projects_with_user_refresh(
             }
         }
 
-        let receipt = ProjectRefreshReceipt {
-            project,
-            unregistered,
-            retired_toml: Some(retired_toml),
-            migration,
-            search_index,
-            skills,
-            membership,
-            cloud,
-            details,
-            phase_details,
-            documents,
-        };
         if let Some(live) = &mut live_daemons
             && !receipt.failed()
         {
             live.after_project(&cas_root);
         }
-        receipts.push(receipt);
+        slots[index] = Some(receipt);
+    };
+
+    for &index in &local {
+        live::set_activity(format!("{} of {total} · {}", index + 1, names[index]));
+        let project = discovery.projects[index].clone();
+        let head = early.remove(&store_key(&project));
+        finish(index, refresh_project_phases(args, cli, project, head, &runtime_inventory));
     }
+
+    let mut worker_runs = 0;
+    if let Some(workers) = &workers
+        && !pooled.is_empty()
+    {
+        let fell_back = pool::run_with_fallback(
+            pooled.len(),
+            jobs,
+            |job| {
+                let index = pooled[job];
+                live::set_activity(format!("{} of {total} · {}", index + 1, names[index]));
+                workers.refresh(index, &discovery.projects[index])
+            },
+            |job, why| {
+                let index = pooled[job];
+                tracing::warn!(
+                    project = %discovery.projects[index].display(),
+                    %why,
+                    "refresh worker failed; refreshing the project in this process"
+                );
+                let project = discovery.projects[index].clone();
+                (refresh_project_phases(args, cli, project, None, &runtime_inventory), Vec::new())
+            },
+            |job, (receipt, diagnostics)| {
+                if cli.json {
+                    let _ = io::stderr().write_all(&diagnostics);
+                }
+                finish(pooled[job], receipt);
+            },
+        );
+        worker_runs = pooled.len() - fell_back;
+    }
+
+    let receipts: Vec<ProjectRefreshReceipt> = slots.into_iter().flatten().collect();
+    let sweep_timing = SweepTiming {
+        discovery: discovery_time,
+        projects: projects_started.elapsed(),
+        jobs: if pooled.is_empty() { 1 } else { jobs.min(pooled.len()) },
+        workers: worker_runs,
+    };
 
     finish_project_refresh(
         args,
@@ -2023,12 +2128,162 @@ fn refresh_all_projects_with_user_refresh(
             user_retired_toml,
             skipped_unregistered: discovery.skipped_unregistered,
             daemon_outcomes: live_daemons.map(|live| live.finish()).unwrap_or_default(),
+            sweep_timing,
         },
         hub_transport_error,
         hub_restart,
         first_launch_ms,
         started_at,
     )
+}
+
+/// How many projects the sweep refreshes at once: `CAS_UPDATE_JOBS`, else up
+/// to four. A unit-test binary cannot launch itself as `cas`, and a dry run
+/// writes nothing worth overlapping, so both stay serial.
+fn refresh_jobs(args: &UpdateArgs) -> usize {
+    if cfg!(test) || args.dry_run {
+        return 1;
+    }
+    pool::pool_width(
+        std::env::var("CAS_UPDATE_JOBS").ok().as_deref(),
+        std::thread::available_parallelism().map_or(1, usize::from),
+    )
+}
+
+/// Time elapsed since `since`, which restarts for the next phase.
+fn lap(since: &mut Instant) -> Duration {
+    let took = since.elapsed();
+    *since = Instant::now();
+    took
+}
+
+/// One project's refresh: every phase in order, each independent of the
+/// others' failure. The sweep runs it in its own process, or inside a
+/// `--refresh-project` worker, and both build the same receipt. What follows a
+/// project (registration, notices, a running session's re-exec) is the
+/// sweep's, so `unregistered` is left for it to set.
+fn refresh_project_phases(
+    args: &UpdateArgs,
+    cli: &Cli,
+    project: PathBuf,
+    head: Option<ProjectHead>,
+    runtime_inventory: &crate::coordination::binding_repair::RuntimeSnapshot,
+) -> ProjectRefreshReceipt {
+    let cas_root = project.join(".cas");
+    let mut details = String::new();
+    let mut documents: Vec<(&'static str, Vec<serde_json::Value>)> = Vec::new();
+    let mut timings = PhaseTimings::default();
+    // Run each phase independently. A malformed database must be visible
+    // in the receipt, but must not leave another project stale.
+    let ProjectHead { retired_toml, migration, output, docs, upkeep_notes, elapsed } =
+        head.unwrap_or_else(|| refresh_project_head(args, cli, &cas_root));
+    timings.migration = elapsed;
+    details.push_str(&output);
+    documents.push(("migration", docs));
+    if !upkeep_notes.is_empty() {
+        documents.push(("docs_upkeep", vec![serde_json::json!({"changes": upkeep_notes})]));
+    }
+    let mut phase_details = vec![(migration.is_ok(), output)];
+
+    // cas-91a3 / cas-3af4: every later phase reads this project's store
+    // with the current schema (rules.origin_project, operator_authority,
+    // ...). A store the migration phase could not bring current fails
+    // those reads with "no such column", which buried the one actionable
+    // cause. Skip them, each naming the same reason.
+    let schema_gate = (!args.dry_run)
+        .then(|| store_schema_gate(&cas_root, &migration))
+        .flatten();
+    let (search_index, skills, membership, cloud) = if let Some(reason) = &schema_gate {
+        let skipped = || ProjectPhase::Skipped(reason.clone());
+        // One message, not four: a failed migration already says why
+        // (and who holds the store); otherwise the first skipped phase
+        // carries the reason and the rest stay quiet in the details.
+        for index in 0..4 {
+            phase_details.push((migration.failed() || index > 0, String::new()));
+        }
+        (skipped(), skipped(), skipped(), skipped())
+    } else {
+        let mut since = Instant::now();
+        let (search_index, output, docs) = capture_phase_documents(cli, || {
+            repair_project_search_index(&cas_root, args.dry_run, cli)
+        });
+        timings.search_index = lap(&mut since);
+        details.push_str(&output);
+        documents.push(("search_index", docs));
+        phase_details.push((search_index.is_ok(), output));
+        let (skills, output, docs) = capture_phase_documents(cli, || {
+            refresh_project_files(cli, &cas_root, args.dry_run)
+        });
+        timings.skills = lap(&mut since);
+        details.push_str(&output);
+        documents.push(("skills", docs));
+        phase_details.push((skills.is_ok(), output));
+        let (membership, output, docs) = capture_phase_documents(cli, || {
+            refresh_project_membership(&cas_root, args.dry_run)
+        });
+        timings.membership = lap(&mut since);
+        details.push_str(&output);
+        documents.push(("membership", docs));
+        phase_details.push((membership.is_ok(), output));
+        let ((cloud, _summaries), output, docs) = capture_phase_documents(cli, || {
+            sync_project_cloud(&cas_root, args.dry_run, cli)
+        });
+        details.push_str(&output);
+        documents.push(("cloud_sync", docs));
+        // cas-9021: Slack channel bindings ride the cloud row; a project
+        // with nothing to reconcile keeps today's receipt shape.
+        let (bindings, binding_output, binding_docs) = capture_phase_documents(cli, || {
+            bindings::reconcile_project_bindings(&cas_root, args.dry_run, cli.json, runtime_inventory)
+        });
+        timings.cloud = lap(&mut since);
+        let mut output = output;
+        let cloud = match bindings {
+            Some(bindings) => {
+                details.push_str(&binding_output);
+                output.push_str(&binding_output);
+                documents.push(("binding_reconciliation", binding_docs));
+                with_binding_reconciliation(cloud, bindings)
+            }
+            None => cloud,
+        };
+        phase_details.push((cloud.is_ok(), output));
+        (search_index, skills, membership, cloud)
+    };
+    let skills = with_config_retirement(skills, &retired_toml, ".cas/config.toml");
+
+    ProjectRefreshReceipt {
+        project,
+        unregistered: false,
+        retired_toml: Some(retired_toml),
+        migration,
+        search_index,
+        skills,
+        membership,
+        cloud,
+        details,
+        phase_details,
+        documents,
+        timings,
+    }
+}
+
+/// `cas update --refresh-project`: refresh the one project a host-wide sweep
+/// handed this process, and leave its receipt where the sweep reads it. The
+/// sweep owns everything shared: the runtime scan's lifecycle pass, the
+/// registry and any running session.
+fn run_project_worker(
+    args: &UpdateArgs,
+    cli: &Cli,
+    project: &Path,
+    receipt_file: &Path,
+) -> anyhow::Result<()> {
+    let _notices = crate::config::RetiredNoticeScope::begin(|_, _| {}, false);
+    let inventory = crate::coordination::binding_repair::RuntimeSnapshot::capture(false);
+    let receipt = refresh_project_phases(args, cli, project.to_path_buf(), None, &inventory);
+    crate::config::represented_retired_config(&project.join(".cas"));
+    let bytes = serde_json::to_vec(&receipt).context("could not encode the project receipt")?;
+    std::fs::write(receipt_file, bytes)
+        .with_context(|| format!("could not write project receipt {}", receipt_file.display()))
 }
 
 /// cas-9021: the cloud row carries binding reconciliation. A cloud problem
@@ -2096,6 +2351,7 @@ struct RefreshResults {
     skipped_unregistered: Vec<SkippedProject>,
     /// Factory session re-execs, one per running session (cas-e1e9).
     daemon_outcomes: Vec<super::factory::reexec::UpdateOutcome>,
+    sweep_timing: SweepTiming,
 }
 
 /// Report a finished sweep: the summary (or the JSON receipt), the receipt
@@ -2117,6 +2373,7 @@ fn finish_project_refresh(
         user_retired_toml,
         skipped_unregistered,
         daemon_outcomes,
+        sweep_timing,
     } = results;
 
     if !cli.json {
@@ -2147,6 +2404,19 @@ fn finish_project_refresh(
         ),
         first_launch_ms,
     );
+    if sweep_timing.jobs > 0 {
+        receipt["timing"] = serde_json::json!({
+            "discovery_seconds": sweep_timing.discovery.as_secs_f64(),
+            "projects_seconds": sweep_timing.projects.as_secs_f64(),
+            "serial_equivalent_seconds": receipts
+                .iter()
+                .map(|receipt| receipt.timings.total())
+                .sum::<Duration>()
+                .as_secs_f64(),
+            "jobs": sweep_timing.jobs,
+            "worker_projects": sweep_timing.workers,
+        });
+    }
     receipt["daemon_reexec"] = serde_json::to_value(&daemon_outcomes)?;
     receipt["daemon_reexec_status"] = serde_json::json!(if daemon_outcomes.iter().any(|outcome| outcome.error.is_some()) { "partial" } else { "complete" });
     // cas-be05: what the user-level phase printed, by kind.
@@ -2184,13 +2454,17 @@ fn finish_project_refresh(
             }),
             // A dry run's plan is its result, so it keeps its table.
             if cli.verbose || args.dry_run {
-                render_project_refresh_summary(
+                let mut summary = render_project_refresh_summary(
                     &receipts,
                     &user_level,
                     &user_details,
                     &skipped_unregistered,
                     cli.verbose,
-                )
+                );
+                if cli.verbose {
+                    summary.push_str(&sweep_timing_line(&sweep_timing, &receipts));
+                }
+                summary
             } else {
                 String::new()
             },
@@ -2832,6 +3106,9 @@ fn project_refresh_receipt_json(
             if let Some(maintenance) = &receipt.retired_toml {
                 value["retired_toml"] = serde_json::json!(maintenance);
             }
+            if !receipt.timings.total().is_zero() {
+                value["phase_seconds"] = receipt.timings.json();
+            }
             value
         })
         .zip(receipts)
@@ -2898,6 +3175,28 @@ fn write_refresh_receipt(path: &Path, receipt: &serde_json::Value) -> anyhow::Re
     Ok(())
 }
 
+/// Where a sweep's time went, for `--verbose`: discovery, the project loop, how
+/// many ran at once, and what they would have taken one after another.
+fn sweep_timing_line(timing: &SweepTiming, receipts: &[ProjectRefreshReceipt]) -> String {
+    if timing.jobs == 0 {
+        return String::new();
+    }
+    let serial: Duration = receipts.iter().map(|receipt| receipt.timings.total()).sum();
+    let workers = if timing.workers > 0 {
+        format!(" ({} in worker processes)", timing.workers)
+    } else {
+        String::new()
+    };
+    format!(
+        "  time: finding projects {:.1}s · {} projects in {:.1}s, {} at a time{workers} · one after another {:.1}s\n",
+        timing.discovery.as_secs_f64(),
+        receipts.len(),
+        timing.projects.as_secs_f64(),
+        timing.jobs,
+        serial.as_secs_f64(),
+    )
+}
+
 /// The compact (non-JSON) refresh summary: the project table, a details
 /// block under each project with a warned, failed or dry-run planned phase
 /// (every project with `verbose`), the user-level line and skipped projects
@@ -2954,8 +3253,11 @@ fn render_project_refresh_summary(
     if let Some(header) = table_lines.next() {
         let _ = writeln!(out, "{header}");
     }
-    for ((_, row), (project, detail)) in receipts.iter().zip(table_lines).zip(details) {
+    for ((receipt, row), (project, detail)) in receipts.iter().zip(table_lines).zip(details) {
         let _ = writeln!(out, "{row}");
+        if verbose && !receipt.timings.total().is_zero() {
+            let _ = writeln!(out, "    {}", receipt.timings.summary());
+        }
         if let Some(detail) = detail
             && !detail.trim().is_empty()
         {

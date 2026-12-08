@@ -133,6 +133,9 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
         .current_dir(root)
         .env("CAS_ROOT", first.join(".cas"))
         .env("CAS_PROJECT_ROOTS", &projects)
+        // cas-c738: both projects are refreshed at once, each in a worker
+        // process, and the receipt says how long every phase took.
+        .env("CAS_UPDATE_JOBS", "2")
         .args(["--json", "update", "--all-projects"])
         .assert()
         .success();
@@ -140,6 +143,11 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
     assert_eq!(receipt["refresh_status"], "complete", "{receipt}");
     let refreshed = receipt["projects"].as_array().expect("projects array");
     assert_eq!(refreshed.len(), 2, "receipt was: {receipt}");
+    assert_eq!(receipt["timing"]["jobs"], 2, "{receipt}");
+    assert_eq!(receipt["timing"]["worker_projects"], 2, "{receipt}");
+    for project in refreshed {
+        assert!(project["phase_seconds"]["total"].is_f64(), "{project}");
+    }
     // pin: the machine receipt must preserve the advisory unlinked disposition.
     const UNLINKED: &str = "skipped: not cloud-linked";
     for project in refreshed {
@@ -157,6 +165,63 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
             && !synced_out.contains("built-ins up to date"),
         "compact output must suppress successful phase details; output was:\n{synced_out}"
     );
+
+    let verbose = cas_cmd(root)
+        .current_dir(root)
+        .env("CAS_ROOT", first.join(".cas"))
+        .env("CAS_PROJECT_ROOTS", &projects)
+        .env("CAS_UPDATE_JOBS", "2")
+        .args(["update", "--all-projects", "-v"])
+        .assert()
+        .success();
+    let verbose_out = String::from_utf8_lossy(&verbose.get_output().stdout);
+    assert!(
+        verbose_out.contains("time: migration") && verbose_out.contains("at a time"),
+        "verbose output must time every project and the sweep; output was:\n{verbose_out}"
+    );
+}
+
+/// cas-c738: the hidden `--refresh-project` route belongs to the sweep. A
+/// factory worker is refused it like every other host-wide mode, whichever
+/// checkout it names, and nobody outside the sweep can call it, before
+/// anything is written there.
+#[test]
+fn only_the_sweep_can_refresh_another_checkout_through_refresh_project() {
+    let temp = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
+    let root = temp.path();
+    let other = root.join("projects/other");
+    init_project(root, &other);
+    let missing = worker_skill(&other);
+    std::fs::remove_file(&missing).unwrap();
+    let own_worktree = root.join("own-worktree");
+    std::fs::create_dir_all(&own_worktree).unwrap();
+    let receipt_file = root.join("receipt.json");
+
+    let refresh = |extra: &[&str]| {
+        let mut cmd = cas_cmd(root);
+        cmd.current_dir(&own_worktree)
+            .args(["update", "--refresh-project"])
+            .arg(&other)
+            .arg("--project-receipt")
+            .arg(&receipt_file)
+            .args(extra);
+        cmd
+    };
+    for extra in [&[][..], &["--check"]] {
+        refresh(extra)
+            .env("CAS_AGENT_ROLE", "worker")
+            .env("CAS_CLONE_PATH", &own_worktree)
+            .assert()
+            .failure();
+    }
+    assert!(!receipt_file.exists(), "a refused worker writes no receipt");
+    assert!(!missing.exists(), "a refused worker restores nothing in another checkout");
+
+    // Nor may anyone else call the route directly: only the sweep's own
+    // workers hold its token.
+    refresh(&[]).assert().failure();
+    assert!(!receipt_file.exists(), "a direct call writes no receipt");
+    assert!(!missing.exists(), "a direct call restores nothing");
 }
 
 /// cas-9d5c: the sweep used to stop descending at the first directory carrying

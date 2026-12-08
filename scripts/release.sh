@@ -537,6 +537,29 @@ publish_branch() {
     git push --quiet "$remote" "HEAD:refs/heads/$branch"
 }
 
+dispatch_linux_prebuild() {
+    local sha="$1" run_id live=false
+    while read -r run_id; do
+        if "$gh_bin" api "repos/$repo_slug/actions/runs/$run_id/jobs" --jq '
+            [.jobs[] | select(.name == "Prebuild Linux x86_64"
+                and (.conclusion == null or .conclusion == "success")
+                and ([.steps[]? | select(.name == "Upload artifact"
+                    and .conclusion != null and .conclusion != "success")] | length) == 0)]
+            | length > 0' | grep -qx true; then
+            live=true
+            break
+        fi
+    done < <("$gh_bin" api "repos/$repo_slug/actions/workflows/release-prebuild.yml/runs?head_sha=$sha&event=workflow_dispatch" \
+        --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' || true)
+    if [[ "$live" == true ]]; then
+        say "Linux prebuild already dispatched for ${sha:0:10}"
+    elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$branch" -f platform=linux >/dev/null; then
+        say "dispatched the Linux prebuild for ${sha:0:10}"
+    else
+        say "warning: Linux prebuild dispatch failed; Release will build Linux after the merge"
+    fi
+}
+
 release_worktree=""
 carried_files=()
 
@@ -654,5 +677,6 @@ admit_production "$candidate_sha" "$base_sha" \
 publish_branch
 settle_carried_files
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
+dispatch_linux_prebuild "$candidate_sha"
 open_or_update_pr "$version"
 say "v$version is prepared; PR handoff complete"

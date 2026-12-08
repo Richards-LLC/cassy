@@ -83,7 +83,7 @@
       "id": "live-contract-test",
       "kind": "live_test",
       "reference": "task:cas-82ca#agy_factory_launch_contract_passes_live_matrix",
-      "summary": "crates/cas-mux/tests/agy_factory_contract_runtime.rs, run live from the CI nextest archive: PASS in 22.4 s on agy 1.5.26 and gemini-3-flash through the home gateway, with the production PtyConfig::agy and Mux, the CI-built cas 4.85.0, an isolated HOME, a disposable repo and CAS store. Log: artifacts/.../cas-82ca/live/contract-test-run-b5450db4ea.log."
+      "summary": "crates/cas-mux/tests/agy_factory_contract_runtime.rs, run live from the CI nextest archive: PASS in 22.4 s on agy 1.5.26 and gemini-3-flash through the home gateway, with the production PtyConfig::agy and Mux, the CI-built cas, an isolated HOME, a disposable repo and CAS store. Log: artifacts/.../cas-82ca/live/contract-test-run-b5450db4ea.log."
     },
     {
       "id": "live-park-worker",

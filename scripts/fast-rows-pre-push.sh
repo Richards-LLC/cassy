@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Pre-push fast rows (worker and main checkout)
 # Git pre-push gate for factory worker and epic branches (cas-043b, cas-1efb).
 #
 # Cassy installs a pre-push hook in worker worktrees that delegates here. A

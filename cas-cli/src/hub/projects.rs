@@ -504,60 +504,28 @@ mod tests {
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);
     }
 
-    /// cas-5805: a launch resolves its project from the registry without a
-    /// `git` process per known repo (2 per repo cost 2.1 s for 41 repos on macOS).
-    #[cfg(unix)]
+    /// cas-5805: resolving a launch must not spawn git for the registry rows (two
+    /// `git rev-parse` per known repo cost 2.1 s for 41 repos on macOS). The pin
+    /// keeps the launched project's own check off git too, so the checkout git
+    /// rejects below resolves only if its `.git` entries are read in-process.
     #[test]
-    fn launching_a_known_project_spawns_no_git_for_the_known_repos() {
-        use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
-        let (_temp, main, linked) = fixture();
-        let others = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
-        let mut registered = vec![main.clone(), linked];
-        for index in 0..8 {
-            let repo = others.path().join(format!("repo-{index}"));
-            fs::create_dir(&repo).unwrap();
-            git(&repo, &["init"]);
-            registered.push(repo);
-        }
-        crate::store::known_repos::ensure_host_schema().unwrap();
-        for repo in &registered {
-            crate::store::known_repos::register_repo_strict(repo).unwrap();
-        }
-
-        let path = std::env::var_os("PATH").unwrap();
-        let real_git = std::env::split_paths(&path)
-            .map(|dir| dir.join("git"))
-            .find(|git| git.is_file())
-            .unwrap();
-        let shim = env.home().join("shim");
-        let log = env.home().join("git-spawns.log");
-        fs::create_dir(&shim).unwrap();
-        let script = shim.join("git");
+    fn launching_a_known_project_reads_git_entries_instead_of_spawning_git() {
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let (_temp, main, _linked) = fixture();
+        fs::create_dir(main.join(".cas")).unwrap();
         fs::write(
-            &script,
-            format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
-                log.display(),
-                real_git.display()
-            ),
+            main.join(".cas/config.toml"),
+            "[project]\ncanonical_id = \"launch-fixture\"\n",
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let shimmed = std::env::join_paths(std::iter::once(shim).chain(std::env::split_paths(&path)));
-        env.set("PATH", shimmed.unwrap());
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        crate::store::known_repos::register_repo_strict(&main).unwrap();
+        fs::write(main.join(".git/HEAD"), "not a ref\n").unwrap();
 
         let main = main.canonicalize().unwrap();
         let id = stable_id("project", &main);
         let root = resolve_launch_target(&LaunchTarget::Project { id }).unwrap();
         assert_eq!(root.path, main);
-        // Only the launched project is probed; the nine other rows cost nothing.
-        let spawns = fs::read_to_string(&log).unwrap_or_default();
-        let own = format!("-C {} ", main.display());
-        assert!(
-            spawns.lines().all(|spawn| spawn.starts_with(&own)),
-            "git spawned for a repo other than the launch target:\n{spawns}"
-        );
     }
 
     #[test]

@@ -56,19 +56,24 @@ pub(crate) fn write_sweep(dir: &Path, revision: &str) -> String {
     sweep_of(dir, "http://127.0.0.1:52391", revision, &[None])
 }
 
-/// The ledger the no-code walk task `owner` publishes in `dir` for build `build`, covering
-/// `covering`: citing the sweep capture `cited`, or a row not run. Its path and artifact id.
-pub(crate) fn publish_walk(
-    artifacts: &cas_store::SqliteArtifactStore, root: &Path, dir: &Path, owner: &Task, covering: &str, build: &str, cited: Option<&str>,
-) -> (std::path::PathBuf, String) {
-    let ledger = dir.join("LEDGER.md");
+/// The text of the ledger a walk of build `build` publishes covering `covering`: citing the sweep
+/// capture `cited`, or a row not run.
+fn walk_text(covering: &str, build: &str, cited: Option<&str>) -> String {
     let (counts, row) = match cited {
         Some(path) => ("PASS=1; NOT EXERCISED=0", format!("| M01 | /ranking/ [expanded] | Ranking visible (src/index.html:1) | visible: Ranking | PASS | real-build | {path} | - |")),
         None => ("PASS=0; NOT EXERCISED=1", "| M01 | /ranking/ [expanded] | Ranking visible (src/index.html:1) | not run | NOT EXERCISED: browser unavailable | real-build | - | - |".into()),
     };
-    std::fs::write(&ledger, format!(
+    format!(
         "schema: 2\nbuild: {build}\ncovers: {covering}\ncells=1; FAIL=0; {counts}\nlabels: real-build=1\n{}\n{row}\n", crate::qa_ledger::HEADER,
-    )).unwrap();
+    )
+}
+
+/// The ledger the no-code walk task `owner` publishes in `dir` with this `text`. Its path and artifact id.
+fn publish_text(
+    artifacts: &cas_store::SqliteArtifactStore, root: &Path, dir: &Path, owner: &Task, text: &str,
+) -> (std::path::PathBuf, String) {
+    let ledger = dir.join("LEDGER.md");
+    std::fs::write(&ledger, text).unwrap();
     let context = crate::artifacts::PublishContext {
         store: artifacts,
         roots: crate::artifacts::paths::PublishRoots::new(root, &dir.join("artifacts"), &owner.id),
@@ -76,6 +81,14 @@ pub(crate) fn publish_walk(
     };
     let artifact = crate::artifacts::publish(&context, &ledger).unwrap().artifact;
     (ledger, artifact.id)
+}
+
+/// The ledger the no-code walk task `owner` publishes in `dir` for build `build`, covering
+/// `covering`: citing the sweep capture `cited`, or a row not run. Its path and artifact id.
+pub(crate) fn publish_walk(
+    artifacts: &cas_store::SqliteArtifactStore, root: &Path, dir: &Path, owner: &Task, covering: &str, build: &str, cited: Option<&str>,
+) -> (std::path::PathBuf, String) {
+    publish_text(artifacts, root, dir, owner, &walk_text(covering, build, cited))
 }
 
 #[test]
@@ -146,23 +159,28 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     std::fs::write(repo.join("unrelated.png"), CAPTURE).unwrap();
     let sweep = |revision: &str| write_sweep(repo, revision);
     let code = |error: String| error.split_ascii_whitespace().next().unwrap().to_owned();
-    let receive_for = |covering: &str, head: &str, build: &str, cited: Option<&str>| {
-        let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &owner, covering, build, cited);
+    // `check_named` is whether the ledger names the candidate `head` it is received at.
+    let receive_text = |covering: &str, head: &str, text: &str, check_named: bool| {
+        let (ledger, artifact) = publish_text(&artifacts, &root, repo, &owner, text);
         let receipt = prepare_receipt(
             &root, &recorder, "external-reviewer", &[covering.to_owned()], head,
             &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
         );
         // cas-0d3a: before publishing, `cas qa ledger check` refuses the ledger exactly when the
         // receipt for the candidate it names would.
-        if head == build {
+        if check_named {
             let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
             let walk = local.diagnostics.iter().find(|d| d.code == "production_walk").map(|d| code(d.message.clone()));
-            let expected = receipt.as_ref().err().cloned().map(code).filter(|code| code.starts_with("PRODUCTION_"));
+            let expected = receipt.as_ref().err().cloned().map(code)
+                .filter(|code| code.starts_with("PRODUCTION_") || code.starts_with("QA_BATCH_LEDGER_"));
             assert_eq!(walk, expected, "{:?}", local.diagnostics);
         }
         let receipt = receipt?;
         cas_store::record_qa_batch_receipt(&root, &receipt).map_err(|error| error.to_string())?;
         Ok::<_, String>(receipt)
+    };
+    let receive_for = |covering: &str, head: &str, build: &str, cited: Option<&str>| {
+        receive_text(covering, head, &walk_text(covering, build, cited), head == build)
     };
     let receive = |head: &str, build: &str, cited: Option<&str>| receive_for(&task.id, head, build, cited);
     let candidate = production::merge_tree_candidate(repo, &base, &source).unwrap();
@@ -258,6 +276,16 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let walked = sweep(&source);
     assert_eq!(code(receive(&source, &source, None).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     assert_eq!(code(receive(&source, &source, Some("unrelated.png")).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    // cas-0d3a: a captured PASS row does not make up for a FAIL row beside it, nor for a dropped `build:`.
+    let good = walk_text(&task.id, &source, Some(&walked));
+    let failed = good.replace("cells=1; FAIL=0; PASS=1", "cells=2; FAIL=1; PASS=1").replace("real-build=1", "real-build=1, fixture=1")
+        + "| M02 | /ranking/ [collapsed] | Ranking hidden (src/index.html:1) | visible: Ranking | FAIL | fixture | - | cas-defect |\n";
+    for (text, refusal) in [
+        (failed, "QA_BATCH_LEDGER_FAIL_CELLS"),
+        (good.replace(&format!("build: {source}\n"), ""), "PRODUCTION_BATCH_QA_BUILD_MISMATCH"),
+    ] {
+        assert_eq!(code(receive_text(&task.id, &source, &text, true).unwrap_err()), refusal);
+    }
     // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
     // task; naming it records the receipt for every delivery the merge carries.
     let walk_receipt = receive_for(&owner.id, &source, &source, Some(&walked)).unwrap();

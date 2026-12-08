@@ -11,6 +11,7 @@ mod permission_request_factory;
 mod preferences_context;
 mod process_signal_guard;
 mod reload_skills;
+mod remote_run_guard;
 mod reviews;
 mod ripple_path_scope;
 mod role_tool_gates;

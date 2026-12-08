@@ -79,10 +79,8 @@ const MIRROR_ALERT_WINDOW_SECS: i64 = 60 * 60;
 const MIRROR_ALERT_BATCH_LIMIT: usize = 50;
 
 // Bound the poll by the mirror's own indexed age, never session registration.
-// Only an answer to a verified Commander device's own message binds: a reply to
-// a question typed in the pane is already read in the pane. A copy no Commander
-// connection ever selected is offline mail, so there is nothing to review.
-const RECENT_MIRROR_ACTIONS_SQL: &str = r#"
+// Only verified Commander input binds an answer.
+const SELECTED_RECENT_MIRROR_ACTIONS_SQL: &str = r#"
 SELECT q.id FROM prompt_queue q INDEXED BY idx_prompt_queue_pending_mirror_age
 WHERE q.factory_session = ?1 AND q.created_at > ?2 AND q.created_at < ?3
   AND q.processed_at IS NULL AND q.transport_delivered_at IS NULL
@@ -120,7 +118,7 @@ fn pending_mirror_alert(conn: &Connection, now: DateTime<Utc>) -> Result<Option<
         [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
     ).optional()?;
     let Some((sender, session)) = supervisor else { return Ok(None); };
-    let ids = conn.prepare_cached(RECENT_MIRROR_ACTIONS_SQL)?.query_map(
+    let ids = conn.prepare_cached(SELECTED_RECENT_MIRROR_ACTIONS_SQL)?.query_map(
         params![session, (now - chrono::Duration::seconds(MIRROR_ALERT_WINDOW_SECS)).to_rfc3339(),
             (now - chrono::Duration::seconds(MIRROR_ALERT_GRACE_SECS)).to_rfc3339(),
             sender, MIRROR_ALERT_BATCH_LIMIT as i64],
@@ -4928,9 +4926,6 @@ impl SqlitePromptQueueStore {
                AND source <> 'delivery-watchdog'
                -- GH #1196: an automatic Commander mirror of a pane reply was
                -- not sent by the supervisor, so its loss is not theirs to act on.
-               -- The five-minute alert already names the mirrors that need a
-               -- decision; a notice per expired copy only woke the supervisor
-               -- into the next reply and the next unreceived copy.
                AND (dedupe_key IS NULL OR dedupe_key NOT LIKE 'commander-mirror:%')",
                 params![prompt_id],
                 |row| {
@@ -17047,12 +17042,11 @@ mod tests {
         let unrelated = store.enqueue_with_session("worker", "current-supervisor", "worker report", "factory-a").unwrap();
         backdate(&store, unrelated, 12 * 60);
         store.mark_processed(unrelated).unwrap();
-        // A connected Commander selects every copy; only `never-selected` stays offline mail.
         let mirror_at = |key: &str, kind: &str, age: i64, reply_to: Option<i64>, selected: bool| {
             let now = Utc::now();
             let id = store.mirror_supervisor_turn(
                 "factory-a", &format!("commander-mirror:factory-a:{key}"), now, now,
-                &serde_json::json!({"message":key,"kind":kind,"reply_to":reply_to}).to_string(),
+                &serde_json::json!({"schema_version":2,"message":key,"summary":key,"device_id":"*","kind":kind,"reply_to":reply_to}).to_string(),
                 key, "*", kind,
             ).unwrap().unwrap();
             if selected { store.record_selected(id).unwrap(); }
@@ -17069,10 +17063,8 @@ mod tests {
             mirror("answer-to-unverified", "answer", 6 * 60, Some(unverified)),
             mirror("still-delivering", "ask", 60, None),
             mirror("outside-replay-window", "ask", 61 * 60, None),
-            // The operator typed this in the pane and read the answer there.
             mirror("answer-to-terminal", "answer", 6 * 60, Some(terminal_ask)),
         ];
-        // No Commander connection ever selected it: nothing could have received it.
         let never_selected = mirror_at("never-selected", "ask", 6 * 60, None, false);
         let delivered = mirror("already-delivered", "ask", 6 * 60, None);
         store.mark_transport_delivered(delivered).unwrap();
@@ -17083,7 +17075,7 @@ mod tests {
         ];
         {
             let conn = store.conn.lock().unwrap();
-            let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {RECENT_MIRROR_ACTIONS_SQL}")).unwrap()
+            let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {SELECTED_RECENT_MIRROR_ACTIONS_SQL}")).unwrap()
                 .query_map(params!["factory-a", (Utc::now() - chrono::Duration::minutes(60)).to_rfc3339(),
                     (Utc::now() - chrono::Duration::minutes(5)).to_rfc3339(), "current-supervisor", MIRROR_ALERT_BATCH_LIMIT as i64],
                     |row| row.get::<_, String>(3)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
@@ -21332,7 +21324,6 @@ mod tests {
                     assert_eq!(report.pending_reason, Some(PendingReason::OperatorDeliveryExpired));
                     assert!(report.retry.next_attempt_at.is_none());
                 }
-                // A pane copy's loss never wakes the supervisor: the operator read it in the pane.
                 let notified = usize::from(failed && !mirror);
                 let notices = || recovered.peek_for_targets(&["supervisor"], Some("factory-a"), 50).unwrap();
                 assert_eq!(notices().len(), notified, "{mirror}/{state}");

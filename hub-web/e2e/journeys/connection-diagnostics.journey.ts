@@ -4,6 +4,8 @@ import { test, expect, journeyPart } from "./journey";
 import { ATLAS } from "./world";
 import { HubDouble } from "./hub-double";
 import { ProtocolClock } from "./protocol-clock";
+import { ROSE } from "./theme-library-seeds";
+import { SUPERVISOR, ThemeDouble } from "./theme-double";
 import type { Page } from "@playwright/test";
 
 // A row is named "<project> on <machine>, …"; the row's own controls are not.
@@ -133,5 +135,61 @@ test("HUB-J12 retryable auth-store 503 keeps the pairing and names the hub cause
     await clock.advance(10_000);
     await expect(header).toHaveAttribute("data-phase", "live"); await expect(header).toHaveAttribute("data-degraded", "false");
     await expect(summary).toBeVisible();
+  });
+});
+
+// cas-36af: the close control is a 44px hit area at every width, scheme and look.
+// Rendered size and hit-testing, not wording: a collapsed wrapper clips the button to a sliver.
+const WIDTHS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }, { width: 320, height: 640 }];
+async function expectCloseHitArea(page: Page, where: string): Promise<void> {
+  const close = connectionLog(page).getByRole("button", { name: "Close connection log" });
+  const box = (await close.boundingBox())!;
+  const dialog = (await connectionLog(page).boundingBox())!;
+  expect.soft(box.width, `${where}: close button width`).toBeGreaterThanOrEqual(44);
+  expect.soft(box.height, `${where}: close button height`).toBeGreaterThanOrEqual(44);
+  expect.soft(box.x + box.width, `${where}: close button inside the dialog`).toBeLessThanOrEqual(dialog.x + dialog.width);
+  // Nothing clips or covers the hit area: a point in each quarter lands on the button itself.
+  const quarters = await close.evaluate(button => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    return [0.25, 0.75].flatMap(x => [0.25, 0.75].map(y => button.contains(document.elementFromPoint(left + width * x, top + height * y))));
+  });
+  expect.soft(quarters, `${where}: every quarter of the hit area reaches the button`).toEqual([true, true, true, true]);
+}
+
+test("HUB-J12 the Connection log's close button keeps its hit area at every width, scheme and look (cas-36af)", journeyPart, async ({ page, journey }) => {
+  const clock = new ProtocolClock(page);
+  const theme = new ThemeDouble("atlas");
+  const hub = new HubDouble(page, { machines: [ATLAS], paired: ["atlas"], multiplex: true, time: clock, theme });
+  await page.addInitScript(() => { Math.random = () => 0.5; });
+  await hub.install();
+  await page.goto("./");
+  await hub.seedPaired();
+  await clock.start();
+  await page.goto("./");
+  await conversationRow(page).click();
+  await expect(thread(page)).toBeVisible();
+  await hub.down("atlas", { sockets: "close" });
+  await page.getByRole("button", { name: "Connection details", exact: true }).click();
+  await expect(connectionLog(page)).toBeVisible();
+  const measure = async (look: string) => {
+    for (const size of WIDTHS) for (const scheme of ["light", "dark"] as const) {
+      await page.setViewportSize(size);
+      await page.emulateMedia({ colorScheme: scheme });
+      const where = `${look}, ${size.width}px, ${scheme}`;
+      if (process.env.QA_CLOSE_CAPTURE_DIR) await page.screenshot({ path: join(process.env.QA_CLOSE_CAPTURE_DIR, `${where.replaceAll(/\W+/g, "-").toLowerCase()}.png`) });
+      await expectCloseHitArea(page, where);
+    }
+  };
+  await journey.stage("The default look", () => measure("default look"));
+  await journey.stage("A showcase theme", async () => {
+    await hub.up("atlas");
+    await clock.advance(1_000);
+    theme.agentSets(ROSE, SUPERVISOR);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "custom");
+    await measure("Rose after hours");
+  });
+  await journey.stage("The button closes the log", async () => {
+    await connectionLog(page).getByRole("button", { name: "Close connection log" }).click();
+    await expect(connectionLog(page)).toBeHidden();
   });
 });

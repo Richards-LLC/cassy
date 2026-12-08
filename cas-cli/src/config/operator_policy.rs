@@ -759,6 +759,7 @@ pub const OPERATOR_ONLY_CONFIG_KEYS: &[&str] = &[
     "factory.worker_denied_clis",
     "factory.worker_denied_mcp_tools",
     "qa.mode",
+    "qa.visual_gate",
     "qa.evidence_gate",
     "qa.independent_pass",
     "release.claude_account_allowlist",
@@ -1410,6 +1411,7 @@ mod tests {
             ("factory.worker_denied_mcp_tools", ""),
             ("qa.evidence_gate", "false"),
             ("qa.mode", "per_task"),
+            ("qa.visual_gate", "delivery"),
             ("release.claude_account_allowlist", "agent@example.com"),
             ("peers.same_repo_scope", "own"),
             // cas-fee3: the worker push runs this command.

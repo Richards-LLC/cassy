@@ -253,6 +253,15 @@ fn batch_visual_refusal(repo: &Path, dir: &Path, task: &Task, head: &str, proble
     ))
 }
 
+fn own_sweep_refusal(task: &Task, head: &str, problem: String) -> String {
+    crate::gates::tag("G-171", format!(
+        "QA EVIDENCE REJECTED: this delivery's own sweep of {head} fails: {problem}. Fix the findings and sweep again, \
+         or sweep the same pages on the measured base into visual-qa-baseline to show they predate the delivery. \
+         A logged supervisor waiver also admits it: `{}verification action=qa_waive task_id={} head_sha={head} summary=\"<reason>\"`.",
+        crate::mcp::tools::core::guidance::caller_prefix(), task.id
+    ))
+}
+
 /// Format preflight before either verification-dispatch path mutates state.
 /// Existing ledgers are checked even for no-code tasks, whose runtime gate skips.
 // gate[G-52 park as-of]: QA ledger rejected and Tier 2 adversarial probe
@@ -743,8 +752,19 @@ fn delivery_evidence_gate(
         return Err("QA EVIDENCE REJECTED: task artifact directory aliases another project's namespace or escapes its configured base".into());
     }
     let visual_base = recorded_base.or_else(|| range.as_ref().map(|(base, _)| base.as_str()));
-    let require_visual = || check_batch_visual_evidence(cas_root, task, &artifacts_dir, repo, &head, visual_base)
-        .map_err(|problem| batch_visual_refusal(repo, &artifacts_dir, task, &head, problem));
+    // qa.visual_gate=release: the release walk is the visual check. Only this
+    // delivery's own failing sweep holds it.
+    let release_walk = qa.visual_gate == crate::config::QaVisualGate::Release;
+    let require_visual = || {
+        let checked = check_batch_visual_evidence(cas_root, task, &artifacts_dir, repo, &head, visual_base);
+        if !release_walk {
+            return checked.map_err(|problem| batch_visual_refusal(repo, &artifacts_dir, task, &head, problem));
+        }
+        match crate::qa_evidence::batch_visual_failure(&artifacts_dir, &head, visual_base, repo, &qa.registry.path) {
+            Some(problem) => Err(own_sweep_refusal(task, &head, problem)),
+            None => Ok(checked.unwrap_or_default()),
+        }
+    };
     if fast_lane_visual_only {
         if let Some(waiver) = exact_qa_waiver(cas_root, &task.id, &head)? {
             evidence.notes.push(crate::gates::override_tag("G-171", waiver_note("batch visual evidence", &waiver)));
@@ -880,6 +900,7 @@ fn delivery_evidence_gate(
         if batch_defer && owes_visual {
             match require_visual() {
                 Ok(files) => evidence.visual_files = files,
+                Err(refusal) if release_walk => return Err(refusal),
                 Err(warning) => evidence.notes.push(warning),
             }
         }

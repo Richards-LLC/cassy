@@ -292,6 +292,17 @@ fn backfill_selected_with_conn(conn: &Connection, default_project: Option<&str>,
     Ok(())
 }
 
+/// When `task_id` first parked: its earliest delivery cycle.
+pub fn first_park_at(root: &std::path::Path, task_id: &str) -> Result<Option<String>> {
+    let conn = Connection::open(root.join("cas.db"))?;
+    crate::shared_db::install_busy_handler(&conn)?;
+    Ok(conn.query_row(
+        "SELECT min(created_at) FROM delivery_cycles WHERE task_id = ?1",
+        params![task_id],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn delivery_cycles(root: &std::path::Path, task_id: &str) -> Result<Vec<DeliveryCycle>> {
     let conn = Connection::open(root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;

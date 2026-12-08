@@ -1852,10 +1852,12 @@ impl CasCore {
         // GH #2837: the merge after approval runs the production batch-QA gate
         // on this candidate. Name it now so the browser walk is staffed while
         // the review runs, not after the approved merge is refused.
-        let batch_qa = crate::qa_batch::production::admit(&self.cas_root, repo, target,
+        let release_walk_owns = task.task_type != cas_types::TaskType::Epic
+            && crate::qa_batch::production::release_owns_visual(&self.cas_root);
+        let batch_qa = (!release_walk_owns).then(|| crate::qa_batch::production::admit(&self.cas_root, repo, target,
             &cas_store::ProductionCandidate { source_sha: candidate.source_sha.clone(),
                 base_sha: candidate.target_sha.clone(), tree: candidate.tree.clone() },
-            Some(&candidate.proof.head_commit), Some(&task.id)).err();
+            Some(&candidate.proof.head_commit), Some(&task.id)).err()).flatten();
         let batch_note = batch_qa.as_deref().map_or_else(String::new, |refusal|
             format!(" The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
         if self.emit_premerge_review_handoff(task, &dispatch)?.is_some() || automatic::owns(&self.cas_root, &cas_store::get_verification_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?) {

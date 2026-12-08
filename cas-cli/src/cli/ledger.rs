@@ -678,7 +678,8 @@ fn check_cohort(check_id: &str, outcome: CheckOutcome, minutes: Option<f64>, lin
         MERGE_QUEUE_CHECK if outcome == CheckOutcome::Fail && link.is_none() => CheckCohort::QueueNotice,
         // Relay outcomes carry no duration; timed queue rows are pass-only run samples.
         MERGE_QUEUE_CHECK if minutes.is_some() => CheckCohort::DurationSample,
-        "release_total" | "release_publish" | "train_tip_suite" | "lane_ci" => CheckCohort::DurationSample,
+        "release_total" | "release_publish" | "train_tip_suite" | "lane_ci"
+            | crate::quality_ledger::RENDERED_PARK_TO_MERGE => CheckCohort::DurationSample,
         id if id.starts_with("task_duration:") => CheckCohort::DurationSample,
         _ => CheckCohort::Result,
     }

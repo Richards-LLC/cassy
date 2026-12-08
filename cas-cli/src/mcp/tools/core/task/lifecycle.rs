@@ -2503,6 +2503,7 @@ impl CasCore {
             &task.labels,
             None,
         );
+        crate::quality_ledger::rendered_escape(&self.cas_root, &task);
         crate::quality_ledger::bug_filed(
             &self.cas_root,
             &id,

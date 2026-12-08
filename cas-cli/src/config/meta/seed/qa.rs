@@ -94,6 +94,15 @@ pub(super) fn register_qa(registry: &mut ConfigRegistry) {
         use_cases: &["Review a batch once on deployed staging before closing its tasks"],
     });
     registry.register(ConfigMeta {
+        key: "qa.visual_gate", section: "qa", name: "Visual Gate",
+        description: "release (default): a rendered delivery parks, verifies and merges without visual evidence, a walk or a waiver; the release batch walk is the single visual check and holds the release on failure. A delivery whose own sweep fails still holds at park. delivery: visual evidence is checked at park, verify and merge.",
+        value_type: ConfigType::String, default: "release",
+        constraint: Constraint::OneOf(vec!["release".into(), "delivery".into()]),
+        advanced: true, requires_feature: None,
+        keywords: &["qa", "visual", "walk", "release", "batch"],
+        use_cases: &["Check rendered changes once per release instead of at every merge"],
+    });
+    registry.register(ConfigMeta {
         key: "qa.user_facing_labels",
         section: "qa",
         name: "User-Facing Task Labels",

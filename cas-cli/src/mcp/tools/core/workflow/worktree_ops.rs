@@ -5764,7 +5764,10 @@ impl CasCore {
                 approval.validate_for_merge(&cas_root, &current)
                     .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
             }
-            let production_batch = if crate::qa_batch::production::branch(&cas_root, &cwd).as_deref()
+            // qa.visual_gate=release: one delivery's merge owes no walk; the release walk does.
+            let release_walk_owns = scoped_task.as_deref().is_some_and(|task| task.task_type != cas_types::TaskType::Epic)
+                && crate::qa_batch::production::release_owns_visual(&cas_root);
+            let production_batch = if !release_walk_owns && crate::qa_batch::production::branch(&cas_root, &cwd).as_deref()
                 == Some(worktree.parent_branch.as_str())
             {
                 let target = &worktree.parent_branch;
@@ -6298,6 +6301,9 @@ impl CasCore {
                 link: None,
                 actor: None,
             });
+            if let Some(task) = scoped_task.as_deref() {
+                crate::quality_ledger::rendered_merged(&self.cas_root, &cwd, task, &worktree.parent_branch, merge_sha);
+            }
         }
 
         // Cassy closes a parked delivery after publication, including when

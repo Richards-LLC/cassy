@@ -1010,7 +1010,7 @@ jobs:
     runs-on: ${{ needs.ci-diff.outputs.mac-runner == 'true' && fromJSON('["self-hosted","macOS","ARM64","cas-mac-runner"]') || 'ubuntu-latest' }}
     concurrency:
       group: >-
-        ${{ needs.ci-diff.outputs.mac-runner == 'true' && 'mac-release-and-journeys'
+        ${{ needs.ci-diff.outputs.mac-runner == 'true' && 'mac-journeys'
         || format('hosted-journeys-{0}-{1}', github.run_id, matrix.shard) }}
       queue: max
     timeout-minutes: 15

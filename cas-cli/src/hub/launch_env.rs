@@ -667,9 +667,6 @@ impl LoginPathCache {
         state
     }
 
-    /// Waits only for the first probe, so an installed provider is never
-    /// reported missing before the login-shell PATH is known. Every later call
-    /// returns the cached PATH at once and refreshes it in the background.
     fn get(&self, shell: &OsStr, probe: fn(&OsStr) -> Option<Vec<PathBuf>>) -> Vec<PathBuf> {
         let state = self.start(shell, probe);
         let state = self

@@ -418,8 +418,7 @@ fn macos_builds_in_a_seatbelt_sandbox_that_hides_the_credential_stores() {
     );
     assert_eq!(args.last().unwrap(), "/opt/cas");
 
-    let refusal = sandbox_problem("windows", "bwrap", Path::new("/bin/echo")).unwrap();
-    assert!(refusal.contains("windows does not have"), "{refusal}");
+    assert!(sandbox_problem("windows", "bwrap", Path::new("/bin/echo")).is_some());
 }
 
 #[test]

@@ -89,6 +89,7 @@ pub(crate) fn status_with_registry(
                 code: "registry_read".into(),
                 subject: qa.registry.path.clone(),
                 message: format!("{error:#}"),
+                family: None,
             });
             return status;
         }

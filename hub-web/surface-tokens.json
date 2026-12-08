@@ -164,7 +164,7 @@
     "code-frame": { "selector": ".code-frame", "shadow": "raised", "about": "Code and diff frames." },
     "rich-content": { "selector": ".rich-media, .rich-diagram, .rich-attachment, .rich-diff", "view": "conversation-rich-content", "shadow": "raised", "about": "Images, diagrams, attachments and diffs in replies." },
     "palette": { "selector": ".command-palette", "view": "command-palette", "about": "The command palette." },
-    "dialog": { "selector": "dialog", "about": "Every dialog." },
+    "dialog": { "selector": "dialog", "view": "pairing-step-1", "about": "Every dialog." },
     "sheet": { "selector": ".launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet", "view": "launch-open", "about": "Full sheets: new session, accounts, appearance, quality." },
     "menu": { "selector": ".accounts-menu, .fleet-ops-menu-items", "view": "fleet-ops-menu", "about": "Pop-up menus." },
     "toast": { "selector": "#toast", "view": "toast", "moments": { "enter": "#toast.visible", "success": "#toast:not(.failure)" }, "about": "The toast." },

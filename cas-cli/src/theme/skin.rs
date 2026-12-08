@@ -106,7 +106,6 @@ struct Section {
 struct PartMoments {
     #[serde(default)]
     moments: BTreeMap<String, String>,
-    /// The fixture view that shows the part, when the theme specimen does not.
     view: Option<String>,
 }
 

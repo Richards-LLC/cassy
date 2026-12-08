@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::render::{self, Line};
 use super::store::ThemeChoice;
@@ -117,19 +117,24 @@ fn unavailable(why: impl Into<String>, fix: impl Into<String>) -> CapturesUnavai
 
 /// Photographs `choice` into `<previews_dir>/<choice id>/{desktop,phone}-{light,dark}.png`.
 /// A folder that already holds all four, and the rendered check's verdict
-/// where the theme needs one, is returned as it is.
+/// where the theme needs one and the verdict measured the views it needs, is returned as it is.
 pub fn capture(previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
     let browser = BrowserSearch::from_env().find()?;
     run(&browser, crate::hub::commander_capture_asset, previews_dir, choice)
 }
 
+/// `unreadable.json`: the views it measured beyond the specimen, so a verdict from before a part had a view is measured again.
+#[derive(Serialize, Deserialize)]
+struct Verdict {
+    views: Vec<String>,
+    unreadable: Vec<PairCheck>,
+}
+
 enum Job<'a> {
     Still(&'a Capture),
-    /// The rendered contrast check of the specimen, or of `view` where a skinned part is shown.
     Check { view: Option<&'a str>, viewport: Viewport, scheme: Scheme, plain: bool },
 }
 
-/// One rendered contrast check: its view (none for the specimen), size, scheme, whether the css and skins were left out, and the lines it measured.
 type Measured = (Option<String>, Viewport, Scheme, bool, Vec<Line>);
 
 fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice) -> Result<Shots, CapturesUnavailable> {
@@ -156,7 +161,8 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
         if !checked {
             return Ok(Shots { captures: planned, unreadable: Vec::new() });
         }
-        if let Some(unreadable) = std::fs::read(&verdict).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()) {
+        let saved = std::fs::read(&verdict).ok().and_then(|bytes| serde_json::from_slice::<Verdict>(&bytes).ok());
+        if let Some(Verdict { unreadable, .. }) = saved.filter(|saved| saved.views == views) {
             return Ok(Shots { captures: planned, unreadable });
         }
     }
@@ -206,7 +212,6 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
                             let name = format!("{}-{}{}", viewport.name(), scheme_name(*scheme), if *plain { "-plain" } else { "" });
                             let stem = scratch.path().join(view.map_or_else(|| name.clone(), |view| format!("{view}-{name}")));
                             check_shots(browser, &format!("{}{look}{shown}", page(*scheme)), *viewport, &stem).map(|lines| {
-                                // A view has no still of its own, so the themed shot stays beside the others for whoever reads the refusal.
                                 if let (Some(view), false) = (view, *plain) {
                                     let _ = std::fs::copy(stem.with_extension("ink.png"), dir.join(format!("{view}-{}-{}.png", viewport.name(), scheme_name(*scheme))));
                                 }
@@ -228,7 +233,7 @@ fn run(browser: &Path, assets: Assets, previews_dir: &Path, choice: &ThemeChoice
     }
     let unreadable = unreadable(measured.into_inner().expect("measured lines"));
     if checked {
-        let saved = serde_json::to_vec(&unreadable).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&verdict, bytes));
+        let saved = serde_json::to_vec(&Verdict { views: views.clone(), unreadable: unreadable.clone() }).map_err(std::io::Error::other).and_then(|bytes| std::fs::write(&verdict, bytes));
         saved.map_err(no_disk)?;
     }
     prune(previews_dir);
@@ -597,7 +602,6 @@ mod tests {
         checking_browser_for(dir, themed, "")
     }
 
-    /// The same browser, but the themed ink shot is `themed` only on the page whose address holds `themed_on`; elsewhere the theme reads as plain does.
     fn checking_browser_for(dir: &Path, themed: [u8; 3], themed_on: &str) -> PathBuf {
         let flat = |name: &str, rgb: [u8; 3]| {
             let mut encoder = png::Encoder::new(File::create(dir.join(name)).unwrap(), 4, 4);
@@ -646,23 +650,37 @@ mod tests {
         assert_eq!(runs(faded.path()), 20);
     }
 
-    /// The specimen shows no toast, so a sprite that hides the toast's text changes nothing in
-    /// it. The toast's own view is measured too, and the refusal names that view.
     #[test]
-    fn a_sprite_that_hides_the_toast_text_is_caught_in_the_toast_view() {
+    fn a_sprite_that_hides_a_parts_text_is_caught_in_the_view_that_shows_it() {
         let cover = "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%204%204%27%3E%3Crect%20width=%274%27%20height=%274%27/%3E%3C/svg%3E";
-        let spec = serde_json::json!({"name": "Cover", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}, "parts": {"toast": {"skin": {"sprites": {"cover": cover}}}}});
-        let choice = ThemeChoice::Custom(crate::theme::solve(&serde_json::from_value(spec).unwrap()).unwrap().theme);
-        let dir = tempfile::tempdir().unwrap();
-        let previews = dir.path().join("previews");
-        let shots = run(&checking_browser_for(dir.path(), [200; 3], "view=toast"), stub_assets, &previews, &choice).unwrap();
-        assert_eq!(shots.unreadable.len(), 4, "the specimen reads; only the toast is named: {:?}", shots.unreadable);
-        for pair in &shots.unreadable {
-            assert!(!pair.pass && pair.ratio < 2.0 && pair.bg.starts_with("the toast view ("), "{pair:?}");
+        for (part, view) in [("toast", "toast"), ("dialog", "pairing-step-1")] {
+            let spec = serde_json::json!({"name": "Cover", "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"}, "parts": {part: {"skin": {"sprites": {"cover": cover}}}}});
+            let choice = ThemeChoice::Custom(crate::theme::solve(&serde_json::from_value(spec).unwrap()).unwrap().theme);
+            let dir = tempfile::tempdir().unwrap();
+            let previews = dir.path().join("previews");
+            // The folder an earlier build left: four captures and a verdict that measured the specimen alone.
+            let earlier = previews.join(choice.id());
+            std::fs::create_dir_all(&earlier).unwrap();
+            for shot in ["desktop-light", "desktop-dark", "phone-light", "phone-dark"] {
+                std::fs::write(earlier.join(format!("{shot}.png")), b"png").unwrap();
+            }
+            std::fs::write(earlier.join(UNREADABLE), "[]").unwrap();
+
+            let shots = run(&checking_browser_for(dir.path(), [200; 3], &format!("view={view}")), stub_assets, &previews, &choice).unwrap();
+            assert_eq!(shots.unreadable.len(), 4, "the specimen reads; only the {part}'s view is named: {:?}", shots.unreadable);
+            for pair in &shots.unreadable {
+                assert!(!pair.pass && pair.ratio < 2.0 && pair.bg.starts_with(&format!("the {view} view (")), "{pair:?}");
+            }
+            let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
+            assert_eq!(
+                (runs.lines().count(), runs.lines().filter(|url| url.contains(&format!("&view={view}&"))).count()),
+                (36, 16),
+                "the specimen's 20 runs and the view's ink and ground shots, themed and plain"
+            );
+            assert!(earlier.join(format!("{view}-desktop-light.png")).is_file(), "the themed view is kept beside the captures");
+            assert_eq!(run(&checking_browser_for(dir.path(), [200; 3], &format!("view={view}")), stub_assets, &previews, &choice).unwrap(), shots, "the new verdict is reused");
+            assert_eq!(std::fs::read_to_string(dir.path().join("runs.log")).unwrap().lines().count(), 36);
         }
-        let runs = std::fs::read_to_string(dir.path().join("runs.log")).unwrap();
-        assert_eq!((runs.lines().count(), runs.lines().filter(|url| url.contains("&view=toast&")).count()), (36, 16), "the specimen's 20 runs and the toast's ink and ground shots, themed and plain");
-        assert!(previews.join(choice.id()).join("toast-desktop-light.png").is_file(), "the themed toast is kept beside the captures");
     }
 
     /// A scene alone makes a theme one that paints freely: it is photographed

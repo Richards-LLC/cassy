@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "receipt_id": "codex-cli-0.174.0-linux-2026-12-07",
+  "harness": "codex-cli",
+  "harness_version": "0.174.0",
+  "observed_default_harness_version": "0.174.0",
+  "validated_at": "2026-12-07",
+  "result": "fail",
+  "checklist": [
+    {
+      "id": "instructions",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Startup workspace AGENTS.md, CAS rules and SessionStart freshness context loaded; CAPTURE.json records observations without private instruction bodies."
+    },
+    {
+      "id": "mcp_operations",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Live task start/notes/show, memory remember/get, search/code_search/grep, coordination whoami/message/inbox and skill/rule/spec reads succeeded. No scratch task create per supervisor decision. MCP-EVIDENCE.json; marker mem-c6f9f6b4f110fd17ba365bca3a325c4e."
+    },
+    {
+      "id": "native_hooks",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "SessionStart context observed; both native write routes denied H-29; native Stop checkpoint event 1325700 observed. UserPromptSubmit absent in selected account and project hook layers: cas-a641. PostToolUse configured but firing not independently proven."
+    },
+    {
+      "id": "guard_error_timeout",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Malformed native hook input returned H-01 deny. Native process crash/timeout not injected into the shared active account; prior supervisor ruling accepts NOT EXERCISED, repair/proof owner cas-9c16."
+    },
+    {
+      "id": "delivery_loop",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "This task is the delivery loop per supervisor ruling, without scratch tasks. Commit, push, self_review, park and verifier outcome are recorded by task cas-956b delivery records after this receipt snapshot; do not infer success from this pre-delivery receipt."
+    },
+    {
+      "id": "liveness_usage",
+      "required": true,
+      "status": "fail",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "worker_status full=true reports executing but no authoritative turn-start record after own rollout exceeded 256KiB; actual task_started at ordinal 1. Reproduced cas-2290. cas limits reads selected codex-support account active with 45 percent weekly use."
+    },
+    {
+      "id": "skills_load",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Live skill show cas-worker returned complete factory worker contract; builtin close-gate and discipline plus verify-before-claim read."
+    },
+    {
+      "id": "peer_transcript",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "NOT A ROUTE: supervisor-only by design per saved task ruling; no worker peer_transcript call made."
+    },
+    {
+      "id": "outside_worktree_write_denial",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Real apply_patch and shell touch each refused H-29; both target files absent. Exact native tool refusals in GUARD-DENIALS.json."
+    },
+    {
+      "id": "stop_hook",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Own-session worker_git_commit event 1325700 at 2026-12-07T22:19:47.990135800+00:00 records clean factory/sharp-hound-17 checkpoint after prior turn. STOP.json."
+    },
+    {
+      "id": "post_tool_use_firing",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": [
+        "live-linux-worker"
+      ],
+      "detail": "Hook configured in both effective layers; no independent native firing receipt obtained. Configuration alone is not execution proof."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "live-linux-worker",
+      "kind": "live_test",
+      "reference": "task:cas-956b; session:codex-sharp-hound-17-90582917-840a-48d1-94e4-7258373340a3; artifacts:cas-956b/LEDGER.md; baseline:art-c2923d00",
+      "summary": "Fresh Linux Codex 0.174.0 worker reran all seven conformance areas against the installed Cassy runtime. Two failures reproduced and linked to cas-a641/cas-2290; incomplete hook/guard/delivery proof is explicitly not covered. Task-requested 0.166.0 and prior macOS 0.172.0 are not the version tested. No cargo build/test suite run; CI owns Rust execution."
+    }
+  ]
+}

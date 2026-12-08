@@ -159,6 +159,8 @@ pub fn compare_version_to_pin(observed: &str, validated: &str) -> Option<std::cm
 
 const CODEX_0149_RECEIPT: &str = include_str!("../conformance/codex-cli-0.149.1-2026-08-25.json");
 const CODEX_0156_RECEIPT: &str = include_str!("../conformance/codex-cli-0.156.0-2026-09-23.json");
+const CODEX_0174_RECEIPT: &str =
+    include_str!("../conformance/codex-cli-0.174.0-linux-2026-12-07.json");
 const GROK_02114_RECEIPT: &str = include_str!("../conformance/grok-build-0.2.114-2026-07-30.json");
 const GROK_0105_RECEIPT: &str = include_str!("../conformance/grok-build-1.0.5-2026-08-25.json");
 const GROK_0140_RECEIPT: &str = include_str!("../conformance/grok-build-1.0.40-2026-09-23.json");
@@ -206,7 +208,7 @@ pub fn opencode_11823_token_plan_conformance_receipt()
 pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, serde_json::Error> {
     Ok(vec![
         claude_21337_conformance_receipt()?,
-        codex_0156_conformance_receipt()?,
+        serde_json::from_str(CODEX_0174_RECEIPT)?,
         grok_0140_conformance_receipt()?,
         opencode_11823_token_plan_conformance_receipt()?,
     ])

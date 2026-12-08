@@ -71,7 +71,7 @@ pub const FEATURES: &[Feature] = &[
         what: "project instructions and rules reach the worker at launch",
         cells: &[
             (Claude, by_receipt("rules_only_canary")),
-            (Codex, by_receipt("skills_agents_and_agents_md_discovery")),
+            (Codex, by_receipt("instructions")),
             (Grok, by_receipt("worker_role_rules")),
         ],
     },
@@ -81,7 +81,7 @@ pub const FEATURES: &[Feature] = &[
         cells: &[
             // Claude starts them behind tool search; Codex and Grok call them directly.
             (Claude, Cell::Gap("cas-2c0f")),
-            (Codex, by_receipt("mcp_cs_root_turn")),
+            (Codex, by_receipt("mcp_operations")),
             (Grok, by_receipt("persistent_mcp_discovery_and_namespace")),
         ],
     },
@@ -247,7 +247,7 @@ pub const FEATURES: &[Feature] = &[
         what: "an urgent message cancels the running turn and is delivered",
         cells: &[
             (Claude, by_receipt("urgent_esc_interrupt_and_inject")),
-            (Codex, by_receipt("interruption_resume_approval_continuity")),
+            (Codex, Cell::Gap("cas-bc7c")),
             (Grok, by_receipt("urgent_interrupt_redirect")),
         ],
     },

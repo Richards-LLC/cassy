@@ -264,7 +264,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     // cas-c706: the delivery selects no journey, so its own row is its changed-state cell. An
     // unrelated PASS on the same sweep cannot stand in for that row left not exercised.
     let error = receive_for(&owner.id, &source, &source, &[("M01", Some(walked.as_str())), (task.id.as_str(), None)]).unwrap_err();
-    assert!(error.starts_with("PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED") && error.contains(&format!("delivery {} selects no walk journey", task.id)), "{error}");
+    assert!(error.starts_with("PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED") && error.contains(&format!("walk_fallback_missing={}", task.id)), "{error}");
     // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
     // task; naming it records the receipt for every delivery the merge carries.
     let walk_receipt = receive_for(&owner.id, &source, &source, &[(task.id.as_str(), Some(walked.as_str()))]).unwrap();
@@ -489,7 +489,7 @@ fn walk_validate_holds_a_sweep_missing_a_matrix_frame_or_from_another_served_can
         // cas-c706: the matched journey's PASS and another row's PASS on the base sweep do not
         // stand in for the unmatched delivery's own changed-state cell.
         (validate_walk(&repo, &ledger_dir, &head, served, "M01", &keep, &keep),
-            "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED", "delivery cas-bare selects no walk journey"),
+            "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED", "walk_fallback_missing=cas-bare"),
         (walk("http://127.0.0.1:52392", &keep, &keep), "PRODUCTION_BATCH_QA_BUILD_MISMATCH", "walk/journey-a ran on"),
         (walk(served, &keep, &|report| report["build"]["sha256"] = "b".repeat(64).into()), "PRODUCTION_BATCH_QA_BUILD_MISMATCH", "walk/journey-a ran on"),
     ] {

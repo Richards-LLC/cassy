@@ -2,12 +2,42 @@ import { expect, test, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
+import { VIEW_NAMES } from "../../fixtures/fixture-names";
 import { PARTS, describeOffences, exceptionName, exceptions, specimenLooks, stillExcused, transitional, unresponsive } from "./theme-probe";
+
+// HUB-J10 step 16. Every view of the theme specimen page is rendered in the
+// default look and in the probe theme (fixtures/probe-theme.json), in both
+// schemes; an element that paints something and paints the same under the probe
+// theme ignores the theme, and the test names it. Exceptions live in
+// theme-probe-allowlist.json, each with a reason. The probe is red for any
+// component a theme cannot reach yet: that is what it is for.
 
 // One page load per look and view; the views share nothing, so they run apart.
 test.describe.configure({ mode: "parallel" });
 
+const SCHEMES = ["light", "dark"] as const;
 const specimenUrl = (view: string, scheme: string, themed: boolean) => `theme-specimen.html?view=${view}&scheme=${scheme}${themed ? "&theme=served" : "&chip=1"}`;
+
+for (const view of VIEW_NAMES) {
+  test(`HUB-J10 every element of ${view} follows an agent's theme`, async ({ page }) => {
+    const ignored: string[] = [];
+    for (const scheme of SCHEMES) {
+      const base = await specimenLooks(page, specimenUrl(view, scheme, false), false);
+      const themed = await specimenLooks(page, specimenUrl(view, scheme, true), true);
+      if (scheme === "light") {
+        // A view that stops showing the part it stands for would pass for want of anything to compare.
+        for (const [part, { selector, view: shown }] of Object.entries(PARTS)) {
+          if (shown !== view) continue;
+          const visible = await page.evaluate(sel => [...document.querySelectorAll(sel)].some(element =>
+            element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && element.getBoundingClientRect().height > 0), selector);
+          expect(visible, `${view} shows no visible ${part} (${selector})`).toBe(true);
+        }
+      }
+      ignored.push(...(await describeOffences(page, unresponsive(base, themed))).map(line => `${scheme}: ${line}`));
+    }
+    expect(ignored, `elements of ${view} that paint the same under the probe theme`).toEqual([]);
+  });
+}
 
 test("HUB-J10 the probe names an element that keeps its own colour", async ({ page }) => {
   // The reported case: an unread badge painted from a fixed colour instead of the theme's.

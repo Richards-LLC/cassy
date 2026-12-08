@@ -685,7 +685,8 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertEqual(list(lane['jobs']), ['full'])
         full = lane['jobs']['full']
         self.assertEqual(full['uses'], './.github/workflows/ci.yml')
-        self.assertNotIn('if', full)
+        self.assertTrue(self.gh_expr(full['if'], {'github.event.deleted': False}))
+        self.assertFalse(self.gh_expr(full['if'], {'github.event.deleted': True}))
         # GitHub validates every callee job, including jobs skipped on a lane.
         authority = {'none':0,'read':1,'write':2}
         for name,job in ci['jobs'].items():

@@ -31,6 +31,7 @@ permissions:
 jobs:
   full:
     name: Full lane
+    if: github.event.deleted != true
     permissions:
       # Reusable-workflow ceiling: GitHub validates even skipped queue jobs.
       # ci.yml defaults to read-only; its hosted rollup requests write access

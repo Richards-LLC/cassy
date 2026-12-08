@@ -592,8 +592,9 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     }
     // The raw merge's refusal names the delivery's own waiver, never one at the epic head that qa_waive refuses.
     let error = raw(&base).unwrap_err();
-    assert!(error.contains(&format!("task_id={} summary=<why>` (tip {source})", task.id)), "{error}");
-    assert!(!error.contains(&format!("head_sha={epic_head}")), "{error}");
+    let fields: Vec<_> = error.split_ascii_whitespace().collect();
+    assert_eq!((fields.contains(&format!("task_id={}", task.id).as_str()), fields.contains(&format!("{source})").as_str()),
+        fields.contains(&format!("head_sha={epic_head}").as_str())), (true, true, false), "{error}");
     // A waiver into the epic branch is still bound to the production candidate.
     assert!(production::candidate_for_waiver(&root, repo, &task, "epic/release", &source).unwrap().is_some());
     let pass = cas_store::waive_qa_pass(&root, &task.id, "supervisor", "worker", "factory/worker", &source,

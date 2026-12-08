@@ -11,26 +11,52 @@ use std::{
 };
 use toml_edit::{Decor, Item, RawString, Table, Value};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 pub(crate) struct ConfigRetirement {
     pub path: PathBuf,
-    #[serde(deserialize_with = "known_status")]
     pub status: &'static str,
     pub removed: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// A receipt read back from a refresh worker names one of the statuses
-/// `retire_config` writes; anything else is a corrupt receipt.
-fn known_status<'de, D: Deserializer<'de>>(deserializer: D) -> Result<&'static str, D::Error> {
-    let status = String::deserialize(deserializer)?;
-    ["unchanged", "missing", "planned", "repaired", "failed"]
-        .into_iter()
-        .find(|known| *known == status)
-        .ok_or_else(|| serde::de::Error::custom(format!("unknown config retirement status {status}")))
+/// A retirement read back from a refresh worker's receipt. `status` is a
+/// `&'static str`, which serde would borrow from the input, so it is read as a
+/// string and mapped to one of the statuses `retire_config` writes; any other
+/// is a corrupt receipt.
+impl<'de> Deserialize<'de> for ConfigRetirement {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        #[derive(Deserialize)]
+        struct Wire {
+            path: PathBuf,
+            status: String,
+            removed: Vec<String>,
+            #[serde(default)]
+            backup: Option<PathBuf>,
+            #[serde(default)]
+            error: Option<String>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        let status = ["unchanged", "missing", "planned", "repaired", "failed"]
+            .into_iter()
+            .find(|known| *known == wire.status)
+            .ok_or_else(|| {
+                D::Error::custom(format!(
+                    "unknown config retirement status {}",
+                    wire.status
+                ))
+            })?;
+        Ok(Self {
+            path: wire.path,
+            status,
+            removed: wire.removed,
+            backup: wire.backup,
+            error: wire.error,
+        })
+    }
 }
 
 /// Missing/current files cause no writes, including lock/backup creation.

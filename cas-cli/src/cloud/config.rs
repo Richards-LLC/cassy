@@ -1634,7 +1634,13 @@ impl CloudConfig {
         reject_fixture_cloud_write(path, self)?;
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| CasError::Other(format!("Failed to serialize cloud config: {e}")))?;
-        fs::write(path, content)?;
+        // cas-c738: the host-wide update refreshes several projects at once and
+        // each reads and rewrites the user-level `~/.cas/cloud.json`. Replace it
+        // whole, so a reader never sees a truncated login. The write goes to
+        // what a symlinked dotfile points at, so the link survives.
+        let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        crate::cli::integrate::fs::atomic_write(&target, &content)
+            .map_err(|e| CasError::Other(format!("Failed to write cloud config: {e:#}")))?;
         Ok(())
     }
 

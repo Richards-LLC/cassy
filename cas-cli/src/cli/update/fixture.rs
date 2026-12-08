@@ -200,6 +200,7 @@ pub(super) fn render(path: &Path, args: &UpdateArgs, cli: &Cli) -> anyhow::Resul
                     user_retired_toml: Vec::new(),
                     skipped_unregistered,
                     daemon_outcomes: Vec::new(),
+                    sweep_timing: Default::default(),
                 },
                 error,
                 Some(hub_restart),
@@ -236,6 +237,7 @@ fn receipt(project: &ProjectFixture) -> anyhow::Result<ProjectRefreshReceipt> {
         details,
         phase_details,
         documents: Vec::new(),
+        timings: Default::default(),
     })
 }
 

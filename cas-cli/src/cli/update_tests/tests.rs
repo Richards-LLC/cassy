@@ -910,6 +910,7 @@ fn project_table_plain_uses_phase_glyphs_and_compact_project_names() {
         cloud: ProjectPhase::Failed("timeout".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: Vec::new(),
     }];
 
@@ -943,6 +944,7 @@ fn non_ok_phase_details_include_phase_summary_when_capture_is_empty() {
         cloud: ProjectPhase::Warning("12 queued".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, String::new()),
             (true, String::new()),
@@ -971,6 +973,7 @@ fn cloud_warning_summary_stays_under_the_non_ok_project_row() {
         cloud: ProjectPhase::Warning("4 queued".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, String::new()),
             (true, String::new()),
@@ -1519,6 +1522,8 @@ fn post_swap_mode_is_a_terminal_update_path() {
         from: Some("3.7.7".to_owned()),
         refresh_receipt: None,
         render_fixture: None,
+        refresh_project: None,
+        project_receipt: None,
     };
     let cli = Cli {
         json: true,
@@ -1808,6 +1813,7 @@ fn refresh_receipt_records_partial_failure_before_refresh_returns_error() {
         cloud: ProjectPhase::Failed("cloud sync: project registration missing".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: Vec::new(),
     }];
     let receipt = project_refresh_receipt_json(
@@ -2131,6 +2137,8 @@ fn update_test_args() -> UpdateArgs {
         from: None,
         refresh_receipt: None,
         render_fixture: None,
+        refresh_project: None,
+        project_receipt: None,
     }
 }
 
@@ -2549,6 +2557,7 @@ fn skipped_phases_print_no_details_block_snapshot_cas_8030() {
         cloud: ProjectPhase::Skipped("not cloud-linked".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, "[OK] Migrations current".to_owned()),
             (false, "[SKIP] membership: not cloud-linked".to_owned()),
@@ -2566,6 +2575,7 @@ fn skipped_phases_print_no_details_block_snapshot_cas_8030() {
         cloud: ProjectPhase::Ok("synced".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![
             (true, "[OK] Migrations current".to_owned()),
             (false, "[WARN] search index: index busy, retry later".to_owned()),
@@ -2609,6 +2619,7 @@ fn dry_run_planned_phases_keep_their_details_block_cas_937a() {
         cloud: ProjectPhase::Skipped("dry run".to_owned()),
         details: String::new(),
         documents: Vec::new(),
+        timings: Default::default(),
         phase_details: vec![(
             false,
             "[DRY RUN] migration: would apply 2 migrations\n".to_owned(),

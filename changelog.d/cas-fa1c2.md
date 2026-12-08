@@ -1,3 +1,0 @@
-### Fixed — Factory
-
-- **macOS factories build candidates again** — Was: on macOS every candidate request was refused with "queued candidate builds need Linux bubblewrap isolation", so no worker could get a build to walk and the pre-merge gate that wants a real-app walk of the candidate could never be met; every merge was done by hand. Now: macOS builds queued candidates in a Seatbelt sandbox that hides the same Neon and Vercel credential stores bubblewrap hides, and a timed-out, interrupted or finished build leaves nothing running, including detached npm and Cargo sessions and processes whose parent already exited. A host with no usable sandbox is still refused, with the reason.

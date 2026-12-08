@@ -3572,6 +3572,53 @@ bug_families:
       or endless full pulls.
     tasks: [cas-6c8b]
     journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]
+  dialog-close-form-collapse:
+    title: A dialog's close button sits in a form the shared dialog form rule squeezes to a sliver
+    statement: >-
+      The shared `dialog form` rule makes every dialog form a zero-intrinsic-width
+      grid scroller with side padding. A native close form (method="dialog") that
+      holds one button inside a flex header is not a field form, yet a rule of the
+      same specificity written earlier loses to it, so the form collapses to a few
+      pixels and clips the 44px close button to a sliver. The journey measures the
+      button's rendered box and hit-tests it at 1440, 390 and 320, in both schemes
+      and a showcase theme, rather than reading its label.
+    tasks: [cas-36af]
+    journeys: [HUB-J12]
+  header-live-before-attach:
+    title: A conversation's header reads Live before its attach, so a command sent then is refused with no frame
+    statement: >-
+      Opening a conversation loads its status and lease before it attaches, and
+      until the attach records a state the header shows the machine's Live. Only
+      the session's welcome offers commands, so an Enter on a ! or slash command in
+      that gap is refused. A journey that sends a command waits for the attach
+      itself, then for Live.
+    tasks: [cas-b8cc]
+    journeys: [HUB-J27]
+  install-leaves-busy-supervisor-updating:
+    title: An install leaves a supervisor that is always mid-turn on the old Cassy server, and Commander reads Updating for the whole window
+    statement: >-
+      The MCP front refuses to swap a backend whose tool schemas changed, which
+      nearly every release does, and nothing reconnected a Claude supervisor's
+      Cassy MCP after an install. A supervisor that never idles for a Reload Cassy
+      click kept the old server, so the machine line, the fleet line and the row
+      read "updating" until the update window ended. The factory daemon now types
+      the reconnect at the supervisor's turn boundary, once per installed build;
+      once the install is over Commander names a supervisor still behind.
+    tasks: [cas-cc14]
+    journeys: [HUB-J27]
+  production-walk-asset-root:
+    title: Production QA walks bind the project's configured asset root, not only Commander's hub-web/dist
+    tasks: [cas-9a64]
+    journeys: [FACTORY-MERGE, FACTORY-QA-RECEIPT]
+  specimen-wall-clock-tree:
+    title: The theme specimen renders a different tree depending on the time of day
+    statement: >-
+      Specimen fixtures stamp turns at fixed hours of today, and a stamp ahead of
+      now adds a clock-ahead hint. Every specimen load the themeability probe
+      compares reads one fixed page instant, so the default and themed looks
+      render the same elements whatever the wall clock reads.
+    tasks: [cas-b8cc]
+    journeys: [HUB-J10]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

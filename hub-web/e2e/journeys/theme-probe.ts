@@ -218,7 +218,12 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
     for (const preview of document.querySelectorAll("commander-media-preview")) {
       for (let box = preview.parentElement; box; box = box.parentElement) if (box.scrollHeight > box.clientHeight && !scrolled.has(box)) scrolled.set(box, box.scrollTop + box.clientHeight >= box.scrollHeight - 1 ? Infinity : box.scrollTop);
       preview.scrollIntoView({ block: "center" });
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // cas-b8cc: a preview whose image fails shows its broken glyph only after the image errors and a probe fetch answers,
+      // which can outlast a quiet spell: wait until it ends (failed, waiting, or ready with every image decoded).
+      // A preview the fixture never answers stays loading; it reads the same under both looks, so the wait gives up after 5 s.
+      const ended = (box: HTMLElement) => box.dataset.previewState === "failed" || box.dataset.previewState === "waiting"
+        || box.dataset.previewState === "ready" && [...box.querySelectorAll("img")].every(image => image.complete && image.naturalWidth > 0);
+      for (let tick = 0; tick < 100 && !ended(preview as HTMLElement); tick += 1) await new Promise(resolve => setTimeout(resolve, 50));
     }
     for (const [box, top] of scrolled) box.scrollTop = top === Infinity ? box.scrollHeight : top;
     await settle();

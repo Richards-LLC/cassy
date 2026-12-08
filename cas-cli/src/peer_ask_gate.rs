@@ -25,6 +25,9 @@ pub(crate) const OVERRIDE_MARKER: &str = "PEER ASK OVERRIDE";
 pub(crate) struct MergeSubject {
     pub(crate) task_id: Option<String>,
     pub(crate) pr: Option<u64>,
+    /// The PR's head branch, when known: with the PR number it names the
+    /// delivery a merge integrates when no task is named.
+    pub(crate) branch: Option<String>,
     /// A PR merge whose number could not be resolved: every explicitly scoped
     /// hold applies (fail closed).
     pub(crate) any_pr: bool,
@@ -101,7 +104,6 @@ pub(crate) fn merge_refusal(
     merge_refusal_with_overrides(cas_root, supervisor_agent_id, supervisor_name, operator_session, subject, &mut Vec::new())
 }
 
-// gate-audit[override_reason]: bypass G-95 An operator note authorizes merging despite an unresolved ask.
 pub(crate) fn merge_refusal_with_overrides(
     cas_root: &Path,
     supervisor_agent_id: &str,
@@ -110,13 +112,29 @@ pub(crate) fn merge_refusal_with_overrides(
     subject: &MergeSubject,
     accepted_override_codes: &mut Vec<&'static str>,
 ) -> Option<String> {
+    merge_refusal_with_owner(
+        cas_root, supervisor_agent_id, supervisor_name, operator_session, subject, accepted_override_codes,
+        &|assignee| live_foreign_owner(cas_root, supervisor_agent_id, assignee),
+    )
+}
+
+// gate-audit[override_reason]: bypass G-95 An operator note authorizes merging despite an unresolved ask.
+fn merge_refusal_with_owner(
+    cas_root: &Path,
+    supervisor_agent_id: &str,
+    supervisor_name: &str,
+    operator_session: Option<&str>,
+    subject: &MergeSubject,
+    accepted_override_codes: &mut Vec<&'static str>,
+    owner: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     if subject.task_id.is_none() && subject.pr.is_none() && !subject.any_pr {
         return None;
     }
-    if let Some(refusal) = subject.task_id.as_deref().and_then(|id| {
-        let task = crate::store::open_task_store(cas_root).ok()?.get(id).ok()?;
-        foreign_delivery_refusal(cas_root, supervisor_agent_id, &task)
-    }) {
+    if let Some(refusal) = merged_deliveries(cas_root, subject)
+        .iter()
+        .find_map(|task| foreign_delivery_refusal_with(cas_root, task, owner))
+    {
         return Some(refusal);
     }
     let asks = crate::cloud::peer_mailbox::open_asks(cas_root, supervisor_agent_id, ASK_WINDOW_SECS);
@@ -143,6 +161,27 @@ pub(crate) fn merge_refusal_with_overrides(
         ));
     }
     None
+}
+
+/// The deliveries a merge integrates: the named task, else the open assigned
+/// tasks the PR binds by its recorded number or its head branch, the way the
+/// QA merge guard binds them.
+fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
+    let Ok(store) = crate::store::open_task_store(cas_root) else { return Vec::new(); };
+    if let Some(id) = subject.task_id.as_deref() {
+        return store.get(id).into_iter().collect();
+    }
+    store.list(None).unwrap_or_default().into_iter()
+        .filter(|task| task.assignee.is_some() && task.status != cas_types::TaskStatus::Closed)
+        .filter(|task| {
+            subject.pr.is_some_and(|pr| task.deliverables.delivery_pr_number == Some(pr))
+                || subject.branch.as_deref().is_some_and(|branch| {
+                    let implementer = crate::qa_pass::delivery_implementer(cas_root, task);
+                    let worker = implementer.strip_prefix("factory/").unwrap_or(implementer.as_str());
+                    crate::qa_pass::delivery_branch(task, &[], worker, |candidate| candidate == branch) == branch
+                })
+        })
+        .collect()
 }
 
 /// The account behind `assignee` when it is another member of the team: an
@@ -209,7 +248,8 @@ fn foreign_delivery_refusal_with(
 
 /// A supervisor's raw `gh pr merge`: every merge in `command` resolves to
 /// its PR the way the QA merge guard does; an unresolvable merge is held by
-/// every explicitly scoped hold.
+/// every explicitly scoped hold. Whether or not an ask is open, a PR whose
+/// delivery is another user's agent's needs the operator's decision (cas-bb45).
 #[cfg(test)]
 pub(crate) fn github_merge_refusal(
     cas_root: &Path,
@@ -231,21 +271,33 @@ pub(crate) fn github_merge_refusal_with_overrides(
     operator_session: Option<&str>,
     accepted_override_codes: &mut Vec<&'static str>,
 ) -> Option<String> {
-    let merges = crate::qa_pass::github_gate::github_merges_in(command);
-    if merges.is_empty()
-        || crate::cloud::peer_mailbox::open_asks(cas_root, supervisor_agent_id, ASK_WINDOW_SECS).is_empty()
-    {
-        return None;
-    }
-    merges
+    github_merge_refusal_with_owner(
+        cas_root, cwd, command, supervisor_agent_id, supervisor_name, operator_session, accepted_override_codes,
+        &|assignee| live_foreign_owner(cas_root, supervisor_agent_id, assignee),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn github_merge_refusal_with_owner(
+    cas_root: &Path,
+    cwd: &Path,
+    command: &str,
+    supervisor_agent_id: &str,
+    supervisor_name: &str,
+    operator_session: Option<&str>,
+    accepted_override_codes: &mut Vec<&'static str>,
+    owner: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    crate::qa_pass::github_gate::github_merges_in(command)
         .iter()
         .find_map(|merge| {
+            let branch = crate::qa_pass::github_gate::merge_head_branch(cwd, merge);
             let subject = match crate::qa_pass::github_gate::merge_pr_number(cwd, merge) {
-                Ok(pr) => MergeSubject { task_id: None, pr: Some(pr), any_pr: false },
-                Err(_) => MergeSubject { task_id: None, pr: None, any_pr: true },
+                Ok(pr) => MergeSubject { task_id: None, pr: Some(pr), branch, any_pr: false },
+                Err(_) => MergeSubject { task_id: None, pr: None, branch, any_pr: true },
             };
             let mut accepted = Vec::new();
-            let refusal = merge_refusal_with_overrides(cas_root, supervisor_agent_id, supervisor_name, operator_session, &subject, &mut accepted);
+            let refusal = merge_refusal_with_owner(cas_root, supervisor_agent_id, supervisor_name, operator_session, &subject, &mut accepted, owner);
             if !accepted.is_empty() { accepted_override_codes.push("H-26"); }
             refusal
         })
@@ -325,14 +377,14 @@ mod tests {
         sent_ask(&conn, "ask-4251", "CAS_MERGE_HOLD {\"pr\":4251}\nCan you review PR #4251?");
         let merge = |pr| {
             merge_refusal(&root, "sup-soundwave", "cosmic-shark-29", Some("gabber-factory"),
-                &MergeSubject { task_id: None, pr: Some(pr), any_pr: false })
+                &MergeSubject { pr: Some(pr), ..Default::default() })
         };
 
         let refused = merge(4249).expect("open ask holds its PR");
         assert!(refused.contains("ask-4249"), "{refused}");
         assert!(merge(4250).is_none(), "an ask about another PR holds nothing");
         assert!(
-            merge_refusal(&root, "sup-other", "other", None, &MergeSubject { task_id: None, pr: Some(4249), any_pr: false }).is_none(),
+            merge_refusal(&root, "sup-other", "other", None, &MergeSubject { pr: Some(4249), ..Default::default() }).is_none(),
             "only the merging supervisor's own asks hold its merge"
         );
 
@@ -376,10 +428,9 @@ mod tests {
         (env, temp, root, conn)
     }
 
-    #[test]
-    fn another_users_delivery_needs_the_operators_decision_cas_bb45() {
-        let (_env, _temp, root, _conn) = fixture();
-        let tasks = crate::store::open_task_store(&root).unwrap();
+    /// A delivery task under an epic, assigned to `daring-kestrel-83`.
+    fn foreign_lane(root: &std::path::Path) -> (std::sync::Arc<dyn cas_store::TaskStore>, cas_types::Task, cas_types::Task) {
+        let tasks = crate::store::open_task_store(root).unwrap();
         let mut epic = cas_types::Task::new("cas-bb45-epic".into(), "epic".into());
         epic.task_type = cas_types::TaskType::Epic;
         let mut task = cas_types::Task::new("cas-bb45-task".into(), "delivery".into());
@@ -389,13 +440,54 @@ mod tests {
         tasks.add_dependency(&cas_types::Dependency::new(
             task.id.clone(), epic.id.clone(), cas_types::DependencyType::ParentChild,
         )).unwrap();
-        let realbuddy = |agent: &str| (agent == "daring-kestrel-83").then(|| "realbuddy@example.com".to_string());
+        (tasks, epic, task)
+    }
+
+    fn realbuddy(agent: &str) -> Option<String> {
+        (agent == "daring-kestrel-83").then(|| "realbuddy@example.com".to_string())
+    }
+
+    #[test]
+    fn another_users_delivery_needs_the_operators_decision_cas_bb45() {
+        let (_env, _temp, root, _conn) = fixture();
+        let (tasks, epic, task) = foreign_lane(&root);
 
         assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_some());
         assert!(foreign_delivery_refusal_with(&root, &task, |_| None).is_none());
 
         crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
         assert!(foreign_delivery_refusal_with(&root, &task, realbuddy).is_none());
+    }
+
+    /// The raw merge reaches the ownership guard through its PR with no open
+    /// ask and no task id: by the head branch the PR is built from, or by the
+    /// PR number the delivery recorded.
+    #[test]
+    fn a_raw_merge_of_another_users_pr_needs_the_operators_decision_cas_bb45() {
+        let (mut env, temp, root, _conn) = fixture();
+        let (tasks, epic, mut task) = foreign_lane(&root);
+        let gh = temp.path().join("fake-gh");
+        let stub = |head: &str| crate::test_paths::warm_stub(&gh, &format!(
+            "#!/bin/sh\nprintf '%s' '{{\"number\":4300,\"headRefName\":\"{head}\",\"headRefOid\":\"abc\"}}'\n"));
+        stub("factory/daring-kestrel-83");
+        env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
+        let merge = |command: &str, owner: &dyn Fn(&str) -> Option<String>| github_merge_refusal_with_owner(
+            &root, temp.path(), command, "sup-soundwave", "cosmic-shark-29", None, &mut Vec::new(), owner);
+
+        for command in ["gh pr merge 4300 --merge", "gh pr merge factory/daring-kestrel-83 --merge"] {
+            let refused = merge(command, &realbuddy).unwrap_or_else(|| panic!("{command} must be held"));
+            assert!(refused.contains("ANOTHER USER'S DELIVERY") && refused.contains(&task.id), "{refused}");
+        }
+        assert!(merge("gh pr merge 4300 --merge", &|_| None).is_none(), "an agent of the supervisor's own account merges freely");
+
+        stub("feature/unrelated");
+        assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "a PR no delivery binds is not another user's");
+        task.deliverables.delivery_pr_number = Some(4300);
+        tasks.update(&task).unwrap();
+        assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_some(), "the recorded PR number binds the delivery");
+
+        crate::recovery_decision::record(&root, tasks.as_ref(), &epic.id, "RealBuddy's lane is approved", chrono::Utc::now()).unwrap();
+        assert!(merge("gh pr merge 4300 --merge", &realbuddy).is_none(), "the operator's decision releases it");
     }
 
     fn pr_merge(root: &std::path::Path, sender: &str, pr: u64) -> Option<String> {
@@ -573,7 +665,7 @@ mod tests {
             let sender = format!("scope-supervisor-{index}");
             sent_ask_from(&conn, &sender, &format!("scope-ask-{index}"), body);
             let refusal = merge_refusal(&root, &sender, "cosmic-shark-29", None,
-                &MergeSubject { task_id: Some("cas-dc36".into()), pr, any_pr });
+                &MergeSubject { task_id: Some("cas-dc36".into()), pr, any_pr, ..Default::default() });
             assert_eq!(refusal.is_some(), holds, "case={index}, refusal={refusal:?}");
         }
     }

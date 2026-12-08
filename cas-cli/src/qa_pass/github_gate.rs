@@ -416,6 +416,19 @@ pub fn merge_pr_number(cwd: &Path, merge: &GithubMerge) -> Result<u64, String> {
         .ok_or_else(|| "`gh pr view` returned no PR number".to_string())
 }
 
+/// The head branch of the PR a raw merge targets: named by the command, the
+/// checked-out branch, or looked up from its number.
+pub fn merge_head_branch(cwd: &Path, merge: &GithubMerge) -> Option<String> {
+    match &merge.selector {
+        MergeSelector::Branch(branch) => Some(branch.clone()),
+        MergeSelector::CurrentBranch => git_output(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        MergeSelector::Number(number) => {
+            gh_pr_head(cwd, merge.repo.as_deref(), Some(&number.to_string())).ok().map(|head| head.branch)
+        }
+        MergeSelector::Unresolvable(_) => None,
+    }
+}
+
 /// Look the PR up with `gh pr view`; the error says why it could not be.
 fn gh_pr_head(cwd: &Path, repo: Option<&str>, selector: Option<&str>) -> Result<PrHead, String> {
     let mut command = Command::new(gh_bin());

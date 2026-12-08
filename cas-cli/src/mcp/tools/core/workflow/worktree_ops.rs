@@ -4488,7 +4488,7 @@ impl CasCore {
             agent.as_ref().map(|agent| agent.name.as_str()).unwrap_or(caller.as_str()),
             agent.as_ref().and_then(|agent| agent.factory_session.as_deref()),
             &crate::peer_ask_gate::MergeSubject {
-                task_id: task_id.map(str::to_string), pr, any_pr: false,
+                task_id: task_id.map(str::to_string), pr, ..Default::default()
             },
             accepted_override_codes,
         )

@@ -281,7 +281,6 @@ pub use verification_store::{
     unlaunched_pending_verification_dispatches,
     extend_verification_dispatch_deadline,
     get_latest_verification_dispatch, get_latest_verification_dispatch_with_conn,
-    get_latest_verification_dispatch_including_self_review, verification_dispatch_is_self_review,
     get_verification_dispatch, get_verification_dispatch_with_conn, get_verification_for_dispatch,
     get_verification_for_dispatch_with_conn,
     has_active_verification_dispatch, import_peer_premerge_verification, premerge_repair_amended, verification_dispatch_is_stale, inspect_bound_server_verifier_handoff,

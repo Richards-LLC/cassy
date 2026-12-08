@@ -8687,14 +8687,6 @@ impl CasCore {
                     let mut parking = task.clone();
                     let park_anchor = anchor.clone();
 
-                    if let Some(source) = park_anchor.as_deref() {
-                        if let Some(receipt) = crate::mcp::tools::core::workflow::premerge_verification::self_review::park_advisory(
-                            self, &task, source, req.reason.as_deref().unwrap_or_default(),
-                        ) {
-                            close_notes.record(&mut parking, &receipt);
-                        }
-                    }
-
                     if let Some(refusal) = conflict_refusal {
                         if task.status == TaskStatus::AwaitingMerge
                             && !task.deliverables.merge_conflicted
@@ -11163,12 +11155,6 @@ impl CasCore {
                     parking.deliverables.factory_branch_anchor = None;
                     parking.deliverables.historical_factory_branch_anchors.clear();
                     parking.deliverables.parked_branch = None;
-                } else if let Some(source) = parking.deliverables.factory_branch_anchor.as_deref()
-                    && let Some(receipt) = crate::mcp::tools::core::workflow::premerge_verification::self_review::park_advisory(
-                        self, &task, source, req.reason.as_deref().unwrap_or_default(),
-                    )
-                {
-                    close_notes.record(&mut parking, &receipt);
                 }
                 let message = format!("PARKED {}; awaiting the train owner's review.", task.id);
                 self.park_task_awaiting_merge(
@@ -47922,6 +47908,3 @@ mod g61_family_close_tests;
 #[path = "close_ops/merge_only_delivery_tests.rs"]
 mod merge_only_delivery_tests;
 
-#[cfg(test)]
-#[path = "close_ops/worker_self_review_tests.rs"]
-mod worker_self_review_tests;

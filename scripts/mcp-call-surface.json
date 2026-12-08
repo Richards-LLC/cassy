@@ -709,7 +709,6 @@
         "qa_request",
         "qa_status",
         "qa_waive",
-        "self_review",
         "shadow",
         "show"
       ],

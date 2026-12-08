@@ -185,12 +185,7 @@ pub(super) fn automatic_merge_pending(conn: &Connection, task: &str, head: &str)
             AND CASE WHEN json_valid(d.repository_proof) THEN
               EXISTS(SELECT 1 FROM json_each(d.repository_proof,'$.anchor_commits') WHERE value=?2) ELSE 0 END",
     )?;
-    for id in statement.query_map(params![task, head], |row| row.get::<_, String>(0))? {
-        if !crate::verification_store::self_review_with_conn(conn, &id?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(statement.exists(params![task, head])?)
 }
 
 #[cfg(test)]

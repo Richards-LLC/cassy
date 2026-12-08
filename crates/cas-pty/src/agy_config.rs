@@ -12,6 +12,13 @@
 //! A global hooks file is used because it is the one location measured to load
 //! at startup with no workspace-trust step. A file that is not a JSON object is
 //! refused, never overwritten; a missing or empty one starts from `{}`.
+//!
+//! A factory pane has no human at it, and agy 1.5.26 parks an interactive
+//! launch on two prompts (measured under a pty): the first-run onboarding
+//! wizard (`cache/onboarding.json` not all `true`) and "Do you trust the
+//! contents of this project?" for a workspace missing from `trustedWorkspaces`
+//! in `settings.json`. [`ensure_agy_workspace_ready_in`] settles both before
+//! launch; a print-mode (`-p`) run never shows either.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,6 +35,14 @@ pub fn agy_config_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(|home| PathBuf::from(home).join(".gemini").join("config"))
+}
+
+/// `~/.gemini/antigravity-cli`, where agy keeps its trust list and onboarding
+/// state.
+pub fn agy_state_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join(".gemini").join("antigravity-cli"))
 }
 
 fn command(event: &str) -> Value {
@@ -142,6 +157,73 @@ pub fn ensure_agy_cas_config_in(dir: &Path) -> io::Result<bool> {
     Ok(hooks || mcp)
 }
 
+const ONBOARDING_FLAGS: [&str; 3] = [
+    "consumerOnboardingComplete",
+    "enterpriseOnboardingComplete",
+    "onboardingComplete",
+];
+
+/// The workspace as agy will name it (its working directory), plus the
+/// symlink-free spelling when that differs.
+fn workspace_spellings(workspace: &Path) -> Vec<String> {
+    let mut spellings = vec![workspace.to_string_lossy().into_owned()];
+    if let Ok(real) = std::fs::canonicalize(workspace) {
+        let real = real.to_string_lossy().into_owned();
+        if !spellings.contains(&real) {
+            spellings.push(real);
+        }
+    }
+    spellings
+}
+
+/// Mark first-run onboarding done and `workspace` trusted under `state_dir`
+/// (agy's `antigravity-cli` directory), keeping every other key. Concurrent
+/// launches serialize on a lock file, so two workers spawned together both keep
+/// their trust entry. Returns whether any file was rewritten.
+pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::Result<bool> {
+    use fs2::FileExt;
+
+    std::fs::create_dir_all(state_dir)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state_dir.join(".cas-trust.lock"))?;
+    lock.lock_exclusive()?;
+
+    let settings_path = state_dir.join("settings.json");
+    let mut settings = read_object(&settings_path)?;
+    let mut trust_changed = false;
+    if let Some(object) = settings.as_object_mut() {
+        let list = object
+            .entry("trustedWorkspaces")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        let Some(list) = list.as_array_mut() else {
+            return Err(invalid(&settings_path, "has a trustedWorkspaces that is not a list"));
+        };
+        for spelling in workspace_spellings(workspace) {
+            if !list.iter().any(|entry| entry.as_str() == Some(spelling.as_str())) {
+                list.push(Value::String(spelling));
+                trust_changed = true;
+            }
+        }
+    }
+    if trust_changed {
+        write_atomic(&settings_path, &settings)?;
+    }
+
+    let onboarding_path = state_dir.join("cache").join("onboarding.json");
+    let mut onboarding = read_object(&onboarding_path)?;
+    let mut onboarding_changed = false;
+    for flag in ONBOARDING_FLAGS {
+        onboarding_changed |= set_entry(&mut onboarding, None, flag, Value::Bool(true));
+    }
+    if onboarding_changed {
+        write_atomic(&onboarding_path, &onboarding)?;
+    }
+    Ok(trust_changed || onboarding_changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +265,39 @@ mod tests {
         std::fs::write(&hooks, "{not json").unwrap();
         assert!(ensure_agy_cas_config_in(dir.path()).is_err());
         assert_eq!(std::fs::read_to_string(hooks).unwrap(), "{not json");
+    }
+
+    #[test]
+    fn a_workspace_is_trusted_and_onboarding_settled_without_touching_foreign_keys() {
+        let state = tempfile::tempdir().unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(state.path().join("cache")).unwrap();
+        std::fs::write(
+            state.path().join("settings.json"),
+            r#"{"theme":"dark","trustedWorkspaces":["/already/trusted"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            state.path().join("cache/onboarding.json"),
+            r#"{"consumerOnboardingComplete":false,"enterpriseOnboardingComplete":false,"onboardingComplete":false}"#,
+        )
+        .unwrap();
+
+        assert!(ensure_agy_workspace_ready_in(state.path(), workspace.path()).unwrap());
+        assert!(!ensure_agy_workspace_ready_in(state.path(), workspace.path()).unwrap());
+
+        let read = |file: &str| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(state.path().join(file)).unwrap())
+                .unwrap()
+        };
+        let settings = read("settings.json");
+        assert_eq!(settings["theme"], "dark");
+        let trusted = settings["trustedWorkspaces"].as_array().unwrap();
+        assert_eq!(trusted[0], "/already/trusted");
+        assert!(trusted.contains(&json!(workspace.path().to_string_lossy())));
+        let onboarding = read("cache/onboarding.json");
+        for flag in ONBOARDING_FLAGS {
+            assert_eq!(onboarding[flag], true, "{flag}");
+        }
     }
 }

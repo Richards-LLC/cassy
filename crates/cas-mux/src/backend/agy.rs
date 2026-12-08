@@ -81,12 +81,18 @@ impl Backend for Agy {
         config
     }
 
-    fn prepare_workdir(&self, _cwd: &Path, _config_dir: Option<&str>) -> Result<()> {
+    fn prepare_workdir(&self, cwd: &Path, _config_dir: Option<&str>) -> Result<()> {
         // Guards are Cassy's fail-closed boundary; an agy worker with no hook
         // group installed runs ungoverned, so a failed install refuses launch.
         let dir = cas_pty::agy_config_dir()
             .ok_or_else(|| Error::pty("refusing to launch agy: HOME is not set"))?;
         cas_pty::ensure_agy_cas_config_in(&dir)
+            .map_err(|error| Error::pty(format!("refusing to launch agy: {error}")))?;
+        // A pane with no human parks on agy's onboarding and workspace-trust
+        // prompts, so both are settled before launch.
+        let state = cas_pty::agy_state_dir()
+            .ok_or_else(|| Error::pty("refusing to launch agy: HOME is not set"))?;
+        cas_pty::ensure_agy_workspace_ready_in(&state, cwd)
             .map_err(|error| Error::pty(format!("refusing to launch agy: {error}")))?;
         Ok(())
     }

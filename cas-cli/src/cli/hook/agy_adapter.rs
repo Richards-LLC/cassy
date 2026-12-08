@@ -22,10 +22,29 @@ fn lift(fields: &mut Map<String, Value>, from: &str, to: &str) {
     }
 }
 
+/// agy dispatches every MCP tool as `call_mcp_tool{ServerName, ToolName,
+/// Arguments}`; the MCP gates (worker-denied servers, `factory`/`coordination`
+/// actions, `mcp_execute` dispatch) match Claude's `mcp__<server>__<tool>` with
+/// the tool's own arguments as its input. `Arguments` is an object in the hook
+/// payload and a JSON string in the transcript, so a string is parsed.
+fn mcp_call(args: &Value) -> Option<(String, Value)> {
+    let server = args.get("ServerName")?.as_str()?;
+    let tool = args.get("ToolName")?.as_str()?;
+    let arguments = match args.get("Arguments") {
+        Some(Value::String(text)) => {
+            serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.clone()))
+        }
+        Some(other) => other.clone(),
+        None => json!({}),
+    };
+    Some((format!("mcp__{server}__{tool}"), arguments))
+}
+
 /// An agy hook payload as the Claude-shaped JSON `HookInput` deserializes.
 /// `toolCall.{name,args,id}` become `tool_name`/`tool_input`/`tool_use_id`
 /// (`tool_alias` maps agy's `run_command`/`write_file` and their `CommandLine`/
-/// `Path` keys onto the tools the guards judge), `conversationId` is the
+/// `Path` keys onto the tools the guards judge, and a `call_mcp_tool` becomes
+/// the `mcp__<server>__<tool>` call it dispatches), `conversationId` is the
 /// session and a non-empty PostToolUse `error` is the tool response.
 pub(super) fn to_claude_input(text: &str) -> anyhow::Result<String> {
     let Value::Object(mut fields) =
@@ -36,7 +55,13 @@ pub(super) fn to_claude_input(text: &str) -> anyhow::Result<String> {
     lift(&mut fields, "conversationId", "session_id");
     lift(&mut fields, "modelName", "model");
     lift(&mut fields, "continuationActive", "stop_hook_active");
-    if let Some(Value::Object(call)) = fields.remove("toolCall") {
+    if let Some(Value::Object(mut call)) = fields.remove("toolCall") {
+        if call.get("name").and_then(Value::as_str) == Some("call_mcp_tool")
+            && let Some((name, arguments)) = call.get("args").and_then(mcp_call)
+        {
+            call.insert("name".to_string(), Value::String(name));
+            call.insert("args".to_string(), arguments);
+        }
         for (from, to) in [
             ("name", "tool_name"),
             ("args", "tool_input"),
@@ -156,10 +181,10 @@ mod tests {
         env.set("CAS_AGENT_ROLE", "worker");
         env.set("CAS_AGENT_NAME", "lively-puma-3");
         env.set("CAS_CLONE_PATH", &worktree);
-        let decide = |target: &std::path::Path| {
+        let decide_call = |tool_call: Value| {
             let payload = json!({
                 "hookEventName": "PreToolUse", "conversationId": "c-1", "cwd": worktree,
-                "toolCall": {"id": "t", "name": "write_file", "args": {"Path": target, "Content": "x"}},
+                "toolCall": tool_call,
             });
             let mut input: HookInput =
                 serde_json::from_str(&to_claude_input(&payload.to_string()).unwrap()).unwrap();
@@ -171,10 +196,37 @@ mod tests {
             .unwrap();
             project_output("PreToolUse", &output)
         };
+        let decide = |target: &std::path::Path| {
+            decide_call(json!({"id": "t", "name": "write_file", "args": {"Path": target, "Content": "x"}}))
+        };
         let denied = decide(&home.join("agy-denied-probe.txt"));
         assert_eq!(denied["decision"], "deny", "{denied}");
         assert!(!denied["reason"].as_str().unwrap().is_empty(), "{denied}");
         assert_eq!(decide(&worktree.join("src/new.rs"))["decision"], "allow");
+
+        // agy sends every MCP call as `call_mcp_tool`; a worker's call to an
+        // operator-authenticated server is refused by name, Cassy's own passes.
+        let mcp = |server: &str, tool: &str, arguments: Value| {
+            decide_call(json!({"id": "t", "name": "call_mcp_tool",
+                "args": {"ServerName": server, "ToolName": tool, "Arguments": arguments}}))
+        };
+        assert_eq!(mcp("vercel", "deploy", json!({}))["decision"], "deny");
+        assert_eq!(mcp("cas", "task", json!({"action": "mine"}))["decision"], "allow");
+    }
+
+    #[test]
+    fn an_mcp_call_reaches_the_guards_as_its_server_tool_and_arguments() {
+        for arguments in [json!({"action": "close"}), json!(r#"{"action":"close"}"#)] {
+            let payload = json!({
+                "hookEventName": "PreToolUse", "conversationId": "c-1",
+                "toolCall": {"id": "t", "name": "call_mcp_tool",
+                    "args": {"ServerName": "cas", "ToolName": "task", "Arguments": arguments}},
+            });
+            let input: HookInput =
+                serde_json::from_str(&to_claude_input(&payload.to_string()).unwrap()).unwrap();
+            assert_eq!(input.tool_name.as_deref(), Some("mcp__cas__task"));
+            assert_eq!(input.tool_input.unwrap()["action"], "close");
+        }
     }
 
     #[test]

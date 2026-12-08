@@ -32,14 +32,17 @@ pub(crate) fn pushed_continuation(repo: &std::path::Path, task: &Task) -> Option
 }
 
 impl CasCore {
-    /// Move a parked task to the tip its worker pushed: the guarded anchor
-    /// advance (which re-arms the delivery's CI and containment watches and
-    /// sends the supervisor its one wake naming the new tip), then, when a
-    /// review already exists, the pre-merge pipeline on that tip (patch-id carry
-    /// keeps an approval for an equivalent change). `false` when the push is not
+    /// Move a parked task to the tip its worker pushed. `self` acts as that
+    /// worker, so the supervisor is woken: a lifecycle push is never sent to
+    /// the supervisor that made the change itself. The guarded anchor advance
+    /// re-arms the delivery's CI and containment watches and sends the one wake
+    /// naming the new tip; then, when a review already exists, `supervisor`
+    /// puts that tip through the pre-merge pipeline (patch-id carry keeps an
+    /// approval for an equivalent change). `false` when the push is not
     /// provably this task's own continuation, or the advance did not land.
     pub(crate) fn follow_parked_push(
         &self,
+        supervisor: &CasCore,
         tasks: &dyn cas_store::TaskStore,
         task: &Task,
         repo: &std::path::Path,
@@ -80,7 +83,7 @@ impl CasCore {
             .ok()
             .flatten()
             .is_some()
-            && let Err(held) = self.prepare_premerge_verification(&advanced, repo, branch, target)
+            && let Err(held) = supervisor.prepare_premerge_verification(&advanced, repo, branch, target)
         {
             tracing::info!(task_id = %task.id, %tip, error = %held.message, "parked push: pre-merge review held");
         }

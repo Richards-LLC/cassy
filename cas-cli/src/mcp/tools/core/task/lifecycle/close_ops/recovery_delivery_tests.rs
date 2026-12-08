@@ -3583,6 +3583,9 @@ async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2()
     let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
     let repo = f.dir.path();
     let root = repo.join(".cas");
+    // The review candidate is built with `git commit-tree`, which needs an identity.
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.invalid"]);
     let publish = |tip: &str| git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), tip]);
     let anchor = || tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.unwrap();
     let wakes = |tip: &str| crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()

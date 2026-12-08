@@ -382,8 +382,9 @@ fn retired_target(root: &Path, project: &Path, task: &Task, target: &str) -> Opt
         .then_some((trunk, "is a release train already landed on the trunk"))
 }
 
-/// The session supervisor's server-internal identity, with a daemon so a
-/// dispatched verifier is Cassy's automatic one.
+/// An agent's server-internal identity (the session supervisor's, or the
+/// worker whose push is followed), with a daemon so a dispatched verifier is
+/// Cassy's automatic one.
 fn reconcile_core(root: &Path, supervisor: &Agent) -> Result<crate::mcp::CasCore> {
     let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
         cas_root: root.to_path_buf(),
@@ -425,6 +426,7 @@ pub(crate) fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
     let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
     let project_id = crate::cloud::resolve_canonical_id(root);
     let tasks = crate::store::open_task_store_local(root)?;
+    let agents = crate::store::open_agent_store(root)?.list(None)?;
     let mut core = None;
     let mut writer = None;
     for task in tasks.list(Some(TaskStatus::AwaitingMerge))? {
@@ -432,6 +434,10 @@ pub(crate) fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
         let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
         let Some((branch, tip)) = close_ops::parked_push::pushed_continuation(&project, &task) else { continue };
         if !owned_by(root, &task, &supervisor) { continue }
+        // The push is the worker's act; the advance is made as the worker so
+        // its lifecycle wake reaches the supervisor.
+        let Some(worker) = task.assignee.as_deref().and_then(|assignee|
+            agents.iter().find(|agent| agent.id == assignee || agent.name == assignee)) else { continue };
         let core = match &core {
             Some(core) => core,
             None => core.insert(reconcile_core(root, &supervisor)?),
@@ -440,7 +446,7 @@ pub(crate) fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
             Some(writer) => writer,
             None => writer.insert(crate::store::open_task_store(root)?),
         };
-        if core.follow_parked_push(&**writer, &task, &project, &target, &branch, &tip) {
+        if reconcile_core(root, worker)?.follow_parked_push(core, &**writer, &task, &project, &target, &branch, &tip) {
             tracing::info!(task_id = %task.id, %tip, "followed a push to a parked delivery");
         }
     }

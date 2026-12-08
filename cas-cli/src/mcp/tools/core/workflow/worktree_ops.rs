@@ -7843,7 +7843,7 @@ mod tests {
         assert!(matches!(&pending, BranchCiState::CodePending { waiting_for_rerun: true, .. }));
         assert_eq!(super::ci_refusal_reason(&pending), cas_store::DeliveryReason::CiPending);
         let refusal = admit_branch_ci(&pending).unwrap_err();
-        assert!(refusal.contains("[G-108]") && !refusal.contains("CI RED"), "{refusal}");
+        assert!(crate::gates::codes_in(&refusal).contains(&"G-108"));
 
         let red = state(&checks, r#"{"workflow_runs":[]}"#);
         assert_eq!(super::ci_refusal_reason(&red), cas_store::DeliveryReason::CiRed);

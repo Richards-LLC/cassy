@@ -315,11 +315,11 @@ fn execute_event(event: &str, cli: &Cli) -> anyhow::Result<()> {
     // Initialize logging for hooks (best-effort, don't fail if it doesn't work)
     init_hook_logging(cli.verbose);
 
-    // Read JSON from stdin
+    // Read JSON from stdin; the guard answers an unreadable stream itself.
     let mut input_json = String::new();
-    io::stdin().read_to_string(&mut input_json)?;
+    let input = io::stdin().read_to_string(&mut input_json).map(|_| input_json);
 
-    let output = process_hook_input(event, Ok(input_json), false)?;
+    let output = process_hook_input(event, input, false)?;
 
     // Output JSON to stdout
     println!("{}", serde_json::to_string(&output)?);
@@ -328,31 +328,46 @@ fn execute_event(event: &str, cli: &Cli) -> anyhow::Result<()> {
 }
 
 /// Shared entry enclosing native fast validation and ordinary hook handlers.
-/// Native failures become a fail-closed H-01 output before leaving this entry.
+/// A PreToolUse failure on either route becomes a fail-closed H-01 output
+/// before leaving this entry. Claude Code and Grok let a tool run when the
+/// guard exits non-zero without honoring `onFailure: block`, and always when
+/// it exits zero with a reply they cannot parse, so the guard never leaves its
+/// own failure to the harness.
 // gate-audit[native]: selector Chooses the harness projection; both routes share this final fact observer.
 pub(crate) fn process_hook_input(
     event: &str,
     input: Result<String, io::Error>,
     native: bool,
 ) -> anyhow::Result<crate::hooks::HookOutput> {
-    let output = if native {
+    let handled = if native {
         input.map_err(anyhow::Error::from)
             .and_then(|text| native_pre_tool::process_native_input(&text))
-            .unwrap_or_else(|_| crate::hooks::HookOutput::with_pre_tool_permission(
-                "deny", &crate::gates::tag("H-01", "CASSY GUARD UNAVAILABLE: hook processing failed; retry when the host is responsive."),
-            ))
     } else {
-        let mut input: HookInput = serde_json::from_str(&input?)
-            .map_err(|error| anyhow::anyhow!("Failed to parse hook input: {error}"))?;
-        if input.agent_role.is_none() {
-            input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();
-        }
-        handle_hook(event, input)?
+        handle_event_input(event, input)
+    };
+    let output = match handled {
+        Ok(output) => output,
+        Err(_) if event == "PreToolUse" => crate::hooks::HookOutput::with_pre_tool_permission(
+            "deny", &crate::gates::tag("H-01", "CASSY GUARD UNAVAILABLE: hook processing failed; retry when the host is responsive."),
+        ),
+        Err(error) => return Err(error),
     };
     if let Ok(root) = store::find_cas_root() {
         crate::gates::facts::observe_hook_output(&root, &output);
     }
     Ok(output)
+}
+
+fn handle_event_input(
+    event: &str,
+    input: Result<String, io::Error>,
+) -> anyhow::Result<crate::hooks::HookOutput> {
+    let mut input: HookInput = serde_json::from_str(&input?)
+        .map_err(|error| anyhow::anyhow!("Failed to parse hook input: {error}"))?;
+    if input.agent_role.is_none() {
+        input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+    }
+    Ok(handle_hook(event, input)?)
 }
 
 /// Initialize logging for hook execution

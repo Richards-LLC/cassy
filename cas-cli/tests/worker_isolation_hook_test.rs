@@ -140,3 +140,27 @@ fn native_codex_worker_cargo_check_is_refused() {
     assert!(specific.get("updatedInput").is_none(), "{value}");
     assert!(specific["permissionDecisionReason"].as_str().unwrap().contains("[H-03]"), "{value}");
 }
+
+/// cas-9c16-improvements: Claude Code and Grok run a tool when the guard exits
+/// zero with a reply they cannot parse, whatever `onFailure` says. The route
+/// they share must answer unreadable input with a parseable H-01 deny.
+#[test]
+fn unreadable_guard_input_is_denied_on_the_claude_and_grok_route() {
+    let project = TempDir::new().unwrap();
+    cas_cmd(&project).args(["init", "--yes"]).assert().success();
+    for stdin in ["}{ this is not a hook reply", ""] {
+        let output = cas_cmd(&project)
+            .args(["hook", "PreToolUse"])
+            .env_remove("CAS_HOOK_HARNESS")
+            .timeout(std::time::Duration::from_secs(30))
+            .write_stdin(stdin)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{stdin:?}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| panic!("{stdin:?}: stdout is not a reply ({error}): {output:?}"));
+        let specific = &value["hookSpecificOutput"];
+        assert_eq!(specific["permissionDecision"], "deny", "{stdin:?}: {value}");
+        assert!(specific["permissionDecisionReason"].as_str().unwrap().contains("[H-01]"), "{stdin:?}: {value}");
+    }
+}

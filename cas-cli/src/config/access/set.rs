@@ -1050,6 +1050,14 @@ impl Config {
                 }
                 self.qa.get_or_insert_with(QaConfig::default).registry.path = value.trim().to_owned();
             }
+            "qa.asset_root" => {
+                let root = value.trim().trim_end_matches('/');
+                let path = std::path::Path::new(root);
+                if path.is_absolute() || path.components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+                    return Err(MemError::Parse("qa.asset_root must be a project-relative path without ..".into()));
+                }
+                self.qa.get_or_insert_with(QaConfig::default).asset_root = root.to_owned();
+            }
             "qa.mode" => {
                 let mode = match value.trim() {
                     "per_task" => QaMode::PerTask,

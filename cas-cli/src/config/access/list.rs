@@ -434,6 +434,7 @@ impl Config {
             ("qa.mode".to_string(), qa.mode.to_string()),
             ("qa.evidence_gate".to_string(), qa.evidence_gate.to_string()),
             ("qa.api_paths".to_string(), qa.api_paths.join(",")),
+            ("qa.asset_root".to_string(), qa.asset_root.clone()),
             (
                 "qa.terminal_render_paths".to_string(),
                 qa.terminal_render_paths.join(","),

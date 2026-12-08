@@ -122,6 +122,8 @@ and states the walk it requires in these fields:
 | Field | The walk publishes |
 | --- | --- |
 | `walk_build` | the ledger's single `build:` header |
+| `walk_asset_hash` | the git hash of the committed bundle directory at the candidate; `none` when it commits no bundle, which leaves the walk bound by the candidate tree and rendered-path drift |
+| `walk_asset_root` | the bundle directory that hash reads: `qa.asset_root`, else `hub-web/dist` where the candidate commits it; absent when neither names a bundle. A bundle change under it after the walk re-opens the walk as `drifted_paths=<root>` |
 | `walk_bundle` | the base sweep report, at this path beside the ledger |
 | `walk_sweep` | the flags that sweep ran with, against `walk_build` |
 | `walk_matrix` | the viewports and color schemes every sweep covers: `320x568,390x844,1440x900/light,dark`; a missing frame holds the receipt |

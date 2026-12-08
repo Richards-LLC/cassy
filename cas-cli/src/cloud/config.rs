@@ -1930,6 +1930,61 @@ mod tests {
         assert!(loaded.is_logged_in());
     }
 
+    /// cas-c738: the host-wide update refreshes several projects at once and
+    /// each rewrites the user-level `cloud.json`; a reader must never see a
+    /// half-written login while they do.
+    #[test]
+    fn concurrent_saves_never_expose_a_torn_cloud_json() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let guard = TestEnvGuard::temp_home();
+        let path = guard.home().join("cloud.json");
+        let mut config = CloudConfig {
+            token: Some("test_token".to_string()),
+            ..Default::default()
+        };
+        for team in 0..600 {
+            config
+                .team_sync_timestamps
+                .insert(format!("team-{team}"), chrono::Utc::now());
+        }
+        config.save_to(&path).unwrap();
+
+        let writers_done = AtomicBool::new(false);
+        let torn_reads = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut torn = 0;
+                while !writers_done.load(Ordering::SeqCst) {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    if serde_json::from_str::<CloudConfig>(&text).is_err() {
+                        torn += 1;
+                    }
+                }
+                torn
+            });
+            let writers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        for _ in 0..40 {
+                            config.save_to(&path).unwrap();
+                        }
+                    })
+                })
+                .collect();
+            for writer in writers {
+                writer.join().unwrap();
+            }
+            writers_done.store(true, Ordering::SeqCst);
+            reader.join().unwrap()
+        });
+
+        assert_eq!(torn_reads, 0);
+        assert_eq!(
+            CloudConfig::load_from(&path).unwrap().token.as_deref(),
+            Some("test_token")
+        );
+    }
+
     /// Wire up a fake machine: a user-level `~/.cas/cloud.json` (via the
     /// `CAS_USER_CLOUD_JSON` seam) and a project `.cas/` (via `CAS_ROOT`).
     /// Returns the guard plus both paths.

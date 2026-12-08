@@ -133,6 +133,9 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
         .current_dir(root)
         .env("CAS_ROOT", first.join(".cas"))
         .env("CAS_PROJECT_ROOTS", &projects)
+        // cas-c738: both projects are refreshed at once, each in a worker
+        // process, and the receipt says how long every phase took.
+        .env("CAS_UPDATE_JOBS", "2")
         .args(["--json", "update", "--all-projects"])
         .assert()
         .success();
@@ -140,6 +143,11 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
     assert_eq!(receipt["refresh_status"], "complete", "{receipt}");
     let refreshed = receipt["projects"].as_array().expect("projects array");
     assert_eq!(refreshed.len(), 2, "receipt was: {receipt}");
+    assert_eq!(receipt["timing"]["jobs"], 2, "{receipt}");
+    assert_eq!(receipt["timing"]["worker_projects"], 2, "{receipt}");
+    for project in refreshed {
+        assert!(project["phase_seconds"]["total"].is_f64(), "{project}");
+    }
     // pin: the machine receipt must preserve the advisory unlinked disposition.
     const UNLINKED: &str = "skipped: not cloud-linked";
     for project in refreshed {
@@ -156,6 +164,20 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
             && !synced_out.contains("[OK] Schema up to date")
             && !synced_out.contains("built-ins up to date"),
         "compact output must suppress successful phase details; output was:\n{synced_out}"
+    );
+
+    let verbose = cas_cmd(root)
+        .current_dir(root)
+        .env("CAS_ROOT", first.join(".cas"))
+        .env("CAS_PROJECT_ROOTS", &projects)
+        .env("CAS_UPDATE_JOBS", "2")
+        .args(["update", "--all-projects", "-v"])
+        .assert()
+        .success();
+    let verbose_out = String::from_utf8_lossy(&verbose.get_output().stdout);
+    assert!(
+        verbose_out.contains("time: migration") && verbose_out.contains("at a time"),
+        "verbose output must time every project and the sweep; output was:\n{verbose_out}"
     );
 }
 

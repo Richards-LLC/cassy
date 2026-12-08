@@ -4,7 +4,7 @@ import { colourway as BUILT_IN } from "../design-tokens.json";
 import "./appearance-panel.css";
 import { html, setHtml, type SafeHtml } from "./html";
 import { dismissModal, openModal } from "./modal";
-import { colourwayPreference, COLOURWAYS, setScheme, schemePreference, type Colourway, type SchemePreference } from "./scheme";
+import { calmPreference, colourwayPreference, COLOURWAYS, setCalm, setScheme, schemePreference, type Colourway, type SchemePreference } from "./scheme";
 import { customActive } from "./theme-paint";
 import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEntry, type LibraryPreview, type ThemeController } from "./theme";
 import { PHONE_MEDIA_QUERY } from "./viewport";
@@ -99,6 +99,7 @@ export class AppearanceSheet {
     const input = event.target as HTMLInputElement;
     if (input.name === "appearance-scheme") { setScheme(input.value as SchemePreference); this.render(); }
     else if (input.name === "appearance-colour") void this.source.chooseColourway(input.value as Colourway);
+    else if (input.name === "appearance-calm") setCalm(input.checked);
     else if (input.name === "appearance-mood") void this.source.setMoodThemes(input.checked);
   }
 
@@ -214,6 +215,7 @@ export class AppearanceSheet {
       <div class="appearance-pickers">
         ${fieldMarkup({ kind: "radios", id: "appearance-scheme-field", label: "Scheme", name: "appearance-scheme", options: SCHEMES, value: schemeChoice })}
         ${fieldMarkup({ kind: "radios", id: "appearance-colour-field", label: "Colour", name: "appearance-colour", options: COLOURWAYS.map(({ key, name }) => [key, name] as const), value: colour })}
+        ${fieldMarkup({ kind: "checkboxes", id: "appearance-calm-field", label: "Motion", name: "appearance-calm", options: [["on", "Calm: a theme's motion becomes a fade on this device"]], value: calmPreference() ? "on" : undefined })}
       </div>
       <section aria-labelledby="appearance-history"><h3 id="appearance-history">History</h3>
         ${snapshot.history.length ? html`<ol class="appearance-timeline" data-testid="appearance-history">${snapshot.history.map(entry)}</ol>` : html`<p class="appearance-reason">No themes applied yet.</p>`}

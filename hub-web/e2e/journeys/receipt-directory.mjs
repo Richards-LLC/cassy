@@ -19,7 +19,7 @@ export async function showRecordingChapter(page, title, { duration = 1000 } = {}
       div { box-sizing: border-box; max-width: min(36rem, calc(100vw - 32px));
         max-height: calc(100vh - 32px); overflow: auto; overflow-wrap: anywhere;
         padding: 20px 24px; border-radius: var(--radius-container);
-        border-inline-start: 4px solid var(--accent);
+        border-inline-start: 4px solid var(--color-action);
         background: var(--bg-panel); color: var(--text-hi);
         font: 600 24px/1.4 var(--font-ui); text-align: center;
         box-shadow: var(--shadow-overlay); }

@@ -132,12 +132,6 @@ export interface ConversationViewOptions {
   project?: string;
   /** The session's reported harness: the empty card wears its mark, as the header does (cas-36cb). */
   harness?: () => string | undefined;
-  /**
-   * Machine accent class (machineAccentClass from machine-accent.ts). The shell
-   * root already carries it (conversation-shell.ts) so the thread inherits the
-   * accent; pass it here only when the view is mounted outside that shell.
-   */
-  accentClass?: string;
   /** True while the supervisor is executing: paints the working line. */
   working?: () => boolean;
   /** The pairing link the operator made from Commander for this conversation (cas-b5c8), if any. */
@@ -569,7 +563,6 @@ export class ConversationView {
     this.element.dataset.testid = "conversation-thread";
     // The keyed reading anchor owns compensation, including spacer changes.
     this.element.style.overflowAnchor = "none";
-    if (this.options.accentClass) this.element.classList.add(this.options.accentClass);
     this.threadScroll = scrollRegion(this.element, { role: "region", name: `Conversation with ${supervisor}` });
     this.element.addEventListener("conversation-reveal-turn", event => {
       const detail = (event as CustomEvent<{ history?: ConversationHistory; notificationId: number; turn?: HTMLElement }>).detail;
@@ -640,7 +633,6 @@ export class ConversationView {
     this.element.append(...(this.options.header === false ? [] : [this.head]), this.earlier, this.loadEarlier, this.msgs, this.loadLater, this.empty, this.historyFailure, this.commands, this.endReceipt, this.jump);
     this.pinned = document.createElement("div"); this.pinned.className = "pinned-ask"; this.pinned.hidden = true;
     bindSwipeDismiss(this.pinned, { onDismiss: () => { const ask = this.history.pinnedAsk(); if (ask) this.dismissAsk(ask.notification_id, false); } });
-    if (this.options.accentClass) this.pinned.classList.add(this.options.accentClass);
     this.pinned.setAttribute("role", "region"); this.pinned.setAttribute("aria-label", `Waiting on you: question from ${supervisor}`);
     // Browser pinning/focus recovery also emits scroll. Only a reading gesture
     // may start an older network request; explicit Load earlier works as well.
@@ -1329,7 +1321,7 @@ export class ConversationView {
   }
 
   /**
-   * Nothing waiting (empty.html): the machine's monogram in its accent, the
+   * Nothing waiting (empty.html): the machine's monogram in the theme's action colour, the
    * project (then machine · codename), a quiet centred line, and the last message as a faint
    * echo. Lives beside `.msgs`, never inside it, so the log stays a log.
    */

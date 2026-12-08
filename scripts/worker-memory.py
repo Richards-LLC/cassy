@@ -107,7 +107,7 @@ def estimate(command, cwd=None, depth=0):
         if script == 'run-verified-tests.mjs' and args[1:2] == ['vitest']:
             # This entry point enforces maxWorkers=2 itself.
             return 2 * host_memory.GIB
-        if script in ('generate-tokens.mjs', 'build-cassy-tokens.mjs', 'build.mjs', 'lint-markup.mjs'):
+        if script in ('generate-tokens.mjs', 'build-cassy-tokens.mjs', 'build.mjs', 'lint-markup.mjs', 'lint-colours.mjs', 'lint-surface.mjs'):
             return host_memory.GIB
         # `node --test <files>` runs plain Node test files (no flags).
         if args[0] == '--test' and args[1:] and not any(arg.startswith('-') for arg in args[1:]):

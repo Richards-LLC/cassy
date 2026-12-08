@@ -3,7 +3,7 @@ import type { ProjectCrown, SessionEndOutcome, SupervisorBuildBadge } from "./ty
 import { crownCountdown, crownCountdownMarkup, crownMarkup } from "./project-crown";
 import { escapeHtml, projectTitle } from "./cloud-brand";
 import { joinSpoken } from "./spoken-names";
-import { machineAccentClass, machineMonogram } from "./machine-accent";
+import { machineMonogram } from "./machine-accent";
 import { plainTextMarkdown } from "./markdown-renderer";
 import { providerAvatarMarkup } from "./provider-mark";
 import { cassyLoadedBadge, supervisorVersion } from "./machine-version";
@@ -47,7 +47,7 @@ export interface ConversationRow {
   interrupted?: boolean;
   /** Asks and blockers waiting on the operator: ochre dot + hot timestamp. */
   attention: number;
-  /** Supervisor turns the operator has not opened: filled count pill in the machine accent. */
+  /** Supervisor turns the operator has not opened: filled count pill in the theme's action colour. */
   unread?: number;
   selected: boolean;
   /** When the session last did anything (ms epoch), for grouping and its time (cas-55a4). */
@@ -475,11 +475,10 @@ export class ConversationList {
         node.type = "button";
         this.nodes.set(row.key, node);
       }
-      // The accent class rides on the row itself so both of a machine's projects share its colour.
       // cas-339a: a row End session sits beside keeps a column of its own for
       // it on a phone, so the row's time and marks are never under the button.
       const offerBestow = Boolean(row.canBestow && bestow) || this.bestowing.get(row.key) === "passing";
-      const className = `conversation-row ${machineAccentClass(row.machineId)}${row.group ? " grouped" : ""}${row.canEnd && end ? " endable" : ""}${offerBestow ? " bestowable" : ""}${row.machineOff ? " machine-off" : ""}`;
+      const className = `conversation-row${row.group ? " grouped" : ""}${row.canEnd && end ? " endable" : ""}${offerBestow ? " bestowable" : ""}${row.machineOff ? " machine-off" : ""}`;
       if (node.className !== className) node.className = className;
       node.dataset.threadKey = row.key;
       node.dataset.machineId = row.machineId;

@@ -2,14 +2,14 @@
 //!
 //! Each role keeps its hue and chroma (lowered only to stay in sRGB) and may
 //! move only in OKLCH lightness, on a 0.001 grid. Pairs against status colours
-//! and machine accents narrow each role first; pairs between two roles are then
+//! narrow each role first; pairs between two roles are then
 //! made arc-consistent; finally roles are fixed in [`ORDER`] (fields, then the
 //! foregrounds on them), each at the passing lightness nearest its start.
 
 use super::color::{Hex, Oklch, ratio};
 use super::contrast::{self, ContrastTable, Paint, SchemeTable};
 use super::{
-    Adjustment, ContrastReport, PairCheck, PairKind, Radius, Refusal, RefusalCode, Role, Scheme,
+    Adjustment, ContrastReport, PairCheck, PairKind, Refusal, RefusalCode, Role, Scheme,
     Solved, SolvedTheme, ThemeSpec, SOLVER_VERSION,
 };
 
@@ -80,6 +80,7 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
         report.pairs.extend(pairs);
     }
     let [light, dark] = solved;
+    super::skin::check_readable(&spec.parts, &light, &dark, table)?;
     Ok(Solved {
         theme: SolvedTheme {
             solver: SOLVER_VERSION,
@@ -91,6 +92,8 @@ pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solv
             motion: spec.motion.clone(),
             css: spec.css.clone(),
             background: None,
+            surface: spec.surface.clone(),
+            parts: spec.parts.clone(),
             scene: spec.scene.clone(),
         },
         report,
@@ -155,12 +158,8 @@ fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
             overrides[slot].push((*role, colour));
         }
     }
-    let Radius { container, control, tag } = spec.radius;
-    if !(8..=20).contains(&container) || !(4..=12).contains(&control) || !(2..=8).contains(&tag) || !(container > control && control > tag) {
-        return Err(out_of_bounds(
-            "radius must be container 8-20, control 4-12, tag 2-8 px, with container > control > tag".into(),
-        ));
-    }
+    super::surface::check_radius(&spec.radius)?;
+    super::surface::check(&spec.surface, &spec.parts)?;
     Ok(SeedColours { canvas: (canvas, canvas.oklch()), accent: (accent, accent.oklch()), overrides })
 }
 
@@ -326,13 +325,6 @@ fn rules(scheme: Scheme, table: &SchemeTable) -> Vec<Rule> {
         percent: wash.percent,
         field: wash.field,
         floor: wash.floor,
-    }));
-    rules.extend(table.accents.iter().map(|accent| Rule::Contrast {
-        fg: Side::Role(accent.fg),
-        bg: Side::Fixed(accent.colour),
-        floor: accent.floor,
-        fg_name: accent.fg.name().to_owned(),
-        bg_name: format!("machine accent {}", accent.name),
     }));
     rules.extend(tone_steps(scheme).into_iter().map(|(upper, lower)| Rule::Tone { upper, lower }));
     rules

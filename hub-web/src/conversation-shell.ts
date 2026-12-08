@@ -1,7 +1,7 @@
 import type { SessionEndOutcome } from "./types";
 import { appSwitcherMarkup, projectExplorerLinkMarkup } from "./app-switcher";
 import { cloudBrand, cloudBrandSwitcher, escapeHtml, projectTitle } from "./cloud-brand";
-import { machineAccentClass, machineMonogram } from "./machine-accent";
+import { machineMonogram } from "./machine-accent";
 import { menuButtonAttributes } from "./menu";
 import { modelLabel, providerAvatarMarkup } from "./provider-mark";
 
@@ -17,8 +17,6 @@ export interface ConversationShellModel {
   effort?: string;
   /** Observed connection state, when the caller has one. */
   connectionLabel?: string;
-  /** Selected machine; its accent class goes on the shell root so the thread inherits it. */
-  machineId?: string;
   selected: boolean;
   loaded: boolean;
   paired: boolean;
@@ -96,8 +94,7 @@ export function conversationNoMatchText(query: string): string {
 }
 
 /** Compose is a YOU action: the button takes the operator's constant colour
- * (--you-bg at :root), never a machine accent, so it stays visible whatever
- * machine scope the shell root carries. On a phone it is a labelled bar in the
+ * (--you-bg at :root). On a phone it is a labelled bar in the
  * list's own flow, above the status footer, not a floating icon (journey F15). */
 export const composeFabMarkup = '<button id="compose-fab" class="compose-fab" type="button" aria-label="Write to a supervisor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg><span class="compose-fab-label">Write to a supervisor</span></button>';
 
@@ -362,7 +359,7 @@ export function conversationShellMarkup(model: ConversationShellModel): string {
   // .welcome-pairs) and, on a phone where the welcome is not shown, it is the
   // primary action itself.
   const welcomePairs = !model.selected && model.loaded && !model.paired;
-  return `<div class="conversation-shell${model.selected ? " thread-open" : ""}${welcomePairs ? " welcome-pairs" : ""}${model.machineId ? ` ${machineAccentClass(model.machineId)}` : ""}" data-testid="conversation-shell">
+  return `<div class="conversation-shell${model.selected ? " thread-open" : ""}${welcomePairs ? " welcome-pairs" : ""}" data-testid="conversation-shell">
     <aside class="conversation-sidebar" aria-label="Supervisor conversations">
       <header class="conversation-list-heading" data-testid="conversation-list-heading"><div class="conversation-list-top">${model.explorerHref === undefined ? cloudBrand() : cloudBrandSwitcher() + appSwitcherMarkup(model.explorerHref)}<span class="conversation-list-tools"><button id="accounts-toggle" type="button" class="icon-button" aria-label="Accounts" title="Accounts" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 21v-3a6 6 0 0 1 12 0v3M16 5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4v3"/></svg></button>${appearanceButtonMarkup()}</span></div><div class="conversation-list-title">${model.selected ? "<h2>Conversations</h2>" : "<h1>Conversations</h1>"}${model.launch ? `<span class="conversation-list-actions">${newSessionButtonMarkup(model.launch)}</span>` : ""}</div><div id="theme-chip" class="theme-chip" data-testid="theme-chip" hidden></div>${model.paired ? `<div class="conversation-search-row">${conversationSearchMarkup(model.searchQuery, model.keyboardHint ?? true)}<div id="conversation-filters" class="conversation-filters" hidden></div></div>` : ""}${model.selected ? SKIP_TO_CONVERSATION : ""}</header>
       <nav id="conversation-list" aria-label="Choose a supervisor"></nav>

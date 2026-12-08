@@ -45,8 +45,6 @@ export const REPORT_CARD_ATTACHMENTS: ArtifactRef[] = [
 // The Pebble list from docs/design/hub-messaging/round-3/list.html: three
 // machines across six projects, Atlas and Studio Mac each on two projects, the
 // selected Atlas row waiting on the operator, Studio Mac carrying two unread.
-// Machine ids are chosen so machine-accent.ts lands them on indigo, green and
-// violet in that order (see machine-accent.test.ts).
 export const FIXTURE_MACHINES = [
   { id: 'atlas-linux', label: 'Atlas · Linux', address: 'atlas.test', connection: 'Connected', connected: true, lastSeen: 'Last seen just now', runtime: '3.26.0' },
   { id: 'studio-mac', label: 'Studio Mac · macOS', address: 'studio.test', connection: 'Connected', connected: true, lastSeen: 'Last seen just now', runtime: '3.26.0' },
@@ -137,8 +135,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   const loading = state === 'conversations-loading';
   // First run: the catalog is loaded and empty, so the welcome offers pairing.
   const unpaired = state === 'conversations-unpaired';
-  // The evidence state opens the Studio Mac thread so the supervisor pebbles
-  // take the second accent; the empty state opens Bench (third accent) as in
+  // The evidence state opens the Studio Mac thread; the empty state opens Bench as in
   // empty.html.
   const machine = state === 'conversation-evidence'
     ? { id: 'studio-mac', label: 'Studio Mac', host: 'Studio Mac · macOS', projectDir: '/projects/gabber-studio', project: 'gabber-studio' }
@@ -154,7 +151,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
       : state === 'conversation-sessions' || state === 'conversation-earlier'
         ? { id: 'atlas-linux', label: 'Atlas', host: 'Atlas · Linux', projectDir: '/projects/gabber-studio', project: 'gabber-studio' }
       : { id: 'atlas-linux', label: 'Atlas', host: 'Atlas · Linux', projectDir: '/projects/cas-src', project: 'cas-src' };
-  app.innerHTML = conversationShellMarkup({ selected, supervisor, connectionLabel: state === "conversation" ? "Live" : undefined, projectDir: machine.projectDir, harness: "claude", model: "claude-opus-5-5", effort: "high", host: machine.host, machineId: machine.id, loaded: !loading, paired: !loading && !unpaired, explorerHref: explorerUrl(DEFAULT_EXPLORER_ORIGIN, selected ? "github.com/richards-llc/cassy" : null) });
+  app.innerHTML = conversationShellMarkup({ selected, supervisor, connectionLabel: state === "conversation" ? "Live" : undefined, projectDir: machine.projectDir, harness: "claude", model: "claude-opus-5-5", effort: "high", host: machine.host, loaded: !loading, paired: !loading && !unpaired, explorerHref: explorerUrl(DEFAULT_EXPLORER_ORIGIN, selected ? "github.com/richards-llc/cassy" : null) });
   // cas-b452: Atlas's pairing was revoked with its conversation open; its rows stay listed, reading Needs pairing.
   const needsPairing = state === 'conversation-needs-pairing';
   const lanes = state === 'conversations-lanes';
@@ -383,7 +380,9 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
     history.acknowledge({ client_ref: 'report', notification_id: 70, target: supervisor, stamped: true });
     reply(71, 70, 'Here is the report card.', 'receipt', at(9, 52), [REPORT_CARD_ATTACHMENTS[1]!]);
   } else if (state === 'conversation-empty' || state === 'conversation-empty-long-machine') {
-    // empty.html: nothing in the thread, the last thing said as a faint echo.
+    // empty.html: nothing in the thread, the last thing said as a faint echo. conversation-empty reports a
+    // harness, the ordinary path (the provider's mark on the neutral disc); the long-machine one reports none,
+    // so its card wears the machine monogram on the action colour.
     echo = 'Promoted the hub to production on Monday.';
   } else if (state === 'conversation-terminal') {
     // cas-5c89: the operator typed at the supervisor's terminal and never sent
@@ -467,7 +466,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
   };
   // Fixture respond: record the chip as an operator send answering the ask, exactly as main.ts does after the hub accepts it.
   const sessionFixture = state === 'conversation-sessions';
-  const view = new ConversationView(document, history, { supervisor, machine: machine.label, project: machine.project, header: false, working: () => working, echo: () => echo, ...(sessionFixture || state === 'conversation-empty-long-machine' ? { activity: () => ({ at: Date.now() - 120_000, label: 'supervisor → bright-robin-85' }) } : {}), hasEarlier: () => loadingEarlier, loadingEarlier: () => loadingEarlier, loadingHistory: () => state === 'conversation-opening', openingSince: () => Date.now() - 5_000, editMessage: () => {}, ...(showWork ? { work: () => workStream.events, workRows } : {}), retryMessage: (send) => { history.discardRefused(send.id); history.submit(`retry-${send.id}`, supervisor, send.text, Date.now(), send.replyTo); view.update(); }, respond: (ask, text) => { history.submit(`quick-${ask.notification_id}`, supervisor, text, Date.now(), ask.notification_id); view.update(); syncContextRail(app, { history, progress: false, attention: 0 }); } });
+  const view = new ConversationView(document, history, { supervisor, machine: machine.label, project: machine.project, header: false, working: () => working, echo: () => echo, ...(state === 'conversation-empty' ? { harness: () => 'claude' } : {}), ...(sessionFixture || state === 'conversation-empty-long-machine' ? { activity: () => ({ at: Date.now() - 120_000, label: 'supervisor → bright-robin-85' }) } : {}), hasEarlier: () => loadingEarlier, loadingEarlier: () => loadingEarlier, loadingHistory: () => state === 'conversation-opening', openingSince: () => Date.now() - 5_000, editMessage: () => {}, ...(showWork ? { work: () => workStream.events, workRows } : {}), retryMessage: (send) => { history.discardRefused(send.id); history.submit(`retry-${send.id}`, supervisor, send.text, Date.now(), send.replyTo); view.update(); }, respond: (ask, text) => { history.submit(`quick-${ask.notification_id}`, supervisor, text, Date.now(), ask.notification_id); view.update(); syncContextRail(app, { history, progress: false, attention: 0 }); } });
   const paneSlot = app.querySelector<HTMLElement>('#conversation-pane-slot')!;
   if (state === 'connection-failed-retry' || state === 'connection-fatal-browser') renderConnectionStage(paneSlot, view, state);
   else paneSlot.append(view.element);

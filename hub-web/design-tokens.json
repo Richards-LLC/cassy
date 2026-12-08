@@ -760,18 +760,6 @@
       "floor": "text",
       "light": { "needs-ink": 10, "danger": 6 },
       "dark": { "needs-ink": 14, "danger": 14 }
-    },
-    "machine-accents": {
-      "$description": "Each machine's accent. on-action must read on every one of them.",
-      "fg": "on-action",
-      "floor": "text",
-      "accents": [
-        { "name": "indigo", "light": "#2E3A9F", "dark": "#A9B3FF" },
-        { "name": "green", "light": "#226845", "dark": "#5FC492" },
-        { "name": "violet", "light": "#5B3E8C", "dark": "#C0A3F0" },
-        { "name": "teal", "light": "#1C6570", "dark": "#5EC6CC" },
-        { "name": "rose", "light": "#9A2F6B", "dark": "#F29CC8" }
-      ]
     }
   }
 }

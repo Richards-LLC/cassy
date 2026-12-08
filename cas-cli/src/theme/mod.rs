@@ -17,8 +17,10 @@ pub(crate) mod library;
 pub mod ops;
 mod render;
 pub mod show;
+mod skin;
 mod solver;
 pub mod store;
+mod surface;
 #[cfg(test)]
 mod tests;
 
@@ -131,8 +133,10 @@ pub struct RoleOverrides {
     pub dark: BTreeMap<Role, String>,
 }
 
-/// Whole-pixel radii: container 8..=20, control 4..=12, tag 2..=8, and
-/// container > control > tag. The 999px pill is not themable.
+/// Whole-pixel radii, held to the bounds of the `radius.container`,
+/// `radius.control` and `radius.tag` knobs in `hub-web/surface-tokens.json`.
+/// The pill is a `surface` knob (`radius.pill`), and a surface knob replaces
+/// the field of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Radius {
@@ -168,13 +172,17 @@ pub enum Pace {
     Standard,
 }
 
-/// standard = cubic-bezier(0.2, 0, 0, 1); gentle = cubic-bezier(0.4, 0, 0.2, 1).
+/// The curves in `easings` of `hub-web/surface-tokens.json`: standard = cubic-bezier(0.2, 0, 0, 1),
+/// gentle = (0.4, 0, 0.2, 1), snappy, springy (overshoots) and linear.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Easing {
     #[default]
     Standard,
     Gentle,
+    Snappy,
+    Springy,
+    Linear,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -214,6 +222,14 @@ pub struct ThemeSpec {
     /// 16 MB, which the CSS shows as `var(--theme-background-image)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_image: Option<String>,
+    /// Shape, type, density, depth, motion and icon knobs by name, each held
+    /// to the bounds in `hub-web/surface-tokens.json`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub surface: BTreeMap<String, serde_json::Value>,
+    /// The same knobs set on one named part of Commander, and under the key
+    /// `skin` that part's colours, fill, sprites and motion ([`skin`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// One self-contained HTML document of up to [`MAX_SCENE_BYTES`] bytes,
     /// with inline script, SVG and canvas and `data:` assets only, which
     /// Commander runs in a sandboxed frame behind its panels.
@@ -230,8 +246,8 @@ pub struct Background {
     pub media_type: String,
 }
 
-/// What gets stored and applied: hex, whole px and enums, plus the checked
-/// CSS and image of a theme that has them.
+/// What gets stored and applied: hex, whole px and enums, the checked surface
+/// knobs and parts, plus the checked CSS and image of a theme that has them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SolvedTheme {
@@ -247,6 +263,12 @@ pub struct SolvedTheme {
     pub css: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Background>,
+    /// The spec's surface knobs, as sent.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub surface: BTreeMap<String, serde_json::Value>,
+    /// The spec's part knobs, as sent.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scene: Option<String>,
 }
@@ -255,7 +277,7 @@ impl SolvedTheme {
     /// Whether the theme changes the page beyond its solved tokens, so only a
     /// capture can say whether its text still reads.
     pub fn paints_freely(&self) -> bool {
-        self.css.is_some() || self.background.is_some() || self.scene.is_some()
+        self.css.is_some() || self.background.is_some() || self.scene.is_some() || skin::any(&self.parts)
     }
 }
 
@@ -268,8 +290,8 @@ pub enum PairKind {
     ToneStep,
 }
 
-/// One measured pair. `fg` and `bg` are role or status names; a wash or a
-/// machine accent is named in `bg`. In a `render_unreadable` refusal `fg` is
+/// One measured pair. `fg` and `bg` are role or status names; a wash is named
+/// in `bg`. In a `render_unreadable` refusal `fg` is
 /// a line of text on the captured page and `bg` the capture it was read in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PairCheck {

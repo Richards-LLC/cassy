@@ -60,6 +60,21 @@ it("reads the hub's nanosecond state strictly and turns a solved theme into allo
   expect(parseThemeState({ ...hubState(3, null), owner: "nobody" })).toBeUndefined();
 });
 
+it("carries a theme's surface and parts through the hub's state and refuses a bad knob or an unknown part", () => {
+  const withSurface = (extra: Record<string, unknown>) => applied("night", "#102030", EARLY) && { ...applied("night", "#102030", EARLY), choice: { custom: { ...solved("night", "#102030"), ...extra } } };
+  const surface = { "type.scale": 1.2, "border.style": "dotted" }, parts = { "badge.unread": { "radius.tag": 4 } };
+  const current = parseThemeState(hubState(3, withSurface({ surface, parts })))?.current?.choice;
+  expect(current && "custom" in current ? [current.custom.surface, current.custom.parts] : undefined).toEqual([surface, parts]);
+  const props = themeProperties({ ...solved("night", "#102030"), surface: { ...surface, "radius.container": 0 }, motion: { pace: "still", easing: "standard", effects: [] } });
+  expect([props["--type-scale"], props["--line-style"], props["--radius-container"]]).toEqual(["1.2", "dotted", "0px"]);
+  expect(Object.entries(props).every(([name, value]) => allowedProperty(name, value))).toBe(true);
+  const still = themeProperties({ ...solved("night", "#102030"), surface: { "motion.reveal": 800 }, motion: { pace: "still", easing: "standard", effects: [] } });
+  expect(still["--theme-motion-reveal"]).toBe("0ms");
+  for (const bad of [{ surface: { "type.scale": 0.5 } }, { surface: { "nope": 1 } }, { parts: { "no.such.part": {} } }, { parts: { button: { "motion.chrome": 100 } } }, { parts: ["button"] }]) {
+    expect(parseThemeState(hubState(3, withSurface(bad))), JSON.stringify(bad)).toBeUndefined();
+  }
+});
+
 it("applies each revision once and lets the newest set_at across machines win", async () => {
   const { host, calls } = fakeHost({ a: hubState(1, applied("older", "#111111", EARLY)), b: hubState(1, applied("newer", "#222222", LATE)) });
   const stores = vi.spyOn(Storage.prototype, "setItem");
@@ -127,7 +142,10 @@ it("offers Revert for a first agent theme, which the machine reverts to the defa
 it("boots the cached theme through theme-bootstrap.js exactly as theme-paint.ts restores it", () => {
   const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "theme-bootstrap.js"), "utf8");
   const valid = themeProperties(solved("night", "#102030"));
-  const inputs = [valid, { ...valid, "--evil": "1px" }, { ...valid, "--light-ink": "red" }, { ...valid, "--shadow-overlay": "0 0 0 url(x)" }];
+  const extreme = themeProperties({ ...solved("night", "#102030"), surface: { "radius.pill": 0, "border.width": 3, "border.style": "dashed", "type.scale": 1.25, "type.weight.semibold": 800, "type.tracking": -0.01, "type.display": "typewriter", "type.ui": "Comic Sans MS, cursive", "density": 0.9, "shadow.raised": "hard", "shadow.control": "firm", "icon.weight": 1.5, "motion.chrome": 0 } });
+  const inputs = [valid, { ...valid, "--evil": "1px" }, { ...valid, "--light-ink": "red" }, { ...valid, "--shadow-overlay": "0 0 0 url(x)" },
+    extreme, { ...extreme, "--line-style": "groove" }, { ...extreme, "--font-ui": "Inter; background: url(x)" }, { ...extreme, "--shadow-raised": "0 0 9px red" },
+    { ...extreme, "--type-scale": "1.2.3" }, { ...extreme, "--weight-medium": "850" }, { ...extreme, "--font-display": '"a", "b", "c", "d", "e", "f", "g", var(--font-ui)' }];
   const clear = () => { paintCustom(undefined); root.removeAttribute("style"); delete root.dataset.theme; };
   for (const cache of inputs) {
     clear();

@@ -18,7 +18,7 @@ function scopes() {
   }));
 }
 
-const RUNTIME = new Set(["--theme-motion-chrome", "--theme-motion-reveal", "--theme-motion-easing", "--theme-background-image"]);
+const RUNTIME = new Set(["--theme-motion-chrome", "--theme-motion-reveal", "--theme-motion-easing", "--theme-background-image", "--sk-fade"]);
 
 function assertResolved(properties: Record<string, string>, names: string[], chain: string[] = []) {
   for (const name of names) {
@@ -131,14 +131,17 @@ it("ships every Appearance colourway from the token source, the first as the def
   expect(selectors.filter((selector) => selector.startsWith("html[data-colourway="))).toEqual(keys.slice(1).map((key) => `html[data-colourway="${key}"]`));
 });
 
-it("keeps depth to one overlay shadow and four radii, with no blur", () => {
+it("keeps the default look to one overlay shadow and four radii, with no blur; a theme's shadow levels start at none", () => {
   const declared = [...new Set(scopes().flatMap((block) => Object.keys(block.properties)))];
-  expect(declared.filter((name) => /shadow|lift|glow/.test(name))).toEqual(["--shadow-overlay"]);
+  // --shadow-raised and --shadow-control are the knobs a theme turns (surface-tokens.json); their presets are named values, not use.
+  expect(declared.filter((name) => /shadow|lift|glow/.test(name) && !/^--shadow-(?:raised|control)(?:-(?:none|soft|standard|firm|hard))?$/.test(name))).toEqual(["--shadow-overlay"]);
+  const root = scopes().find((block) => "--shadow-raised" in block.properties)!.properties;
+  expect([root["--shadow-raised"], root["--shadow-control"]]).toEqual(["var(--shadow-raised-none)", "var(--shadow-control-none)"]);
   expect(declared.filter((name) => name.startsWith("--radius-")).sort()).toEqual(["--radius-container", "--radius-control", "--radius-pill", "--radius-tag"]);
   expect(declared.filter((name) => /blur|gradient|glass|look|aurora/.test(name))).toEqual([]);
   const sheets = readdirSync(join(app, "src")).filter((name) => name.endsWith(".css")).map((name) => read(`src/${name}`)).join("\n");
   const shadows = [...sheets.matchAll(/box-shadow:\s*([^;}]+)/g)].flatMap((match) => match[1].split(/,(?![^(]*\))/)).map((part) => part.trim());
-  expect(shadows.filter((part) => part !== "none" && part !== "var(--shadow-overlay)")).toEqual([]);
+  expect(shadows.filter((part) => !["none", "var(--shadow-overlay)", "var(--shadow-raised)", "var(--shadow-control)"].includes(part))).toEqual([]);
   expect(sheets).not.toMatch(/backdrop-filter|blur\(/);
 });
 
@@ -195,6 +198,8 @@ function shipped(): Record<"light" | "dark", Record<string, string>> {
 }
 
 const same = (value: string) => value.replace(/\s+/g, "").toLowerCase();
+/** A size at the default theme: `calc(21 * var(--type-unit))` is 21px while type.scale and density are 1. */
+const atDefault = (value: string) => same(value).replace(/calc\((-?[\d.]+)\*var\(--(?:type|space)-unit\)\)/g, "$1px");
 
 it("documents the shipped tokens in DESIGN.md frontmatter by name and value", () => {
   const { light, dark } = shipped();
@@ -215,12 +220,12 @@ it("documents the shipped tokens in DESIGN.md frontmatter by name and value", ()
   for (const [level, properties] of Object.entries(design.typography as Record<string, Record<string, string>>)) {
     const named = Object.fromEntries(maps[`typography.${level}`].split(", ").map((pair) => pair.split(" ")));
     expect(Object.keys(named).sort(), `typography.${level}`).toEqual(Object.keys(properties).sort());
-    for (const [property, value] of Object.entries(properties)) expect(same(value), `typography.${level}.${property}`).toBe(same(light[named[property]]));
+    for (const [property, value] of Object.entries(properties)) expect(same(value), `typography.${level}.${property}`).toBe(atDefault(light[named[property]]));
     checked += 1;
   }
   for (const group of ["rounded", "spacing"]) {
     for (const [step, value] of Object.entries(design[group] as Record<string, string>)) {
-      expect(same(value), `${group}.${step}`).toBe(same(light[maps[`${group}.${step}`] ?? `--${step}`]));
+      expect(same(value), `${group}.${step}`).toBe(atDefault(light[maps[`${group}.${step}`] ?? `--${step}`]));
       checked += 1;
     }
   }

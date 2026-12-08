@@ -22,7 +22,7 @@ function openShell(): HTMLElement {
   grid.id = "conversation-stage";
   grid.className = "conversation-stage";
   grid.innerHTML = '<div class="empty"></div>';
-  document.body.replaceChildren(arrangeConversationShell(document, { selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", machineId: "atlas-linux", loaded: true, paired: true }, { grid }));
+  document.body.replaceChildren(arrangeConversationShell(document, { selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", loaded: true, paired: true }, { grid }));
   return grid;
 }
 
@@ -119,7 +119,7 @@ describe("only real asks and blockers wait on the operator (cas-0546 condition 3
     // The rail shows them as attention, and keeps "Waiting on you" closed.
     expect(contextSections({ history, progress: true, attention: attention.length })).toEqual(["progress", "attention"]);
 
-    document.body.append(arrangeConversationShell(document, { selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", machineId: "atlas-linux", loaded: true, paired: true }, { attention: Object.assign(document.createElement("section"), { id: "attention-panel" }) }));
+    document.body.append(arrangeConversationShell(document, { selected: true, supervisor: "patient-pelican-9", projectDir: "/projects/cas-src", host: "Atlas · Linux", loaded: true, paired: true }, { attention: Object.assign(document.createElement("section"), { id: "attention-panel" }) }));
     renderAttentionPanel(document.querySelector<HTMLElement>("#attention-panel")!, attention, { dismiss: () => undefined, act: () => undefined, copy: () => undefined });
     syncContextRail(document, { history, progress: false, attention: attention.length });
     const waitingSection = document.querySelector<HTMLElement>('[data-section="waiting"]')!;

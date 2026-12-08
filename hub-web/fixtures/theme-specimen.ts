@@ -4,21 +4,21 @@ import { applyTheme, parseSolvedTheme } from "../src/theme-apply";
 import type { SolvedTheme } from "../src/theme";
 import { mountScene } from "../src/scene-layer";
 import { paintThemeChip } from "../src/theme-chip";
-import { paintThemeBackground, paintThemeCss } from "../src/theme-css";
+import { paintThemeBackground } from "../src/theme-css";
 import { renderConversationFixture } from "./conversations";
 
 /** The look a capture asks for in the query, on any fixture; resolves to the served theme, if one was asked for. Throws when it is refused. */
 export async function applyFixtureLook(root: HTMLElement, params: URLSearchParams): Promise<SolvedTheme | undefined> {
   const scheme = params.get("scheme");
   if (scheme === "light" || scheme === "dark") root.dataset.scheme = scheme;
+  if (params.get("calm") === "on") root.setAttribute("data-calm", "");
   const colourway = params.get("colourway");
   if (COLOURWAYS.some(({ key }) => key === colourway) && colourway !== COLOURWAYS[0].key) root.dataset.colourway = colourway!;
   if (params.get("theme") !== "served") return undefined;
   const served = await (await fetch("preview-theme.json", { cache: "no-store" })).json();
   const solved = parseSolvedTheme(served);
-  applyTheme(root, solved);
   const plain = params.get("look") === "plain";
-  if (!plain && typeof served.css === "string") paintThemeCss({ css: served.css, still: served.motion?.pace === "still" });
+  applyTheme(root, solved, plain);
   if (!plain && served.background) paintThemeBackground(new URL("preview-background", window.location.href).href);
   if (!plain && typeof served.scene === "string") await paintSceneStill();
   return solved;
@@ -37,7 +37,7 @@ async function paintSceneStill(): Promise<void> {
  * by the existing fixture renderer so it cannot drift from the app.
  *
  * Query: `scheme=light|dark` (the capture sets the scheme here, so no media
- * emulation is needed), `colourway=<key>` for a built-in colourway, and
+ * emulation is needed), `calm=on` for the device's Calm switch, `colourway=<key>` for a built-in colourway, and
  * `theme=served` for the solved theme the capture serves beside this page as
  * `preview-theme.json` (its image as `preview-background`, its scene as `preview-scene`), re-checked by
  * theme-apply before any property is written. A bad theme paints nothing: the
@@ -65,14 +65,23 @@ export async function renderThemeSpecimen(app: HTMLElement, search = window.loca
   // A short dialog leaves the thread's bubbles and code frame visible above and
   // below it, so one capture shows every role instead of a dialog hiding them.
   dialog?.style.setProperty("max-height", "min(46dvh, 340px)");
-  const check = params.get("check");
-  if (check) {
-    dialog?.close();
-    await document.fonts.ready;
-    root.dataset.themeProbes = await settledProbes(app);
-    if (check === "ground") root.dataset.themeInk = "hidden";
-  }
+  if (params.get("check")) dialog?.close();
+  await markProbes(root, params, app);
   root.dataset.themeSpecimen = "ready";
+}
+
+/**
+ * The rendered contrast check's mark on any view (`check=ink|ground`): where each
+ * line of text under `scope` sits, once the page has stopped moving, and for
+ * `ground` the ink hidden. A view with a toast or a sheet outside `#app` passes
+ * the body as its scope.
+ */
+export async function markProbes(root: HTMLElement, params: URLSearchParams, scope: Element): Promise<void> {
+  const check = params.get("check");
+  if (!check) return;
+  await document.fonts.ready;
+  root.dataset.themeProbes = await settledProbes(scope);
+  if (check === "ground") root.dataset.themeInk = "hidden";
 }
 
 /**
@@ -81,22 +90,22 @@ export async function renderThemeSpecimen(app: HTMLElement, search = window.loca
  * a tenth of a second, and the browser's virtual clock waits for a request, so
  * each round lets real frames pass; the probes are the first two rounds that agree.
  */
-async function settledProbes(app: HTMLElement): Promise<string> {
-  let probes = textProbes(app);
+async function settledProbes(scope: Element): Promise<string> {
+  let probes = textProbes(scope);
   for (let rounds = 0; rounds < 20; rounds++) {
     await fetch("preview-settle", { cache: "no-store" }).catch(() => undefined);
-    const next = textProbes(app);
+    const next = textProbes(scope);
     if (next === probes) break;
     probes = next;
   }
   return probes;
 }
 
-function textProbes(app: HTMLElement): string {
+function textProbes(scope: Element): string {
   // The space left hanging where a line wraps has a box of its own, a few pixels wide and empty.
   const MIN_PROBE_WIDTH = 8;
   const probes = [`${window.innerWidth} ${window.innerHeight}`];
-  const walker = document.createTreeWalker(app, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let index = -1;
   for (let node = walker.nextNode(); node && probes.length <= 400; node = walker.nextNode()) {
@@ -108,12 +117,16 @@ function textProbes(app: HTMLElement): string {
     const floor = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700) ? 3 : 4.5;
     const label = `${parent.tagName.toLowerCase()}${parent.classList[0] ? `.${parent.classList[0]}` : ""} ${text.trim().slice(0, 24)}`.replace(/[^A-Za-z0-9._ -]/g, "").replace(/ +/g, " ").trim();
     range.selectNodeContents(node);
+    // Hit testing passes over an element that takes no pointer events (the toast, the release show), so its text's own element takes them while it is asked.
+    const inert = style.pointerEvents === "none", inline = parent.style.pointerEvents;
+    if (inert) parent.style.pointerEvents = "auto";
     for (const rect of range.getClientRects()) {
       const left = Math.max(0, Math.floor(rect.left)), top = Math.max(0, Math.floor(rect.top));
       const width = Math.min(window.innerWidth, Math.ceil(rect.right)) - left, height = Math.min(window.innerHeight, Math.ceil(rect.bottom)) - top;
       if (width < MIN_PROBE_WIDTH || height < 4 || document.elementFromPoint(left + width / 2, top + height / 2) !== parent) continue;
       probes.push(`${left} ${top} ${width} ${height} ${floor} ${index} ${label}`);
     }
+    if (inert) parent.style.pointerEvents = inline;
   }
   return probes.join("|");
 }

@@ -23,6 +23,7 @@ const RULES = [
   ['state-in-name', 'function paint(mic, on) { mic.setAttribute("aria-pressed", String(on)); mic.setAttribute("aria-label", on ? "Stop" : "Start"); }', 'const NAME = "Voice input"; function paint(mic, on) { mic.setAttribute("aria-pressed", String(on)); mic.setAttribute("aria-label", NAME); }'],
   ['table-header', 'const a = `<table><tbody><tr><td>1</td></tr></tbody></table>`;', 'const a = `<table><thead class="sr-only">${head}</thead><tbody><tr><td>1</td></tr></tbody></table>`;'],
   ['alt-text', 'const i = document.createElement("img"); i.alt = file.name;', 'const i = document.createElement("img"); i.alt = "";'],
+  ['icon-stroke', 'const a = `<svg viewBox="0 0 8 8" stroke-width="1.35" aria-hidden="true"><path d="M1 1l6 6"/></svg>`;', 'const a = `<svg viewBox="0 0 8 8" stroke-width="1.8" aria-hidden="true"><path d="M1 1l6 6"/></svg>`;'],
 ];
 
 const code = (...rows) => rows.join('\n');

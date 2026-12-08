@@ -29,6 +29,7 @@ mod receipt_scope;
 mod doc_fragment_gate;
 mod merge_queue_proof;
 pub(crate) mod verified_delivery;
+pub(crate) mod parked_push;
 mod epic_autoclose;
 mod epic_selfclose;
 mod epic_spec_acceptance;

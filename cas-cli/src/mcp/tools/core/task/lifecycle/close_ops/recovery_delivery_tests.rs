@@ -3572,3 +3572,69 @@ async fn held_close_recovery_reaches_only_the_trains_owner_gh2485() {
     tasks.update(&closed).unwrap();
     assert!(!crate::qa_post_release::batch_notice_deliverable(&root, queue.as_ref(), row).unwrap());
 }
+
+/// cas-30c2 (pulse-card, Dec 8): a repair pushed to a parked delivery's branch
+/// went unnoticed until someone retried a close. The daemon's pass now moves the
+/// delivery to the pushed tip, re-binds its review candidate and sends the
+/// supervisor one wake naming the tip. A push naming another task is no repair.
+#[tokio::test]
+async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2() {
+    let mut env = TestEnvGuard::temp_home();
+    let (f, supervisor, tasks) = parked_for(&mut env, "main").await;
+    let repo = f.dir.path();
+    let root = repo.join(".cas");
+    let publish = |tip: &str| git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), tip]);
+    let anchor = || tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.unwrap();
+    let wakes = |tip: &str| crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()
+        .into_iter().filter(|row| row.prompt.contains(&format!("branch_tip=\"{tip}\""))).count();
+    let held = supervisor.prepare_premerge_verification(&tasks.get(TASK).unwrap(), repo, BRANCH, "main");
+    let first = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap()
+        .unwrap_or_else(|| panic!("the parked tip was never put under review: {held:?}"));
+
+    // Negative control: a push that names another task is not this delivery's repair.
+    let foreign = commit_file(&f.worker_path, "other.py", "fix(cas-other): unrelated work");
+    publish(&foreign);
+    crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
+    assert_eq!(anchor(), f.final_tip);
+    assert_eq!(wakes(&foreign), 0);
+
+    git(&f.worker_path, &["reset", "-q", "--hard", &f.final_tip]);
+    let repair = commit_file(&f.worker_path, "repair.py", "fix(cas-c6e1-fixture): repair after review");
+    publish(&repair);
+    crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
+    assert_eq!(anchor(), repair);
+    let second = cas_store::get_latest_verification_dispatch(&root, TASK).unwrap().unwrap();
+    assert_ne!(second.id, first.id, "the review stayed on the superseded tip");
+    let candidate = crate::mcp::tools::core::workflow::premerge_verification::candidate_for_dispatch(&root, &second)
+        .unwrap().expect("the new review has a candidate");
+    assert_eq!(candidate.source_sha, repair);
+    assert_eq!(wakes(&repair), 1);
+
+    crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
+    assert_eq!(wakes(&repair), 1, "an already-followed tip wakes nobody again");
+    assert_eq!(cas_store::get_latest_verification_dispatch(&root, TASK).unwrap().unwrap().id, second.id);
+}
+
+/// cas-30c2 (pulse-card, Dec 8): a fix sat green for 37 minutes with no merge
+/// attempt. A parked tip whose lane CI has been green for over five minutes and
+/// has no merge attempt wakes the supervisor once.
+#[tokio::test]
+async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30c2() {
+    let mut env = TestEnvGuard::temp_home();
+    let (f, _supervisor, _tasks) = parked_for(&mut env, "main").await;
+    let root = f.dir.path().join(".cas");
+    let sweep = |green_for_minutes: i64| {
+        let run: crate::ui::factory::daemon::runtime::ci_watch::CiRun = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "CI", "head_branch": BRANCH, "head_sha": f.final_tip,
+            "html_url": "https://github.test/runs/1", "status": "completed",
+            "conclusion": "success", "event": "push",
+            "updated_at": (chrono::Utc::now() - chrono::Duration::minutes(green_for_minutes)).to_rfc3339(),
+        })).unwrap();
+        crate::factory_delivery_wake::wake_green_unmerged(&root, "reconcile-fixture", &[run]).unwrap();
+        crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()
+            .into_iter().filter(|row| row.prompt.contains("kind=\"green_unmerged_delivery\"")).count()
+    };
+    assert_eq!(sweep(1), 0, "green for a minute is not yet stale");
+    assert_eq!(sweep(10), 1);
+    assert_eq!(sweep(11), 1, "one wake per task and tip");
+}

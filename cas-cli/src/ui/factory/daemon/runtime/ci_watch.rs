@@ -381,6 +381,9 @@ pub(crate) struct CiRun {
     pub workflow_id: Option<u64>,
     #[serde(default)]
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When the run last changed; for a completed run, when it finished.
+    #[serde(default)]
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub name: String,
     pub head_branch: String,
@@ -2943,6 +2946,7 @@ mod tests {
             run_attempt: 1,
             workflow_id: None,
             created_at: None,
+            updated_at: None,
             name: "CI".to_string(),
             head_branch: branch.to_string(),
             head_sha: head_sha.to_string(),

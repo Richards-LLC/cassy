@@ -6,13 +6,14 @@ import { cassyLoaded, easternTime, hubRestartMarkup, isNewerRelease, type HubRes
 const UPDATE_WINDOW_MS = 15 * 60_000;
 
 export interface LaneMachine { id: string; label: string; online?: boolean; runtime?: string; installed?: string; latestRelease?: string; offlineSince?: number }
-export interface MachineUpdate { version?: string; since?: number }
+/** `installing`: the machine still marks `cas update` running; false once only supervisors' own reloads remain. */
+export interface MachineUpdate { version?: string; since?: number; installing: boolean }
 export interface BuildWord { state: "loaded" | "loading" | "next" | "behind" | "unread"; text: string; version?: string }
 export interface Lane {
   machineId: string;
   name: string;
   online?: boolean;
-  state: "steady" | "updating" | "offline";
+  state: "steady" | "updating" | "reload" | "offline";
   text: string;
   /** The version an update is loading. */
   updateVersion?: string;
@@ -46,6 +47,10 @@ export function installedVersion(rows: readonly { installed_version?: string }[]
   return newest;
 }
 
+/** The supervisors still on an older server build: the ones that need Reload Cassy. */
+const needReload = (rows: readonly ConversationRow[]) => rows.filter(row => buildState(row) === "restart_needed").length;
+const reloadText = (count: number) => `${count} supervisor${count === 1 ? " needs" : "s need"} Reload Cassy`;
+
 /**
  * A machine's update, from its live sessions in every project: an install the
  * machine marks in flight, or a binary put in place within the window that a
@@ -59,7 +64,7 @@ export function machineUpdate(rows: readonly ConversationRow[], now: number, mac
   const marked = live.find(row => row.supervisor_build?.state === "updating");
   const settling = since !== undefined && live.some(row => ["restart_needed", "unverified"].includes(buildState(row)!));
   if (!marked && !settling) return undefined;
-  return { version: clean(marked?.supervisor_build?.version) ?? installedVersion(live, machine), since };
+  return { version: clean(marked?.supervisor_build?.version) ?? installedVersion(live, machine), since, installing: Boolean(marked) };
 }
 
 /** How many of these supervisors run the machine's current build, of those that can say. */
@@ -78,6 +83,8 @@ export function buildWord(row: ConversationRow, update: MachineUpdate | undefine
       const loaded = cassyLoaded(running, row.mcp_loaded_at);
       return loaded ? { state: "loaded", text: `loaded ${loaded.time}`, version: loaded.version } : undefined;
     }
+    // The install is over and this supervisor still runs the old server: say what to do, not "next".
+    if (state === "restart_needed" && !update.installing) return { state: "behind", text: "needs Reload Cassy", version: running };
     const next = state === "restart_needed" || (state === "updating" && Boolean(clean(row.mcp_version)) && row.mcp_reload_needed === true);
     return next ? { state: "next", text: "next" } : { state: "loading", text: "loading" };
   }
@@ -107,10 +114,15 @@ export function machineLane(host: ConversationRow, cardRows: readonly Conversati
   const runtime = clean(machine?.runtime);
   const hubLag = runtime && isNewerRelease(runtime, installed) ? runtime : undefined;
   if (update) {
+    const behind = update.installing ? 0 : needReload(cardRows);
+    if (behind) return { ...base, state: "reload", updateVersion: update.version, versionShown: Boolean(update.version), hubLag, text: reloadText(behind) };
     const { current, total } = updateProgress(cardRows);
-    const progress = total > 1 ? `${current}/${total}` : undefined;
-    return { ...base, state: "updating", updateVersion: update.version, progress, versionShown: Boolean(update.version), hubLag,
-      text: `updating${update.version ? ` to ${update.version}` : ""}${progress ? ` · ${current} of ${total}` : ""}` };
+    // An install that is over has nothing left to say on a card whose supervisors all run the new build.
+    if (update.installing || current < total) {
+      const progress = total > 1 ? `${current}/${total}` : undefined;
+      return { ...base, state: "updating", updateVersion: update.version, progress, versionShown: Boolean(update.version), hubLag,
+        text: `updating${update.version ? ` to ${update.version}` : ""}${progress ? ` · ${current} of ${total}` : ""}` };
+    }
   }
   const release = clean(machine?.latestRelease);
   const available = installed && isNewerRelease(installed, release) ? release : undefined;
@@ -154,6 +166,12 @@ export function fleetUpdate(projects: readonly (readonly ConversationRow[])[], u
   const versions = new Set([...updates.values()].map(update => update.version));
   const version = versions.size === 1 ? [...versions][0] : undefined;
   const starts = [...updates.values()].flatMap(update => update.since === undefined ? [] : [update.since]);
+  // Once no install is running, the line names the supervisors left to reload instead of counting toward "updating".
+  const behind = [...updates].map(([id, update]) => [id, update.installing ? 0 : needReload(machineRows.get(id) ?? [])] as const);
+  const waiting = behind.reduce((sum, [, count]) => sum + count, 0);
+  if (waiting && ![...updates.values()].some(update => update.installing)) {
+    return { version, projects: touched, text: [reloadText(waiting), ...behind.filter(([, count]) => count).map(([id, count]) => `${names.get(id) ?? id} ${count}`)].join(" · ") };
+  }
   const machines = [...updates.keys()].map(id => {
     const { current, total } = updateProgress(machineRows.get(id) ?? []);
     return `${names.get(id) ?? id} ${current} of ${total}`;

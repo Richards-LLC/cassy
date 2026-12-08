@@ -4982,6 +4982,7 @@ impl FactoryDaemon {
 
             self.advance_queued_command();
             self.refresh_supervisor_cassy_badge();
+            self.advance_auto_reload();
 
             let summary_metadata = format!(
                 "session={} role=supervisor task={}",

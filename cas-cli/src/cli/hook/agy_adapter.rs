@@ -40,6 +40,34 @@ fn mcp_call(args: &Value) -> Option<(String, Value)> {
     Some((format!("mcp__{server}__{tool}"), arguments))
 }
 
+/// Remember which agy conversation this factory session is running, so
+/// `peer_transcript` can read its transcript (agy mints its own conversation
+/// id; the Cassy session id names no file). The payload's `conversationId` is
+/// lifted into `session_id` by [`to_claude_input`] and then swapped for the
+/// Cassy session, so the pairing has to be taken from the raw payload. This
+/// never affects the guard: a failure is only logged.
+pub(super) fn record_conversation(raw: &str) {
+    if cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() != Ok("1") {
+        return;
+    }
+    let Ok(session) = cas_core::env_overlay::var("CAS_SESSION_ID") else {
+        return;
+    };
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    let conversation = ["rootConversationId", "conversationId"]
+        .into_iter()
+        .filter_map(|key| fields.get(key)?.as_str())
+        .find(|id| !id.is_empty());
+    let (Some(conversation), Some(state)) = (conversation, cas_pty::agy_state_dir()) else {
+        return;
+    };
+    if let Err(error) = cas_pty::record_agy_conversation_in(&state, session.trim(), conversation) {
+        tracing::debug!(%error, "could not record the agy conversation for this session");
+    }
+}
+
 /// An agy hook payload as the Claude-shaped JSON `HookInput` deserializes.
 /// `toolCall.{name,args,id}` become `tool_name`/`tool_input`/`tool_use_id`
 /// (`tool_alias` maps agy's `run_command`/`write_file` and their `CommandLine`/
@@ -253,5 +281,28 @@ mod tests {
             project_output("SessionStart", &start),
             json!({"injectSteps": [{"systemMessage": {"systemMessage": "you are a worker"}}]})
         );
+    }
+
+    #[test]
+    fn a_factory_hook_records_the_conversation_its_session_runs() {
+        let mut env = TestEnvGuard::temp_home();
+        let state = cas_pty::agy_state_dir().unwrap();
+        env.set("CAS_FACTORY_MODE", "1");
+        env.set("CAS_SESSION_ID", "cas-sess");
+        // A payload with no conversation, or not an object, records nothing.
+        record_conversation(r#"{"hookEventName":"Stop"}"#);
+        record_conversation("not json");
+        assert!(!state.join("cas-conversations").exists());
+
+        record_conversation(r#"{"conversationId":"child","rootConversationId":"root"}"#);
+        let link = state.join("cas-conversations/cas-sess");
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "root");
+        record_conversation(r#"{"conversationId":"only"}"#);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
+
+        // Outside a factory the Cassy session id names nothing to record.
+        env.set("CAS_FACTORY_MODE", "0");
+        record_conversation(r#"{"conversationId":"other"}"#);
+        assert_eq!(std::fs::read_to_string(&link).unwrap(), "only");
     }
 }

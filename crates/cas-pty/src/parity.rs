@@ -10,14 +10,17 @@
 //! * `Gap`: not proven today; the task owns the fix, or the run that proves it.
 //! * `NotApplicable`: the harness cannot or should not have the feature.
 //!
-//! No column for Antigravity (a usage provider, not a worker harness) or
-//! OpenCode (no conformance ledger; its run was cancelled).
+//! No column for OpenCode (no conformance ledger; its run was cancelled).
 
 use crate::conformance::Harness;
 
 /// The worker harnesses the table covers.
-pub const PARITY_HARNESSES: [Harness; 3] =
-    [Harness::ClaudeCode, Harness::CodexCli, Harness::GrokBuild];
+pub const PARITY_HARNESSES: [Harness; 4] = [
+    Harness::ClaudeCode,
+    Harness::CodexCli,
+    Harness::GrokBuild,
+    Harness::AntigravityCli,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Evidence {
@@ -56,13 +59,16 @@ const fn by_test(file: &'static str, name: &'static str) -> Cell {
 const HOOK_TESTS: &str = "cas-cli/src/cli/hook_tests/tests.rs";
 const FACTORY_OPS: &str = "cas-cli/src/mcp/tools/service/factory_ops.rs";
 const LIMITS: &str = "cas-cli/src/cli/limits.rs";
+const AGY_LIMITS: &str = "cas-cli/src/cli/limits/antigravity.rs";
 const PRE_TOOL: &str = "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs";
 const SETTINGS_TEST: &str = "test_configure_creates_settings";
+const AGY_ADAPTER: &str = "cas-cli/src/cli/hook/agy_adapter.rs";
+const AGY_CONFIG: &str = "crates/cas-pty/src/agy_config.rs";
 // Native Codex 0.174 firing receipt: art-99f74fe0 (cas-a641), both handlers exit 0.
 const CODEX_CONTEXT_HOOK_TEST: &str =
     "codex_hooks_drain_ten_then_two_pending_messages_and_mid_turn_mail";
 
-use Harness::{ClaudeCode as Claude, CodexCli as Codex, GrokBuild as Grok};
+use Harness::{AntigravityCli as Agy, ClaudeCode as Claude, CodexCli as Codex, GrokBuild as Grok};
 
 /// PreToolUse is carried by `guard_tool_names` and `guard_fails_closed`.
 pub const FEATURES: &[Feature] = &[
@@ -73,6 +79,7 @@ pub const FEATURES: &[Feature] = &[
             (Claude, by_receipt("rules_only_canary")),
             (Codex, by_receipt("instructions")),
             (Grok, by_receipt("worker_role_rules")),
+            (Agy, by_receipt("worker_contract_in_launch_prompt")),
         ],
     },
     Feature {
@@ -89,6 +96,7 @@ pub const FEATURES: &[Feature] = &[
             ),
             (Codex, by_receipt("mcp_operations")),
             (Grok, by_receipt("persistent_mcp_discovery_and_namespace")),
+            (Agy, by_receipt("cas_mcp_tools_via_call_mcp_tool")),
         ],
     },
     Feature {
@@ -104,6 +112,14 @@ pub const FEATURES: &[Feature] = &[
                 ),
             ),
             (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
+            // Fires live: receipt check `hooks_fire_live`. The handler acts on the pane's session.
+            (
+                Agy,
+                by_test(
+                    "cas-cli/src/hooks/mod.rs",
+                    "an_agy_factory_hook_acts_on_the_cas_session_not_its_conversation_id",
+                ),
+            ),
         ],
     },
     Feature {
@@ -122,6 +138,14 @@ pub const FEATURES: &[Feature] = &[
                     "grok_terminal_tool_normalizes_to_bash",
                 ),
             ),
+            // Fires live: receipt check `hooks_fire_live`.
+            (
+                Agy,
+                by_test(
+                    AGY_ADAPTER,
+                    "an_agy_payload_is_lifted_into_the_claude_shape_the_guards_read",
+                ),
+            ),
         ],
     },
     Feature {
@@ -135,6 +159,8 @@ pub const FEATURES: &[Feature] = &[
             ),
             // Live Grok firing receipt: art-3864251e (cas-d2f3), UserPromptSubmit exit 0.
             (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
+            // Not installed: messages reach an agy pane by PTY injection.
+            (Agy, Cell::Gap("cas-ef31")),
         ],
     },
     Feature {
@@ -151,6 +177,14 @@ pub const FEATURES: &[Feature] = &[
             ),
             // Live Grok firing receipt: art-3864251e (cas-d2f3), Stop exit 0.
             (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
+            // Fires live: receipt check `hooks_fire_live`.
+            (
+                Agy,
+                by_test(
+                    AGY_ADAPTER,
+                    "stop_block_becomes_continue_and_session_context_becomes_an_inject_step",
+                ),
+            ),
         ],
     },
     Feature {
@@ -173,6 +207,14 @@ pub const FEATURES: &[Feature] = &[
             ),
             // Grok's write and run_terminal_command bypass it.
             (Grok, Cell::Gap("cas-f9be")),
+            // Live denial of a /tmp write: receipt check `pretooluse_deny_live`.
+            (
+                Agy,
+                by_test(
+                    AGY_ADAPTER,
+                    "an_agy_write_outside_the_worktree_leaves_as_exit_zero_deny_json",
+                ),
+            ),
         ],
     },
     Feature {
@@ -182,6 +224,11 @@ pub const FEATURES: &[Feature] = &[
             (Claude, Cell::Gap("cas-9c16")),
             (Codex, Cell::Gap("cas-9c16")),
             (Grok, Cell::Gap("cas-9c16")),
+            // The hook is an `sh` wrapper that prints the deny itself; live: `guard_fail_closed_wrapper`.
+            (
+                Agy,
+                by_test(AGY_CONFIG, "a_missing_cas_binary_refuses_the_call"),
+            ),
         ],
     },
     Feature {
@@ -192,6 +239,7 @@ pub const FEATURES: &[Feature] = &[
             (Claude, by_receipt("delivery_loop_park_and_verifier")),
             (Codex, Cell::Gap("cas-956b")),
             (Grok, by_receipt("worker_task_edit_commit_lifecycle")),
+            (Agy, by_receipt("delivery_loop_park")),
         ],
     },
     Feature {
@@ -207,6 +255,8 @@ pub const FEATURES: &[Feature] = &[
             ),
             (Codex, Cell::Gap("cas-2290")),
             (Grok, by_receipt("transcript_and_liveness")),
+            // Nothing parses agy's transcript steps yet; its path resolves only for peer_transcript.
+            (Agy, Cell::Gap("cas-d200")),
         ],
     },
     Feature {
@@ -222,11 +272,18 @@ pub const FEATURES: &[Feature] = &[
             ),
             (Codex, by_test(LIMITS, "finds_nested_codex_rate_limits")),
             (Grok, Cell::Gap("cas-3c50")),
+            (
+                Agy,
+                by_test(
+                    AGY_LIMITS,
+                    "limits_row_lists_every_window_and_a_failure_is_a_plain_unavailable_row",
+                ),
+            ),
         ],
     },
     Feature {
         id: "transcripts",
-        what: "a supervisor can resolve and read a worker's session transcript",
+        what: "a session's transcript resolves from the harness's own record and reads back",
         cells: &[
             (Claude, Cell::Gap("cas-6582")),
             (
@@ -240,6 +297,14 @@ pub const FEATURES: &[Feature] = &[
                     "resolve_grok_transcript_returns_resolved_on_unique_match",
                 ),
             ),
+            // peer_transcript only: worker_status and is-wedged do not resolve agy (liveness gap).
+            (
+                Agy,
+                by_test(
+                    "cas-cli/src/cloud/peer_mailbox/transcript.rs",
+                    "an_agy_supervisor_excerpt_reads_its_own_redacted_conversation_only",
+                ),
+            ),
         ],
     },
     Feature {
@@ -249,6 +314,7 @@ pub const FEATURES: &[Feature] = &[
             (Claude, by_test(PARITY_TEST_FILE, PARITY_TEST)),
             (Codex, by_test(PARITY_TEST_FILE, PARITY_TEST)),
             (Grok, by_test(PARITY_TEST_FILE, PARITY_TEST)),
+            (Agy, by_test(PARITY_TEST_FILE, PARITY_TEST)),
         ],
     },
     Feature {
@@ -258,6 +324,8 @@ pub const FEATURES: &[Feature] = &[
             (Claude, by_receipt("urgent_esc_interrupt_and_inject")),
             (Codex, by_receipt("interruption_resume_approval_continuity")),
             (Grok, by_receipt("urgent_interrupt_redirect")),
+            // backend/agy.rs sends Esc; no live run shows it cancels an agy turn.
+            (Agy, Cell::Gap("cas-ef31")),
         ],
     },
 ];
@@ -294,8 +362,11 @@ mod tests {
     const SOURCES: &[(&str, &str)] = sources!(
         "cas-cli/src/cli/factory/parity.rs",
         "cas-cli/src/cli/hook/config_gen.rs",
+        "cas-cli/src/cli/hook/agy_adapter.rs",
         "cas-cli/src/cli/hook_tests/tests.rs",
         "cas-cli/src/cli/limits.rs",
+        "cas-cli/src/cli/limits/antigravity.rs",
+        "cas-cli/src/cloud/peer_mailbox/transcript.rs",
         "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
         "cas-cli/src/hooks/handlers/handlers_middle/post_tool.rs",
         "cas-cli/src/hooks/handlers/handlers_tests/factory_auto_approve.rs",
@@ -303,6 +374,7 @@ mod tests {
         "cas-cli/src/mcp/tools/service/factory_ops.rs",
         "cas-cli/src/mcp/tools/service/harness_observation.rs",
         "cas-cli/src/mcp/tools/service/tool_schema.rs",
+        "crates/cas-pty/src/agy_config.rs",
     );
 
     fn evidence_exists(harness: Harness, evidence: &Evidence) -> bool {
@@ -375,12 +447,15 @@ mod tests {
             ],
         }];
         let found = problems(BROKEN);
-        assert_eq!(found.len(), 3, "{found:?}");
-        assert!(
-            found
-                .iter()
-                .any(|p| p.contains("GrokBuild") && p.contains("0 cells"))
-        );
+        assert_eq!(found.len(), 4, "{found:?}");
+        for missing in ["GrokBuild", "AntigravityCli"] {
+            assert!(
+                found
+                    .iter()
+                    .any(|p| p.contains(missing) && p.contains("0 cells")),
+                "{missing}: {found:?}"
+            );
+        }
         assert!(found.iter().any(|p| p.contains("no_such_test")));
         assert!(found.iter().any(|p| p.contains("no_such_check")));
     }

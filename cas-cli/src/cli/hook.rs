@@ -377,6 +377,7 @@ fn handle_event_input(
 ) -> anyhow::Result<crate::hooks::HookOutput> {
     let text = input?;
     let text = if agy_adapter::is_agy() {
+        agy_adapter::record_conversation(&text);
         agy_adapter::to_claude_input(&text)?
     } else {
         text

@@ -12147,7 +12147,10 @@ pub(crate) fn resolve_transcript(
         // cas-7296 owns CAS↔OpenCode transcript mapping; invent no real path.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
         // agy mints its own conversation id, so the Cassy session id names no
-        // transcript file; invent no path until the hook records the real one.
+        // transcript file. The wake gate, delivery probe and wedged detector
+        // parse Claude/Codex/Grok records and would misread agy's, so none of
+        // them resolve one; only `peer_transcript` does, through
+        // [`resolve_peer_transcript_path_for_account`].
         cas_mux::SupervisorCli::Agy => TranscriptResolution::Synthesized(String::new()),
     }
 }
@@ -13067,6 +13070,25 @@ pub(crate) fn resolve_worker_transcript_path_for_account(
         session_id,
         cli,
     ))
+}
+
+/// The transcript `peer_transcript` reads for a supervisor session. Every
+/// harness but agy resolves as [`resolve_worker_transcript_path_for_account`].
+/// agy's log is found through the session-to-conversation record its hooks
+/// keep (`cas_pty::agy_transcript_in`); it is read only here, because the
+/// daemon's other transcript consumers parse no agy records. agy has one
+/// account per host, so `account_dir` selects nothing for it.
+pub(crate) fn resolve_peer_transcript_path_for_account(
+    clone_path: Option<&str>,
+    session_id: &str,
+    cli: cas_mux::SupervisorCli,
+    account_dir: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    match cli {
+        cas_mux::SupervisorCli::Agy => cas_pty::agy_state_dir()
+            .and_then(|state| cas_pty::agy_transcript_in(&state, session_id)),
+        _ => resolve_worker_transcript_path_for_account(clone_path, session_id, cli, account_dir),
+    }
 }
 
 /// Find the Codex rollout proven to contain this mirror recipient's input.

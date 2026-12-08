@@ -46,7 +46,8 @@
 mod adopt;
 mod agy_config;
 pub use agy_config::{
-    agy_config_dir, agy_state_dir, ensure_agy_cas_config_in, ensure_agy_workspace_ready_in,
+    agy_config_dir, agy_state_dir, agy_transcript_in, ensure_agy_cas_config_in,
+    ensure_agy_workspace_ready_in, record_agy_conversation_in,
 };
 mod claude_binary;
 pub use claude_binary::{ClaudeBinaryError, MIN_CLAUDE_VERSION, resolve_claude_binary};
@@ -80,7 +81,8 @@ pub use codex_trust::{
 
 pub use conformance::{
     ConformanceCheck, ConformanceEvidence, ConformanceStatus, Harness, HarnessConformanceReceipt,
-    ServingIdentity, ServingRoute, codex_0149_conformance_receipt, codex_0156_conformance_receipt,
+    ServingIdentity, ServingRoute, agy_1526_conformance_receipt, codex_0149_conformance_receipt,
+    codex_0156_conformance_receipt,
     compare_version_to_pin, grok_01106_conformance_receipt, grok_0140_conformance_receipt,
     grok_02114_conformance_receipt, harness_conformance_receipts,
     opencode_11823_token_plan_conformance_receipt,

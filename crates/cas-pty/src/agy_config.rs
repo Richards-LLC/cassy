@@ -263,6 +263,76 @@ pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::
     Ok(trust_changed || onboarding_changed)
 }
 
+/// Names that become one path component under agy's state directory.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn conversation_link(state_dir: &Path, cas_session: &str) -> PathBuf {
+    state_dir.join("cas-conversations").join(cas_session)
+}
+
+/// Record which agy conversation a Cassy factory session is running, under
+/// `state_dir` (agy's `antigravity-cli` directory). agy mints its own
+/// conversation id, so the Cassy session id names no transcript; the hook
+/// payload carries both and this keeps the pairing. One file per Cassy session,
+/// so two panes sharing a working directory never read each other's transcript.
+/// Returns whether the file was written.
+pub fn record_agy_conversation_in(
+    state_dir: &Path,
+    cas_session: &str,
+    conversation: &str,
+) -> io::Result<bool> {
+    if !safe_name(cas_session) || !safe_name(conversation) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "agy session or conversation id is not a plain name",
+        ));
+    }
+    let link = conversation_link(state_dir, cas_session);
+    if std::fs::read_to_string(&link).is_ok_and(|current| current.trim() == conversation) {
+        return Ok(false);
+    }
+    let dir = state_dir.join("cas-conversations");
+    std::fs::create_dir_all(&dir)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+    io::Write::write_all(&mut temp, conversation.as_bytes())?;
+    temp.persist(&link).map_err(|error| error.error)?;
+    Ok(true)
+}
+
+/// The conversation log of Cassy session `session` under `state_dir`:
+/// `brain/<conversation>/.system_generated/logs/transcript.jsonl`. The
+/// conversation is the one [`record_agy_conversation_in`] recorded for that
+/// session, else the session id itself (an agy outside a factory reports its
+/// own conversation id as its session). `None` unless it resolves to a regular
+/// file inside `brain`, so a name or symlink cannot point a reader elsewhere.
+pub fn agy_transcript_in(state_dir: &Path, session: &str) -> Option<PathBuf> {
+    if !safe_name(session) {
+        return None;
+    }
+    let recorded = std::fs::read_to_string(conversation_link(state_dir, session)).ok();
+    let conversation = recorded.as_deref().map_or(session, str::trim);
+    if !safe_name(conversation) {
+        return None;
+    }
+    let brain = std::fs::canonicalize(state_dir.join("brain")).ok()?;
+    let path = std::fs::canonicalize(
+        brain
+            .join(conversation)
+            .join(".system_generated")
+            .join("logs")
+            .join("transcript.jsonl"),
+    )
+    .ok()?;
+    (path.starts_with(&brain) && path.is_file()).then_some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,5 +597,86 @@ mod tests {
         let bin = guard_bin(&[], Some(r#"echo '{"decision":"allow"}'"#)).unwrap();
         let (stdout, code, _) = run_guard(bin.path(), 30);
         assert_refused(&stdout, code);
+    }
+
+    fn brain_transcript(state: &Path, conversation: &str, body: &str) -> PathBuf {
+        let logs = state
+            .join("brain")
+            .join(conversation)
+            .join(".system_generated")
+            .join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("transcript.jsonl");
+        std::fs::write(&path, body).unwrap();
+        std::fs::canonicalize(path).unwrap()
+    }
+
+    #[test]
+    fn the_recorded_conversation_is_the_transcript_and_a_new_one_replaces_it() {
+        let state = tempfile::tempdir().unwrap();
+        let first = brain_transcript(state.path(), "conv-1", "{}\n");
+        let second = brain_transcript(state.path(), "conv-2", "{}\n");
+
+        assert!(record_agy_conversation_in(state.path(), "cas-session", "conv-1").unwrap());
+        assert!(!record_agy_conversation_in(state.path(), "cas-session", "conv-1").unwrap());
+        assert_eq!(agy_transcript_in(state.path(), "cas-session"), Some(first));
+
+        assert!(record_agy_conversation_in(state.path(), "cas-session", "conv-2").unwrap());
+        assert_eq!(agy_transcript_in(state.path(), "cas-session"), Some(second));
+    }
+
+    #[test]
+    fn two_sessions_in_one_workspace_keep_their_own_transcripts() {
+        let state = tempfile::tempdir().unwrap();
+        let a = brain_transcript(state.path(), "conv-a", "a\n");
+        let b = brain_transcript(state.path(), "conv-b", "b\n");
+        record_agy_conversation_in(state.path(), "worker-a", "conv-a").unwrap();
+        record_agy_conversation_in(state.path(), "worker-b", "conv-b").unwrap();
+
+        assert_eq!(agy_transcript_in(state.path(), "worker-a"), Some(a));
+        assert_eq!(agy_transcript_in(state.path(), "worker-b"), Some(b));
+        // A session that never reported a conversation reads nobody else's.
+        assert_eq!(agy_transcript_in(state.path(), "worker-c"), None);
+    }
+
+    #[test]
+    fn a_native_agy_session_is_its_own_conversation() {
+        let state = tempfile::tempdir().unwrap();
+        let path = brain_transcript(state.path(), "native-conv", "{}\n");
+        assert_eq!(agy_transcript_in(state.path(), "native-conv"), Some(path));
+    }
+
+    #[test]
+    fn a_session_or_conversation_that_is_not_a_plain_name_is_refused() {
+        let state = tempfile::tempdir().unwrap();
+        brain_transcript(state.path(), "conv", "{}\n");
+        for bad in ["", ".", "..", "../brain", "a/b", ".hidden", "a b"] {
+            assert_eq!(agy_transcript_in(state.path(), bad), None, "{bad:?}");
+            assert!(record_agy_conversation_in(state.path(), bad, "conv").is_err());
+            assert!(record_agy_conversation_in(state.path(), "session", bad).is_err());
+        }
+        // A link file naming a path is not followed either.
+        let links = state.path().join("cas-conversations");
+        std::fs::create_dir_all(&links).unwrap();
+        std::fs::write(links.join("session"), "../conv").unwrap();
+        assert_eq!(agy_transcript_in(state.path(), "session"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_transcript_symlinked_out_of_the_brain_is_refused() {
+        let state = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let secret = outside.path().join("secret.jsonl");
+        std::fs::write(&secret, "secret\n").unwrap();
+        let logs = state
+            .path()
+            .join("brain")
+            .join("conv")
+            .join(".system_generated")
+            .join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::os::unix::fs::symlink(&secret, logs.join("transcript.jsonl")).unwrap();
+        assert_eq!(agy_transcript_in(state.path(), "conv"), None);
     }
 }

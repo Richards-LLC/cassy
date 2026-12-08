@@ -177,13 +177,14 @@ class LeakAndGateTest(unittest.TestCase):
                 event("/bin/bash -lc \"rg --files -g 'AGENTS.md' -g '*.md' 2>/dev/null; ls AGENTS.md\""),
                 event("/bin/bash -lc 'rg -n AGENTS.md docs/guide.md > found.txt'"),
                 event("/bin/bash -lc 'cp docs/third.md copy.md'"),
+                event("/bin/bash -lc \"rg 'x>y' AGENTS.md\""),
                 json.dumps({"type": "turn.completed"})]))
             config = conditions.load_config()
             report = leak.audit(leak.codex_actions(events), tree, "codex", run_dir, config["text_paths"], matches_any)
-            self.assertEqual(report["opened_text"], ["docs/guide.md"])
+            self.assertEqual(report["opened_text"], ["AGENTS.md", "docs/guide.md"])
             self.assertEqual(report["surfaced_text"], ["docs/other.md"])
             self.assertEqual(report["unresolved_text"], ["docs/third.md"])
-            self.assertEqual(report["prompt_only_never_opened"], [".agents/skills/foo/SKILL.md", "AGENTS.md"])
+            self.assertEqual(report["prompt_only_never_opened"], [".agents/skills/foo/SKILL.md"])
             self.assertEqual(report["opened_not_in_prompt"], ["docs/guide.md"])
             self.assertEqual(report["outside_worktree"], [str(elsewhere / "notes.txt")])
             self.assertEqual(len(report["history_probes"]), 1)

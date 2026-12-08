@@ -8,9 +8,13 @@
 // by selector (provider marks, transcript colours) or a colour by token (the status
 // colours, which no theme moves).
 import type { Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import type { ViewName } from "../../fixtures/fixture-names";
 import allowlist from "../../theme-probe-allowlist.json" with { type: "json" };
-import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
+import fixtureTheme from "../../fixtures/probe-theme.json" with { type: "json" };
+
+/** The theme the probe renders: the fixture, or the solved theme at the absolute path in CAS_PROBE_THEME, to probe a real theme. */
+const probeTheme: object = process.env.CAS_PROBE_THEME ? JSON.parse(readFileSync(process.env.CAS_PROBE_THEME, "utf8")) : fixtureTheme;
 
 const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
 const GROUPS = ["color", "background", "border", "radius", "font", "shadow"] as const;

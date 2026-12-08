@@ -1,0 +1,204 @@
+//! Antigravity (agy) hook wire adapter (EPIC cas-1314).
+//!
+//! agy speaks its own camelCase hook protocol; every Cassy guard speaks
+//! Claude's. This module is the single translation point: [`to_claude_input`]
+//! lifts an agy payload into the shape `HookInput` reads, and
+//! [`project_output`] renders the guard's Claude-shaped answer in the shape agy
+//! applies. agy only blocks a tool on exit 0 with `{"decision":"deny"}`; a
+//! crash, timeout or unparseable reply lets the call run (upstream 1.5.25), so
+//! the caller never leaves a PreToolUse failure to the harness.
+use crate::hooks::{HookOutput, HookSpecificOutput};
+use anyhow::{Context, bail};
+use serde_json::{Map, Value, json};
+
+/// True when the hook command was launched as `CAS_HOOK_HARNESS=agy cas hook ..`.
+pub(super) fn is_agy() -> bool {
+    std::env::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case("agy"))
+}
+
+fn lift(fields: &mut Map<String, Value>, from: &str, to: &str) {
+    if let Some(value) = fields.remove(from) {
+        fields.entry(to.to_string()).or_insert(value);
+    }
+}
+
+/// An agy hook payload as the Claude-shaped JSON `HookInput` deserializes.
+/// `toolCall.{name,args,id}` become `tool_name`/`tool_input`/`tool_use_id`
+/// (`tool_alias` maps agy's `run_command`/`write_file` and their `CommandLine`/
+/// `Path` keys onto the tools the guards judge), `conversationId` is the
+/// session and a non-empty PostToolUse `error` is the tool response.
+pub(super) fn to_claude_input(text: &str) -> anyhow::Result<String> {
+    let Value::Object(mut fields) =
+        serde_json::from_str::<Value>(text).context("agy hook input is not JSON")?
+    else {
+        bail!("agy hook input is not a JSON object");
+    };
+    lift(&mut fields, "conversationId", "session_id");
+    lift(&mut fields, "modelName", "model");
+    lift(&mut fields, "continuationActive", "stop_hook_active");
+    if let Some(Value::Object(call)) = fields.remove("toolCall") {
+        for (from, to) in [
+            ("name", "tool_name"),
+            ("args", "tool_input"),
+            ("id", "tool_use_id"),
+        ] {
+            if let Some(value) = call.get(from) {
+                fields
+                    .entry(to.to_string())
+                    .or_insert_with(|| value.clone());
+            }
+        }
+    }
+    if let Some(Value::String(error)) = fields.remove("error")
+        && !error.is_empty()
+    {
+        fields
+            .entry("tool_response".to_string())
+            .or_insert_with(|| json!({ "error": error }));
+    }
+    Ok(Value::Object(fields).to_string())
+}
+
+/// The reason a PreToolUse answer refuses the call, in any of the shapes a
+/// guard emits: a `deny` permission decision, a gate-coded `block`, a bare
+/// `block` or a halted session.
+fn denial(output: &HookOutput) -> Option<String> {
+    if let Some(reason) = crate::gates::facts::hook_denial(output) {
+        return Some(reason.to_string());
+    }
+    if output.decision.as_deref() == Some("block") {
+        return Some(output.reason.clone().unwrap_or_default());
+    }
+    (output.continue_session == Some(false)).then(|| output.stop_reason.clone().unwrap_or_default())
+}
+
+/// `output` in the shape agy reads back for `event`.
+pub(super) fn project_output(event: &str, output: &HookOutput) -> Value {
+    match event {
+        "PreToolUse" => {
+            if let Some(reason) = denial(output) {
+                return json!({ "decision": "deny", "reason": reason });
+            }
+            match output.hook_specific_output.as_ref() {
+                Some(HookSpecificOutput::PreToolUse {
+                    permission_decision: Some(decision),
+                    permission_decision_reason,
+                    ..
+                }) if decision == "ask" => json!({
+                    "decision": "ask",
+                    "reason": permission_decision_reason.clone().unwrap_or_default(),
+                }),
+                _ => json!({ "decision": "allow" }),
+            }
+        }
+        "SessionStart" => match output.hook_specific_output.as_ref() {
+            Some(HookSpecificOutput::SessionStart {
+                additional_context, ..
+            }) if !additional_context.trim().is_empty() => json!({
+                "injectSteps": [{ "systemMessage": { "systemMessage": additional_context } }]
+            }),
+            _ => json!({}),
+        },
+        // Claude's Stop `block` means "keep working"; agy's spelling is `continue`.
+        "Stop" => match (output.decision.as_deref(), output.reason.as_deref()) {
+            (Some("block"), reason) => {
+                json!({ "decision": "continue", "reason": reason.unwrap_or_default() })
+            }
+            _ => json!({ "decision": "allow" }),
+        },
+        _ => json!({}),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hooks::HookInput;
+    use crate::test_support::TestEnvGuard;
+
+    #[test]
+    fn an_agy_payload_is_lifted_into_the_claude_shape_the_guards_read() {
+        let text = to_claude_input(
+            r#"{"hookEventName":"PostToolUse","conversationId":"c-1","cwd":"/ws","modelName":"m",
+                "error":"exit status 1",
+                "toolCall":{"id":"t-1","name":"run_command","args":{"CommandLine":"ls"}}}"#,
+        )
+        .unwrap();
+        let input: HookInput = serde_json::from_str(&text).unwrap();
+        assert_eq!(input.session_id, "c-1");
+        assert_eq!(input.tool_name.as_deref(), Some("run_command"));
+        assert_eq!(input.tool_use_id.as_deref(), Some("t-1"));
+        assert_eq!(input.tool_input.unwrap()["CommandLine"], "ls");
+        assert_eq!(input.tool_response.unwrap()["error"], "exit status 1");
+        assert!(to_claude_input("not json").is_err());
+    }
+
+    /// The whole chain a worker's tool call takes: agy payload, adapter, the
+    /// real PreToolUse guard, agy's exit-0 `deny` reply.
+    #[cfg(unix)]
+    #[test]
+    fn an_agy_write_outside_the_worktree_leaves_as_exit_zero_deny_json() {
+        let mut env = TestEnvGuard::temp_home();
+        let home = env.home().to_path_buf();
+        let cas_root = crate::store::init_cas_dir(&home.join("projects/agy")).unwrap();
+        let worktree = cas_root.join("worktrees/lively-puma-3");
+        std::fs::create_dir_all(&worktree).unwrap();
+        for key in [
+            "CAS_SCRATCHPAD",
+            "CAS_SCRATCHPAD_PATH",
+            "CLAUDE_SCRATCHPAD",
+            "CAS_ROOT",
+        ] {
+            env.remove(key);
+        }
+        env.set("CAS_FACTORY_MODE", "1");
+        env.set("CAS_FACTORY_SESSION", "cas-82ca");
+        env.set("CAS_AGENT_ROLE", "worker");
+        env.set("CAS_AGENT_NAME", "lively-puma-3");
+        env.set("CAS_CLONE_PATH", &worktree);
+        let decide = |target: &std::path::Path| {
+            let payload = json!({
+                "hookEventName": "PreToolUse", "conversationId": "c-1", "cwd": worktree,
+                "toolCall": {"id": "t", "name": "write_file", "args": {"Path": target, "Content": "x"}},
+            });
+            let mut input: HookInput =
+                serde_json::from_str(&to_claude_input(&payload.to_string()).unwrap()).unwrap();
+            input.agent_role = Some("worker".into());
+            let output = crate::hooks::handlers::handlers_events::handle_pre_tool_use(
+                &input,
+                Some(&cas_root),
+            )
+            .unwrap();
+            project_output("PreToolUse", &output)
+        };
+        let denied = decide(&home.join("agy-denied-probe.txt"));
+        assert_eq!(denied["decision"], "deny", "{denied}");
+        assert!(!denied["reason"].as_str().unwrap().is_empty(), "{denied}");
+        assert_eq!(decide(&worktree.join("src/new.rs"))["decision"], "allow");
+    }
+
+    #[test]
+    fn stop_block_becomes_continue_and_session_context_becomes_an_inject_step() {
+        let block = HookOutput {
+            decision: Some("block".into()),
+            reason: Some("finish the task".into()),
+            ..HookOutput::default()
+        };
+        assert_eq!(
+            project_output("Stop", &block),
+            json!({"decision": "continue", "reason": "finish the task"})
+        );
+        let start = HookOutput {
+            hook_specific_output: Some(HookSpecificOutput::SessionStart {
+                additional_context: "you are a worker".into(),
+                reload_skills: None,
+                session_title: None,
+            }),
+            ..HookOutput::default()
+        };
+        assert_eq!(
+            project_output("SessionStart", &start),
+            json!({"injectSteps": [{"systemMessage": {"systemMessage": "you are a worker"}}]})
+        );
+    }
+}

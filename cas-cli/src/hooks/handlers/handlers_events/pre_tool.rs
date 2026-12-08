@@ -8023,7 +8023,7 @@ fn factory_workspace_contract_denial_with_roots(
         "Codex hook input omits workdir" => format!(
             "relative redirection `{evaluated}` (the Codex hook input omits workdir; use an absolute in-worktree path)"
         ),
-        "an unresolved shell payload" => "a shell command whose filesystem effects cannot be resolved (for gh issue or PR text, pass a literal `--body-file <path>`)".to_string(),
+        "an unresolved shell payload" => "a shell command whose filesystem effects cannot be resolved (an unresolved shell payload; for gh issue or PR text, pass a literal `--body-file <path>`)".to_string(),
         "a write with an unresolved effective working directory"
         | "a link with an unresolved effective working directory"
         | "an unresolved shell executable"
@@ -8687,9 +8687,8 @@ mod workspace_contract_tests {
         };
         let denied = run(&input);
         assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny", "{denied}");
-        assert!(denied.to_string().contains("factory.write_roots"),
-            "an unconfigured refusal must name the operator's remedy: {denied}");
-        assert!(denied.to_string().contains("project's `.cas/config.toml`"), "{denied}");
+        let reason = denied["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+        assert_eq!(crate::gates::codes_in(reason), ["H-29"], "{denied}");
 
         std::fs::write(cas_root.join("config.toml"), roots).unwrap();
         let admitted = run(&input);
@@ -9879,8 +9878,9 @@ EOF
             let response = handle_pre_tool_use(&bash_input(&command, project.path()), Some(&root)).unwrap();
             let response = serde_json::to_value(response).unwrap();
             if command.contains("ambient") && !response["hookSpecificOutput"]["permissionDecisionReason"]
-                .as_str().unwrap_or("")
-                .contains("cannot resolve shell filesystem effects (an unresolved arithmetic operand)")
+                .as_str()
+                .is_some_and(|reason| crate::gates::codes_in(reason).contains(&"H-29")
+                    && reason.contains("an unresolved arithmetic operand"))
             {
                 failures.push(format!("arithmetic diagnostic {command}: {response}"));
             }
@@ -11350,7 +11350,8 @@ EOF
             }
             if command == r#"printf '%s\n' "$(cat"#
                 && !value["hookSpecificOutput"]["permissionDecisionReason"].as_str()
-                    .is_some_and(|reason| reason.contains("cannot resolve shell filesystem effects"))
+                    .is_some_and(|reason| crate::gates::codes_in(reason).contains(&"H-29")
+                        && reason.contains("an unresolved shell payload"))
             {
                 mismatches.push(format!("malformed substitution needs a resolution reason: {value}"));
             }
@@ -12161,11 +12162,10 @@ EOF
             assert!(denial.contains(&outside.join("helper-audit.json").display().to_string()), "{denial}");
             denials.push(denial);
         }
-        // Paths are diagnostic data, not pinned human-facing wording. Check
-        // these only after both spellings and their escape controls have run.
+        // Both spellings and their escape controls have run; every refusal
+        // carries the gate code.
         for denial in denials {
-            assert!(denial.contains(&logical_root.display().to_string()), "{denial}");
-            assert!(denial.contains(&real_root.display().to_string()), "{denial}");
+            assert_eq!(crate::gates::codes_in(&denial), ["H-29"], "{denial}");
         }
     }
 

@@ -1,8 +1,9 @@
 //! Resolve the service process's CLI launch environment without reading credentials.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use cas_mux::SupervisorCli;
@@ -607,6 +608,105 @@ fn mark_recommendation(
     }
 }
 
+const LOGIN_PATH_TTL: Duration = Duration::from_secs(300);
+const LOGIN_PATH_RETRY: Duration = Duration::from_secs(30);
+const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(20);
+
+static LOGIN_PATH: LazyLock<LoginPathCache> = LazyLock::new(LoginPathCache::default);
+
+#[derive(Default)]
+struct LoginPathState {
+    shell: OsString,
+    paths: Option<Vec<PathBuf>>,
+    attempted: Option<Instant>,
+    in_flight: bool,
+    settled: bool,
+}
+
+#[derive(Default)]
+struct LoginPathShared {
+    state: Mutex<LoginPathState>,
+    settled: Condvar,
+}
+
+#[derive(Clone, Default)]
+struct LoginPathCache(Arc<LoginPathShared>);
+
+impl LoginPathCache {
+    fn start(
+        &self,
+        shell: &OsStr,
+        probe: fn(&OsStr) -> Option<Vec<PathBuf>>,
+    ) -> MutexGuard<'_, LoginPathState> {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.shell != shell {
+            *state = LoginPathState { shell: shell.to_owned(), ..Default::default() };
+        }
+        let wait = if state.paths.is_some() { LOGIN_PATH_TTL } else { LOGIN_PATH_RETRY };
+        if !state.in_flight && state.attempted.is_none_or(|at| at.elapsed() >= wait) {
+            state.in_flight = true;
+            let cache = self.clone();
+            let shell = shell.to_owned();
+            let spawned = std::thread::Builder::new().name("hub-login-path".into()).spawn(move || {
+                let probed = probe(&shell);
+                let mut state = cache.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+                if state.shell == shell {
+                    state.in_flight = false;
+                    state.settled = true;
+                    state.attempted = Some(Instant::now());
+                    if probed.is_some() {
+                        state.paths = probed;
+                    }
+                    cache.0.settled.notify_all();
+                }
+            });
+            if spawned.is_err() {
+                state.in_flight = false;
+            }
+        }
+        state
+    }
+
+    fn get(&self, shell: &OsStr, probe: fn(&OsStr) -> Option<Vec<PathBuf>>) -> Vec<PathBuf> {
+        let state = self.start(shell, probe);
+        let state = self
+            .0
+            .settled
+            .wait_timeout_while(state, LOGIN_PATH_TIMEOUT + Duration::from_secs(5), |state| {
+                state.in_flight && !state.settled
+            })
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+        state.paths.clone().unwrap_or_default()
+    }
+}
+
+fn login_shell() -> OsString {
+    std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into())
+}
+
+fn probe_login_shell_path(shell: &OsStr) -> Option<Vec<PathBuf>> {
+    let mut command = Command::new(shell);
+    command.args([
+        "-lc",
+        "printf '__CAS_PATH_BEGIN__%s__CAS_PATH_END__' \"$PATH\"",
+    ]);
+    let output = bounded_output(command, LOGIN_PATH_TIMEOUT).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let probed = parse_shell_path(&output.stdout)?;
+    Some(std::env::split_paths(&OsString::from(probed)).collect())
+}
+
+/// Start the first login-shell probe without waiting for it, so the first
+/// launch finds it done.
+pub fn warm_login_path() {
+    if std::env::var_os("CAS_TEST_HUB_PATH").is_none() {
+        drop(LOGIN_PATH.start(&login_shell(), probe_login_shell_path));
+    }
+}
+
 fn launch_path(home: &Path) -> Vec<PathBuf> {
     // CLI integration fixtures inject their own HOME/PATH. Never let a login
     // shell or a fixed host directory turn a missing/broken fixture into a
@@ -617,19 +717,7 @@ fn launch_path(home: &Path) -> Vec<PathBuf> {
     let mut paths: Vec<PathBuf> = Vec::new();
     // A user service does not inherit the terminal's PATH. Probe a login shell
     // only for its PATH; neither its output nor any credential value is retained.
-    let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/sh".into());
-    let mut command = Command::new(shell);
-    command.args([
-        "-lc",
-        "printf '__CAS_PATH_BEGIN__%s__CAS_PATH_END__' \"$PATH\"",
-    ]);
-    if let Ok(output) = bounded_output(command, Duration::from_secs(3)) {
-        if output.status.success() {
-            if let Some(probed) = parse_shell_path(&output.stdout) {
-                paths.extend(std::env::split_paths(&OsString::from(probed)));
-            }
-        }
-    }
+    paths.extend(LOGIN_PATH.get(&login_shell(), probe_login_shell_path));
     if let Some(ambient) = std::env::var_os("PATH") {
         paths.extend(std::env::split_paths(&ambient));
     }
@@ -1029,6 +1117,32 @@ mod tests {
             ),
             Some("chosen".into())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_only_on_the_login_shell_path_resolves_from_one_probe() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let home = env.home().to_path_buf();
+        env.remove("CAS_TEST_HUB_PATH");
+        let custom = home.join("custom-bin");
+        std::fs::create_dir_all(&custom).unwrap();
+        let codex = custom.join("codex");
+        std::fs::write(&codex, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let count = home.join("probes");
+        let shell = home.join("counting-shell");
+        crate::test_paths::warm_stub(&shell, &format!(
+            "#!/bin/sh\necho x >> '{}'\nprintf '__CAS_PATH_BEGIN__{}__CAS_PATH_END__'\n",
+            count.display(), custom.display(),
+        ));
+        env.set("SHELL", &shell);
+
+        for _ in 0..6 {
+            assert_eq!(launch_executable("codex", &home, &launch_path(&home)).unwrap(), codex);
+        }
+        assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
     }
 
     #[test]

@@ -1,0 +1,3 @@
+### Fixed — Commander
+
+- **New sessions launch without waiting on your shell** — Was: every launch ran your login shell twice to read its PATH, about 6 s on a Mac whose dotfiles load nvm, and the picker ran it three more times; a probe killed at 3 s silently dropped the PATH. Now: the hub reads the login-shell PATH once, starting when the hub starts, and every launch and picker open reuses it without waiting (refreshed in the background every 5 minutes, up to 20 s allowed). Only a request that arrives before that first read finishes waits for it, so an installed provider is never reported missing.

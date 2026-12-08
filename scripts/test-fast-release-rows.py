@@ -1086,7 +1086,7 @@ esac
         self.commit()
         refused = self.push(**env)
         self.assertNotEqual(refused.returncode, 0, refused.stderr)
-        self.assertIn("carries committed Commander output", refused.stderr)
+        self.assertIn("LANE_COMMANDER_OUTPUT", refused.stderr)
         self.assertEqual(command(self.repo, "git", "ls-remote", "origin", branch).stdout.split()[0], head)
 
     def test_lane_never_carries_commander_output_and_its_target_merge_stays_clean_cas_e621(self):
@@ -1130,7 +1130,7 @@ esac
         self.commit()
         refused = self.push(**env)
         self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
-        self.assertIn("carries committed Commander output (hub-web/dist)", refused.stderr)
+        self.assertIn("LANE_COMMANDER_OUTPUT", refused.stderr)
         self.assertIn("hub-web/dist/app.js", refused.stderr)
         self.assertEqual(command(self.repo, "git", "ls-remote", "origin", branch).stdout, "")
         # The printed fix leaves source only, and the push then owes no build.
@@ -1152,7 +1152,8 @@ esac
         again = self.push(**env)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertFalse((self.repo / ".git/npm-calls").exists(), "a target merge owes no rebuild")
-        self.assertEqual(command(self.repo, "git", "show", "HEAD:hub-web/dist/app.js").stdout, "target regenerated bundle\n")
+        self.assertEqual(command(self.repo, "git", "show", "HEAD:hub-web/dist/app.js").stdout,
+                         command(self.repo, "git", "show", "train:hub-web/dist/app.js").stdout)
 
     def non_head_push_fixture(self, web_change=False):
         remote = Path(self.scratch.name) / "remote.git"

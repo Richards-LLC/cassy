@@ -140,7 +140,7 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
             lane_dist=$?
         fi
         if [[ "$lane_dist" == 1 ]]; then
-            printf 'pre-push: refused: %s carries committed Commander output (hub-web/dist) against %s:\n' \
+            printf 'pre-push: refused: LANE_COMMANDER_OUTPUT %s carries committed Commander output (hub-web/dist) against %s:\n' \
                 "${remote_ref#refs/heads/}" "${lane_fork:0:12}" >&2
             git diff --name-only "$lane_fork" "$local_sha" -- hub-web/dist | sed -n '1,5s/^/  /p' >&2
             printf 'A lane delivers source only. Merging the target and release preparation rebuild hub-web/dist, so a lane copy is thrown away and only forces a rebuild after every target merge.\n' >&2

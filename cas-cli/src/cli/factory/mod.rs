@@ -2299,10 +2299,17 @@ fn is_opencode_installed() -> bool {
         .is_ok()
 }
 
+fn is_agy_installed() -> bool {
+    std::process::Command::new("agy")
+        .arg("--version")
+        .output()
+        .is_ok()
+}
+
 fn parse_supervisor_cli(value: &str) -> Result<cas_mux::SupervisorCli> {
-    value
-        .parse::<cas_mux::SupervisorCli>()
-        .map_err(|_| anyhow::anyhow!("Invalid CLI '{value}'. Use 'claude', 'codex', or 'grok'."))
+    value.parse::<cas_mux::SupervisorCli>().map_err(|_| {
+        anyhow::anyhow!("Invalid CLI '{value}'. Use 'claude', 'codex', 'grok', 'opencode' or 'agy'.")
+    })
 }
 
 struct FactoryPreflight {
@@ -2350,6 +2357,11 @@ fn resolve_cli_choice(
         cas_mux::SupervisorCli::OpenCode => {
             bail!("{role} 'opencode' is not installed. Install the OpenCode CLI before spawning")
         }
+        cas_mux::SupervisorCli::Agy if is_agy_installed() => Ok(parsed),
+        cas_mux::SupervisorCli::Agy => bail!(
+            "{role} 'agy' is not installed. Install the Antigravity CLI: \
+             curl -fsSL https://antigravity.google/cli/install.sh | bash"
+        ),
     }
 }
 

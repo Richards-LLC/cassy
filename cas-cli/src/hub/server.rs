@@ -1885,10 +1885,10 @@ async fn operator_pairing<R: SessionReadModel>(
     if confirmed.ok() != Some(Scope::default_read_only()) {
         return refused("scope_not_allowed", "Commander can only create a read-only pairing link");
     }
-    let origin = request.origin.trim().trim_end_matches('/').to_owned();
-    if super::auth::validate_origin(&origin).is_err() {
+    // The browser pairs with `location.origin`, so mint under that spelling.
+    let Ok(origin) = super::auth::canonical_origin(request.origin.trim().trim_end_matches('/')) else {
         return refused("invalid_origin", "Enter the address the other device opens Commander at, such as https://machine.tailnet.ts.net");
-    }
+    };
     let now = chrono::Utc::now();
     if auth.ensure_active_context(&context, now).is_err() {
         return with_cors(

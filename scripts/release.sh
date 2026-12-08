@@ -533,17 +533,18 @@ query($owner: String!, $name: String!, $number: Int!) {
     else null end)}'
 }
 
+replaced_tip_record() { printf '%s/cas/release-replaced-tip\n' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
+
 publish_branch() {
-    local remote_tip=""
-    if git fetch --quiet "$remote" "refs/heads/$branch" 2>/dev/null; then
-        remote_tip="$(git rev-parse FETCH_HEAD)"
+    local record rec_branch="" rec_tip="" lease=()
+    record="$(replaced_tip_record)"
+    [[ ! -f "$record" ]] || read -r rec_branch rec_tip <"$record" || true
+    if [[ "$rec_branch" == "$branch" && -n "$rec_tip" \
+        && "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" == "$rec_tip" ]]; then
+        lease=(--force-with-lease="refs/heads/$branch:$rec_tip")
     fi
-    if [[ -n "$remote_tip" ]] && ! git merge-base --is-ancestor "$remote_tip" HEAD \
-        && ! git merge-base --is-ancestor "$remote/$base" "$remote_tip"; then
-        git push --quiet --force-with-lease="refs/heads/$branch:$remote_tip" "$remote" "HEAD:refs/heads/$branch"
-    else
-        git push --quiet "$remote" "HEAD:refs/heads/$branch"
-    fi
+    git push --quiet "${lease[@]}" "$remote" "HEAD:refs/heads/$branch"
+    rm -f "$record"
 }
 
 release_worktree=""
@@ -593,6 +594,8 @@ enter_release_worktree() {
             old_tip="$(git rev-parse "refs/heads/$branch")"
             old_base="$(git merge-base "$old_tip" "$main_sha" || true)"
             say "$branch was cut from main ${old_base:0:10}, not $remote/main ${main_sha:0:10}; rebuilding it on $remote/main and updating its PR"
+            mkdir -p "$(dirname "$(replaced_tip_record)")"
+            printf '%s %s\n' "$branch" "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" >"$(replaced_tip_record)"
             git -c core.hooksPath=/dev/null worktree add --quiet -B "$branch" "$release_worktree" "$main_sha"
         else
             git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"

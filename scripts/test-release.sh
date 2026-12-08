@@ -265,6 +265,12 @@ run "$tmp/release" --hotfix --dry-run >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tm
 run "$tmp/release" --hotfix >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry-run rebuild followed by a normal run still updates the published branch and PR'
 
+remote_only="$(git -C "$tmp/origin.git" commit-tree "$rebuilt^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
+git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
+status=0
+run "$tmp/release" --hotfix >"$tmp/remote-only.log" 2>&1 || status=$?
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]]' 'a push with no rebuild refuses a divergent remote release branch and keeps its commit'
+
 for surface in backend commander; do
     fixture "$tmp/$surface"
     git init --quiet --bare -b main "$tmp/$surface-origin.git"

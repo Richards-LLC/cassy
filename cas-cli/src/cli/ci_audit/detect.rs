@@ -1,6 +1,5 @@
 //! The nine detectors. Each judges only job and step names, durations,
-//! conclusions, log lines, annotations and the workflow's `needs`, so any
-//! language's CI qualifies.
+//! conclusions, log lines and annotations, so any language's CI qualifies.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
@@ -709,7 +708,6 @@ fn run_wall(r: &Run) -> Option<f64> {
     Some(secs(Some(r.started_at.as_str()), Some(end)) / 60.0)
 }
 
-/// The 10 slowest green runs of each workflow: (wall minutes, index into `s.runs`).
 fn slowest_green(s: &Snapshot) -> BTreeMap<&str, Vec<(f64, usize)>> {
     let mut by_wf: BTreeMap<&str, Vec<(f64, usize)>> = BTreeMap::new();
     for (i, r) in s.runs.iter().enumerate().filter(|(_, r)| is(&r.conclusion, "success")) {
@@ -724,14 +722,10 @@ fn slowest_green(s: &Snapshot) -> BTreeMap<&str, Vec<(f64, usize)>> {
     by_wf
 }
 
-/// The runs (indices into `s.runs`) whose workflow `needs` the critical path reads.
 pub fn critical_runs(s: &Snapshot) -> Vec<usize> {
     slowest_green(s).into_values().flatten().map(|(_, i)| i).collect()
 }
 
-/// From the job that finished last back along `needs`, each hop the needed job
-/// that finished last, with the seconds that job sat queued: from its last
-/// needed job finishing (the run starting, for a root) to its own start.
 fn completion_path(r: &Run) -> Vec<(&Job, f64)> {
     let live: HashMap<u64, &Job> = r.jobs.iter().filter(|j| ran(j)).map(|j| (j.id, j)).collect();
     let Some(mut cur) = live.values().copied().max_by(|a, b| a.completed_at.cmp(&b.completed_at).then(a.id.cmp(&b.id))) else {
@@ -756,9 +750,7 @@ fn completion_path(r: &Run) -> Vec<(&Job, f64)> {
     path
 }
 
-/// (h) Over the 10 slowest green runs per workflow, the most common completion
-/// path, its queue time apart from its run time, and the last job on it that
-/// ran a minute or more: the one that sets the wall time.
+/// (h) The most common completion path of each workflow's 10 slowest green runs.
 fn critical_path(s: &Snapshot) -> Vec<Critical> {
     let mut out = Vec::new();
     for (wf, rs) in slowest_green(s) {
@@ -922,14 +914,15 @@ pub(crate) mod tests {
         let lane = c.iter().find(|x| x.workflow.ends_with("/lane.yml")).expect("lane.yml");
         let full = c.iter().find(|x| x.workflow.ends_with("/full-validation.yml")).expect("full-validation.yml");
         assert_eq!(full.wall_job, "Fast Validation — suite shard */3");
-        // Run 46683084748: four impact shards need only the impact build and queued behind other work
-        // for the self-hosted runner. Not the 5-minute build, and not a chain of shards: shard 3/4 ends
-        // the run, 59 minutes queued for 7 minutes of running.
         let run = s.runs.iter().find(|r| r.id == 46683084748).expect("recorded queued-shard run");
         let path = completion_path(run);
         let ids: Vec<u64> = path.iter().map(|(j, _)| j.id).collect();
         assert_eq!(ids, [142769554220, 142773627016, 142816546678], "classify, impact build, shard 3/4");
         assert_eq!((path[2].1 / 60.0).round(), 59.0);
+        let release = completion_path(s.runs.iter().find(|r| r.id == 46925544920).expect("recorded release run"));
+        let ids: Vec<u64> = release.iter().map(|(j, _)| j.id).collect();
+        assert_eq!(ids, [143619091886, 143619304500, 143619461166, 143627662652, 143627800819, 143628800513], "detect, lookup, prebuild, audit, release, deploy");
+        assert_eq!(release[2].1, 3.0, "prebuild waited 3 seconds for the lookup, not 39 for the run start");
         assert_eq!((lane.wall_job.as_str(), lane.wall_job_median_minutes, lane.queue_median_minutes), ("Scoped Validation — impact tests */4", 6.8, 117.8));
     }
 

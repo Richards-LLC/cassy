@@ -13,15 +13,13 @@ use super::collect::Job;
 struct Entry {
     scope: usize,
     key: String,
-    /// Matches this job's display names (every callee's, for a caller).
-    name: Regex,
-    /// Fixed characters in `name`: the most specific match owns a job.
-    fixed: usize,
+    display_name_pattern: Regex,
+    literal_specificity: usize,
     calls: bool,
-    needs: Vec<String>,
+    /// A reusable call's `needs` gate every job it expands to, so those join each callee job's.
+    needs: Vec<(usize, String)>,
 }
 
-/// A `name:` template as regex source, each `${{ … }}` standing for any text.
 fn template(name: &str) -> String {
     let mut src = String::new();
     let mut rest = name;
@@ -33,8 +31,7 @@ fn template(name: &str) -> String {
     src + &regex::escape(rest)
 }
 
-/// Every job of `yaml` and, below a caller job, of the local workflow it calls.
-fn load(yaml: &str, prefix: &str, fetch: &dyn Fn(&str) -> Option<String>, scopes: &mut usize, out: &mut Vec<Entry>) {
+fn load(yaml: &str, prefix: &str, inherited: &[(usize, String)], fetch: &dyn Fn(&str) -> Option<String>, scopes: &mut usize, out: &mut Vec<Entry>) {
     let Ok(doc) = serde_yaml::from_str::<Value>(yaml) else { return };
     let Some(jobs) = doc.get("jobs").and_then(Value::as_mapping) else { return };
     let scope = *scopes;
@@ -48,15 +45,23 @@ fn load(yaml: &str, prefix: &str, fetch: &dyn Fn(&str) -> Option<String>, scopes
         let own = format!("{prefix}{name}");
         let uses = job.get("uses").and_then(Value::as_str);
         let src = if uses.is_some() { format!("{own} / .*") } else { own.clone() };
-        let needs = match job.get("needs") {
-            Some(Value::String(one)) => vec![one.clone()],
-            Some(Value::Sequence(many)) => many.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        let listed = match job.get("needs") {
+            Some(Value::String(one)) => vec![one.as_str()],
+            Some(Value::Sequence(many)) => many.iter().filter_map(Value::as_str).collect(),
             _ => Vec::new(),
         };
-        let Ok(name) = Regex::new(&format!("^{src}$")) else { continue };
-        out.push(Entry { scope, key: key.to_string(), name, fixed: src.replace(".*", "").len(), calls: uses.is_some(), needs });
+        let needs: Vec<(usize, String)> = listed.into_iter().map(|k| (scope, k.to_string())).chain(inherited.iter().cloned()).collect();
+        let Ok(display_name_pattern) = Regex::new(&format!("^{src}$")) else { continue };
+        out.push(Entry {
+            scope,
+            key: key.to_string(),
+            display_name_pattern,
+            literal_specificity: src.replace(".*", "").len(),
+            calls: uses.is_some(),
+            needs: needs.clone(),
+        });
         if let Some(callee) = uses.and_then(|u| u.strip_prefix("./")).and_then(fetch) {
-            load(&callee, &format!("{own} / "), fetch, scopes, out);
+            load(&callee, &format!("{own} / "), &needs, fetch, scopes, out);
         }
     }
 }
@@ -67,13 +72,13 @@ fn load(yaml: &str, prefix: &str, fetch: &dyn Fn(&str) -> Option<String>, scopes
 pub fn resolve(path: &str, jobs: &[Job], fetch: &dyn Fn(&str) -> Option<String>) -> Vec<Vec<u64>> {
     let mut entries = Vec::new();
     if let Some(text) = fetch(path) {
-        load(&text, "", fetch, &mut 0, &mut entries);
+        load(&text, "", &[], fetch, &mut 0, &mut entries);
     }
     let owner: Vec<Option<usize>> = jobs
         .iter()
         .map(|j| {
             let hits: Vec<(usize, usize)> =
-                entries.iter().enumerate().filter(|(_, e)| !e.calls && e.name.is_match(&j.name)).map(|(i, e)| (e.fixed, i)).collect();
+                entries.iter().enumerate().filter(|(_, e)| !e.calls && e.display_name_pattern.is_match(&j.name)).map(|(i, e)| (e.literal_specificity, i)).collect();
             let best = hits.iter().map(|h| h.0).max()?;
             let mut top = hits.iter().filter(|h| h.0 == best);
             let first = top.next()?;
@@ -85,9 +90,9 @@ pub fn resolve(path: &str, jobs: &[Job], fetch: &dyn Fn(&str) -> Option<String>)
         .map(|(j, own)| {
             let Some(e) = own.map(|i| &entries[i]) else { return Vec::new() };
             let mut ids: Vec<u64> = Vec::new();
-            for need in e.needs.iter().filter_map(|k| entries.iter().position(|n| n.scope == e.scope && n.key == *k)) {
+            for need in e.needs.iter().filter_map(|(scope, k)| entries.iter().position(|n| n.scope == *scope && n.key == *k)) {
                 for (other, o) in jobs.iter().zip(&owner) {
-                    let needed = if entries[need].calls { entries[need].name.is_match(&other.name) } else { *o == Some(need) };
+                    let needed = if entries[need].calls { entries[need].display_name_pattern.is_match(&other.name) } else { *o == Some(need) };
                     if needed && other.id != j.id && !ids.contains(&other.id) {
                         ids.push(other.id);
                     }
@@ -127,7 +132,6 @@ jobs:
     needs: [ci-diff, suite-build, suite-shards]
 ";
 
-    /// Recorded run 46780817731: the shards need the build, whose caller prefixes every name.
     #[test]
     fn needs_follow_the_workflow_through_a_reusable_caller() {
         let run = cassy().runs.into_iter().find(|r| r.id == 46780817731).expect("recorded full validation");
@@ -150,5 +154,41 @@ jobs:
         let gate = needs(143126209212);
         assert!(shards.iter().chain([&classify, &build]).all(|id| gate.contains(id)), "{gate:?}");
         assert!(needs(143126492945).contains(&143126209212), "the caller's jobs are what Fast Validation needs");
+    }
+
+    const RELEASE: &str = "
+jobs:
+  detect:
+    name: Detect release version change
+  lookup-linux:
+    name: Look up Linux prebuilt artifact
+    needs: detect
+  build-linux:
+    name: Build Linux release artifact (fallback)
+    needs: lookup-linux
+    uses: ./.github/workflows/release-prebuild.yml
+";
+    const PREBUILD: &str = "
+jobs:
+  detect:
+    name: Detect release version change
+  prebuild-linux:
+    name: Prebuild Linux x86_64
+    needs: detect
+";
+
+    #[test]
+    fn a_call_hands_its_own_needs_to_every_job_it_expands_to() {
+        let run = cassy().runs.into_iter().find(|r| r.id == 46925544920).expect("recorded release run");
+        let fetch = |p: &str| match p {
+            ".github/workflows/release.yml" => Some(RELEASE.to_string()),
+            ".github/workflows/release-prebuild.yml" => Some(PREBUILD.to_string()),
+            _ => None,
+        };
+        let got = resolve(".github/workflows/release.yml", &run.jobs, &fetch);
+        let (lookup, skipped_detect, prebuild) = (143619304500, 143619463122, 143619461166);
+        let mut needs = got[run.jobs.iter().position(|j| j.id == prebuild).expect("prebuild")].clone();
+        needs.sort_unstable();
+        assert_eq!(needs, [lookup, skipped_detect], "the skipped callee entry does not hide the caller's lookup");
     }
 }

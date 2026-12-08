@@ -139,7 +139,6 @@ impl Gh {
         })
     }
 
-    /// A repository file at a commit.
     fn file(&self, path: &str, sha: &str) -> anyhow::Result<Option<String>> {
         self.run(&["-H", "Accept: application/vnd.github.raw", &format!("repos/{}/contents/{path}?ref={sha}", self.repo)])
     }
@@ -313,8 +312,6 @@ fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
     Some((left, reset))
 }
 
-/// Each job's `needs`, from the workflow file at the commit of the runs the
-/// critical path reads.
 fn fetch_needs(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
     let picked = detect::critical_runs(snap);
     let got = par(&picked, |&ri| -> anyhow::Result<Vec<Vec<u64>>> {

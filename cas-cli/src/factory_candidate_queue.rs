@@ -70,6 +70,10 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
 const HEARTBEAT_FRESH: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(250);
+const RETIRE_ROUNDS: usize = 20;
+const RETIRE_ROUND_PAUSE: Duration = Duration::from_millis(50);
+/// Set on one build's command and inherited by everything it starts.
+const BUILD_TAG: &str = "CAS_CANDIDATE_BUILD";
 const SANDBOX_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -302,21 +306,13 @@ fn fetch_bounded(program: &Path, repo: &Path, branch: &str) -> Result<()> {
     }
 }
 
-/// The leader is still owned and unreaped when its group is signalled. A
-/// bubblewrap sandbox dies with its PID-namespace init, detached sessions
-/// included (ChildScope starts npm/Cargo in new sessions, outside this process
-/// group). Seatbelt has no PID namespace, so the tree is read first and every
-/// descendant is killed with the group.
+/// The leader is still owned and unreaped when its group is signalled. For a
+/// sandboxed build, killing its PID-namespace init also kills detached sessions
+/// (ChildScope starts npm/Cargo in new sessions, outside this process group).
 fn stop_child(child: &mut std::process::Child) -> Result<()> {
     #[cfg(unix)]
-    {
-        let descendants = descendants_of(child.id());
-        unsafe {
-            libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
-            for pid in descendants {
-                libc::kill(pid, libc::SIGKILL);
-            }
-        }
+    unsafe {
+        libc::killpg(child.id() as libc::pid_t, libc::SIGKILL);
     }
     #[cfg(not(unix))]
     child.kill()?;
@@ -324,39 +320,94 @@ fn stop_child(child: &mut std::process::Child) -> Result<()> {
     Ok(())
 }
 
-/// Every live descendant of `root`, from one read of the process table. A
-/// process that already left the tree by double-forking is not found here, but
-/// it still runs inside its inherited sandbox.
+/// Seatbelt has no PID namespace, so a build's descendants outlive it unless
+/// they are found. Descendants first, while the leader still parents them; then
+/// the leader; then whatever it started in between.
+fn stop_build(child: &mut std::process::Child, tag: &str) -> Result<()> {
+    retire_build(Some(child.id()), tag);
+    stop_child(child)?;
+    retire_build(None, tag);
+    Ok(())
+}
+
+/// Kills what a build left running until none is left, a few rounds at most,
+/// since a survivor may fork again before it dies.
+fn retire_build(leader: Option<u32>, tag: &str) {
+    #[cfg(unix)]
+    {
+        for _ in 0..RETIRE_ROUNDS {
+            let survivors = build_processes(leader, tag);
+            if survivors.is_empty() {
+                return;
+            }
+            for pid in survivors {
+                unsafe {
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+            std::thread::sleep(RETIRE_ROUND_PAUSE);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (leader, tag);
+}
+
+/// The running processes of one build, from one read of the process table: those
+/// carrying its tag, the leader's descendants, and theirs. A descendant whose
+/// parent exited leaves the tree but keeps the environment it inherited, so the
+/// tag finds it. A process that scrubs its environment, or a system binary whose
+/// environment macOS withholds from `ps`, is found only while its parent lives.
 #[cfg(unix)]
-fn descendants_of(root: u32) -> Vec<libc::pid_t> {
-    let Ok(table) = Command::new("ps").args(["-axo", "pid=,ppid="]).stdin(Stdio::null()).output() else {
+fn build_processes(leader: Option<u32>, tag: &str) -> Vec<libc::pid_t> {
+    // An empty id would match every process on the host.
+    if tag.len() <= BUILD_TAG.len() + 1 {
+        return Vec::new();
+    }
+    let flags = if cfg!(target_os = "macos") { "-axwwE" } else { "axwwe" };
+    let Ok(table) = Command::new("ps")
+        .args([flags, "-o", "pid=,ppid=,stat=,command="])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
         return Vec::new();
     };
-    let edges: Vec<(libc::pid_t, libc::pid_t)> = String::from_utf8_lossy(&table.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace().map(str::parse::<libc::pid_t>);
-            Some((fields.next()?.ok()?, fields.next()?.ok()?))
-        })
-        .collect();
-    let mut found = vec![root as libc::pid_t];
+    let table = String::from_utf8_lossy(&table.stdout);
+    let mut rows = Vec::new();
+    for line in table.lines() {
+        let mut fields = line.split_whitespace();
+        let (Some(Ok(pid)), Some(Ok(ppid)), Some(stat)) = (
+            fields.next().map(str::parse::<libc::pid_t>),
+            fields.next().map(str::parse::<libc::pid_t>),
+            fields.next(),
+        ) else {
+            continue;
+        };
+        if !stat.starts_with('Z') {
+            rows.push((pid, ppid, line.contains(tag)));
+        }
+    }
+    let leader = leader.map(|pid| pid as libc::pid_t);
+    let mut found: Vec<libc::pid_t> = leader.into_iter().collect();
+    found.extend(rows.iter().filter(|row| row.2).map(|row| row.0));
     let mut next = 0;
     while next < found.len() {
         let parent = found[next];
         next += 1;
-        for (pid, _) in edges.iter().filter(|(_, ppid)| *ppid == parent) {
+        for (pid, _, _) in rows.iter().filter(|row| row.1 == parent) {
             if !found.contains(pid) {
                 found.push(*pid);
             }
         }
     }
-    found.remove(0);
+    let ours = std::process::id() as libc::pid_t;
+    found.retain(|pid| *pid > 1 && *pid != ours && Some(*pid) != leader);
     found
 }
 
 /// Uses the worker's credential-store policy on every host. Linux adds a private
 /// PID namespace, so every build descendant, including a new session, dies with
-/// the sandbox; macOS gets the same from `stop_child`'s sweep of the process tree.
+/// the sandbox; macOS relies on `stop_build` to find them.
 fn sandboxed_builder_command(program: &Path) -> Result<Command> {
     let os = std::env::consts::OS;
     sandboxed_command(os, sandbox_tool(os), program)
@@ -870,6 +921,9 @@ impl Runner {
             .stdout(std::fs::File::create(&stdout_path)?)
             .stderr(std::fs::File::create(log)?);
         allow_build_environment(&mut command);
+        let build_id = uuid::Uuid::new_v4().to_string();
+        let tag = format!("{BUILD_TAG}={build_id}");
+        command.env(BUILD_TAG, &build_id);
         command.env("CAS_ROOT", &self.cas_root);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -879,11 +933,11 @@ impl Runner {
                 break status;
             }
             if self.shutdown.load(Ordering::Relaxed) {
-                stop_child(&mut child)?;
+                stop_build(&mut child, &tag)?;
                 return Ok(BuildOutcome::Interrupted);
             }
             if (self.build_elapsed)(started) >= BUILD_TIMEOUT {
-                stop_child(&mut child)?;
+                stop_build(&mut child, &tag)?;
                 return Ok(BuildOutcome::Failed(
                     format!(
                         "`cas qa candidate build` timed out after {}s:\n{}",
@@ -895,6 +949,7 @@ impl Runner {
             }
             std::thread::sleep(CHILD_POLL_INTERVAL);
         };
+        retire_build(None, &tag);
         if !status.success() {
             return Ok(BuildOutcome::Failed(
                 format!(

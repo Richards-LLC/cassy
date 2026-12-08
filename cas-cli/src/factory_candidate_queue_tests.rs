@@ -221,9 +221,18 @@ impl Fixture {
     }
 }
 
-const BUILT: &str = r#"echo "{\"candidate_dir\":\"/art/$7\",\"receipt_file\":\"/art/$7/RECEIPT.json\",\"revision\":\"$7\",\"version\":\"cas 9.9.9\",\"sha256\":\"hash-of-$7\"}""#;
+macro_rules! fixture_sha256 {
+    () => {
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    };
+}
 
-/// A probe independent of the production one, for the host's own sandbox.
+const BUILT: &str = concat!(
+    r#"echo "{\"candidate_dir\":\"/art/$7\",\"receipt_file\":\"/art/$7/RECEIPT.json\",\"revision\":\"$7\",\"version\":\"cas 9.9.9 ($(echo $7 | cut -c1-7) 2026-12-08)\",\"sha256\":\""#,
+    fixture_sha256!(),
+    r#"\"}""#
+);
+
 fn sandbox_available() -> bool {
     let probe = if cfg!(target_os = "macos") {
         Command::new("/usr/bin/sandbox-exec")
@@ -307,9 +316,9 @@ async fn worker_request_builds_in_the_daemon_and_tells_only_the_worker() {
         assert_eq!(messages[0].0, WORKER);
         for part in [
             format!("/art/{}/cas", fixture.head),
-            "cas 9.9.9".to_owned(),
+            format!("cas 9.9.9 ({} 2026-12-08)", &fixture.head[..7]),
             fixture.head.clone(),
-            format!("hash-of-{}", fixture.head),
+            fixture_sha256!().to_owned(),
             format!("/art/{}/RECEIPT.json", fixture.head),
             format!("candidate-build-{}.log", &fixture.head[..12]),
         ] {
@@ -384,9 +393,6 @@ fn sandbox_probe_runs_the_real_sandbox_from_this_process() {
     assert!(sandbox_problem(os, "cas-test-no-such-sandbox", Path::new("true")).is_some());
 }
 
-/// cas-fa1c2: every macOS host used to be refused outright, so no macOS factory
-/// could walk a candidate build. It now gets a Seatbelt sandbox that hides the
-/// same credential stores; only a host with no sandbox at all is refused.
 #[test]
 fn macos_builds_in_a_seatbelt_sandbox_that_hides_the_credential_stores() {
     let mut env = TestEnvGuard::temp_home();
@@ -559,7 +565,6 @@ async fn busy_machine_or_refused_admission_keeps_the_request_queued() {
     );
 }
 
-/// The PID of a unix-socket peer, as this process sees it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn peer_pid(stream: &std::os::unix::net::UnixStream) -> libc::pid_t {
     use std::os::fd::AsRawFd;
@@ -616,7 +621,7 @@ async fn hung_build_kills_detached_children_releases_locks_and_reports_timeout()
         let recorder = std::thread::spawn(move || {
             use std::os::fd::AsRawFd;
             let mut pids = Vec::new();
-            for _ in 0..2 {
+            for _ in 0..3 {
                 let mut poll = libc::pollfd {
                     fd: listener.as_raw_fd(),
                     events: libc::POLLIN,
@@ -638,7 +643,10 @@ import fcntl, os, signal, socket, subprocess
 from pathlib import Path
 lock = open(Path(os.environ['HOME'])/'.cas/candidate-build.lock', 'w')
 fcntl.flock(lock, fcntl.LOCK_EX)
-subprocess.Popen(['python3','-c', "import signal,socket; s=socket.socket(socket.AF_UNIX); s.connect('__SOCKET__'); signal.pause()"], start_new_session=True)
+hold = "import signal,socket; s=socket.socket(socket.AF_UNIX); s.connect('__SOCKET__'); signal.pause()"
+subprocess.Popen(['python3','-c', hold], start_new_session=True)
+orphan = "import subprocess,sys; subprocess.Popen(['python3','-c',sys.argv[1]], start_new_session=True, pass_fds=[%d])" % lock.fileno()
+subprocess.run(['python3','-c', orphan, hold], pass_fds=[lock.fileno()])
 s = socket.socket(socket.AF_UNIX)
 s.connect('__SOCKET__')
 signal.pause()

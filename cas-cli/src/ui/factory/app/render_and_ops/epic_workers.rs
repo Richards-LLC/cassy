@@ -2981,6 +2981,13 @@ impl WorkerSpawnContext {
                         epic.status
                     );
                 }
+                // Count the gap before a refresh below moves the lane.
+                notices.extend(lane_behind_trunk_notice(
+                    &repo_root,
+                    &parent_branch,
+                    &configured_trunk,
+                    recorded_epic.is_some(),
+                ));
                 if managed_epic {
                     // Adopted self-target lanes and legacy target-less epics have
                     // no recorded parent to refresh. Publish their local tip as
@@ -7001,6 +7008,7 @@ mod spawn_base_tests {
         assert!(notice.contains("epic/behind"), "{notice}");
         assert!(notice.contains("main"), "{notice}");
         assert!(notice.contains("unpublished"), "{notice}");
+        assert!(notice.contains("SPAWN BASE BEHIND: 'epic/behind' is 1 commit(s) behind main"), "{notice}");
         assert_eq!(head_sha(&repo, "epic/behind"), parent_tip);
 
         let worker_path = repo.join(".cas/worktrees/local-only-refreshed-worker");

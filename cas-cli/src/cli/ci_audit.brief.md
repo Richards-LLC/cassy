@@ -10,4 +10,4 @@
 
 ## Critique
 
-Detectors are heuristics over history, not workflow files: the fan-in gate is the job that starts after all others finished, and a stale-test red is one whose fix commit touched only tests or assertions. The skill tells the reader to confirm a finding on one named run before acting.
+Detectors are heuristics over history, not workflow files, except the critical path, which reads each run's `needs` (and stays empty of dependencies when the file cannot be read): the fan-in gate is the job that starts after all others finished, and a stale-test red is one whose fix commit touched only tests or assertions. The skill tells the reader to confirm a finding on one named run before acting.

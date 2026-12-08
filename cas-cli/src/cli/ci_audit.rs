@@ -6,6 +6,7 @@
 
 mod collect;
 mod detect;
+mod needs;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -282,12 +283,13 @@ fn render(r: &Report) -> String {
     ));
     for c in f.critical_path.iter().take(2) {
         lines.push(format!(
-            "h path      {} {} min (slowest {}); {} sets the wall, {} min",
+            "h path      {} {} min (slowest {}); {} sets the wall: {} min run, {} min queued on its path",
             c.workflow.rsplit('/').next().unwrap_or(&c.workflow),
             c.median_wall_minutes,
             c.runs,
             c.wall_job,
-            c.wall_job_median_minutes
+            c.wall_job_median_minutes,
+            c.queue_median_minutes
         ));
     }
     if f.critical_path.is_empty() {

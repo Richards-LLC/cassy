@@ -455,7 +455,7 @@ pub(crate) fn resolve_spawn_worktree_repo(
         );
     }
     if !ref_exists(&target_root, &target.target_branch) {
-        if settle_pinned_target(cas_dir, session_repo_root, Some(&target.task_id), None)
+        if settle_pinned_target(cas_dir, session_repo_root, Some(&target.task_id))
             .map_err(anyhow::Error::msg)?
             .is_some()
         {
@@ -863,7 +863,7 @@ pub(crate) fn preflight_spawn_base(
     task_id: Option<&str>,
     focused_epic_branch: Option<&str>,
 ) -> Result<Option<String>, String> {
-    let retargeted = settle_pinned_target(cas_dir, session_repo_root, task_id, focused_epic_branch)?;
+    let retargeted = settle_pinned_target(cas_dir, session_repo_root, task_id)?;
     let task_base = task_id
         .map(|id| task_epic_base(cas_dir, session_repo_root, id))
         .unwrap_or(TaskBase::Unresolved);
@@ -897,10 +897,15 @@ pub(crate) fn preflight_spawn_base(
             "spawn refused: epic {} is {}; nothing was queued", epic.id, epic.status,
         ));
     }
+    let notice = retargeted
+        .into_iter()
+        .chain(lane_behind_trunk_notice(&repo, &base, &configured_trunk, recorded_epic.is_some()))
+        .collect::<Vec<_>>();
+    let notice = (!notice.is_empty()).then(|| notice.join("\n"));
     // Managed lanes have a separate reconciliation/publication policy. Their
     // provisioner can preserve unpublished work instead of refusing divergence.
     if base.starts_with("epic/") && recorded_epic.is_some() {
-        return Ok(retargeted);
+        return Ok(notice);
     }
     let remote = format!("origin/{base}");
     if git.has_origin_remote()
@@ -917,14 +922,32 @@ pub(crate) fn preflight_spawn_base(
             spawn_base_divergence_refusal(&repo, &base, &remote, ahead, behind)?,
         ));
     }
-    Ok(retargeted)
+    Ok(notice)
+}
+
+fn lane_behind_trunk_notice(
+    repo: &std::path::Path,
+    base: &str,
+    trunk: &str,
+    owned_by_epic: bool,
+) -> Option<String> {
+    if base == trunk || !(base.starts_with("epic/") || owned_by_epic) {
+        return None;
+    }
+    let behind = [trunk.to_string(), format!("origin/{trunk}")]
+        .iter()
+        .filter_map(|newer| commits_behind(repo, base, newer))
+        .max()
+        .filter(|behind| *behind > 0)?;
+    Some(format!(
+        "SPAWN BASE BEHIND: '{base}' is {behind} commit(s) behind {trunk}; the worker is cut from '{base}' and nothing was retargeted. Merge {trunk} into '{base}' to refresh it."
+    ))
 }
 
 pub(crate) fn settle_pinned_target(
     cas_dir: &std::path::Path,
     session_repo_root: &std::path::Path,
     task_id: Option<&str>,
-    focused_epic_branch: Option<&str>,
 ) -> Result<Option<String>, String> {
     use crate::pinned_lane::PinnedTarget;
 
@@ -939,13 +962,11 @@ pub(crate) fn settle_pinned_target(
         .map_err(|error| error.to_string())?;
     let trunk = Config::configured_epic_base_branch(&repo)
         .unwrap_or_else(|| crate::worktree::GitOperations::new(repo.clone()).detect_default_branch());
-    let (base, _) = resolve_spawn_base(&task_base, focused_epic_branch, task_base.target_branch().unwrap_or(&trunk));
-    let threshold = Config::load(cas_dir).unwrap_or_default().factory().stale_threshold_commits as usize;
     let refusal = |lane: &str, reason: &str| {
         let prefix = crate::mcp::tools::core::guidance::supervisor_prefix();
         format!("SPAWN_TARGET_STALE: task {id} targets '{lane}', which {reason}; retarget before retrying: {prefix}task action=update id={id} target_branch={trunk}")
     };
-    match crate::pinned_lane::classify(store.as_ref(), &repo, &task, &trunk, &base, threshold) {
+    match crate::pinned_lane::classify(store.as_ref(), &repo, &task, &trunk) {
         PinnedTarget::Live => Ok(None),
         PinnedTarget::Retarget { lane, reason } => {
             match crate::pinned_lane::retarget(store.as_ref(), &task, &lane, &reason, &trunk)? {
@@ -2900,7 +2921,7 @@ impl WorkerSpawnContext {
                 }
 
                 let session_repo_root = session_repo_root.clone();
-                let retargeted = settle_pinned_target(&self.cas_dir, &session_repo_root, task_id, self.epic_branch.as_deref())
+                let retargeted = settle_pinned_target(&self.cas_dir, &session_repo_root, task_id)
                     .map_err(anyhow::Error::msg)?;
                 let task_base = task_id
                     .map(|tid| task_epic_base(&self.cas_dir, &session_repo_root, tid))

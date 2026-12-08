@@ -703,10 +703,28 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
         let target = |id: &str| tasks.get(id).unwrap().deliverables.work_target.unwrap().target_branch;
         let preflight = |fixture: &Fixture, id: &str| preflight_spawn_base(&fixture.root, &fixture.repo, Some(id), None);
 
-        let absorbed = pin("cas-absorbed");
+        let behind = pin("cas-behind");
         fixture.advance_parent();
         commit(&fixture.repo, "second-parent-change");
         git(&fixture.repo, &["push", "origin", "main"]);
+        for lane_work in [false, true] {
+            if lane_work {
+                git(&fixture.repo, &["checkout", "-q", "epic/round2"]);
+                commit(&fixture.repo, "epic-work");
+                git(&fixture.repo, &["checkout", "-q", "main"]);
+            }
+            let report = preflight(fixture, &behind).unwrap().expect("a lane behind trunk reports the gap");
+            assert!(report.contains("2 commit(s) behind main"), "{report}");
+            assert_eq!(target(&behind), "epic/round2");
+        }
+        let (ready, _) = crate::mcp::tools::core::task::list_ready_tasks(&fixture.root, tasks.as_ref()).unwrap();
+        assert!(ready.iter().any(|task| task.id == behind));
+
+        git(&fixture.repo, &["branch", "-f", "epic/round2", "main"]);
+        let mut epic = tasks.get("cas-round2-epic").unwrap();
+        epic.status = cas_types::TaskStatus::Closed;
+        tasks.update(&epic).unwrap();
+        let absorbed = pin("cas-absorbed");
         let note = preflight(fixture, &absorbed).unwrap().expect("an absorbed lane moves to trunk");
         assert_eq!(target(&absorbed), "main");
         let notes = tasks.get(&absorbed).unwrap().notes;
@@ -716,15 +734,10 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
         let prepared = fixture.app.prepare_worker_spawn(Some("round2-worker"), true, Some(&absorbed)).unwrap();
         assert_eq!(prepared.worktree_info.unwrap().parent_branch, "main");
 
-        let mut epic = tasks.get("cas-round2-epic").unwrap();
         let epic_target = epic.deliverables.work_target.clone();
         epic.deliverables.work_target.as_mut().unwrap().target_branch = "epic/round2".into();
         tasks.update(&epic).unwrap();
         assert!(preflight(fixture, &epic.id).unwrap_err().starts_with("SPAWN_TARGET_STALE:"));
-        let (ready, needs_target) =
-            crate::mcp::tools::core::task::list_ready_tasks(&fixture.root, tasks.as_ref()).unwrap();
-        assert!(!ready.iter().any(|task| task.id == epic.id));
-        assert!(needs_target.iter().any(|(task, _)| task.id == epic.id));
         assert_eq!(target(&epic.id), "epic/round2");
 
         let stranded = pin("cas-stranded");
@@ -751,6 +764,9 @@ fn dead_epic_target_moves_to_trunk_or_is_listed_apart_cas_3798() {
         git(&fixture.repo, &["branch", "-D", "epic/round2"]);
         assert!(preflight(fixture, &stranded).unwrap().is_some());
         assert_eq!(target(&stranded), "main");
+        epic.deliverables.work_target.as_mut().unwrap().target_branch = "epic/round2".into();
+        tasks.update(&epic).unwrap();
+        assert!(preflight(fixture, &epic.id).unwrap_err().starts_with("SPAWN_TARGET_STALE:"));
     });
 }
 

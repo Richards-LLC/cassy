@@ -83,33 +83,21 @@ fn verdict(
     retired: bool,
     tips: &HashMap<String, Vec<String>>,
     trunk: &str,
-    base_is_lane: bool,
-    threshold: usize,
 ) -> PinnedTarget {
     let Some(lane_tips) = tips.get(&lane) else {
         return PinnedTarget::Retarget { lane, reason: "no longer exists".into() };
     };
-    let counts: Option<Vec<(usize, usize)>> = tips.get(trunk).and_then(|trunk_tips| trunk_tips.first()).map(|trunk_tip| {
-        lane_tips.iter().filter_map(|tip| divergence(repo, tip, trunk_tip)).collect()
+    if !retired {
+        return PinnedTarget::Live;
+    }
+    let merged = tips.get(trunk).and_then(|trunk_tips| trunk_tips.first()).is_some_and(|trunk_tip| {
+        let counts: Vec<_> = lane_tips.iter().filter_map(|tip| divergence(repo, tip, trunk_tip)).collect();
+        counts.len() == lane_tips.len() && counts.iter().all(|(ahead, _)| *ahead == 0)
     });
-    let merged = counts
-        .as_ref()
-        .is_some_and(|counts| counts.len() == lane_tips.len() && counts.iter().all(|(ahead, _)| *ahead == 0));
-    let reason = if retired {
-        "is retired".to_string()
-    } else {
-        let behind = counts.as_ref().and_then(|counts| counts.iter().map(|(_, behind)| *behind).min());
-        match behind {
-            Some(behind) if base_is_lane && behind > threshold => {
-                format!("is {behind} commits behind {trunk} (limit {threshold})")
-            }
-            _ => return PinnedTarget::Live,
-        }
-    };
     if merged {
-        PinnedTarget::Retarget { lane, reason: format!("{reason} and {trunk} holds all of its work") }
+        PinnedTarget::Retarget { lane, reason: format!("is retired and {trunk} holds all of its work") }
     } else {
-        PinnedTarget::Refuse { lane, reason }
+        PinnedTarget::Refuse { lane, reason: "is retired".into() }
     }
 }
 
@@ -118,14 +106,11 @@ pub(crate) fn classify(
     repo: &Path,
     task: &Task,
     trunk: &str,
-    base: &str,
-    threshold: usize,
 ) -> PinnedTarget {
     match pinned_lane(store, task, &mut HashMap::new()) {
         Some((lane, retired)) if lane != trunk => {
             let refs = tips(repo, &[lane.as_str(), trunk]);
-            let base_is_lane = lane == normalize_external_target_branch(base);
-            verdict(repo, lane, retired, &refs, trunk, base_is_lane, threshold)
+            verdict(repo, lane, retired, &refs, trunk)
         }
         _ => PinnedTarget::Live,
     }
@@ -212,12 +197,11 @@ pub(crate) fn unstaffable<'a>(
     branches.sort_unstable();
     branches.dedup();
     let refs = tips(repo, &branches);
-    let threshold = crate::config::Config::load(cas_root).unwrap_or_default().factory().stale_threshold_commits as usize;
     candidates
         .into_iter()
         .filter(|(_, lane, _)| *lane != trunk)
         .filter_map(|(task, lane, retired)| {
-            let why = match verdict(repo, lane, retired, &refs, &trunk, true, threshold) {
+            let why = match verdict(repo, lane, retired, &refs, &trunk) {
                 PinnedTarget::Refuse { lane, reason } => format!("{lane} {reason}"),
                 PinnedTarget::Retarget { lane, reason } => {
                     let blocker = retarget_blocker(task)?;

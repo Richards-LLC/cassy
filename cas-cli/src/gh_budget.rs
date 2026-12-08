@@ -183,9 +183,61 @@ fn refusal(remaining: Duration) -> String {
         },
     );
     format!(
-        "GitHub rate-limit backoff: not sent; Cassy retries GitHub in {}s ({origin})",
+        "GitHub rate-limit backoff: not sent; rate limited until {}; Cassy retries GitHub in {}s ({origin})",
+        eastern_time(rate_limited_until(now_secs() + remaining.as_secs())),
         remaining.as_secs().max(1)
     )
+}
+
+/// The later of the local backoff and GitHub's core reset when the last
+/// `/rate_limit` read found no requests left.
+fn rate_limited_until(backoff_until: u64) -> u64 {
+    remembered_core_budget()
+        .filter(|core| core.remaining == 0)
+        .map_or(backoff_until, |core| core.reset.max(backoff_until))
+}
+
+pub(crate) fn eastern_time(unix_secs: u64) -> String {
+    chrono::DateTime::from_timestamp(unix_secs as i64, 0)
+        .map_or_else(|| "an unknown time".into(), crate::cli::release_report::eastern_time)
+}
+
+const RATE_LIMIT_KEY: &str = "rate_limit";
+
+/// GitHub's core REST budget as `/rate_limit` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CoreBudget {
+    pub limit: u64,
+    pub remaining: u64,
+    pub reset: u64,
+}
+
+fn parse_core_budget(bytes: &[u8]) -> Option<CoreBudget> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let core = &value["resources"]["core"];
+    Some(CoreBudget {
+        limit: core["limit"].as_u64()?,
+        remaining: core["remaining"].as_u64()?,
+        reset: core["reset"].as_u64()?,
+    })
+}
+
+/// Read the core budget from `/rate_limit`, which costs no request, and keep
+/// it for every `gh` caller on the machine to name in its refusals.
+pub(crate) fn read_core_budget() -> Option<CoreBudget> {
+    let mut command = Command::new(crate::github_repo::gh_binary());
+    command.args(["api", "rate_limit"]);
+    let output = output(&mut command, Duration::from_secs(10)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let budget = parse_core_budget(&output.stdout)?;
+    remember(RATE_LIMIT_KEY, &output.stdout);
+    Some(budget)
+}
+
+fn remembered_core_budget() -> Option<CoreBudget> {
+    parse_core_budget(&remembered(RATE_LIMIT_KEY, Duration::from_secs(600))?)
 }
 
 /// Which of GitHub's limits answered a call.
@@ -517,6 +569,7 @@ fn log_path(date: chrono::NaiveDate) -> Option<PathBuf> {
 }
 
 fn record_line(caller: &str, class: &str, ms: u128, outcome: &str) {
+    crate::footprint_watchdog::note_write();
     let now = chrono::Utc::now();
     let Some(path) = log_path(now.date_naive()) else { return };
     let fresh = !path.exists();
@@ -599,13 +652,19 @@ pub(crate) fn doctor_summary() -> (bool, String) {
         "last hour on this machine: {} gh calls ({} GraphQL), {} deferred locally",
         usage.total, usage.graphql, usage.refused
     );
-    if let Some(remaining) = backoff {
-        message.push_str(&format!("; rate-limit backoff active for {}s", remaining.as_secs()));
+    if let Some(core) = remembered_core_budget() {
+        message.push_str(&format!("; core {} of {} left", core.remaining, core.limit));
+    }
+    let limited = backoff.map(|remaining| now_secs() + remaining.as_secs()).map(rate_limited_until).or_else(|| {
+        remembered_core_budget().filter(|core| core.remaining == 0 && core.reset > now_secs()).map(|core| core.reset)
+    });
+    if let Some(until) = limited {
+        message.push_str(&format!("; rate limited until {}", eastern_time(until)));
     }
     for (caller, class, n) in &usage.top {
         message.push_str(&format!("\n  {n:>5}  {class}  ({caller})"));
     }
-    (backoff.is_some(), message)
+    (limited.is_some(), message)
 }
 
 /// `cas factory ci-watch-dry-run`: the daemon poll's GitHub reads at the

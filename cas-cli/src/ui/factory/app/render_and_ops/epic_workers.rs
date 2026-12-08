@@ -1783,6 +1783,7 @@ impl DeferredWorkerCleanup {
         std::fs::create_dir_all(directory)?;
         anyhow::ensure!(std::fs::symlink_metadata(directory)?.file_type().is_dir(), "cleanup intent directory is not a real directory");
         let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+        crate::footprint_watchdog::note_write();
         serde_json::to_writer(temporary.as_file_mut(), self)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;

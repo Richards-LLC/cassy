@@ -1094,6 +1094,14 @@ fn host_checks(current: Option<&Path>) -> Vec<Check> {
             message,
         )
     });
+    checks.push({
+        let (over, message) = crate::footprint_watchdog::doctor_summary();
+        Check::new(
+            "Cassy footprint",
+            if over { CheckStatus::Warning } else { CheckStatus::Ok },
+            message,
+        )
+    });
     checks
 }
 

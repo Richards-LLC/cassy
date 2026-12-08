@@ -1,9 +1,0 @@
-title: A conversation's header reads Live before its attach, so a command sent then is refused with no frame
-statement: >-
-  Opening a conversation loads its status and lease before it attaches, and
-  until the attach records a state the header shows the machine's Live. Only
-  the session's welcome offers commands, so an Enter on a ! or slash command in
-  that gap is refused. A journey that sends a command waits for the attach
-  itself, then for Live.
-tasks: [cas-b8cc]
-journeys: [HUB-J27]

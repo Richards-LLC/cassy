@@ -1823,6 +1823,7 @@ mod tests {
         let mut wake = cas_store::NewQualityEvent::new("wake", payload);
         let mut old = wake.clone();
         if let QualityPayload::Turn { notice_kind, .. } = &mut old.payload { *notice_kind = None; }
+        old.task_id = Some("cas-c0ade".into());
         crate::quality_ledger::emit_checked(dir.path(), &old).unwrap();
         let original_id = cas_store::quality_events_between(dir.path(), None, None).unwrap().last().unwrap().id.clone();
         let mut legacy_detail = wake.clone();
@@ -1862,6 +1863,8 @@ mod tests {
         assert_eq!(json["reviews"][0]["rounds"][2]["provenance"], "supervisor_direct");
         assert_eq!(json["turns_by_notice_kind"]["ci_completed"]["no_op_wakes"], 2);
         assert_eq!(json["turns"]["wakes"], 3);
+        // A replay carries no task; the notice detail keeps the one its original row recorded.
+        assert_eq!(json["spend_by_task"]["cas-c0ade"]["turns"], 1);
         assert_eq!(json["turns_by_notice_kind"]["unknown"]["wakes"], 1);
         assert!(json["turns_by_notice_kind"].get("102644").is_none());
     }

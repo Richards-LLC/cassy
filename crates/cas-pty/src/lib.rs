@@ -44,6 +44,8 @@
 
 #[cfg(unix)]
 mod adopt;
+mod agy_config;
+pub use agy_config::{agy_config_dir, ensure_agy_cas_config_in};
 mod claude_binary;
 pub use claude_binary::{ClaudeBinaryError, MIN_CLAUDE_VERSION, resolve_claude_binary};
 pub mod claude_trust;

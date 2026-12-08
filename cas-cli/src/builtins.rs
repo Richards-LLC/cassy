@@ -38,7 +38,7 @@ pub const CHECKLIST_GUIDE: &str = include_str!("builtins/skills/cas-supervisor-c
 /// appears verbatim in the cas-worker and cas-supervisor role files, so a
 /// harness that reads another harness's skill directory still resolves the
 /// names.
-pub const TOOL_NAMING_LINE: &str = "Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode.";
+pub const TOOL_NAMING_LINE: &str = "Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity.";
 
 /// The SessionStart form of [`TOOL_NAMING_LINE`]. It is written against the
 /// `mcp__cas__` baseline like the rest of the SessionStart context, which

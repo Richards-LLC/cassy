@@ -1,10 +1,13 @@
+use std::path::Path;
+
 use super::{
     Backend, SupervisorLaunchConfig, WorkerLaunchConfig, finish_supervisor_config,
     finish_worker_config,
 };
-use crate::Effort;
+use crate::error::Error;
 use crate::harness::{CapabilityState, HarnessCapabilities};
 use crate::pty::PtyConfig;
+use crate::{Effort, Result};
 
 pub(crate) static AGY: Agy = Agy;
 
@@ -18,7 +21,7 @@ impl Backend for Agy {
 
     fn capabilities(&self) -> HarnessCapabilities {
         HarnessCapabilities {
-            // `.agents/hooks.json` PreToolUse/SessionStart/Stop run for every
+            // The `cas` group in `~/.gemini/config/hooks.json` runs for every
             // tool call. Upstream user hooks fail open on a crash or timeout;
             // only an exit-0 `{"decision":"deny"}` blocks.
             supports_hooks: CapabilityState::Supported,
@@ -75,6 +78,16 @@ impl Backend for Agy {
         );
         finish_supervisor_config(&mut config, self.name(), launch.worker_names);
         config
+    }
+
+    fn prepare_workdir(&self, _cwd: &Path, _config_dir: Option<&str>) -> Result<()> {
+        // Guards are Cassy's fail-closed boundary; an agy worker with no hook
+        // group installed runs ungoverned, so a failed install refuses launch.
+        let dir = cas_pty::agy_config_dir()
+            .ok_or_else(|| Error::pty("refusing to launch agy: HOME is not set"))?;
+        cas_pty::ensure_agy_cas_config_in(&dir)
+            .map_err(|error| Error::pty(format!("refusing to launch agy: {error}")))?;
+        Ok(())
     }
 
     fn turn_cancel_bytes(&self) -> &'static [u8] {

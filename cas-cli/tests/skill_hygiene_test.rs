@@ -26,7 +26,7 @@ fn optional_stack_skills_follow_detection_and_explicit_enable() {
             SupervisorCli::Claude => ".claude",
             SupervisorCli::Codex => ".codex",
             SupervisorCli::Grok => ".grok",
-            SupervisorCli::OpenCode => unreachable!(),
+            SupervisorCli::OpenCode | SupervisorCli::Agy => unreachable!(),
         };
         assert!(
             !rust_project

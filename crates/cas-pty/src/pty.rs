@@ -2025,9 +2025,11 @@ impl PtyConfig {
     ///   per-launch MCP flag.
     /// - Session identity: agy mints its own conversation id, so the Cassy
     ///   session id is synthetic (`agy-<name>-<uuid>`, like Codex) and travels
-    ///   as plain env. The MCP stdio child inherits the agy process env
-    ///   (verified with a probe variable), so identity-by-env reaches `cas serve`
-    ///   through the `cas` entry in `~/.gemini/config/mcp_config.json`.
+    ///   as plain env. Identity-by-env reaches `cas serve` through the `cas`
+    ///   entry in `~/.gemini/config/mcp_config.json` only if agy hands its env
+    ///   to MCP stdio children. UNVERIFIED: a signed-out agy never starts MCP
+    ///   servers (an env-dump probe server wrote nothing), so this needs the
+    ///   live signed-in proof.
     /// - The role contract is carried by the launch prompt (`-i`); see
     ///   `set_worker_startup_prompt`.
     #[allow(clippy::too_many_arguments)]

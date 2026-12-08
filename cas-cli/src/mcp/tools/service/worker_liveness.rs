@@ -164,9 +164,7 @@ pub(crate) fn tail_records(path: &Path, mut visit: impl FnMut(&Value)) {
 /// the byte offset they start at (cas-b76b). Never more than the window, even
 /// while the file grows. A window that starts inside a line drops that cut
 /// line; one that starts exactly on a line boundary keeps its first line. The
-/// seek point may split a UTF-8 character, so the bytes are decoded lossily
-/// rather than refused: a strict read failed on long transcripts and hid a
-/// logged-out or out-of-credit harness (cas-ceeb).
+/// seek point may split a UTF-8 character, so the bytes are decoded lossily.
 pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)> {
     let mut file = std::fs::File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(window);
@@ -220,10 +218,10 @@ struct TurnMetadata {
 /// newest first, until `visit` breaks (cas-2290). Reads backward in
 /// `TAIL_BYTES` chunks, so a turn boundary far outside the tail window is found
 /// at the cost of the turn, not the file. A record longer than a chunk is
-/// visited as its [`RolloutHeader`] fields only, read from the file when its
-/// span is known, so memory stays at two chunks. Invalid UTF-8 is decoded
-/// lossily as in [`tail_records`]; malformed JSON and a final line without its
-/// newline (still being written) are skipped.
+/// visited as its [`RolloutHeader`] fields and `"compacted": true` only, read
+/// from the file when its span is known, so memory stays at two chunks.
+/// Invalid UTF-8 is decoded lossily as in [`tail_records`]; malformed JSON and
+/// a final line without its newline (still being written) are skipped.
 pub(crate) fn rev_rollout_records(
     path: &Path,
     needles: &[&str],
@@ -304,7 +302,9 @@ fn long_record(
     file.seek(SeekFrom::Start(start)).ok()?;
     let reader = std::io::BufReader::new(file.by_ref().take(end - start));
     let header: RolloutHeader = serde_json::from_reader(reader).ok()?;
-    serde_json::to_value(header).ok()
+    let mut compacted = serde_json::to_value(header).ok()?;
+    compacted["compacted"] = Value::Bool(true);
+    Some(compacted)
 }
 
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {
@@ -413,13 +413,13 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
     })
 }
 
-/// A standalone rollout `error` ends the turn only when it is non-retryable:
-/// budget exhaustion or a fatal provider refusal. Any other error is one the
-/// turn can recover from, and a real terminal carries its own `task_complete`
-/// or `turn_aborted` record.
+/// A standalone rollout `error` ends the turn unless it is readable as
+/// recoverable: only budget exhaustion or a fatal provider refusal is terminal
+/// then. A record compacted to its header cannot be read, so it stays terminal.
 pub(crate) fn codex_error_is_terminal(value: &Value) -> bool {
     use crate::factory_auth_health::{CodexRecordVerdict, codex_record_verdict};
-    codex_budget_terminal(value)
+    value.get("compacted").and_then(Value::as_bool) == Some(true)
+        || codex_budget_terminal(value)
         || matches!(codex_record_verdict(value), CodexRecordVerdict::Fatal(_))
 }
 

@@ -143,6 +143,25 @@ describe("project-first navigation", () => {
       expect([word("b")?.buildState, word("b")?.buildVersion]).toEqual(["behind", "4.75.0"]);
     });
 
+    it("names the supervisor to reload once the install is over, on its row, its machine line and the fleet line (cas-cc14)", () => {
+      const nav = setup(); const list = new ProjectNavigation();
+      const installed_at = new Date(NOW - 5 * 60_000).toISOString();
+      // The install ended; a busy supervisor still serves the old build (the Dec 8 incident).
+      const rows = [
+        live("a", { installed_at, mcp_version: "4.76.0", mcp_loaded_at: installed_at, supervisor_build: { state: "current", version: "4.76.0" } }),
+        live("b", { installed_at, mcp_version: "4.75.0", mcp_reload_needed: true, supervisor_build: { state: "restart_needed", version: "4.75.0" }, projectDir: "/projects/pulse-card" }),
+      ];
+      list.render(nav, rows, vi.fn(), undefined, { now: NOW });
+      const lanes = [...nav.querySelectorAll<HTMLElement>("[data-lane-state]")];
+      // The card whose supervisors all run the new build has nothing to say; the other names the one to reload.
+      expect(lanes.map(node => [node.dataset.laneState, node.querySelector('[data-testid="lane-state"]')?.textContent ?? ""])).toEqual([["steady", ""], ["reload", "1 supervisor needs Reload Cassy"]]);
+      expect(nav.querySelector<HTMLElement>('[data-thread-key="b"] [data-testid="conversation-word"]')?.textContent).toBe("needs Reload Cassy");
+      expect(nav.querySelector('[data-testid="fleet-update"]')?.textContent).toBe("1 supervisor needs Reload Cassy · soundwave 1");
+      // Reloaded: the line settles instead of lingering as an update.
+      list.render(nav, rows.map(item => ({ ...item, mcp_reload_needed: false, supervisor_build: { state: "current" as const, version: "4.76.0" } })), vi.fn(), undefined, { now: NOW });
+      expect([...nav.querySelectorAll<HTMLElement>("[data-lane-state]")].map(node => node.dataset.laneState)).toEqual(["steady", "steady"]);
+    });
+
     it("says an update once above the cards only when it spans more than one project", () => {
       const nav = setup(); const list = new ProjectNavigation();
       const updating = { supervisor_build: { state: "updating" as const, version: "4.76.0" } };

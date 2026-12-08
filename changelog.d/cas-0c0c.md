@@ -1,0 +1,3 @@
+### Fixed — Batch QA
+
+- **A production walk's journey evidence has one rule** — Was: the `PRODUCTION_BATCH_QA_REQUIRED` refusal demanded a per-journey `runVisualQa` sweep that cannot reach live hub states, while the ledger check accepted native journey captures, and the verifier held walks to the refusal's wording and rejected them. Now: the refusal, `cas qa ledger check` and the verifier's walk review carry the same rule, `walk_journey_evidence=native_or_sweep` (native journey-eval captures or the journey's own sweep), and the verifier reads the batch receipts the supervisor records after the worker's checklist.

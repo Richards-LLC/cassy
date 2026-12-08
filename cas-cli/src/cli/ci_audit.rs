@@ -100,9 +100,7 @@ pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
 /// One read per repository and window per hour for every audit on this machine.
 fn read_shared(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<(Snapshot, usize)> {
     let mut calls = 0;
-    // The shared cache folds punctuation, so the repository is spelled in hex.
-    let repo_hex: String = repo.bytes().map(|byte| format!("{byte:02x}")).collect();
-    let key = format!("ci-audit {repo_hex} {since} {until}");
+    let key = format!("ci-audit {repo} {since} {until}");
     let bytes = crate::gh_budget::shared_read(&key, SNAPSHOT_TTL, || -> anyhow::Result<Vec<u8>> {
         let (snap, used) = collect::collect(repo, since, until)?;
         calls = used;
@@ -342,7 +340,8 @@ mod tests {
 
     /// cas-852b replay: five audits in 35 minutes spent the shared quota and
     /// stalled merges. An audit leaves Cassy's floor, even when one run's
-    /// fan-out outgrows its estimate; it is logged; a repeat reads nothing.
+    /// fan-out outgrows its estimate; it is logged; a repeat reads nothing,
+    /// even for the longest repository name GitHub allows.
     #[cfg(unix)]
     #[test]
     fn an_audit_keeps_the_merge_floor_and_a_repeat_costs_no_calls_cas_852b() {
@@ -354,9 +353,9 @@ mod tests {
 echo "$*" >> 'DIR/calls'
 case "$2" in
   rate_limit) echo '{"resources":{"core":{"remaining":'"$(cat 'DIR/left')"',"reset":1796764138}}}' ;;
-  repos/o/r) echo '{"default_branch":"main"}' ;;
   */jobs*) cat 'DIR/jobs' ;;
   *actions/runs*) cat 'DIR/runs' ;;
+  repos/*) echo '{"default_branch":"main"}' ;;
   *) echo '{}' ;;
 esac
 "#;
@@ -388,10 +387,11 @@ esac
 
         std::fs::write(path("runs"), r#"{"workflow_runs":[]}"#).unwrap();
         std::fs::write(path("left"), "4000").unwrap();
-        let (_, first) = read_shared("o/r", day, day).unwrap();
+        let longest = format!("{}/{}", "o".repeat(39), "r".repeat(100));
+        let (_, first) = read_shared(&longest, day, day).unwrap();
         assert!(first > 0);
         let before = sent();
-        let (_, repeat) = read_shared("o/r", day, day).unwrap();
+        let (_, repeat) = read_shared(&longest, day, day).unwrap();
         assert_eq!((repeat, sent()), (0, before), "the same window within the hour is not read again");
 
         let usage = crate::gh_budget::usage(std::time::Duration::from_secs(3600), 20);

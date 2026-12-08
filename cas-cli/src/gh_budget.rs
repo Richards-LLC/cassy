@@ -415,8 +415,10 @@ pub(crate) fn remembered(key: &str, ttl: Duration) -> Option<Vec<u8>> {
     if age < ttl { std::fs::read(path).ok() } else { None }
 }
 
+/// A fixed-length file name per key: distinct keys never share a file, and a
+/// long key never exceeds the file system's name limit.
 fn cache_name(key: &str) -> String {
-    key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(key.as_bytes()))
 }
 
 /// Drop one shared answer so the next reader fetches (cas-0bc1).

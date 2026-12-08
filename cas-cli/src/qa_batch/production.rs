@@ -5,7 +5,7 @@ use crate::git_evidence::git_text;
 use crate::mcp::tools::core::task::lifecycle::close_ops::{resolve_task_commit_receipt_window, task_attribution, task_commit_identity};
 use crate::mcp::tools::core::task::repo_context;
 use crate::qa_evidence::{BATCH_JOURNEY_REPORT, BATCH_SWEEP_FLAGS, BATCH_VISUAL_REPORT, BatchVisualCapture, batch_matrix, missing_frame, walk_state};
-use crate::qa_ledger::{Report, Verdict, evidence_cell_path};
+use crate::qa_ledger::{Report, Row, Verdict, evidence_cell_path};
 use crate::store::open_task_store;
 use cas_store::{ProductionCandidate, ProductionCarry};
 use cas_types::Task;
@@ -146,7 +146,8 @@ pub(crate) fn journey_evidence_rule() -> String {
         step-1 to step-<the journey's registry steps>) into walk/<journey>/visual-qa on the same served origin and build as the \
         base sweep. A base-sweep frame, a capture from another build, or a row whose id is another journey is not journey evidence. \
         FALLBACK: each walk_fallbacks entry is a rendered delivery that selects no walk_journeys entry; it owes its own PASS row, whose id \
-        is that delivery's task id, citing a base-sweep capture of its changed state. A PASS row of any other id does not stand in for it.")
+        is that delivery's task id, citing a capture the base sweep lists (a page that renders the change; its cell is free text). \
+        A PASS row of any other id does not stand in for it.")
 }
 
 /// What a walk of some deliveries owes: the rendered journeys they select, each with its registry
@@ -259,7 +260,11 @@ impl Walk {
         let base = swept(&dir, &[None], self.owed.journeys.keys().all(|id| self.template_journeys.contains(id)))?;
         let cells = passing_rows(&dir, report, &base.captures);
         if let Some(delivery) = self.owed.fallbacks.iter().find(|delivery| !cells.contains(&delivery.as_str())) {
-            return Err(refused(format!("walk_fallback_missing={delivery} (this delivery selects no walk journey and has no PASS row of its own citing a capture of its changed state from this candidate's base sweep). {}", journey_evidence_rule())));
+            let rows: Vec<String> = report.rows.iter().filter(|row| row.id == *delivery)
+                .filter_map(|row| row_miss(&dir, row, &base.captures).map(|miss| format!("line{}:{miss}", row.line)))
+                .collect();
+            let rows = if rows.is_empty() { "none".to_owned() } else { rows.join(",") };
+            return Err(refused(format!("walk_fallback_missing={delivery} walk_fallback_rows={rows} (this delivery selects no walk journey and has no PASS row of its own citing a capture listed in this candidate's base sweep with the same bytes). {}", journey_evidence_rule())));
         }
         if cells.is_empty() {
             return Err(refused("at least one PASS row must cite a capture of the changed state from this candidate's browser run".into()));
@@ -289,15 +294,25 @@ impl Walk {
     }
 }
 
+/// Why `row` is not a PASS citing a readable frame of `captures` (`None` when it is). The cited
+/// file, listed in the sweep with the same bytes, binds a row; the cell column is the walker's
+/// label for it, not the sweep's page id (cas-4fc9).
+fn row_miss(dir: &Path, row: &Row, captures: &[BatchVisualCapture]) -> Option<&'static str> {
+    if row.verdict != Verdict::Pass {
+        return Some("not_pass");
+    }
+    let Some(path) = evidence_cell_path(dir, &row.evidence_path) else { return Some("evidence_missing") };
+    match captures.iter().find(|shot| shot.path == path) {
+        None => Some("capture_not_in_sweep"),
+        Some(shot) if !crate::qa_ledger::capture_matches(&path, &shot.sha256) => Some("capture_bytes_differ"),
+        Some(_) => None,
+    }
+}
+
 /// The ids of the PASS rows citing a readable frame of `captures`.
 fn passing_rows<'a>(dir: &Path, report: &'a Report, captures: &[BatchVisualCapture]) -> Vec<&'a str> {
     report.rows.iter()
-        .filter(|row| {
-            row.verdict == Verdict::Pass
-                && evidence_cell_path(dir, &row.evidence_path).is_some_and(|path| captures.iter().any(|shot| {
-                    shot.path == path && shot.cell == row.cell && crate::qa_ledger::capture_matches(&path, &shot.sha256)
-                }))
-        })
+        .filter(|row| row_miss(dir, row, captures).is_none())
         .map(|row| row.id.as_str())
         .collect()
 }

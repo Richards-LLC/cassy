@@ -166,7 +166,7 @@ open_reminder_store, open_rule_store, open_rule_store_local,
     open_store_local, open_supervisor_queue_store, open_task_store, open_task_store_local,
     open_verification_store, open_worktree_store, publish_direct_task_write,
 };
-pub(crate) use detect::find_cas_root_ignoring_env;
+pub(crate) use detect::{find_cas_root_ignoring_env, project_cas_root};
 pub use quarantine_task::QuarantineFilteringTaskStore;
 pub use syncing::SyncingRuleStore;
 pub use syncing_entry::SyncingEntryStore;

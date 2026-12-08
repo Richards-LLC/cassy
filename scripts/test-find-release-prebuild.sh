@@ -76,7 +76,7 @@ case "$2" in
     if [[ -z "${FAKE_TREE:-}" ]]; then exit 1; fi
     printf '%s\n' "$FAKE_TREE"
     ;;
-  *"/actions/workflows/"*"/runs?event=merge_group"*)
+  *"/actions/workflows/"*"/runs?event=workflow_dispatch"*)
     cat "${FAKE_RECENT_RUNS_JSON:?}"
     ;;
   *"/actions/workflows/"*"/runs?"*)
@@ -451,16 +451,14 @@ make_repo origin https://github.com/Example/x.git
 FAKE_REPO_VIEW='not a slug' unresolvable "$tmp/not-a-checkout" 'a malformed gh answer is not used'
 unset FAKE_GH_LOG GIT_CEILING_DIRECTORIES
 
-# 13. cas-28eb: a merge_group run built the landing tree before the queue
-# landed it (tree 2a8b2a34 shared by two commits). It is adopted by tree id.
 tree=2a8b2a348aa3b0291dbfeaded555e6a7178f6485
 echo '{"workflow_runs":[]}' >"$tmp/runs.json"
 printf '{"workflow_runs":[{"id":222,"status":"completed","conclusion":"success","head_sha":"35a177531","head_commit":{"tree_id":"%s"}}]}' \
     "$tree" >"$tmp/recent.json"
 printf '%s' "$both_live" >"$tmp/artifacts/222.json"
 out="$(FAKE_TREE="$tree" FAKE_RECENT_RUNS_JSON="$tmp/recent.json" run_lookup 5fe54c3d5 2>/dev/null)"
-expect_field "$out" found true 'a merge-queue prebuild of the identical tree is adopted at land'
-expect_field "$out" run-id 222 'adoption names the merge-queue run'
+expect_field "$out" found true 'a dispatched prebuild of the identical tree is adopted at land'
+expect_field "$out" run-id 222 'adoption names the dispatched run'
 
 # 14. A complete run of a different tree is never adopted: the tag rebuilds.
 out="$(FAKE_TREE=1111111111111111111111111111111111111111 FAKE_RECENT_RUNS_JSON="$tmp/recent.json" \

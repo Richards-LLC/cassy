@@ -375,6 +375,34 @@ pub(crate) fn find_cas_root_ignoring_env(start: &Path) -> Result<PathBuf> {
 /// A `.cas` directory can be only a factory IPC rendezvous. Automatic
 /// discovery requires a SQLite/config file or the legacy markdown store;
 /// an explicit CAS_ROOT remains authoritative without these markers.
+/// [`find_cas_root_ignoring_env`] for a long-lived reader such as the hub,
+/// which asks for every listed session several times a second; each answer
+/// takes a git probe. A store is kept for ten minutes while it still exists.
+/// A directory without one is asked again after a minute, or once it has a
+/// `.cas`.
+pub(crate) fn project_cas_root(project_dir: &Path) -> Option<PathBuf> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+    use std::time::{Duration, Instant};
+    type Roots = Mutex<HashMap<PathBuf, (Instant, Option<PathBuf>)>>;
+    static ROOTS: std::sync::LazyLock<Roots> = std::sync::LazyLock::new(Default::default);
+    let fresh = |dir: &Path, (at, root): &(Instant, Option<PathBuf>)| match root {
+        Some(root) => at.elapsed() < Duration::from_secs(600) && root.is_dir(),
+        None => at.elapsed() < Duration::from_secs(60) && !dir.join(".cas").exists(),
+    };
+    let lock = || ROOTS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(answer) = lock().get(project_dir)
+        && fresh(project_dir, answer)
+    {
+        return answer.1.clone();
+    }
+    let root = find_cas_root_ignoring_env(project_dir).ok();
+    let mut roots = lock();
+    roots.retain(|dir, answer| fresh(dir.as_path(), &*answer));
+    roots.insert(project_dir.to_path_buf(), (Instant::now(), root.clone()));
+    root
+}
+
 fn has_project_store_marker(cas_dir: &Path) -> bool {
     cas_dir.is_dir()
         && (cas_dir.join("cas.db").is_file()

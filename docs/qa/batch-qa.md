@@ -141,7 +141,12 @@ the release walk still covers the shipped build.
 The base sweep covers the matrix at rest and at least one PASS row cites one
 of its captures. Each `walk_fallbacks` delivery, a rendered delivery with no
 selected main journey, owes its own changed-state cell: a PASS row whose id is
-its task id, citing a capture of the base sweep. A PASS row of another id or
+its task id, citing a capture of the base sweep. The cited file binds the row:
+the sweep must list it with the same bytes; the row's cell is free text. When
+the row is missing, `walk_fallback_rows=line<N>:<condition>` names why each of
+that delivery's rows failed (`not_pass`, `evidence_missing`,
+`capture_not_in_sweep`, `capture_bytes_differ`), or `none` when it has no row.
+A PASS row of another id or
 a row not exercised does not stand in for it, and each delivery cites a frame
 of its own because one frame cannot grade two rows. Each `walk_journeys` entry is a PASS row
 whose id is the journey, citing a capture of that journey from one of two

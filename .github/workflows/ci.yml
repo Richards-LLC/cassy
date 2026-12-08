@@ -1010,10 +1010,12 @@ jobs:
     runs-on: ${{ needs.ci-diff.outputs.mac-runner == 'true' && fromJSON('["self-hosted","macOS","ARM64","cas-mac-runner"]') || 'ubuntu-latest' }}
     concurrency:
       group: >-
-        ${{ needs.ci-diff.outputs.mac-runner == 'true' && 'mac-release-and-journeys'
+        ${{ needs.ci-diff.outputs.mac-runner == 'true' && 'mac-journeys'
         || format('hosted-journeys-{0}-{1}', github.run_id, matrix.shard) }}
       queue: max
-    timeout-minutes: 15
+    # Host memory admission may wait 15 minutes and the run keeps its own 15,
+    # inside the merge queue's 30-minute check window.
+    timeout-minutes: 30
     strategy:
       # cas-e722: in the queue a red shard cancels its sibling, so the
       # fail-fast job below sees the result at once.
@@ -1047,6 +1049,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
         run: |
+          export CAS_HOST_MEMORY_DEADLINE=$(( $(date +%s) + 15 * 60 ))
           npm ci
           npx playwright install --no-shell chromium
           browser="$(node -p 'require("@playwright/test").chromium.executablePath()')"
@@ -1451,6 +1454,17 @@ jobs:
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
           BUILD: *suite-archive-command
         run: ./scripts/heavy-suite-archive.sh build
+
+      # A rustc incremental ICE leaves this slot's one warm cache corrupt, and
+      # every later build on it fails for reasons unrelated to its code. Clear
+      # the cache on sight; the hosted job still builds the archive, no retry.
+      - name: Clear the incremental cache after a compiler panic
+        if: always() && steps.build.outcome == 'failure'
+        run: |
+          if grep -qF 'internal compiler error: encountered incremental compilation error' target/suite-build/build.log; then
+            rm -rf "${CARGO_TARGET_DIR:?}"/*/incremental
+            echo '::error title=heavy archive::incremental cache cleared after a compiler panic; this red is the slot, not the code'
+          fi
 
       - name: Package CLI runner
         if: steps.late.outputs.skip != 'true' && steps.build.outputs.yielded != 'true'

@@ -150,16 +150,12 @@ impl CasError {
                  Task IDs are in the format 'cas-XXXX' (8 hex characters).",
             ),
             CasError::SkillNotFound(_) => Some(
-                "Use `mcp__cas__skill action=list` to see all skills.\n\
+                "Use `mcp__cas__skill action=list_all` to see all skills, including disabled ones.\n\
                  Skill IDs are in the format 'cas-skXX'.",
             ),
             CasError::EntityNotFound(_) => Some(
                 "Use `mcp__cas__search action=entity_list` to see all entities.\n\
                  Entity IDs are in the format 'ent-XXXX'.",
-            ),
-            CasError::RelationshipNotFound(_) => Some(
-                "Use `mcp__cas__search action=entity_show id=<entity-id>` to see an entity's relationships.\n\
-                 Relationship IDs are in the format 'rel-XXXX'.",
             ),
             CasError::InvalidEntryType(_) => Some(
                 "Valid entry types: observation, decision, pattern, context, insight, error\n\
@@ -288,5 +284,19 @@ mod tests {
             serde_json::from_value(args.into()).expect("valid maintenance request");
         assert!(cas_mcp::actions::system_actions().contains(&request.action.as_str()));
         assert_eq!(request.bm25, Some(true));
+    }
+
+    #[test]
+    fn skill_not_found_guidance_names_a_registered_skill_action() {
+        let suggestion = CasError::SkillNotFound("cas-sk01".into())
+            .suggestion()
+            .unwrap();
+        let invocation = suggestion.split('`').nth(1).expect("skill invocation");
+        let action = invocation
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("action="))
+            .expect("action field");
+        assert!(cas_mcp::actions::SKILL_ACTIONS.contains(&action));
+        assert_eq!(action, "list_all");
     }
 }

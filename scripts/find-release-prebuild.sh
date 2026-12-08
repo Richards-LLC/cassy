@@ -17,11 +17,8 @@
 # The accepted match is a successful run (or, for one platform, a proven
 # successful upload in a running workflow) whose head
 # commit is the commit being published or has exactly its tree (cas-28eb), so
-# adopted bytes always come from the tagged tree. scripts/release.sh dispatches
-# the Linux build on the release branch tip while the PR's checks run; the
-# merge commit that lands it has the tip's tree. RELEASE_PREBUILD_EVENT names
-# the event searched for same-tree runs; dispatches share it with the Mac
-# runner probes, so the search reads a full page.
+# adopted bytes always come from the tagged tree.
+# RELEASE_PREBUILD_EVENT names the event searched for same-tree runs.
 set -euo pipefail
 
 sha="${1:-${GITHUB_SHA:-}}"

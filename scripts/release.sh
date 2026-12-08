@@ -537,16 +537,21 @@ publish_branch() {
     git push --quiet "$remote" "HEAD:refs/heads/$branch"
 }
 
-# cas-6682: build the Linux archive while the PR's checks run. The merged
-# release commit has this tip's tree, so Release adopts this run by tree id
-# (scripts/find-release-prebuild.sh) instead of compiling after the merge. A
-# tip with a live or successful run is not dispatched again; a failed dispatch
-# only sends Release to its fallback build.
 dispatch_linux_prebuild() {
-    local sha="$1" live
-    live="$("$gh_bin" api "repos/$repo_slug/actions/workflows/release-prebuild.yml/runs?head_sha=$sha&event=workflow_dispatch" \
-        --jq '[.workflow_runs[] | select(.conclusion == null or .conclusion == "success")] | length')" || live=0
-    if [[ "${live:-0}" != 0 ]]; then
+    local sha="$1" run_id live=false
+    while read -r run_id; do
+        if "$gh_bin" api "repos/$repo_slug/actions/runs/$run_id/jobs" --jq '
+            [.jobs[] | select(.name == "Prebuild Linux x86_64"
+                and (.conclusion == null or .conclusion == "success")
+                and ([.steps[]? | select(.name == "Upload artifact"
+                    and .conclusion != null and .conclusion != "success")] | length) == 0)]
+            | length > 0' | grep -qx true; then
+            live=true
+            break
+        fi
+    done < <("$gh_bin" api "repos/$repo_slug/actions/workflows/release-prebuild.yml/runs?head_sha=$sha&event=workflow_dispatch" \
+        --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' || true)
+    if [[ "$live" == true ]]; then
         say "Linux prebuild already dispatched for ${sha:0:10}"
     elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$branch" -f platform=linux >/dev/null; then
         say "dispatched the Linux prebuild for ${sha:0:10}"

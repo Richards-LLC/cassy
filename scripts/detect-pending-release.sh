@@ -2,10 +2,6 @@
 # Decide whether the checked-out tree is a *pending release* tree: the exact
 # contents the release workflow is about to tag `vX.Y.Z` and publish.
 #
-# The version bump rides in the release PR (scripts/release.sh), so the release
-# tree exists the moment that PR opens. release.yml asks this script on the
-# main push whether to publish.
-#
 # A tree is pending exactly when:
 #   1. every release crate carries the same version, and
 #   2. CHANGELOG.md has a heading for that version, and

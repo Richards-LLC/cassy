@@ -451,9 +451,6 @@ make_repo origin https://github.com/Example/x.git
 FAKE_REPO_VIEW='not a slug' unresolvable "$tmp/not-a-checkout" 'a malformed gh answer is not used'
 unset FAKE_GH_LOG GIT_CEILING_DIRECTORIES
 
-# 13. cas-28eb, cas-6682: a dispatched run built the release branch tip before
-# the merge landed it (tree 2a8b2a34 shared by two commits). It is adopted by
-# tree id.
 tree=2a8b2a348aa3b0291dbfeaded555e6a7178f6485
 echo '{"workflow_runs":[]}' >"$tmp/runs.json"
 printf '{"workflow_runs":[{"id":222,"status":"completed","conclusion":"success","head_sha":"35a177531","head_commit":{"tree_id":"%s"}}]}' \

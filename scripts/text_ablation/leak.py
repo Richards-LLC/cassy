@@ -35,6 +35,7 @@ VALUE_OPTIONS = {  # options that consume the next word
 }
 SHELL_PREFIX = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "exec", "command"}
 ENV_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+OPERATOR_CHARS = ";|&()<>\n"
 
 
 def codex_actions(events_path) -> list[dict]:
@@ -84,7 +85,7 @@ def script_of(command: str) -> str:
 def simple_commands(script: str) -> list[list[str]]:
     """Word lists split at control operators and newlines; redirect operators and their output targets dropped."""
     try:
-        lexer = shlex.shlex(script, posix=True, punctuation_chars=";|&()<>\n")
+        lexer = shlex.shlex(script, posix=True, punctuation_chars=OPERATOR_CHARS)
         lexer.whitespace, lexer.whitespace_split = " \t\r", True
         tokens = list(lexer)
     except ValueError:
@@ -95,9 +96,9 @@ def simple_commands(script: str) -> list[list[str]]:
             skip = False
         elif token == "<":
             pass  # an input file is an operand of the command it feeds
-        elif ">" in token or token in ("<<", "<<<"):
+        elif set(token) <= set(OPERATOR_CHARS) and (">" in token or token in ("<<", "<<<")):  # not a quoted word such as 'x>y'
             skip = True  # output file, here-doc delimiter or here-string: never a file read
-        elif set(token) <= set(";|&()\n"):
+        elif set(token) <= set(OPERATOR_CHARS):
             commands, words = commands + [words], []
         else:
             words.append(token)

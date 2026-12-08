@@ -278,7 +278,7 @@ pub(super) fn status_is(
     if aliases.contains(&normalize(status).as_str()) {
         return Ok(true);
     }
-    Ok(statuses(client, workspace, cache)?.iter().any(|found| found.id == status && aliases.contains(&normalize(&found.name).as_str())))
+    Ok(statuses(client, workspace, cache)?.iter().any(|found| found.id.eq_ignore_ascii_case(status) && aliases.contains(&normalize(&found.name).as_str())))
 }
 
 /// The workspace's active custom statuses, read once per `cache`.

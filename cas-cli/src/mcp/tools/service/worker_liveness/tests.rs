@@ -59,6 +59,7 @@ fn codex_all_states_and_terminal_aliases() {
             Liveness::WaitingForInput,
         ),
         ("task_complete", "18:00:00", true, Liveness::WaitingForInput),
+        ("error", "19:00:59", true, Liveness::Stalled),
         ("turn_started", "19:00:59", false, Liveness::Dead),
     ] {
         let text = format!(
@@ -70,16 +71,6 @@ fn codex_all_states_and_terminal_aliases() {
             "{kind}"
         );
     }
-}
-
-#[test]
-fn recoverable_codex_error_does_not_end_the_turn() {
-    let start = "{\"timestamp\":\"2026-09-10T19:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_id\":\"t1\"}}\n";
-    let error = "{\"timestamp\":\"2026-09-10T19:00:30Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"error\",\"message\":\"stream disconnected, retrying\",\"codex_error_info\":\"response_stream_disconnected\"}}\n";
-    let tool = "{\"timestamp\":\"2026-09-10T19:00:50Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"ok\"}}\n";
-    let got = run(SupervisorCli::Codex, &format!("{start}{error}{tool}"), true);
-    assert_eq!(got.state, Liveness::Executing, "{}", got.evidence);
-    assert!(got.evidence.contains("tool activity"), "{}", got.evidence);
 }
 
 #[test]

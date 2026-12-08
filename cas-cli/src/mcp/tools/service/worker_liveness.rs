@@ -206,27 +206,6 @@ struct PayloadHeader {
     turn_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_chat_message_metadata_passthrough: Option<TurnMetadata>,
-    #[serde(default, deserialize_with = "text_prefix", skip_serializing_if = "Option::is_none")]
-    codex_error_info: Option<String>,
-    #[serde(default, deserialize_with = "text_prefix", skip_serializing_if = "Option::is_none")]
-    message: Option<String>,
-}
-
-/// A string field cut to its first [`LONG_RECORD_PREFIX`] bytes; anything else is absent.
-fn text_prefix<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    Ok(match Value::deserialize(deserializer)? {
-        Value::String(mut text) => {
-            let mut end = text.len().min(LONG_RECORD_PREFIX as usize);
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.truncate(end);
-            Some(text)
-        }
-        _ => None,
-    })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -430,14 +409,6 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
         state,
         kind: kind.into(),
     })
-}
-
-/// A standalone rollout `error` ends the turn only when it is budget
-/// exhaustion or a fatal provider refusal.
-pub(crate) fn codex_error_is_terminal(value: &Value) -> bool {
-    use crate::factory_auth_health::{CodexRecordVerdict, codex_record_verdict};
-    codex_budget_terminal(value)
-        || matches!(codex_record_verdict(value), CodexRecordVerdict::Fatal(_))
 }
 
 fn codex_budget_terminal(value: &Value) -> bool {

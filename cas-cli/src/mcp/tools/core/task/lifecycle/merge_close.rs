@@ -1129,11 +1129,7 @@ impl CasCore {
     ) -> String {
         let mut findings = verification.summary.trim().to_string();
         for issue in verification.issues.iter().filter(|issue| issue.is_blocking()) {
-            let location = issue
-                .line
-                .map(|line| format!("{}:{line}", issue.file))
-                .unwrap_or_else(|| issue.file.clone());
-            findings.push_str(&format!("; {location}: {}", issue.problem.trim()));
+            findings.push_str(&format!("; {}: {}", issue.location(), issue.problem.trim()));
         }
         let findings: String = findings.chars().take(900).collect();
         let reason = format!(

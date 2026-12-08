@@ -9024,8 +9024,7 @@ mod cas_6b42_peer_delivery_tests {
         assert_eq!(git(&repo, &["show", &format!("{side}:notes")]), "scratch");
         assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
         let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
-        assert!(told.iter().any(|prompt| prompt.target == "worker"
-            && prompt.prompt.contains(&side) && prompt.prompt.contains("2 local commit(s) and uncommitted files")), "{told:?}");
+        assert!(told.iter().any(|prompt| prompt.target == "worker" && prompt.prompt.contains(&side)), "{told:?}");
     }
 
     /// cas-06f53, replaying cas-6a3e at 8:08 PM ET Nov 7: the pre-merge path

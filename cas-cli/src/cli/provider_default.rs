@@ -43,9 +43,9 @@ pub(crate) fn validate_provider(s: &str) -> anyhow::Result<&str> {
         "codex" => Ok("codex"),
         "grok" => Ok("grok"),
         "agy" => Ok("agy"),
-        other => anyhow::bail!(
-            "Unknown provider '{other}'. Use 'claude', 'codex', 'grok', or 'agy'."
-        ),
+        other => {
+            anyhow::bail!("Unknown provider '{other}'. Use 'claude', 'codex', 'grok', or 'agy'.")
+        }
     }
 }
 

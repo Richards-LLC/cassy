@@ -3771,6 +3771,11 @@ pub(crate) fn render_sync_summary(
             };
             if error_count == 0 && !summary.memory_fold_conflicts.is_empty() {
                 render_memory_fold_warning(fmt, summary.memory_fold_conflicts.len())?;
+                // The warning replaces `message`, so keep the transition it carried.
+                if let Some(transition) = summary.task_transition.as_ref().filter(|_| !verbose) {
+                    fmt.write_raw(transition)?;
+                    fmt.newline()?;
+                }
             } else if error_count == 0 {
                 fmt.success(&message)?;
             } else {
@@ -9359,7 +9364,7 @@ mod team_cmd_tests {
 
     #[test]
     fn team_pull_task_transition_survives_the_combined_sync_receipt() {
-        let transition = |source: &str| crate::cloud::SyncResult {
+        let transition = |source: &str, folds: &[&str]| crate::cloud::SyncResult {
             task_status_transitions: vec![crate::cloud::TaskStatusTransition {
                 task_id: "cas-t1".to_string(),
                 project_id: "proj".to_string(),
@@ -9367,17 +9372,25 @@ mod team_cmd_tests {
                 from: crate::types::TaskStatus::InProgress,
                 to: crate::types::TaskStatus::Closed,
             }],
+            memory_fold_conflicts: folds.iter().map(|fold| fold.to_string()).collect(),
             ..Default::default()
         };
-        // Team-linked sync (empty personal summary) and a combined personal+team pull.
+        // Team-linked sync (empty personal summary) and a combined personal+team pull,
+        // each also with a folded memory conflict, whose warning replaces the one-line receipt.
         let mut team_only = SyncSummary::pull(&crate::cloud::SyncResult::default(), true);
-        team_only.merge_team_pull(&transition("team_pull"));
-        let mut combined = SyncSummary::pull(&transition("personal_pull"), true);
-        combined.merge_team_pull(&transition("team_pull"));
+        team_only.merge_team_pull(&transition("team_pull", &[]));
+        let mut combined = SyncSummary::pull(&transition("personal_pull", &[]), true);
+        combined.merge_team_pull(&transition("team_pull", &[]));
+        let mut team_only_folded = SyncSummary::pull(&crate::cloud::SyncResult::default(), true);
+        team_only_folded.merge_team_pull(&transition("team_pull", &["fold-a"]));
+        let mut combined_folded = SyncSummary::pull(&transition("personal_pull", &[]), true);
+        combined_folded.merge_team_pull(&transition("team_pull", &["fold-a"]));
 
         for (summary, sources) in [
             (&team_only, vec!["team_pull"]),
             (&combined, vec!["personal_pull", "team_pull"]),
+            (&team_only_folded, vec!["team_pull"]),
+            (&combined_folded, vec!["personal_pull", "team_pull"]),
         ] {
             let mut json = Vec::new();
             write_sync_summaries(&mut json, std::slice::from_ref(summary), true, false).unwrap();

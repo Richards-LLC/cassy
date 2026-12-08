@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 use cas_store::{KnownRepo, KnownRepoStore};
@@ -88,30 +89,42 @@ fn stable_id(prefix: &str, path: &Path) -> String {
     format!("{prefix}-{}", hex::encode(&digest[..16]))
 }
 
-/// A registered linked checkout resolves to its main root. A nested folder,
-/// bare repository, missing path, or separate gitdir layout is not selectable.
-///
-/// Read from the `.git` entries directly: this runs for every registered repo
-/// on every launch and project listing, where a `git` spawn per repo cost 2 s
-/// on macOS (cas-5805).
-fn canonical_main_repo(path: &Path) -> Option<PathBuf> {
-    let candidate = path.canonicalize().ok()?;
-    let dot_git = candidate.join(".git");
-    // A main checkout's `.git` is the common dir; a linked one is a file
-    // `gitdir: <main>/.git/worktrees/<name>` whose `commondir` names it.
-    let (git_dir, common) = if dot_git.is_dir() {
-        (dot_git.clone(), dot_git)
-    } else {
-        let pointer = fs::read_to_string(&dot_git).ok()?;
-        let target = pointer.lines().find_map(|l| l.strip_prefix("gitdir:"))?;
-        let git_dir = candidate.join(target.trim());
-        let common = fs::read_to_string(git_dir.join("commondir")).ok()?;
-        let common = git_dir.join(common.trim());
-        (git_dir, common)
-    };
-    if !git_dir.join("HEAD").is_file() {
+fn git_output(path: &Path, args: &[&str]) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
         return None;
     }
+    let value = std::str::from_utf8(&output.stdout).ok()?.trim();
+    if value.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(value))
+}
+
+/// A registered linked checkout resolves to its main root. A nested folder,
+/// bare repository, missing path, or separate gitdir layout is not selectable.
+fn canonical_main_repo(path: &Path) -> Option<PathBuf> {
+    let candidate = path.canonicalize().ok()?;
+    if !candidate.is_dir() {
+        return None;
+    }
+    let checkout = git_output(&candidate, &["rev-parse", "--show-toplevel"])?
+        .canonicalize()
+        .ok()?;
+    if checkout != candidate {
+        return None;
+    }
+    let common = git_output(&candidate, &["rev-parse", "--git-common-dir"])?;
+    let common = if common.is_absolute() {
+        common
+    } else {
+        candidate.join(common)
+    };
     let common = common.canonicalize().ok()?;
     if common.file_name()? != ".git" {
         return None;
@@ -123,21 +136,36 @@ fn canonical_main_repo(path: &Path) -> Option<PathBuf> {
     Some(main)
 }
 
-fn registry_rows() -> Result<Vec<KnownRepo>> {
-    if !host_cas_dir().join("cas.db").exists() {
-        return Ok(Vec::new());
-    }
-    open_host_known_repo_store()?.list().map_err(Into::into)
+fn main_checkout_from_git_entries(path: &Path) -> Option<PathBuf> {
+    let candidate = path.canonicalize().ok()?;
+    let dot_git = candidate.join(".git");
+    // A linked checkout's `.git` is a file `gitdir: <main>/.git/worktrees/<name>`
+    // whose `commondir` names the main `.git`.
+    let common = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let pointer = fs::read_to_string(&dot_git).ok()?;
+        let gitdir = pointer.lines().find_map(|l| l.strip_prefix("gitdir:"))?;
+        let gitdir = candidate.join(gitdir.trim());
+        gitdir.join(fs::read_to_string(gitdir.join("commondir")).ok()?.trim())
+    };
+    let common = common.canonicalize().ok()?;
+    (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
 }
 
-/// The listed project with this id. Only the match pays the disposable-root
-/// check, which spawns git; a launch must not pay it for every known repo.
 fn known_project_path(id: &str) -> Result<PathBuf> {
-    registry_rows()?
-        .iter()
-        .filter_map(|row| canonical_main_repo(&row.path))
+    find_known_project(&registry_rows()?, id, |main| !is_disposable(main))
+}
+
+fn find_known_project(
+    rows: &[KnownRepo],
+    id: &str,
+    mut listed: impl FnMut(&Path) -> bool,
+) -> Result<PathBuf> {
+    rows.iter()
+        .filter_map(|row| main_checkout_from_git_entries(&row.path))
         .find(|main| stable_id("project", main) == id)
-        .filter(|main| !is_disposable(main))
+        .filter(|main| listed(main.as_path()))
         .context("project is not available")
 }
 
@@ -148,6 +176,13 @@ fn is_disposable(main: &Path) -> bool {
             crate::store::known_repos::RegistrySkip::BareFolderIdentity(_)
         )
     })
+}
+
+fn registry_rows() -> Result<Vec<KnownRepo>> {
+    if !host_cas_dir().join("cas.db").exists() {
+        return Ok(Vec::new());
+    }
+    open_host_known_repo_store()?.list().map_err(Into::into)
 }
 
 pub fn list_projects(sessions: &[HubSession]) -> Result<Vec<ProjectEntry>> {
@@ -382,7 +417,6 @@ fn browse_in(root: BrowseRoot, path: &str) -> Result<BrowseResult> {
 mod tests {
     use super::*;
     use chrono::Duration;
-    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
         let result = Command::new("git")
@@ -504,12 +538,39 @@ mod tests {
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);
     }
 
-    /// cas-5805: resolving a launch must not spawn git for the registry rows (two
-    /// `git rev-parse` per known repo cost 2.1 s for 41 repos on macOS). The pin
-    /// keeps the launched project's own check off git too, so the checkout git
-    /// rejects below resolves only if its `.git` entries are read in-process.
     #[test]
-    fn launching_a_known_project_reads_git_entries_instead_of_spawning_git() {
+    fn launch_checks_only_the_target_among_many_known_repos() {
+        let (temp, main, linked) = fixture();
+        let now = Utc::now();
+        let mut paths = vec![linked, main.clone()];
+        for index in 0..5 {
+            let repo = temp.path().join(format!("other-{index}"));
+            fs::create_dir(&repo).unwrap();
+            git(&repo, &["init"]);
+            paths.push(repo);
+        }
+        let rows: Vec<_> = paths
+            .into_iter()
+            .map(|path| KnownRepo {
+                path,
+                first_seen_at: now,
+                last_touched_at: now,
+                touch_count: 1,
+            })
+            .collect();
+        let main = main.canonicalize().unwrap();
+        let mut checked = Vec::new();
+        let found = find_known_project(&rows, &stable_id("project", &main), |project| {
+            checked.push(project.to_path_buf());
+            true
+        })
+        .unwrap();
+        assert_eq!(found, main);
+        assert_eq!(checked, vec![main]);
+    }
+
+    #[test]
+    fn launch_rejects_a_target_git_cannot_read() {
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let (_temp, main, _linked) = fixture();
         fs::create_dir(main.join(".cas")).unwrap();
@@ -520,12 +581,14 @@ mod tests {
         .unwrap();
         crate::store::known_repos::ensure_host_schema().unwrap();
         crate::store::known_repos::register_repo_strict(&main).unwrap();
-        fs::write(main.join(".git/HEAD"), "not a ref\n").unwrap();
 
         let main = main.canonicalize().unwrap();
-        let id = stable_id("project", &main);
-        let root = resolve_launch_target(&LaunchTarget::Project { id }).unwrap();
-        assert_eq!(root.path, main);
+        let target = LaunchTarget::Project {
+            id: stable_id("project", &main),
+        };
+        assert_eq!(resolve_launch_target(&target).unwrap().path, main);
+        fs::write(main.join(".git/HEAD"), "not a ref\n").unwrap();
+        assert!(resolve_launch_target(&target).is_err());
     }
 
     #[test]

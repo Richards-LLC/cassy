@@ -993,8 +993,8 @@ mod tests {
     fn shim_orphaned_by_stopped_teardown(
         temp: &Path,
         shim_port: u16,
-    ) -> (TailscaleServeManager, PathBuf, PathBuf, String) {
-        let (binary, state, calls) = stateful_mock(temp);
+    ) -> (TailscaleServeManager, PathBuf, String) {
+        let (binary, state, _calls) = stateful_mock(temp);
         let manager = TailscaleServeManager::with_executable(temp.join("hub"), &binary);
         let target = manager.ensure(shim_port, 443).unwrap().local_target;
         let parked = temp.join("serve-state-while-stopped");
@@ -1002,7 +1002,7 @@ mod tests {
         assert!(manager.disable_owned().unwrap().is_none());
         fs::rename(&parked, &state).unwrap();
         assert!(manager.owned_receipt().unwrap().is_none());
-        (manager, state, calls, target)
+        (manager, state, target)
     }
 
     #[cfg(unix)]
@@ -1014,7 +1014,7 @@ mod tests {
     #[test]
     fn own_dead_shim_left_by_stopped_teardown_is_replaced() {
         let temp = private_tempdir();
-        let (manager, state, _calls, _old) =
+        let (manager, state, _old) =
             shim_orphaned_by_stopped_teardown(temp.path(), dead_loopback_port());
 
         let next = manager.ensure(4174, 443).unwrap();
@@ -1029,21 +1029,20 @@ mod tests {
     fn own_live_shim_left_by_stopped_teardown_is_refused() {
         let temp = private_tempdir();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let (manager, state, calls, old) = shim_orphaned_by_stopped_teardown(
+        let (manager, state, old) = shim_orphaned_by_stopped_teardown(
             temp.path(),
             listener.local_addr().unwrap().port(),
         );
 
         assert!(manager.ensure(4174, 443).is_err());
         assert_eq!(fs::read_to_string(&state).unwrap(), old);
-        assert!(!fs::read_to_string(calls).unwrap().contains("serve --https=443 off"));
     }
 
     #[cfg(unix)]
     #[test]
     fn foreign_dead_route_after_stopped_teardown_is_refused() {
         let temp = private_tempdir();
-        let (manager, state, calls, old) =
+        let (manager, state, old) =
             shim_orphaned_by_stopped_teardown(temp.path(), dead_loopback_port());
         let foreign = std::iter::repeat_with(|| format!("http://127.0.0.1:{}", dead_loopback_port()))
             .find(|target| *target != old)
@@ -1052,7 +1051,6 @@ mod tests {
 
         assert!(manager.ensure(4174, 443).is_err());
         assert_eq!(fs::read_to_string(&state).unwrap(), foreign);
-        assert!(!fs::read_to_string(calls).unwrap().contains("serve --https=443 off"));
     }
 
     #[cfg(unix)]

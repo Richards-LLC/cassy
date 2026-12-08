@@ -1567,7 +1567,7 @@ done
         guard = next(s for s in workflow['jobs']['build-macos']['steps'] if s.get('id') == 'mac-trust')
         trusted = {
             (event, ref, platform)
-            for event, ref in [('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1-abc'), ('push', 'refs/heads/main')]
+            for event, ref in [('push', 'refs/heads/main')]
             for platform in ['', 'macos', 'all']
         } | {('workflow_dispatch', 'refs/heads/main', 'macos'), ('workflow_dispatch', 'refs/heads/main', 'all')}
         refs = ['refs/heads/main', 'refs/heads/gh-readonly-queue/main/pr-1-abc', 'refs/heads/feature', 'refs/pull/1/merge', 'refs/tags/v1.0.0']

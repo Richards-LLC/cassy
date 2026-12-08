@@ -24,6 +24,7 @@ const LAUNCHD_TEST_PORT_ENV: &str = "CAS_HUB_SERVICE_PORT";
 const LAUNCHD_CLI_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 const SYSTEMD_UNIT: &str = "cas-hub.service";
 const SYSTEMCTL_PATH_ENV: &str = "CAS_HUB_SYSTEMCTL";
+const LAUNCHCTL_PATH_ENV: &str = "CAS_HUB_LAUNCHCTL";
 const MANAGER_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 pub(super) const MANAGER_TIMEOUT_WARNING: &str =
     "service manager unknown (timed out). Retry: cas hub status";
@@ -399,8 +400,7 @@ fn install(
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
-            run_manager_vec("launchctl", &launchd_bootstrap_args(&domain, &path))?;
-            run_manager_vec("launchctl", &launchd_kickstart_args(&domain))?;
+            launchd_load(&domain, &path)?;
             status(platform, cli, true)
         }
         ServicePlatform::Systemd => {
@@ -483,8 +483,7 @@ pub(super) fn restart_supervised(
             if rewritten != definition {
                 write_service_file(&path, &rewritten)?;
             }
-            run_manager_vec("launchctl", &launchd_bootstrap_args(&domain, &path))?;
-            run_manager_vec("launchctl", &launchd_kickstart_args(&domain))?;
+            launchd_load(&domain, &path)?;
             wait_for_supervised_hub(previous_pid, tailscale_serve)?;
             Ok(true)
         }
@@ -1821,10 +1820,12 @@ fn probe_manager_with_timeout<const N: usize>(command: &str, args: [&str; N], ti
 }
 
 fn manager_command(command: &str) -> Command {
-    match (command, std::env::var_os(SYSTEMCTL_PATH_ENV)) {
-        ("systemctl", Some(path)) => Command::new(path),
-        _ => Command::new(command),
-    }
+    let override_env = match command {
+        "systemctl" => SYSTEMCTL_PATH_ENV,
+        "launchctl" => LAUNCHCTL_PATH_ENV,
+        _ => return Command::new(command),
+    };
+    Command::new(std::env::var_os(override_env).unwrap_or_else(|| command.into()))
 }
 
 fn launchd_bootout_args(domain: &str, path: &Path) -> Vec<String> {
@@ -1839,12 +1840,11 @@ fn launchd_bootstrap_args(domain: &str, path: &Path) -> Vec<String> {
     ]
 }
 
-fn launchd_kickstart_args(domain: &str) -> Vec<String> {
-    vec![
-        "kickstart".into(),
-        "-k".into(),
-        format!("{domain}/{}", launchd_label()),
-    ]
+/// Load the job. `bootstrap` already starts it (RunAtLoad), so there is no
+/// `kickstart -k` after it: that killed the fresh job 31 ms in and launchd held
+/// the relaunch for its default 10 s ThrottleInterval (cas-17f8).
+fn launchd_load(domain: &str, path: &Path) -> Result<()> {
+    run_manager_vec("launchctl", &launchd_bootstrap_args(domain, path))
 }
 
 fn launchd_preview_actions(path: &Path) -> Vec<String> {
@@ -1854,7 +1854,6 @@ fn launchd_preview_actions(path: &Path) -> Vec<String> {
             path.display()
         ),
         format!("launchctl bootstrap gui/$UID {}", path.display()),
-        format!("launchctl kickstart -k gui/$UID/{}", launchd_label()),
     ]
 }
 
@@ -1875,10 +1874,7 @@ fn human_dry_run(
     utf8: bool,
 ) -> String {
     let (supervision, action_summary) = match platform {
-        ServicePlatform::Launchd => (
-            "launchd",
-            "bootout (if present), bootstrap, kickstart via launchctl",
-        ),
+        ServicePlatform::Launchd => ("launchd", "bootout (if present), bootstrap via launchctl"),
         ServicePlatform::Systemd => (
             "systemd-user",
             "enable lingering, reload, enable service via systemctl",
@@ -2328,9 +2324,7 @@ exit 0
         assert!(
             summary.contains("Would write: ~/Library/LaunchAgents/dev.cas.commander-hub.plist")
         );
-        assert!(
-            summary.contains("Would run: bootout (if present), bootstrap, kickstart via launchctl")
-        );
+        assert!(summary.contains("Would run: bootout (if present), bootstrap via launchctl"));
         assert!(summary.contains("Full definition: cas hub service install --dry-run --full"));
         assert!(summary.starts_with(
             "Cassy hub service (launchd) dry run - no files or manager state changed."
@@ -3460,19 +3454,25 @@ exit 1
     }
 
     #[test]
-    fn launchd_bootstrap_uses_the_user_gui_domain_and_definition_path() {
-        let path = Path::new("/Users/test/Library/LaunchAgents/dev.cas.commander-hub.plist");
-        assert_eq!(
-            launchd_bootstrap_args("gui/501", path),
-            vec![
-                "bootstrap",
-                "gui/501",
-                "/Users/test/Library/LaunchAgents/dev.cas.commander-hub.plist"
-            ]
+    fn launchd_load_does_not_kickstart_the_job_bootstrap_just_started_cas_17f8() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let fixture = tempfile::tempdir().unwrap();
+        let launchctl = fixture.path().join("launchctl");
+        let log = fixture.path().join("launchctl.log");
+        crate::test_paths::warm_stub(
+            &launchctl,
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CAS_MANAGER_LOG\"\n",
         );
+        env.set(LAUNCHCTL_PATH_ENV, &launchctl);
+        env.set("CAS_MANAGER_LOG", &log);
+
+        launchd_load("gui/501", Path::new("/tmp/hub.plist")).unwrap();
+
+        // bootstrap starts the job (RunAtLoad). The old `kickstart -k` after
+        // it killed that job and cost a 10 s launchd throttle.
         assert_eq!(
-            launchd_kickstart_args("gui/501"),
-            vec!["kickstart", "-k", "gui/501/dev.cas.commander-hub"]
+            fs::read_to_string(&log).unwrap(),
+            "bootstrap gui/501 /tmp/hub.plist\n"
         );
     }
 

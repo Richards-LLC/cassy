@@ -2026,12 +2026,7 @@ mod tests {
                 .collect(),
             capability_snapshot: {
                 let mut snapshot = cas_factory::CapabilitySnapshot::default();
-                for harness in [
-                    Harness::ClaudeCode,
-                    Harness::CodexCli,
-                    Harness::GrokBuild,
-                    Harness::OpenCode,
-                ] {
+                for harness in registered_harnesses() {
                     let model =
                         cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
                     let account_profile =

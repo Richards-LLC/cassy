@@ -17,6 +17,7 @@ function renderPalette(app: HTMLElement): void {
   app.insertAdjacentHTML("beforeend", commandPaletteMarkup({
     sessionCommands: row("agile-hawk-33", "cas-src", { current: true }) + row("patient-pelican-9", "ledger-api", { needsYou: true }),
     launch: "ready",
+    pairing: true,
     quality: "cas-src · Atlas",
     infoCount: 2,
     scheme: "system",
@@ -101,6 +102,8 @@ async function renderTeamTab(app: HTMLElement): Promise<void> {
     ],
     tasks: [{ id: "work", title: "Ship the staffing view", status: "InProgress", epic_id: "release" }, { id: "merge", title: "Review", status: "AwaitingMerge", epic_id: "release" }],
     epics: [{ id: "release", title: "Release staffing", status: "InProgress", progress: { total: 8, merged: 3, merges_per_hour: 1.5 } }],
+    // Renewed just now, so the countdown stays quiet and the specimen reads the same on every load.
+    crown: { holder: "agile-hawk-33", machine: "Atlas", renewed_at: new Date().toISOString(), passes_at: new Date(Date.now() + 15 * 60_000).toISOString(), held_by_session: true },
   };
   const panel = app.querySelector<HTMLElement>("#team-panel")!;
   panel.hidden = false;
@@ -109,14 +112,17 @@ async function renderTeamTab(app: HTMLElement): Promise<void> {
 }
 
 /**
- * One frame of the release firework, frozen mid-burst: the sparks are invisible before and after it.
+ * One frame of the release firework, frozen mid-burst: the show is handed the four frames up to it and no more, so its canvas stays up.
  * It does not play for a reader who prefers reduced motion, so a page with that preference shows none.
  */
 async function renderFirework(app: HTMLElement): Promise<void> {
   renderConversationFixture(app, "conversations-list");
-  const { ReleaseFirework } = await import("../src/release-firework");
-  new ReleaseFirework().play();
-  for (const effect of document.querySelector(".release-firework")?.getAnimations({ subtree: true }) ?? []) { effect.pause(); effect.currentTime = 1500; }
+  const [{ ReleaseFirework }, { FireworkShows }] = await Promise.all([import("../src/release-firework"), import("../src/firework-show")]);
+  const frames = [0, 500, 1000, 1500];
+  const real = window.requestAnimationFrame;
+  window.requestAnimationFrame = callback => { const at = frames.shift(); if (at !== undefined) callback(at); return 0; };
+  new ReleaseFirework(new FireworkShows()).play();
+  window.requestAnimationFrame = real;
 }
 
 /** Components with no visual-QA fixture of their own, built from the same production code the app uses. */

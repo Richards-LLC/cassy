@@ -643,6 +643,13 @@ pub struct ThemeRequest {
     #[schemars(description = "save: optional free-text description, up to 2,000 characters")]
     #[serde(default)]
     pub description: Option<String>,
+
+    /// Firework show for celebrate.
+    #[schemars(
+        description = "celebrate: {name?, shells:[{shape, x, y, delay, size, sparks, spread, rotation, colours, gravity, trail, fade, custom}]} or a preset name; read lists the bounds and an example"
+    )]
+    #[serde(default)]
+    pub show: Option<serde_json::Value>,
 }
 
 /// Unified team operations request

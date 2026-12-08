@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountScene, type SceneLayer } from "./scene-layer";
+import { stubSceneChannels } from "../test/scene-channel";
 
 const root = document.documentElement;
 const media = { reduced: false, phone: false };
@@ -11,17 +12,21 @@ let layer: SceneLayer | undefined;
 let suspended: ReturnType<typeof vi.fn>;
 let frame: HTMLIFrameElement;
 let sent: Record<string, unknown>[];
+let channels: ReturnType<typeof stubSceneChannels>;
 
 function mount(still = false): void {
+  channels = stubSceneChannels();
   layer = mountScene("https://hub.test/v1/scenes/t/id", { still, onSuspend: suspended });
   frame = document.querySelector<HTMLIFrameElement>("iframe.scene-frame")!;
   sent = [];
-  vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(message => { sent.push(message as Record<string, unknown>); });
+  vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {
+    channels[0]!.port2.onmessage = event => { sent.push(event.data as Record<string, unknown>); };
+  });
 }
 const loaded = () => frame.dispatchEvent(new Event("load"));
-const answer = (work: number, frames = 60, source: MessageEventSource | null = frame.contentWindow) =>
-  window.dispatchEvent(new MessageEvent("message", { data: { scene: "pong", frames, work }, source }));
+const answer = (work: number, frames = 60) => channels[0]!.port2.postMessage({ scene: "pong", frames, work });
 const lastState = () => sent.filter(message => message.scene === "state").at(-1);
+const signals = () => sent.filter(message => message.scene === "signal");
 /** One heartbeat interval later, answered with `work` ms spent drawing. */
 const beat = (work: number) => { vi.advanceTimersByTime(1000); answer(work); };
 
@@ -52,11 +57,14 @@ afterEach(() => {
 it("holds the scene in an inert script-only frame and tells it when to stand still, go light, pause or go dark", async () => {
   mount();
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
+  expect(frame.getAttribute("allow")).toBe("");
   expect(frame.getAttribute("aria-hidden")).toBe("true");
   expect(frame.tabIndex).toBe(-1);
   expect(root.hasAttribute("data-scene")).toBe(true);
 
   loaded();
+  expect(frame.contentWindow!.postMessage).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "*", [channels[0]!.port2]);
   expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false });
   const change = () => listeners.forEach(listener => listener());
   media.reduced = true; change();
@@ -73,12 +81,53 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
   expect(root.hasAttribute("data-scene")).toBe(false);
   expect(suspended).not.toHaveBeenCalled();
+  expect(channels[0]!.port1.close).toHaveBeenCalledOnce();
 });
 
 it("draws a still frame when the theme's own pace is still", () => {
   mount(true);
   loaded();
   expect(lastState()).toMatchObject({ still: true });
+});
+
+it("sends only a fixed v1 local-time bucket and stops sending after removal", () => {
+  vi.setSystemTime(new Date(2026, 11, 7, 5));
+  mount();
+  loaded();
+  expect(signals()).toEqual([{ scene: "signal", version: 1, type: "time-of-day", bucket: "night" }]);
+  for (const [hour, bucket] of [[6, "morning"], [12, "afternoon"], [18, "evening"], [22, "night"]] as const) {
+    vi.setSystemTime(new Date(2026, 11, 7, hour));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(signals().at(-1)).toEqual({ scene: "signal", version: 1, type: "time-of-day", bucket });
+  }
+  expect(signals()).toHaveLength(5);
+  layer!.remove();
+  const before = [...sent];
+  document.dispatchEvent(new Event("visibilitychange"));
+  vi.advanceTimersByTime(1000);
+  expect(sent).toEqual(before);
+});
+
+it("ignores a scene trying to drive Commander with messages to its parent", async () => {
+  mount();
+  loaded();
+  const before = document.documentElement.outerHTML;
+  const messages = [...sent];
+  const stored = vi.spyOn(Storage.prototype, "setItem");
+  for (const data of [
+    { scene: "state", still: true, paused: true, dark: true },
+    { action: "theme_changed", revision: 99, colourway: "moss" },
+    { action: "request_merge", task_id: "cas-untrusted" },
+    { scene: "pong", frames: 60, work: 0 },
+    { scene: "pong", frames: 1, work: 999, command: "request_merge" },
+    { scene: "pong", frames: 0.5, work: 999 },
+    "changed", null,
+  ]) for (let attempt = 0; attempt < 3; attempt++) window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null", data }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.documentElement.outerHTML).toBe(before);
+  expect(sent).toEqual(messages);
+  expect(stored).not.toHaveBeenCalled();
+  expect(suspended).not.toHaveBeenCalled();
 });
 
 it("takes away a scene that stops answering, and does not judge a hidden tab", () => {
@@ -101,6 +150,11 @@ it("takes away a scene that stops answering, and does not judge a hidden tab", (
 it("suspends a scene after three heartbeats over budget, and one good one starts the count again", () => {
   mount();
   loaded();
+  for (const data of [
+    { scene: "pong", frames: 1, work: 999, extra: true },
+    { scene: "pong", frames: 0.5, work: 999 },
+  ]) for (let i = 0; i < 3; i++) channels[0]!.port2.postMessage(data);
+  expect(suspended).not.toHaveBeenCalled();
   beat(400); beat(400); beat(5); beat(400); beat(400);
   expect(suspended).not.toHaveBeenCalled();
   beat(400);
@@ -108,12 +162,20 @@ it("suspends a scene after three heartbeats over budget, and one good one starts
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
 });
 
-it("suspends a scene that navigates itself, and hears no one but its own frame", () => {
+it("transfers once and ignores window pongs after the hello even before another load", () => {
   mount();
   loaded();
-  for (let beats = 0; beats < 5; beats++) { vi.advanceTimersByTime(1000); answer(900, 60, window); answer(5); }
-  expect(suspended).not.toHaveBeenCalled();
-  loaded();
-  expect(suspended).toHaveBeenCalledTimes(1);
+  beat(5);
+  const windowMessages = vi.mocked(frame.contentWindow!.postMessage);
+  // After the hello, the WindowProxy survives navigation but the next document has no port.
+  for (let i = 0; i < 3; i++) {
+    window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null", data: { scene: "pong", frames: 60, work: 0 } }));
+    vi.advanceTimersByTime(1000);
+  }
+  expect(suspended).toHaveBeenCalledOnce();
+  expect(windowMessages).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "*", [channels[0]!.port2]);
+  expect(channels[0]!.port1.close).toHaveBeenCalledOnce();
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
+  loaded();
+  expect(channels).toHaveLength(1);
 });

@@ -15,6 +15,9 @@ use crate::Result;
 use crate::SqliteEventStore;
 use crate::TaskStore;
 use crate::agent_store::register_agent_with_conn;
+use crate::delivery_reasons::{
+    DeliveryReason, record_delivery_event_reason, record_delivery_reason_with_conn,
+};
 use crate::error::StoreError;
 use crate::event_store::record_event_with_conn;
 use std::fmt;
@@ -1491,6 +1494,13 @@ fn create_verification_dispatch_bound_in_transaction(
             reviewed_proof,
         ],
     )?;
+    // Partial legacy boundaries still need to be persisted for timeout recovery.
+    if matches!(boundary.receipt(), Ok(cas_types::VerificationReceipt::DeliveryCycle(_))) {
+        record_delivery_reason_with_conn(
+            conn, task_id, &DeliveryReason::VerifierQueued, Some(&dispatch.id),
+            requester_agent_id, requested_at,
+        )?;
+    }
     Ok(dispatch)
 }
 
@@ -1525,9 +1535,9 @@ pub fn claim_verification_dispatch_bound(
     capability_id: &str,
 ) -> Result<VerificationDispatch> {
     let store = SqliteVerificationStore::open(cas_dir)?;
-    let conn = crate::shared_db::lock_connection(&store.conn)?;
+    let tx = crate::shared_db::begin_immediate_pooled(&store.conn)?;
     let now = Utc::now();
-    let changed = conn.execute(
+    let changed = tx.execute(
         "UPDATE verification_dispatches
          SET verifier_agent_id = ?3, capability_id = ?4, state = 'claimed'
          WHERE id = ?1 AND owner_agent_id = ?2 AND state = 'pending'
@@ -1545,14 +1555,9 @@ pub fn claim_verification_dispatch_bound(
             "verification dispatch cannot be claimed by this owner/verifier".to_string(),
         ));
     }
-    let dispatch = get_verification_dispatch_with_conn(&conn, dispatch_id)?;
-    crate::delivery_reasons::note_delivery_reason_with_conn(
-        &conn,
-        &dispatch.task_id,
-        &crate::delivery_reasons::DeliveryReason::VerifierRunning,
-        Some(dispatch_id),
-        verifier_agent_id,
-    );
+    let dispatch = get_verification_dispatch_with_conn(&tx, dispatch_id)?;
+    record_verifier_running(&tx, &dispatch, verifier_agent_id, now)?;
+    tx.commit()?;
     Ok(dispatch)
 }
 
@@ -1662,6 +1667,26 @@ fn finish_verification_dispatch_with_conn(
         return Err(StoreError::Parse(
             "verification dispatch resolution raced".to_string(),
         ));
+    }
+    if matches!(dispatch.receipt(), Ok(cas_types::VerificationReceipt::DeliveryCycle(_)))
+        && latest_for_dispatch(conn, &dispatch)?.is_some_and(|current| current.id == dispatch.id)
+    {
+        let reason = if terminal {
+            match latest_dispatch_status(conn, dispatch_id)? {
+                Some(VerificationStatus::Approved | VerificationStatus::Skipped) => {
+                    Some(DeliveryReason::AwaitingMergeOwner)
+                }
+                Some(VerificationStatus::Rejected) => Some(DeliveryReason::VerifierRejected),
+                _ => None,
+            }
+        } else {
+            Some(DeliveryReason::VerifierQueued)
+        };
+        if let Some(reason) = reason {
+            record_delivery_reason_with_conn(
+                conn, &dispatch.task_id, &reason, Some(dispatch_id), verifier_agent_id, now,
+            )?;
+        }
     }
     get_verification_dispatch_with_conn(conn, dispatch_id).map(Some)
 }
@@ -2873,26 +2898,21 @@ fn correct_parked_delivery_proof_scope_inner(
                     "proof-scope correction delivery transition raced".to_string(),
                 ));
             }
+            let event_id = format!("wde-{:032x}", rand::random::<u128>());
             tx.execute(
                 "INSERT INTO worker_delivery_events
                  (id, transaction_id, state, actor_agent_id, detail, created_at)
                  VALUES (?1, ?2, 'stale', ?3, ?4, ?5)",
                 params![
-                    format!("wde-{:032x}", rand::random::<u128>()),
+                    event_id,
                     transaction_id,
                     supervisor_agent_id,
                     format!("proof scope corrected: {}", reason.trim()),
                     now.to_rfc3339(),
                 ],
             )?;
-            crate::delivery_reasons::record_delivery_reason_with_conn(
-                &tx,
-                &corrected_task.id,
-                &crate::delivery_reasons::DeliveryReason::Returned(WorkerDeliveryState::Stale.to_string()),
-                Some(&format!("{transaction_id} proof scope corrected")),
-                supervisor_agent_id,
-                now,
-            )?;
+            record_delivery_event_reason(&tx, &corrected_task.id, &event_id,
+                WorkerDeliveryState::Stale, supervisor_agent_id, now)?;
         }
     }
 
@@ -3237,6 +3257,7 @@ fn request_changes_for_parked_delivery_impl(
     // cannot reuse it as merge authority. Preserve it separately as task
     // identity: the declined delivery is still this task's work, and a later
     // lease must not reclassify its unmerged commit as unrelated lane residue.
+    let declined_anchor = deliverables.factory_branch_anchor.clone();
     deliverables.decline_factory_branch_anchor();
     deliverables.parked_branch = None;
     deliverables.merge_conflicted = false;
@@ -3324,12 +3345,13 @@ fn request_changes_for_parked_delivery_impl(
                 "request_changes delivery transition raced".to_string(),
             ));
         }
+        let event_id = format!("wde-{:032x}", rand::random::<u128>());
         tx.execute(
             "INSERT INTO worker_delivery_events
              (id, transaction_id, state, actor_agent_id, detail, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
-                format!("wde-{:032x}", rand::random::<u128>()),
+                event_id,
                 transaction_id,
                 WorkerDeliveryState::ChangesRequested.to_string(),
                 supervisor_agent_id,
@@ -3337,16 +3359,12 @@ fn request_changes_for_parked_delivery_impl(
                 now.to_rfc3339(),
             ],
         )?;
-        crate::delivery_reasons::record_delivery_reason_with_conn(
-            &tx,
-            task_id,
-            &crate::delivery_reasons::DeliveryReason::Returned(
-                WorkerDeliveryState::ChangesRequested.to_string(),
-            ),
-            Some(&format!("{transaction_id} changes requested")),
-            supervisor_agent_id,
-            now,
-        )?;
+        record_delivery_event_reason(&tx, task_id, &event_id,
+            WorkerDeliveryState::ChangesRequested, supervisor_agent_id, now)?;
+    } else if let Some(anchor) = declined_anchor.as_deref() {
+        record_delivery_reason_with_conn(&tx, task_id,
+            &DeliveryReason::Returned(WorkerDeliveryState::ChangesRequested.to_string()),
+            Some(anchor), supervisor_agent_id, now)?;
     }
     let prior_notes: String = tx.query_row("SELECT notes FROM tasks WHERE id = ?1", params![task_id], |row| row.get(0))?;
     let safe_notes = crate::task_note_markers::neutralize_new_markers(&notes, Some(&prior_notes));
@@ -3880,7 +3898,26 @@ fn bind_server_verifier_handoff_with_conn(
             "verifier handoff could not claim its exact dispatch".to_string(),
         ));
     }
+    record_verifier_running(conn, &dispatch, verifier_agent_id, now)?;
     load_capability_with_conn(conn, &capability.id)
+}
+
+fn record_verifier_running(
+    conn: &Connection,
+    dispatch: &VerificationDispatch,
+    verifier_agent_id: &str,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    if matches!(
+        dispatch.receipt(),
+        Ok(cas_types::VerificationReceipt::DeliveryCycle(_) | cas_types::VerificationReceipt::TransactionReceipt { .. })
+    ) {
+        record_delivery_reason_with_conn(
+            conn, &dispatch.task_id, &DeliveryReason::VerifierRunning, Some(&dispatch.id),
+            verifier_agent_id, now,
+        )?;
+    }
+    Ok(())
 }
 
 /// Remove one exact failed/cancelled spawn handoff by hook-local tool-use ID.

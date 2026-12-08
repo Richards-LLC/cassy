@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, local_background, require_portable};
+use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
     Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
@@ -138,6 +139,7 @@ impl Themes {
             .iter()
             .map(|entry| json!({"id": entry.id, "name": name_of(&entry.choice), "author": entry.author, "intent": entry.intent, "set_at": entry.set_at}))
             .collect();
+        let shows: Vec<Value> = ShowStore::new(self.store.dir()).read().map_err(unwritable)?.fired.iter().map(show::ShowRecord::summary).collect();
         let next_mood_set_at = state.last_mood_set_at.map(|last| last + mood_interval()).filter(|next| *next > now);
         let current = match &state.current {
             Some(applied) => json!(applied),
@@ -151,6 +153,7 @@ impl Themes {
             "mood_themes": state.mood_themes,
             "next_mood_set_at": next_mood_set_at,
             "history": history,
+            "shows": shows,
             "colourways": colourways(),
             "default_colourway": default_colourway(),
             "vocabulary": vocabulary(),
@@ -320,6 +323,24 @@ impl Themes {
         Ok(applied)
     }
 
+    /// Fires a firework show in every Commander open on this machine's hub:
+    /// `raw` is a show, JSON text of one, or the name of a preset. The hub
+    /// announces the saved record, and each open page plays it as it arrives.
+    pub fn celebrate(&self, author: Author, raw: Value, now: DateTime<Utc>) -> Result<Value, Refusal> {
+        require_role(&author)?;
+        let show = show::validate(show::resolve(raw)?)?;
+        let duration_ms = show::duration_ms(&show);
+        let record = ShowStore::new(self.store.dir()).fire(show, author, now)?;
+        let hub_running = self.hub_running();
+        let mut fired = record.summary();
+        fired["duration_ms"] = json!(duration_ms);
+        fired["hub_running"] = json!(hub_running);
+        if !hub_running {
+            fired["note"] = json!("no Commander hub is running on this machine, so nothing played; a show is not kept for later");
+        }
+        Ok(fired)
+    }
+
     /// Goes back one step, or to the default colourway.
     pub fn revert(&self, author: Author, to: Option<&str>, now: DateTime<Utc>) -> Result<Value, Refusal> {
         require_role(&author)?;
@@ -470,6 +491,9 @@ const SCENE_PANELS: &str = ".conversation-context, .conversation-context > *, .c
 }
 ";
 
+/// A small paper-seal sprite for `example_with_skin`: a still SVG as a `data:` address.
+const SKIN_SEAL: &str = "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%2710.5%27%20fill=%27none%27%20stroke=%27%232F6F73%27%20stroke-width=%271.5%27%20stroke-dasharray=%272%202%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%277%27%20fill=%27%232F6F73%27%20fill-opacity=%27.18%27/%3E%3Cpath%20d=%27M12%206.5l1.6%203.4%203.7.5-2.7%202.6.7%203.7L12%2014.9%208.7%2016.7l.7-3.7L6.7%2010.4l3.7-.5z%27%20fill=%27%232F6F73%27/%3E%3C/svg%3E";
+
 /// Where each role paints, the bounds a spec must keep, and the pairs the
 /// solver guarantees, so a spec can be written without guessing.
 fn vocabulary() -> Value {
@@ -506,13 +530,14 @@ fn vocabulary() -> Value {
 
     json!({
         "roles": roles,
+        "show": show::vocabulary(),
         "bounds": {
             "name": "1 to 40 characters, no newlines",
             "seeds": "canvas and accent, both #RRGGBB and required; an accent with chroma 0.05 or more may not have an OKLCH hue from 45 to 100 degrees, because amber means needs-you",
             "roles": "optional overrides per scheme (light, dark) of the roles above; each is re-solved for contrast and every move is reported",
             "radius": "whole px: container, control and tag, held to the radius.* ranges in `surface`; a surface radius knob replaces the field",
             "surface": "optional {knob: value} for the surface beyond colour: shape, type, density, depth, motion and icons; see `surface` for every knob, its range and default",
-            "parts": "optional {part: {knob: value}}: the same knobs on one named part, such as a badge, the buttons or the composer; see `surface` for the part names",
+            "parts": "optional {part: {knob: value}}: the same knobs on one named part, such as a badge, the buttons or the composer; see `surface` for the part names. A part may also carry `skin`: its own colours, fill, sprites and motion; see `surface` and example_with_skin",
             "shadow": ["none", "soft", "standard", "firm"],
             "motion": {"pace": ["still", "brisk", "standard"], "easing": ["standard", "gentle", "snappy", "springy", "linear"], "effects": ["crossfade"]},
             "css": "optional, up to 100,000 characters, applied after Commander's own styles. It cannot load a file: no @import, image-set() or src(), no backslash escape outside a string, and url() only for #id or a data: image (a still PNG, JPEG, WebP or SVG)",
@@ -535,8 +560,8 @@ fn vocabulary() -> Value {
         },
         "scene": {
             "what": "A live picture behind the panels: people, things, weather. Commander frames the document at the size of the window, behind the page, where it takes no click or key and is hidden from screen readers. It shows only where the theme's css made a panel translucent, so write that css too.",
-            "sandbox": "Scripts only: no network, no cookies or storage, no access to Commander, no popups and no navigation. Only data: images and fonts load; a fetch, a link or a second page does nothing, and a scene that navigates itself is removed.",
-            "messages": "Commander posts {scene: \"state\", still, lite, paused, dark} to the scene when it loads and whenever one of them changes, and {scene: \"ping\"} every second. Answer a ping with parent.postMessage({scene: \"pong\", frames, work}, \"*\"): frames drawn and milliseconds spent drawing since your last pong. Ignore any message whose event.source is not parent.",
+            "sandbox": "Scripts only: no network from the stored scene, no cookies or storage, no access to Commander, no popups or top navigation. Only data: images and fonts load. A completed second load removes the frame. First load does not attest the document: navigation before the hello can give the port to a foreign destination. Only an ambient Date-derived time bucket is sent, never operator activity.",
+            "messages": "Accept {scene: \"hello\", version: 1} only from parent with exactly one transferred MessagePort, then remove the window message listener. All further messages use that port: {scene: \"state\", still, lite, paused, dark}, {scene: \"ping\"} every second, and {scene: \"signal\", version: 1, type: \"time-of-day\", bucket} (morning, afternoon, evening or night). Answer a ping with port.postMessage({scene: \"pong\", frames, work}): integral frames drawn and finite nonnegative milliseconds spent drawing since your last pong. Window replies are ignored.",
             "rails": "still (the operator prefers reduced motion, or the theme's pace is still): draw one still frame and run nothing. lite (a phone): draw less. paused (the tab is hidden): stop. dark: the dark scheme is showing. Start as a still frame until the first state arrives. A scene that stops answering, or spends over a quarter of its time drawing for three beats in a row, is taken away and the header says \"scene paused\"; CSS transform and opacity animation costs no script.",
             "checked": "The captures include the scene's still frame, and every line of text is measured with the scene present and again without it; text the scene leaves below its floor refuses the preview with render_unreadable. A theme with a scene can only be set from a preview that was captured.",
         },
@@ -558,6 +583,25 @@ fn vocabulary() -> Value {
             "seeds": {"canvas": "#F4F5F7", "accent": "#3B5BDB"},
             "surface": {"border.width": 3, "radius.container": 0, "radius.control": 0, "radius.tag": 0, "radius.pill": 0, "shadow.raised": "hard", "shadow.control": "hard", "type.ui": "typewriter", "type.weight.regular": 500},
             "parts": {"badge.unread": {"radius.tag": 4}, "composer": {"density": 1.2}},
+        },
+        "example_with_skin": {
+            "name": "Paper stage",
+            "seeds": {"canvas": "#F3EEE4", "accent": "#2F6F73"},
+            "parts": {
+                "project-card": {"skin": {
+                    "fill": {"gradient": {"kind": "linear", "angle": 160, "stops": [{"at": 0, "color": ["#FFFFFF80", "#00000040"]}, {"at": 100, "color": ["#FFFFFF00", "#00000000"]}]}},
+                    "sprites": {"seal": SKIN_SEAL},
+                    "motion": {
+                        "enter": {"keyframes": [{"at": 0, "opacity": 0, "y": 10}, {"at": 100, "opacity": 1, "y": 0}], "duration": 300, "easing": "gentle"},
+                        "hover": {"keyframes": [{"at": 0, "y": 0}, {"at": 100, "y": -3}], "duration": 160, "easing": "snappy"},
+                    },
+                }},
+                "button": {"skin": {
+                    "colors": {"action": ["#2A5F63", "#8FCBCF"], "on-action": ["#FFFFFF", "#06201F"]},
+                    "motion": {"press": {"keyframes": [{"at": 0, "scale": 1}, {"at": 100, "scale": 0.96}], "duration": 80, "easing": "snappy"}},
+                }},
+                "toast": {"skin": {"motion": {"success": {"keyframes": [{"at": 0, "scale": 0.92}, {"at": 60, "scale": 1.03}, {"at": 100, "scale": 1}], "duration": 360, "easing": "springy"}}}},
+            },
         },
         "example_with_css": {
             "name": "Rose waves",
@@ -603,6 +647,15 @@ mod tests {
         Author { name: "agile-hawk-33".into(), role: role.into() }
     }
 
+    /// What a finished capture run hands back: the four captures capture.rs plans, one per viewport and scheme.
+    fn shots(unreadable: Vec<PairCheck>) -> Shots {
+        let captures = capture::Viewport::ALL
+            .into_iter()
+            .flat_map(|viewport| Scheme::ALL.map(|scheme| Capture { viewport, scheme, path: PathBuf::from(format!("{viewport:?}-{scheme:?}.png")) }))
+            .collect();
+        Shots { captures, unreadable }
+    }
+
     fn forest() -> Value {
         json!({
             "name": "Harbour",
@@ -632,7 +685,7 @@ mod tests {
             spec["css"] = json!(ROSE_WAVES);
             spec
         };
-        let looked = |unreadable: Vec<PairCheck>| move |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable });
+        let looked = |unreadable: Vec<PairCheck>| move |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(unreadable));
 
         assert_eq!(code(themes.set(agent("supervisor"), SetRequest { spec: true, ..requested("") }, at(0))), RefusalCode::PreviewRequired);
         assert_eq!(code(themes.set(agent("supervisor"), requested("0123456789abcdef"), at(0))), RefusalCode::PreviewRequired);
@@ -666,6 +719,7 @@ mod tests {
         assert_eq!(code(themes.set(agent("supervisor"), requested(&unseen.preview_id), at(35))), RefusalCode::PreviewRequired);
         let seen = themes.preview_with(waves(), at(36), looked(Vec::new())).unwrap();
         assert_eq!(seen.preview_id, unseen.preview_id);
+        assert_eq!(seen.captures.as_ref().map(Vec::len), Ok(4));
         assert_eq!(code(themes.set(agent("worker"), requested(&seen.preview_id), at(37))), RefusalCode::RoleRefused);
         let set = themes.set(agent("supervisor"), requested(&seen.preview_id), at(37)).unwrap();
         assert_eq!(set["seen_captures"], true);
@@ -677,7 +731,7 @@ mod tests {
     #[test]
     fn vocabulary_examples_solve() {
         let vocabulary = vocabulary();
-        for example in ["example", "example_with_css", "example_with_surface"] {
+        for example in ["example", "example_with_css", "example_with_surface", "example_with_skin"] {
             let spec: ThemeSpec = serde_json::from_value(vocabulary[example].clone()).unwrap();
             solve(&spec).unwrap_or_else(|refusal| panic!("{example}: {refusal}"));
         }
@@ -690,7 +744,7 @@ mod tests {
     #[test]
     fn the_example_scenes_preview_as_written_and_are_never_set_unseen() {
         let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
-        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable: Vec::new() });
+        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
 
         for (key, scene) in [("example_with_scene", BLUSTERY_DAY_SCENE), ("example_with_weather", RAIN_WALK_SCENE)] {
             let temp = tempfile::tempdir().unwrap();
@@ -744,7 +798,7 @@ mod tests {
     fn a_still_background_image_is_kept_by_the_hub() {
         let temp = tempfile::tempdir().unwrap();
         let themes = Themes::new(&temp.path().join("hub"));
-        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(Shots { captures: Vec::new(), unreadable: Vec::new() });
+        let looked = |_: &Path, _: &ThemeChoice| Ok::<_, CapturesUnavailable>(shots(Vec::new()));
         let image = temp.path().join("dusk.jpg");
         let with = |bytes: &[u8], shown: bool| {
             std::fs::write(&image, bytes).unwrap();
@@ -763,6 +817,26 @@ mod tests {
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
+    }
+
+    /// A supervisor fires a show (or a preset by name) and `read` lists it with
+    /// its author; a worker is refused, and so is a second show too soon.
+    #[test]
+    fn celebrate_is_for_supervisors_and_is_listed_in_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let themes = Themes::new(temp.path());
+        let heart = || json!({"name": "Heart", "shells": [{"shape": "heart"}]});
+
+        assert_eq!(code(themes.celebrate(agent("worker"), heart(), at(0))), RefusalCode::RoleRefused);
+        let fired = themes.celebrate(agent("supervisor"), heart(), at(1)).unwrap();
+        assert_eq!((fired["seq"].as_u64(), fired["shells"].as_u64(), fired["duration_ms"].as_u64()), (Some(1), Some(1), Some(2400)));
+        assert_eq!(code(themes.celebrate(agent("supervisor"), json!("release"), at(1))), RefusalCode::ShowRateLimited);
+        assert_eq!(themes.celebrate(agent("standard"), json!("release"), at(2)).unwrap()["seq"], 2);
+
+        let read = themes.read(at(2)).unwrap();
+        assert_eq!(read["shows"][1]["name"], "Heart");
+        assert_eq!(read["shows"][1]["author"]["name"], "agile-hawk-33");
+        assert_eq!(read["vocabulary"]["show"]["example"]["shells"][0]["shape"], "heart");
     }
 
     /// A worker cannot revert either; the operator at a terminal can, and a

@@ -810,7 +810,7 @@ html[data-scheme="dark"] {
 }
 
 /* Parts: a theme may set any knob on one of these (surface-tokens.json "parts"). */
-:is(.conversation-sidebar, .conversation-row, .project-card, .conversation-unread, .status-chip, .chip, .btn, .icon-button, .btn-icon, .conversation-heading, .conversation-context, .thread, .thread .turn:not(.you) .bub, .thread .turn.you .bub, .conversation-composer, .field-control, .obj.t-a, .pinned-ask, .attention-item, .work-row, .code-frame, .rich-media, .rich-diagram, .rich-attachment, .rich-diff, .command-palette, dialog, .launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet, .accounts-menu, .fleet-ops-menu-items, #toast, .emoji-picker, .image-viewer, .team-panel, .release-firework, .theme-chip) {
+:is(.conversation-sidebar, .conversation-row, .project-card, .conversation-unread, .status-chip, .chip, .btn, .icon-button, .btn-icon, .conversation-heading, .conversation-context, .thread, .thread .turn:not(.you) .bub, .thread .turn.you .bub, .conversation-composer, .field-control, .obj.t-a, .pinned-ask, .attention-item, .work-row, .code-frame, .rich-media, .rich-diagram, .rich-attachment, .rich-diff, .command-palette, dialog, .launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet, .accounts-menu, .fleet-ops-menu-items, #toast, .emoji-picker, .image-viewer, .team-panel, .firework-show, .theme-chip, .project-card-crown, .team-crown, .conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot, .release-progress, .conversation-loading, .conversation-skeleton, .launch-skeleton) {
   --type-unit: calc(1px * var(--type-scale));
   --space-unit: calc(1px * var(--density));
   --icon-stroke: calc(2px * var(--icon-weight));

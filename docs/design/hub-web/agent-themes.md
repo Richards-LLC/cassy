@@ -105,42 +105,71 @@ Colour was half a look. Every Commander component now draws its corners, edges, 
 
 Every part, the elements it selects and the depth level it draws with. A part may set every knob except the surface-only ones; the knobs a part's elements read are the ones above, so this table is the component to token map:
 
-| Part | Selector | Depth | Covers |
-| --- | --- | --- | --- |
-| `list` | `.conversation-sidebar` | none | The conversation list column. |
-| `list-row` | `.conversation-row` | none | One conversation in the list. |
-| `project-card` | `.project-card` | raised | A project's card in the list. |
-| `badge.unread` | `.conversation-unread` | none | The unread count on a row. |
-| `chip.status` | `.status-chip` | none | Status labels on cards, rows and the team. |
-| `chip` | `.chip` | control | Filter, machine and project chips. |
-| `button` | `.btn` | control | Every button. |
-| `icon-button` | `.icon-button, .btn-icon` | control | Icon-only buttons. |
-| `header` | `.conversation-heading` | raised | The open conversation's header panel. |
-| `context-rail` | `.conversation-context` | raised | The context rail. |
-| `thread` | `.thread` | none | The whole message column. |
-| `bubble.supervisor` | `.thread .turn:not(.you) .bub` | raised | The supervisor's messages. |
-| `bubble.operator` | `.thread .turn.you .bub` | raised | Your messages. |
-| `composer` | `.conversation-composer` | raised | The composer panel. |
-| `field` | `.field-control` | none | Labelled form fields. |
-| `ask` | `.obj.t-a, .pinned-ask` | raised | Needs-you question cards. Their colours stay fixed; their shape and type are yours. |
-| `attention` | `.attention-item` | raised | Attention timeline items. |
-| `work-row` | `.work-row` | none | Work steps in the thread and the worker timeline. |
-| `code-frame` | `.code-frame` | raised | Code and diff frames. |
-| `rich-content` | `.rich-media, .rich-diagram, .rich-attachment, .rich-diff` | raised | Images, diagrams, attachments and diffs in replies. |
-| `palette` | `.command-palette` | none | The command palette. |
-| `dialog` | `dialog` | none | Every dialog. |
-| `sheet` | `.launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet` | none | Full sheets: new session, accounts, appearance, quality. |
-| `menu` | `.accounts-menu, .fleet-ops-menu-items` | none | Pop-up menus. |
-| `toast` | `#toast` | none | The toast. |
-| `emoji-picker` | `.emoji-picker` | none | The emoji picker. |
-| `image-viewer` | `.image-viewer` | none | The image viewer. |
-| `team` | `.team-panel` | raised | The Team panel and its lanes. |
-| `release-firework` | `.release-firework` | none | The release celebration. |
-| `theme-chip` | `.theme-chip` | control | The look control in the list header. |
+| Part | Selector | Depth | Skin moments beyond enter, idle, hover and press | Covers |
+| --- | --- | --- | --- | --- |
+| `list` | `.conversation-sidebar` | none | none | The conversation list column. |
+| `list-row` | `.conversation-row` | none | `new-message` | One conversation in the list. |
+| `project-card` | `.project-card` | raised | none | A project's card in the list. |
+| `badge.unread` | `.conversation-unread` | none | none | The unread count on a row. |
+| `chip.status` | `.status-chip` | none | none | Status labels on cards, rows and the team. |
+| `chip` | `.chip` | control | none | Filter, machine and project chips. |
+| `button` | `.btn` | control | none | Every button. |
+| `icon-button` | `.icon-button, .btn-icon` | control | none | Icon-only buttons. |
+| `header` | `.conversation-heading` | raised | none | The open conversation's header panel. |
+| `context-rail` | `.conversation-context` | raised | none | The context rail. |
+| `thread` | `.thread` | none | none | The whole message column. |
+| `bubble.supervisor` | `.thread .turn:not(.you) .bub` | raised | `new-message` | The supervisor's messages. |
+| `bubble.operator` | `.thread .turn.you .bub` | raised | `new-message` | Your messages. |
+| `composer` | `.conversation-composer` | raised | none | The composer panel. |
+| `field` | `.field-control` | none | none | Labelled form fields. |
+| `ask` | `.obj.t-a, .pinned-ask` | raised | none | Needs-you question cards. Their colours stay fixed; their shape and type are yours. |
+| `attention` | `.attention-item` | raised | none | Attention timeline items. |
+| `work-row` | `.work-row` | none | none | Work steps in the thread and the worker timeline. |
+| `code-frame` | `.code-frame` | raised | none | Code and diff frames. |
+| `rich-content` | `.rich-media, .rich-diagram, .rich-attachment, .rich-diff` | raised | none | Images, diagrams, attachments and diffs in replies. |
+| `palette` | `.command-palette` | none | none | The command palette. |
+| `dialog` | `dialog` | none | none | Every dialog. |
+| `sheet` | `.launch-sheet, .accounts-sheet, .appearance-sheet, .quality-sheet` | none | none | Full sheets: new session, accounts, appearance, quality. |
+| `menu` | `.accounts-menu, .fleet-ops-menu-items` | none | none | Pop-up menus. |
+| `toast` | `#toast` | none | `enter` (when it is shown), `success` | The toast. |
+| `emoji-picker` | `.emoji-picker` | none | none | The emoji picker. |
+| `image-viewer` | `.image-viewer` | none | none | The image viewer. |
+| `team` | `.team-panel` | raised | none | The Team panel and its lanes. |
+| `release-firework` | `.firework-show` | none | none | The release celebration and the supervisor's shows (a full-window canvas while one plays). |
+| `theme-chip` | `.theme-chip` | control | none | The look control in the list header. |
+| `crown` | `.project-card-crown, .team-crown` | none | none | The crown line: which session holds a project. |
+| `empty-state` | `.conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot` | none | none | Empty states: no conversations, no attention, no sessions. |
+| `progress` | `.release-progress` | none | none | A release's progress block. |
+| `loading` | `.conversation-loading, .conversation-skeleton, .launch-skeleton` | none | none | Loading states: opening a conversation, the list and the launch sheet filling in. |
 
 Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-themes` skill) is generated from or points at the same table.
 
 **Demo.** `hub-web/fixtures/solved-print-shop.json` turns the knobs the other way: square everything, 3px edges, hard shadows, a typewriter interface with slab titles, wide tracking, heavy weights, loose density, no hover motion, and a roomier, larger composer. `docs/design/hub-web/captures/surface/print-shop-{desktop,phone}-{light,dark}.png` are the specimen under it (1280×800 and 390×844); `default-{desktop,phone}-light.png` are the same page with no theme. Regenerate them with the specimen's `?fixture=theme-specimen&theme=served` address and that fixture served as `preview-theme.json`.
+
+## 1b. Component skins
+
+A part may carry one more key, `skin`: its own colours, a fill, sprites and motion, beyond the global tokens. Every part in the table of section 1a exposes all of it; the vocabulary lives in `hub-web/surface-tokens.json` (`skin`, and each part's `moments`), is checked by `cas-cli/src/theme/skin.rs` and `hub-web/src/theme-skin.ts` (`parseSkin`) and is read to agents by the `theme` tool. `hub-web/fixtures/skin-demo-spec.json` is a theme ("Paper stage") that uses all three on eleven parts; `docs/design/hub-web/captures/skins/` holds the specimen under it, `skin-demo-{desktop,phone}-{light,dark}.png` (1280×800 and 390×844), one view per skinned part (`skin-{empty-state,team,toast,sheet}-desktop-light.png`) and a short recording, `skin-demo.webm`. Regenerate them with the recipe at the end of section 1a, serving `hub-web/fixtures/solved-skin-demo.json` as `preview-theme.json`.
+
+```json
+{ "parts": { "project-card": { "skin": {
+  "colors": { "surface": ["#FBF7EE", "#1F2A2B"] },
+  "fill": { "gradient": { "kind": "linear", "angle": 160, "stops": [{ "at": 0, "color": ["#FFFFFF80", "#00000040"] }, { "at": 100, "color": ["#FFFFFF00", "#00000000"] }] } },
+  "sprites": { "seal": "data:image/svg+xml,...", "corner-br": "data:image/svg+xml,..." },
+  "motion": { "enter": { "keyframes": [{ "at": 0, "opacity": 0, "y": 10 }, { "at": 100, "opacity": 1, "y": 0 }], "duration": 300, "easing": "gentle" } }
+} } } }
+```
+
+| Hook | What a theme gives | Placed by |
+| --- | --- | --- |
+| Skin | `colors` (a role, `#RRGGBB` or `[light, dark]`: `surface`, `sunken`, `mark`, `select`, `line`, `edge`, `ink`, `ink2`, `action`, `on-action`, `you`, `on-you`), rebound on that part alone; `fill` (a `linear`, `radial` or `conic` gradient of 2 to 6 stops, and/or a pattern: `stripes`, `dots`, `grid` or `checks`, 4 to 64px) | the part's own selector |
+| Sprites | `sprites`, a still PNG, JPEG, WebP or SVG as a `data:` address, 16 KiB each and 40 KiB together | the slots `mascot`, `seal`, `corner-tl`, `corner-tr`, `corner-bl`, `corner-br`, `edge-top`, `edge-bottom`, `tile`, `cover` and `cursor` |
+| Motion | `motion`, keyframes of `opacity`, `x`, `y` (px), `scale` and `rotate` (deg), 2 to 8 frames, 40 to 800 ms (1 to 8 s for a loop), an easing from the table, repeat up to 3 | the moments `enter`, `idle`, `hover`, `press` on every part, and `new-message`, `success` on the parts that name them (the column of the part table) |
+
+**Rails.** A skin changes no layout (it paints behind the content and moves only the compositor's properties) and loads nothing: a sprite is stored with the theme, an address on the network or a path is refused as `image_refused`, as is a sprite over its size. Ink must read on what a skin paints: the shipped contrast pairs are checked with the part's own colours, and ink is checked against every gradient stop and pattern colour laid over the part's surface (alpha included), in both schemes. A picture behind text is measured by the preview's captures. The skin is refused as `contrast_unsolvable` when ink reads below 4.5 to 1. The page's CSP does not change: images are `data:` addresses and the stylesheet is built from table text. A skin that fails the check on the device is dropped whole, and the part keeps the global tokens; the theme still loads. Under forced colours a skin is not painted.
+
+**Over the component's own CSS.** A skin's wash and cursor are `!important` in the theme's sheet, so a component's own `background:` at higher specificity cannot reset them; the first-layer rails of section 4 still outrank them (an open needs-you card keeps its fill). Colours only rebind tokens, and motion rides custom properties on the part, so neither fights a component's rules.
+
+**Motion yields.** A skin moves only when the system's reduced-motion setting and the device's "Calm" switch (Appearance, Motion; `html[data-calm]`, kept per device) both allow it. Under either, every moment stops and a part's `enter` becomes a 200 ms fade. There is no `exit` moment: a part leaves the page at once, and CSS cannot play a leave. An `enter` ends where the part rests, so end its last frame on the part's own look (opacity 1, no offset); a part that rests hidden, like the toast, plays its `enter` when it is shown.
 
 ## 2. OKLCH contrast solver contract
 
@@ -164,12 +193,14 @@ Cassy's agent-facing text (the `theme` tool's vocabulary and the `cas-commander-
 | `revert` | `to` = `previous` (default) or `default` | `revision`, plus what is now current |
 | `save` | optional `preview_id` to save a local preview, otherwise the current custom theme. Optional `name` and `description` | The active team's Cloud entry with its name, description, author, machine and timestamps. Saving the same name replaces the entry's spec and metadata. |
 | `list` | none | The active team's Cloud entries, ordered by name, with the description and other metadata for each entry. |
+| `celebrate` | `show`: a firework show, or the name of a preset | `seq`, `name`, `author`, `fired_at`, `shells`, `duration_ms` and `hub_running` (false: no hub is running here, so nothing played). Not a theme: it changes nothing a page keeps. |
 | `apply_from_library` | `name` to preview. After viewing the captures, call again with `name`, `preview_id` and `intent`. | The first call returns the local preview and library metadata. The second applies through `set` when the current library spec still solves to the matching local preview. |
 
-- **Roles.** Any session can call `read` and `preview`. Supervisors and interactive sessions can call `set` and `revert`. Factory workers get `role_refused`.
+- **Roles.** Any session can call `read` and `preview`. Supervisors and interactive sessions can call `set`, `revert` and `celebrate`. Factory workers get `role_refused`.
+- **Shows.** `celebrate` fires a firework show in every open Commander. `hub-web/firework-show.json` is the one table behind it: the same bounds, shape defaults, colour roles and presets are read by `cas-cli/src/theme/show.rs` to refuse a show naming the field and by `hub-web/src/firework-pattern.ts` to draw it. The hub keeps the last 10 shows with their authors (listed by `read`), allows one every 10 seconds (`show_rate_limited`, with `retry_at`) and announces each as a `show_fired` machine event. A page plays a show it receives live, never one replayed to a new connection, and plays nothing under reduced motion or in a hidden tab. The release firework is the table's `release` preset.
 - **Author.** The author is the caller's agent name and role, taken from the MCP session, never from input. Commander shows it.
 - **Library.** Cloud records the authenticated user and the saving machine. The library requires Cloud login and a project linked to a team. Cloud checks team membership for each operation. A library spec may use CSS data images within the JSON limit. A machine-local `background_image` path cannot travel with it. Scenes travel as the complete HTML document, including inline SVG, script and `data:` assets; no machine-local scene files are needed on the receiving machine. Cassy checks the scene's UTF-8 bytes and the complete serialized spec against the library limits above. Either excess returns `library_spec_too_large` with the measured size and cap before any upload. Library reads, previews and applies check these same limits. The receiving machine captures its own preview before applying the scene.
-- **Refusal codes:** `preview_required`, `preview_expired`, `contrast_unsolvable`, `accent_reserved_hue`, `out_of_bounds`, `css_loads_file`, `image_refused`, `render_unreadable` (with the lines as `pairs`), `role_refused`, `mood_themes_off`, `operator_holds_theme`, `mood_rate_limited` (with `retry_at`), and `hub_state_unwritable`.
+- **Refusal codes:** `preview_required`, `preview_expired`, `contrast_unsolvable`, `accent_reserved_hue`, `out_of_bounds`, `css_loads_file`, `image_refused`, `render_unreadable` (with the lines as `pairs`), `role_refused`, `mood_themes_off`, `operator_holds_theme`, `mood_rate_limited` (with `retry_at`), `show_rate_limited` (with `retry_at`), and `hub_state_unwritable`.
 
 ### Mood themes: the supervisor's own path
 
@@ -208,7 +239,7 @@ A scene is a live picture behind the panels: one self-contained HTML document th
 
 - **Served apart.** `POST /v1/theme/scene/{id}` (DPoP, machine read) mints a ticket from a ticket store of its own, so a scene ticket cannot open a visual reply and the reverse. `GET /v1/scenes/{ticket}/{id}` serves the document under the visual-reply page policy plus `sandbox allow-scripts; script-src 'unsafe-inline'`, without the hub's origin as a source, framed only by the origin that minted the ticket. It rechecks the minting device on every fetch.
 - **Framed behind the panels.** `hub-web/src/scene-layer.ts` puts the frame at the back of the page with `pointer-events: none`, `aria-hidden` and `sandbox="allow-scripts"`, and makes the page canvas transparent. The scene shows only where the theme's own CSS made a panel translucent. Forced colours hides it.
-- **Rails.** The scene is told `{scene: "state", still, lite, paused, dark}` and answers a once-a-second `{scene: "ping"}` with `{scene: "pong", frames, work}`. `still` (reduced motion, or pace `still`) means one still frame; `lite` is a phone; `paused` is a hidden tab, which is never judged. A scene silent for 3 s, over budget (more than a quarter of the time, or 8 ms a frame) on 3 beats in a row, or that loads a second document is taken away, and the header chip adds "scene paused". Any other look, Revert included, removes the scene.
+- **Rails.** Accept a versioned `{scene: "hello", version: 1}` from `parent` with one transferred `MessagePort`, then remove the window listener. All subsequent state, ping/pong and the fixed v1 `time-of-day` bucket use that port; window replies are ignored. Only ambient local time is sent, never operator activity. First load does not attest the document; navigation before hello can give the port to a destination (see threat model T5). The scene is told `{scene: "state", still, lite, paused, dark}` and answers a once-a-second `{scene: "ping"}` with `{scene: "pong", frames, work}`. `still` (reduced motion, or pace `still`) means one still frame; `lite` is a phone; `paused` is a hidden tab, which is never judged. A scene silent for 3 s, over budget (more than a quarter of the time, or 8 ms a frame) on 3 beats in a row, or that loads a second document is taken away, and the header chip adds "scene paused". Any other look, Revert included, removes the scene.
 - **Captured and checked.** The specimen mounts the scene through the same layer, told to hold still, and waits for its first frame. A scene is a thing that paints freely, so the rendered check of section 5 runs for it: the plain baseline has no scene, the themed shots have it, and text the scene leaves below its floor refuses the preview. Without a photographed preview a scene cannot be set.
 - **Two example scenes.** `hub-web/scenes/claw-clip.html` is the vocabulary's `example_with_scene` ("Blustery day"): the operator's steel-blue claw clip tumbling across a windy sky, a small person chasing it. SVG moved by CSS transform only, so it costs no script and answers every ping with zero work. `hub-web/scenes/rain-walk.html` is `example_with_weather` ("Rainy walk"): a person with a red umbrella walking into slanted rain and hopping puddles, drawn on a canvas, so it reports honest `work` (about 1% of a core on desktop). Both are one blessed path for a new scene: still frame first, `lite` crop or lighter draw on a phone, nothing running while paused. Their captures, desktop and phone, light and dark, are in `docs/design/hub-web/captures/scenes/`, named `<scene>.<kind>.<viewport>-<scheme>.png`: `preview` is the real `theme preview` (the still frame under reduced motion, and the lite draw on the phone), `moving` is the scene playing alone. The `cas-commander-themes` skill states the contract in one table and a copyable skeleton.
 

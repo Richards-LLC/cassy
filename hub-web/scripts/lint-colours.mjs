@@ -24,6 +24,7 @@ export const STATUS_ROLES = ['needs', 'on-needs', 'needs-ink', 'needs-mark', 'ok
 export const EXCEPTIONS = [
   { file: 'provider-mark.ts', count: 1, reason: 'the Claude mark is a third-party brand colour' },
   { file: 'transcript-view.ts', count: 2, reason: 'terminal ANSI colours arrive with the transcript content, not from the interface' },
+  { file: 'firework-paint.ts', count: 1, reason: 'the grey a spark falls back to when a show names a colour the page cannot resolve; the show\'s colours come from the theme' },
   { file: 'cloud-brand.ts', count: 8, reason: 'lookup keys: the install icon\'s source colours, each swapped for a themed token before it paints' },
 ];
 

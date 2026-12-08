@@ -676,6 +676,7 @@
     "theme": {
       "actions": [
         "apply_from_library",
+        "celebrate",
         "list",
         "preview",
         "read",
@@ -691,6 +692,7 @@
         "intent",
         "name",
         "preview_id",
+        "show",
         "spec",
         "to"
       ]

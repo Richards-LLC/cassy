@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
@@ -55,6 +55,62 @@ test("HUB-J10 a part's own knob reaches that part's elements and no others", asy
     field: getComputedStyle(document.querySelector(".conversation-search input")!).borderRadius,
   }));
   expect(radii, "the unread badge takes its part's tag radius; a field keeps the surface's").toEqual({ badge: "2px", field: "16px" });
+});
+
+// cas-c89b: the probe theme gives every part a skin (a wash and enter and hover motion). Each part must wear it,
+// and must fade instead of moving under reduced motion and the calm switch.
+type Worn = [part: string, worn: { image: string; animation: string } | null][];
+const wear = (page: Page, parts: [string, string][]) => page.evaluate(entries => entries.map(([part, selector]) => {
+  // Not `opacityProperty`: a fade starts at opacity 0, and the part is still there.
+  const element = [...document.querySelectorAll(selector)].find(match =>
+    match.checkVisibility({ visibilityProperty: true }) && match.getBoundingClientRect().height > 0);
+  const style = element && getComputedStyle(element);
+  return [part, style ? { image: style.backgroundImage, animation: style.animationName } : null];
+}), parts) as Promise<Worn>;
+
+for (const view of new Set(Object.values(PARTS).map(({ view: shown }) => shown))) {
+  test(`HUB-J10 every skinned part of ${view} wears its skin, and fades under reduced motion and calm`, async ({ page }) => {
+    const url = specimenUrl(view, "light", true);
+    await specimenLooks(page, url, true);
+    const parts = Object.entries(PARTS).filter(([, { view: shown }]) => shown === view).map(([part, { selector }]): [string, string] => [part, selector]);
+    const slug = (part: string) => part.replace(/\./g, "-");
+    const names = (worn: Worn) => worn.map(([part, now]) => [part, now?.animation.split(", ")[0]]);
+    const painted = (worn: Worn) => worn.filter(([, now]) => !now?.image.includes("linear-gradient")).map(([part]) => part);
+
+    const moving = await wear(page, parts);
+    expect(painted(moving), `parts of ${view} that do not paint their skin's gradient`).toEqual([]);
+    expect(names(moving), "each part plays its enter moment").toEqual(parts.map(([part]) => [part, `sk-${slug(part)}-enter`]));
+
+    // Each setting is in force from the load: a menu or the firework rebuilds itself when it changes under them.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await specimenLooks(page, url, true);
+    // The release firework does not play for a reader who prefers reduced motion (firework-show), so there is no part to skin.
+    const shown = parts.filter(([part]) => part !== "release-firework");
+    const reduced = await wear(page, shown);
+    expect(painted(reduced), "reduced motion keeps the paint").toEqual([]);
+    expect(names(reduced), "reduced motion replaces the enter moment with a fade").toEqual(shown.map(([part]) => [part, "skin-fade"]));
+
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await specimenLooks(page, `${url}&calm=on`, true);
+    const calm = await wear(page, parts);
+    expect(names(calm), "the calm switch replaces the enter moment with a fade").toEqual(parts.map(([part]) => [part, "skin-fade"]));
+  });
+}
+
+test("HUB-J10 a skin Commander cannot use leaves its part on the global look, and forced colours paint no skin", async ({ page }) => {
+  const broken = { ...probeTheme, parts: { ...probeTheme.parts, button: { "radius.pill": 8, skin: { fill: { gradient: { kind: "linear", stops: [{ at: 0, color: "red" }, { at: 100, color: "blue" }] } } } } } };
+  await page.route("**/preview-theme.json", route => route.fulfill({ json: broken }));
+  await page.goto(specimenUrl("theme-specimen", "light", true));
+  await page.waitForFunction(() => document.documentElement.dataset.themeSpecimen === "ready");
+  const read = () => page.evaluate(() => Object.fromEntries([".btn", ".conversation-row"].map(selector => {
+    const style = getComputedStyle(document.querySelector(selector)!);
+    return [selector, { image: style.backgroundImage, animation: style.animationName }];
+  })));
+  const worn = await read();
+  expect(worn[".btn"], "the part with the broken skin keeps no skin").toEqual({ image: "none", animation: "none" });
+  expect(worn[".conversation-row"].image, "the other parts keep theirs").toContain("linear-gradient");
+  await page.emulateMedia({ forcedColors: "active" });
+  expect((await read())[".conversation-row"].image, "forced colours paint no skin").not.toContain("linear-gradient");
 });
 
 // An entry that excuses an element until a task fixes it must go when it does: render its view with the

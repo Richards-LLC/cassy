@@ -171,7 +171,7 @@ fn repeated_immutable_delivery_proof_avoids_git_spawns_cas_ac43() {
     git(&["commit", "-qam", "fix(cas-ac43): delivery"]);
     let anchor = git(&["rev-parse", "HEAD"]);
     let proof = |target: &str| delivery_content_presence_on_target_for_paths(
-        &repo, &anchor, target, None, false, &["cas-ac43"], Some(&base));
+        &repo, &anchor, target, None, false, &["cas-ac43"], super::super::ContentBoundary::Recorded(base.clone()));
     let trace = repo.join("git.jsonl");
     env.set("GIT_TRACE2_EVENT", &trace);
     let first = proof(&anchor);
@@ -224,7 +224,7 @@ fn deletion_only_effect_stands_beside_a_later_rewrite_until_reverted_cas_afbc() 
     git(&["commit", "-qam", "put the comments back"]);
     let restored = git(&["rev-parse", "HEAD"]);
     let proof = |target: &str| delivery_content_presence_on_target_for_paths(
-        &repo, &anchor, target, None, false, &["cas-afbc"], Some(&base));
+        &repo, &anchor, target, None, false, &["cas-afbc"], super::super::ContentBoundary::Recorded(base.clone()));
     assert!(matches!(proof(&rewritten), DeliveryContentPresence::Present { .. }), "{:?}", proof(&rewritten));
     assert!(matches!(proof(&restored), DeliveryContentPresence::Dropped { .. }), "{:?}", proof(&restored));
 }

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::delivery_reasons::{DeliveryReason, record_delivery_reason_with_conn};
 use crate::error::StoreError;
 use crate::event_store::record_event_with_conn;
 use crate::{Result, TaskStore};
@@ -552,6 +553,40 @@ impl SqliteTaskStore {
                 .or(self.origin_project.as_deref())
                 .unwrap_or_default();
             Self::mint_cycle_with_conn(&tx, task, &persisted_deliverables, project, from_sync, now)?;
+
+            if !from_sync && let Some(previous) = prev_status.as_deref() {
+                let reason = match task.status {
+                    TaskStatus::AwaitingMerge
+                        if persisted_deliverables.parked_branch.is_some()
+                            && persisted_deliverables.green_merge_commit.is_none() =>
+                    {
+                        persisted_deliverables.factory_branch_anchor.as_deref()
+                            .map(|tip| (DeliveryReason::Parked, tip))
+                    }
+                    TaskStatus::Closed
+                        if matches!(previous, "awaiting_merge" | "blocked")
+                            && persisted_terminal_outcome == Some(TaskTerminalOutcome::Delivered) =>
+                    {
+                        persisted_deliverables.green_merge_commit.as_deref()
+                            .or(persisted_deliverables.delivery_pr_merge_commit.as_deref())
+                            .or(persisted_deliverables.factory_branch_anchor.as_deref())
+                            .map(|tip| (DeliveryReason::Landed, tip))
+                    }
+                    _ => None,
+                };
+                if let Some((reason, tip)) = reason
+                    && !crate::delivery_store::delivery_owns_task_lifecycle(&tx, &task.id)?
+                {
+                    let actor = if reason == DeliveryReason::Parked {
+                        task.assignee.as_deref().unwrap_or("cassy")
+                    } else {
+                        "cassy"
+                    };
+                    record_delivery_reason_with_conn(
+                        &tx, &task.id, &reason, Some(tip), actor, now,
+                    )?;
+                }
+            }
 
             // Emit status change events only when status actually changed
             // (prev_status is Some only when old status differs from new)
@@ -1631,6 +1666,7 @@ impl TaskStore for SqliteTaskStore {
         admission: cas_types::MergeCiAdmission,
     ) -> Result<bool> {
         crate::shared_db::with_immediate_write_txn_pooled(&self.conn, |tx| {
+            let now = Utc::now();
             let rows = tx.execute(
                 "UPDATE tasks
                  SET deliverables = json_set(deliverables, '$.green_merge_commit', ?1,
@@ -1643,7 +1679,7 @@ impl TaskStore for SqliteTaskStore {
                    AND COALESCE(json_extract(deliverables, '$.merge_conflicted'), 0) = 0",
                 params![
                     merge_commit,
-                    Utc::now().to_rfc3339(),
+                    now.to_rfc3339(),
                     task_id,
                     TaskStatus::AwaitingMerge.to_string(),
                     admission.as_str(),
@@ -1651,6 +1687,11 @@ impl TaskStore for SqliteTaskStore {
             )?;
             if rows == 1 {
                 crate::prompt_queue_store::digest_merged_readiness(tx, task_id)?;
+                if !crate::delivery_store::delivery_owns_task_lifecycle(tx, task_id)? {
+                    record_delivery_reason_with_conn(
+                        tx, task_id, &DeliveryReason::Merged, Some(merge_commit), "cassy", now,
+                    )?;
+                }
             }
             Ok(rows == 1)
         })

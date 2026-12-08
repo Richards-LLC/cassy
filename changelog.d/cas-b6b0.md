@@ -1,0 +1,3 @@
+### Added — Commander
+
+- **A supervisor fires custom firework shows** — Was: Commander's only firework was the fixed one that plays once per release. Now: `theme action=celebrate show={...}` plays a show on every Commander open on that machine within a couple of seconds, each shell with its own shape (peony, ring, willow, palm, heart, star, spiral, crossette or your own angle-and-speed list), place, size, spread, rotation, gravity, colours and delay. Out-of-bounds shows are refused naming the field, workers get `role_refused`, and one show plays every 10 seconds. Reduced motion and hidden tabs play nothing and a page opened later does not replay an old show. The release firework is now one preset of the same renderer.

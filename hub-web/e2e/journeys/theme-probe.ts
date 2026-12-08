@@ -99,8 +99,12 @@ export const PARTS: Readonly<Record<string, { selector: string; view: ViewName }
   "emoji-picker": { selector: ".emoji-picker", view: "emoji-picker" },
   "image-viewer": { selector: ".image-viewer", view: "image-viewer" },
   "team": { selector: ".team-panel", view: "team-tab" },
-  "release-firework": { selector: ".release-firework", view: "release-firework" },
+  "release-firework": { selector: ".firework-show", view: "release-firework" },
   "theme-chip": { selector: ".theme-chip", view: "theme-specimen" },
+  "crown": { selector: ".project-card-crown, .team-crown", view: "team-tab" },
+  "empty-state": { selector: ".conversation-empty, .attention-empty, .launch-empty, .empty-pane-slot", view: "conversations-unpaired" },
+  "progress": { selector: ".release-progress", view: "team-tab" },
+  "loading": { selector: ".conversation-loading, .conversation-skeleton, .launch-skeleton", view: "conversation-opening" },
 };
 
 /** Reads every visible element's painted look; runs in the page. The result lines up with document order. */
@@ -148,7 +152,8 @@ function readLooks([selectors, tokens]: readonly [string[], string[]]): (Look | 
       font: own ? style.fontFamily : "",
       fill: shape && style.fill !== "none" && fills(element) ? free(paint(style.fill)) : "",
       stroke: shape && style.stroke !== "none" ? free(paint(style.stroke)) : "",
-      background: clear(style.backgroundColor) && !gradient ? "" : gradient ? `${style.backgroundColor} ${gradient}` : free(style.backgroundColor),
+      // An element with a colour is judged by that colour: a skin's wash lies over any part, and would make a fixed colour look themed. The skinned-part journey checks the wash itself.
+      background: clear(style.backgroundColor) ? (gradient ? `${style.backgroundColor} ${gradient}` : "") : free(style.backgroundColor),
       borders: edges.map(free),
       radius: style.borderRadius,
       shadow: style.boxShadow,

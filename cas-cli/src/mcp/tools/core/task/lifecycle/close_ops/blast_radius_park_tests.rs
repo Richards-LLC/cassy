@@ -593,11 +593,26 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
             cas_types::VerificationDispatchState::Invalidated);
         assert!(cas_store::get_verification_for_dispatch(&f.cas_dir(), &advisory.id).unwrap().is_none());
     }
+    let verifier = if claimed.is_none() {
+        assert!(matches!(dispatch.receipt().unwrap(), cas_types::VerificationReceipt::DeliveryCycle(_)));
+        let child = Agent::new_sub_agent(
+            "timeline-verifier".into(), "task-verifier".into(), dispatch.owner_agent_id.clone(),
+        );
+        cas_store::issue_and_bind_server_verifier_handoff(
+            &f.cas_dir(), ID, &dispatch.id, "timeline-review", &child,
+        ).unwrap();
+        let verifier = CasCore::with_daemon(f.cas_dir(), None, None);
+        verifier.set_agent_id_for_testing(child.id);
+        Some(CasService::new(verifier, None))
+    } else {
+        None
+    };
 
-    f.supervisor.verification(Parameters(serde_json::from_value(serde_json::json!({
+    let approval = verifier.as_ref().unwrap_or(&f.supervisor).verification(Parameters(serde_json::from_value(serde_json::json!({
         "action": "add", "task_id": ID, "dispatch_id": dispatch.id,
         "status": "approved", "summary": "gear turns", "confidence": 1.0,
     })).unwrap())).await.expect("approve the candidate before merge");
+    assert_ne!(approval.is_error, Some(true), "{approval:?}");
 
     git(repo, &["merge", "-q", "--no-ff", LANE, "-m", "merge lane"]);
     git(repo, &["push", "-q", "origin", "main"]);
@@ -624,6 +639,25 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     assert!(closed.notes.contains("Cassy close authority"), "{}", closed.notes);
     for code in ["G-61", "G-53"] {
         assert!(crate::gates::codes_in(&closed.notes).contains(&code), "{}", closed.notes);
+    }
+    if claimed.is_none() {
+        assert!(cas_store::get_latest_worker_delivery(&f.cas_dir(), ID).unwrap().is_none());
+        let rows = cas_store::delivery_reasons_for_task(&f.cas_dir(), ID).unwrap();
+        let expected = ["parked", "verifier_queued", "verifier_running", "awaiting_merge_owner", "merged", "landed"];
+        let timeline_codes: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
+        assert_eq!(timeline_codes.first(), Some(&"parked"), "{timeline_codes:?}");
+        assert_eq!(timeline_codes.last(), Some(&"landed"), "{timeline_codes:?}");
+        assert_eq!(
+            timeline_codes.iter().copied().filter(|code| expected.contains(code)).collect::<Vec<_>>(),
+            expected,
+        );
+        assert!(cas_store::reason_spans(&rows).iter().all(|span| span.to.is_some()));
+        let shown = call(&f.supervisor, serde_json::json!({"action": "show", "id": ID, "full": true})).await;
+        assert!(shown.lines().any(|line| {
+            let codes: Vec<_> = line.split_whitespace()
+                .filter(|code| cas_store::DeliveryReason::parse(code).is_some()).collect();
+            codes == timeline_codes
+        }), "{shown}");
     }
     }
 }

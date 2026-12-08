@@ -1,0 +1,99 @@
+{
+  "$comment": "The one table behind a firework show. cas-cli/src/theme/show.rs checks a supervisor's spec against it and hub-web/src/firework-pattern.ts reads it to draw; no bound, shape default, colour role or preset is written anywhere else. Lengths are fractions of the window or multiples of the base burst radius, angles are degrees, times are milliseconds.",
+  "limits": {
+    "shells": { "min": 1, "max": 12 },
+    "total_sparks": { "min": 1, "max": 900 },
+    "name": { "min": 1, "max": 40 },
+    "x": { "min": 0, "max": 1, "default": 0.5 },
+    "y": { "min": 0, "max": 1, "default": 0.36 },
+    "delay": { "min": 0, "max": 8000, "default": 0 },
+    "size": { "min": 0.3, "max": 2.5, "default": 1 },
+    "sparks": { "min": 8, "max": 160 },
+    "spread": { "min": 30, "max": 360, "default": 360 },
+    "rotation": { "min": -180, "max": 180, "default": 0 },
+    "gravity": { "min": 0, "max": 2.5 },
+    "trail": { "min": 0, "max": 1 },
+    "fade": { "min": 400, "max": 3000 },
+    "colours": { "min": 1, "max": 6 },
+    "custom": { "min": 3, "max": 96 },
+    "custom_angle": { "min": -360, "max": 360 },
+    "custom_speed": { "min": 0.05, "max": 1.5 }
+  },
+  "timing": { "launch_ms": 700, "rate_limit_secs": 10, "history": 10, "frame_budget_ms": 50 },
+  "roles": {
+    "action": "--color-action",
+    "link": "--color-verdict",
+    "ok": "--state-ok",
+    "you": "--{scheme}-you"
+  },
+  "shapes": {
+    "peony": {
+      "about": "a round, filled burst: the classic shell",
+      "sparks": 56, "fade": 1500, "gravity": 1, "trail": 0.45, "weight": 1,
+      "colours": ["action", "#f14b78", "#f5a623"]
+    },
+    "ring": {
+      "about": "one clean circle of sparks",
+      "sparks": 40, "fade": 1400, "gravity": 0.6, "trail": 0.25, "weight": 1,
+      "colours": ["link", "action"]
+    },
+    "willow": {
+      "about": "long gold strands that climb, curve over and weep downward",
+      "sparks": 64, "fade": 2600, "gravity": 1.6, "trail": 1, "weight": 1,
+      "colours": ["#f5a623", "#ffd27a"]
+    },
+    "palm": {
+      "about": "a few thick arms of sparks that sag like fronds",
+      "sparks": 42, "fade": 2000, "gravity": 1.4, "trail": 0.6, "weight": 1,
+      "colours": ["#f5a623", "link"]
+    },
+    "heart": {
+      "about": "a heart with a smaller heart inside it; spread squeezes it, rotation tilts it",
+      "sparks": 72, "fade": 1700, "gravity": 0.5, "trail": 0.15, "weight": 1,
+      "colours": ["#f14b78", "#ff7a9c"]
+    },
+    "star": {
+      "about": "a five-point star with a smaller star inside it",
+      "sparks": 60, "fade": 1500, "gravity": 0.5, "trail": 0.2, "weight": 1,
+      "colours": ["#f5a623", "action"]
+    },
+    "spiral": {
+      "about": "two arms that wind outward from the centre, unrolling as they go; spread is how far each arm winds",
+      "sparks": 72, "fade": 1700, "gravity": 0.6, "trail": 0.3, "weight": 1,
+      "colours": ["link", "action", "#12aeb6"]
+    },
+    "crossette": {
+      "about": "sparks that fly out, then each splits into a cross of four; every spark counts five toward the total",
+      "sparks": 10, "fade": 1700, "gravity": 0.8, "trail": 0.5, "weight": 5,
+      "colours": ["action", "#f14b78"]
+    },
+    "custom": {
+      "about": "your own sparks: custom is a list of [angle, speed] pairs, angle in degrees clockwise from straight up, speed as a share of the burst radius; spread squeezes the picture sideways, rotation turns it",
+      "fade": 1500, "gravity": 1, "trail": 0.4, "weight": 1,
+      "colours": ["action", "#f5a623"]
+    }
+  },
+  "presets": {
+    "release": {
+      "name": "release",
+      "shells": [
+        {
+          "shape": "peony", "x": 0.56, "y": 0.34, "delay": 0, "size": 1, "sparks": 32,
+          "spread": 360, "rotation": 0, "gravity": 1, "trail": 0.5, "fade": 1500,
+          "colours": ["action", "#f5a623", "#f14b78", "#12aeb6", "ok"]
+        }
+      ]
+    }
+  },
+  "examples": {
+    "heart_then_willows": {
+      "name": "Heart, then three willows",
+      "shells": [
+        { "shape": "heart", "x": 0.5, "y": 0.4, "size": 1.3, "rotation": 8 },
+        { "shape": "willow", "x": 0.22, "y": 0.3, "delay": 1800, "size": 1.2, "spread": 140, "rotation": 35 },
+        { "shape": "willow", "x": 0.78, "y": 0.3, "delay": 2000, "size": 1.2, "spread": 140, "rotation": -35 },
+        { "shape": "willow", "x": 0.5, "y": 0.22, "delay": 2300, "size": 1.5, "spread": 200 }
+      ]
+    }
+  }
+}

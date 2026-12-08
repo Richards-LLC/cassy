@@ -32,6 +32,10 @@ pub enum MachineEventKind {
     /// The machine hub's theme state changed; `payload` is
     /// `{ revision, set_at }` and devices refetch `GET /v1/theme`.
     ThemeChanged,
+    /// A supervisor fired a firework show; `payload` is the saved record
+    /// `{ seq, author, fired_at, show }`, which every open Commander plays as
+    /// it arrives. A retained row replayed to a later connection is not played.
+    ShowFired,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -117,6 +121,8 @@ pub struct MachineEventBus {
     /// Newest theme revision announced, so a route write and the file watch
     /// announce each revision once.
     theme_revision: Arc<AtomicU64>,
+    /// Newest firework show announced, for the same reason.
+    show_seq: Arc<AtomicU64>,
 }
 
 impl MachineEventBus {
@@ -177,6 +183,7 @@ impl MachineEventBus {
             persistence_path: persistence_path.map(Arc::new),
             enrichment_tx: Arc::new(StdMutex::new(None)),
             theme_revision: Arc::new(AtomicU64::new(0)),
+            show_seq: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -371,6 +378,19 @@ impl MachineEventBus {
         }
         let payload = serde_json::json!({ "revision": revision, "set_at": set_at });
         self.emit(MachineEventKind::ThemeChanged, None, None, None, Some(payload));
+    }
+
+    /// Announces the firework show `seq` unless it was already announced.
+    pub(crate) fn show_fired(&self, seq: u64, record: serde_json::Value) {
+        if self.show_seq.fetch_max(seq, Ordering::SeqCst) >= seq {
+            return;
+        }
+        self.emit(MachineEventKind::ShowFired, None, None, None, Some(record));
+    }
+
+    /// Shows fired before this hub started are old news: never announce them.
+    pub(crate) fn skip_shows_through(&self, seq: u64) {
+        self.show_seq.fetch_max(seq, Ordering::SeqCst);
     }
 
     pub(crate) fn controller_changed(&self, session: &str) {

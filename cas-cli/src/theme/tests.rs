@@ -229,6 +229,76 @@ fn taste_is_not_refused() {
     }
 }
 
+/// A tiny SVG a sprite slot can hold: percent-encoded, so its address has no quote, bracket or space.
+const DOT: &str = "data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%204%204%27%3E%3Ccircle%20cx=%272%27%20cy=%272%27%20r=%271%27/%3E%3C/svg%3E";
+
+fn frames(last: Value) -> Value {
+    json!([{"at": 0, "opacity": 0, "y": 8, "scale": 0.9}, {"at": 100, "opacity": 1, "y": 0, "scale": last}])
+}
+
+/// A skin rides the solved theme exactly as sent. Every way it could fetch a
+/// file, outweigh the page, move more than opacity and transform, or leave text
+/// unreadable is refused with the code and the field that names it.
+#[test]
+fn a_skin_is_kept_as_sent_and_held_to_the_table() {
+    let skin = json!({
+        "colors": {"ink": ["#000000", "#FFFFFF"]},
+        "fill": {
+            "gradient": {"kind": "linear", "angle": 90, "stops": [{"at": 0, "color": ["#FFFFFF", "#000000"]}, {"at": 100, "color": ["#FFFFFF66", "#00000055"]}]},
+            "pattern": {"name": "dots", "color": ["#FFFFFF59", "#00000040"], "size": 12},
+        },
+        "sprites": {"mascot": DOT, "cursor": DOT},
+        "motion": {
+            "enter": {"keyframes": frames(json!(1)), "duration": 240, "easing": "springy"},
+            "hover": {"keyframes": [{"at": 0, "rotate": 0}, {"at": 100, "rotate": 2}], "duration": 120},
+            "idle": {"keyframes": [{"at": 0, "y": 0}, {"at": 50, "y": -2}, {"at": 100, "y": 0}], "duration": 3000},
+        },
+    });
+    let wire = json!({"parts": {"button": {"radius.pill": 4, "skin": skin}}});
+    let theme = solve(&patched(wire.clone())).unwrap_or_else(|refusal| panic!("{refusal}")).theme;
+    assert_eq!(json!(theme)["parts"], wire["parts"]);
+    assert!(theme.paints_freely(), "a skin changes what text sits on, so only a capture can say it reads");
+    assert!(!solve(&patched(json!({"parts": {"button": {"radius.pill": 4}}}))).unwrap().theme.paints_freely());
+    let on_toast = json!({"parts": {"toast": {"skin": {"motion": {"success": {"keyframes": frames(json!(1)), "duration": 200}}}}}});
+    solve(&patched(on_toast)).unwrap_or_else(|refusal| panic!("{refusal}"));
+
+    let svg = |bytes: usize| format!("data:image/svg+xml,{}", "a".repeat(bytes));
+    let on = |patch: Value| patched(json!({"parts": {"button": {"skin": patch}}}));
+    let rows = [
+        (json!({"sprites": {"mascot": "https://example.com/m.png"}}), RefusalCode::ImageRefused, "mascot"),
+        (json!({"sprites": {"mascot": "/files/m.png"}}), RefusalCode::ImageRefused, "mascot"),
+        (json!({"sprites": {"mascot": "data:image/svg+xml,%3Csvg%3E%3Canimate/%3E%3C/svg%3E"}}), RefusalCode::ImageRefused, "animat"),
+        (json!({"sprites": {"mascot": svg(17_000)}}), RefusalCode::ImageRefused, "mascot"),
+        (json!({"sprites": {"wings": DOT}}), RefusalCode::OutOfBounds, "wings"),
+        (json!({"colors": {"accent": "#FFFFFF"}}), RefusalCode::OutOfBounds, "accent"),
+        (json!({"colors": {"ink": "red"}}), RefusalCode::OutOfBounds, "colors.ink"),
+        (json!({"fill": {"pattern": {"name": "plaid", "color": "#000000", "size": 8}}}), RefusalCode::OutOfBounds, "pattern.name"),
+        (json!({"fill": {"gradient": {"kind": "linear", "stops": [{"at": 0, "color": "#FFFFFF"}]}}}), RefusalCode::OutOfBounds, "stops"),
+        (json!({"motion": {"exit": {"keyframes": frames(json!(1)), "duration": 200}}}), RefusalCode::OutOfBounds, "exit"),
+        (json!({"motion": {"success": {"keyframes": frames(json!(1)), "duration": 200}}}), RefusalCode::OutOfBounds, "success"),
+        (json!({"motion": {"enter": {"keyframes": frames(json!(1)), "duration": 9000}}}), RefusalCode::OutOfBounds, "duration"),
+        (json!({"motion": {"idle": {"keyframes": frames(json!(1)), "duration": 200}}}), RefusalCode::OutOfBounds, "duration"),
+        (json!({"motion": {"enter": {"keyframes": [{"at": 0, "margin": 4}, {"at": 100}], "duration": 200}}}), RefusalCode::OutOfBounds, "margin"),
+        (json!({"motion": {"enter": {"keyframes": [{"at": 0, "x": 900}, {"at": 100}], "duration": 200}}}), RefusalCode::OutOfBounds, "keyframes[0].x"),
+        (json!({"motion": {"enter": {"keyframes": frames(json!(1)), "duration": 200, "repeat": 9}}}), RefusalCode::OutOfBounds, "repeat"),
+        (json!({"layout": {"width": 4}}), RefusalCode::OutOfBounds, "layout"),
+        // Ink pale on a pale surface: the pair list refuses it, naming the part.
+        (json!({"colors": {"ink": "#E0E0E0"}}), RefusalCode::ContrastUnsolvable, "part button"),
+        (json!({"fill": {"gradient": {"kind": "linear", "stops": [{"at": 0, "color": "#000000"}, {"at": 100, "color": "#000000"}]}}}), RefusalCode::ContrastUnsolvable, "its fill"),
+    ];
+    for (patch, code, needle) in rows {
+        let refusal = solve(&on(patch.clone())).expect_err(&format!("{patch} should be refused"));
+        assert_eq!(refusal.code, code, "{patch}: {}", refusal.message);
+        assert!(refusal.message.contains(needle), "{patch}: {}", refusal.message);
+    }
+    // Each skin is within its limit, but together they outweigh the theme's.
+    let heavy = |part: &str| (part.to_owned(), json!({"skin": {"sprites": {"tile": svg(15_000)}}}));
+    let parts: serde_json::Map<String, Value> = ["button", "chip", "badge.unread"].map(heavy).into_iter().collect();
+    let together = patched(json!({ "parts": parts }));
+    let refusal = solve(&together).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::ImageRefused);
+}
+
 /// The table's own defaults and font presets pass the checker, and the
 /// vocabulary tells an agent every knob and part the table holds.
 #[test]
@@ -266,4 +336,35 @@ fn the_table_agrees_with_its_checker_and_its_vocabulary() {
         surface::check(&BTreeMap::new(), &BTreeMap::from([(part.clone(), BTreeMap::new())])).unwrap();
         assert!(vocabulary.contains(part.as_str()), "{part} is missing from the vocabulary");
     }
+    // Every skin role, slot and moment the table names is one the checker takes, and a moment
+    // with no trigger belongs to the parts that name its selector and no others.
+    let skinned = |part: &str, skin: Value| surface::check(&BTreeMap::new(), &BTreeMap::from([(part.to_owned(), BTreeMap::from([("skin".to_owned(), skin)]))]));
+    let skin = &table["skin"];
+    for role in skin["colors"].as_object().unwrap().keys() {
+        assert!(Role::from_name(role).is_some(), "{role} is not a role the solver sets");
+        skinned("button", json!({"colors": {role: "#112233"}})).unwrap_or_else(|refusal| panic!("{role}: {refusal}"));
+        assert!(vocabulary.contains(role.as_str()), "{role} is missing from the vocabulary");
+    }
+    for slot in skin["sprites"]["slots"].as_object().unwrap().keys() {
+        skinned("button", json!({"sprites": {slot: DOT}})).unwrap_or_else(|refusal| panic!("{slot}: {refusal}"));
+        assert!(vocabulary.contains(slot.as_str()), "{slot} is missing from the vocabulary");
+    }
+    for (moment, definition) in skin["motion"]["moments"].as_object().unwrap() {
+        assert!(vocabulary.contains(moment.as_str()), "{moment} is missing from the vocabulary");
+        let spec = json!({"keyframes": frames(json!(1)), "duration": if definition["loop"] == true { 3000 } else { 200 }});
+        for (part, entry) in table["parts"].as_object().unwrap() {
+            let named = entry["moments"].get(moment).is_some();
+            let takes = skinned(part, json!({"motion": {moment: spec}})).is_ok();
+            assert_eq!(takes, definition.get("trigger").is_some() || named, "{moment} on {part}");
+        }
+    }
+}
+
+/// The demo theme the docs and captures show solves to the fixture the specimen page serves, so the two cannot drift.
+#[test]
+fn the_demo_skin_theme_solves_to_the_fixture_the_captures_serve() {
+    let spec: ThemeSpec = serde_json::from_str(include_str!("../../../hub-web/fixtures/skin-demo-spec.json")).unwrap();
+    let fixture: Value = serde_json::from_str(include_str!("../../../hub-web/fixtures/solved-skin-demo.json")).unwrap();
+    let solved = solve(&spec).unwrap_or_else(|refusal| panic!("{refusal}")).theme;
+    assert_eq!(json!(solved), fixture);
 }

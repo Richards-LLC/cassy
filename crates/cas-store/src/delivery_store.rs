@@ -12,7 +12,8 @@ use cas_types::{
 };
 
 use crate::delivery_reasons::{
-    DeliveryReason, note_delivery_reason_with_conn, reason_for_state, record_delivery_reason_with_conn,
+    DeliveryReason, note_delivery_reason_with_conn, record_delivery_event_reason,
+    record_delivery_reason_with_conn,
 };
 use crate::error::StoreError;
 use crate::Result;
@@ -474,15 +475,15 @@ fn insert_event(
     actor_agent_id: &str,
     detail: Option<&str>,
     now: DateTime<Utc>,
-    reason: &DeliveryReason,
 ) -> Result<()> {
     let hash = digest(&[transaction_id, &state.to_string()]);
+    let event_id = format!("wde-{}", &hash[..24]);
     let inserted = conn.execute(
         "INSERT OR IGNORE INTO worker_delivery_events
          (id, transaction_id, state, actor_agent_id, detail, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
-            format!("wde-{}", &hash[..24]),
+            event_id,
             transaction_id,
             state.to_string(),
             actor_agent_id,
@@ -496,14 +497,7 @@ fn insert_event(
             params![transaction_id],
             |row| row.get(0),
         )?;
-        record_delivery_reason_with_conn(
-            conn,
-            &task_id,
-            reason,
-            Some(&format!("{transaction_id} {state}")),
-            actor_agent_id,
-            now,
-        )?;
+        record_delivery_event_reason(conn, &task_id, &event_id, state, actor_agent_id, now)?;
     }
     Ok(())
 }
@@ -610,7 +604,7 @@ fn create_worker_delivery_with_conn(
         record_delivery_reason_with_conn(
             conn, &receipt.task_id, &DeliveryReason::Parked, Some(&transaction_id), actor_agent_id, now,
         )?;
-        insert_event(conn, &transaction_id, state, actor_agent_id, None, now, &reason_for_state(state))?;
+        insert_event(conn, &transaction_id, state, actor_agent_id, None, now)?;
     } else if transaction.state != state {
         return Err(StoreError::Parse(format!(
             "worker delivery initial state mismatch: persisted {}, requested {}",
@@ -1003,7 +997,6 @@ pub fn transition_worker_delivery(
         actor_agent_id,
         error_detail,
         now,
-        &reason_for_state(state),
     )?;
     let updated = tx.query_row(
         "SELECT id, receipt_id, task_id, state, supervisor_agent_id, verification_id,
@@ -1126,7 +1119,6 @@ pub fn transition_worker_delivery_verification_with_conn(
             Some("durable verification rejected")
         },
         now,
-        &reason_for_state(target),
     )?;
     conn.query_row(
         "SELECT id, receipt_id, task_id, state, supervisor_agent_id, verification_id,

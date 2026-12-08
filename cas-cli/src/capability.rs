@@ -14,7 +14,7 @@ use std::time::Duration;
 #[cfg(test)]
 use cas_factory::CapabilitySnapshot;
 use cas_factory::{CapabilityAvailability, CapabilityEvidence, RouteIdentity};
-use cas_pty::{Harness, HarnessConformanceReceipt};
+use cas_pty::{Harness, HarnessConformanceReceipt, compare_version_to_pin};
 use fs2::FileExt;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -570,6 +570,50 @@ fn classify_codex_auth(
     }
 }
 
+/// Grok is usable at or above the receipt's validated version: a newer binary
+/// is drift that preflight reports, not a refusal, so an auto-update cannot flip
+/// the harness to Unavailable. Only a missing or failed receipt, or a binary
+/// older than the validated version, refuses here.
+fn grok_pin_refusal(
+    receipt: Option<&HarnessConformanceReceipt>,
+    binary: &BinaryObservation,
+    now_ms: u64,
+) -> Option<CapabilityEvidence> {
+    let Some(receipt) = receipt else {
+        return Some(unavailable(
+            now_ms,
+            "Grok has no validated conformance receipt for this route",
+            "Run and persist the typed Grok factory conformance matrix.",
+        ));
+    };
+    if !receipt.validates_pin() {
+        return Some(unavailable(
+            now_ms,
+            "Grok conformance evidence failed its required checks",
+            "Repair failed checks and rerun the typed Grok factory conformance matrix.",
+        ));
+    }
+    match binary {
+        BinaryObservation::Observed(version)
+            if compare_version_to_pin(version, &receipt.harness_version)
+                == Some(std::cmp::Ordering::Less) =>
+        {
+            Some(unavailable(
+                now_ms,
+                format!(
+                    "Grok binary {version} is older than validated version {}",
+                    receipt.harness_version
+                ),
+                format!(
+                    "Run `grok update` to reach Grok {} or newer.",
+                    receipt.harness_version
+                ),
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn probe_grok_auth_and_pin(
     account_dir: Option<&str>,
     receipt: Option<&HarnessConformanceReceipt>,
@@ -577,34 +621,8 @@ fn probe_grok_auth_and_pin(
     now_ms: u64,
     deadline: Deadline,
 ) -> CapabilityEvidence {
-    let Some(receipt) = receipt else {
-        return unavailable(
-            now_ms,
-            "Grok has no validated conformance receipt for this route",
-            "Run and persist the typed Grok factory conformance matrix.",
-        );
-    };
-    if !receipt.validates_pin() {
-        return unavailable(
-            now_ms,
-            "Grok conformance evidence failed its required checks",
-            "Repair failed checks and rerun the typed Grok factory conformance matrix.",
-        );
-    }
-    if let BinaryObservation::Observed(version) = binary {
-        if !observed_pin_matches(version, &receipt.harness_version) {
-            return unavailable(
-                now_ms,
-                format!(
-                    "Grok binary {version} differs from validated pin {}",
-                    receipt.harness_version
-                ),
-                format!(
-                    "Use validated Grok {} or rerun the conformance matrix.",
-                    receipt.harness_version
-                ),
-            );
-        }
+    if let Some(refusal) = grok_pin_refusal(receipt, binary, now_ms) {
+        return refusal;
     }
 
     let mut command = Command::new("grok");
@@ -615,7 +633,7 @@ fn probe_grok_auth_and_pin(
     match run_command(&mut command, deadline, AUTH_PROBE_TIMEOUT) {
         Ok(output) if output.status.success() => available(
             now_ms,
-            "Grok auth/model availability is observable at the validated pin",
+            "Grok auth/model availability is observable at or above the validated version",
         ),
         Ok(output) => {
             let output = format!(
@@ -653,15 +671,6 @@ fn probe_grok_auth_and_pin(
             "Retry doctor; a transient provider failure is not an unavailable account.",
         ),
     }
-}
-
-fn observed_pin_matches(observed: &str, pin: &str) -> bool {
-    observed == pin
-        || observed.split_whitespace().any(|token| {
-            token.trim_matches(|character: char| {
-                !character.is_ascii_alphanumeric() && character != '.' && character != '-'
-            }) == pin
-        })
 }
 
 fn available(now_ms: u64, reason: impl Into<String>) -> CapabilityEvidence {
@@ -932,9 +941,23 @@ mod tests {
     }
 
     #[test]
-    fn human_readable_binary_version_can_match_a_conformance_pin() {
-        assert!(observed_pin_matches("grok 0.2.117 (build)", "0.2.117"));
-        assert!(!observed_pin_matches("grok 0.2.118", "0.2.117"));
+    fn grok_newer_than_the_receipt_is_drift_and_older_is_refused() {
+        let receipt = cas_pty::grok_0140_conformance_receipt().unwrap();
+        let refusal = |version: &str| {
+            grok_pin_refusal(
+                Some(&receipt),
+                &BinaryObservation::Observed(version.into()),
+                1,
+            )
+        };
+        assert!(refusal("grok 1.0.106 (f5c6f2a85b5a) [stable]").is_none());
+        assert!(refusal("grok 1.0.40 (eb1a2256660d) [stable]").is_none());
+        let old = refusal("grok 1.0.39").expect("older than the receipt is refused");
+        assert_eq!(old.availability, CapabilityAvailability::Unavailable);
+        assert!(
+            grok_pin_refusal(None, &BinaryObservation::Observed("grok 1.0.106".into()), 1)
+                .is_some()
+        );
     }
 
     #[cfg(unix)]

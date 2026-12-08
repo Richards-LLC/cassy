@@ -3948,14 +3948,15 @@ async fn replacement_reaches_a_bound_lane_without_override_cas_dae4() {
 }
 
 /// GH #2844: a worker reassigned a returned task and left on its recorded
-/// delivery branch, or on its own earlier per-task branch, is sent to
+/// delivery branch, or on its own earlier per-task branch (whether or not its
+/// own branch for this task already exists at the target base), is sent to
 /// `transfer adopt_branch` for the reviewed tip, not to a fresh cut from the
-/// target. Start refuses and moves nothing; the queued start's checkout check
-/// names the same route.
+/// target or a switch to a branch behind it. Start refuses and moves nothing;
+/// the queued start's checkout check names the same route.
 #[tokio::test]
 async fn start_beside_a_recorded_delivery_names_transfer_adopt_gh2844() {
     let mut env = TestEnvGuard::temp_home();
-    for on_delivery in [true, false] {
+    for (on_delivery, own_exists) in [(true, false), (false, false), (false, true)] {
         let f = fixture(&mut env, "main");
         let repo = f.dir.path();
         let checkout = f.cas_dir().join("worktrees").join(WORKER);
@@ -3967,6 +3968,9 @@ async fn start_beside_a_recorded_delivery_names_transfer_adopt_gh2844() {
         let delivery = format!("factory/old-worker-{id}");
         let left_on = if on_delivery { delivery.clone() } else { format!("{LANE}-cas-9999") };
         git(&checkout, &["checkout", "-q", "-b", &left_on, "main"]);
+        if own_exists {
+            git(&checkout, &["branch", &format!("{LANE}-{id}"), "main"]);
+        }
         let mut task = assigned(id, TaskType::Bug, "main");
         task.status = TaskStatus::Open;
         task.deliverables.parked_branch = Some(delivery.clone());
@@ -3982,7 +3986,10 @@ async fn start_beside_a_recorded_delivery_names_transfer_adopt_gh2844() {
             "action": "start", "id": id,
         })).unwrap())).await.unwrap_err().message.to_string();
         let route = format!("task action=transfer id={id} to_agent={WORKER} adopt_branch=true");
-        assert!(refused.contains(&route) && !refused.contains("switch -c"), "{on_delivery}: {refused}");
+        assert!(
+            refused.contains(&route) && !refused.contains("git switch"),
+            "{on_delivery} {own_exists}: {refused}"
+        );
         assert_eq!(f.task(id).status, TaskStatus::Open);
         assert_eq!(git(&checkout, &["branch", "--show-current"]), left_on);
         assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), tip);

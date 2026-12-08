@@ -3952,8 +3952,8 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 :root .needs-you-section { border-radius: var(--radius-container); }
 :root .conversation-tabs [role="tab"] { border-radius: var(--radius-control) var(--radius-control) 0 0; }
 @media (min-width: 721px) {
-  /* The first tab's rule starts clear of the bar's own corner, however round a theme makes it. */
-  :root .conversation-main > .conversation-tabs { margin: var(--space-2) var(--space-2) 0; padding-inline: max(var(--space-4), var(--radius-container)); border-radius: var(--radius-container); }
+  /* The first tab's rule starts clear of the bar's own corner, however round a theme makes it, and of a sideways phone's notch (this width includes one). */
+  :root .conversation-main > .conversation-tabs { margin: var(--space-2) var(--space-2) 0; padding-left: max(calc(var(--space-4) + env(safe-area-inset-left)), var(--radius-container)); padding-right: max(calc(var(--space-4) + env(safe-area-inset-right)), var(--radius-container)); border-radius: var(--radius-container); }
   :root .conversation-main.team-open > .conversation-tabs { border-radius: var(--radius-container) var(--radius-container) 0 0; }
   :root .conversation-main > .team-panel { margin: 0 var(--space-2) var(--space-2); border-radius: 0 0 var(--radius-container) var(--radius-container); }
 }

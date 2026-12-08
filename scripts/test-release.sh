@@ -368,6 +368,30 @@ FAKE_QUEUE_ENABLED=false FAKE_CANDIDATE_CHECK=failure run "$tmp/required-check-f
 failed_head="$(git -C "$tmp/required-check-failure" rev-parse release/v9.99.4)"
 check '[[ "$status" == 1 && -f "$FAKE_GH_STATE/pr" ]] && grep -Fq "api repos/example/repo/commits/$failed_head/" "$FAKE_GH_LOG" && ! grep -q "^pr merge " "$FAKE_GH_LOG"' 'failed required check prevents a direct merge'
 
+# cas-7cb0c: the supervisor's draft sits untracked in the checkout; the cut commits
+# it, and the merged release must still fast-forward that checkout (G-110). A draft
+# the cut rewrote ({{VERSION}} left in it) differs from the committed copy and stays.
+for notes in identical differing; do
+    fixture "$tmp/$notes-draft"
+    git init --quiet --bare -b main "$tmp/$notes-draft-origin.git"
+    git -C "$tmp/$notes-draft" push --quiet "$tmp/$notes-draft-origin.git" main
+    git -C "$tmp/$notes-draft" remote set-url origin "$tmp/$notes-draft-origin.git"
+    draft="docs/release-notes/2026-10-15-v9.99.6-slack.md"
+    mkdir -p "$tmp/$notes-draft/docs/release-notes"
+    write_valid_draft "$tmp/$notes-draft/$draft"
+    [[ "$notes" == differing ]] || sed -i 's/{{VERSION}}/9.99.6/g' "$tmp/$notes-draft/$draft"
+    cp "$tmp/$notes-draft/$draft" "$tmp/$notes-draft.local"
+    run "$tmp/$notes-draft" --version 9.99.6 --notes "$draft" >"$tmp/$notes-draft.log" 2>&1 || { cat "$tmp/$notes-draft.log"; exit 1; }
+    git -C "$tmp/$notes-draft-origin.git" update-ref refs/heads/main refs/heads/release/v9.99.6
+    status=0
+    git -C "$tmp/$notes-draft" pull --ff-only >"$tmp/$notes-draft-pull.log" 2>&1 || status=$?
+    if [[ "$notes" == identical ]]; then
+        check '[[ "$status" == 0 && -z "$(git -C "$tmp/identical-draft" status --porcelain)" ]] && git -C "$tmp/identical-draft" ls-files --error-unmatch "$draft" >/dev/null' 'an untracked notes draft the release commit holds unchanged no longer blocks the fast-forward onto the merged release'
+    else
+        check '[[ "$status" != 0 ]] && grep -Fq "$draft" "$tmp/differing-draft-pull.log" && cmp -s "$tmp/differing-draft.local" "$tmp/differing-draft/$draft"' 'a notes draft that differs from the committed copy is kept, and the fast-forward refuses naming it'
+    fi
+done
+
 git -C "$tmp/release" checkout --quiet main
 git -C "$tmp/release" merge --quiet --no-ff -m 'queue landing' release/v9.99.1
 git -C "$tmp/release" push --quiet origin main

@@ -537,6 +537,24 @@ publish_branch() {
     git push --quiet "$remote" "HEAD:refs/heads/$branch"
 }
 
+# cas-6682: build the Linux archive while the PR's checks run. The merged
+# release commit has this tip's tree, so Release adopts this run by tree id
+# (scripts/find-release-prebuild.sh) instead of compiling after the merge. A
+# tip with a live or successful run is not dispatched again; a failed dispatch
+# only sends Release to its fallback build.
+dispatch_linux_prebuild() {
+    local sha="$1" live
+    live="$("$gh_bin" api "repos/$repo_slug/actions/workflows/release-prebuild.yml/runs?head_sha=$sha&event=workflow_dispatch" \
+        --jq '[.workflow_runs[] | select(.conclusion == null or .conclusion == "success")] | length')" || live=0
+    if [[ "${live:-0}" != 0 ]]; then
+        say "Linux prebuild already dispatched for ${sha:0:10}"
+    elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$branch" -f platform=linux >/dev/null; then
+        say "dispatched the Linux prebuild for ${sha:0:10}"
+    else
+        say "warning: Linux prebuild dispatch failed; Release will build Linux after the merge"
+    fi
+}
+
 release_worktree=""
 carried_files=()
 
@@ -650,5 +668,6 @@ admit_production "$candidate_sha" "$base_sha" \
 publish_branch
 settle_carried_files
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
+dispatch_linux_prebuild "$candidate_sha"
 open_or_update_pr "$version"
 say "v$version is prepared; PR handoff complete"

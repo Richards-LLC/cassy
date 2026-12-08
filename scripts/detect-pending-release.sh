@@ -2,10 +2,9 @@
 # Decide whether the checked-out tree is a *pending release* tree: the exact
 # contents the release workflow is about to tag `vX.Y.Z` and publish.
 #
-# The version bump rides in the epic PR (scripts/release.sh), so the release
-# tree exists the moment that PR enters the merge queue. release-prebuild.yml
-# asks this script, on the merge_group tree, whether to start the release
-# builds; release.yml asks it again on the main push whether to publish.
+# The version bump rides in the release PR (scripts/release.sh), so the release
+# tree exists the moment that PR opens. release.yml asks this script on the
+# main push whether to publish.
 #
 # A tree is pending exactly when:
 #   1. every release crate carries the same version, and

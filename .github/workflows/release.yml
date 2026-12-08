@@ -3,14 +3,14 @@ name: Release
 # Publish a release when its version change lands on main (cas-f95b).
 #
 # scripts/release.sh commits the version bump, the CHANGELOG promotion and the
-# release-notes draft into the epic PR, so the merge queue proves the exact
-# tree that ships, and release-prebuild.yml builds both platform archives on
-# that queue run. When the queue lands the version change on main, this
-# workflow, with no agent in between:
+# release-notes draft into the release PR and dispatches release-prebuild.yml
+# for Linux on the PR tip, so the archive builds while the PR's checks run.
+# When the PR lands the version change on main, this workflow, with no agent
+# in between:
 #   1. detects the version change (scripts/detect-pending-release.sh);
-#   2. adopts the queue run's archives by exact commit or tree id
-#      (scripts/find-release-prebuild.sh), and builds them only on a miss, by
-#      calling release-prebuild.yml;
+#   2. adopts the dispatched Linux archive by exact commit or tree id
+#      (scripts/find-release-prebuild.sh), and builds each archive it does not
+#      find, by calling release-prebuild.yml;
 #   3. checks the packaged Linux executable against the digest the prebuild's
 #      ISA audit recorded and smokes it, and runs the signature check and
 #      launch smoke on the packaged macOS archive: the bytes that ship;

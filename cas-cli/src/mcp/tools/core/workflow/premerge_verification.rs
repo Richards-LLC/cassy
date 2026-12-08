@@ -3964,6 +3964,39 @@ pub(crate) mod tests {
         }
     }
 
+    /// cas-a70e: the strict visual bundle of a rendered delivery exists only after approval, when the
+    /// merge gate demands its production walk. A branch with that gate hands the verifier the walk as
+    /// the owner of the visual evidence; a branch without it still owes the bundle or a waiver.
+    #[test]
+    fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a70e() {
+        for (name, extra_config, owned) in [("gated", "", true), ("ungated", "[factory]\nepic_base_branch='staging'\n", false)] {
+            let BatchDelivery { _env, dir, root, core, task, .. } = batch_delivery("cas-a70e");
+            let repo = dir.path();
+            run(repo, &["checkout", "-q", "factory/w"]);
+            let anchor = commit_file(repo, "index.html", "<h1>Ranking</h1>\n", "render");
+            run(repo, &["checkout", "-q", "main"]);
+            let tasks = core.open_task_store().unwrap();
+            let mut parked = tasks.get(&task.id).unwrap();
+            parked.deliverables.factory_branch_anchor = Some(anchor.clone());
+            tasks.update(&parked).unwrap();
+            cas_store::defer_qa_batch_evidence(&root, &parked.id, &anchor).unwrap();
+            let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+            std::fs::write(root.join("config.toml"), format!("{config}{extra_config}")).unwrap();
+            let candidate = core.build_verification_candidate_sync(&parked, repo, "factory/w", "main",
+                context_digest(&root, &parked).unwrap(), None).unwrap();
+            let dispatch = cas_store::create_verification_dispatch_bound(&root, &parked.id, "candidate-owner", "candidate-owner",
+                &cas_types::VerificationProofBoundary::task_at(candidate.proof.clone()),
+                chrono::Utc::now() + chrono::Duration::minutes(10), false).unwrap();
+            let input = automatic::prompt(&core, &parked, &dispatch).unwrap();
+            let context = input.lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .find(|value| value.get("qa").is_some()).unwrap();
+            assert_eq!(context["qa"]["rendered_surface"], true, "{name}");
+            assert_eq!(context["qa"]["visual_evidence_present"], false, "{name}");
+            assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned, "{name}");
+        }
+    }
+
     /// cas-5e11: the verifier rejected a tip the worker had already replaced with a fix. That
     /// verdict reviewed a superseded delivery, so the current tip is reviewed instead; a tip
     /// with the same effect keeps its verdict.

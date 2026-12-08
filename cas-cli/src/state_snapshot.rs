@@ -112,8 +112,6 @@ fn ci_resolved(
 }
 
 
-/// A merge held on an automatic continuation never woke the supervisor; its
-/// newest `merge_outcome` notice says so until a refusal or a landing replaces it.
 fn merge_held_automatically(db: &Connection, task: &str) -> anyhow::Result<bool> {
     Ok(db
         .query_row(
@@ -1255,9 +1253,6 @@ mod tests {
         assert!(surfaced.contains(body), "{surfaced}");
     }
 
-    /// An approved merge held on an automatic continuation woke the supervisor
-    /// for nothing. It is state now: silent, still in the inbox and in the next
-    /// turn's `<cas-state>`; a refusal at the same tip still wakes.
     #[test]
     fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() {
         let temp = tempfile::tempdir().unwrap();

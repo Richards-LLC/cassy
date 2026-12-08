@@ -120,8 +120,6 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
             let kind = if armed { "premerge_retry_armed".to_string() } else { format!("notice:{notice}") };
             return Ok(Event { kind, boundary });
         }
-        // A hold whose continuation is automatic is state; every other merge
-        // outcome, and a notice without the producer's flag, wakes.
         if notice == "merge_outcome" {
             let kind = if context["no_action"] == true { "merge_outcome_held".to_string() } else { format!("notice:{notice}") };
             return Ok(Event { kind, boundary });
@@ -265,7 +263,6 @@ mod tests {
             ("director", "batch hold".into(), Some(("batch_close_hold", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "batch receipt".into(), Some(("batch_receipt_offer", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "merge refused".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge"}))), DeliveryClass::Wake),
-            // A merge held on an automatic continuation is state the inbox still reads.
             ("director", "merge held".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge","no_action":true}))), DeliveryClass::State),
             ("director", "sync".into(), Some(("train_main_sync", serde_json::json!({"rebase_required":true}))), DeliveryClass::Wake),
             // cas-f5dc: the task start is the acceptance, so its relay is state.

@@ -153,8 +153,6 @@ pub(crate) fn merge_outcome_occurrence(task: &cas_types::Task) -> Option<String>
     Some(format!("{}:{tip}:{}", task.id, task.status))
 }
 
-/// A typed hold reason whose continuation is automatic: until the merge lands
-/// or is refused, the supervisor has nothing to do.
 pub(crate) fn hold_continues_automatically(reason: &str) -> bool {
     matches!(
         reason,
@@ -163,14 +161,13 @@ pub(crate) fn hold_continues_automatically(reason: &str) -> bool {
             | "candidate_preparation_pending"
             | "automatic_verifier_scheduled"
             | "verifier_replacement_scheduled"
+            | crate::factory_ci_retry::PR_MERGE_QUEUED
     )
 }
 
 /// The one `merge_outcome` publisher: a manual merge that finished after its
 /// caller left, and a merge an approved verdict continued, landed or refused
-/// (GH #2365, GH #2837). `context.no_action` marks an automatic hold: it is
-/// readable state, not a wake, and keeps its own occurrence so a refusal at
-/// the same tip still reaches the supervisor.
+/// (GH #2365, GH #2837).
 pub(crate) fn publish_merge_outcome(
     root: &Path,
     owner: Option<&str>,

@@ -381,9 +381,7 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
-        let automatic_hold = matches!(&joined, Ok(Err(error)) if error.data.as_ref()
-            .and_then(|data| data["reason"].as_str())
-            .is_some_and(crate::supervisor_notices::hold_continues_automatically));
+        let automatic_hold = hold_needs_no_action(&joined);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
@@ -434,6 +432,18 @@ impl MutationResponseReceipt {
     }
 }
 
+fn hold_needs_no_action(joined: &Joined) -> bool {
+    let data = match joined {
+        Ok(Err(error)) => error.data.as_ref(),
+        Ok(Ok(result)) => result.structured_content.as_ref(),
+        Err(_) => None,
+    };
+    data.is_some_and(|data| {
+        data["production_batch_qa"].is_null()
+            && data["reason"].as_str().is_some_and(crate::supervisor_notices::hold_continues_automatically)
+    })
+}
+
 fn merge_is_held(joined: &Joined) -> bool {
     use crate::factory_ci_retry::{CI_PENDING, CI_PENDING_RETRY_ARMED, PR_MERGE_QUEUED};
 
@@ -470,4 +480,33 @@ fn persist_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(data: Value) -> Joined {
+        Ok(Err(rmcp::ErrorData::invalid_params("task cas-x: merge held", Some(data))))
+    }
+
+    #[test]
+    fn only_a_hold_with_no_outstanding_action_is_quiet() {
+        let queued = {
+            let mut result = CallToolResult::success(vec![]);
+            result.structured_content = Some(json!({"reason": crate::factory_ci_retry::PR_MERGE_QUEUED}));
+            Ok(Ok(result))
+        };
+        let cases = [
+            (held(json!({"reason":"automatic_verifier_scheduled","dispatch_id":"d","production_batch_qa":null})), true),
+            (held(json!({"reason":"candidate_preparation_pending"})), true),
+            (queued, true),
+            (held(json!({"reason":"automatic_verifier_scheduled","production_batch_qa":"staff its browser walk"})), false),
+            (held(json!({"reason":crate::factory_ci_retry::CI_PENDING})), false),
+            (Ok(Err(rmcp::ErrorData::invalid_params("G-104: supervisor must recover", None))), false),
+        ];
+        for (index, (joined, quiet)) in cases.iter().enumerate() {
+            assert_eq!(hold_needs_no_action(joined), *quiet, "case {index}");
+        }
+    }
 }

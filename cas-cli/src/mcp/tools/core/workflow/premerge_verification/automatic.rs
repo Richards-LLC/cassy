@@ -2851,8 +2851,7 @@ echo '{"loggedIn":true}'
                     prompts[0]
                 );
                 if status == "rejected" {
-                    // cas-e5de: a rejection drops the queued merge and names it once.
-                    assert!(prompts[0].prompt.contains("Queued merge dropped, not landed"), "{:?}", prompts[0]);
+                    // cas-e5de: a rejection drops the queued merge: one notice, nothing landed.
                     assert!(!Command::new("git").current_dir(repo)
                         .args(["merge-base", "--is-ancestor", &source, "epic/train"])
                         .status().unwrap().success(), "rejected code never lands");

@@ -109,14 +109,27 @@ struct Gh {
     calls: AtomicUsize,
 }
 
+/// One `gh api` read, a job log included.
+const GH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// Core calls an audit leaves on the shared hourly quota for merges and CI
+/// reads (cas-852b: five audits in 35 minutes spent it to zero and stalled merges).
+const RESERVE: usize = 1000;
+
 static RATE_LIMITED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)rate limit exceeded|secondary rate limit").expect("regex"));
 
 impl Gh {
     fn run(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
         for _ in 0..3 {
+            // cas-852b: through the shared budget, so every call is logged and
+            // a spent quota's hold refuses here instead of reaching GitHub.
+            let mut command = Command::new(crate::github_repo::gh_binary());
+            command.arg("api").args(args);
+            let out = crate::gh_budget::output(&mut command, GH_TIMEOUT).context("run `gh api` (install GitHub CLI and `gh auth login`)")?;
+            if let Some(refusal) = crate::gh_budget::local_refusal(&out) {
+                bail!("{refusal}");
+            }
             self.calls.fetch_add(1, Ordering::Relaxed);
-            let out = Command::new("gh").arg("api").args(args).output().context("run `gh api` (install GitHub CLI and `gh auth login`)")?;
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             if out.status.success() {
                 return Ok(Some(stdout));
@@ -226,9 +239,9 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     let budget = remaining_calls(&gh);
     if let Some((left, reset)) = budget {
         let need = raw_runs.len() + raw_runs.len() / 3 + 300;
-        if left < need {
+        if left < need + RESERVE {
             bail!(
-                "needs about {need} GitHub API calls for {} runs; {left} left until {reset}. Shorten --days or rerun after the reset",
+                "needs about {need} GitHub API calls for {} runs; {left} left until {reset}, and Cassy keeps {RESERVE} for merges and CI. Shorten --days or rerun after the reset",
                 raw_runs.len()
             );
         }
@@ -308,7 +321,7 @@ fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
     let v = gh.json("rate_limit").ok()??;
     let core = &v["resources"]["core"];
     let left = core["remaining"].as_u64()? as usize;
-    let reset = chrono::DateTime::from_timestamp(core["reset"].as_i64()?, 0)?.with_timezone(&chrono::Local).format("%-I:%M %p").to_string();
+    let reset = crate::cli::release_report::eastern_time(chrono::DateTime::from_timestamp(core["reset"].as_i64()?, 0)?);
     Some((left, reset))
 }
 

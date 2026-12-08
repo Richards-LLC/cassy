@@ -20,6 +20,9 @@ use super::Cli;
 use collect::Snapshot;
 use detect::Findings;
 
+/// How long one audit's read of a repository and window serves the next.
+const SNAPSHOT_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
+
 #[derive(Subcommand)]
 pub enum CiCommands {
     /// Report CI pitfalls from a repository's GitHub Actions history (read-only)
@@ -79,7 +82,7 @@ pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
             let until = args.until.unwrap_or_else(|| Utc::now().date_naive());
             let since = until - Duration::days(i64::from(args.days.max(1)) - 1);
             eprintln!("Reading GitHub Actions history of {repo}, {since} to {until} (read-only)...");
-            collect::collect(&repo, since, until)?
+            read_shared(&repo, since, until)?
         }
     };
     if let Some(path) = &args.save {
@@ -94,11 +97,26 @@ pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// cas-852b: one read per repository and window per hour for every audit on
+/// this machine; agents ran the same audit as text, then again as --json.
+fn read_shared(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<(Snapshot, usize)> {
+    let mut calls = 0;
+    let key = format!("ci-audit {repo} {since} {until}");
+    let bytes = crate::gh_budget::shared_read(&key, SNAPSHOT_TTL, || -> anyhow::Result<Vec<u8>> {
+        let (snap, used) = collect::collect(repo, since, until)?;
+        calls = used;
+        Ok(serde_json::to_vec(&snap)?)
+    })?;
+    if calls == 0 {
+        eprintln!("Reused this machine's read from the last hour: no GitHub API calls.");
+    }
+    Ok((serde_json::from_slice(&bytes).context("parse snapshot")?, calls))
+}
+
 fn current_repo() -> anyhow::Result<String> {
-    let out = Command::new("gh")
-        .args(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"])
-        .output()
-        .context("run `gh repo view` (install GitHub CLI)")?;
+    let mut command = Command::new(crate::github_repo::gh_binary());
+    command.args(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
+    let out = crate::gh_budget::output(&mut command, std::time::Duration::from_secs(30)).context("run `gh repo view` (install GitHub CLI)")?;
     let repo = String::from_utf8_lossy(&out.stdout).trim().to_string();
     anyhow::ensure!(out.status.success() && !repo.is_empty(), "no GitHub repository here; pass --repo owner/name");
     Ok(repo)
@@ -316,5 +334,47 @@ mod tests {
         assert_eq!(order[..2], ["vacuous_gates", "false_greens"]);
         assert_eq!(order.len(), 3);
         assert!(render(&r).lines().all(|l| l.chars().count() <= 80));
+    }
+
+    /// cas-852b replay: five audits in 35 minutes spent the shared quota and
+    /// stalled merges. An audit leaves Cassy's floor, is logged, and a repeat
+    /// of the same window reads nothing from GitHub.
+    #[cfg(unix)]
+    #[test]
+    fn an_audit_keeps_the_merge_floor_and_a_repeat_costs_no_calls_cas_852b() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        env.set("CAS_TEST_GH_BUDGET", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let (stub, calls, left) = (dir.path().join("gh"), dir.path().join("calls"), dir.path().join("left"));
+        let script = r#"#!/bin/sh
+echo "$*" >> 'CALLS'
+case "$2" in
+  rate_limit) echo '{"resources":{"core":{"remaining":'"$(cat 'LEFT')"',"reset":1796764138}}}' ;;
+  repos/o/r) echo '{"default_branch":"main"}' ;;
+  *actions/runs*) echo '{"workflow_runs":[]}' ;;
+  *) echo '{}' ;;
+esac
+"#;
+        let script = script.replace("CALLS", &calls.display().to_string()).replace("LEFT", &left.display().to_string());
+        crate::test_paths::warm_stub(&stub, &script);
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &stub);
+        let sent = || std::fs::read_to_string(&calls).unwrap_or_default().lines().count();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+
+        // 300 calls fit in 1,200 left, but not with 1,000 kept for merges.
+        std::fs::write(&left, "1200").unwrap();
+        let refused = read_shared("o/r", day, day).err().expect("refused under the floor").to_string();
+        assert!(refused.contains("1200 left until 4:08 PM ET, and Cassy keeps 1000"), "{refused}");
+        assert_eq!(sent(), 3, "repository, one day's runs, the free quota read");
+
+        std::fs::write(&left, "4000").unwrap();
+        let (_, first) = read_shared("o/r", day, day).unwrap();
+        assert!(first > 0 && sent() > 3);
+        let before = sent();
+        let (_, repeat) = read_shared("o/r", day, day).unwrap();
+        assert_eq!((repeat, sent()), (0, before), "the same window within the hour is not read again");
+
+        let usage = crate::gh_budget::usage(std::time::Duration::from_secs(3600), 20);
+        assert!(usage.top.iter().any(|(caller, ..)| caller.starts_with("cli/ci_audit/collect.rs:")), "{:?}", usage.top);
     }
 }

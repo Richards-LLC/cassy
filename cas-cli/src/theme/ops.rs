@@ -314,6 +314,13 @@ impl Themes {
         let mut applied = describe(&state);
         applied["revision"] = json!(state.revision);
         applied["hub_running"] = json!(self.hub_running());
+        // Reach, as observed: the store of this machine's one hub is written,
+        // and these browsers are paired to it. A page being open, or having
+        // repainted, is not known here, so neither is claimed.
+        applied["applied"] = json!({
+            "hubs_written": 1,
+            "browsers_paired": crate::hub::paired_browsers(&self.hub_root, now),
+        });
         if let Some(captured) = captured {
             applied["seen_captures"] = json!(captured);
         }
@@ -626,12 +633,33 @@ mod tests {
         result.unwrap_err().code
     }
 
+    /// A hub's `auth.json` holding one browser it still accepts, one it
+    /// revoked and one idle for over 30 days.
+    fn pair_browsers(hub_root: &Path) {
+        let browser = |id: &str, last_used: &str, revoked_at: Option<&str>| {
+            json!({
+                "device_id": id, "credential_id": id, "device_label": "Chrome", "operator_label": "Daniel",
+                "controller_origin": "https://hub.example", "scopes": ["machine-read"],
+                "issued_at": "2026-10-01T12:00:00Z", "last_used_at": last_used, "expires_at": "2027-01-01T12:00:00Z",
+                "revoked_at": revoked_at, "credential_hash": id, "public_key_thumbprint": id,
+                "public_key": {"kty": "EC", "crv": "P-256", "x": id, "y": id},
+            })
+        };
+        let devices = [
+            browser("live", "2026-12-05T12:00:00Z", None),
+            browser("revoked", "2026-12-05T12:00:00Z", Some("2026-12-06T12:00:00Z")),
+            browser("idle", "2026-10-02T12:00:00Z", None),
+        ];
+        std::fs::write(hub_root.join("auth.json"), json!({"devices": devices}).to_string()).unwrap();
+    }
+
     /// Without a browser the preview still returns its report and says why it
     /// could not look; a supervisor may set from it once, inside 30 minutes.
     #[test]
     fn set_only_from_a_preview_inside_thirty_minutes() {
         let temp = tempfile::tempdir().unwrap();
         let themes = Themes::new(temp.path());
+        pair_browsers(temp.path());
         let no_browser = |_: &Path, _: &ThemeChoice| Err(CapturesUnavailable { why: "no browser".into(), fix: "install one".into() });
         let waves = || {
             let mut spec = forest();
@@ -655,6 +683,8 @@ mod tests {
         assert_eq!(set["author"]["name"], "agile-hawk-33");
         assert_eq!(set["intent"], "requested");
         assert_eq!(set["seen_captures"], false);
+        assert_eq!(set["applied"]["hubs_written"], 1);
+        assert_eq!(set["applied"]["browsers_paired"], 1);
 
         let read = themes.read(at(30)).unwrap();
         assert_eq!(read["current"]["id"], preview.preview_id);

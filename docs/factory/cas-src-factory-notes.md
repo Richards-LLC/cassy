@@ -81,6 +81,21 @@ Phase 4's full final-tree gate for cross-task integration is the merge queue run
 This combined-tip check addresses the regressions found in
 <https://github.com/Richards-LLC/cassy/issues/759>.
 
+## Standalone factory candidate CI
+
+Use an existing green run for the commit the merge gate checks. If that commit
+needs a standalone run while its worker branch advances, set `worker` to the
+worker's branch name without `factory/` and `ci_sha` to the exact commit the
+gate reports. Publish it from the supervisor checkout.
+
+```bash
+git push origin "${ci_sha}:refs/heads/factory/candidate/${worker}/${ci_sha}"
+```
+
+The push runs the usual factory workflow. Its separate ref keeps the candidate
+run alive while pushes to `factory/<worker>` continue to supersede older tips.
+`worktree_merge` reads the resulting checks by commit on the original delivery.
+
 ## For `cas-supervisor/references/epic-flow-walk.md` and `cas-qa-craft` — exact-tip binaries
 
 In cas-src, a `real-build` row that drives the binary cites one of these sources:

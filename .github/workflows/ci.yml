@@ -54,9 +54,10 @@ on:
   # arrive via a push, a PR, or the weekly cron.
   workflow_dispatch:
 
-# Keep a factory commit's validation independent of later pushes to its branch.
+# cas-12ab: a newer push to the same factory/* branch cancels the run it
+# supersedes (one worker pushed 6 times in 31 minutes: 12 workflow runs). Other
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/heads/factory/') && format('ci-branch-{0}-{1}', github.ref, github.sha) || format('ci-run-{0}', github.run_id) }}
+  group: ${{ startsWith(github.ref, 'refs/heads/factory/') && format('ci-branch-{0}', github.ref) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/factory/') }}
 
 env:
@@ -350,7 +351,7 @@ jobs:
       contents: read
       actions: read
     concurrency:
-      group: scoped-validation-fast-${{ startsWith(github.ref, 'refs/heads/factory/') && format('{0}-{1}', github.ref, github.sha) || github.ref }}
+      group: scoped-validation-fast-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
@@ -1717,9 +1718,19 @@ jobs:
       - fast-validation-suite-build
       - fast-validation-suite-shards
       - test-compile-guard
-    # Keep cancellation for superseded PR heads and isolate factory commits.
+    # cas-59d3: key on the PULL REQUEST (falling back to the branch ref for
+    # push events) and cancel superseded runs. Keying on the head SHA put every
+    # push in its own group, so a rapid second push left the first run's full
+    # validation consuming runners for work that could never be merged —
+    # measured on PR #482, where macOS Check sat queued ~5min and the suite
+    # archive build ~8min behind superseded runs of the same PR. Cancelling is
+    # safe for required checks: merging requires the checks on the PR's CURRENT
+    # head, which the newest run supplies, and a cancelled run always belonged
+    # to a head that can no longer be merged. Keying by ref for pushes means a
+    # factory branch only ever cancels its own older commit, never another
+    # branch's.
     concurrency:
-      group: fast-validation-${{ github.event.pull_request.number || (startsWith(github.ref, 'refs/heads/factory/') && format('{0}-{1}', github.ref, github.sha)) || github.ref }}
+      group: fast-validation-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     permissions:
       contents: write # Repair-publication lock ref; no evaluated-tree edits.

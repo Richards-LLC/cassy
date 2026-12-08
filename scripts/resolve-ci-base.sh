@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Factory pushes validate the delivery range. Other events keep their delta.
+# Factory pushes validate the delivery range, since concurrency may cancel an
+# earlier code run when a docs followup arrives. Other events keep their delta.
 set -euo pipefail
 [[ $# == 2 ]] || { echo 'usage: resolve-ci-base.sh <event-base> <default-ref>' >&2; exit 2; }
 base="$1"

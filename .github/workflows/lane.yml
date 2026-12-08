@@ -18,10 +18,10 @@ on:
     branches:
       - "factory/**"
 
-# A reviewed commit can still need CI after the branch advances.
-# Use a different prefix from the called workflow.
+# A newer worker push supersedes its branch's older run. Standalone candidate
+# CI uses a separate factory/candidate/<worker>/<sha> ref.
 concurrency:
-  group: lane-${{ github.ref }}-${{ github.sha }}
+  group: lane-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

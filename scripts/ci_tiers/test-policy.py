@@ -570,7 +570,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
                         shutil.copyfile(self.root / name, self.root / 'release' / name)
                 self.assertEqual(self.run_body(verify, env).returncode == 0, case == 'audited')
 
-    def test_factory_ci_concurrency_isolates_commits(self):
+    def test_factory_tip_push_cancels_older_tip_but_not_candidate_ci(self):
         def group(concurrency, context):
             return re.sub(r'\$\{\{.*?\}\}', lambda m: str(self.gh_value(m.group(), context)),
                           concurrency['group'])
@@ -580,13 +580,14 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         jobs = workflow['jobs']
         factory = [lane['concurrency'], workflow['concurrency'], jobs['scoped-validation-fast']['concurrency'],
                    jobs['fast-validation']['concurrency']]
-        candidate = {'github.event_name': 'push', 'github.ref': 'refs/heads/factory/fixture',
-                     'github.sha': 'a' * 40, 'github.run_id': '1'}
-        repeat = {**candidate, 'github.run_id': '2'}
-        tip = {**repeat, 'github.sha': 'b' * 40}
+        older = {'github.event_name': 'push', 'github.ref': 'refs/heads/factory/fixture',
+                 'github.sha': 'a' * 40, 'github.run_id': '1'}
+        tip = {**older, 'github.sha': 'b' * 40, 'github.run_id': '2'}
+        candidate = {**older, 'github.ref': f"refs/heads/factory/candidate/fixture/{older['github.sha']}",
+                     'github.run_id': '3'}
         for concurrency in factory:
-            self.assertTrue(self.gh_expr(concurrency['cancel-in-progress'], candidate))
-            self.assertEqual(group(concurrency, candidate), group(concurrency, repeat))
+            self.assertTrue(self.gh_expr(concurrency['cancel-in-progress'], tip))
+            self.assertEqual(group(concurrency, older), group(concurrency, tip))
         candidate_groups = {group(concurrency, candidate) for concurrency in factory}
         tip_groups = {group(concurrency, tip) for concurrency in factory}
         self.assertEqual(len(candidate_groups), len(factory))
@@ -597,12 +598,12 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
                            ('push', 'refs/heads/main'), ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1')]:
             with self.subTest(event=event, ref=ref):
                 concurrency = workflow['concurrency']
-                first = {**candidate, 'github.event_name': event, 'github.ref': ref}
+                first = {**older, 'github.event_name': event, 'github.ref': ref}
                 second = {**first, 'github.run_id': '2'}
                 self.assertFalse(self.gh_expr(concurrency['cancel-in-progress'], first))
                 self.assertNotEqual(group(concurrency, first), group(concurrency, second))
 
-        pr = {**candidate, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
+        pr = {**older, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
               'github.event.pull_request.number': 42}
         rollup = jobs['fast-validation']['concurrency']
         self.assertTrue(self.gh_expr(rollup['cancel-in-progress'], pr))

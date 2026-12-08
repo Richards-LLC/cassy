@@ -33,7 +33,7 @@ const LONG: &[&str] = &[
     "npm --prefix cas-hub run build",
     "pnpm test",
     "for i in $(seq 12); do ssh prowl true && break; sleep 10; done",
-    "ssh prowl 'cd ~/cassy && cargo build --release'",
+    "ssh prowl 'cd ~/cassy && timeout 3000 cargo build --release'",
     "timeout 590 bash -c 'until grep -q Summary target/run.log; do sleep 10; done'",
     "gh run watch 123",
 ];

@@ -1,3 +1,4 @@
+mod remote_run;
 mod role_tool_gates;
 mod shell_effects;
 mod tool_alias;
@@ -487,9 +488,9 @@ fn shadowed_by_sandbox(input: &HookInput, tool_name: &str, cas_root: Option<&Pat
 
 /// Pre-tool guards that keep denying: the census KEEP rows. Every other guard
 /// records a fact and warns, whatever its code family.
-const BLOCKING_GUARDS: [&str; 41] = [
+const BLOCKING_GUARDS: [&str; 42] = [
     "H-03", "H-04", "H-06", "H-09", "H-11", "H-12", "H-14", "H-16", "H-17", "H-22", "H-23",
-    "H-28", "H-29", "H-31", "H-33", "H-52", "H-53", "H-54", "H-55", "H-56", "G-19", "G-36",
+    "H-28", "H-29", "H-31", "H-33", "H-52", "H-53", "H-54", "H-55", "H-56", "H-57", "G-19", "G-36",
     "G-59", "G-73", "G-92", "G-104", "G-111", "G-135", "G-136", "G-137", "G-138", "G-139",
     "G-140", "G-143", "G-144", "G-145", "G-154", "G-156", "G-165", "G-173", "G-179",
 ];
@@ -711,6 +712,14 @@ fn handle_pre_tool_use_checked(
     // gate[H-51 pre-tool]: Self-matching pgrep wait loop
     if let Some(reason) = super::wait_loop::warning(input)
         && let Some(denial) = refuse(input, cas_root, crate::gates::tag("H-51", reason), warnings)
+    {
+        return Ok(denial);
+    }
+
+    // cas-1cc5c: a long remote run with no remote bound, or a stdin script that
+    // spawns worker processes, leaves an orphan on the remote host.
+    if let Some(reason) = remote_run::denial(input)
+        && let Some(denial) = refuse(input, cas_root, reason, warnings)
     {
         return Ok(denial);
     }

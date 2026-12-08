@@ -60,20 +60,26 @@ pub(super) fn denial(input: &HookInput) -> Option<String> {
     if tool_input.get("run_in_background").and_then(|value| value.as_bool()) == Some(true) {
         return None;
     }
-    let explicit_timeout = tool_input
-        .get("timeout")
-        .and_then(|value| value.as_f64())
-        .filter(|millis| *millis > FOREGROUND_LIMIT_SECS * 1000.0)
-        .map(|millis| format!("a {}-second timeout", (millis / 1000.0).round()));
     let command = tool_input.get("command").and_then(|value| value.as_str())?;
-    let what = explicit_timeout.or_else(|| long_command(command, Path::new(&input.cwd), 0))?;
+    let what = expected_long(tool_input, command, Path::new(&input.cwd))?;
     Some(format!(
         "🚫 SUPERVISOR LONG FOREGROUND CALL: {what} can run past a minute, and operator and Commander messages cannot reach you until it returns. \
          Rerun with run_in_background: true (you are woken when it exits), or delegate to a worker."
     ))
 }
 
-fn long_command(command: &str, cwd: &Path, depth: usize) -> Option<String> {
+/// What makes a Bash call run past a minute: an explicit tool timeout above
+/// the limit, or a command known to run long.
+pub(super) fn expected_long(tool_input: &serde_json::Value, command: &str, cwd: &Path) -> Option<String> {
+    let explicit_timeout = tool_input
+        .get("timeout")
+        .and_then(|value| value.as_f64())
+        .filter(|millis| *millis > FOREGROUND_LIMIT_SECS * 1000.0)
+        .map(|millis| format!("a {}-second timeout", (millis / 1000.0).round()));
+    explicit_timeout.or_else(|| long_command(command, cwd, 0))
+}
+
+pub(super) fn long_command(command: &str, cwd: &Path, depth: usize) -> Option<String> {
     if let Some(build) = worker_command_rust_build(command, cwd) {
         return Some(format!("`{build}`"));
     }
@@ -120,7 +126,7 @@ fn follows_in_order(expected: &[&str], args: &[String]) -> bool {
     expected.iter().all(|want| args.any(|arg| arg == want || arg.strip_prefix(want).is_some_and(|rest| rest.starts_with(':'))))
 }
 
-fn ssh_remote_command(args: &[String]) -> Option<String> {
+pub(super) fn ssh_remote_command(args: &[String]) -> Option<String> {
     let mut index = 0;
     while index < args.len() && args[index].starts_with('-') {
         index += if SSH_VALUE_OPTIONS.contains(&args[index].as_str()) { 2 } else { 1 };

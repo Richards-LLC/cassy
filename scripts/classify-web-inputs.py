@@ -36,6 +36,11 @@ WEB_INPUTS = (
     'cas-cli/src/hub/server.rs',
     'cas-cli/src/hub/visual_page_csp.txt',
     'crates/cas-operator-crypto/tests/fixtures/',
+    # The scene wrapper the journey hub double serves (e2e/journeys/hub-double-runtime.ts).
+    'cas-cli/src/hub/scene_wrapper.html',
+    'cas-cli/src/hub/scene_wrapper.js',
+    # Where hub-web/scripts/firework-strips.mjs draws the firework design strips.
+    'docs/design/commander/2026-12-07-firework-shows/',
     # The user-journey catalog the Commander journeys implement.
     'docs/qa/journeys.md',
     # The journey registry hub-web/src/usage.test.ts reads for the usage map.

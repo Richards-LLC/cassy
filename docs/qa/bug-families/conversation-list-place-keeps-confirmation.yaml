@@ -1,0 +1,8 @@
+title: The conversation list restores its saved place only when it has not already been scrolled
+statement: >-
+  A list rebuilt after the back tap puts the operator's saved scroll position
+  back on its first frame. A list that End session's confirmation already
+  scrolled into view keeps that place and adopts it as the saved one, so the
+  Cancel and End session buttons stay whole in the viewport.
+tasks: [cas-a6dff]
+journeys: [HUB-J16]

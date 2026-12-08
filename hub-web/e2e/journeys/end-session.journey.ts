@@ -1,4 +1,4 @@
-import { test, expect } from "./journey";
+import { test, expect, holdPageClock } from "./journey";
 import { journeyStamp } from "./clock";
 import { SCOPES, type Machine } from "./hub-double";
 
@@ -59,6 +59,9 @@ test("HUB-J16 end a session from my phone", async ({ page, journey }) => {
     await row("swift-heron-51").getByTestId("conversation-when").tap();
     const back = page.getByRole("button", { name: "Conversations", exact: true });
     await expect(back).toBeVisible();
+    // The list rebuilt by the back tap restores its place in the next frame. Held
+    // here, that frame runs after End session's confirmation, as it does on a slow host.
+    await holdPageClock(page);
     await back.tap();
     await expect(rows).toHaveCount(7);
   });
@@ -79,6 +82,8 @@ test("HUB-J16 end a session from my phone", async ({ page, journey }) => {
       };
     });
     expect(at).toEqual({ question: `End ${LAST} on Atlas? Its supervisor and workers stop.`, focused: "Cancel", rows: 7, inView: true });
+    await page.clock.runFor(100);
+    await page.clock.resume();
     await expect(last.getByRole("button", { name: "Cancel" })).toBeFocused();
     await expect(last.getByRole("button", { name: "End session", exact: true })).toBeInViewport({ ratio: 1 });
     await expect(last.getByRole("button", { name: "Cancel" })).toBeInViewport({ ratio: 1 });

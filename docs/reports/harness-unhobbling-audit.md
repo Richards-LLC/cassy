@@ -13,6 +13,7 @@ Most of the cost isn't the models doing the work. It's Cassy holding finished wo
 - **The verifier blocks on things that don't matter.** Since November 30, Cassy's own impact policy has turned 64% of verifier rejections (201 of 314) into approvals, and 76% of blocking findings have only theoretical reach.
 
 The article's anti-patterns that Cassy **does not** have, measured:
+
 - Boosters are almost gone: 11 all-caps IMPORTANT/MUST/CRITICAL in 249 builtin files, and none in the injected briefs.
 - Workers don't delegate by mandate: one worker session in 2,941 spawned a task-verifier subagent.
 
@@ -28,6 +29,7 @@ The article's anti-patterns that Cassy **does not** have, measured:
 | Gate declarations (`gate[...]` lines) | This tree | 407 gates: 154 G, 51 H, 100 N, 67 W, 35 C |
 
 Rules used in this report:
+
 - A row with a measured cost cites the number.
 - A row without one is labelled **hypothesis**.
 - Token figures at four characters per token are labelled *est.*
@@ -56,6 +58,7 @@ Ranked by measured cost retired. **Cut** means remove, merge or rewrite. **Keep*
 | 13 | Supervisor Stop-hook blocks for operator claims without same-turn evidence | Verification ritual, but one that enforces the operator's written policy | H-47 Stop hook | 1,311 blocks plus 430 notices, each forcing at least one extra supervisor turn | The operator's P0 rule: never tell the operator anything untrue | **Keep**, then measure false positives on a sample of 100 blocks. Narrow the matcher only if most are noise |
 
 Smaller fixes from the two audits. Each is a hypothesis until measured; full text is in the raw outputs:
+
 - The worker brief tells workers to set `status=open` before `start`, but the code refuses that (prompt-audit F1).
 - Extraction pins a thinking budget that Opus 5.5 and Sonnet 5.5 reject (harness-audit #2).
 - The verifier's 30-minute ceiling is never shown to it (#6).
@@ -109,6 +112,7 @@ Smaller fixes from the two audits. Each is a hypothesis until measured; full tex
 ## Raw outputs
 
 Saved under this task's artifacts directory, in `raw/`:
+
 - `harness-audit.md` and `prompt-audit.md`: the two audit runs.
 - `db-metrics.md`: SQL and results for verifiers, gates, park-to-merge, QA, tokens and the close-button timeline.
 - `context-metrics.md`: transcript and rollout measurements.

@@ -5,6 +5,7 @@ Type × audience: audit × practitioner (the supervisor and the operator approvi
 ## Plan alignment (section 0)
 
 The spike asked for five things:
+
 - a ranked removal table with measured cost per row;
 - a named boundary for each keep;
 - the top ten removals with their savings;
@@ -12,6 +13,7 @@ The spike asked for five things:
 - raw audit outputs, with nothing changed.
 
 The markdown carries all five. Two narrowings are named in the report:
+
 - Tokens per task by role cannot be computed, because 93% of turns carry no task id.
 - The Quality phase's share of verifier spend is not separable, so that row is labelled a hypothesis.
 
@@ -28,6 +30,7 @@ The bar's shape is the claim. The work is a sliver at the left edge, and the hol
 ## Emotional register
 
 Sober and accountable. The register comes from these choices:
+
 - the verdict line in the display face, with its second sentence in verdict italic;
 - one accent, used only for the hold segment;
 - no status reds, because this is a budget audit, not an outage.
@@ -45,6 +48,7 @@ The held minutes and their share are printed in large mono numerals directly und
 ## Critique
 
 Renders reviewed with a headless Chromium shell:
+
 - 1280×800, light and dark;
 - 390×844, light and dark;
 - A4 PDF print, 7 pages.

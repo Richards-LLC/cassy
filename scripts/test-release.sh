@@ -248,9 +248,6 @@ check '! git -C "$tmp/release" cat-file -e release/v9.99.1:docs/release-reports/
 prepared="$(git -C "$tmp/release" rev-parse release/v9.99.1)"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/retry.log" 2>&1 || { cat "$tmp/retry.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" ]] && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'prepared retry neither commits nor enqueues twice'
-# cas-5662: admission checks the main commit a release was cut from, so a rerun
-# from main after main moves rebuilds the release on the new main and updates the
-# same PR; --merge-main still merges the newer main into the prepared branch.
 printf 'merged after the cut\n' >"$tmp/release/app.txt"
 git -C "$tmp/release" commit --quiet -am 'main moves on'
 git -C "$tmp/release" push --quiet origin main
@@ -258,8 +255,15 @@ run "$tmp/release" --hotfix --merge-main --notes "$tmp/notes.md" >"$tmp/merge-ma
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^2)" == "$(git -C "$tmp/release" rev-parse main)" ]]' '--merge-main merges the newer main'
 git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves again'):refs/heads/main"
 git -C "$tmp/release" pull --quiet --ff-only origin main
-run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.1)" == "$(git -C "$tmp/release" rev-parse release/v9.99.1)" && "$(git -C "$tmp/release" rev-parse release/v9.99.1)" != "$prepared" ]] && [[ "$(grep -c "^release: release/v9.99.1 was cut from main " "$tmp/moved.log")" == 1 && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'prepared retry after main moves rebuilds the release on the new main, publishes it, says so once and updates the same PR'
+run "$tmp/release" --hotfix >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
+rebuilt="release/v9.99.1"
+check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" && "$(git -C "$tmp/release" rev-parse $rebuilt)" != "$prepared" ]] && [[ "$(grep -c "^release: $rebuilt was cut from main " "$tmp/moved.log")" == 1 && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'prepared retry after main moves rebuilds the release on the new main, publishes it, says so once and updates the same PR'
+check '[[ "$(git -C "$tmp/release" show $rebuilt:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $rebuilt:.claude/CODEMAP.md)" == "refreshed map" ]] && git -C "$tmp/release" show $rebuilt:docs/release-notes/2026-10-15-v9.99.1-slack.md | grep -q 9.99.1 && ! git -C "$tmp/release" cat-file -e $rebuilt:docs/release-reports/v9.99.0.md 2>/dev/null' 'the rebuilt release keeps its draft, carried report and codemap without --notes'
+git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a third time'):refs/heads/main"
+git -C "$tmp/release" pull --quiet --ff-only origin main
+run "$tmp/release" --hotfix --dry-run >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tmp/dry-rebuild.log"; exit 1; }
+run "$tmp/release" --hotfix >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
+check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry-run rebuild followed by a normal run still updates the published branch and PR'
 
 for surface in backend commander; do
     fixture "$tmp/$surface"

@@ -440,10 +440,16 @@ pub(crate) fn covering_walk(
 
 /// The batch receipts recorded for `task_id` so far. A walk worker cannot record its own, so the
 /// supervisor's lands after the worker wrote its checklist; the verifier reads this, not the checklist.
+/// A walk's receipt names the deliveries it walked (`walked_scope`), so the walk task's own is found
+/// through the ledger it published.
 pub(crate) fn task_receipts(root: &Path, task_id: &str) -> Vec<serde_json::Value> {
     let Some(project) = crate::cloud::resolve_canonical_id(root) else { return Vec::new() };
+    let artifacts = cas_store::SqliteArtifactStore::open(root).ok();
+    let published_by_task = |ledger_id: &str| artifacts.as_ref()
+        .and_then(|store| store.get(ledger_id).ok().flatten())
+        .is_some_and(|ledger| ledger.task_id == task_id);
     cas_store::list_qa_batch_receipts(root, &project).unwrap_or_default().into_iter()
-        .filter(|receipt| receipt.task_heads.contains_key(task_id))
+        .filter(|receipt| receipt.task_heads.contains_key(task_id) || published_by_task(&receipt.ledger_artifact_id))
         .map(|receipt| serde_json::json!({
             "id": receipt.id, "staging_sha": receipt.staging_sha, "ledger_artifact_id": receipt.ledger_artifact_id,
             "recorded_at": receipt.recorded_at, "recorded_by": receipt.recorder_agent_id,

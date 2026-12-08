@@ -2606,6 +2606,7 @@ pub struct RequestChangesOutcome {
 pub struct ProofScopeCorrectionOutcome {
     pub delivery_transaction_id: Option<String>,
     pub dispatch_id: Option<String>,
+    pub status: TaskStatus,
 }
 
 /// Reuse the latest original Approved verdict after the caller has persisted
@@ -2641,7 +2642,7 @@ pub fn carry_forward_approved_verification(cas_dir: &Path, expected: &Task, disp
 /// Atomically invalidate a parked task's stale proof after a supervisor fixes
 /// its repository/branch scope. Unlike `request_changes`, this is an
 /// administrative correction: it records no failed-review verdict and keeps
-/// the task's branch anchor/assignee intact for a fresh close cycle.
+/// the same-repository parked source available for merge against the new target.
 pub fn correct_parked_delivery_proof_scope(
     cas_dir: &Path,
     corrected_task: &Task,
@@ -2739,6 +2740,16 @@ fn correct_parked_delivery_proof_scope_inner(
         .execute_batch(crate::delivery_store::DELIVERY_SCHEMA)?;
     let original = SqliteTaskStore::open(cas_dir)?.get(&corrected_task.id)?;
     let tx = crate::shared_db::begin_immediate_pooled(&store.conn)?;
+    let mut deliverables = corrected_task.deliverables.clone();
+    let keeps_park = !allow_merged_delivery
+        && original.status == TaskStatus::AwaitingMerge
+        && original.same_parked_source(corrected_task)
+        && original.deliverables.work_target.as_ref().zip(deliverables.work_target.as_ref())
+            .is_some_and(|(old, new)| old.repo_selector == new.repo_selector);
+    if keeps_park {
+        deliverables.clear_target_proof();
+        deliverables.record_prior_work_target(original.deliverables.work_target.as_ref());
+    }
 
     let dispatch = get_latest_verification_dispatch_with_conn(&tx, &corrected_task.id)?
         .filter(|dispatch| dispatch.task_id == corrected_task.id);
@@ -2928,9 +2939,10 @@ fn correct_parked_delivery_proof_scope_inner(
         && corrected_task.deliverables.commit_hash.is_none()
         && corrected_task.deliverables.merge_commit.is_none()
         && corrected_task.deliverables.delivery_pr_merge_commit.is_none();
+    let status = if keeps_park { TaskStatus::AwaitingMerge } else { TaskStatus::Open };
     let changed = tx.execute(
-        "UPDATE tasks SET status = 'open', notes = ?2, deliverables = ?3,
-         proof_targets = ?4, risk = ?5, pending_verification = 0, pending_worktree_merge = 0, updated_at = ?6
+        "UPDATE tasks SET status = ?11, notes = ?2, deliverables = ?3,
+         proof_targets = ?4, risk = ?5, pending_verification = 0, pending_worktree_merge = ?12, updated_at = ?6
          , execution_note = ?8, external_ref = ?9
          WHERE id = ?1 AND updated_at = ?7 AND (
            status IN ('awaiting_merge', 'in_progress', 'blocked') OR (
@@ -2946,7 +2958,7 @@ fn correct_parked_delivery_proof_scope_inner(
         params![
             corrected_task.id,
             safe_notes.as_ref(),
-            serde_json::to_string(&corrected_task.deliverables).map_err(|error| {
+            serde_json::to_string(&deliverables).map_err(|error| {
                 StoreError::Parse(format!(
                     "failed to serialize corrected deliverables: {error}"
                 ))
@@ -2969,6 +2981,8 @@ fn correct_parked_delivery_proof_scope_inner(
             corrected_task.execution_note,
             corrected_task.external_ref,
             cleared_artifact_scope,
+            status.to_string(),
+            keeps_park && original.pending_worktree_merge,
         ],
     )?;
     if changed != 1 {
@@ -3000,6 +3014,7 @@ fn correct_parked_delivery_proof_scope_inner(
     Ok(ProofScopeCorrectionOutcome {
         delivery_transaction_id: delivery.map(|(id, _)| id),
         dispatch_id: dispatch.map(|dispatch| dispatch.id),
+        status,
     })
 }
 

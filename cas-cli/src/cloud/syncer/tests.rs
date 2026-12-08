@@ -2768,6 +2768,135 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
 }
 
 #[tokio::test]
+async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
+    use crate::mcp::tools::core::task::audit::{parked_note, reopen_note};
+    use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local};
+    use cas_store::AgentStore;
+    use cas_types::{Agent, AgentRole, FactoryBranchStart, PortablePremergeApproval, WorkTarget};
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
+
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("checkout");
+    std::fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
+            .args(args).current_dir(&repo).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stdout).unwrap().trim().to_string()
+    };
+    git(&["init", "-q", "--bare", "../origin.git"]);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["branch", "epic/train"]);
+    git(&["remote", "add", "origin", "../origin.git"]);
+    let branch = "factory/worker";
+    git(&["checkout", "-qb", branch]);
+    git(&["commit", "-q", "--allow-empty", "-m", "delivery"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["push", "-q", "origin", branch, "main"]);
+
+    let root = crate::store::init_cas_dir(&repo).unwrap();
+    let project = "park-retarget-fixture";
+    std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id='{project}'\n")).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", &repo);
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_SESSION_ID", "retarget-supervisor");
+    let core = crate::mcp::tools::core::CasCore::with_daemon(root.clone(), None, None);
+    let supervisor = Agent::new_with_role("retarget-supervisor".into(), "supervisor".into(), AgentRole::Supervisor);
+    core.open_agent_store().unwrap().register(&supervisor).unwrap();
+    core.set_agent_id_for_testing(supervisor.id.clone());
+    let service = crate::mcp::CasService::new(core, None);
+    let store = open_task_store_local(&root).unwrap();
+
+    let mut peer = Task::new("cas-retarget-replay".into(), "Retarget a parked delivery".into());
+    peer.origin_project = Some(project.into());
+    peer.assignee = Some("worker".into());
+    peer.status = TaskStatus::AwaitingMerge;
+    peer.pending_worktree_merge = true;
+    peer.updated_at -= chrono::Duration::minutes(5);
+    let target = WorkTarget { repo_selector: format!("project:{project}"), target_branch: "epic/train".into() };
+    peer.deliverables.work_target = Some(target.clone());
+    peer.deliverables.factory_branch_start = Some(FactoryBranchStart {
+        work_target: target, assignee: "worker".into(), branch: branch.into(), base_sha: base,
+    });
+    peer.deliverables.record_park(Some(branch), Some(&tip), None);
+    peer.deliverables.parked_close_reason = Some("Complete at the recorded source".into());
+    peer.deliverables.premerge_approval = Some(PortablePremergeApproval {
+        verdict_id: "ver-old-target".into(), dispatch_id: "dispatch-old-target".into(),
+        approved_anchor: tip.clone(), delivery_cycle: 0,
+    });
+    peer.notes = parked_note(peer.updated_at, "MERGE REQUIRED");
+    store.add(&peer).unwrap();
+    let peer = store.get(&peer.id).unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "action": "update", "id": peer.id, "proof_scope_fix": true,
+        "target_branch": "main", "reason": "The train retired.",
+    })).unwrap();
+    let response = service.task(rmcp::handler::server::wrapper::Parameters(request)).await.unwrap();
+    assert_ne!(response.is_error, Some(true), "{response:?}");
+    let corrected = store.get(&peer.id).unwrap();
+    assert_eq!(corrected.status, TaskStatus::AwaitingMerge);
+    assert!(corrected.pending_worktree_merge && corrected.same_parked_source(&peer));
+    assert!(corrected.deliverables.premerge_approval.is_none());
+    assert_eq!(corrected.deliverables.parked_close_reason, peer.deliverables.parked_close_reason);
+
+    let wire = |task: &Task| {
+        let mut raw = serde_json::to_value(task).unwrap();
+        raw["project_id"] = serde_json::json!(project);
+        raw
+    };
+    let (_peer_dir, result, peer_store, _) =
+        pull_team_task_fixtures(project, vec![wire(&corrected)], Some(peer.clone())).await;
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert!(peer_store.get(&peer.id).unwrap().lifecycle_matches(&corrected));
+
+    let mut legacy = corrected.clone();
+    legacy.status = TaskStatus::Open;
+    legacy.pending_worktree_merge = false;
+    store.update_if_current(&legacy, &corrected).unwrap();
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/api/teams/retarget-team/sync/pull"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "tasks": [wire(&peer)], "team_id": "retarget-team", "status": "ok",
+            "pulled_at": chrono::Utc::now().to_rfc3339(),
+        }))).mount(&server).await;
+    let queue = Arc::new(SyncQueue::open(&root).unwrap());
+    queue.init().unwrap();
+    let pull = |strategy| {
+        let syncer = CloudSyncer::new_for_project(queue.clone(), CloudConfig {
+            endpoint: server.uri(), token: Some("test-token".into()), ..Default::default()
+        }, CloudSyncerConfig { team_conflict_resolution: strategy, ..Default::default() },
+            project.into(), &root);
+        let result = syncer.pull_team("retarget-team", project, &*open_store_local(&root).unwrap(),
+            &*store, &*open_rule_store_local(&root).unwrap(), &*open_skill_store_local(&root).unwrap()).unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+    };
+    pull(ConflictResolution::LocalWins);
+    assert_eq!(store.get(&peer.id).unwrap().status, TaskStatus::Open);
+    let conflict = queue.list_conflicts(10).unwrap().into_iter()
+        .find(|row| row.strategy == "task_lifecycle_guard").unwrap();
+    crate::cli::cloud::resolve_parked_retarget_conflict(&root, &queue, conflict.id, true).unwrap();
+    let restored = store.get(&peer.id).unwrap();
+    assert!(restored.lifecycle_matches(&corrected));
+
+    let mut reopened = restored.clone();
+    reopened.status = TaskStatus::Open;
+    reopened.pending_worktree_merge = false;
+    reopened.notes.push_str(&format!("\n\n{}", reopen_note(
+        chrono::Utc::now(), TaskStatus::AwaitingMerge, false, &supervisor, "New work is required.",
+    )));
+    store.update_if_current(&reopened, &restored).unwrap();
+    pull(ConflictResolution::KeepRecent);
+    assert_eq!(store.get(&peer.id).unwrap().status, TaskStatus::Open);
+    assert!(queue.list_conflicts(10).unwrap().iter().any(|row|
+        row.strategy == "task_lifecycle_guard" && row.discarded_row_json.contains("lifecycle_timestamp")));
+}
+
+#[tokio::test]
 async fn team_pull_tied_or_stale_lifecycle_fields_keep_local_evidence() {
     for offset in [0, -1] {
         let project = "park-evidence";

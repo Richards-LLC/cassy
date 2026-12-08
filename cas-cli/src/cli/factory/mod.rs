@@ -278,7 +278,7 @@ pub struct FactoryArgs {
     #[arg(long, global = true)]
     pub record: bool,
 
-    /// Supervisor CLI to use (claude, codex, or grok)
+    /// Supervisor CLI to use (claude, codex, grok, opencode or agy)
     #[arg(long, default_value = "claude")]
     pub supervisor_cli: String,
 
@@ -287,7 +287,7 @@ pub struct FactoryArgs {
     // string default made it indistinguishable from omission, and the stock
     // codex worker floor silently replaced it. (A `//` comment: clap renders
     // `///` doc comments as help text.)
-    /// Worker CLI to use (claude, codex, or grok). Default: [llm.worker]
+    /// Worker CLI to use (claude, codex, grok, opencode or agy). Default: [llm.worker]
     /// harness, else the stock worker default.
     #[arg(long, value_name = "CLI")]
     pub worker_cli: Option<String>,
@@ -975,11 +975,11 @@ pub enum FactoryCommands {
         #[arg(long)]
         notify: bool,
 
-        /// Supervisor CLI to use (claude, codex, or grok)
+        /// Supervisor CLI to use (claude, codex, grok, opencode or agy)
         #[arg(long, default_value = "claude")]
         supervisor_cli: String,
 
-        /// Worker CLI to use (claude, codex, or grok)
+        /// Worker CLI to use (claude, codex, grok, opencode or agy)
         #[arg(long, default_value = "claude")]
         worker_cli: String,
 
@@ -1177,7 +1177,7 @@ pub enum FactoryCommands {
 
     /// Run the isolated supervisor/worker communication conformance probe
     /// Launched-agent skill + instruction parity conformance gate (cas-bd9d):
-    /// emit a machine-readable 4×2 (Claude/Codex/Grok/OpenCode × supervisor/worker) report
+    /// emit a machine-readable 5×2 (Claude/Codex/Grok/OpenCode/agy × supervisor/worker) report
     /// proving required skills/agents, effective role clauses, and tool prefix
     /// from the real launch configuration. Non-zero exit if any cell fails.
     Parity {

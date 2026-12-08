@@ -1,8 +1,8 @@
 //! Launched-agent skill + instruction parity conformance gate (cas-bd9d).
 //!
 //! This is the integration proof for the catalog-parity (cas-cc8c/cas-20f2) and
-//! role-instruction-injection (cas-0263) tasks. It builds a deterministic 4×2
-//! matrix — Claude / Codex / Grok / OpenCode × supervisor / worker — and, for each cell,
+//! role-instruction-injection (cas-0263) tasks. It builds a deterministic 5×2
+//! matrix — Claude / Codex / Grok / OpenCode / agy × supervisor / worker — and, for each cell,
 //! evaluates staged evidence drawn from the REAL launch configuration:
 //!
 //!   1. `catalog`             — every canonical required + general skill twin and
@@ -95,7 +95,7 @@ pub struct ParityCell {
     pub passed: bool,
 }
 
-/// The full 4×2 machine-readable parity report.
+/// The full 5×2 machine-readable parity report.
 #[derive(Debug, Clone, Serialize)]
 pub struct ParityReport {
     pub cells: Vec<ParityCell>,
@@ -387,14 +387,15 @@ fn rendered_surface_or_launch(
     }
 }
 
-/// Build the full 4×2 parity matrix report.
+/// Build the full 5×2 parity matrix report.
 pub fn run_parity_matrix() -> ParityReport {
-    let mut cells = Vec::with_capacity(8);
+    let mut cells = Vec::with_capacity(10);
     for harness in [
         SupervisorCli::Claude,
         SupervisorCli::Codex,
         SupervisorCli::Grok,
         SupervisorCli::OpenCode,
+        SupervisorCli::Agy,
     ] {
         for role in [ContractRole::Supervisor, ContractRole::Worker] {
             cells.push(evaluate_cell(harness, role));
@@ -680,15 +681,15 @@ mod tests {
         }
     }
 
-    /// AC-1/AC-2/AC-3: every one of the eight cells passes every stage against the
+    /// AC-1/AC-2/AC-3: every one of the ten cells passes every stage against the
     /// real launch configuration.
     #[test]
     fn parity_matrix_all_cells_pass_all_stages() {
         let report = run_parity_matrix();
         assert_eq!(
             report.cells.len(),
-            8,
-            "matrix must be 4 harnesses × 2 roles"
+            10,
+            "matrix must be 5 harnesses × 2 roles"
         );
         assert!(
             report.all_passed,

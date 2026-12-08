@@ -3958,6 +3958,9 @@ pub(crate) mod tests {
                 .find(|value| value.get("qa").is_some()).unwrap();
             assert_eq!(context["qa"]["rendered_surface"], true, "{name}");
             assert_eq!(context["qa"]["visual_evidence_present"], covered, "{name}");
+            // The verifier reads the receipt recorded after the worker's checklist, and the same journey rule.
+            assert_eq!(context["qa"]["batch_receipts"][0]["id"], receipt.id, "{name}");
+            assert!(input.contains(&format!("walk_journey_evidence={}", crate::qa_batch::production::JOURNEY_EVIDENCE_ID)), "{name}");
         }
     }
 

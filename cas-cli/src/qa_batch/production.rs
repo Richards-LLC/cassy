@@ -4,7 +4,7 @@ use crate::delivery_identity::{changed_paths, merged_tree};
 use crate::git_evidence::git_text;
 use crate::mcp::tools::core::task::lifecycle::close_ops::{resolve_task_commit_receipt_window, task_attribution, task_commit_identity};
 use crate::mcp::tools::core::task::repo_context;
-use crate::qa_evidence::{BATCH_SWEEP_FLAGS, BATCH_VISUAL_REPORT, BatchVisualCapture, batch_matrix, missing_frame, walk_state};
+use crate::qa_evidence::{BATCH_JOURNEY_REPORT, BATCH_SWEEP_FLAGS, BATCH_VISUAL_REPORT, BatchVisualCapture, batch_matrix, missing_frame, walk_state};
 use crate::qa_ledger::{Report, Verdict, evidence_cell_path};
 use crate::store::open_task_store;
 use cas_store::{ProductionCandidate, ProductionCarry};
@@ -119,6 +119,23 @@ fn asset_hash(repo: &Path, tree: &str) -> Option<String> {
     git_text(repo, &["ls-tree", "-d", "--object-only", tree, "--", COMMANDER_DIST])
 }
 
+/// The id of the one rule for a walk journey's evidence. The merge refusal, `cas qa ledger check`
+/// and the verifier's walk review all carry it as `walk_journey_evidence=<id>`, so they cannot drift
+/// into different forms; `Walk::validate` is the single place that enforces it.
+pub(crate) const JOURNEY_EVIDENCE_ID: &str = "native_or_sweep";
+
+/// The rule `JOURNEY_EVIDENCE_ID` names, in the words every surface shows a walker or verifier.
+pub(crate) fn journey_evidence_rule() -> String {
+    format!("walk_journey_evidence={JOURNEY_EVIDENCE_ID}: each walk_journeys entry is a PASS row whose id is the journey and \
+        whose evidence is a capture of that journey from one of two sources. NATIVE: the project's journey runner (journey-eval) \
+        run on this candidate into the ledger directory; its `{BATCH_JOURNEY_REPORT}` and `journeys/` captures record passing native \
+        tests, this build and the entry assets the base sweep observed (the runner serves from its own origin; the build binds it), \
+        and the capture's cell is the journey's page plus `[step-N]`. It is the only source for a journey that needs live hub \
+        state, which a mocked-HTTP sweep cannot reach. SWEEP: the journey's own `runVisualQa` call (the walk_matrix arrays; states \
+        step-1 to step-<the journey's registry steps>) into walk/<journey>/visual-qa on the same served origin and build as the \
+        base sweep. A base-sweep frame, a capture from another build, or a row whose id is another journey is not journey evidence.")
+}
+
 /// The required walk's build, asset identity, and evidence fields.
 fn requirements(head: &str, assets: Option<&str>, journeys: Option<&BTreeMap<String, usize>>) -> String {
     let journeys = match journeys {
@@ -131,7 +148,7 @@ fn requirements(head: &str, assets: Option<&str>, journeys: Option<&BTreeMap<Str
         Some(hash) => hash,
         None => "unresolved",
     };
-    format!("walk_build={head} walk_asset_hash={assets} walk_bundle={BATCH_VISUAL_REPORT} walk_sweep={} walk_matrix={} walk_journeys={journeys}",
+    format!("walk_build={head} walk_asset_hash={assets} walk_bundle={BATCH_VISUAL_REPORT} walk_sweep={} walk_matrix={} walk_journeys={journeys} walk_journey_evidence={JOURNEY_EVIDENCE_ID}",
         BATCH_SWEEP_FLAGS.replace(' ', ","), batch_matrix())
 }
 
@@ -219,7 +236,7 @@ impl Walk {
                 return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head} {required} — walk/{journey} ran on {}, the base sweep on {}", sweep.served, base.served));
             }
             if !passing_rows(&dir, report, &sweep.captures).contains(&journey.as_str()) {
-                return Err(refused(format!("journey {journey} needs a PASS row, id {journey}, citing a capture from its own sweep")));
+                return Err(refused(format!("journey {journey} has no PASS row with its own evidence. {}", journey_evidence_rule())));
             }
         }
         Ok(Some(ValidatedWalk { candidate, asset_hash, carry: self.carry }))
@@ -388,13 +405,11 @@ pub(crate) fn admit_scoped(
         staff the browser walk of this candidate as its own no-code QA task. Its ledger carries `build: {named}`; \
         the report of a sweep run with the walk_sweep flags against this build sits beside the ledger at walk_bundle, \
         holds a frame at every walk_matrix viewport in each scheme, and at least one row is a PASS row citing a capture from it. \
-        Each walk_journeys entry is swept by its own `runVisualQa` call (the walk_matrix arrays; journey states named \
-        step-1 to step-<the journey's registry steps>) into walk/<journey>/visual-qa on the same served origin and build, \
-        and is a PASS row whose id is the journey, citing a capture from that sweep. \
+        {} \
         `cas qa ledger check <ledger path> --task <the walk task>` applies these rules before publishing. Then record it: \
         `verification action=batch_receipt task_ids=<the walk's no-code QA task> staging_sha={named} \
         ledger_artifact_id=<ledger artifact> ledger_path=<ledger path> ledger_author=<who walked it>`",
-        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default()))
+        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule()))
 }
 
 /// Whether a published strict batch walk saw the rendered surface `source` has on `target`: a
@@ -421,6 +436,19 @@ pub(crate) fn covering_walk(
             && ledger.parent().zip(crate::qa_evidence::committer_time(repo, &receipt.staging_sha)).is_some_and(|(dir, not_before)|
                 crate::qa_evidence::batch_visual_evidence(dir, not_before, &receipt.staging_sha, Some(&walked.base_sha), repo, &qa.registry.path).is_ok())
     })
+}
+
+/// The batch receipts recorded for `task_id` so far. A walk worker cannot record its own, so the
+/// supervisor's lands after the worker wrote its checklist; the verifier reads this, not the checklist.
+pub(crate) fn task_receipts(root: &Path, task_id: &str) -> Vec<serde_json::Value> {
+    let Some(project) = crate::cloud::resolve_canonical_id(root) else { return Vec::new() };
+    cas_store::list_qa_batch_receipts(root, &project).unwrap_or_default().into_iter()
+        .filter(|receipt| receipt.task_heads.contains_key(task_id))
+        .map(|receipt| serde_json::json!({
+            "id": receipt.id, "staging_sha": receipt.staging_sha, "ledger_artifact_id": receipt.ledger_artifact_id,
+            "recorded_at": receipt.recorded_at, "recorded_by": receipt.recorder_agent_id,
+        }))
+        .collect()
 }
 
 /// GH #2831: a release walk is its own no-code task. Naming that task in a batch receipt

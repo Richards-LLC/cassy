@@ -1177,6 +1177,21 @@ jobs:
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') }}"
         uses: taiki-e/install-action@nextest
 
+      # cas-c27e: the single `cas` rustc peaks at 13-15 GB RSS here, and the
+      # hosted VM has 16 GB RAM + 3 GB swap. When the 19 GB runs out the VM stops
+      # answering the runner agent, which reports "The runner has received a
+      # shutdown signal" (exit 143): 3 kills in 2 days, runs 47725308264,
+      # 47822264111, 48020442253. A 16 GB swapfile moves the kill line past 35 GB;
+      # the compile pages out its cold part instead of dying.
+      - name: Add swap for the cas compile
+        if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') }}"
+        run: |
+          sudo fallocate -l 16G /swapfile-cas
+          sudo chmod 600 /swapfile-cas
+          sudo mkswap /swapfile-cas
+          sudo swapon --priority -2 /swapfile-cas
+          free -m
+
       # cas-da88: measure the archive build, both the selected one below and the
       # full one. A `cargo` shim runs `nextest archive` under `time -v` with
       # --timings and writes wall seconds, peak RSS and the slowest crates to

@@ -698,7 +698,15 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         # cas-bc38: the hosted 16 GB runner builds one rustc at a time so the two
         # cas lib compiles stop overlapping; the slot keeps its own, wider cap.
         self.assertEqual(archive['env']['CARGO_BUILD_JOBS'], '1')
-        shared = {k: v for k, v in archive['env'].items() if k != 'CARGO_BUILD_JOBS'}
+        # cas-c27e: the one cas rustc peaks at 13-15 GB, past the VM's 16 GB RAM +
+        # 3 GB swap; the VM died as "runner received a shutdown signal". Swap is
+        # on before any step that compiles, under the same conditions as them.
+        names = [step.get('name') for step in archive['steps']]
+        swap = next(step for step in archive['steps'] if step.get('name') == 'Add swap for the cas compile')
+        self.assertIn('swapon', swap['run'])
+        self.assertLess(names.index(swap['name']), min(names.index('Select affected suite tests'), names.index('Build full suite archive')))
+        self.assertEqual(swap['if'], build['if'].replace(" && steps.suite-select.outputs.scope != 'selected'", ''))
+        shared ={k: v for k, v in archive['env'].items() if k != 'CARGO_BUILD_JOBS'}
         self.assertEqual({k: heavy['env'][k] for k in shared}, shared)
         self.assertEqual(heavy['env']['CARGO_INCREMENTAL'], '1')
         self.assertLess(int(heavy['env']['CARGO_BUILD_JOBS']), 32)

@@ -1,10 +1,14 @@
 import visualPageCsp from "../../cas-cli/src/hub/visual_page_csp.txt?raw";
+import sceneWrapperScript from "../../cas-cli/src/hub/scene_wrapper.js?raw";
+import sceneWrapperTemplate from "../../cas-cli/src/hub/scene_wrapper.html?raw";
 import { createHash } from "./crypto-shim";
 
 // Same protocol, browser primitives. No Node globals or test runner at runtime.
 export const runtime: typeof import("../e2e/journeys/hub-double-runtime").runtime = {
   now: () => Date.now(),
   visualPageCsp: visualPageCsp.trim(),
+  sceneWrapperScript,
+  sceneWrapperTemplate,
   hash: (value) => createHash("sha256").update(value).digest("base64url"),
   async verifyInstallation(key, proof, transcript) {
     try {

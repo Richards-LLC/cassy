@@ -371,6 +371,28 @@ pub(super) async fn prepare_service(cas_root: std::path::PathBuf) -> anyhow::Res
         eprintln!("[Cassy] Failed to refresh managed Violet proxy config: {error}");
     }
 
+    // cas-1a9d: drop upstreams a `cas mcp add <name> --help` once registered
+    // (command a flag or URL scheme) so they stop failing to spawn.
+    #[cfg(feature = "mcp-proxy")]
+    for path in [
+        Some(project_proxy_path.clone()),
+        cmcp_core::config::Scope::User.config_path().ok(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        match cmcp_core::config::Config::purge_unspawnable_servers_file(&path) {
+            Ok(removed) if removed.is_empty() => {}
+            Ok(removed) => eprintln!(
+                "[Cassy] Removed {} upstream(s) whose command is a flag or URL scheme from {}: {}",
+                removed.len(),
+                path.display(),
+                removed.join(", ")
+            ),
+            Err(error) => eprintln!("[Cassy] Failed to clean {}: {error}", path.display()),
+        }
+    }
+
     // Load MCP proxy config from .cas/proxy.toml (project) and ~/.config/code-mode-mcp/config.toml (user)
     #[cfg(feature = "mcp-proxy")]
     let proxy = {

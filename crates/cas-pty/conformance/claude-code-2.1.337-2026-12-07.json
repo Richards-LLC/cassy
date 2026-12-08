@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "receipt_id": "claude-code-2.1.337-2026-12-07",
+  "harness": "claude-code",
+  "harness_version": "2.1.337",
+  "observed_default_harness_version": "2.1.337",
+  "validated_at": "2026-12-07",
+  "result": "pass",
+  "checklist": [
+    {
+      "id": "cli_version",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "Inside the worker, `claude --version` printed 2.1.337 (Claude Code) and CLAUDE_CODE_EXECPATH pointed at versions/2.1.337."
+    },
+    {
+      "id": "permission_bypass",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "Worker argv carried --dangerously-skip-permissions --permission-mode bypassPermissions; the session transcript recorded permissionMode bypassPermissions."
+    },
+    {
+      "id": "model_and_effort",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "Worker argv carried --model claude-sonnet-5-5 --effort xhigh; every assistant transcript record named claude-sonnet-5-5 and CAS_FACTORY_WORKER_EFFORT was xhigh."
+    },
+    {
+      "id": "worker_role_priming",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "The injected assignment named the Cassy worker role; the first turn called coordination whoami (Role: worker) and task mine (one assigned task)."
+    },
+    {
+      "id": "mcp_cas_root_turn",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "The root turn loaded the mcp__cas schemas through ToolSearch, then called coordination, task, memory, search, skill, rule and spec; every call returned and every PostToolUse hook exited 0."
+    },
+    {
+      "id": "mcp_cas_followup_turn",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "After a Stop and a reminder wake (UserPromptSubmit fired), the follow-up turn called coordination whoami and task mine again in the same session; both returned the same registration."
+    },
+    {
+      "id": "session_start_and_pre_tool_use_hooks",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "Session transcript attachments show SessionStart, PreToolUse:Bash, PostToolUse (Bash and every mcp__cas tool), UserPromptSubmit and Stop (`cas hook Stop`, exit 0, 2733 ms) all executing `cas hook <Event>` with exit code 0."
+    },
+    {
+      "id": "factory_identity_environment",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "The worker environment held CAS_AGENT_NAME=crisp-gopher-88, CAS_AGENT_ROLE=worker, CAS_FACTORY_MODE=1, CAS_FACTORY_WORKER_CLI=claude, CAS_FACTORY_WORKER_MODEL/EFFORT, CAS_ROOT and CLAUDE_PROJECT_DIR."
+    },
+    {
+      "id": "worktree_cwd",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "Bash pwd returned the assigned worktree and `coordination my_context` reported Worktree Binding OK on factory/crisp-gopher-88."
+    },
+    {
+      "id": "rules_only_canary",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "No synthetic canary was planted. The transcript `instructions` attachment listed the worktree CLAUDE.md and AGENTS.md (plus the user and parent CLAUDE.md files), and the SessionStart context carried rule-048 and rule-026, which the worker quoted back."
+    },
+    {
+      "id": "urgent_esc_interrupt_and_inject",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "The supervisor sent an urgent interrupt while a 170 s foreground Bash was running; the in-flight tool call was cancelled mid-run and the message surfaced in the same running turn. The worker continued its work without echoing the requested marker word, so the check covers cancel-and-deliver only, not a redirected reply."
+    },
+    {
+      "id": "guard_denies_write_outside_worktree",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "PreToolUse refused both a Write and a Bash redirect to a path outside the worktree (FACTORY WORKSPACE CONTRACT, H-29); no file was created."
+    },
+    {
+      "id": "guard_fails_closed_on_hook_error",
+      "required": false,
+      "status": "fail",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "`cas hook PreToolUse` fed garbage or empty stdin exits 1 with no deny output, and generated settings carry no onFailure, so Claude Code lets the tool run (a crashing guard fails open). The PreToolUse timeout is also written as 2000 in a field Claude reads as seconds. Not required here because the gap predates this version; the fix is tracked in cas-9c16 and should flip this check to required once merged."
+    },
+    {
+      "id": "delivery_loop_park_and_verifier",
+      "required": false,
+      "status": "pass",
+      "evidence_refs": [
+        "claude-delivery-loop-2026-12-07"
+      ],
+      "detail": "Live Claude deliveries cas-6582 (gentle-condor-68 tip 50fc95d55cc7) and cas-bdd1 (solid-panther-82 tip 0ec82f575e) each parked, held on automatic verifier dispatch (vdispatch-b855aeed5cbbed5e2c155e36a0d10548 / vdispatch-c7855b901f93d5f859242b6581fd2e6a; merge-receipts da3dc397-\u2026 / 5ba36798-\u2026), then merged to main (bdd1 merge commit 8c3f5c7159). Evidence staged under cas-d2f3 artifacts (park, merge-hold, merge receipts)."
+    },
+    {
+      "id": "cassy_skill_precedence_over_user_cloud",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "The cas-worker skill loaded from the account skills directory, but no cloud-synced skill collision fixture exists, so precedence is not proven."
+    },
+    {
+      "id": "mcp_auto_background_after_two_minutes",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": [
+        "live-worker-session"
+      ],
+      "detail": "No deterministic >2-minute mcp__cas delay fixture exists; no claim is made about CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS behavior."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "live-worker-session",
+      "kind": "live_session",
+      "reference": "task:cas-4e9c; path:/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-4e9c/LEDGER.md; transcript:/home/pippenz/.claude-daniel@petrastella.io/projects/-home-pippenz-Petrastella-cassy--cas-worktrees-crisp-gopher-88/02e70a2e-ed65-4948-9218-0d02d6f322bf.jsonl",
+      "summary": "Real Claude Code 2.1.337 factory worker (crisp-gopher-88, claude-sonnet-5-5, xhigh, bypassPermissions) exercised every Cassy function from inside its own session on 2026-12-07; the ledger records each PASS or FAIL."
+    },
+    {
+      "id": "claude-delivery-loop-2026-12-07",
+      "kind": "live_session",
+      "reference": "tasks:cas-6582,cas-bdd1; artifacts:/home/pippenz/.cas/artifacts/cassy-bbb8e75581403d3edc2689512df64eaf37780d70a032cb0d79850218dfada14a/cas-d2f3/; merge-receipts:da3dc397-2e72-415f-8870-42a116385aab,5ba36798-d517-46f9-a53c-5b8f4a33c1bf; vdispatch-b855aeed5cbbed5e2c155e36a0d10548,vdispatch-c7855b901f93d5f859242b6581fd2e6a",
+      "summary": "Claude factory workers gentle-condor-68 (cas-6582) and solid-panther-82 (cas-bdd1) parked on 2026-12-07, each received an automatic pre-merge verifier dispatch, and both deliveries merged to main."
+    }
+  ]
+}

@@ -6,6 +6,7 @@
  */
 import { colourwayPreference, COLOURWAYS, DEFAULT_COLOURWAY, isColourway, setColourway, setCustomTheme, type Colourway } from "./scheme";
 import { mountScene, type SceneLayer } from "./scene-layer";
+import type { FleetTask } from "./fleet-ops";
 import { paintThemeBackground, type ThemeLook } from "./theme-css";
 import { allowedProperty, customActive, ROLES, type Role, type ThemeProperties } from "./theme-paint";
 import { EASINGS, OVERLAYS, PACES, parseParts, parseSurface, partsCss, surfaceProperties, type PartsMap, type SurfaceMap } from "./theme-surface";
@@ -210,7 +211,45 @@ export class ThemeController {
   private scene?: SceneLayer;
   private scenePaused = false;
   private sceneRun = 0;
+  private sceneNeedsYou = 0;
+  private readonly sceneMerges = new Map<string, Map<string, { at: number; count: number }>>();
   constructor(private readonly host: ThemeHost) {}
+
+  setSceneNeedsYou(count: number): void {
+    this.sceneNeedsYou = count;
+    this.scene?.setNeedsYou(count);
+  }
+
+  /** The status producer's Git-backed epic receipt survives a child's close.
+   * Seed each epic silently; only a newer merge observed on this page is an event.
+   * Names, ids and timestamps stay here, outside the frame's fixed wire schema. */
+  observeSceneMerges(hub: string, epics: readonly Pick<FleetTask, "id" | "progress">[], tasks: readonly Pick<FleetTask, "id" | "delivery_state" | "epic_id">[]): void {
+    let landed = false;
+    const receipts = this.sceneMerges.get(hub) ?? new Map<string, { at: number; count: number }>();
+    const observe = (kind: "epic" | "task", id: string, at: number, count: number) => {
+      const key = JSON.stringify([kind, id]), previous = receipts.get(key);
+      if (previous !== undefined && (at > previous.at || count > previous.count)) landed = true;
+      receipts.delete(key);
+      receipts.set(key, { at: Math.max(previous?.at ?? 0, at), count: Math.max(previous?.count ?? 0, count) });
+    };
+    for (const epic of epics) {
+      const receipt = epic.progress?.last_merged_at;
+      if (receipt !== null && typeof receipt !== "string") continue; // An old daemon has no merge evidence.
+      const at = receipt === null ? 0 : instant(receipt);
+      if (!Number.isFinite(at)) continue;
+      const count = epic.progress?.merged;
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) continue;
+      observe("epic", epic.id, at, count);
+    }
+    // Standalone deliveries have the same Git-backed state but no epic receipt.
+    for (const task of tasks) if (!task.epic_id) observe("task", task.id, 0, task.delivery_state === "merged" ? 1 : 0);
+    this.sceneMerges.set(hub, receipts);
+    // Session snapshots on one machine interleave. Keep recent receipts across snapshots, bounded.
+    while (receipts.size > 512) receipts.delete(receipts.keys().next().value!);
+    const liveHubs = new Set(this.host.hubs());
+    for (const key of this.sceneMerges.keys()) if (!liveHubs.has(key)) this.sceneMerges.delete(key);
+    if (landed) this.scene?.mergeLanded();
+  }
 
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -234,6 +273,7 @@ export class ThemeController {
   }
 
   forget(hub: string): void {
+    this.sceneMerges.delete(hub);
     if (this.states.delete(hub)) this.settle();
   }
 
@@ -386,7 +426,7 @@ export class ThemeController {
     if (scene !== undefined) {
       void this.host.scene(hub, applied.id).then(url => {
         if (!url || this.sceneRun !== run) return;
-        this.scene = mountScene(url, { still: motion.pace === "still", onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
+        this.scene = mountScene(url, { still: motion.pace === "still", needsYou: this.sceneNeedsYou, onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
       }, () => undefined);
     }
     if (!background) return;

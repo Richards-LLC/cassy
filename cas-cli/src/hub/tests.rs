@@ -6238,7 +6238,7 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     // The scene's theme is now history, not current; a colourway has no scene.
     store.set(ThemeChoice::Colourway("moss".into()), Author::operator(), Intent::Manual, chrono::Utc::now()).unwrap();
     let colourway = ThemeChoice::Colourway("moss".into()).id();
-    let get = |path: String| f.app.clone().oneshot(Request::get(path).body(Body::empty()).unwrap());
+    let get = |path: String| f.app.clone().oneshot(Request::get(path).header("sec-fetch-dest", "iframe").body(Body::empty()).unwrap());
 
     let unsigned = f.app.clone().oneshot(Request::post(format!("/v1/theme/scene/{id}"))
         .header("origin", "https://controller.example").body(Body::empty()).unwrap()).await.unwrap();
@@ -6250,14 +6250,21 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     let (status, minted) = f.call("POST", &format!("/v1/theme/scene/{id}"), None).await;
     assert_eq!(status, StatusCode::OK);
     let url = minted["url"].as_str().unwrap().to_owned();
-    assert!(url.starts_with("/v1/scenes/") && url.ends_with(&format!("/{id}")) && url.len() > "/v1/scenes/".len() + 40, "{url}");
+    assert!(url.starts_with("/v1/scenes/") && url.ends_with(&format!("/{id}/wrapper")) && url.len() > "/v1/scenes/".len() + 40, "{url}");
 
-    let response = get(url.clone()).await.unwrap();
+    assert_eq!(f.app.clone().oneshot(Request::get(&url).body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::NOT_FOUND, "direct wrapper loads are refused");
+    let wrapper = get(url.clone()).await.unwrap();
+    assert_eq!(wrapper.status(), StatusCode::OK);
+    assert_eq!(wrapper.headers()["content-security-policy"], super::visual_pages::scene_wrapper_csp("https://controller.example"));
+    assert!(!wrapper.headers().contains_key("x-frame-options"));
+    assert_eq!(to_bytes(wrapper.into_body(), usize::MAX).await.unwrap(), super::visual_pages::scene_wrapper().as_bytes());
+    let scene_url = url.strip_suffix("wrapper").unwrap().to_owned() + "scene";
+    let response = get(scene_url.clone()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let headers = response.headers().clone();
     assert_eq!(
         headers["content-security-policy"],
-        "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example"
+        "sandbox allow-scripts; script-src 'unsafe-inline'; default-src 'none'; img-src data:; media-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors https://controller.example 'self'"
     );
     assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
     assert_eq!(headers["content-type"], "text/html; charset=utf-8");
@@ -6269,8 +6276,7 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     assert_eq!(to_bytes(response.into_body(), usize::MAX).await.unwrap(), b"<!doctype html><title>scene</title>".as_slice());
 
     // The ticket opens that scene alone, and no visual-reply page.
-    let ticket_root = url.strip_suffix(&id).unwrap().to_owned();
-    for path in [format!("{ticket_root}0000000000000000"), format!("{ticket_root}{colourway}"), url.replace("/v1/scenes/", "/v1/pages/"), format!("/v1/scenes/not-a-ticket/{id}")] {
+    for path in [url.replace(&id, "0000000000000000"), url.replace(&id, &colourway), url.replace("/v1/scenes/", "/v1/pages/"), format!("/v1/scenes/not-a-ticket/{id}/wrapper"), format!("/v1/scenes/not-a-ticket/{id}/scene")] {
         let response = get(path.clone()).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
         assert_eq!(response.headers()["x-frame-options"], "DENY", "{path}");
@@ -6278,7 +6284,9 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
 
     // Revoking the minting device closes the scene it opened.
     f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
-    assert_eq!(get(url).await.unwrap().status(), StatusCode::NOT_FOUND);
+    for path in [url, scene_url] {
+        assert_eq!(get(path).await.unwrap().status(), StatusCode::NOT_FOUND);
+    }
 }
 
 /// cas-3aff: a visual reply page opens only through a DPoP-minted ticket for

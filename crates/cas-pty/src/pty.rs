@@ -2246,7 +2246,7 @@ fn cas_binary_on_path(config: &PtyConfig) -> bool {
 /// further setup". A daemon started from a non-login shell inherits a `PATH`
 /// without it, so every worker paid an `export PATH=...` per session. Only
 /// prepends when the directory exists and is not already listed.
-fn push_local_bin_path_env(env: &mut Vec<(String, String)>) {
+pub(crate) fn push_local_bin_path_env(env: &mut Vec<(String, String)>) {
     let Some(home) = dirs::home_dir() else {
         return;
     };

@@ -8,7 +8,7 @@ use std::path::Path;
 /// Shared wording for the login-state exclusion already shown by picker labels.
 pub(crate) const LOGIN_UNAVAILABLE_REASON: &str = "not logged in or login unknown";
 
-const EXHAUSTION_MARKER: &str = ".cas-launch-exhausted-until";
+pub(crate) const EXHAUSTION_MARKER: &str = ".cas-launch-exhausted-until";
 
 pub(crate) fn mark_exhausted(folder: &Path, now: DateTime<Utc>) -> anyhow::Result<()> {
     crate::cli::integrate::fs::atomic_write(

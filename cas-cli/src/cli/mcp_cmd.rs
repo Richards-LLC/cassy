@@ -390,6 +390,11 @@ pub(crate) fn parse_add_args(raw: &[String]) -> Result<ParsedAdd> {
         other => anyhow::bail!("unknown transport \"{other}\". Use: http, stdio, or sse"),
     };
 
+    // cas-1a9d: `cas mcp add serve --help` reads `--help` as the command; refuse it.
+    if let Some(refusal) = server_config.refusal() {
+        anyhow::bail!(refusal);
+    }
+
     Ok(ParsedAdd {
         name,
         scope,
@@ -1298,6 +1303,11 @@ mod tests {
         .unwrap();
         assert!(matches!(sse.server_config, ServerConfig::Sse { .. }));
         assert!(parse_add_args(&[]).is_err());
+        // cas-1a9d: a trailing `--help` or a bare URL scheme is not a command.
+        for raw in [&["serve", "--help"][..], &["canva", "https", "--help"]] {
+            let raw: Vec<String> = raw.iter().map(|arg| arg.to_string()).collect();
+            assert!(parse_add_args(&raw).is_err(), "{raw:?} is refused");
+        }
     }
 
     /// cas-9f07: stdio `env` values are redacted by default; keys + command stay.

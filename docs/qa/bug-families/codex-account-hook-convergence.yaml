@@ -1,0 +1,4 @@
+title: Existing Codex account hooks converge before worker launch
+statement: Selected integrated accounts receive missing lifecycle handlers before trust registration, preserving custom hook definitions and positions without trusting them; project layers retain tool hooks only.
+tasks: [cas-a641]
+journeys: [FACTORY-SPAWN]

@@ -101,7 +101,8 @@
         "hooks": [
           {
             "command": "cas hook PreToolUse",
-            "timeout": 2000,
+            "onFailure": "block",
+            "timeout": 120,
             "type": "command"
           }
         ],

@@ -119,8 +119,6 @@ pub use factory::{AttachArgs, FactoryArgs, KillAllArgs, KillArgs};
 pub use hook::HookArgs;
 pub use hub::HubArgs;
 pub use init::InitArgs;
-#[cfg(test)]
-pub(crate) use init::build_cas_section;
 pub use limits::LimitsArgs;
 pub use list::ListArgs;
 pub use mcp_cmd::McpCommands;

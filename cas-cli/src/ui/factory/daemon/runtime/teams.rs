@@ -1045,7 +1045,8 @@ impl TeamsManager {
     /// /doctor on every CC version, regardless of #58441 state.
     ///
     /// Defaults mirror `cli/hook/config_gen.rs`: 2000ms timeout for every
-    /// command hook in this compact factory set.
+    /// command hook in this compact factory set, except the PreToolUse guard,
+    /// which fails closed (`pre_tool_guard_handler`).
     /// `PreToolUse` matcher covers the filesystem allow list plus
     /// intercept-only tools like `SendMessage` and `Agent`; those
     /// intercept-only tools are deliberately omitted from `permissions.allow`.
@@ -1061,11 +1062,9 @@ impl TeamsManager {
                 {
                     "matcher": matcher,
                     "hooks": [
-                        {
-                            "type": "command",
-                            "command": "cas hook PreToolUse",
-                            "timeout": 2000
-                        }
+                        crate::config::hooks::pre_tool_guard_handler(
+                            crate::config::hooks::PRE_TOOL_GUARD_TIMEOUT_SECS,
+                        )
                     ]
                 }
             ],
@@ -3469,6 +3468,10 @@ mod tests {
             assert_eq!(
                 pre_command, "cas hook PreToolUse",
                 "{role} PreToolUse must invoke `cas hook PreToolUse` via shell-form command"
+            );
+            assert_eq!(
+                pre["hooks"][0]["onFailure"], "block",
+                "{role} PreToolUse guard must fail closed (cas-9c16)"
             );
             let matcher = pre
                 .get("matcher")

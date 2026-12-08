@@ -8,3 +8,9 @@ export const sceneCsp = (pagePolicy: string, frameAncestor: string) => pagePolic
   .replace("sandbox;", "sandbox allow-scripts; script-src 'unsafe-inline';")
   .replaceAll(" 'self'", "")
   .replace("{frame_ancestor}", frameAncestor);
+
+export function sceneWrapperCsp(origin: string, scriptHash: string): string {
+  const hash = scriptHash.replaceAll("-", "+").replaceAll("_", "/");
+  const padded = hash.padEnd(Math.ceil(hash.length / 4) * 4, "=");
+  return `sandbox allow-scripts allow-same-origin; default-src 'none'; script-src 'sha256-${padded}'; style-src 'unsafe-inline'; connect-src 'none'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${origin}`;
+}

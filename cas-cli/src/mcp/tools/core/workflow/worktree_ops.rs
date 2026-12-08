@@ -2433,14 +2433,60 @@ impl CasCore {
         if local.as_deref() == Some(pushed.as_str()) {
             return Ok(None);
         }
-        if local.as_deref().is_some_and(|tip| !git.is_ancestor(tip, &pushed)) {
-            return Err(crate::gates::tag("G-59", format!("Local {branch} contains work absent from its pushed tip")));
+        if git.resolve_commit(&pushed).is_none() {
+            git.fetch_branch(branch).map_err(|error| format!("Cannot fetch {branch}: {error}"))?;
         }
         let checkouts = git.list_worktrees().map_err(|error| format!("Cannot inspect checkouts of {branch}: {error}"))?;
-        if let Some(checkout) = checkouts.iter().find(|checkout| checkout.branch.as_deref() == Some(branch) && checkout.path.exists()) {
-            return Err(crate::gates::tag("G-59", format!("Local {branch} is checked out at {}; pull the worker checkout before merging", checkout.path.display())));
+        let checkout = checkouts.iter()
+            .find(|checkout| checkout.branch.as_deref() == Some(branch) && checkout.path.exists())
+            .map(|checkout| checkout.path.as_path());
+        let local_only = local.as_deref().is_some_and(|tip| !git.is_ancestor(tip, &pushed));
+        // Only a parked delivery whose pushed tip is the approved one merges over a worker
+        // that kept working: its local-only commits and dirty files move to a side branch,
+        // and the worker is told. Any other mismatch still refuses.
+        let approved = task.status == cas_types::TaskStatus::AwaitingMerge
+            && task.deliverables.parked_branch.as_deref().is_none_or(|parked| parked == branch)
+            && task.deliverables.factory_branch_anchor.as_deref().is_none_or(|anchor| anchor == pushed);
+        if !approved {
+            if local_only {
+                return Err(crate::gates::tag("G-59", format!("Local {branch} contains work absent from its pushed tip")));
+            }
+            if let Some(path) = checkout {
+                return Err(crate::gates::tag("G-59", format!("Local {branch} is checked out at {}; pull the worker checkout before merging", path.display())));
+            }
         }
-        git.fetch_branch(branch).map_err(|error| format!("Cannot fetch {branch}: {error}"))?;
+        let dirty = match checkout {
+            Some(path) => git.classify_dirty_status(path)
+                .map(|dirty| dirty.is_blocked() || !dirty.warnings.is_empty())
+                .map_err(|error| format!("Cannot inspect {}: {error}", path.display()))?,
+            None => false,
+        };
+        if let Some(tip) = local.as_deref().filter(|_| local_only || dirty) {
+            let side = format!("preserved/{branch}-{}", &tip[..tip.len().min(8)]);
+            let preserved = (|| -> Result<(), String> {
+                match checkout {
+                    Some(path) => {
+                        run_git(path, &["switch", "-c", &side])?;
+                        if dirty {
+                            run_git(path, &["add", "-A"])?;
+                            run_git(path, &[
+                                "-c", "user.name=Cassy", "-c", "user.email=cassy@localhost",
+                                "commit", "-q", "--no-verify", "-m", &format!("Uncommitted work preserved from {branch}"),
+                            ])?;
+                        }
+                        Ok(())
+                    }
+                    None => run_git(repo, &["branch", &side, tip]),
+                }
+            })();
+            preserved.map_err(|error| crate::gates::tag("G-59", format!("Cannot preserve local {branch} work before merging: {error}. No merge was attempted.")))?;
+            self.tell_worker_of_preserved_work(task, branch, &side, &pushed, git.commits_behind(&pushed, tip).unwrap_or(0), dirty);
+        } else if let Some(path) = checkout {
+            // Behind and clean: nothing local to keep; the worker checkout follows the pushed tip.
+            run_git(path, &["merge", "--ff-only", "-q", &pushed])
+                .map_err(|error| format!("Cannot fast-forward {}: {error}", path.display()))?;
+            return Ok(None);
+        }
         let expected = local.unwrap_or_else(|| "0".repeat(40));
         let output = std::process::Command::new("git")
             .args(["update-ref", &format!("refs/heads/{branch}"), &pushed, &expected])
@@ -2451,6 +2497,46 @@ impl CasCore {
             return Err(format!("Cannot advance {branch}: {}", String::from_utf8_lossy(&output.stderr).trim()));
         }
         Ok(None)
+    }
+
+    /// Best effort: the preserving move already succeeded, so a lost notice must not stop the merge.
+    fn tell_worker_of_preserved_work(
+        &self,
+        task: &cas_types::Task,
+        branch: &str,
+        side: &str,
+        pushed: &str,
+        commits: u32,
+        dirty: bool,
+    ) {
+        let Some(identity) = task.assignee.as_deref() else { return };
+        let agent = self.open_agent_store().ok()
+            .and_then(|agents| crate::mcp::tools::core::task::resolve_agent_identity(agents.as_ref(), identity));
+        let name = agent.as_ref().map(|agent| agent.name.clone())
+            .unwrap_or_else(|| identity.strip_prefix("factory/").unwrap_or(identity).to_string());
+        let held = match (commits, dirty) {
+            (0, _) => "uncommitted files".to_string(),
+            (n, false) => format!("{n} local commit(s)"),
+            (n, true) => format!("{n} local commit(s) and uncommitted files"),
+        };
+        let text = format!(
+            "Task {} merges from its pushed, approved tip {pushed}. Your local {branch} held {held} beyond it, so Cassy moved them to {side} and switched your checkout there; nothing was lost. {branch} now matches the pushed tip. Start your next work from the merged target and cherry-pick from {side} if you still need it.",
+            task.id,
+        );
+        if let Ok(queue) = crate::store::open_prompt_queue_store(&self.cas_root) {
+            let session = agent.as_ref().and_then(|agent| agent.factory_session.as_deref());
+            let _ = queue.enqueue_with_summary("cas", &name, &text, session, Some("Local work moved to a side branch"));
+        }
+    }
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    let output = std::process::Command::new("git").args(args).current_dir(dir).output()
+        .map_err(|error| format!("git {}: {error}", args.join(" ")))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&output.stderr).trim()))
     }
 }
 
@@ -8888,10 +8974,6 @@ mod cas_6b42_peer_delivery_tests {
         }
         git(&repo, &["update-ref", "refs/heads/factory/worker", "main"]);
         std::fs::write(repo.join("unsaved"), "keep").unwrap();
-        let refusal = core.parked_merge_source_for_task(&repo, "factory/worker", &task, None).unwrap_err();
-        assert!(crate::gates::codes_in(&refusal).contains(&"G-59"));
-        assert_eq!(std::fs::read(repo.join("unsaved")).unwrap(), b"keep");
-        assert_eq!(git(&repo, &["rev-parse", "factory/worker"]), git(&repo, &["rev-parse", "main"]));
         git(&repo, &["checkout", "--detach", &tip]);
         for missing in [false, true] {
             if missing {
@@ -8901,6 +8983,60 @@ mod cas_6b42_peer_delivery_tests {
             assert_eq!(git(&repo, &["rev-parse", "factory/worker"]), tip);
             assert_eq!(std::fs::read(repo.join("unsaved")).unwrap(), b"keep");
         }
+    }
+
+    /// cas-a13b: a worker that kept working while parked (commits ahead of the pushed
+    /// tip, tracked and untracked files unsaved) must not refuse the approved merge.
+    #[test]
+    fn approved_tip_merges_over_a_worker_checkout_that_kept_working_cas_a13b() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let (origin, repo, checkout) = (dir.path().join("origin.git"), dir.path().join("lead"), dir.path().join("worker"));
+        std::fs::create_dir(&repo).unwrap();
+        git(dir.path(), &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+        std::fs::write(repo.join("feature"), "base").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-qm", "base"]);
+        git(&repo, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(&repo, &["push", "-q", "origin", "main"]);
+        git(&repo, &["worktree", "add", "-qb", "factory/worker", checkout.to_str().unwrap()]);
+        std::fs::write(checkout.join("feature"), "delivery").unwrap();
+        git(&checkout, &["commit", "-qam", "delivery"]);
+        git(&checkout, &["push", "-q", "origin", "factory/worker"]);
+        let pushed = git(&checkout, &["rev-parse", "HEAD"]);
+        for extra in ["one", "two"] {
+            std::fs::write(checkout.join(extra), extra).unwrap();
+            git(&checkout, &["add", extra]);
+            git(&checkout, &["commit", "-qm", extra]);
+        }
+        let local = git(&checkout, &["rev-parse", "HEAD"]);
+        std::fs::write(checkout.join("feature"), "edited").unwrap();
+        std::fs::write(checkout.join("notes"), "scratch").unwrap();
+
+        let root = crate::store::init_cas_dir(&repo).unwrap();
+        env.set("CAS_ROOT", &root);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.open_agent_store().unwrap()
+            .register(&Agent::new_with_role("worker-id".into(), "worker".into(), AgentRole::Worker)).unwrap();
+        let mut task = Task::new("cas-a13b".into(), "Parked delivery".into());
+        task.status = TaskStatus::AwaitingMerge;
+        task.assignee = Some("worker".into());
+        task.deliverables.parked_branch = Some("factory/worker".into());
+        task.deliverables.factory_branch_anchor = Some(pushed.clone());
+
+        assert_eq!(core.parked_merge_source_for_task(&repo, "factory/worker", &task, None), Ok(None));
+
+        let side = format!("preserved/factory/worker-{}", &local[..8]);
+        assert_eq!(git(&repo, &["rev-parse", "factory/worker"]), pushed);
+        assert_eq!(git(&checkout, &["branch", "--show-current"]), side);
+        assert_eq!(git(&repo, &["rev-parse", &format!("{side}~1")]), local);
+        assert_eq!(git(&repo, &["show", &format!("{side}:feature")]), "edited");
+        assert_eq!(git(&repo, &["show", &format!("{side}:notes")]), "scratch");
+        assert_eq!(git(&checkout, &["status", "--porcelain"]), "");
+        let told = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap();
+        assert!(told.iter().any(|prompt| prompt.target == "worker" && prompt.prompt.contains(&side)), "{told:?}");
     }
 
     /// cas-06f53, replaying cas-6a3e at 8:08 PM ET Nov 7: the pre-merge path
@@ -9296,11 +9432,6 @@ mod cas_6b42_peer_delivery_tests {
             )).unwrap();
             let merge = || core.worktree_merge(branch, false, Some(&task.id), false, None, false, None);
             let target_before = git(&repo, &["rev-parse", "main"]);
-            git(&repo, &["worktree", "add", "-q", checkout.to_str().unwrap(), branch]);
-            let private = merge().await.expect_err("a live checkout with unpublished work must refuse");
-            assert_eq!(private.code, rmcp::model::ErrorCode::INVALID_PARAMS);
-            assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), local);
-            git(&repo, &["worktree", "remove", checkout.to_str().unwrap()]);
             git(&repo, &["branch", "-D", branch]);
 
             std::fs::write(publisher.join("startup.rs"), "unparked remote change\n").unwrap();

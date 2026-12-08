@@ -980,18 +980,28 @@ jobs:
   # six, so a queue run fits GitHub Free's 20 concurrent hosted jobs; each
   # half stays shorter than the suite archive + shard critical path. They run
   # only when Commander inputs change (scripts/classify-web-inputs.py).
+  # cas-614f: an epic's integration commits reach main through a pull request
+  # that no factory push validated, so main's push was the first run to walk
+  # its journeys. A same-repository pull request into main runs them here too,
+  # except a release PR (admitted by its validated main base) and a factory
+  # branch (its lane push already walked the same commit).
   fast-validation-journeys:
     name: Fast Validation — Commander journeys ${{ matrix.shard }}/2
     if: >-
       needs.ci-diff.outputs.class != 'docs-only'
       && needs.ci-diff.outputs.journeys-check-needed == 'true'
-      && needs.ci-diff.outputs.run-fast-validation == 'true'
+      && ((github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.base_ref == github.event.repository.default_branch
+      && !startsWith(github.head_ref, 'release/v')
+      && !startsWith(github.head_ref, 'factory/'))
+      || (needs.ci-diff.outputs.run-fast-validation == 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
       || github.event_name == 'merge_group'
       || (github.event_name == 'push'
       && (github.ref == 'refs/heads/main'
       || startsWith(github.ref, 'refs/heads/factory/')
-      || startsWith(github.ref, 'refs/tags/'))))
+      || startsWith(github.ref, 'refs/tags/'))))))
     needs: [ci-diff]
     permissions:
       contents: read
@@ -1764,6 +1774,18 @@ jobs:
           path: target/queue-flake-receipts/publication.json
           if-no-files-found: ignore
 
+      # cas-614f: a pull request runs no other lane, so a red journeys lane is
+      # the only thing that can fail its Fast Validation.
+      - name: Require the Commander journeys on a pull request
+        if: always() && github.event_name == 'pull_request'
+        env:
+          JOURNEYS: ${{ needs.fast-validation-journeys.result }}
+        run: |
+          case "$JOURNEYS" in
+            success|skipped) ;;
+            *) echo "::error title=Fast Validation::Commander journeys lane is $JOURNEYS"; exit 1 ;;
+          esac
+
       - name: Require selected script suites
         if: always()
         env:
@@ -1793,7 +1815,7 @@ jobs:
           CI_DIFF: ${{ needs.ci-diff.result }}
         run: |
           test "$CI_DIFF" = success
-          echo "Not a release PR: Fast Validation validates nothing here; main's run validates the merged tree."
+          echo "Not a release PR: Fast Validation validates only the Commander journeys here; main's run validates the merged tree."
 
       # cas-3169: a release PR changes only release files, so its code is the
       # main commit it was cut from. It passes only when that commit's own main

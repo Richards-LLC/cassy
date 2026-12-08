@@ -105,6 +105,15 @@
         "live-linux-worker"
       ],
       "detail": "Hook configured in both effective layers; no independent native firing receipt obtained. Configuration alone is not execution proof."
+    },
+    {
+      "id": "interruption_resume_approval_continuity",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": [
+        "native-interruption-attempt"
+      ],
+      "detail": "Owned unavailable result (cas-bc7c), approved by supervisor message 4313861. Codex 0.174.0 ran two held-tool probes to completion without observed native cancellation. Self-interrupt was refused by worker routing; the supervisor arm notification remained enqueued with zero delivery attempts after 123 seconds. No urgent marker or turn_aborted was captured. Matching never/danger-full-access settings across normal turns do not prove interrupted resume approval continuity; interrupts parity remains Gap(\"cas-bc7c\"). This is an evidence gap, not a reproduced interruption runtime failure."
     }
   ],
   "evidence": [
@@ -113,6 +122,12 @@
       "kind": "live_test",
       "reference": "task:cas-956b; session:codex-sharp-hound-17-90582917-840a-48d1-94e4-7258373340a3; artifacts:cas-956b/LEDGER.md; baseline:art-c2923d00",
       "summary": "Fresh Linux Codex 0.174.0 worker reran all seven conformance areas against the installed Cassy runtime. Two failures reproduced and linked to cas-a641/cas-2290; incomplete hook/guard/delivery proof is explicitly not covered. Task-requested 0.166.0 and prior macOS 0.172.0 are not the version tested. No cargo build/test suite run; CI owns Rust execution."
+    },
+    {
+      "id": "native-interruption-attempt",
+      "kind": "live_test",
+      "reference": "task:cas-bc7c; session:codex-zen-jaguar-45-d62305d6-346b-4aff-84f0-4a8365331a87; native-thread:01a25306-a3ba-78e0-a992-721f20d7b930; artifact:art-52cc136f (INTERRUPTION.json); initial-attempt:art-0f226a5d",
+      "summary": "Installed and native rollout version 0.174.0 confirmed. Marker BC7C_NATIVE_RESUME_20261207 armed at 7:29:34 PM ET on 2026-12-07; the 110-second held tool exited 0 normally. Sanitized native turn events record no abort; interruption/resume remains not covered and owned by cas-bc7c."
     }
   ]
 }

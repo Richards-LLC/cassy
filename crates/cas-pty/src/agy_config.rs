@@ -6,7 +6,8 @@
 //! those shared files and leaves every other key alone:
 //!
 //! - the `cas` hook group (PreToolUse, PostToolUse, SessionStart, Stop), each
-//!   command `CAS_HOOK_HARNESS=agy cas hook <Event>`;
+//!   command `CAS_HOOK_HARNESS=agy cas hook <Event>`; PreToolUse alone runs
+//!   inside a fail-closed wrapper ([`pre_tool_command`]);
 //! - the `cas` MCP server (`cas serve`, eager so tools are `mcp_cas_<tool>`).
 //!
 //! A global hooks file is used because it is the one location measured to load
@@ -45,21 +46,53 @@ pub fn agy_state_dir() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".gemini").join("antigravity-cli"))
 }
 
+/// How long the PreToolUse wrapper waits for `cas` before it refuses the call.
+/// It must stay below the hook `timeout` agy enforces (units measured as
+/// seconds under agy 1.5.26: a 1 s timeout killed a 4 s hook, a 10 s one let a
+/// 2 s hook deny), because agy kills a timed-out hook's whole process group and
+/// since 1.5.25 lets the call run when that happens.
+const PRE_TOOL_WATCHDOG_SECS: u64 = 90;
+
+const GUARD_UNAVAILABLE_DENY: &str = r#"{"decision":"deny","reason":"Cassy guard unavailable: cas hook PreToolUse did not answer (missing binary, crash, timeout or unparseable reply), so this tool call was refused. Retry; if it keeps failing the operator must repair the cas install."}"#;
+
+/// The PreToolUse hook command, which refuses the call whenever the guard
+/// cannot answer.
+///
+/// agy 1.5.25+ lets a call run when a user `PreToolUse` hook is missing, times
+/// out (default 30 s), prints invalid JSON or an unknown decision, and only an
+/// exit 0 with `{"decision":"deny"}` blocks one. So the guard is not the hook:
+/// `sh` runs `cas hook PreToolUse` under a `watchdog_secs` limit (`timeout`,
+/// else `perl alarm`; with neither the call is refused), passes agy's JSON on
+/// stdin, and prints `cas`'s reply only when it carries a `"decision"`. A
+/// missing binary, a crash, a hang or a reply without one prints the deny
+/// instead. The wrapper only needs `sh`, so it does not depend on `cas`
+/// surviving, but it cannot cover `sh` itself being killed or agy not loading
+/// the hook file.
+fn pre_tool_command(watchdog_secs: u64) -> String {
+    format!(
+        "g() {{ if command -v timeout >/dev/null 2>&1; then timeout -k 2 {watchdog_secs} \"$@\"; \
+         else perl -e 'alarm {watchdog_secs}; exec @ARGV' \"$@\"; fi; }}; \
+         CAS_HOOK_HARNESS=agy; export CAS_HOOK_HARNESS; out=$(g cas hook PreToolUse); \
+         case $out in *'\"decision\"'*) printf '%s\\n' \"$out\";; *) printf '%s\\n' '{GUARD_UNAVAILABLE_DENY}';; esac; exit 0"
+    )
+}
+
 fn command(event: &str) -> Value {
     json!({ "type": "command", "command": format!("CAS_HOOK_HARNESS=agy cas hook {event}") })
 }
 
 /// Tool events nest handlers under a matcher; the others are flat handlers.
-fn matched(event: &str) -> Value {
-    let mut handler = command(event);
+fn matched(mut handler: Value) -> Value {
     handler["timeout"] = CODEX_PRE_TOOL_TIMEOUT_SECS.into();
     json!([{ "matcher": "*", "hooks": [handler] }])
 }
 
 fn cas_hook_group() -> Value {
+    let pre_tool =
+        json!({ "type": "command", "command": pre_tool_command(PRE_TOOL_WATCHDOG_SECS) });
     json!({
-        "PreToolUse": matched("PreToolUse"),
-        "PostToolUse": matched("PostToolUse"),
+        "PreToolUse": matched(pre_tool),
+        "PostToolUse": matched(command("PostToolUse")),
         "SessionStart": [command("SessionStart")],
         "Stop": [command("Stop")],
     })
@@ -199,10 +232,16 @@ pub fn ensure_agy_workspace_ready_in(state_dir: &Path, workspace: &Path) -> io::
             .entry("trustedWorkspaces")
             .or_insert_with(|| Value::Array(Vec::new()));
         let Some(list) = list.as_array_mut() else {
-            return Err(invalid(&settings_path, "has a trustedWorkspaces that is not a list"));
+            return Err(invalid(
+                &settings_path,
+                "has a trustedWorkspaces that is not a list",
+            ));
         };
         for spelling in workspace_spellings(workspace) {
-            if !list.iter().any(|entry| entry.as_str() == Some(spelling.as_str())) {
+            if !list
+                .iter()
+                .any(|entry| entry.as_str() == Some(spelling.as_str()))
+            {
                 list.push(Value::String(spelling));
                 trust_changed = true;
             }
@@ -247,7 +286,11 @@ mod tests {
         assert_eq!(hooks["mine"]["Stop"][0]["command"], "x");
         assert_eq!(
             hooks["cas"]["PreToolUse"][0]["hooks"][0]["command"],
-            "CAS_HOOK_HARNESS=agy cas hook PreToolUse"
+            pre_tool_command(PRE_TOOL_WATCHDOG_SECS)
+        );
+        assert_eq!(
+            hooks["cas"]["PreToolUse"][0]["hooks"][0]["timeout"],
+            CODEX_PRE_TOOL_TIMEOUT_SECS
         );
         assert_eq!(
             hooks["cas"]["Stop"][0]["command"],
@@ -256,6 +299,30 @@ mod tests {
         let mcp: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
         assert_eq!(mcp["mcpServers"]["other"]["command"], "o");
         assert_eq!(mcp["mcpServers"]["cas"]["args"][0], "serve");
+    }
+
+    #[test]
+    fn an_install_from_before_the_fail_closed_wrapper_is_upgraded() {
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = dir.path().join("hooks.json");
+        std::fs::write(
+            &hooks,
+            r#"{"cas":{"PreToolUse":[{"matcher":"*","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=agy cas hook PreToolUse","timeout":120}]}]}}"#,
+        )
+        .unwrap();
+        assert!(ensure_agy_cas_config_in(dir.path()).unwrap());
+        let hooks: Value = serde_json::from_str(&std::fs::read_to_string(hooks).unwrap()).unwrap();
+        assert_eq!(
+            hooks["cas"]["PreToolUse"][0]["hooks"][0]["command"],
+            pre_tool_command(PRE_TOOL_WATCHDOG_SECS)
+        );
+    }
+
+    #[test]
+    fn the_wrapper_gives_up_before_agy_kills_the_hook_and_lets_the_call_run() {
+        // agy's own timeout is CODEX_PRE_TOOL_TIMEOUT_SECS; the wrapper needs the
+        // watchdog plus the `timeout -k` grace to finish first.
+        assert!(PRE_TOOL_WATCHDOG_SECS + 2 < CODEX_PRE_TOOL_TIMEOUT_SECS);
     }
 
     #[test]
@@ -299,5 +366,166 @@ mod tests {
         for flag in ONBOARDING_FLAGS {
             assert_eq!(onboarding[flag], true, "{flag}");
         }
+    }
+
+    /// Run the generated PreToolUse command under `sh -c` the way agy does,
+    /// with a PATH that holds only `path`, and return its stdout, exit code and
+    /// wall time.
+    #[cfg(unix)]
+    fn run_guard(path: &Path, watchdog_secs: u64) -> (String, Option<i32>, std::time::Duration) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let started = std::time::Instant::now();
+        let mut child = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(pre_tool_command(watchdog_secs))
+            .env_clear()
+            .env("PATH", path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(br#"{"toolCall":{"name":"run_command"}}"#);
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            output.status.code(),
+            started.elapsed(),
+        )
+    }
+
+    /// A bin directory holding symlinks to the named host tools and, when
+    /// given, a `cas` script with that body.
+    #[cfg(unix)]
+    fn guard_bin(tools: &[&str], cas_body: Option<&str>) -> Option<tempfile::TempDir> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let host = std::env::var_os("PATH").unwrap_or_default();
+        for tool in tools {
+            let found = std::env::split_paths(&host)
+                .map(|entry| entry.join(tool))
+                .find(|candidate| candidate.is_file())?;
+            symlink(found, dir.path().join(tool)).unwrap();
+        }
+        if let Some(body) = cas_body {
+            let cas = dir.path().join("cas");
+            std::fs::write(&cas, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&cas, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Some(dir)
+    }
+
+    #[cfg(unix)]
+    fn assert_refused(stdout: &str, code: Option<i32>) {
+        let reply: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|error| {
+            panic!("the refusal must be one JSON line, got {stdout:?}: {error}")
+        });
+        assert_eq!(reply["decision"], "deny", "{stdout}");
+        assert!(
+            reply["reason"]
+                .as_str()
+                .unwrap()
+                .contains("Cassy guard unavailable"),
+            "{stdout}"
+        );
+        assert_eq!(code, Some(0), "agy only honours a deny on exit 0");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_wrapper_hands_agys_payload_to_cas_and_passes_its_answer_through() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let body = format!(
+            "read -r payload; printf '%s' \"$payload\" > '{}'; \
+             echo \"harness=$CAS_HOOK_HARNESS\" >> '{}'; \
+             echo '{{\"decision\":\"deny\",\"reason\":\"gate says no\"}}'; exit 2",
+            log.path().display(),
+            log.path().display()
+        );
+        let bin = guard_bin(&["timeout"], Some(&body)).expect("host has timeout");
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        assert_eq!(
+            serde_json::from_str::<Value>(stdout.trim()).unwrap(),
+            json!({"decision": "deny", "reason": "gate says no"})
+        );
+        assert_eq!(code, Some(0));
+        let seen = std::fs::read_to_string(log.path()).unwrap();
+        assert!(
+            seen.contains(r#"{"toolCall":{"name":"run_command"}}"#),
+            "{seen}"
+        );
+        assert!(seen.contains("harness=agy"), "{seen}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_allow_from_cas_still_allows() {
+        let bin = guard_bin(&["timeout"], Some(r#"echo '{"decision":"allow"}'"#))
+            .expect("host has timeout");
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        assert_eq!(stdout.trim(), r#"{"decision":"allow"}"#);
+        assert_eq!(code, Some(0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_cas_binary_refuses_the_call() {
+        let bin = guard_bin(&["timeout"], None).expect("host has timeout");
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        assert_refused(&stdout, code);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_crashing_cas_refuses_the_call() {
+        let bin = guard_bin(
+            &["timeout"],
+            Some("echo thread main panicked >&2; exit 101"),
+        )
+        .expect("host has timeout");
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        assert_refused(&stdout, code);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cas_reply_that_carries_no_decision_refuses_the_call() {
+        let bin = guard_bin(&["timeout"], Some("echo not json at all")).expect("host has timeout");
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        assert_refused(&stdout, code);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_cas_is_cut_off_by_the_watchdog_and_the_call_is_refused() {
+        let bin = guard_bin(&["timeout", "sleep"], Some("exec sleep 60"))
+            .expect("host has timeout and sleep");
+        let (stdout, code, elapsed) = run_guard(bin.path(), 1);
+        assert_refused(&stdout, code);
+        assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_timeout_the_perl_alarm_still_cuts_a_hung_cas_off() {
+        let Some(bin) = guard_bin(&["perl", "sleep"], Some("exec sleep 60")) else {
+            return; // no perl on this host: the next test covers the no-watchdog case
+        };
+        let (stdout, code, elapsed) = run_guard(bin.path(), 1);
+        assert_refused(&stdout, code);
+        assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_no_way_to_bound_cas_the_call_is_refused_rather_than_left_unguarded() {
+        let bin = guard_bin(&[], Some(r#"echo '{"decision":"allow"}'"#)).unwrap();
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        assert_refused(&stdout, code);
     }
 }

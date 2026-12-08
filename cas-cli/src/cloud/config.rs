@@ -590,9 +590,10 @@ pub fn derive_canonical_id_from_git_remote(cas_root: &Path) -> Option<String> {
 }
 
 /// Read the configured `origin` URL, whether or not it is one of the
-/// host/owner/repository forms Cassy can use as a cloud identity.
+/// host/owner/repository forms Cassy can use as a cloud identity. A hook
+/// process asks this once per project ([`crate::git_memo`]).
 pub fn git_origin_url(cas_root: &Path) -> Option<String> {
-    use std::process::Command;
+    use crate::git_memo::{self, Probe};
 
     // Git searches parent directories. A nested folder must not borrow its
     // parent's origin when it has no repository of its own.
@@ -601,17 +602,19 @@ pub fn git_origin_url(cas_root: &Path) -> Option<String> {
     } else {
         cas_root
     };
-    let top = Command::new("git")
-        .arg("-C")
-        .arg(project)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !top.status.success() {
-        return None;
+    if let Some(known) = git_memo::get(Probe::OriginUrl, project) {
+        return known;
     }
-    let top = String::from_utf8(top.stdout).ok()?;
-    if Path::new(top.trim()).canonicalize().ok()? != project.canonicalize().ok()? {
+    let found = read_git_origin_url(cas_root, project);
+    git_memo::put(Probe::OriginUrl, project, found.clone());
+    found
+}
+
+fn read_git_origin_url(cas_root: &Path, project: &Path) -> Option<String> {
+    use std::process::Command;
+
+    let top = crate::worktree::GitOperations::detect_repo_root(project).ok()?;
+    if top.canonicalize().ok()? != project.canonicalize().ok()? {
         return None;
     }
 

@@ -24,7 +24,7 @@ const OVERLAP: chrono::Duration = chrono::Duration::minutes(5);
 const DRAFT: &[&str] = &["draft"];
 /// Marks a task sync blocked because its item is a Draft; sync lifts only
 /// this hold, never a block someone else set.
-const DRAFT_HOLD: &str = "fixy-draft";
+const DRAFT_HOLD: &str = cas_store::FIXY_DRAFT_HOLD;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mapping {

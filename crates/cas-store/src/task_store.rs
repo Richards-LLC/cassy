@@ -45,6 +45,10 @@ static TASK_SCHEMA_DDL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
     TASK_SCHEMA.replacen(TASK_REVISION_BACKFILL, "", 1)
 });
 
+/// Label `cas fixy sync` puts on a task it blocked because its item is a
+/// Fixy Draft. A task carrying it is never ready.
+pub const FIXY_DRAFT_HOLD: &str = "fixy-draft";
+
 pub const TASK_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS tasks (
     id TEXT PRIMARY KEY,
@@ -1807,7 +1811,8 @@ impl TaskStore for SqliteTaskStore {
 
         // Ready = open tasks, plus tasks projected Blocked by an open `blocks`
         // edge because those remain startable for parallel preparation. An
-        // explicit `requires-start` edge is still a hard start gate.
+        // explicit `requires-start` edge is still a hard start gate, and a
+        // Fixy Draft hold keeps a task out whatever its edges say.
         let mut stmt = conn.prepare_cached(
             "SELECT t.id, t.title, t.description, t.design, t.acceptance_criteria, t.notes,
              t.status, t.priority, t.task_type, t.assignee, t.labels, t.created_at, t.updated_at,
@@ -1834,11 +1839,12 @@ impl TaskStore for SqliteTaskStore {
                  AND external.resolution_state != 'resolved'
                  AND external.suppressed_at IS NULL
              )
+             AND NOT EXISTS (SELECT 1 FROM json_each(t.labels) WHERE value = ?1)
              ORDER BY t.priority, t.created_at DESC",
         )?;
 
         let tasks = stmt
-            .query_map([], Self::task_from_row)?
+            .query_map([FIXY_DRAFT_HOLD], Self::task_from_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         Ok(tasks)

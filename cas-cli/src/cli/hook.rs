@@ -324,7 +324,8 @@ fn execute_event(event: &str, cli: &Cli) -> anyhow::Result<()> {
 
     // agy reads its own reply shape and blocks only on exit 0 plus `deny`.
     if agy_adapter::is_agy() {
-        println!("{}", agy_adapter::project_output(event, &output));
+        let sealed = std::env::var_os(cas_pty::PRE_TOOL_SEAL_ENV).is_some();
+        println!("{}", agy_adapter::printable_output(event, &output, sealed));
         return Ok(());
     }
 

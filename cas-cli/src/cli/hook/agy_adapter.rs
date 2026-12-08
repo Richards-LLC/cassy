@@ -163,6 +163,19 @@ pub(super) fn project_output(event: &str, output: &HookOutput) -> Value {
     }
 }
 
+/// What `cas hook <event>` prints for agy: the JSON agy reads, except that a
+/// PreToolUse run by the fail-closed wrapper (`sealed`) also carries its byte
+/// count on a second line, so the wrapper can tell a whole reply from one cut
+/// short.
+pub(super) fn printable_output(event: &str, output: &HookOutput, sealed: bool) -> String {
+    let json = project_output(event, output).to_string();
+    if sealed && event == "PreToolUse" {
+        cas_pty::seal_pre_tool_reply(&json)
+    } else {
+        json
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +269,31 @@ mod tests {
             assert_eq!(input.tool_name.as_deref(), Some("mcp__cas__task"));
             assert_eq!(input.tool_input.unwrap()["action"], "close");
         }
+    }
+
+    #[test]
+    fn a_pre_tool_reply_under_the_wrapper_is_the_json_then_its_byte_count() {
+        let deny = HookOutput {
+            decision: Some("block".into()),
+            reason: Some("no — café".into()),
+            ..HookOutput::default()
+        };
+        let json = project_output("PreToolUse", &deny).to_string();
+        assert!(json.starts_with(r#"{"decision":""#), "{json}");
+        assert_eq!(
+            printable_output("PreToolUse", &deny, true),
+            format!("{json}\n{}", json.len())
+        );
+        assert!(
+            json.len() > json.chars().count(),
+            "the count is bytes, not characters"
+        );
+        // Without the wrapper, and for every other event, agy reads the bare JSON.
+        assert_eq!(printable_output("PreToolUse", &deny, false), json);
+        assert_eq!(
+            printable_output("Stop", &deny, true),
+            project_output("Stop", &deny).to_string()
+        );
     }
 
     #[test]

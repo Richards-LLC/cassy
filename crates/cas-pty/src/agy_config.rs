@@ -55,6 +55,19 @@ const PRE_TOOL_WATCHDOG_SECS: u64 = 90;
 
 const GUARD_UNAVAILABLE_DENY: &str = r#"{"decision":"deny","reason":"Cassy guard unavailable: cas hook PreToolUse did not answer (missing binary, crash, timeout or unparseable reply), so this tool call was refused. Retry; if it keeps failing the operator must repair the cas install."}"#;
 
+/// Environment variable the PreToolUse wrapper sets so that `cas hook
+/// PreToolUse` seals its agy reply with [`seal_pre_tool_reply`]. A bare
+/// `cas hook PreToolUse` (an install from before the wrapper) still prints just
+/// the JSON line agy reads.
+pub const PRE_TOOL_SEAL_ENV: &str = "CAS_AGY_PRE_TOOL_SEAL";
+
+/// `json` and then, on a second line, its length in bytes: the form the
+/// PreToolUse wrapper requires from `cas`, so a reply cut off mid-write (which
+/// agy would run the call on) cannot pass for a whole one.
+pub fn seal_pre_tool_reply(json: &str) -> String {
+    format!("{json}\n{}", json.len())
+}
+
 /// The PreToolUse hook command, which refuses the call whenever the guard
 /// cannot answer.
 ///
@@ -62,23 +75,26 @@ const GUARD_UNAVAILABLE_DENY: &str = r#"{"decision":"deny","reason":"Cassy guard
 /// out (default 30 s), prints invalid JSON or an unknown decision, and only an
 /// exit 0 with `{"decision":"deny"}` blocks one. So the guard is not the hook:
 /// `sh` runs `cas hook PreToolUse` under a `watchdog_secs` limit (`timeout`,
-/// else `perl alarm`; with neither the call is refused), passes agy's JSON on
-/// stdin, and prints `cas`'s reply only when it is exactly one line shaped
-/// like what `cas hook PreToolUse` emits for agy: `{"decision":"allow"}`, or
-/// `{"decision":"deny"|"ask","reason":"..."}` ending in `"}`. A missing
-/// binary, a crash, a hang, a truncated or garbled reply or one with text
-/// after the closing brace prints the deny instead. The wrapper only needs
-/// `sh`, so it does not depend on `cas` surviving, but it cannot cover `sh`
-/// itself being killed or agy not loading the hook file.
+/// else `perl alarm`; with neither the call is refused) with
+/// [`PRE_TOOL_SEAL_ENV`] set, passes agy's JSON on stdin, and prints `cas`'s
+/// JSON line only when the reply is exactly two lines: a JSON line starting
+/// `{"decision":"` and its byte count (see [`seal_pre_tool_reply`]), measured
+/// under `LC_ALL=C`. Shape alone cannot show a reply is whole (a deny cut off
+/// before its end still looks like one); the count can. A missing binary, a
+/// crash, a hang, or a truncated, unsealed or padded reply prints the deny
+/// instead. The wrapper only needs `sh`, so it does not depend on `cas`
+/// surviving, but it cannot cover `sh` itself being killed or agy not loading
+/// the hook file.
 fn pre_tool_command(watchdog_secs: u64) -> String {
     format!(
         "g() {{ if command -v timeout >/dev/null 2>&1; then timeout -k 2 {watchdog_secs} \"$@\"; \
          else perl -e 'alarm {watchdog_secs}; exec @ARGV' \"$@\"; fi; }}; \
-         CAS_HOOK_HARNESS=agy; export CAS_HOOK_HARNESS; nl=$(printf '\\nx'); nl=${{nl%x}}; \
-         out=$(g cas hook PreToolUse); case $out in *\"$nl\"*) out=;; esac; \
-         case $out in \
-         '{{\"decision\":\"allow\"}}'|'{{\"decision\":\"deny\",\"reason\":\"'*'\"}}'|'{{\"decision\":\"ask\",\"reason\":\"'*'\"}}') printf '%s\\n' \"$out\";; \
-         *) printf '%s\\n' '{GUARD_UNAVAILABLE_DENY}';; esac; exit 0"
+         CAS_HOOK_HARNESS=agy; export CAS_HOOK_HARNESS; {PRE_TOOL_SEAL_ENV}=1; export {PRE_TOOL_SEAL_ENV}; \
+         nl=$(printf '\\nx'); nl=${{nl%x}}; out=$(g cas hook PreToolUse); LC_ALL=C; ok=; \
+         case $out in *\"$nl\"*) json=${{out%\"$nl\"*}}; cnt=${{out##*\"$nl\"}}; \
+         case $json in *\"$nl\"*|'') ;; '{{\"decision\":\"'*) \
+         case $cnt in ''|*[!0-9]*) ;; *) [ \"$cnt\" = \"${{#json}}\" ] && ok=1;; esac;; esac;; esac; \
+         if [ -n \"$ok\" ]; then printf '%s\\n' \"$json\"; else printf '%s\\n' '{GUARD_UNAVAILABLE_DENY}'; fi; exit 0"
     )
 }
 
@@ -495,6 +511,17 @@ mod tests {
         Some(dir)
     }
 
+    /// Run the wrapper against a `cas` that prints exactly `reply` (any bytes).
+    #[cfg(unix)]
+    fn guard_replying(reply: &[u8]) -> (String, Option<i32>) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), reply).unwrap();
+        let body = format!("cat '{}'", file.path().display());
+        let bin = guard_bin(&["timeout", "cat"], Some(&body)).expect("host has timeout and cat");
+        let (stdout, code, _) = run_guard(bin.path(), 30);
+        (stdout, code)
+    }
+
     #[cfg(unix)]
     fn assert_refused(stdout: &str, code: Option<i32>) {
         let reply: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|error| {
@@ -515,10 +542,11 @@ mod tests {
     #[test]
     fn the_wrapper_hands_agys_payload_to_cas_and_passes_its_answer_through() {
         let log = tempfile::NamedTempFile::new().unwrap();
+        let reply = seal_pre_tool_reply(r#"{"decision":"deny","reason":"gate says no"}"#);
         let body = format!(
             "read -r payload; printf '%s' \"$payload\" > '{}'; \
-             echo \"harness=$CAS_HOOK_HARNESS\" >> '{}'; \
-             echo '{{\"decision\":\"deny\",\"reason\":\"gate says no\"}}'; exit 2",
+             echo \"harness=$CAS_HOOK_HARNESS seal=${PRE_TOOL_SEAL_ENV}\" >> '{}'; \
+             printf '%s\\n' '{reply}'; exit 2",
             log.path().display(),
             log.path().display()
         );
@@ -534,16 +562,15 @@ mod tests {
             seen.contains(r#"{"toolCall":{"name":"run_command"}}"#),
             "{seen}"
         );
-        assert!(seen.contains("harness=agy"), "{seen}");
+        assert!(seen.contains("harness=agy seal=1"), "{seen}");
     }
 
     #[cfg(unix)]
     #[test]
     fn an_allow_from_cas_still_allows() {
-        let bin = guard_bin(&["timeout"], Some(r#"echo '{"decision":"allow"}'"#))
-            .expect("host has timeout");
-        let (stdout, code, _) = run_guard(bin.path(), 30);
-        assert_eq!(stdout.trim(), r#"{"decision":"allow"}"#);
+        let allow = r#"{"decision":"allow"}"#;
+        let (stdout, code) = guard_replying(seal_pre_tool_reply(allow).as_bytes());
+        assert_eq!(stdout.trim(), allow);
         assert_eq!(code, Some(0));
     }
 
@@ -575,22 +602,47 @@ mod tests {
         assert_refused(&stdout, code);
     }
 
-    /// agy lets a call run on a reply it cannot parse, so a reply that merely
-    /// mentions `"decision"` (cut off mid-write, garbled, padded, doubled) must
-    /// be refused, not forwarded.
+    /// agy lets a call run on a reply it cannot parse, and a deny cut off
+    /// before its end still looks like one, so only the sealed byte count can
+    /// show a reply is whole: every proper prefix of a sealed deny is refused.
     #[cfg(unix)]
     #[test]
-    fn a_truncated_or_garbled_reply_that_mentions_a_decision_refuses_the_call() {
-        for body in [
-            r#"echo 'oops {"decision":"allow" cut off'"#,
-            r#"printf '{"decision":"allow"'"#,
-            r#"printf '{"decision":"deny","reason":"gate says'"#,
-            r#"echo '{"decision":"allow"} and then some'"#,
-            r#"printf '{"decision":"deny","reason":"a"}\n{"decision":"allow"}\n'"#,
+    fn a_reply_cut_short_at_any_byte_is_refused_and_a_whole_one_passes() {
+        let deny = r#"{"decision":"deny","reason":"no — café (gate says no)"}"#;
+        let whole = seal_pre_tool_reply(deny);
+        for reply in [whole.clone(), format!("{whole}\n")] {
+            let (stdout, code) = guard_replying(reply.as_bytes());
+            assert_eq!(stdout.trim(), deny);
+            assert_eq!(code, Some(0));
+        }
+        for cut in 0..whole.len() {
+            let (stdout, code) = guard_replying(&whole.as_bytes()[..cut]);
+            assert!(
+                stdout.contains("Cassy guard unavailable"),
+                "cut at {cut} of {}: {stdout:?}",
+                whole.len()
+            );
+            assert_eq!(code, Some(0));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_without_its_byte_count_or_with_the_wrong_one_is_refused() {
+        let deny = r#"{"decision":"deny","reason":"gate says no"}"#;
+        for reply in [
+            deny.to_string(), // unsealed: what a cas from before the seal prints
+            format!("{deny}\n{}", deny.len() + 1),
+            format!("{deny}\n{}\nextra", deny.len()),
+            format!("{deny}\nabc"),
+            format!("x{deny}\n{}", deny.len() + 1), // right count, not a decision
         ] {
-            let bin = guard_bin(&["timeout"], Some(body)).expect("host has timeout");
-            let (stdout, code, _) = run_guard(bin.path(), 30);
-            assert_refused(&stdout, code);
+            let (stdout, code) = guard_replying(reply.as_bytes());
+            assert!(
+                stdout.contains("Cassy guard unavailable"),
+                "{reply:?}: {stdout:?}"
+            );
+            assert_eq!(code, Some(0));
         }
     }
 

@@ -46,8 +46,8 @@
 mod adopt;
 mod agy_config;
 pub use agy_config::{
-    agy_config_dir, agy_state_dir, agy_transcript_in, ensure_agy_cas_config_in,
-    ensure_agy_workspace_ready_in, record_agy_conversation_in,
+    PRE_TOOL_SEAL_ENV, agy_config_dir, agy_state_dir, agy_transcript_in, ensure_agy_cas_config_in,
+    ensure_agy_workspace_ready_in, record_agy_conversation_in, seal_pre_tool_reply,
 };
 mod claude_binary;
 pub use claude_binary::{ClaudeBinaryError, MIN_CLAUDE_VERSION, resolve_claude_binary};

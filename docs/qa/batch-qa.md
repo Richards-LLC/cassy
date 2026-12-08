@@ -160,7 +160,10 @@ checklist meets a criterion that asks for it.
 
 The receipt validates the ledger against the same rule, and so does
 `cas qa ledger check <path> --task <walk task>` before publishing: its
-`production_walk` diagnostic carries the refusal the receipt would return.
+`production_walk` diagnostic carries the refusal the receipt would return,
+including `QA_BATCH_LEDGER_FAIL_CELLS` for a ledger that records any FAIL cell
+beside its PASS rows and `PRODUCTION_BATCH_QA_BUILD_MISMATCH` for a ledger that
+covers a deferred rendered delivery but names no `build:`.
 `cas qa ledger init --task <walk task>`, run in a checkout of the candidate,
 prints the same fields (`production_walk` with `--json`).
 A walk of the same source stays valid when the production branch moves after

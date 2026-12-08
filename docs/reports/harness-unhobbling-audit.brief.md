@@ -1,6 +1,8 @@
 # Brief: harness-unhobbling-audit.html
 
-Type × audience: audit × practitioner (the supervisor and the operator approving the cuts).
+Type: audit.
+
+Audience: practitioner (the supervisor and the operator approving the cuts).
 
 ## Plan alignment (section 0)
 
@@ -55,8 +57,8 @@ Renders reviewed with a headless Chromium shell:
 
 | Dimension | Score | Evidence |
 |---|---|---|
-| Argument visible above the fold | 4/5 | The verdict line and bar fit in the first screen at both sizes. On a phone, the figure-data table pushes the bullets below the fold |
-| Hero shape is the claim | 4/5 | The sliver against the 71% block reads without labels. The verifier segment is unlabelled in the SVG and appears in the figure data instead |
-| Provenance | 5/5 | The figure caption names the query and database. The footer section gives the commit, window and verbatim query files |
-| Brand fidelity | 4/5 | Hub tokens are inlined and roles are mapped from DESIGN.md. Fonts fall back to system faces; the woff2 files are not inlined, to keep the file at 59 KB |
-| Copyability and access | 4/5 | Real tables with scoped headers and captions. The SVG has a title and description. Wide tables scroll inside a focusable region on a phone |
+| Distinctiveness | 4 | One bar whose accent block and large held-minutes numeral carry the claim; no KPI row, no generic chart grid |
+| Fit to argument | 5 | The sliver against the 71% block is the argument (work is small, holding is large) and reads before any label |
+| Hierarchy | 4 | Verdict line, then the bar, then answer bullets, then the ranked table; at 390 px the figure-data table pushes the bullets below the fold |
+| Craft | 4 | Hub tokens inlined and roles mapped from DESIGN.md; system font fallbacks instead of inlined woff2, keeping the file at 59 KB; verifier segment labelled only in the figure data |
+| Accessibility | 4 | SVG has title and description; real tables with scoped headers and captions; wide tables scroll inside focusable regions; colour paired with direct labels |

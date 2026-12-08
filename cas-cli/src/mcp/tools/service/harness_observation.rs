@@ -360,10 +360,6 @@ const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
 fn scan_codex_turns(path: &Path) -> HarnessObservations {
     type Candidate = (Option<String>, ArtifactObservation);
     let mut observations = HarnessObservations::default();
-    // The walk is newest-first, so the start's turn id is known only once the
-    // candidates after it are seen. Keep the newest of each (kind, turn id) and
-    // choose among them at the start: a record of another turn cannot be this
-    // turn's reaction or end, and must not hide one that is.
     let mut reactions: Vec<Candidate> = Vec::new();
     let mut completions: Vec<Candidate> = Vec::new();
     let mut start_turn = None;
@@ -382,7 +378,7 @@ fn scan_codex_turns(path: &Path) -> HarnessObservations {
             });
             return ControlFlow::Break(());
         }
-        let turn = codex_record_turn_id(value);
+        let turn = explicit_codex_turn_id(value);
         let new_turn = |seen: &[Candidate]| seen.iter().all(|(id, _)| id.as_deref() != turn);
         if codex_is_assistant_reaction(value) && new_turn(&reactions) {
             reactions.push((
@@ -409,8 +405,6 @@ fn scan_codex_turns(path: &Path) -> HarnessObservations {
         }
         ControlFlow::Continue(())
     });
-    // A record without an explicit turn id falls back to its position after the
-    // start; without any start the first candidate stands.
     let pick = |candidates: Vec<Candidate>| {
         candidates
             .into_iter()
@@ -754,9 +748,7 @@ fn codex_assistant_turn(value: &Value) -> Option<&str> {
     .flatten()
 }
 
-/// The turn a Codex record names itself: a turn boundary's `turn_id`, or an
-/// assistant response's passthrough metadata. Other records name none.
-fn codex_record_turn_id(value: &Value) -> Option<&str> {
+fn explicit_codex_turn_id(value: &Value) -> Option<&str> {
     let payload = value.get("payload")?;
     payload
         .get("turn_id")
@@ -1031,14 +1023,17 @@ mod tests {
     fn latest_codex_turn_ignores_reaction_and_completion_of_another_turn() {
         let temp = tempfile::tempdir().unwrap();
         let rollout = temp.path().join("rollout.jsonl");
+        let oversized_previous = format!(
+            r#"{{"timestamp":"2026-07-31T20:04:00Z","type":"response_item","payload":{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{}"}}],"internal_chat_message_metadata_passthrough":{{"turn_id":"previous"}}}}}}"#,
+            "x".repeat(700_000)
+        );
         write_lines(
             &rollout,
             &[
                 r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#,
-                r#"{"timestamp":"2026-07-31T20:02:00Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"latest"}}}"#,
+                r#"{"timestamp":"2026-07-31T20:02:00Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"working"}],"internal_chat_message_metadata_passthrough":{"turn_id":"latest"}}}"#,
                 r#"{"timestamp":"2026-07-31T20:03:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"latest"}}"#,
-                // The previous turn's late flush lands after this turn's records.
-                r#"{"timestamp":"2026-07-31T20:04:00Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"previous"}}}"#,
+                oversized_previous.as_str(),
                 r#"{"timestamp":"2026-07-31T20:04:01Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"previous"}}"#,
             ],
         );

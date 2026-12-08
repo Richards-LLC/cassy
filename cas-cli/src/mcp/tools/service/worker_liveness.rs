@@ -170,8 +170,6 @@ pub(crate) fn tail_records(path: &Path, mut visit: impl FnMut(&Value)) {
 pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)> {
     let mut file = std::fs::File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(window);
-    // Read the byte before the window too: when it is a newline, the cut below
-    // drops only that byte and the window's first line is whole.
     let from = start.saturating_sub(1);
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
@@ -206,6 +204,14 @@ struct PayloadHeader {
     kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    internal_chat_message_metadata_passthrough: Option<TurnMetadata>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct TurnMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     turn_id: Option<String>,
 }

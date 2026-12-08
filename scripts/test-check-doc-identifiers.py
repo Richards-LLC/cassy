@@ -19,6 +19,7 @@ mod tests {
     const FIXTURE: &str = "`cas ghost-test-only`";
 }
 fn later() { let _ = "see `cas ghost-after-tests`"; }
+fn hint() { let _ = "Use 'cas ghost-quoted <id>' to retry, not 'cas doctor'."; }
 '''
 
 
@@ -57,7 +58,7 @@ class DocIdentifiers(unittest.TestCase):
 
     def test_injected_strings_skip_comments_and_test_modules_and_keep_lines(self):
         found = [(line, identifier) for _, line, _, identifier, _ in self.scan({"inject.rs": RUST})]
-        self.assertEqual(found, [(2, "cas ghost-literal"), (7, "cas ghost-after-tests")])
+        self.assertEqual(found, [(2, "cas ghost-literal"), (7, "cas ghost-after-tests"), (8, "cas ghost-quoted")])
 
     def test_an_allow_entry_hides_one_claim_and_expires_when_the_claim_goes(self):
         doc = "Run `cas nosuchcmd`.\n"

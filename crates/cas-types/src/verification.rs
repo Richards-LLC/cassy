@@ -983,7 +983,9 @@ pub struct VerificationIssue {
     #[serde(default)]
     pub triage: FindingTriage,
 
-    /// File where the issue was found
+    /// File where the issue was found. Empty for a finding about the whole
+    /// delivery (see [`Self::file_label`]).
+    #[serde(default)]
     pub file: String,
 
     /// Line number (if known)
@@ -1010,6 +1012,23 @@ pub struct VerificationIssue {
 }
 
 impl VerificationIssue {
+    /// The file to show for this issue: a finding with no file is about the
+    /// whole delivery.
+    pub fn file_label(&self) -> &str {
+        match self.file.trim() {
+            "" => "(delivery-level)",
+            file => file,
+        }
+    }
+
+    /// `file:line`, `file`, or `(delivery-level)` when the issue has no file.
+    pub fn location(&self) -> String {
+        match (self.file.trim().is_empty(), self.line) {
+            (false, Some(line)) => format!("{}:{line}", self.file),
+            _ => self.file_label().to_string(),
+        }
+    }
+
     /// Create a new verification issue
     pub fn new(file: String, category: String, problem: String) -> Self {
         Self {

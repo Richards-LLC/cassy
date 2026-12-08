@@ -60,7 +60,7 @@ fn sweep(epic: &str, verdicts_by_task: Vec<Vec<Verification>>) -> Sweep {
         }
         for issue in warnings {
             sweep.findings += 1;
-            sweep.files.entry(issue.file.clone()).or_default().push(Finding {
+            sweep.files.entry(issue.file_label().to_string()).or_default().push(Finding {
                 task: verdict.task_id.clone(),
                 line: issue.line,
                 problem: issue.problem.clone(),

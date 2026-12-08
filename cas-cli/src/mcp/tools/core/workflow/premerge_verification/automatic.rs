@@ -3,9 +3,12 @@
 use super::*;
 use std::process::Stdio;
 
+use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
+
 const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
 const PROOF_DRIFT_CODE: &str = "verifier_dispatch_proof_drift";
 const REPORT_PROOF_MISSING_CODE: &str = "verifier_dispatch_report_proof_missing";
+const CORRECTION_ECHO_CHARS: usize = 32 * 1024;
 
 pub(super) fn owns(root: &Path, dispatch: &VerificationDispatch) -> bool {
     dispatch.verifier_agent_id.as_deref().is_some_and(|id| {
@@ -659,7 +662,9 @@ pub(crate) fn launch_with_preparation(
     prepare: impl FnOnce(&Path) -> Result<(Command, Option<String>), String> + Send + 'static,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     let root = core.cas_root.clone();
+    let mut prepare = Some(prepare);
     launch_with_runner(core, task, dispatch, output, move |dispatch, input, output| {
+        let prepare = prepare.take().ok_or("a prepared verifier runs once")?;
         let (mut command, notice) = prepare(output)?;
         let result = run_harness(&root, dispatch, &mut command, input, output, None)?;
         Ok((HarnessRun::Exited(result), notice))
@@ -671,7 +676,7 @@ fn launch_with_runner(
     task: &Task,
     dispatch: &VerificationDispatch,
     mut output: PathBuf,
-    run: impl FnOnce(&VerificationDispatch, &Path, &mut PathBuf) -> Result<(HarnessRun, Option<String>), String> + Send + 'static,
+    mut run: impl FnMut(&VerificationDispatch, &Path, &mut PathBuf) -> Result<(HarnessRun, Option<String>), String> + Send + 'static,
 ) -> Result<Option<std::thread::JoinHandle<()>>, String> {
     let live = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .map_err(|e| store_refusal(&e))?;
@@ -718,14 +723,28 @@ fn launch_with_runner(
         let result = (|| {
             let body = prompt(&worker, &task, &live)?;
             let input = output.with_file_name("prompt.txt");
-            std::fs::write(&input, body).map_err(|e| e.to_string())?;
+            std::fs::write(&input, &body).map_err(|e| e.to_string())?;
             let (result, notice) = run(&live, &input, &mut output)?;
             if let Some(notice) = notice
                 && let Err(error) = attention(&worker, &live, &notice)
             {
                 tracing::warn!(dispatch_id = %live.id, %error, "Verifier startup notice failed");
             }
-            review(&worker, &live, &child.id, result, &output)
+            match review(&worker, &live, &child.id, result, &output) {
+                // One correction round on this dispatch; nothing was recorded.
+                Err(refusal) if refusal.contains(INVALID_VERIFICATION_ISSUES) => {
+                    let previous = std::fs::read(&output).unwrap_or_default();
+                    let previous: String = String::from_utf8_lossy(&previous).chars().take(CORRECTION_ECHO_CHARS).collect();
+                    std::fs::write(&input, format!(
+                        "{body}\n\nYour verdict was refused and nothing was recorded: {refusal}\nYour refused output:\n{previous}\nReturn the complete corrected verdict as one JSON object.\n"
+                    )).map_err(|e| e.to_string())?;
+                    let _ = std::fs::remove_file(&output);
+                    let (result, _) = run(&live, &input, &mut output)
+                        .map_err(|e| format!("{refusal}; the correction run failed: {e}"))?;
+                    review(&worker, &live, &child.id, result, &output)
+                }
+                settled => settled,
+            }
         })();
         // The existing daemon expiry sweep owns timeout escalation and its
         // durable dedupe key; do not emit a second timeout wake here. The
@@ -2282,6 +2301,53 @@ mod tests {
         assert!(prompts[0].prompt.contains(&format!("dispatch_id={}", dispatch.id)), "{:?}", prompts[0]);
     }
 
+    #[test]
+    fn refused_issues_return_to_the_verifier_and_its_correction_records_cas_b1f1() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        env.set("CAS_ROOT", &root);
+        let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
+            cas_root: root.clone(),
+            ..Default::default()
+        });
+        let core = CasCore::with_daemon(root.clone(), None, Some(std::sync::Arc::new(daemon)));
+        let owner = cas_types::Agent::new_with_role(
+            "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        );
+        core.open_agent_store().unwrap().register(&owner).unwrap();
+        let task = Task::new("cas-b1f1-issues".into(), "Refused issues".into());
+        core.open_task_store().unwrap().add(&task).unwrap();
+        let dispatch = cas_store::create_verification_dispatch_bound(
+            &root, &task.id, &owner.id, &owner.id,
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        let directory = root.join("verification-runs").join(&dispatch.id);
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut answers = [
+            serde_json::json!([{"file": 7, "category": "scope", "problem": "Omits the migration"}]),
+            serde_json::json!([{"category": "scope", "problem": "Omits the migration"}]),
+        ].map(|issues| serde_json::json!({"status": "error", "summary": "reviewed", "issues": issues.to_string()}))
+            .into_iter();
+        let prompts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = prompts.clone();
+        launch_with_runner(&core, &task, &dispatch, directory.join("verdict.json"), move |_, input, _| {
+            seen.lock().unwrap().push(std::fs::read_to_string(input).map_err(|e| e.to_string())?);
+            let mut run = Command::new("true").output().map_err(|e| e.to_string())?;
+            run.stdout = answers.next().ok_or("the verifier was asked a third time")?.to_string().into_bytes();
+            Ok((HarnessRun::Exited(run), None))
+        }).unwrap().unwrap().join().unwrap();
+
+        let prompts = prompts.lock().unwrap();
+        assert_eq!(prompts.len(), 2, "one correction round");
+        assert!(!prompts[0].contains(INVALID_VERIFICATION_ISSUES));
+        assert!(prompts[1].starts_with(prompts[0].as_str()) && prompts[1].contains(INVALID_VERIFICATION_ISSUES), "{}", prompts[1]);
+        let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
+        assert_eq!(verdict.issues.len(), 1);
+        assert!(verdict.issues[0].file.is_empty());
+    }
+
     /// cas-aeda replays cas-bf95 (Dec 4 3:48 PM ET): the daemon-owned review
     /// was still working when the deadline read at launch killed it, and its
     /// review was lost. A review whose output grows now runs past that
@@ -2580,8 +2646,13 @@ echo '{"loggedIn":true}'
                 "not a verdict".into()
             } else {
                 let verdict_status = if status == "target_move" { "approved" } else { status };
+                let issues = if verdict_status == "approved" {
+                    r#"[{"category":"scope","problem":"Touches shared wiring","severity":"warning"},{"file":null,"category":"scope","problem":"Null file reads the same","severity":"warning"}]"#
+                } else {
+                    "[]"
+                };
                 let verdict = serde_json::json!({"status": verdict_status, "summary": format!("{status}: operator draft probe"),
-                    "confidence":0.95,"files_reviewed":"README.md","issues":"[]",
+                    "confidence":0.95,"files_reviewed":"README.md","issues":issues,
                     "task_id":"cas-other","dispatch_id":"vdispatch-other", "verifier_capability":"forged",
                     "verification_type":"epic", "duration_ms":0}).to_string();
                 // cas-2b80b: `claude -p` prints the model's final text, which
@@ -2714,6 +2785,10 @@ echo '{"loggedIn":true}'
                     cas_types::VerificationProvenance::TaskVerifier
                 );
                 assert_eq!(verdict.agent_id, claimed.verifier_agent_id);
+                if status == "approved" {
+                    assert!(verdict.issues.len() == 2 && verdict.issues.iter().all(|issue|
+                        issue.file.is_empty() && issue.location() == "(delivery-level)"), "{:?}", verdict.issues);
+                }
             }
             let body = std::fs::read_to_string(output.with_file_name("prompt.txt")).unwrap();
             assert!(body.contains(&candidate.proof.worktree_root));

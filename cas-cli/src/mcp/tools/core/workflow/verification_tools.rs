@@ -6,10 +6,13 @@ use cas_types::{IssueSeverity, review_issue_blocks_today as blocks_today};
 pub const VERIFICATION_REJECTED_REOPEN_LABEL: &str = "verification-rejected-reopen";
 
 const MAX_VERIFICATION_ISSUES_BYTES: usize = 512 * 1024;
-const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `file`, `category`, and `problem` (`description` or `message` may replace `problem`); optional fields are `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `code`, and `suggestion` (`fix` may replace `suggestion`)";
+const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `code`, and `suggestion` (`fix` may replace `suggestion`)";
+
+/// Opens every refusal of malformed issues, so a caller can tell it from other errors.
+pub(crate) const INVALID_VERIFICATION_ISSUES: &str = "Invalid verification issues";
 
 fn invalid_verification_issues(reason: impl std::fmt::Display) -> String {
-    format!("Invalid verification issues: {reason}; input omitted; {VERIFICATION_ISSUE_FIELDS}.")
+    format!("{INVALID_VERIFICATION_ISSUES}: {reason}; input omitted; {VERIFICATION_ISSUE_FIELDS}.")
 }
 
 fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>, String> {
@@ -62,8 +65,19 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
             );
         }
 
+        if object.get("file").is_some_and(serde_json::Value::is_null) {
+            object.remove("file");
+        }
+        if let Some(file) = object.get("file")
+            && !file.is_string()
+        {
+            return Err(invalid_verification_issues(format!(
+                "item {index} field `file` must be a string"
+            )));
+        }
+
         let mut missing = Vec::new();
-        for field in ["file", "category", "problem"] {
+        for field in ["category", "problem"] {
             match object.get(field) {
                 Some(serde_json::Value::String(_)) => {}
                 Some(_) => {
@@ -1547,14 +1561,11 @@ impl CasCore {
                 } else {
                     "⚠️"
                 };
-                let location = if let Some(line) = issue.line {
-                    format!("{}:{}", issue.file, line)
-                } else {
-                    issue.file.clone()
-                };
                 output.push_str(&format!(
                     "\n{} [{}] {}\n",
-                    severity_icon, issue.category, location
+                    severity_icon,
+                    issue.category,
+                    issue.location()
                 ));
                 output.push_str(&format!("   Reach: {:?}; impact: {:?}; journey: {}\n", issue.triage.reach, issue.triage.severity, issue.triage.journey.as_deref().unwrap_or("undeclared")));
                 output.push_str(&format!("   Problem: {}\n", issue.problem));

@@ -63,17 +63,22 @@ const GUARD_UNAVAILABLE_DENY: &str = r#"{"decision":"deny","reason":"Cassy guard
 /// exit 0 with `{"decision":"deny"}` blocks one. So the guard is not the hook:
 /// `sh` runs `cas hook PreToolUse` under a `watchdog_secs` limit (`timeout`,
 /// else `perl alarm`; with neither the call is refused), passes agy's JSON on
-/// stdin, and prints `cas`'s reply only when it carries a `"decision"`. A
-/// missing binary, a crash, a hang or a reply without one prints the deny
-/// instead. The wrapper only needs `sh`, so it does not depend on `cas`
-/// surviving, but it cannot cover `sh` itself being killed or agy not loading
-/// the hook file.
+/// stdin, and prints `cas`'s reply only when it is exactly one line shaped
+/// like what `cas hook PreToolUse` emits for agy: `{"decision":"allow"}`, or
+/// `{"decision":"deny"|"ask","reason":"..."}` ending in `"}`. A missing
+/// binary, a crash, a hang, a truncated or garbled reply or one with text
+/// after the closing brace prints the deny instead. The wrapper only needs
+/// `sh`, so it does not depend on `cas` surviving, but it cannot cover `sh`
+/// itself being killed or agy not loading the hook file.
 fn pre_tool_command(watchdog_secs: u64) -> String {
     format!(
         "g() {{ if command -v timeout >/dev/null 2>&1; then timeout -k 2 {watchdog_secs} \"$@\"; \
          else perl -e 'alarm {watchdog_secs}; exec @ARGV' \"$@\"; fi; }}; \
-         CAS_HOOK_HARNESS=agy; export CAS_HOOK_HARNESS; out=$(g cas hook PreToolUse); \
-         case $out in *'\"decision\"'*) printf '%s\\n' \"$out\";; *) printf '%s\\n' '{GUARD_UNAVAILABLE_DENY}';; esac; exit 0"
+         CAS_HOOK_HARNESS=agy; export CAS_HOOK_HARNESS; nl=$(printf '\\nx'); nl=${{nl%x}}; \
+         out=$(g cas hook PreToolUse); case $out in *\"$nl\"*) out=;; esac; \
+         case $out in \
+         '{{\"decision\":\"allow\"}}'|'{{\"decision\":\"deny\",\"reason\":\"'*'\"}}'|'{{\"decision\":\"ask\",\"reason\":\"'*'\"}}') printf '%s\\n' \"$out\";; \
+         *) printf '%s\\n' '{GUARD_UNAVAILABLE_DENY}';; esac; exit 0"
     )
 }
 
@@ -568,6 +573,25 @@ mod tests {
         let bin = guard_bin(&["timeout"], Some("echo not json at all")).expect("host has timeout");
         let (stdout, code, _) = run_guard(bin.path(), 30);
         assert_refused(&stdout, code);
+    }
+
+    /// agy lets a call run on a reply it cannot parse, so a reply that merely
+    /// mentions `"decision"` (cut off mid-write, garbled, padded, doubled) must
+    /// be refused, not forwarded.
+    #[cfg(unix)]
+    #[test]
+    fn a_truncated_or_garbled_reply_that_mentions_a_decision_refuses_the_call() {
+        for body in [
+            r#"echo 'oops {"decision":"allow" cut off'"#,
+            r#"printf '{"decision":"allow"'"#,
+            r#"printf '{"decision":"deny","reason":"gate says'"#,
+            r#"echo '{"decision":"allow"} and then some'"#,
+            r#"printf '{"decision":"deny","reason":"a"}\n{"decision":"allow"}\n'"#,
+        ] {
+            let bin = guard_bin(&["timeout"], Some(body)).expect("host has timeout");
+            let (stdout, code, _) = run_guard(bin.path(), 30);
+            assert_refused(&stdout, code);
+        }
     }
 
     #[cfg(unix)]

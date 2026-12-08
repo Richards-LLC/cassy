@@ -663,7 +663,7 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
 }
 
 #[tokio::test]
-async fn park_warns_for_missing_checklist_and_proof_without_red_first() {
+async fn park_warns_for_missing_proof_without_red_first() {
     let mut env = TestEnvGuard::temp_home();
     for method in [None, Some("test-first")] {
         let f = fixture(&mut env);
@@ -683,7 +683,7 @@ async fn park_warns_for_missing_checklist_and_proof_without_red_first() {
         let reply = call(&f.worker, serde_json::json!({"action":"close", "id":ID, "reason":"Gear turns"})).await;
         let saved = f.task();
         let codes = crate::gates::codes_in(&saved.notes);
-        for code in ["G-166", "G-61", "G-167", "G-168"] {
+        for code in ["G-61", "G-167", "G-168"] {
             assert!(codes.contains(&code), "{code}: {reply}\n{}", saved.notes);
         }
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{reply}");

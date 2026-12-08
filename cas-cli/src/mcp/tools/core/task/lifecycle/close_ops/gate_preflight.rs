@@ -78,6 +78,39 @@ pub(crate) fn is_merge_handoff(refusal: &str) -> bool {
     refusal.trim_start_matches("⚠️").trim_start().starts_with("MERGE REQUIRED")
 }
 
+/// Start-advisory lines the brief start response cuts when it would not fit,
+/// lowest value first. Each restates the launch brief or is reported again at
+/// park; START CONTEXT keeps them all.
+const CUT_FIRST: [(&str, &str); 4] = [
+    ("🧪 ", "test principle"),
+    ("- Proof: ", "Proof"),
+    ("- Dead code: ", "Dead code"),
+    ("- Close reason: ", "Close reason"),
+];
+
+/// `advisory` within `limit` bytes, with any cut lines named; `None` when it
+/// still does not fit once every cuttable line is gone.
+pub(crate) fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
+    let mut text = advisory.to_string();
+    let mut cut: Vec<&str> = Vec::new();
+    let mut next = CUT_FIRST.iter();
+    loop {
+        let note = if cut.is_empty() { String::new() } else { format!("\nCut for length, saved in full: {}.", cut.join(", ")) };
+        if text.len() + note.len() <= limit {
+            return Some(text + &note);
+        }
+        let (prefix, name) = next.next()?;
+        let mut kept: String = text.split_inclusive('\n').filter(|line| !line.starts_with(prefix)).collect();
+        if kept.len() != text.len() {
+            while kept.contains("\n\n\n") {
+                kept = kept.replace("\n\n\n", "\n\n");
+            }
+            text = kept.trim_end_matches('\n').to_string();
+            cut.push(name);
+        }
+    }
+}
+
 impl CasCore {
     /// The close requirements knowable at task start, for the start context.
     /// Each line is conditional on the same inputs its gate reads, so a project
@@ -156,7 +189,6 @@ impl CasCore {
                 lines.push(format!("Rule references: declare causal code and test sites for {} in the brief or close receipt. Each Rule-driven sites row needs the rule ID, path, exact anchor and verbatim scope.", ids.into_iter().collect::<Vec<_>>().join(", ")));
             }
         }
-        lines.extend(super::ac_checklist::requirement(&self.cas_root, task));
         if receipt_scope::has_changelog_fragments_at(&repo, "HEAD") {
             lines.push(format!(
                 "Changelog: product or developer source needs a titled entry in its own `{}/{id}.md` fragment (not in CHANGELOG.md), or a decision note \"no changelog: <reason>\".",

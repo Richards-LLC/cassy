@@ -44,3 +44,23 @@ async fn start_checks_ban_generated_doc_edits_except_for_a_refresh_task_cas_cd84
         );
     }
 }
+
+/// The brief start response must hold the checks that can refuse a park. A full
+/// response cuts the test principle first and says so; one that cannot fit even
+/// then defers to the saved start context.
+#[tokio::test]
+async fn start_advisory_cuts_the_lowest_value_line_first_and_names_it() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env);
+    let cas_dir = f.dir.path().join(".cas");
+    let core = CasCore::with_daemon(cas_dir.clone(), None, None);
+    let task = open_task_store(&cas_dir).unwrap().get(ID).unwrap();
+    let advisory = format!("{}\n\n🧪 {}", core.close_requirements(&task), crate::task_assignment::TEST_PRINCIPLE);
+
+    assert_eq!(cut_to_fit(&advisory, advisory.len()).as_deref(), Some(advisory.as_str()));
+    let cut = cut_to_fit(&advisory, advisory.len() - 1).expect("one cut fits");
+    assert!(cut.len() < advisory.len(), "{cut}");
+    assert!(!cut.contains('🧪') && cut.contains("- Branch:"), "{cut}");
+    assert!(cut.ends_with("Cut for length, saved in full: test principle."), "{cut}");
+    assert!(cut_to_fit(&advisory, 50).is_none());
+}

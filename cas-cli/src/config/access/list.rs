@@ -701,6 +701,14 @@ impl Config {
                     .to_string(),
             ),
             (
+                "verification.criteria_only".to_string(),
+                self.verification
+                    .clone()
+                    .unwrap_or_default()
+                    .criteria_only
+                    .to_string(),
+            ),
+            (
                 "verification.timeout_secs".to_string(),
                 self.verification
                     .clone()

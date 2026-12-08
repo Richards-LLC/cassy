@@ -750,6 +750,8 @@ pub const OPERATOR_ONLY_CONFIG_KEYS: &[&str] = &[
     "factory.commander_mirror_enabled",
     "verification.enabled",
     "verification.force_bypass_allowed",
+    // cas-ac975: the criteria-only verifier rejects less than the full prompt.
+    "verification.criteria_only",
     "slack.transport",
     "factory.supervisor_only_mcp",
     "factory.supervisor_only_env",

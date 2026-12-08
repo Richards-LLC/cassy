@@ -104,11 +104,12 @@ The live ruleset already requires only `Fast Validation`; the checked-in templat
 also reflects the live 30-minute response timeout. No live ruleset write is part
 of this code/docs change.
 
-`Release Prebuild` still runs on release `merge_group` entries, including
-`build-macos`. Its jobs are neither required contexts nor dependencies of
-`Fast Validation`, so its macOS non-acquisition (also observed in runs
-41855101589 and 41860322470) cannot eject a green queue entry. GitHub removes
-entries for [failed required checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#failing-ci);
+`Release Prebuild` no longer runs on `merge_group` entries: `scripts/release.sh`
+dispatches its Linux build on the release branch tip, and the release workflow
+calls it for `build-macos`. Its jobs are neither required contexts nor
+dependencies of `Fast Validation`, so its macOS non-acquisition (also observed
+in runs 41855101589 and 41860322470) cannot eject a green queue entry. GitHub
+removes entries for [failed required checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue#failing-ci);
 Prebuild is outside that required dependency graph.
 The release workflow adopts successful artifacts or calls the same prebuild
 as a fallback, then requires both packaged-asset audits before publication.

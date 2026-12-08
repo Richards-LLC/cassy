@@ -3,6 +3,8 @@
 use super::*;
 use std::process::Stdio;
 
+use crate::hub::launch_env::{LaunchEnvironment, resolve_for_project};
+
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
 const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
@@ -155,17 +157,31 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         write_once(&path, &inputs)?;
         input = serde_json::json!({"review_input_file": path}).to_string();
     }
+    let criteria_only = config.verification().criteria_only;
+    let (verifier, gate, deferral, frames) = if criteria_only {
+        (include_str!("../../../../../builtins/agents/task-verifier.body.md"),
+         include_str!("../../../../../builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
+         "Evidence only a release can produce (measurements, journeys) is deferred to the owner the task names: record the row and that owner, with no supervisor_call. Any question beyond that policy still requires supervisor_call.",
+         "")
+    } else {
+        (include_str!("full_prompt/task-verifier.body.md"),
+         include_str!("full_prompt/verifier-evidence-gate.md"),
+         "Other missing evidence, per_task unexercised journeys and any question beyond that policy still require supervisor_call.",
+         FRAME_REVIEW)
+    };
     let body = format!(
-        "{}\n\n{}\n\nDaemon-owned task-verifier invocation. The task and parent below include acceptance criteria, receipts and supervisor adversarial notes. Review the bound candidate using read-only filesystem commands. When review.mode=delta, review only prior_blocking_findings, the supplied diff since prior_reviewed_sha, and its direct consumers. Resolve consumer_candidates and consumer_symbols to actual callers, including private or re-exported changed symbols found in the diff, then read those callers; candidate matches alone are not proof of a call. Do not repeat the original full review or reload task/parent history. Full review is selected when criteria or module scope changes. Apply this scope before the general full-file/plan-discovery instructions above. Do not edit, register, close, spawn agents, or call MCP. Return exactly one JSON object containing the arguments to verification action=add: status (approved, rejected, supervisor_call, or error), summary, confidence, files_reviewed (comma-separated), issues (JSON-encoded array). Omit task_id, dispatch_id and verifier_capability: the daemon supplies the immutable dispatch identity and records your verdict through the existing sealed handoff. This daemon-owned transport replaces the MCP identity check and recording steps above; the daemon authenticates your distinct child and exact dispatch. Use qa.mode in the structured review context below. In batch mode, only the NOT EXERCISED journey walk may be assigned solely to release batch QA. Before approving, verify every other criterion and record each deferred row and its owner. In batch mode with qa.evidence_gate enabled, a delivery with qa.rendered_surface=true requires qa.visual_evidence_present (a published strict batch-walk bundle that saw this delivery's rendered surface) or an existing logged supervisor waiver for the delivery. A non-null qa.visual_waiver is that waiver for this exact tip (carried from an earlier tip when the delivery changes no rendered-surface path of its own); accept it and do not ask the supervisor again. When qa.production_walk_owns_visual_evidence is true, the merge gate for this delivery's target branch demands the strict production walk of the exact merge candidate only after approval (PRODUCTION_BATCH_QA_REQUIRED), so no bundle can exist yet: that walk is the visual evidence, a missing bundle or waiver is satisfied by the gate, do not call the supervisor about it, and state in the verdict that rendered evidence is owned by the post-approval production walk. A false or null qa.rendered_surface owes no visual evidence; never ask for screenshots or a waiver then. When qa.visual_gate is release, the release batch walk is the single visual check: missing visual evidence, walks or waivers are never a reason to call the supervisor or reject, so judge the code against the acceptance criteria. Other missing evidence, per_task unexercised journeys and any question beyond that policy still require supervisor_call. Test results and lane CI status are never missing evidence: worktree_merge's green-tip gate alone judges execution, so judge the code against the acceptance criteria, approve when they are met, and never call the supervisor for pending, absent or unread test receipts. Never waive rejection conditions or treat a deferred walk as PASS.\nAn inherited supervisor call is present only when inherited_supervisor_call is not null. It carries a prior answer for an unchanged delivery and must be applied only to that exact NOT EXERCISED row/question. Cite that inherited answer in your verdict; if the current question is different, make a new supervisor_call.\nTask evidence directory (LEDGER.md, logs and captures; read this exact path instead of deriving <project-key>): {}. If evidence is absent there, name this absolute path in the verdict.\nReview inputs:\n{}\nIf review_input_file is set, read that exact JSON file before reviewing; it contains the complete task, parent, dispatch, inherited answer and review context. Read large histories in sections as needed. The file replaces inline context, without dropping criteria or proof.\n",
-        include_str!("../../../../../builtins/agents/task-verifier.body.md"),
-        include_str!(
-            "../../../../../builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"
-        ),
+        "{}\n\n{}\n\nDaemon-owned task-verifier invocation. The task and parent below include acceptance criteria, receipts and supervisor adversarial notes. Review the bound candidate using read-only filesystem commands. When review.mode=delta, review only prior_blocking_findings, the supplied diff since prior_reviewed_sha, and its direct consumers. Resolve consumer_candidates and consumer_symbols to actual callers, including private or re-exported changed symbols found in the diff, then read those callers; candidate matches alone are not proof of a call. Do not repeat the original full review or reload task/parent history. Full review is selected when criteria or module scope changes. Apply this scope before the general full-file/plan-discovery instructions above. Do not edit, register, close, spawn agents, or call MCP. Return exactly one JSON object containing the arguments to verification action=add: status (approved, rejected, supervisor_call, or error), summary, confidence, files_reviewed (comma-separated), issues (JSON-encoded array). Omit task_id, dispatch_id and verifier_capability: the daemon supplies the immutable dispatch identity and records your verdict through the existing sealed handoff. This daemon-owned transport replaces the MCP identity check and recording steps above; the daemon authenticates your distinct child and exact dispatch. Use qa.mode in the structured review context below. In batch mode, only the NOT EXERCISED journey walk may be assigned solely to release batch QA. Before approving, verify every other criterion and record each deferred row and its owner. In batch mode with qa.evidence_gate enabled, a delivery with qa.rendered_surface=true requires qa.visual_evidence_present (a published strict batch-walk bundle that saw this delivery's rendered surface) or an existing logged supervisor waiver for the delivery. A non-null qa.visual_waiver is that waiver for this exact tip (carried from an earlier tip when the delivery changes no rendered-surface path of its own); accept it and do not ask the supervisor again. When qa.production_walk_owns_visual_evidence is true, the merge gate for this delivery's target branch demands the strict production walk of the exact merge candidate only after approval (PRODUCTION_BATCH_QA_REQUIRED), so no bundle can exist yet: that walk is the visual evidence, a missing bundle or waiver is satisfied by the gate, do not call the supervisor about it, and state in the verdict that rendered evidence is owned by the post-approval production walk. A false or null qa.rendered_surface owes no visual evidence; never ask for screenshots or a waiver then. When qa.visual_gate is release, the release batch walk is the single visual check: missing visual evidence, walks or waivers are never a reason to call the supervisor or reject, so judge the code against the acceptance criteria. {} Test results and lane CI status are never missing evidence: worktree_merge's green-tip gate alone judges execution, so judge the code against the acceptance criteria, approve when they are met, and never call the supervisor for pending, absent or unread test receipts. Never waive rejection conditions or treat a deferred walk as PASS.\nAn inherited supervisor call is present only when inherited_supervisor_call is not null. It carries a prior answer for an unchanged delivery and must be applied only to that exact NOT EXERCISED row/question. Cite that inherited answer in your verdict; if the current question is different, make a new supervisor_call.\nTask evidence directory (LEDGER.md, logs and captures; read this exact path instead of deriving <project-key>): {}. If evidence is absent there, name this absolute path in the verdict.\nReview inputs:\n{}\nIf review_input_file is set, read that exact JSON file before reviewing; it contains the complete task, parent, dispatch, inherited answer and review context. Read large histories in sections as needed. The file replaces inline context, without dropping criteria or proof.\n",
+        verifier,
+        gate,
+        deferral,
         evidence_dir.display(),
         input,
     );
-    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently. A decision is binding: never re-litigate it or reject for what it rules.\nqa.frame_review_evidence and artifacts[].frame_review_evidence supply optional ledger-bound design/UX annotations and the union of sweep and functional-walk captures, including Frame index entries. Use available frames within this existing independent review against the resolved surface DESIGN.md, its kitchen sink when present, and UX checks on changed screens, including applicable pending, empty and confirmation states. Annotations are author declarations: assess their independence and evidence yourself. Missing, substituted or failing per-frame annotations, unavailable captures and omitted states are advisory: report their counts and findings, without requiring another review or blocking the PASS receipt solely for these coverage gaps. The existing independent review verdict still governs actual delivery defects.\n{}\n", walk_review()))
+    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently. A decision is binding: never re-litigate it or reject for what it rules.\n{frames}{}\n", walk_review()))
 }
+
+/// The full prompt's design/UX frame review; the criteria-only prompt leaves it to the release batch.
+const FRAME_REVIEW: &str = "qa.frame_review_evidence and artifacts[].frame_review_evidence supply optional ledger-bound design/UX annotations and the union of sweep and functional-walk captures, including Frame index entries. Use available frames within this existing independent review against the resolved surface DESIGN.md, its kitchen sink when present, and UX checks on changed screens, including applicable pending, empty and confirmation states. Annotations are author declarations: assess their independence and evidence yourself. Missing, substituted or failing per-frame annotations, unavailable captures and omitted states are advisory: report their counts and findings, without requiring another review or blocking the PASS receipt solely for these coverage gaps. The existing independent review verdict still governs actual delivery defects.\n";
 
 /// How a production browser walk (a no-code task whose ledger `build:` names a merge candidate) is judged.
 /// The journey rule is the one the merge refusal and `cas qa ledger check` enforce.
@@ -213,45 +229,73 @@ fn launch_account(
 struct Launch {
     cli: cas_mux::SupervisorCli,
     account: crate::account_registry::Account,
+    environment: LaunchEnvironment,
     model: Option<String>,
     notice: Option<String>,
 }
 
-/// cas-3857: the verifier's model on a Codex account. A ChatGPT account whose
-/// catalogue lacks the recipe's model runs the next registry fallback it lists
-/// (returned with the model it replaced); one that lists none is `Err`.
-fn codex_verifier_model(account: &crate::account_registry::Account) -> Result<(String, Option<String>), String> {
+fn codex_verifier_model(
+    account: &crate::account_registry::Account,
+    installed: &dyn Fn() -> Option<String>,
+) -> Result<(String, Option<String>), String> {
     let recipe = verifier_recipe(cas_mux::SupervisorCli::Codex)?;
-    let installed = || crate::factory_auth_health::installed_codex_version(
-        crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
-    );
-    let model = crate::factory_auth_health::codex_model_for_account(&account.folder, &recipe.model, chrono::Utc::now(), &installed)
-        .ok_or_else(|| format!("codex account {} lists neither {} nor its registry fallbacks", account.name, recipe.model))?;
+    let model = crate::factory_auth_health::codex_model_for_account(
+        &account.folder,
+        &recipe.model,
+        chrono::Utc::now(),
+        installed,
+    )
+    .ok_or_else(|| format!("codex account {} lists neither {} nor its registry fallbacks", account.name, recipe.model))?;
     let replaced = (!model.eq_ignore_ascii_case(&recipe.model)).then(|| recipe.model.clone());
     Ok((model, replaced))
 }
 
-fn launch_accounts(root: &Path) -> Result<Launch, (String, bool)> {
+enum LaunchFailure {
+    Accounts { detail: String, exhausted: bool },
+    Environment(String),
+}
+
+fn launch_accounts(root: &Path, worktree: &Path) -> Result<Launch, LaunchFailure> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
+    let resolve = |cli, account: &crate::account_registry::Account| {
+        resolve_for_project(cli, Some(&account.name), Some(root))
+            .map_err(|error| LaunchFailure::Environment(error.to_string()))
+    };
     let (codex, codex_exhausted) = match launch_account(Provider::Codex, root) {
-        Ok(account) => match codex_verifier_model(&account) {
-            Ok((model, replaced)) => {
-                let notice = replaced.map(|from| format!(
-                    "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
-                ));
-                return Ok(Launch { cli: SupervisorCli::Codex, account, model: Some(model), notice });
+        Ok(account) => {
+            let cli = SupervisorCli::Codex;
+            let environment = resolve(cli, &account)?;
+            let version = std::cell::OnceCell::new();
+            let installed = || {
+                version.get_or_init(|| crate::factory_auth_health::codex_version(
+                    verifier_process(&environment, worktree),
+                    crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
+                )).clone()
+            };
+            match codex_verifier_model(&account, &installed) {
+                Ok((model, replaced)) => {
+                    let notice = replaced.map(|from| format!(
+                        "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
+                    ));
+                    return Ok(Launch { cli, account, environment, model: Some(model), notice });
+                }
+                Err(reason) => (reason, false),
             }
-            Err(reason) => (reason, false),
-        },
+        }
         Err(refusal) => refusal,
     };
     match launch_account(Provider::Claude, root) {
         Ok(account) => {
+            let cli = SupervisorCli::Claude;
+            let environment = resolve(cli, &account)?;
             let notice = Some(format!("Automatic verifier ran on Claude account {}: {codex}.", account.name));
-            Ok(Launch { cli: SupervisorCli::Claude, account, model: None, notice })
+            Ok(Launch { cli, account, environment, model: None, notice })
         }
-        Err((claude, claude_exhausted)) => Err((format!("{codex}; {claude}"), codex_exhausted || claude_exhausted)),
+        Err((claude, claude_exhausted)) => Err(LaunchFailure::Accounts {
+            detail: format!("{codex}; {claude}"),
+            exhausted: codex_exhausted || claude_exhausted,
+        }),
     }
 }
 
@@ -268,25 +312,31 @@ fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::
         .ok_or_else(|| format!("verifier recipe {recipe_name} missing"))
 }
 
-/// `model` replaces the recipe's model (a Codex fallback, cas-3857); effort stays the recipe's.
+fn verifier_process(environment: &LaunchEnvironment, worktree: &Path) -> Command {
+    let mut command = Command::new(&environment.executable);
+    for key in &environment.remove {
+        command.env_remove(key);
+    }
+    command.envs(environment.set.iter().map(|(key, value)| (key, value)));
+    command.current_dir(worktree);
+    crate::internal_llm::isolate_command(&mut command);
+    for key in ["CAS_AGENT_ID", "CLAUDECODE", "CODEX_THREAD_ID"] {
+        command.env_remove(key);
+    }
+    command
+}
+
 fn command(
-    root: &Path,
+    environment: &LaunchEnvironment,
+    worktree: &Path,
     output: &Path,
     cli: cas_mux::SupervisorCli,
-    account: &str,
     model: Option<&str>,
 ) -> Result<Command, String> {
     let recipe = verifier_recipe(cli)?;
     let model = model.unwrap_or(&recipe.model);
     let effort = recipe.default_effort;
-    let environment =
-        crate::hub::launch_env::resolve_for_project(cli, Some(account), Some(root))
-            .map_err(|e| e.to_string())?;
-    let mut command = Command::new(environment.executable);
-    for key in environment.remove {
-        command.env_remove(key);
-    }
-    command.envs(environment.set);
+    let mut command = verifier_process(environment, worktree);
     match cli {
         cas_mux::SupervisorCli::Codex => {
             sandbox_preflight()?;
@@ -306,10 +356,6 @@ fn command(
             ]);
         }
         _ => unreachable!(),
-    }
-    crate::internal_llm::isolate_command(&mut command);
-    for key in ["CAS_AGENT_ID", "CLAUDECODE", "CODEX_THREAD_ID"] {
-        command.env_remove(key);
     }
     Ok(command)
 }
@@ -863,12 +909,12 @@ fn run_with_failover(
 ) -> Result<(HarnessRun, Option<String>), String> {
     let mut attempted = std::collections::HashSet::new();
     loop {
-        let Launch { cli, account, model, notice } = match launch_accounts(root) {
+        let Launch { cli, account, environment, model, notice } = match launch_accounts(root, worktree) {
             Ok(candidate) => candidate,
-            Err((detail, exhausted)) if exhausted || !attempted.is_empty() => {
+            Err(LaunchFailure::Accounts { detail, exhausted }) if exhausted || !attempted.is_empty() => {
                 return Ok((HarnessRun::AccountsExhausted(detail), None));
             }
-            Err((detail, _)) => return Err(detail),
+            Err(LaunchFailure::Accounts { detail, .. } | LaunchFailure::Environment(detail)) => return Err(detail),
         };
         if !attempted.insert(account.folder.clone()) {
             return Ok((HarnessRun::AccountsExhausted(format!(
@@ -880,8 +926,7 @@ fn run_with_failover(
             *output = attempt_output(root, dispatch)?;
             std::fs::copy(input, output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?;
         }
-        let mut command = command(root, output, cli, &account.name, model.as_deref())?;
-        command.current_dir(worktree);
+        let mut command = command(&environment, worktree, output, cli, model.as_deref())?;
         // Codex streams its transcript to stderr; Claude prints nothing until
         // it exits, so its session transcript is the progress signal.
         let transcript = matches!(cli, cas_mux::SupervisorCli::Claude).then(|| {
@@ -2044,12 +2089,17 @@ mod tests {
             &cas_types::VerificationProofBoundary::task(),
             chrono::Utc::now() + chrono::Duration::minutes(10), false,
         ).unwrap();
-        for mode in [crate::config::QaMode::Batch, crate::config::QaMode::PerTask] {
-            std::fs::write(root.join("config.toml"), format!("[qa]\nmode = '{mode}'\n")).unwrap();
+        // cas-ac975: the criteria-only switch (default on) drops the Quality phase; off restores it.
+        const QUALITY_SECTIONS: [&str; 5] = ["## Phase 2: Quality", "PLAN-FIT", "RULING-FIT", "MODEL-BOUNDARY", "SIMPLICITY"];
+        for (mode, criteria_only) in [(crate::config::QaMode::Batch, None), (crate::config::QaMode::PerTask, Some(false))] {
+            let switch = criteria_only.map(|on| format!("[verification]\ncriteria_only = {on}\n")).unwrap_or_default();
+            std::fs::write(root.join("config.toml"), format!("[qa]\nmode = '{mode}'\n{switch}")).unwrap();
             // Each configured server loads its mode once; this is not a
             // hot-reload contract for an already-running server.
             let core = CasCore::with_daemon(root.clone(), None, None);
             let input = prompt(&core, &task, &dispatch).unwrap();
+            let present = QUALITY_SECTIONS.map(|section| input.contains(section));
+            assert_eq!(present, [criteria_only.is_some(); 5], "criteria_only={criteria_only:?}");
             let context = input.lines()
                 .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
                 .find(|value| value.get("qa").is_some())
@@ -2430,13 +2480,14 @@ mod tests {
             "fetched_at": chrono::Utc::now(), "client_version": "99.0.0",
             "models": slugs.iter().map(|slug| serde_json::json!({"slug": slug})).collect::<Vec<_>>(),
         }).to_string()).unwrap();
+        let installed = || Some("codex-cli 99.0.0".to_string());
 
         catalogue(&["gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"]);
-        assert_eq!(codex_verifier_model(&account), Ok(("gpt-6-sol".to_string(), Some("gpt-6.1-sol".to_string()))));
+        assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6-sol".to_string(), Some("gpt-6.1-sol".to_string()))));
         catalogue(&["gpt-6.1-sol"]);
-        assert_eq!(codex_verifier_model(&account), Ok(("gpt-6.1-sol".to_string(), None)));
+        assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.1-sol".to_string(), None)));
         catalogue(&["gpt-6-astra"]);
-        assert!(codex_verifier_model(&account).is_err());
+        assert!(codex_verifier_model(&account, &installed).is_err());
     }
 
     #[test]
@@ -2461,12 +2512,13 @@ mod tests {
         std::fs::create_dir_all(env.home().join(".codex")).unwrap();
         let account = env.home().join(".codex-review");
         std::fs::create_dir_all(account.join("sessions")).unwrap();
-        std::fs::write(account.join("auth.json"), "{}").unwrap();
+        std::fs::write(account.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
         use std::os::unix::fs::PermissionsExt;
         let script = bin.join("codex");
         std::fs::write(
             &script,
             r#"#!/bin/sh
+[ "$1" = --version ] && { echo 'codex-cli 0.174.0'; exit 0; }
 codex_home=${CODEX_HOME:-"$HOME/.codex"}
 if [ "$1" = login ]; then
     [ -f "$codex_home/auth.json" ] || exit 1
@@ -2500,7 +2552,12 @@ fi
 [ -f "$CODEX_HOME/auth.json" ] || { echo '401 Unauthorized: Missing bearer' >&2; exit 1; }
 [ "$CAS_INTERNAL_LLM" = 1 ] && [ -z "$CAS_AGENT_ROLE$CAS_AGENT_ID$CAS_SESSION_ID" ] || exit 2
 while [ "$#" -gt 1 ] && [ "$1" != --model ]; do shift; done
-[ "$2" = gpt-6.1-sol ] && [ "$3" = -c ] && [ "$4" = 'model_reasoning_effort="high"' ] || {
+expected_model=gpt-6.1-sol
+if [ "$CAS_TEST_VERIFIER_STATUS" = narrow_catalogue ]; then
+    printf '%s\n' "$2" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
+    expected_model=gpt-6-sol
+fi
+[ "$2" = "$expected_model" ] && [ "$3" = -c ] && [ "$4" = 'model_reasoning_effort="high"' ] || {
     printf 'unexpected verifier route: %s\n' "$*" >&2
     exit 2
 }
@@ -2542,8 +2599,16 @@ echo '{"loggedIn":true}'
         // Registry login probes use the CLI on PATH. Isolate that PATH in a
         // child test process, never mutate the library test process's PATH.
         if !child {
+            let ambient = env.home().join("ambient-bin");
+            std::fs::create_dir_all(&ambient).unwrap();
+            let ambient_codex = ambient.join("codex");
+            std::fs::write(&ambient_codex, r#"#!/bin/sh
+[ "$1" = --version ] && { echo 'codex-cli 0.175.0'; exit 0; }
+exec "$CAS_TEST_HUB_PATH/codex" "$@"
+"#).unwrap();
+            std::fs::set_permissions(&ambient_codex, std::fs::Permissions::from_mode(0o755)).unwrap();
             let path =
-                std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+                std::env::join_paths([ambient, bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
             let module = module_path!().split_once("::").unwrap().1;
             let result = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &format!("{module}::automatic_verifier_records_exact_dispatch_without_hand_launch_cas_381f"), "--nocapture"])
@@ -3115,7 +3180,6 @@ echo '{"loggedIn":true}'
             .to_string(),
         )
         .unwrap();
-        std::fs::write(env.home().join(".codex/auth.json"), "{}").unwrap();
         let launches = env.home().join("verifier-accounts");
         let response = env.home().join("quota-response.json");
         std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict"}"#).unwrap();
@@ -3143,11 +3207,26 @@ echo '{"loggedIn":true}'
         ];
         let mut ids = vec!["cas-credit-retry", "cas-credit-exhausted"];
         ids.extend(claude_cases.iter().map(|case| case.0));
+        ids.push("cas-verifier-catalogue");
         let (_dir, core, _, dispatches) = contention_fixture(&ids);
         env.set("CAS_ROOT", &core.cas_root);
+        let catalogue = account.join("models_cache.json");
+        std::fs::write(&catalogue, serde_json::json!({
+            "fetched_at": chrono::Utc::now(), "client_version": "0.174.0",
+            "models": [{"slug": "gpt-6-sol"}],
+        }).to_string()).unwrap();
+        env.set("CAS_TEST_VERIFIER_STATUS", "narrow_catalogue");
+        let ((task, dispatch), quota_dispatches) = dispatches.split_last().unwrap();
+        launch_local(&core, task, dispatch).unwrap().unwrap().join().unwrap();
+        let attempts = std::fs::read_to_string(&launches).unwrap();
+        assert_eq!(attempts.lines().collect::<Vec<_>>(), [".codex-review", "gpt-6-sol"]);
+        let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
+        assert_eq!(verdict.status, VerificationStatus::Rejected);
+        std::fs::remove_file(catalogue).unwrap();
+        std::fs::write(env.home().join(".codex/auth.json"), "{}").unwrap();
         for ((task, dispatch), mode, attempts, status) in [
-            (&dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),
-            (&dispatches[1], "all_exhausted", vec![".codex-review", ".claude-review"], VerificationStatus::SupervisorCall),
+            (&quota_dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),
+            (&quota_dispatches[1], "all_exhausted", vec![".codex-review", ".claude-review"], VerificationStatus::SupervisorCall),
         ] {
             env.set("CAS_TEST_VERIFIER_STATUS", mode);
             std::fs::write(&launches, "").unwrap();
@@ -3177,7 +3256,7 @@ echo '{"loggedIn":true}'
             .to_string(),
         )
         .unwrap();
-        for ((task, dispatch), (id, stdout, record, hands_over)) in dispatches[2..].iter().zip(claude_cases) {
+        for ((task, dispatch), (id, stdout, record, hands_over)) in quota_dispatches[2..].iter().zip(claude_cases) {
             for folder in [&claude_home, &spare] {
                 let _ = std::fs::remove_file(folder.join(crate::account_selection::EXHAUSTION_MARKER));
             }

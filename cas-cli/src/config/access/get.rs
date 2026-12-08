@@ -448,6 +448,13 @@ impl Config {
                     .force_bypass_allowed
                     .to_string(),
             ),
+            "verification.criteria_only" => Some(
+                self.verification
+                    .clone()
+                    .unwrap_or_default()
+                    .criteria_only
+                    .to_string(),
+            ),
             "verification.timeout_secs" => Some(
                 self.verification
                     .clone()

@@ -576,9 +576,7 @@ async fn refusals_overrides_and_false_positives_body() {
             }
         }
         let counts = facts::summarize(&store, before).unwrap();
-        for code in ["C-07", "H-38"] {
-            assert_eq!(counts[code], facts::Counts { refused: 1, overridden: 1, false_positive: 0, shadowed: 0 });
-        }
+        assert_eq!(counts["H-38"], facts::Counts { refused: 1, overridden: 1, false_positive: 0, shadowed: 0 });
     }
     assert!(facts::summarize(&store, Utc::now() + chrono::Duration::seconds(5)).unwrap().is_empty());
 }

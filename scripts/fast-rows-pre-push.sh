@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# gate[C-07 git-hook]: Pre-push fast rows (worker and main checkout)
+# Pre-push fast rows (worker and main checkout)
 # Git pre-push gate for factory worker and epic branches (cas-043b, cas-1efb).
 #
 # Cassy installs a pre-push hook in worker worktrees that delegates here. A
@@ -28,7 +28,7 @@ gate_exit() {
         fi
     fi
 }
-trap 'status=$?; worker_run_end "$status"; gate_exit "$status" "[C-07]" "[H-38]"' EXIT
+trap 'status=$?; worker_run_end "$status"; gate_exit "$status" "[H-38]"' EXIT
 # shellcheck source=scripts/worker-run.sh
 . "$(dirname "${BASH_SOURCE[0]}")/worker-run.sh"
 # The rows read the pushing checkout (the hook's working directory).
@@ -80,7 +80,7 @@ PY
     done
 }
 
-# gate[H-38 git-hook]: Main-checkout pre-push (factory ref needs a same-tip fast-rows PASS)
+# gate[H-38 git-hook]: Pre-push fast rows (worker and main checkout; factory ref needs a same-tip fast-rows PASS)
 while read -r _local_ref local_sha remote_ref remote_sha; do
     [[ ( "$remote_ref" == refs/heads/factory/* || "$remote_ref" == refs/heads/epic/* ) && "$local_sha" != "$zero" ]] || continue
     # The merge engine sets these only after checking its pinned delivery.
@@ -96,7 +96,7 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     if [[ -n "${CAS_SKIP_FAST_ROWS:-}" ]]; then
         # Persist the same typed per-code facts that `cas gates report` reads.
         # A skip is accepted only after recording succeeds.
-        if ! "${CAS_BIN:-cas}" gates record-override C-07 H-38 \
+        if ! "${CAS_BIN:-cas}" gates record-override H-38 \
             --reason "$local_sha $CAS_SKIP_FAST_ROWS"; then
             printf 'pre-push: refused: could not record the fast-row override\n' >&2
             status=1

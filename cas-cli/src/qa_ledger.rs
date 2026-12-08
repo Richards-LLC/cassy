@@ -127,6 +127,16 @@ impl Report {
         self.diagnostics.sort_by_key(|d| d.line);
         self.ok = self.diagnostics.is_empty();
     }
+    /// A structurally valid ledger can still record failures (GH #1713); those are evidence, never a
+    /// PASS receipt. `batch_receipt` and a production walk's `cas qa ledger check` both refuse by it.
+    pub(crate) fn fail_cells_refusal(&self) -> Option<String> {
+        let failed: Vec<_> = self.rows.iter()
+            .filter(|row| row.verdict == Verdict::Fail)
+            .map(|row| format!("{} (line {}, defect {})", row.id, row.line, row.defect_task))
+            .collect();
+        (!failed.is_empty()).then(|| format!(
+            "QA_BATCH_LEDGER_FAIL_CELLS — ledger records FAIL cells, so it cannot back a PASS receipt: {}", failed.join(", ")))
+    }
     /// The refusal a production candidate's receipt would return for this ledger.
     pub(crate) fn refuse_production_walk(&mut self, refusal: String) {
         self.error(1, None, "build", "production_walk", refusal,

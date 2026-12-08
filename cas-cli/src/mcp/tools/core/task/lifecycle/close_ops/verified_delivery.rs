@@ -409,12 +409,13 @@ pub(super) fn landed_takeover(
 
 /// A source that entered the target through a nested merge, as a stack PR does, has no first-parent
 /// landing to inspect. The delivery is still whole when its released merge is on the target and
-/// its content is present there, or superseded by later work.
-fn stacked_landing_keeps_content(repo: &std::path::Path, task: &Task, landed: &str) -> bool {
+/// the reviewed source's full range, a correction past the parked anchor included, has its content
+/// present there or superseded by later work.
+fn stacked_landing_keeps_content(repo: &std::path::Path, task: &Task, candidate: &Candidate, landed: &str) -> bool {
     task.deliverables.green_merge_commit.as_deref().is_none_or(|merge| git_commit_is_ancestor(repo, merge, landed))
-        && task.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor| matches!(
-            delivery_content_presence_on_target_for_task(repo, anchor, landed, &task.id),
-            DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. }))
+        && matches!(
+            delivery_content_presence_on_target_for_task(repo, &candidate.source_sha, landed, &task.id),
+            DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. })
 }
 
 impl ReviewedDelivery {
@@ -454,7 +455,7 @@ impl ReviewedDelivery {
             return false;
         }
         self.reviewed_landing_is_intact(repo, task, candidate, &landed)
-            || stacked_landing_keeps_content(repo, task, &landed)
+            || stacked_landing_keeps_content(repo, task, candidate, &landed)
     }
 
     /// The landing of the reviewed source is the clean merge of it, or carries its complete patch.

@@ -1035,7 +1035,7 @@ impl AuthStore {
         max_scopes: BTreeSet<Scope>,
         now: DateTime<Utc>,
     ) -> Result<PairingInvitation> {
-        validate_origin(controller_origin)?;
+        let controller_origin = canonical_origin(controller_origin)?;
         anyhow::ensure!(
             !max_scopes.is_empty(),
             "pairing scope ceiling cannot be empty"
@@ -1046,7 +1046,7 @@ impl AuthStore {
         state.pairings.push(PairingRecord {
             token_hash: hash_b64(token.as_bytes()),
             hub_id: self.0.machine_id.clone(),
-            controller_origin: controller_origin.into(),
+            controller_origin: controller_origin.clone(),
             max_scopes: max_scopes.clone(),
             created_at: now,
             expires_at,
@@ -1058,7 +1058,7 @@ impl AuthStore {
         Ok(PairingInvitation {
             url: pairing_invitation_url(
                 PairingInvitationTarget::LocalCommander,
-                controller_origin,
+                &controller_origin,
                 &token,
                 &self.0.machine_id,
                 &max_scopes,
@@ -1067,7 +1067,7 @@ impl AuthStore {
             token,
             expires_at,
             scopes: max_scopes,
-            controller_origin: controller_origin.to_owned(),
+            controller_origin,
             hub_id: self.0.machine_id.clone(),
             prefill: PairingPrefill::default(),
         })
@@ -2105,6 +2105,13 @@ fn verify_dpop(
 }
 
 pub(super) fn validate_origin(origin: &str) -> Result<()> {
+    canonical_origin(origin).map(drop)
+}
+
+/// The origin as a browser reports it (`location.origin`: lowercase host,
+/// default port dropped). The installation protocol compares origins byte for
+/// byte, so a pairing must be stored and linked under this spelling.
+pub(super) fn canonical_origin(origin: &str) -> Result<String> {
     let parsed = url::Url::parse(origin).context("invalid controller origin")?;
     anyhow::ensure!(
         (parsed.scheme() == "https" || parsed.scheme() == "http")
@@ -2116,7 +2123,7 @@ pub(super) fn validate_origin(origin: &str) -> Result<()> {
             && parsed.fragment().is_none(),
         "invalid controller origin"
     );
-    Ok(())
+    Ok(parsed.origin().ascii_serialization())
 }
 
 fn secure_regular_file(path: &Path) -> Result<()> {

@@ -67,15 +67,18 @@ pub(super) fn delivery_paths(
     })
 }
 
+/// The production branch a delivery's QA is still deferred to: it has a deferral and has not landed there.
+fn deferred_branch(root: &Path, repo: &Path, task: &Task, anchor: &str) -> Result<Option<String>, String> {
+    let Some(branch) = branch(root, repo) else { return Ok(None) };
+    let deferred = cas_store::has_qa_batch_deferral(root, &task.id).map_err(|error| error.to_string())?
+        && super::integration_state(repo, anchor, &branch) != Some(true);
+    Ok(deferred.then_some(branch))
+}
+
 fn recording_candidate(
     root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str,
 ) -> Result<Option<(ProductionCandidate, Vec<(String, usize)>, Option<ProductionCarry>)>, String> {
-    let Some(branch) = branch(root, repo) else { return Ok(None) };
-    if !cas_store::has_qa_batch_deferral(root, &task.id).map_err(|error| error.to_string())?
-        || super::integration_state(repo, anchor, &branch) == Some(true)
-    {
-        return Ok(None);
-    }
+    let Some(branch) = deferred_branch(root, repo, task, anchor)? else { return Ok(None) };
     let unresolved = || format!("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED candidate_sha={head}");
     let base = commit(repo, &format!("refs/remotes/origin/{branch}"))
         .or_else(|| commit(repo, &format!("refs/heads/{branch}")))
@@ -218,6 +221,10 @@ impl Walk {
         self, root: &Path, head: &str, body: &str, ledger: &Path, report: &Report,
     ) -> Result<Option<ValidatedWalk>, String> {
         let Some((candidate, repo)) = self.candidate else { return Ok(None) };
+        // The receipt's own refusal, so the ledger check cannot approve a ledger the receipt refuses.
+        if let Some(refusal) = report.fail_cells_refusal() {
+            return Err(refusal);
+        }
         let assets = asset_hash(&repo, &candidate.tree);
         let required = requirements(head, assets.as_deref(), Some(&self.owed));
         let mut builds = body.lines().filter_map(|line| line.strip_prefix("build: ")).map(str::trim);
@@ -288,22 +295,36 @@ pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Re
     // An unreadable ledger is already the ledger check's own diagnostic.
     let Ok(ledger) = ledger.canonicalize() else { return Ok(()) };
     let Ok(body) = std::fs::read_to_string(&ledger) else { return Ok(()) };
-    let Some(head) = body.lines().find_map(|line| line.strip_prefix("build: ")).map(str::trim) else { return Ok(()) };
+    let head = body.lines().find_map(|line| line.strip_prefix("build: ")).map(str::trim).filter(|head| !head.is_empty());
     let covers = report.covers.clone().unwrap_or_else(|| vec![owner.id.clone()]);
     // A scope the receipt cannot resolve is the receipt's refusal, not a defect in this ledger.
-    let walked = if covers == [owner.id.as_str()] { walked_scope(root, owner, head).ok().flatten() } else { None };
+    let walked = if covers == [owner.id.as_str()] { head.and_then(|head| walked_scope(root, owner, head).ok().flatten()) } else { None };
     let tasks = open_task_store(root).map_err(|error| error.to_string())?;
     let mut walk = Walk::default();
     // A delivery the receipt refuses before it reaches the walk rules is not judged here.
     for id in walked.as_ref().unwrap_or(&covers) {
         let Ok(task) = tasks.get(id) else { continue };
         let Ok((repo, target)) = super::task_context(root, &task) else { continue };
-        let (Some(anchor), Some(staging)) = (super::resolved_delivery_anchor(&repo, &task, &target), commit(&repo, head)) else { continue };
+        let Some(anchor) = super::resolved_delivery_anchor(&repo, &task, &target) else { continue };
+        let Some(head) = head else {
+            // Without `build:` no candidate can be named, so the walk a rendered deferred delivery owes cannot be attested.
+            if let Some(branch) = deferred_branch(root, &repo, &task, &anchor)?
+                && rendered_paths(root, &repo, &task, &anchor, &branch)?.is_some()
+            {
+                return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha=none — the ledger has no `build:` naming the \
+                    candidate it walked, and {id} owes a production walk"));
+            }
+            continue;
+        };
+        let Some(staging) = commit(&repo, head) else { continue };
         if ancestor(&repo, &anchor, &staging) == Some(true) {
             walk.cover(root, &repo, &task, &anchor, &staging)?;
         }
     }
-    walk.validate(root, head, &body, &ledger, report).map(drop)
+    match head {
+        Some(head) => walk.validate(root, head, &body, &ledger, report).map(drop),
+        None => Ok(()),
+    }
 }
 
 /// What the deliveries in `scope` owe a walk at `head`: its sweeps and changed-state cells.

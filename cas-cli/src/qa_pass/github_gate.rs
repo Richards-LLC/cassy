@@ -416,6 +416,39 @@ pub fn merge_pr_number(cwd: &Path, merge: &GithubMerge) -> Result<u64, String> {
         .ok_or_else(|| "`gh pr view` returned no PR number".to_string())
 }
 
+/// The head branch of the PR a raw merge targets: named by the command, the
+/// checked-out branch, or looked up from its number.
+pub fn merge_head_branch(cwd: &Path, merge: &GithubMerge) -> Option<String> {
+    match &merge.selector {
+        MergeSelector::Branch(branch) => Some(branch.clone()),
+        MergeSelector::CurrentBranch => git_output(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        MergeSelector::Number(number) => {
+            gh_pr_head(cwd, merge.repo.as_deref(), Some(&number.to_string())).ok().map(|head| head.branch)
+        }
+        MergeSelector::Unresolvable(_) => None,
+    }
+}
+
+/// The `owner/repo` a raw merge lands in: `gh` merges in `--repo`, else in the
+/// repository it runs in.
+pub(crate) fn merge_target_slug(cwd: &Path, merge: &GithubMerge) -> Option<String> {
+    merge.repo.as_deref().and_then(repo_slug).or_else(|| origin_slug(cwd))
+}
+
+/// The `owner/repo` of the repository a task's delivery lives in.
+pub(crate) fn task_origin_slug(cas_root: &Path, task: &Task) -> Option<String> {
+    origin_slug(&task_repo(cas_root, task))
+}
+
+/// A delivery belongs to a merge's repository unless both are known and differ
+/// (fail closed).
+pub(crate) fn repository_in_scope(target: Option<&str>, delivery: Option<&str>) -> bool {
+    match (target, delivery) {
+        (Some(target), Some(delivery)) => target == delivery,
+        _ => true,
+    }
+}
+
 /// Look the PR up with `gh pr view`; the error says why it could not be.
 fn gh_pr_head(cwd: &Path, repo: Option<&str>, selector: Option<&str>) -> Result<PrHead, String> {
     let mut command = Command::new(gh_bin());
@@ -715,24 +748,16 @@ pub fn github_merge_refusal(cas_root: &Path, cwd: &Path, command: &str) -> Optio
     // task whose repository has no GitHub origin stays in scope (fail closed).
     let task_slugs: Vec<Option<String>> = gated
         .iter()
-        .map(|(task, _)| origin_slug(&task_repo(cas_root, task)))
+        .map(|(task, _)| task_origin_slug(cas_root, task))
         .collect();
     merges
         .iter()
         .find_map(|merge| {
-            // `gh` merges in `--repo`, else in the repository it runs in.
-            let target = merge
-                .repo
-                .as_deref()
-                .and_then(repo_slug)
-                .or_else(|| origin_slug(cwd));
+            let target = merge_target_slug(cwd, merge);
             let scoped: Vec<(Task, Vec<QaPass>)> = gated
                 .iter()
                 .zip(&task_slugs)
-                .filter(|(_, slug)| match (&target, slug) {
-                    (Some(target), Some(slug)) => target == slug,
-                    _ => true,
-                })
+                .filter(|(_, slug)| repository_in_scope(target.as_deref(), slug.as_deref()))
                 .map(|(entry, _)| entry.clone())
                 .collect();
             if scoped.is_empty() {

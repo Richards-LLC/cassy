@@ -1193,9 +1193,48 @@ impl GhCiTransport {
 
     #[track_caller]
     fn gh_bytes(&self, args: &[String]) -> Result<Vec<u8>, CiWatchError> {
+        let output = self.gh_output(args)?;
+        if !output.status.success() {
+            return Err(Self::failed(&output));
+        }
+        Ok(output.stdout)
+    }
+
+    fn failed(output: &std::process::Output) -> CiWatchError {
+        CiWatchError::Unavailable(
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("gh CI watcher request failed")
+                .to_string(),
+        )
+    }
+
+    /// cas-2c0b8: a read that names the stored answer's ETag, so an unchanged
+    /// resource answers 304 and costs no quota.
+    #[track_caller]
+    fn gh_conditional(&self, args: &[String], etag: Option<&str>) -> Result<crate::gh_budget::Conditional, CiWatchError> {
+        let mut args = args.to_vec();
+        args.push("--include".into());
+        if let Some(etag) = etag {
+            args.extend(["-H".into(), format!("If-None-Match: {etag}")]);
+        }
+        let output = self.gh_output(&args)?;
+        let (status, etag, body) = crate::gh_budget::included(&output.stdout);
+        if status == Some(304) {
+            return Ok(crate::gh_budget::Conditional::NotModified);
+        }
+        if !output.status.success() {
+            return Err(Self::failed(&output));
+        }
+        Ok(crate::gh_budget::Conditional::Modified { body: body.to_vec(), etag })
+    }
+
+    #[track_caller]
+    fn gh_output(&self, args: &[String]) -> Result<std::process::Output, CiWatchError> {
         let mut command = Command::new(&self.gh_binary);
         command.args(args).current_dir(&self.cwd);
-        let output = run_command(
+        run_command(
             &mut command,
             Deadline::after(GH_CALL_TIMEOUT),
             GH_CALL_TIMEOUT,
@@ -1209,16 +1248,7 @@ impl GhCiTransport {
                     "gh is unavailable for the CI watcher".to_string()
                 }
             })
-        })?;
-        if !output.status.success() {
-            let detail = String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or("gh CI watcher request failed")
-                .to_string();
-            return Err(CiWatchError::Unavailable(detail));
-        }
-        Ok(output.stdout)
+        })
     }
 
     /// Read the existing lane evidence, never the display/log attribution.
@@ -1369,6 +1399,15 @@ fn note_runs_signature(repo: &str, sha: &str, signature: &str) {
     }
 }
 
+/// How long every daemon on the machine shares one repo's newest runs
+/// (cas-2c0b8): under the 30 s wake cadence, so each poll reads fresh runs and
+/// several daemons watching one repo read GitHub once between them.
+const RECENT_RUNS_TTL: Duration = Duration::from_secs(25);
+
+fn recent_runs_key(repo: &str) -> String {
+    format!("recent-runs {repo}")
+}
+
 /// How long a failed run's jobs, log and artifact list are shared (cas-0bc1):
 /// they change only by a rerun, and a red run was re-read on every poll.
 const RUN_EVIDENCE_TTL: Duration = Duration::from_secs(600);
@@ -1393,14 +1432,21 @@ impl GhCiTransport {
         if let Some(runs) = self.recent.get() {
             return Ok(runs.clone());
         }
-        let response: RunsResponse = self.gh_json(&[
+        // cas-2c0b8: one listing per repo per poll for every daemon on the
+        // machine, and a 304 when no run changed.
+        let args = [
             "api".to_string(),
             "-X".to_string(),
             "GET".to_string(),
             format!("repos/{}/actions/runs", self.repo),
             "-f".to_string(),
             format!("per_page={RUNS_PAGE}"),
-        ])?;
+        ];
+        let bytes = crate::gh_budget::conditional_read_by(&recent_runs_key(&self.repo), |_| RECENT_RUNS_TTL, |etag| {
+            self.gh_conditional(&args, etag)
+        })?;
+        let response: RunsResponse = serde_json::from_slice(&bytes)
+            .map_err(|e| CiWatchError::Malformed(format!("invalid GitHub Actions JSON: {e}")))?;
         let _ = self.recent.set(response.workflow_runs.clone());
         Ok(response.workflow_runs)
     }
@@ -1432,15 +1478,15 @@ impl CiTransport for GhCiTransport {
     fn branch_tip(&self, branch: &str) -> Result<Option<String>, CiWatchError> {
         // An unreadable tip (a deleted branch, a transient API error) keeps
         // the pre-cas-c188 behaviour rather than silencing a real red run.
-        Ok(crate::gh_budget::shared_read(
+        Ok(crate::gh_budget::conditional_read_by(
             &format!("branch-tip {} {branch}", self.repo),
-            Duration::from_secs(60),
-            || self.gh_bytes(&[
+            |_| Duration::from_secs(60),
+            |etag| self.gh_conditional(&[
                 "api".to_string(),
                 "-X".to_string(),
                 "GET".to_string(),
                 format!("repos/{}/branches/{branch}", self.repo),
-            ]),
+            ], etag),
         )
         .ok()
         .and_then(|bytes| serde_json::from_slice::<BranchResponse>(&bytes).ok())
@@ -1519,18 +1565,18 @@ impl CiTransport for GhCiTransport {
         sha: &str,
     ) -> Result<Option<Vec<serde_json::Value>>, CiWatchError> {
         // cas-0bc1: one answer per commit for every reader on the machine.
-        let bytes = crate::gh_budget::shared_read_by(
+        let bytes = crate::gh_budget::conditional_read_by(
             &crate::gh_budget::check_runs_key(&self.repo, sha),
             crate::gh_budget::check_runs_ttl,
-            || {
-                self.gh_bytes(&[
+            |etag| {
+                self.gh_conditional(&[
                     "api".to_string(),
                     "-X".to_string(),
                     "GET".to_string(),
                     format!("repos/{}/commits/{sha}/check-runs", self.repo),
                     "-f".to_string(),
                     "per_page=100".to_string(),
-                ])
+                ], etag)
             },
         )?;
         let response: serde_json::Value = serde_json::from_slice(&bytes)
@@ -2726,9 +2772,13 @@ mod tests {
             dir = dir.display(),
         ));
         let calls = || std::fs::read_to_string(dir.join("calls.log")).map_or(0, |log| log.lines().count());
-        let transport = || GhCiTransport {
-            repo: "org/repo".to_string(), cwd: project.clone(), gh_binary: gh.clone(),
-            completed: Default::default(), recent: Default::default(),
+        // Polls are 30 s apart, past the shared run list's lifetime (cas-2c0b8).
+        let transport = || {
+            crate::gh_budget::invalidate(&recent_runs_key("org/repo"));
+            GhCiTransport {
+                repo: "org/repo".to_string(), cwd: project.clone(), gh_binary: gh.clone(),
+                completed: Default::default(), recent: Default::default(),
+            }
         };
         // A poll builds its own transport. Nothing has run yet for any commit.
         let poll = |count: usize| {
@@ -3329,6 +3379,59 @@ esac
             assert!(pulls[0].is_in_merge_queue);
         }
         assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 1);
+    }
+
+    /// cas-2c0b8: the shared quota hit 0 three times on Dec 8, the run list
+    /// read by every daemon on every poll its top spender. Two daemons with a
+    /// subscriber each on one commit read GitHub once between them, and the
+    /// next poll of unchanged runs is a 304, which GitHub does not count.
+    #[test]
+    fn two_subscribers_on_one_sha_cost_one_fetch_and_a_304_costs_no_quota_cas_2c0b8() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        env.set("CAS_TEST_GH_BUDGET", "1");
+        let dir = env.home().join("gh");
+        std::fs::create_dir_all(&dir).unwrap();
+        let sha = "2c0b8".repeat(8);
+        std::fs::write(dir.join("runs.json"), serde_json::json!({"workflow_runs": [{"id": 7, "name": "CI",
+            "head_branch": "factory/x", "head_sha": sha, "html_url": "https://github.test/runs/7", "status": "completed",
+            "conclusion": "success", "event": "push", "check_suite_id": 7}]}).to_string()).unwrap();
+        std::fs::write(dir.join("checks.json"), serde_json::json!({"check_runs": [{"id": 1, "name": "CI",
+            "status": "completed", "conclusion": "success", "check_suite": {"id": 7}}]}).to_string()).unwrap();
+        // GitHub as `gh api --include` shows it: an ETag per resource, and a
+        // 304 on stdout and stderr, exit 1, for a matching If-None-Match.
+        let gh = dir.join("gh");
+        crate::test_paths::warm_stub(&gh, &r#"#!/bin/sh
+echo "$4" >> 'DIR/calls.log'
+case "$4" in */check-runs) body='DIR/checks.json'; tag='"c1"' ;; */actions/runs) body='DIR/runs.json'; tag='W/"r1"' ;; *) exit 97 ;; esac
+case "$*" in *"If-None-Match: $tag"*) printf 'HTTP/2.0 304 Not Modified
+Etag: %s
+
+' "$tag"; echo 'gh: HTTP 304' >&2; exit 1 ;; esac
+printf 'HTTP/2.0 200 OK
+Etag: %s
+
+' "$tag"; cat "$body"
+"#.replace("DIR", &dir.display().to_string()));
+        let calls = || std::fs::read_to_string(dir.join("calls.log")).unwrap_or_default();
+        let daemon = || GhCiTransport {
+            repo: "org/repo".to_string(), cwd: dir.clone(), gh_binary: gh.clone(),
+            completed: Default::default(), recent: Default::default(),
+        };
+        let subscriber = CiCompleted { sha: sha.clone(), workflow: None };
+        let wake = || ci_outcome(&ci_completed_runs(&daemon(), &subscriber).unwrap().expect("CI completed"));
+        assert_eq!([wake(), wake()], ["success"; 2]);
+        let check_runs = format!("repos/org/repo/commits/{sha}/check-runs");
+        assert_eq!(calls().lines().collect::<Vec<_>>(), vec!["repos/org/repo/actions/runs", check_runs.as_str()], "one fetch each");
+
+        // Both answers expire; nothing changed, so GitHub answers 304 to each.
+        for entry in std::fs::read_dir(env.home().join(".cas/gh-cache")).unwrap().flatten() {
+            let aged = std::time::SystemTime::now() - Duration::from_secs(40 * 60);
+            let _ = std::fs::File::options().write(true).open(entry.path()).and_then(|file| file.set_modified(aged));
+        }
+        assert_eq!(wake(), "success", "a 304 serves the stored answer");
+        assert_eq!(calls().lines().count(), 4);
+        let usage = crate::gh_budget::usage(Duration::from_secs(3600), 10);
+        assert_eq!((usage.total, usage.not_modified), (2, 2), "the 304s cost no quota");
     }
 
     #[test]

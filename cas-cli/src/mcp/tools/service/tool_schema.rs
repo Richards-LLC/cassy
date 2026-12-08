@@ -204,6 +204,28 @@ pub(crate) fn compact_tool(mut tool: Tool) -> Tool {
     tool
 }
 
+/// Claude Code's per-tool `_meta` key that exempts a tool from tool-search
+/// deferral. A client that does not know it ignores it.
+const ALWAYS_LOAD_KEY: &str = "anthropic/alwaysLoad";
+
+/// Publish the tools `role` calls first as always loaded, so they are callable
+/// without a ToolSearch step; every other tool stays deferred (cas-2c0f).
+/// Measured on Claude Code 2.1.339 this adds about 6k first-request tokens,
+/// where `alwaysLoad` on the whole server adds about 20k (and, per the Claude
+/// Code docs, makes startup wait for the server's tools).
+pub(crate) fn mark_always_loaded(mut tools: Vec<Tool>, role: &str) -> Vec<Tool> {
+    let always = cas_types::tool_contract::always_loaded_tools(role);
+    for tool in &mut tools {
+        if always.iter().any(|name| tool.name == *name) {
+            tool.meta
+                .get_or_insert_with(Default::default)
+                .0
+                .insert(ALWAYS_LOAD_KEY.to_string(), Value::Bool(true));
+        }
+    }
+    tools
+}
+
 /// rmcp 3 stopped applying `AddNullable` when it generates input schemas.
 /// Applying it here keeps the exact schemas clients have always received:
 /// `["T", "null"]` becomes `"T"` and a null-only branch becomes
@@ -391,5 +413,29 @@ mod tests {
                 "factory still publishes {messaging}"
             );
         }
+    }
+
+    /// cas-2c0f: a worker's four core tools publish `anthropic/alwaysLoad` so
+    /// Claude Code lists them without a ToolSearch step; a supervisor adds
+    /// `factory`, and no other tool is marked.
+    #[test]
+    fn core_tools_publish_always_load_by_role() {
+        use cas_types::tool_contract::{SUPERVISOR_TOOLS, WORKER_TOOLS};
+        use std::collections::BTreeSet;
+
+        let tools = crate::mcp::tools::CasService::tool_definitions_for_build();
+        let marked = |role: &str| -> BTreeSet<String> {
+            mark_always_loaded(tools.clone(), role)
+                .into_iter()
+                .filter(|tool| {
+                    serde_json::to_value(tool).unwrap()["_meta"]["anthropic/alwaysLoad"] == true
+                })
+                .map(|tool| tool.name.into_owned())
+                .collect()
+        };
+        let named = |names: &[&str]| -> BTreeSet<String> { names.iter().map(|name| name.to_string()).collect() };
+        assert_eq!(marked("worker"), named(WORKER_TOOLS));
+        assert_eq!(marked(""), named(WORKER_TOOLS));
+        assert_eq!(marked("supervisor"), named(SUPERVISOR_TOOLS));
     }
 }

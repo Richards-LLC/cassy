@@ -34,11 +34,7 @@ pub struct LaunchRoot {
 /// path by themselves: both target kinds are revalidated on every use.
 pub fn resolve_launch_target(target: &LaunchTarget) -> Result<LaunchRoot> {
     let path = match target {
-        LaunchTarget::Project { id } => list_projects(&[])?
-            .into_iter()
-            .find(|project| &project.id == id)
-            .map(|project| project.path)
-            .context("project is not available")?,
+        LaunchTarget::Project { id } => known_project_path(id)?,
         LaunchTarget::Browse { root_id, path } => {
             let roots = configured_launch_roots()?;
             let root = roots
@@ -140,6 +136,48 @@ fn canonical_main_repo(path: &Path) -> Option<PathBuf> {
     Some(main)
 }
 
+fn main_checkout_from_git_entries(path: &Path) -> Option<PathBuf> {
+    let candidate = path.canonicalize().ok()?;
+    let dot_git = candidate.join(".git");
+    // A linked checkout's `.git` is a file `gitdir: <main>/.git/worktrees/<name>`
+    // whose `commondir` names the main `.git`.
+    let common = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let pointer = fs::read_to_string(&dot_git).ok()?;
+        let gitdir = pointer.lines().find_map(|l| l.strip_prefix("gitdir:"))?;
+        let gitdir = candidate.join(gitdir.trim());
+        gitdir.join(fs::read_to_string(gitdir.join("commondir")).ok()?.trim())
+    };
+    let common = common.canonicalize().ok()?;
+    (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
+}
+
+fn known_project_path(id: &str) -> Result<PathBuf> {
+    find_known_project(&registry_rows()?, id, |main| !is_disposable(main))
+}
+
+fn find_known_project(
+    rows: &[KnownRepo],
+    id: &str,
+    mut listed: impl FnMut(&Path) -> bool,
+) -> Result<PathBuf> {
+    rows.iter()
+        .filter_map(|row| main_checkout_from_git_entries(&row.path))
+        .find(|main| stable_id("project", main) == id)
+        .filter(|main| listed(main.as_path()))
+        .context("project is not available")
+}
+
+fn is_disposable(main: &Path) -> bool {
+    registry_skip(main).is_some_and(|skip| {
+        !matches!(
+            skip,
+            crate::store::known_repos::RegistrySkip::BareFolderIdentity(_)
+        )
+    })
+}
+
 fn registry_rows() -> Result<Vec<KnownRepo>> {
     if !host_cas_dir().join("cas.db").exists() {
         return Ok(Vec::new());
@@ -179,14 +217,7 @@ fn projects_from_rows(
         let Some(main) = canonical_main_repo(&row.path) else {
             continue;
         };
-        if skip_disposable
-            && registry_skip(&main).is_some_and(|skip| {
-                !matches!(
-                    skip,
-                    crate::store::known_repos::RegistrySkip::BareFolderIdentity(_)
-                )
-            })
-        {
+        if skip_disposable && is_disposable(&main) {
             continue;
         }
         let entry = projects
@@ -505,6 +536,60 @@ mod tests {
         let projects = projects_from_rows(Vec::new(), &sessions, true);
         let listed: Vec<_> = projects.iter().map(|p| (p.path.clone(), p.running_session.as_deref())).collect();
         assert_eq!(listed, vec![(unregistered.canonicalize().unwrap(), Some("live-unregistered"))]);
+    }
+
+    #[test]
+    fn launch_checks_only_the_target_among_many_known_repos() {
+        let (temp, main, _linked) = fixture();
+        let now = Utc::now();
+        let mut paths = Vec::new();
+        for index in 0..3 {
+            let repo = temp.path().join(format!("other-{index}"));
+            fs::create_dir(&repo).unwrap();
+            git(&repo, &["init"]);
+            paths.push(repo);
+        }
+        paths.push(main.clone());
+        let rows: Vec<_> = paths
+            .into_iter()
+            .map(|path| KnownRepo {
+                path,
+                first_seen_at: now,
+                last_touched_at: now,
+                touch_count: 1,
+            })
+            .collect();
+        let main = main.canonicalize().unwrap();
+        let mut checked = Vec::new();
+        let found = find_known_project(&rows, &stable_id("project", &main), |project| {
+            checked.push(project.to_path_buf());
+            true
+        })
+        .unwrap();
+        assert_eq!(found, main);
+        assert_eq!(checked, vec![main]);
+    }
+
+    #[test]
+    fn launch_rejects_a_target_git_cannot_read() {
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let (_temp, main, _linked) = fixture();
+        fs::create_dir(main.join(".cas")).unwrap();
+        fs::write(
+            main.join(".cas/config.toml"),
+            "[project]\ncanonical_id = \"launch-fixture\"\n",
+        )
+        .unwrap();
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        crate::store::known_repos::register_repo_strict(&main).unwrap();
+
+        let main = main.canonicalize().unwrap();
+        let target = LaunchTarget::Project {
+            id: stable_id("project", &main),
+        };
+        assert_eq!(resolve_launch_target(&target).unwrap().path, main);
+        fs::write(main.join(".git/HEAD"), "not a ref\n").unwrap();
+        assert!(resolve_launch_target(&target).is_err());
     }
 
     #[test]

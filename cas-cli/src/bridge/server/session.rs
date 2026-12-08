@@ -437,6 +437,16 @@ fn has_recorded_delivery(task: &cas_types::Task) -> bool {
         || delivery.integration_batch.is_some()
 }
 
+/// Whether `commit` is on `target` or `origin/<target>`. Only refs that still
+/// resolve are asked: a merged epic's deleted local branch is skipped, not
+/// probed on every status refresh.
+fn landed_on_target(repo: &std::path::Path, commit: &str, target: &str) -> bool {
+    [target.to_string(), format!("origin/{target}")]
+        .iter()
+        .filter_map(|name| crate::git_evidence::resolve_ref_commit_sha(repo, name))
+        .any(|tip| crate::git_evidence::git_commit_is_ancestor(repo, commit, &tip))
+}
+
 /// Optional evidence never turns a timed-out/unreadable proof into zero work.
 /// Prioritize the focused/session-active epic and bound the overall read.
 /// Team's ancestry-based display does not run or cache mutation-gate proofs.
@@ -448,7 +458,7 @@ fn project_deliveries(
 ) {
     use crate::mcp::tools::core::task::lifecycle::close_ops::{
         EpicStatusOptions, collect_epic_ancestry_merges,
-        collect_epic_branch_statuses_with_options, git_commit_is_ancestor, last_commit_unix,
+        collect_epic_branch_statuses_with_options, last_commit_unix,
     };
     let Some(store) = store else { return };
     let started = std::time::Instant::now();
@@ -597,8 +607,7 @@ fn project_deliveries(
                             .map(|target| target.target_branch.as_str())
                             .unwrap_or(target);
                         (delivery.merge_ci_admission == Some(cas_types::MergeCiAdmission::Green)
-                            && (git_commit_is_ancestor(repo, commit, child_target)
-                                || git_commit_is_ancestor(repo, commit, &format!("origin/{child_target}"))))
+                            && landed_on_target(repo, commit, child_target))
                             .then_some(commit)
                     })
                     .and_then(|commit| last_commit_unix(repo, commit))
@@ -1265,5 +1274,36 @@ mod focused_epic_tests {
         store.update(&finished).unwrap();
         assert!(status_json()["agents"].as_array().unwrap().iter()
             .find(|agent| agent["name"] == "supervisor").unwrap()["current_task"].is_null());
+    }
+
+    /// A closed epic's local branch is deleted after merge while
+    /// `origin/epic/...` remains. Every status refresh asked git about the
+    /// dead local name, and its "Not a valid object name" landed in the
+    /// hub's stderr log.
+    #[test]
+    fn landed_on_target_skips_a_deleted_local_epic_branch() {
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(repo.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "fixture@example.test"]);
+        git(&["config", "user.name", "Fixture"]);
+        git(&["commit", "--allow-empty", "-m", "merged"]);
+        let merged = git(&["rev-parse", "HEAD"]);
+        git(&["update-ref", "refs/remotes/origin/epic/closed", &merged]);
+        let before = crate::git_evidence::ancestry_probes();
+        assert!(super::landed_on_target(repo.path(), &merged, "epic/closed"));
+        assert_eq!(
+            crate::git_evidence::ancestry_probes() - before,
+            1,
+            "only origin/epic/closed resolves, so only it is probed"
+        );
     }
 }

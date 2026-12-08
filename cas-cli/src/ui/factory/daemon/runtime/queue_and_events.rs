@@ -69,6 +69,8 @@ const SPAWN_NAME_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const SPAWN_QUEUE_STALL_SCAN_INTERVAL: Duration = Duration::from_secs(30);
 /// cas-2702: age at which an undrained queue row is reported as stalled.
 pub(super) const SPAWN_QUEUE_STALL_AGE_SECS: i64 = 60;
+/// Age at which an undrained row for an ended factory session is dropped.
+pub(super) const SPAWN_QUEUE_ORPHAN_AGE_SECS: i64 = 24 * 60 * 60;
 /// Stale expiry self-heals on the next 2-second tick, so never spend the
 /// shared store's 5-second busy timeout (plus blocking retries) on this path.
 const REMINDER_EXPIRY_BUSY_BUDGET: Duration = Duration::from_millis(100);
@@ -992,6 +994,20 @@ pub(super) fn stalled_spawn_requests<'a>(
                 && now.signed_duration_since(request.created_at) >= min_age
         })
         .collect()
+}
+
+/// A queued row no daemon will ever dequeue: it targets another factory
+/// session that has ended (`session_exists` is false) and has waited at
+/// least [`SPAWN_QUEUE_ORPHAN_AGE_SECS`].
+pub(super) fn spawn_request_orphaned(
+    request: &cas_store::SpawnRequest,
+    session: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    session_exists: impl Fn(&str) -> bool,
+) -> bool {
+    request.factory_session.as_deref().is_some_and(|target| target != session && !session_exists(target))
+        && now.signed_duration_since(request.created_at)
+            >= chrono::Duration::seconds(SPAWN_QUEUE_ORPHAN_AGE_SECS)
 }
 
 /// cas-28a4 (GH #84): bind `task_id` to the worker that just registered, and

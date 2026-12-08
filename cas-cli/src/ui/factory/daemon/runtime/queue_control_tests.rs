@@ -896,6 +896,31 @@ fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
     assert_eq!(queue.peek(10).unwrap().len(), 10, "another session's rows stay queued");
 }
 
+/// prowl, Dec 8: shutdown request 165, queued Oct 4 for the long-ended
+/// session cas-src-agile-jaguar-54, was reported as stalled by every daemon
+/// start. A row whose session has ended is dropped once, not re-reported.
+#[test]
+fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
+    let _home = crate::test_support::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let mut daemon = super::super::provisioning_tests::daemon(&root);
+    let queue = crate::store::open_spawn_queue_store(&root).unwrap();
+    let ended = queue.enqueue_shutdown(None, &[], false, Some("cas-src-agile-jaguar-54")).unwrap();
+    let live = queue.enqueue_shutdown(None, &[], false, Some("live-session")).unwrap();
+    std::fs::create_dir_all(crate::ui::factory::sessions_dir()).unwrap();
+    std::fs::write(crate::ui::factory::metadata_path("live-session"), "{}").unwrap();
+    rusqlite::Connection::open(root.join("cas.db")).unwrap()
+        .execute("UPDATE spawn_queue SET created_at=?1", rusqlite::params!["2026-10-04T17:35:23.024309+00:00"])
+        .unwrap();
+    settle_until(|| {
+        daemon.enqueue_spawn_requests().unwrap();
+        daemon.reported_stalled_spawn_requests.contains(&ended)
+    });
+    let pending: Vec<i64> = queue.peek(10).unwrap().iter().map(|row| row.id).collect();
+    assert_eq!(pending, [live], "the ended session's row is processed; a live session's row stays");
+}
+
 #[test]
 fn cas_7b6b_carried_batch_gets_fresh_authority_and_wait_inputs_off_control() {
     use super::super::prompt_queue_jobs::{QueueJobs, QueueSelection};

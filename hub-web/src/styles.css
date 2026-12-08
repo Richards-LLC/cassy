@@ -1133,7 +1133,7 @@ main {
   min-height: 44px;
   padding: 0;
 }
-.connection-log header form { display: block; container-type: normal; overflow: visible; flex: 0 0 auto; padding: 0; margin: 0; }
+.connection-log header form { flex: none; }
 
 /* cas-97d58 F08: the raw diagnostics are one tap away, not the dialog's body. */
 .connection-log-technical { border-top: var(--line-width) var(--line-style) var(--line-subtle); padding-top: var(--space-2); }
@@ -1308,7 +1308,9 @@ dialog:not([open]), dialog:not([open])::backdrop { pointer-events: none; }
 }
 /* == End Unit 3: command palette == */
 
-dialog form:not(.fleet-ops-panel, .operator-inbox-composer),
+/* A dialog's native close form (method="dialog") wraps one button; it is never a
+   field form, so it keeps its own width instead of this scroller (cas-36af). */
+dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]),
 .pair-flow {
   display: grid;
   container-type: inline-size;
@@ -1618,7 +1620,7 @@ button.secondary {
 
 /* Every grid child in the dialog may shrink; a nowrap child otherwise sets
    the form's minimum width and scrolls the whole dialog sideways. */
-dialog form:not(.fleet-ops-panel, .operator-inbox-composer) > *,
+dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) > *,
 .pair-flow > * { min-width: 0; }
 /* A field's error line, written by form-submit.ts. Empty, it leaves the flow. */
 .form-field-error { display: block; min-width: 0; color: var(--state-crit); font-size: var(--fs-meta); overflow-wrap: anywhere; }

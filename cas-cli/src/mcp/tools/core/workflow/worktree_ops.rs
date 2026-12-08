@@ -5429,7 +5429,18 @@ impl CasCore {
         let branch_ci_state = branch_ci_lookup.state;
         // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
         // integration gate (cas-6f48) is retired with the rolling sweep.
-        if let Err(message) = admit_branch_ci(&branch_ci_state) {
+        let branch_ci_admission = admit_branch_ci(&branch_ci_state).and_then(|()| {
+            if let Some(approval) = premerge_approval.as_ref().filter(|approval| approval.target_catch_up)
+                && !matches!(&branch_ci_state, BranchCiState::Green { sha, .. } if sha == &approval.candidate.source_sha)
+            {
+                return Err(crate::gates::tag("G-108", format!(
+                    "CODE CI REQUIRED: inherited approval needs green lane CI at {}. No merge was attempted.",
+                    approval.candidate.source_sha,
+                )));
+            }
+            Ok(())
+        });
+        if let Err(message) = branch_ci_admission {
             crate::quality_ledger::check_run(&cas_root, crate::quality_ledger::Check {
                 natural_key: format!(
                     "merge_gate|{}|{}|refused",

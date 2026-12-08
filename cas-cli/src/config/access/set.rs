@@ -1531,6 +1531,14 @@ impl Config {
                     .get_or_insert_with(VerificationConfig::default);
                 verification.model = value.to_string();
             }
+            "verification.carry_target_catch_up" => {
+                let verification = self
+                    .verification
+                    .get_or_insert_with(VerificationConfig::default);
+                verification.carry_target_catch_up = value
+                    .parse()
+                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            }
             "verification.force_bypass_allowed" => {
                 let verification = self
                     .verification

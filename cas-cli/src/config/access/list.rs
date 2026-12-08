@@ -688,6 +688,10 @@ impl Config {
                 self.verification.clone().unwrap_or_default().model,
             ),
             (
+                "verification.carry_target_catch_up".to_string(),
+                self.verification().carry_target_catch_up.to_string(),
+            ),
+            (
                 "verification.force_bypass_allowed".to_string(),
                 self.verification
                     .clone()

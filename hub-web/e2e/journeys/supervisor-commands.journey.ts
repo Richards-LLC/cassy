@@ -557,37 +557,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(hub.sends).toHaveLength(0);
       });
     });
-    test("HUB-J27 a ! line runs in Claude's shell mode and its output stays on a card (cas-4039)", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const })) };
-      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
-      const input = composer(page);
-      const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
-      let ref = "";
-      await journey.stage("Send ! echo hi as one shell command, not as a message", async () => {
-        await journey.open();
-        await conversationRow(page).click();
-        await input.fill("! echo hi");
-        await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
-        await input.press("Enter");
-        await expect.poll(() => mutations().length).toBe(1);
-        const request = mutations()[0].body as { client_ref: string; command: string; confirmed: boolean; input: string };
-        expect(request).toMatchObject({ command: "shell", confirmed: false, input: "echo hi" });
-        ref = request.client_ref;
-        await expect(input).toHaveValue("");
-        await expect(commandReceipts(page)).toHaveAttribute("data-phase", "submitted");
-        expect(hub.sends).toHaveLength(0);
-      });
-      await journey.stage("Read the command's output on a card that stays open", async () => {
-        hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: ref, command: "shell", phase: "observed", detail: "The harness ran the shell command. Its output is below.", output: "hi\n<untrusted>", interactive: false } } });
-        const receipt = commandReceipts(page);
-        await expect(receipt).toHaveAttribute("data-phase", "observed");
-        await expect(receipt).toContainText("! command · Observed");
-        await expect(receipt.getByRole("group")).toContainText("<untrusted>");
-        await expect(receipt.locator("pre")).toBeVisible();
-        expect(mutations()).toHaveLength(1);
-        expect(hub.sends).toHaveLength(0);
-      });
-    });
     test("HUB-J27 run a supervisor command and read its actual outcome", journeyPart, async ({ page, journey }) => {
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "codex" as const })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });

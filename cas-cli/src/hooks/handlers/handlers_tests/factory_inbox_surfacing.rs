@@ -598,6 +598,7 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
     let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(additional_context),
+        ..
     }) = output.hook_specific_output
     else {
         panic!("read-first PostToolUse must surface queued mail");
@@ -663,6 +664,7 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
     let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(additional_context),
+        ..
     }) = output.hook_specific_output
     else {
         panic!("missing recovered mail");
@@ -755,6 +757,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(context),
+        ..
     }) = output.hook_specific_output
     else {
         panic!("the mid-turn reply must surface at the next tool boundary");
@@ -999,7 +1002,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
             .unwrap()
             .hook_specific_output
         {
-            Some(HookSpecificOutput::PostToolUse { additional_context: Some(context) }) => {
+            Some(HookSpecificOutput::PostToolUse { additional_context: Some(context), .. }) => {
                 format!("{context}\n")
             }
             _ => String::new(),
@@ -1496,6 +1499,7 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
     let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(context),
+        ..
     }) = output.hook_specific_output
     else {
         panic!("the claimed decision must surface at the worker's next tool boundary");
@@ -1561,7 +1565,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         .unwrap();
 
     let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
-    let Some(HookSpecificOutput::PostToolUse { additional_context: Some(context) }) = output.hook_specific_output else {
+    let Some(HookSpecificOutput::PostToolUse { additional_context: Some(context), .. }) = output.hook_specific_output else {
         panic!("the parked blocker must surface at the supervisor's next tool boundary");
     };
     assert!(context.contains(blocker), "{context}");
@@ -1669,7 +1673,7 @@ fn append(path: &std::path::Path, text: &str) {
 
 fn post_tool_context(hook: &HookInput, cas_root: &std::path::Path) -> Option<String> {
     match crate::hooks::handle_post_tool_use(hook, Some(cas_root)).unwrap().hook_specific_output {
-        Some(HookSpecificOutput::PostToolUse { additional_context }) => additional_context,
+        Some(HookSpecificOutput::PostToolUse { additional_context, .. }) => additional_context,
         _ => None,
     }
 }

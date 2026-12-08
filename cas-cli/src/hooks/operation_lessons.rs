@@ -168,6 +168,7 @@ mod tests {
         match output.hook_specific_output {
             Some(crate::hooks::HookSpecificOutput::PostToolUse {
                 additional_context: Some(context),
+                ..
             }) => context,
             _ => String::new(),
         }

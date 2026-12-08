@@ -8,9 +8,13 @@
 // by selector (provider marks, transcript colours) or a colour by token (the status
 // colours, which no theme moves).
 import type { Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import type { ViewName } from "../../fixtures/fixture-names";
 import allowlist from "../../theme-probe-allowlist.json" with { type: "json" };
-import probeTheme from "../../fixtures/probe-theme.json" with { type: "json" };
+import fixtureTheme from "../../fixtures/probe-theme.json" with { type: "json" };
+
+/** The theme the probe renders: the fixture, or the solved theme at the absolute path in CAS_PROBE_THEME, to probe a real theme. */
+const probeTheme: object = process.env.CAS_PROBE_THEME ? JSON.parse(readFileSync(process.env.CAS_PROBE_THEME, "utf8")) : fixtureTheme;
 
 const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
 const GROUPS = ["color", "background", "border", "radius", "font", "shadow"] as const;
@@ -23,6 +27,8 @@ interface Look {
   font: string;
   fill: string;
   stroke: string;
+  /** What a native radio, checkbox, range or progress bar is drawn in; `auto` is the browser's own blue. */
+  accent: string;
   background: string;
   borders: string[];
   radius: string;
@@ -152,6 +158,7 @@ function readLooks([selectors, tokens]: readonly [string[], string[]]): (Look | 
       font: own ? style.fontFamily : "",
       fill: shape && style.fill !== "none" && fills(element) ? free(paint(style.fill)) : "",
       stroke: shape && style.stroke !== "none" ? free(paint(style.stroke)) : "",
+      accent: element instanceof HTMLInputElement && /^(?:checkbox|radio|range)$/.test(element.type) || element instanceof HTMLProgressElement ? style.accentColor : "",
       // An element with a colour is judged by that colour: a skin's wash lies over any part, and would make a fixed colour look themed. The skinned-part journey checks the wash itself.
       background: clear(style.backgroundColor) ? (gradient ? `${style.backgroundColor} ${gradient}` : "") : free(style.backgroundColor),
       borders: edges.map(free),
@@ -232,7 +239,7 @@ export function unresponsive(base: (Look | null)[], themed: (Look | null)[], str
       pairs.filter(([was, now]) => was !== "" && was === now && !a.allowed.some(entry => !(strict && byElement[entry].until) && (!byElement[entry].properties || byElement[entry].properties!.includes(group))))
         .map(([, now]) => `${group} ${now}`);
     const unchanged = [
-      ...same("color", [a.color, b.color], [a.fill, b.fill], [a.stroke, b.stroke]),
+      ...same("color", [a.color, b.color], [a.fill, b.fill], [a.stroke, b.stroke], [a.accent, b.accent]),
       ...same("background", [a.background, b.background]),
       ...same("border", ...SIDES.map((_, side): [string, string] => [a.borders[side], b.borders[side]])),
       ...same("radius", [a.painted && radiusFollowsTokens(a.radius) ? a.radius : "", b.radius]),

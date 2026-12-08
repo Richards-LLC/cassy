@@ -1,0 +1,3 @@
+### Fixed — Pre-merge verification
+
+- **A merge-only re-park keeps its approval** — Was: after a verifier approved a delivery, merging the target into the branch (and rebuilding `hub-web/dist`) changed the tip, so the next merge dispatched a whole new verifier run, and a supervisor-direct approval was refused while it ran. Now: when the new tip differs only by merging the target or by generated output, and the delivery's own patch against the target is unchanged, the approval carries to the new tip with no new dispatch; a supervisor-direct approval may end a running verifier whose tip is such a merge-only delta of an approved one. Any real delivery commit still gets its own verifier.

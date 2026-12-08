@@ -349,6 +349,7 @@ pub(crate) const VERIFIER_FACTORY_REQUEST_TIMEOUT: std::time::Duration = std::ti
 pub(crate) const VERIFIER_FACTORY_STORE_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 pub(crate) mod cycle;
 pub(crate) use peer::legacy_peer_approval;
+pub(crate) use carryover::merges_target_only;
 
 pub(crate) const CANDIDATE_COMMIT_PREFIX: &str = "CAS_PREMERGE_CANDIDATE_V1 ";
 
@@ -1845,6 +1846,9 @@ impl CasCore {
         )
         .map_err(fail)?;
         drop(conn);
+        if let Err(error) = carryover::record_scope(&self.cas_root, task, &candidate) {
+            tracing::warn!(task_id = %task.id, %error, "plan scope not recorded; a merge-only re-park will dispatch a new review");
+        }
         // GH #2837: the merge after approval runs the production batch-QA gate
         // on this candidate. Name it now so the browser walk is staffed while
         // the review runs, not after the approved merge is refused.
@@ -2855,6 +2859,121 @@ pub(crate) mod tests {
             let resolved = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
             assert_ne!(resolved.id, replacement.id);
         }
+    }
+
+    /// cas-36af: the verifier approved a tip, then the worker merged the target and
+    /// rebuilt hub-web/dist. That merge-only tip keeps the approval; a new delivery
+    /// commit does not.
+    #[test]
+    fn cas_d8cd5_merge_only_repark_keeps_its_approval_and_a_changed_patch_does_not() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        run(repo, &["init", "-q", "-b", "epic/train"]);
+        run(repo, &["config", "user.useConfigOnly", "true"]);
+        run(repo, &["config", "user.name", "Fixture"]);
+        run(repo, &["config", "user.email", "fixture@example.invalid"]);
+        let root = crate::store::init_cas_dir(repo).unwrap();
+        env.set("CAS_ROOT", &root);
+        env.set("CAS_CLONE_PATH", repo);
+        env.set("CAS_AGENT_ROLE", "supervisor");
+        std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='reuse-fixture'\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n").unwrap();
+        commit_file(repo, "src/lib.rs", "first\nsecond\nthird\nfourth\nfifth\nlast\n", "base");
+        run(repo, &["checkout", "-q", "-b", "factory/worker"]);
+        let source = commit_file(repo, "src/lib.rs", "delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "delivery");
+        run(repo, &["checkout", "-q", "epic/train"]);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        let owner = cas_types::Agent::new_with_role(
+            "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        );
+        core.open_agent_store().unwrap().register(&owner).unwrap();
+        core.bind_agent_identity(owner.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal).unwrap();
+        let mut task = Task::new("cas-d8cd5-merge-only".into(), "Merge-only re-park".into());
+        task.depth = cas_types::TaskDepth::Deep;
+        task.assignee = Some("worker".into());
+        task.delivery_mode = cas_types::DeliveryMode::LocalMerge;
+        task.deliverables.parked_branch = Some("factory/worker".into());
+        task.status = cas_types::TaskStatus::AwaitingMerge;
+        task.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:reuse-fixture".into(), target_branch: "epic/train".into(),
+        });
+        task.deliverables.factory_branch_anchor = Some(source);
+        let store = core.open_task_store().unwrap();
+        store.add(&task).unwrap();
+        let task_id = task.id.clone();
+        let dispatch_count = || rusqlite::Connection::open(root.join("cas.db")).unwrap()
+            .query_row("SELECT COUNT(*) FROM verification_dispatches WHERE task_id=?1", [&task_id], |row| row.get::<_, i64>(0)).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let approve = |dispatch_id: &str, summary: &str| {
+            let request = serde_json::from_value(serde_json::json!({
+                "task_id": task_id, "dispatch_id": dispatch_id, "status": "approved",
+                "summary": summary, "issues": "[]",
+            })).unwrap();
+            let response = runtime.block_on(core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(request))).unwrap();
+            assert_ne!(response.is_error, Some(true), "{response:?}");
+        };
+
+        let held = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap_err();
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap()
+            .unwrap_or_else(|| panic!("candidate never reached dispatch creation: {held:?}"));
+        rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
+            "UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1",
+            rusqlite::params![dispatch.id, (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339()],
+        ).unwrap();
+        cas_store::timeout_verification_dispatch(&root, &task.id, chrono::Utc::now()).unwrap().unwrap();
+        approve(&dispatch.id, "Supervisor reviewed the exact candidate");
+        let approval = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap().unwrap();
+        assert_eq!(approval.dispatch_id, dispatch.id);
+
+        // The target moves; the worker merges it, then rebuilds generated output.
+        commit_file(repo, "src/sibling.rs", "target work\n", "target moves");
+        run(repo, &["checkout", "-q", "factory/worker"]);
+        run(repo, &["merge", "-q", "--no-ff", "epic/train", "-m", "merge target"]);
+        let tip = commit_file(repo, "hub-web/dist/app.js", "rebuilt\n", "build(hub-web): regenerate dist");
+        task = store.get(&task.id).unwrap();
+        task.deliverables.factory_branch_anchor = Some(tip.clone());
+        store.update(&task).unwrap();
+        run(repo, &["checkout", "-q", "epic/train"]);
+        let before = dispatch_count();
+        let carried = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train");
+        assert_eq!(dispatch_count(), before, "a merge-only re-park must not dispatch a verifier: {carried:?}");
+        let carried = carried.unwrap().unwrap();
+        assert_eq!((carried.dispatch_id.as_str(), carried.verdict_id.as_str()), (dispatch.id.as_str(), approval.verdict_id.as_str()));
+        assert_eq!(carried.candidate.source_sha, tip);
+        carried.validate_for_merge(&root, &task).unwrap();
+        assert_eq!(candidate_for_dispatch(&root, &dispatch).unwrap().unwrap().source_sha, tip);
+
+        // One more delivery commit is new reviewed content: its own verifier.
+        run(repo, &["checkout", "-q", "factory/worker"]);
+        let changed = commit_file(repo, "src/lib.rs", "new delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "change reviewed source");
+        task = store.get(&task.id).unwrap();
+        task.deliverables.factory_branch_anchor = Some(changed);
+        store.update(&task).unwrap();
+        run(repo, &["checkout", "-q", "epic/train"]);
+        let changed_review = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train");
+        assert!(changed_review.is_err());
+        assert_eq!(dispatch_count(), before + 1, "{changed_review:?}");
+        let replacement = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
+        assert_ne!(replacement.id, dispatch.id);
+        // A supervisor verdict may end a running verifier only on a merge-only tip.
+        assert!(!carryover::merges_target_only(&core, &task, &replacement));
+        approve(&replacement.id, "Reviewed the changed source");
+        commit_file(repo, "src/other.rs", "more target work\n", "target moves again");
+        run(repo, &["checkout", "-q", "factory/worker"]);
+        run(repo, &["merge", "-q", "--no-ff", "epic/train", "-m", "merge target again"]);
+        task = store.get(&task.id).unwrap();
+        task.deliverables.factory_branch_anchor = Some(run(repo, &["rev-parse", "HEAD"]));
+        store.update(&task).unwrap();
+        run(repo, &["checkout", "-q", "epic/train"]);
+        let merged = core.build_verification_candidate_for_batch(&task, repo, "factory/worker", "epic/train").unwrap();
+        let running = cas_store::create_verification_dispatch_reviewing_with_conn(
+            &rusqlite::Connection::open(root.join("cas.db")).unwrap(), &task.id, "owner", "owner",
+            &cycle::boundary(&root, &task, merged.proof.clone()).unwrap(), None,
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
+        assert!(carryover::merges_target_only(&core, &task, &running));
     }
 
     #[test]

@@ -908,7 +908,10 @@ impl CasCore {
             let verifier_asked = existing.as_ref().is_some_and(|call| {
                 call.status == VerificationStatus::SupervisorCall && call.agent_id.as_deref() == Some(verifier)
             });
-            if existing.as_ref().is_none_or(|call| call.status == VerificationStatus::SupervisorCall) && !verifier_asked {
+            if existing.as_ref().is_none_or(|call| call.status == VerificationStatus::SupervisorCall) && !verifier_asked
+                && !(status == VerificationStatus::Approved
+                    && super::premerge_verification::merges_target_only(self, &task, &proof_dispatch))
+            {
                 return Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!("Supervisor-direct verification refused: verifier {verifier} is still running on dispatch {requested_dispatch_id} and owes its verdict. Wait for it, or end that verifier first."),

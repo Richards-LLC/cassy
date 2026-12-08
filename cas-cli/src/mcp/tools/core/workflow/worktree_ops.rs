@@ -1333,10 +1333,29 @@ fn describe_branch_ci_lookup(branch: &str, lookup: &BranchCiLookup) -> String {
             "gh endpoint queried: GET",
             "gh endpoint not queried: delivery Git inspection failed; intended GET",
         ),
-        None => receipt.replace(
-            "gh endpoint queried: GET",
-            "gh endpoint unavailable: repository unresolved; intended GET",
-        ),
+        None => match rate_limited_lookup(&lookup.state) {
+            // cas-852b: a spent quota is a wait for its reset, not a missing repository.
+            Some(reason) => receipt.replace(
+                "gh endpoint queried: GET",
+                &format!("gh endpoint deferred: {reason}; intended GET"),
+            ),
+            None => receipt.replace(
+                "gh endpoint queried: GET",
+                "gh endpoint unavailable: repository unresolved; intended GET",
+            ),
+        },
+    }
+}
+
+/// The rate-limit refusal that stopped the repository lookup, if one did.
+fn rate_limited_lookup(state: &BranchCiState) -> Option<&str> {
+    match state {
+        BranchCiState::Unknown { reason, .. } | BranchCiState::CodeValidationUnconfirmed { reason, .. }
+            if crate::gh_budget::names_rate_limit(reason) =>
+        {
+            Some(reason)
+        }
+        _ => None,
     }
 }
 
@@ -5820,8 +5839,9 @@ impl CasCore {
             {
                 tracing::warn!(target = %worktree.parent_branch, "GitHub repository unresolved; merge refused before any local merge");
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", format!(
-                    "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} (GitHub repository unresolved); no merge was attempted, retry worktree_merge. Local target and source retained.",
+                    "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} ({}); no merge was attempted, retry worktree_merge. Local target and source retained.",
                     worktree.parent_branch,
+                    rate_limited_lookup(&branch_ci_lookup.state).unwrap_or("GitHub repository unresolved"),
                 ))));
             }
             if default_target
@@ -7544,6 +7564,14 @@ mod tests {
         assert!(receipt.contains(&format!("CI SHA: {tip}")), "{receipt}");
         assert!(receipt.contains("CI state unknown"), "{receipt}");
         assert!(!receipt.contains("code validation not confirmed"), "{receipt}");
+        // cas-852b: a spent quota names its reset, not a missing repository.
+        let gh = docs.path().join("gh-quota");
+        crate::test_paths::warm_stub(&gh, "#!/bin/sh\necho 'GitHub API quota exhausted until 4:08 PM ET (graphql quota): not sent; Cassy retries after the reset' >&2\nexit 75\n");
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        let lookup = super::lookup_branch_ci("factory/ci-fixture", "main", docs.path());
+        let receipt = super::describe_branch_ci_lookup("factory/ci-fixture", &lookup);
+        assert!(receipt.contains("gh endpoint deferred: canonical GitHub repository lookup for origin acme/cas: GitHub API quota exhausted until 4:08 PM ET"), "{receipt}");
+        assert!(!receipt.contains("repository unresolved"), "{receipt}");
     }
 
     #[test]

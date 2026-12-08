@@ -17,9 +17,7 @@
 # The accepted match is a successful run (or, for one platform, a proven
 # successful upload in a running workflow) whose head
 # commit is the commit being published or has exactly its tree (cas-28eb), so
-# adopted bytes always come from the tagged tree. The release builds run on
-# the merge_group event: the queue builds one entry at a time and lands its
-# merge commit as main, so the queue run's head is the main commit itself.
+# adopted bytes always come from the tagged tree.
 # RELEASE_PREBUILD_EVENT names the event searched for same-tree runs.
 set -euo pipefail
 
@@ -27,7 +25,7 @@ sha="${1:-${GITHUB_SHA:-}}"
 repo="${GITHUB_REPOSITORY:-}"
 gh_bin="${GH_BIN:-gh}"
 workflow="${RELEASE_PREBUILD_WORKFLOW:-release-prebuild.yml}"
-event="${RELEASE_PREBUILD_EVENT:-merge_group}"
+event="${RELEASE_PREBUILD_EVENT:-workflow_dispatch}"
 wait_seconds="${RELEASE_PREBUILD_WAIT_SECONDS:-900}"
 poll_seconds="${RELEASE_PREBUILD_POLL_SECONDS:-15}"
 api_timeout_seconds="${RELEASE_PREBUILD_API_TIMEOUT_SECONDS:-30}"
@@ -178,7 +176,7 @@ fetch_runs() {
         "repos/$repo/actions/workflows/$workflow/runs?head_sha=$sha&per_page=20")" || return 1
     if [[ "$target_tree" =~ ^[0-9a-f]{40}$ ]] \
         && recent="$(api_request "$deadline" \
-            "repos/$repo/actions/workflows/$workflow/runs?event=$event&per_page=30")" \
+            "repos/$repo/actions/workflows/$workflow/runs?event=$event&per_page=100")" \
         && jq -s --arg tree "$target_tree" \
             '{workflow_runs: ([.[0].workflow_runs[]?]
               + [.[1].workflow_runs[]? | select(.head_commit.tree_id == $tree)] | unique_by(.id))}' \

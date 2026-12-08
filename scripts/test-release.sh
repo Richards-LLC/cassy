@@ -25,8 +25,17 @@ case "$1 $2" in
   "repo view") echo example/repo ;;
   "release view") exit 1 ;;
   "release create") ;;
+  "workflow run")
+    jq -c '. + [{id: 901, conclusion: null}]' <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')" >"$state/prebuild-runs.new"
+    mv "$state/prebuild-runs.new" "$state/prebuild-runs"
+    echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":null,"steps":[{"name":"Build","conclusion":null},{"name":"Upload artifact","conclusion":null}]}]}' >"$state/jobs-901.json" ;;
   "api repos/"*)
-    if [[ "$2" == "repos/example/repo/actions/runs?head_sha=$(git rev-parse origin/main)&per_page=100" ]]; then
+    if [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
+      jq -r "${!#}" <<<"{\"workflow_runs\": $(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')}"
+    elif [[ "$2" == repos/example/repo/actions/runs/*/jobs ]]; then
+      id="${2#*/runs/}"
+      jq -r "${!#}" "$state/jobs-${id%/jobs}.json"
+    elif [[ "$2" == "repos/example/repo/actions/runs?head_sha=$(git rev-parse origin/main)&per_page=100" ]]; then
       if [[ -f "$state/main-runs" ]]; then cat "$state/main-runs"; else echo '[{"workflow_runs":[]}]'; fi
     elif [[ "$2" == */pulls ]]; then echo '{}'
     elif [[ "${FAKE_MAIN_CI:-green}" == missing ]]; then echo '[{"check_runs":[]}]'
@@ -232,6 +241,9 @@ FAKE_SENSOR_BROKEN=1 run "$tmp/sensor" --dry-run --hotfix --notes "$tmp/notes.md
 check '[[ "$status" != 0 ]] && ! git -C "$tmp/sensor" show-ref --verify --quiet refs/heads/release/v9.99.1' 'release prep refuses while a ledger sensor is broken'
 
 fixture "$tmp/release"
+echo '[{"id":899,"conclusion":"success"},{"id":900,"conclusion":"success"}]' >"$FAKE_GH_STATE/prebuild-runs"
+echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":"success","steps":[{"name":"Upload artifact","conclusion":"skipped"}]}]}' >"$FAKE_GH_STATE/jobs-899.json"
+echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":"skipped","steps":[]},{"name":"Prebuild macOS ARM64","conclusion":"success","steps":[{"name":"Upload artifact","conclusion":"success"}]}]}' >"$FAKE_GH_STATE/jobs-900.json"
 main="$(git -C "$tmp/release" rev-parse HEAD)"
 mkdir -p "$tmp/release/docs/release-reports"
 printf 'earlier report\n' >"$tmp/release/docs/release-reports/v9.99.0.md"
@@ -242,12 +254,13 @@ check '[[ "$(git -C "$tmp/release" branch --show-current)" == main ]] && [[ "$(g
 prepared_version="$(git -C "$tmp/release" show release/v9.99.1:cas-cli/Cargo.toml | python3 -c 'import sys,tomllib;print(tomllib.loads(sys.stdin.read())["package"]["version"])')"
 check '[[ "$prepared_version" == 9.99.1 ]] && git -C "$tmp/release" show release/v9.99.1:hub-web/dist/app.js | grep -q 9.99.1' 'version and embedded Commander assets agree'
 check '[[ "$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.1)" == "$(git -C "$tmp/release" rev-parse release/v9.99.1)" ]] && grep -q "^pr create --base main --head release/v9.99.1 " "$FAKE_GH_LOG" && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'release branch pushed and admitted through main queue once'
+check '[[ "$(grep -c "^workflow run release-prebuild.yml -R example/repo --ref release/v9.99.1 -f platform=linux$" "$FAKE_GH_LOG")" == 1 ]]' 'the Linux prebuild is dispatched on the pushed tip once, even after a successful seed-only and macOS-only run of that tip'
 check '[[ "$(cat "$tmp/release/.git/cas/release-branch")" == release/v9.99.1 ]]' 'worker guards get the computed release branch'
 check '[[ "$(git -C "$tmp/release" show release/v9.99.1:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show release/v9.99.1:.claude/CODEMAP.md)" == "refreshed map" ]] && [[ -z "$(git -C "$tmp/release" status --porcelain --untracked-files=no)" && "$(worktrees "$tmp/release")" == 1 ]]' 'published release carries the cut'"'"'s report and codemap and leaves the checkout clean'
 check '! git -C "$tmp/release" cat-file -e release/v9.99.1:docs/release-reports/v9.99.0.md 2>/dev/null && [[ "$(git -C "$tmp/release" status --porcelain --untracked-files=all)" == "?? docs/release-reports/v9.99.0.md" && "$(<"$tmp/release/docs/release-reports/v9.99.0.md")" == "earlier report" ]] && grep -q "^release: leaving 1 file(s) that are not release files for v9.99.1 in place: docs/release-reports/v9.99.0.md" "$tmp/release.log"' 'an earlier version'"'"'s report stays in the checkout, out of the release commit, and the cut says so'
 prepared="$(git -C "$tmp/release" rev-parse release/v9.99.1)"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/retry.log" 2>&1 || { cat "$tmp/retry.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" ]] && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 ]]' 'prepared retry neither commits nor enqueues twice'
+check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" ]] && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 && "$(grep -c "^workflow run " "$FAKE_GH_LOG")" == 1 ]]' 'prepared retry neither commits, enqueues nor dispatches the prebuild twice'
 # cas-3211 (PR #2835): main moves on during the cut; a rerun keeps the release on
 # the main commit it was cut from unless asked to merge.
 printf 'merged after the cut\n' >"$tmp/release/app.txt"

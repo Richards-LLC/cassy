@@ -1706,6 +1706,7 @@ impl WorkerCleanupJob {
 }
 
 const WORKER_CLEANUP_STAGED: &str = "shutdown_target_cleanup_staged";
+const WORKER_CLEANUP_QUEUE_SETTLE_AGE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Staging and adoption share one short metadata transition, never target I/O.
 fn worker_cleanup_staging_lock(root: &std::path::Path) -> std::io::Result<std::fs::File> {
@@ -4256,12 +4257,24 @@ impl FactoryApp {
         let mut directory = self.cas_dir().join("worker-cleanups");
         if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_dir()) { return; }
         if incoming { directory.push("incoming"); }
-        if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_dir()) { return; }
+        let Ok(metadata) = std::fs::symlink_metadata(&directory) else { return; };
+        if !metadata.file_type().is_dir() { return; }
+        // The control loop polls the queue every tick. Every write into it
+        // renames a file, which moves this time, so an unchanged queue whose
+        // last pass left nothing to retry is not locked or listed again.
+        // A time younger than the filesystem's timestamp granularity may
+        // still absorb a later write, so only an older one settles the queue.
+        let modified = if incoming { metadata.modified().ok() } else { None };
+        if modified.is_some() && modified == self.worker_cleanup_queue_settled { return; }
+        let settles = modified.filter(|time| time.elapsed().is_ok_and(|age| age >= WORKER_CLEANUP_QUEUE_SETTLE_AGE));
         let _staging_lock = if incoming {
             let Ok(lock) = worker_cleanup_staging_lock(self.cas_dir()) else { return; };
             if fs2::FileExt::try_lock_exclusive(&lock).is_err() { return; }
             Some(lock)
         } else { None };
+        // Entries skipped for a reason outside the queue (a name fence or an
+        // I/O error) need another pass even when the queue does not change.
+        let mut retry = false;
         for entry in std::fs::read_dir(&directory).into_iter().flatten().flatten() {
             if !entry.file_type().is_ok_and(|kind| kind.is_file())
                 || entry.path().extension().is_none_or(|extension| extension != "json")
@@ -4274,41 +4287,43 @@ impl FactoryApp {
             };
             if uuid::Uuid::parse_str(&request.occurrence).is_err()
                 || directory.join(format!("{}.json", request.occurrence)) != entry.path()
-                // Different registrations/checkouts with one display name
-                // serialize through the same existing worker-name reservation.
-                || self.crash_cleanup_pending(&request.agent.name)
             { continue; }
+            // Different registrations/checkouts with one display name
+            // serialize through the same existing worker-name reservation.
+            if self.crash_cleanup_pending(&request.agent.name) { retry = true; continue; }
             if incoming {
                 if request.staging_complete.is_none() {
                     // Upgrade an old intent once. Persist a negative result as
                     // well, so abandoned unmarked files never reopen the DB
                     // on every control tick. Staging retries commit this file.
-                    let Ok(store) = open_agent_store(self.cas_dir()) else { continue; };
+                    let Ok(store) = open_agent_store(self.cas_dir()) else { retry = true; continue; };
                     let ready = match request.staging_committed(store.as_ref()) {
                         Ok(ready) => ready,
                         Err(error) => {
                             tracing::warn!(%error, "could not confirm staged cleanup ownership");
+                            retry = true;
                             continue;
                         }
                     };
                     request.staging_complete = Some(ready);
                     if let Err(error) = request.persist_at(&entry.path()) {
                         tracing::warn!(%error, "could not record staged cleanup readiness");
+                        retry = true;
                         continue;
                     }
                 }
                 if request.staging_complete != Some(true) { continue; }
-            }
-            if incoming {
                 // Move the queue entry before launch. A crash still leaves a
                 // normal recovery record; retained errors never requeue per tick.
                 if let Err(error) = std::fs::rename(entry.path(), request.path(self.cas_dir())) {
                     tracing::warn!(%error, "could not adopt queued worker cleanup");
+                    retry = true;
                     continue;
                 }
             }
             self.start_worker_cleanup(request);
         }
+        if incoming { self.worker_cleanup_queue_settled = if retry { None } else { settles }; }
     }
 
     /// Called only after the exit budget. Keep the name fenced for this daemon's
@@ -7693,6 +7708,33 @@ mod tests {
             app.join_worker_worktree_cleanups();
             assert_eq!(std::fs::read_dir(root.join("worker-cleanups/incoming")).unwrap().count(), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn idle_cleanup_queue_is_not_reopened_every_tick() {
+        let env = crate::test_support::TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
+        let incoming = root.join("worker-cleanups/incoming");
+        std::fs::create_dir_all(&incoming).unwrap();
+        let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::open(&incoming).unwrap().set_modified(settled).unwrap();
+        let lock = root.join("worker-cleanups/.staging.lock");
+        let mut app = FactoryApp::for_test_at(root.clone());
+        app.poll_worker_worktree_cleanups();
+        std::fs::remove_file(&lock).unwrap();
+        // A minute of 10 ms control ticks on an idle queue.
+        for _ in 0..6_000 { app.poll_worker_worktree_cleanups(); }
+        assert!(!lock.exists(), "an unchanged idle queue must not be locked or written each tick");
+
+        let request = DeferredWorkerCleanup {
+            occurrence: uuid::Uuid::new_v4().to_string(),
+            agent: cas_types::Agent::new("queued-id".into(), "queued-worker".into()),
+            additional_agents: Vec::new(), tasks: Vec::new(), worktree: None, staging_complete: Some(true),
+        };
+        request.persist_at(&incoming.join(format!("{}.json", request.occurrence))).unwrap();
+        app.poll_worker_worktree_cleanups();
+        assert!(app.worker_worktree_cleanups_pending(), "a new queue entry is still adopted on the next tick");
+        app.join_worker_worktree_cleanups();
     }
 
     #[tokio::test]

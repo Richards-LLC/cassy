@@ -1455,6 +1455,17 @@ jobs:
           BUILD: *suite-archive-command
         run: ./scripts/heavy-suite-archive.sh build
 
+      # A rustc incremental ICE leaves this slot's one warm cache corrupt, and
+      # every later build on it fails for reasons unrelated to its code. Clear
+      # the cache on sight; the hosted job still builds the archive, no retry.
+      - name: Clear the incremental cache after a compiler panic
+        if: always() && steps.build.outcome == 'failure'
+        run: |
+          if grep -qF 'internal compiler error: encountered incremental compilation error' target/suite-build/build.log; then
+            rm -rf "${CARGO_TARGET_DIR:?}"/*/incremental
+            echo '::error title=heavy archive::incremental cache cleared after a compiler panic; this red is the slot, not the code'
+          fi
+
       - name: Package CLI runner
         if: steps.late.outputs.skip != 'true' && steps.build.outputs.yielded != 'true'
         run: |

@@ -26,8 +26,8 @@ Three facts decide the design:
    the self-hosted Mac when that runner is online.
 3. Every hand-off to an agent cost minutes to tens of minutes.
 
-So the version bump rides in the epic PR, the release builds run once on the
-merge-queue tree, and landing on `main` publishes.
+So the version bump rides in the release PR, the Linux build runs once on the
+PR tip while its checks run, and landing on `main` publishes.
 
 ## The architecture
 
@@ -37,23 +37,22 @@ scripts/release.sh on the epic branch
   commit, push, open the PR, enable auto-merge, watch (re-bump on a race)
         |
         v
-merge queue (merge_group)
-  ci.yml                 Fast Validation (sole required check; no macOS Check)
-  release-prebuild.yml   pending-release: did this entry change the version?
+release PR branch (pushed by release.sh)
+  ci.yml                 the PR's required checks
+  release-prebuild.yml   dispatched by release.sh with platform=linux on the tip
                          build        Linux x86_64 release-fast   (hosted;
                                       ISA audit, records the executable's SHA-256)
-                         macos-route  probe the self-hosted Mac release runner
-                         build-macos  macOS ARM64, LTO off, signed (Mac runner,
-                                      else hosted)
-        |  the queue lands its tested merge commit as main
+        |  the merge commit has the tip's tree and lands as main
         v
 push to main touching cas-cli/Cargo.toml
         |
         v
 release.yml
   detect        version changed against the previous main? tag absent?
-  lookup        the queue run's archives, by commit or tree id (waits <= 30 min)
-  build         FALLBACK ONLY: calls release-prebuild.yml when nothing to adopt
+  lookup        the dispatched run's archive, by commit or tree id (waits <= 30 min)
+  build         calls release-prebuild.yml for each platform with nothing to adopt
+                (macOS usually: macos-route probes the Mac release runner,
+                build-macos runs there, else hosted)
   audit-linux   audited-digest check + operator launch smoke on the packaged archive
   audit-macos   codesign verify + operator launch smoke on the packaged archive
   release       annotated tag, GitHub release, install-path proof dispatch
@@ -79,20 +78,24 @@ a same-path draft), takes the next version, pushes and re-enables auto-merge.
 A conflict in any other file stops it with exit 4, and an ejected PR stops it
 with exit 3: those need a repair, not a re-bump.
 
-### Why the builds run on merge_group
+### Why the Linux build runs on the PR tip
 
-The queue builds one entry at a time (`max_entries_to_build: 1`) and lands the
-merge commit it tested as `main`, so the queue run's head commit is the
-published commit. Starting both builds at enqueue overlaps the macOS build
-with queue validation. They are not required checks: a failed build
-never blocks a merge, and the release workflow then builds the same bytes
-itself.
+The release PR's tip commit and the merge commit that lands it have the same
+tree, so a build of the tip is a build of the published bytes. `release.sh`
+dispatches `release-prebuild.yml` with `platform=linux` on the pushed tip, once
+per tip, and the build overlaps the PR's checks instead of following the merge.
+It is not a required check: a failed build never blocks a merge, and the
+release workflow then builds the same bytes itself. A tip that `main` moves
+past before the merge lands a different tree and also falls back to that build
+(`release.sh --merge-main` pushes a new tip and dispatches again).
 
-`scripts/detect-pending-release.sh --base-version <v>` gates them: a queue
-entry is a release when its version differs from the base's, every release
-crate agrees, the changelog has the heading and no `v<version>` tag exists.
-Ordinary entries cost one ~20 s job. On `main`, a changed version that cannot
-publish (reused or lowered) fails the release workflow loudly.
+Until cas-6682 the builds ran on `merge_group` entries, but the live ruleset
+has no merge-queue rule, so no Linux prebuild existed at publish and every
+release rebuilt Linux after the merge, about 20 minutes. The `merge_group`
+trigger and its `pending-release` gate are gone. `scripts/detect-pending-release.sh`
+still gates `release.yml`: a tree is a release when every release crate agrees,
+the changelog has the heading and no `v<version>` tag exists; a changed
+version that cannot publish (reused or lowered) fails the workflow loudly.
 
 ### Why macOS runner capacity cannot eject a green queue entry
 
@@ -104,12 +107,12 @@ is the sole required context and CI skips `macOS Check` on `merge_group`.
 Main cache maintenance, protected-PR notices, tag, scheduled and dispatched
 macOS checks keep their existing non-queue routes.
 
-`Release Prebuild/build-macos` stays on release queue entries: it compiles the
-shipped macOS artifact before publication. It also experienced non-acquisition
-in runs 41855101589 and 41860322470, but it is neither required by the ruleset
-nor a dependency of `Fast Validation`. Its failure can delay artifact adoption
-and require a fallback build; it cannot eject an otherwise green queue entry.
-The publication audits remain required before either platform is published.
+`Release Prebuild/build-macos` compiles the shipped macOS artifact in the
+release workflow's fallback call. It also experienced non-acquisition in runs
+41855101589 and 41860322470, but it is neither required by the ruleset nor a
+dependency of `Fast Validation`. Its failure can delay publication; it cannot
+eject an otherwise green queue entry. The publication audits remain required
+before either platform is published.
 
 ### Why adoption is fail-safe and publication is fail-closed
 
@@ -185,7 +188,7 @@ Silicon Mac (cas-195e). Its runner keeps a persistent `CARGO_TARGET_DIR`, so a
 release recompiles only what changed. Everything else, including the
 publishing job (the only one holding a `contents: write` token), stays hosted.
 
-- Trusted means a merge-queue ref of `main` or a direct push to `main`.
+- Trusted means a direct push to `main` or a dispatch on `main`.
   `macos-route` decides this before assignment, and the build job checks it
   again on the machine.
 - GitHub never reassigns a job queued on an offline self-hosted runner. So

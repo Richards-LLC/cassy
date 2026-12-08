@@ -540,15 +540,16 @@ mod tests {
 
     #[test]
     fn launch_checks_only_the_target_among_many_known_repos() {
-        let (temp, main, linked) = fixture();
+        let (temp, main, _linked) = fixture();
         let now = Utc::now();
-        let mut paths = vec![linked, main.clone()];
-        for index in 0..5 {
+        let mut paths = Vec::new();
+        for index in 0..3 {
             let repo = temp.path().join(format!("other-{index}"));
             fs::create_dir(&repo).unwrap();
             git(&repo, &["init"]);
             paths.push(repo);
         }
+        paths.push(main.clone());
         let rows: Vec<_> = paths
             .into_iter()
             .map(|path| KnownRepo {

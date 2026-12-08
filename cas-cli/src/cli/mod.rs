@@ -1001,6 +1001,18 @@ fn command_store_guard(command: &Option<Commands>) -> StoreGuard {
     }
 }
 
+/// Hook commands run once per harness event and exit, so they remember git's
+/// answers about one directory instead of re-asking dozens of times. Must run
+/// before the first store lookup.
+pub fn memoize_git_probes_for_hook(command: &Option<Commands>) {
+    let hook = matches!(command, Some(Commands::Hook(_)))
+        || matches!(command, Some(Commands::Factory(args))
+            if matches!(args.command, Some(factory::FactoryCommands::CheckStaleness { .. })));
+    if hook {
+        crate::git_memo::enable_for_process();
+    }
+}
+
 /// cas-008b/cas-db72: with `--store here` or `--store cas-root` given, or for
 /// `factory worker-check` (which always names its store with `--cas-root`), the
 /// choice is made, so the ambient "CAS_ROOT supplies the default" notice must

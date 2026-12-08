@@ -571,9 +571,23 @@ impl GitOperations {
         }
     }
 
-    /// Detect the repository root from a path
+    /// Detect the repository root from a path. A hook process remembers the
+    /// answer per directory ([`crate::git_memo`]); a timeout or missing git is
+    /// never remembered.
     pub fn detect_repo_root(from: &Path) -> Result<PathBuf> {
-        toplevel_within(Command::new("git"), from, REPO_ROOT_PROBE_TIMEOUT)
+        use crate::git_memo::{self, Probe};
+        if let Some(known) = git_memo::get(Probe::Toplevel, from) {
+            return known.map(PathBuf::from).ok_or(GitError::NotAGitRepo);
+        }
+        let found = toplevel_within(Command::new("git"), from, REPO_ROOT_PROBE_TIMEOUT);
+        match &found {
+            Ok(top) => {
+                git_memo::put(Probe::Toplevel, from, Some(top.to_string_lossy().into_owned()))
+            }
+            Err(GitError::NotAGitRepo) => git_memo::put(Probe::Toplevel, from, None),
+            Err(_) => {}
+        }
+        found
     }
 
     /// Check if git is available

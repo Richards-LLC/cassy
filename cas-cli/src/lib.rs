@@ -32,6 +32,7 @@ pub(crate) mod ai_enrichment;
 pub mod artifacts;
 pub mod async_runtime;
 mod bounded_process;
+mod git_memo;
 pub mod bridge;
 pub mod builtins;
 pub mod cli;

@@ -14,7 +14,7 @@ What stays:
   the production branch still needs the exact-candidate batch receipt.
 - The opt-in commit status below, for a round recorded on a head.
 
-### GitHub required check
+## GitHub required check
 
 With `qa.github_status = true`, Cassy publishes the commit status
 `cassy/independent-qa` on each delivered head through `gh api` from the

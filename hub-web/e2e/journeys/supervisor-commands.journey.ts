@@ -20,27 +20,35 @@ const commandReceipts = (page: Page) => receiptRegion(page).getByRole("article")
 const conversationLog = (page: Page) => page.getByRole("log");
 const toast = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
-/** cas-0d58: whether two elements' visible ink overlaps. Text is measured by
- * its own range, clipped by every overflow-clipping box around it, so text
- * that spills past a shrunk box counts and text an ellipsis hides does not. */
+/** cas-0d58: an element's visible ink box. Text is measured by its own range,
+ * clipped by every overflow-clipping box around it, so text that spills past a
+ * shrunk box counts and text an ellipsis hides does not. */
+async function inkBox(page: Page, selector: string) {
+  return page.evaluate((selector) => {
+    const el = document.querySelector(selector);
+    if (!el) throw new Error(`missing ${selector}`);
+    const range = document.createRange(); range.selectNodeContents(el);
+    const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
+    let { left, top, right, bottom } = { left: Math.min(text.left, box.left), top: Math.min(text.top, box.top), right: Math.max(text.right, box.right), bottom: Math.max(text.bottom, box.bottom) };
+    for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
+      if (getComputedStyle(node).overflowX === "visible") continue;
+      const clip = node.getBoundingClientRect();
+      left = Math.max(left, clip.left); right = Math.min(right, clip.right); top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+    }
+    return { left, top, right, bottom };
+  }, selector);
+}
+
+/** cas-0d58: whether two elements' visible ink overlaps. */
 async function inkOverlaps(page: Page, a: string, b: string): Promise<boolean> {
-  return page.evaluate(([a, b]) => {
-    const ink = (selector: string) => {
-      const el = document.querySelector(selector);
-      if (!el) throw new Error(`missing ${selector}`);
-      const range = document.createRange(); range.selectNodeContents(el);
-      const text = range.getBoundingClientRect(), box = el.getBoundingClientRect();
-      let { left, top, right, bottom } = { left: Math.min(text.left, box.left), top: Math.min(text.top, box.top), right: Math.max(text.right, box.right), bottom: Math.max(text.bottom, box.bottom) };
-      for (let node: Element | null = el; node && node !== document.body; node = node.parentElement) {
-        if (getComputedStyle(node).overflowX === "visible") continue;
-        const clip = node.getBoundingClientRect();
-        left = Math.max(left, clip.left); right = Math.min(right, clip.right); top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
-      }
-      return { left, top, right, bottom };
-    };
-    const [x, y] = [ink(a), ink(b)];
-    return x.left < x.right && y.left < y.right && x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
-  }, [a, b] as const);
+  const [x, y] = [await inkBox(page, a), await inkBox(page, b)];
+  return x.left < x.right && y.left < y.right && x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
+}
+
+/** cas-4aaf: the width of an element still drawn after every clip around it; clipped to nothing is 0. */
+async function inkWidth(page: Page, selector: string): Promise<number> {
+  const box = await inkBox(page, selector);
+  return Math.max(0, box.right - box.left);
 }
 
 /** cas-0d58: a badge is read whole: nothing clipped or ellipsised, and inside the viewport. */
@@ -337,6 +345,21 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")).toBe(false);
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=host-machine]")).toBe(false);
         expect(await wholeInView(page, "[data-testid=conversation-cassy]")).toBe(true);
+        // cas-4aaf: at every desktop width the machine and the badge keep drawn width (not an ellipsis alone), clear of the actions, in both schemes.
+        if (!phone) {
+          for (const scheme of ["light", "dark"] as const) {
+            await page.emulateMedia({ colorScheme: scheme });
+            for (const width of [849, 1024, 1440]) {
+              await page.setViewportSize({ width, height: viewport.height });
+              await expect.poll(async () => ({
+                machine: (await inkWidth(page, "[data-testid=host-machine]")) > 24,
+                badge: (await inkWidth(page, "[data-testid=conversation-cassy]")) > 24,
+                clear: !(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")),
+              }), { message: `machine and badge are drawn clear of the actions at ${width}px in ${scheme}` }).toEqual({ machine: true, badge: true, clear: true });
+            }
+          }
+          await page.setViewportSize(viewport);
+        }
         if (phone) {
           await expect.poll(() => page.getByTestId("host-machine").evaluate(machine => {
             const name = document.createRange();

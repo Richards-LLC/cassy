@@ -1,0 +1,3 @@
+### Fixed — Commander
+
+- **The machine name and loaded version stay on the conversation header on a narrow desktop** — Was: with the context rail open between about 850 and 1024 px wide, the conversation header's buttons left the identity almost no room, so the machine name drew at nothing and the loaded-version pill spilled over the buttons. Now: a thread pane under 30rem puts the buttons on their own row under the identity, and a header still too tight for the model, machine and version steps the model aside (still read by screen readers, as on a phone), so the machine ellipsises beside the version pill, in light and dark.

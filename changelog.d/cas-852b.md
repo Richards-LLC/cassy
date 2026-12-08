@@ -10,4 +10,4 @@
   outside Cassy's budget, unlogged, and five audits in 35 minutes spent the
   whole hourly quota. Now: its calls are logged and honour the hold, a repeat of
   the same repository and window within an hour reuses the first read, and an
-  audit that would leave under 1,000 calls for merges stops before reading jobs.
+  audit stops before it would leave under 1,000 calls for merges.

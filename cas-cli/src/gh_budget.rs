@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// GitHub asks secondary-limit clients to wait at least a minute.
 pub(crate) const BACKOFF: Duration = Duration::from_secs(120);
 /// The longest a spent hourly quota holds callers off: its reset is at most
-/// an hour away (cas-852b).
+/// an hour away.
 const QUOTA_WINDOW: Duration = Duration::from_secs(3600);
 const QUOTA_REFUSAL: &str = "GitHub API quota exhausted";
 const BACKOFF_REFUSAL: &str = "GitHub rate-limit backoff";
@@ -149,21 +149,25 @@ impl GhCall {
         Some(failed_output(message))
     }
 
-    pub(crate) fn finish<E>(self, result: &Result<Output, E>) {
+    /// Records the call; a rate-limit response arms the hold and comes back
+    /// as the same reset-bearing refusal every held call gets.
+    pub(crate) fn finish<E>(self, result: Result<Output, E>) -> Result<Output, E> {
         let ms = self.started.elapsed().as_millis();
-        let outcome = match result {
-            Ok(output) if output.status.success() => "ok".to_string(),
-            Ok(output) => {
-                if let Some(limit) = rate_limit_kind(output) {
-                    arm(quota_wait(&self.program, limit), Some((limit, &self.class, &self.caller)));
-                    "rate-limited".to_string()
-                } else {
-                    format!("exit {}", output.status.code().unwrap_or(-1))
-                }
+        let limit = result.as_ref().ok().filter(|output| !output.status.success()).and_then(rate_limit_kind);
+        let outcome = match (&result, limit) {
+            (_, Some(limit)) => {
+                arm(quota_wait(&self.program, limit), Some((limit, &self.class, &self.caller)));
+                "rate-limited".to_string()
             }
-            Err(_) => "error".to_string(),
+            (Ok(output), None) if output.status.success() => "ok".to_string(),
+            (Ok(output), None) => format!("exit {}", output.status.code().unwrap_or(-1)),
+            (Err(_), None) => "error".to_string(),
         };
         record_line(&self.caller, &self.class, ms, &outcome);
+        match limit {
+            Some(_) => Ok(failed_output(refusal(backoff_remaining().unwrap_or(BACKOFF)))),
+            None => result,
+        }
     }
 }
 
@@ -178,7 +182,7 @@ pub(crate) fn output(command: &mut Command, timeout: Duration) -> std::io::Resul
     })
 }
 
-/// cas-852b: a spent core or GraphQL quota stays spent until GitHub's reset,
+/// A spent core or GraphQL quota stays spent until GitHub's reset,
 /// read from the free `rate_limit` endpoint, so callers wait for it instead
 /// of probing every two minutes into a refusal. A secondary limit, or an
 /// unreadable reset, keeps [`BACKOFF`].
@@ -259,8 +263,7 @@ pub(crate) enum Limit {
 impl Limit {
     /// Whether a call of `class` spends what this limit ran out of: the core
     /// quota holds REST calls, the GraphQL quota GraphQL ones, and a secondary
-    /// limit every call (cas-852b: a spent core quota refused `gh repo view`,
-    /// and merges read "repository unresolved").
+    /// limit every call.
     fn holds(self, class: &str) -> bool {
         match self {
             Self::Core => !graphql_class(class),
@@ -669,7 +672,7 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
 }
 
 /// `cas doctor`'s line: last hour's calls, GraphQL share and top callers,
-/// and the shared core quota, which warns under a fifth left (cas-852b).
+/// and the shared core quota, which warns under a fifth left.
 pub(crate) fn doctor_summary() -> (bool, String) {
     let usage = usage(Duration::from_secs(3600), 5);
     let backoff = backoff_remaining();

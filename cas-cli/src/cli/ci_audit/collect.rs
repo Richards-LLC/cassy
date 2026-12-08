@@ -107,22 +107,25 @@ pub struct Fix {
 struct Gh {
     repo: String,
     calls: AtomicUsize,
+    /// Calls left before the audit would cut into [`RESERVE`]; unbounded
+    /// until the quota is read.
+    allowance: AtomicUsize,
 }
 
 /// One `gh api` read, a job log included.
 const GH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-/// Core calls an audit leaves on the shared hourly quota for merges and CI
-/// reads (cas-852b: five audits in 35 minutes spent it to zero and stalled merges).
+/// Core calls an audit leaves on the shared hourly quota for merges and CI reads.
 const RESERVE: usize = 1000;
-
-static RATE_LIMITED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)rate limit exceeded|secondary rate limit").expect("regex"));
 
 impl Gh {
     fn run(&self, args: &[&str]) -> anyhow::Result<Option<String>> {
         for _ in 0..3 {
-            // cas-852b: through the shared budget, so every call is logged and
-            // a spent quota's hold refuses here instead of reaching GitHub.
+            if self.allowance.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| left.checked_sub(1)).is_err() {
+                bail!(
+                    "stopped after {} GitHub API calls: Cassy keeps {RESERVE} of the hourly quota for merges and CI. Shorten --days or rerun after the reset",
+                    self.calls()
+                );
+            }
             let mut command = Command::new(crate::github_repo::gh_binary());
             command.arg("api").args(args);
             let out = crate::gh_budget::output(&mut command, GH_TIMEOUT).context("run `gh api` (install GitHub CLI and `gh auth login`)")?;
@@ -135,9 +138,6 @@ impl Gh {
                 return Ok(Some(stdout));
             }
             let last = format!("{}{}", String::from_utf8_lossy(&out.stderr), stdout);
-            if RATE_LIMITED.is_match(&last) {
-                bail!("GitHub API rate limit reached after {} calls; rerun after it resets (`gh api rate_limit`)", self.calls());
-            }
             if last.contains("unknown flag") || last.contains("Not Found") || last.contains("HTTP 404") || last.contains("HTTP 410") {
                 break;
             }
@@ -218,7 +218,7 @@ pub fn log_lines(raw: &str) -> Vec<String> {
 /// Fetch every run created in `[since, until]` (UTC days), its jobs, the
 /// annotations and logs the detectors need, cache usage, and fixes of reds.
 pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<(Snapshot, usize)> {
-    let gh = Gh { repo: repo.to_string(), calls: AtomicUsize::new(0) };
+    let gh = Gh { repo: repo.to_string(), calls: AtomicUsize::new(0), allowance: AtomicUsize::new(usize::MAX) };
     let meta = gh.json(&format!("repos/{repo}"))?.with_context(|| format!("cannot read repository {repo} (check `gh auth status` and the name)"))?;
     let mut raw_runs = Vec::new();
     let mut day = since;
@@ -245,6 +245,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
                 raw_runs.len()
             );
         }
+        gh.allowance.store(left - RESERVE, Ordering::Relaxed);
     }
     let jobs = par(&raw_runs, |r| -> anyhow::Result<Vec<Value>> {
         if r["status"].as_str() != Some("completed") {

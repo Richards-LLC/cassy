@@ -50,7 +50,6 @@ fn a_rate_limit_backs_off_every_gh_call_and_calls_are_counted_by_caller_cas_c24e
     for class in ["api repos/:repo/commits/:id/check-runs", "api graphql repository.pullRequests", "pr list", "api rate_limit"] {
         assert!(classes.contains(&class), "{class} in {classes:?}");
     }
-    // The one call Cassy makes itself is the limit's reset read (cas-852b).
     assert!(
         usage.top.iter().all(|(caller, class, _)| caller.starts_with("gh_budget_tests.rs:")
             || (class == "api rate_limit" && caller.starts_with("gh_budget.rs:"))),
@@ -94,14 +93,14 @@ fn a_held_call_never_extends_the_backoff_and_a_real_limit_names_its_cause_cas_86
     assert_eq!(backoff_cause().as_ref(), Some(&first));
 
     set_backoff(Duration::ZERO);
-    assert!(!gh(&stub, &["api", "repos/o/r/commits/0123456789abcdef/check-runs"]).status.success());
+    let triggered = local_refusal(&gh(&stub, &["api", "repos/o/r/commits/0123456789abcdef/check-runs"]))
+        .expect("the limit response itself names the reset");
+    assert!(triggered.starts_with("GitHub API quota exhausted until 4:08 PM ET"), "{triggered}");
+    assert!(names_rate_limit(&triggered));
     let second = backoff_cause().expect("a later limit response is named in its own right");
     assert_eq!((second.limit, second.class.as_str()), (Limit::Core, "api repos/:repo/commits/:id/check-runs"));
     assert_eq!(sent(), 3, "the limit's reset is read from the free rate_limit endpoint");
     assert_eq!(backoff_remaining(), Some(Duration::from_secs(reset - spent_at)), "a spent quota holds until GitHub's reset");
-    let held = local_refusal(&gh(&stub, &["api", "repos/o/r/actions/runs"])).expect("a REST call waits for the reset");
-    assert!(held.starts_with("GitHub API quota exhausted until 4:08 PM ET"), "{held}");
-    assert!(names_rate_limit(&held));
     assert!(gh(&stub, &["repo", "view", "o/r", "--json", "nameWithOwner"]).status.success(), "a spent core quota leaves GraphQL reads");
     assert_eq!(sent(), 4);
 
@@ -151,7 +150,7 @@ echo '{{}}'
     assert_eq!(sent() as u64, provider_budget);
 
     env.set("CAS_TEST_GH_BUDGET_NOW", (now + BACKGROUND_CALL_INTERVAL_SECS).to_string());
-    assert_eq!(poll().status.code(), Some(1));
+    assert_eq!(poll().status.code(), Some(TEMPFAIL_EXIT));
     assert!(backoff_cause().is_some_and(|cause| cause.limit == Limit::Secondary));
     env.set("CAS_TEST_GH_BUDGET_NOW", (now + 2 * BACKGROUND_CALL_INTERVAL_SECS).to_string());
     assert_eq!(poll().status.code(), Some(TEMPFAIL_EXIT));

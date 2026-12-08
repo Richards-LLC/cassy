@@ -97,11 +97,12 @@ pub fn execute(cmd: &CiCommands, cli: &Cli) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// cas-852b: one read per repository and window per hour for every audit on
-/// this machine; agents ran the same audit as text, then again as --json.
+/// One read per repository and window per hour for every audit on this machine.
 fn read_shared(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result<(Snapshot, usize)> {
     let mut calls = 0;
-    let key = format!("ci-audit {repo} {since} {until}");
+    // The shared cache folds punctuation, so the repository is spelled in hex.
+    let repo_hex: String = repo.bytes().map(|byte| format!("{byte:02x}")).collect();
+    let key = format!("ci-audit {repo_hex} {since} {until}");
     let bytes = crate::gh_budget::shared_read(&key, SNAPSHOT_TTL, || -> anyhow::Result<Vec<u8>> {
         let (snap, used) = collect::collect(repo, since, until)?;
         calls = used;
@@ -117,6 +118,9 @@ fn current_repo() -> anyhow::Result<String> {
     let mut command = Command::new(crate::github_repo::gh_binary());
     command.args(["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"]);
     let out = crate::gh_budget::output(&mut command, std::time::Duration::from_secs(30)).context("run `gh repo view` (install GitHub CLI)")?;
+    if let Some(refusal) = crate::gh_budget::local_refusal(&out) {
+        anyhow::bail!("{refusal}");
+    }
     let repo = String::from_utf8_lossy(&out.stdout).trim().to_string();
     anyhow::ensure!(out.status.success() && !repo.is_empty(), "no GitHub repository here; pass --repo owner/name");
     Ok(repo)
@@ -337,39 +341,55 @@ mod tests {
     }
 
     /// cas-852b replay: five audits in 35 minutes spent the shared quota and
-    /// stalled merges. An audit leaves Cassy's floor, is logged, and a repeat
-    /// of the same window reads nothing from GitHub.
+    /// stalled merges. An audit leaves Cassy's floor, even when one run's
+    /// fan-out outgrows its estimate; it is logged; a repeat reads nothing.
     #[cfg(unix)]
     #[test]
     fn an_audit_keeps_the_merge_floor_and_a_repeat_costs_no_calls_cas_852b() {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         env.set("CAS_TEST_GH_BUDGET", "1");
         let dir = tempfile::tempdir().unwrap();
-        let (stub, calls, left) = (dir.path().join("gh"), dir.path().join("calls"), dir.path().join("left"));
+        let path = |name: &str| dir.path().join(name);
         let script = r#"#!/bin/sh
-echo "$*" >> 'CALLS'
+echo "$*" >> 'DIR/calls'
 case "$2" in
-  rate_limit) echo '{"resources":{"core":{"remaining":'"$(cat 'LEFT')"',"reset":1796764138}}}' ;;
+  rate_limit) echo '{"resources":{"core":{"remaining":'"$(cat 'DIR/left')"',"reset":1796764138}}}' ;;
   repos/o/r) echo '{"default_branch":"main"}' ;;
-  *actions/runs*) echo '{"workflow_runs":[]}' ;;
+  */jobs*) cat 'DIR/jobs' ;;
+  *actions/runs*) cat 'DIR/runs' ;;
   *) echo '{}' ;;
 esac
 "#;
-        let script = script.replace("CALLS", &calls.display().to_string()).replace("LEFT", &left.display().to_string());
-        crate::test_paths::warm_stub(&stub, &script);
-        env.set(crate::github_issue_attach::GH_BIN_ENV, &stub);
-        let sent = || std::fs::read_to_string(&calls).unwrap_or_default().lines().count();
+        crate::test_paths::warm_stub(&path("gh"), &script.replace("DIR", &dir.path().display().to_string()));
+        env.set(crate::github_issue_attach::GH_BIN_ENV, path("gh"));
+        let sent = || std::fs::read_to_string(path("calls")).unwrap_or_default().lines().count();
         let day = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        // One red push to main whose 400 failed jobs each need an annotation read.
+        let run = serde_json::json!({"id": 7, "status": "completed", "conclusion": "failure", "event": "push",
+            "head_branch": "main", "head_sha": "abc", "path": ".github/workflows/ci.yml", "created_at": "2026-12-08T10:00:00Z"});
+        let jobs: Vec<_> = (1..=400)
+            .map(|id| serde_json::json!({"id": id, "name": format!("job {id}"), "conclusion": "failure",
+                "started_at": "2026-12-08T10:00:00Z", "completed_at": "2026-12-08T10:05:00Z",
+                "steps": [{"name": "test", "conclusion": "failure"}]}))
+            .collect();
+        std::fs::write(path("runs"), serde_json::json!({"workflow_runs": [run]}).to_string()).unwrap();
+        std::fs::write(path("jobs"), serde_json::json!({"jobs": jobs}).to_string()).unwrap();
 
-        // 300 calls fit in 1,200 left, but not with 1,000 kept for merges.
-        std::fs::write(&left, "1200").unwrap();
+        // About 301 calls fit in 1,200 left, but not with 1,000 kept for merges.
+        std::fs::write(path("left"), "1200").unwrap();
         let refused = read_shared("o/r", day, day).err().expect("refused under the floor").to_string();
         assert!(refused.contains("1200 left until 4:08 PM ET, and Cassy keeps 1000"), "{refused}");
         assert_eq!(sent(), 3, "repository, one day's runs, the free quota read");
 
-        std::fs::write(&left, "4000").unwrap();
+        std::fs::write(path("left"), "1301").unwrap();
+        let stopped = read_shared("o/r", day, day).err().expect("stopped at the floor").to_string();
+        assert!(stopped.contains("Cassy keeps 1000 of the hourly quota"), "{stopped}");
+        assert!(sent() - 6 <= 1301 - 1000, "{} calls after admission", sent() - 6);
+
+        std::fs::write(path("runs"), r#"{"workflow_runs":[]}"#).unwrap();
+        std::fs::write(path("left"), "4000").unwrap();
         let (_, first) = read_shared("o/r", day, day).unwrap();
-        assert!(first > 0 && sent() > 3);
+        assert!(first > 0);
         let before = sent();
         let (_, repeat) = read_shared("o/r", day, day).unwrap();
         assert_eq!((repeat, sent()), (0, before), "the same window within the hour is not read again");

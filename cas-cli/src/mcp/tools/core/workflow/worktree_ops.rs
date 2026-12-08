@@ -1334,7 +1334,6 @@ fn describe_branch_ci_lookup(branch: &str, lookup: &BranchCiLookup) -> String {
             "gh endpoint not queried: delivery Git inspection failed; intended GET",
         ),
         None => match rate_limited_lookup(&lookup.state) {
-            // cas-852b: a spent quota is a wait for its reset, not a missing repository.
             Some(reason) => receipt.replace(
                 "gh endpoint queried: GET",
                 &format!("gh endpoint deferred: {reason}; intended GET"),
@@ -7564,7 +7563,6 @@ mod tests {
         assert!(receipt.contains(&format!("CI SHA: {tip}")), "{receipt}");
         assert!(receipt.contains("CI state unknown"), "{receipt}");
         assert!(!receipt.contains("code validation not confirmed"), "{receipt}");
-        // cas-852b: a spent quota names its reset, not a missing repository.
         let gh = docs.path().join("gh-quota");
         crate::test_paths::warm_stub(&gh, "#!/bin/sh\necho 'GitHub API quota exhausted until 4:08 PM ET (graphql quota): not sent; Cassy retries after the reset' >&2\nexit 75\n");
         env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);

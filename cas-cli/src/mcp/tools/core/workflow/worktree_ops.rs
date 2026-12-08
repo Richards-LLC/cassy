@@ -4405,7 +4405,7 @@ impl CasCore {
 
     /// Recover a retired delivery through task and supervisor authority.
     /// Local deliveries use their local ref; pushed branches are materialized
-    /// for the existing CI/QA gates without overwriting divergent local refs.
+    /// for the existing CI gates without overwriting divergent local refs.
     fn prepare_remote_merge_source(
         &self,
         manager: &crate::worktree::WorktreeManager,
@@ -4480,7 +4480,7 @@ impl CasCore {
                 return Err(refuse(format!("local delivery branch {branch} is missing")));
             }
             // The ordinary parked-source guard validates this local ref and
-            // anchor after independent QA; recovery grants no merge verdict.
+            // anchor before the merge; recovery grants no merge verdict.
             return Ok(Some(RemoteMergeSource {
                 assignee,
                 branch: branch.into(),
@@ -4604,7 +4604,7 @@ impl CasCore {
     /// Remote-only deliveries require an explicit task with a parked branch
     /// and exact anchor; a task with no WorkTarget still needs `allow_trunk`
     /// for its trunk destination. A registered supervisor may name that
-    /// pushed branch or its full SHA; the normal QA/CI and receipt path remains
+    /// pushed branch or its full SHA; the normal CI and receipt path remains
     /// in force, without registering the peer worker or cleaning its checkout.
     ///
     /// `cleanup` (cas-369f) is independent of `force`:

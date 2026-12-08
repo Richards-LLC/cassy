@@ -821,7 +821,7 @@ impl CasService {
     // ========================================================================
 
     #[tool(
-        description = "Task quality gates: verification verdicts and the independent QA pass for parked user-facing deliveries."
+        description = "Task quality gates: verification verdicts, batch receipts and QA records."
     )]
     pub async fn verification(
         &self,

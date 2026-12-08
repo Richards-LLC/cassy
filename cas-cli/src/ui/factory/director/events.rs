@@ -314,10 +314,9 @@ impl SupervisorStallTracker {
 /// Why a parked delivery is deliberately not "merge now" (GH #896, cas-e4f8).
 ///
 /// Each reason is a decision someone other than the stall detector owns: a
-/// blocker note was raised after the delivery parked, or an independent QA
-/// pass is still open for it (the QA gate itself says not to merge until the
-/// pass records a verdict). A supervisor-held worker is the third case and is
-/// read straight from the hold set. A held delivery is left out of the
+/// blocker note was raised after the delivery parked, or a supervisor
+/// decision note holds its merge. A supervisor-held worker is read straight
+/// from the hold set. A held delivery is left out of the
 /// supervisor's merge queue, so it cannot keep the stall relay firing every
 /// ten minutes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

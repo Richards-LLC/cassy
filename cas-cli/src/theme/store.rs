@@ -49,6 +49,10 @@ impl Author {
     pub fn operator() -> Self {
         Self { name: "operator".into(), role: "operator".into() }
     }
+
+    fn is_operator(&self) -> bool {
+        self.role == "operator"
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,8 +178,13 @@ impl ThemeStore {
 
     /// Goes back one step (the entry keeps its author and intent), or to the
     /// default colourway. Either is a new revision, so a second revert redoes.
+    /// The operator's revert is a choice like any other and makes them the
+    /// owner; an agent's revert leaves the owner alone.
     pub fn revert(&self, to: RevertTo, author: Author, now: DateTime<Utc>) -> Result<ThemeState, Refusal> {
         self.update(|state| {
+            if author.is_operator() {
+                state.owner = Owner::Operator;
+            }
             let entry = match (to, state.history.get(1)) {
                 (RevertTo::Previous, Some(previous)) => AppliedTheme { set_at: now, ..previous.clone() },
                 _ => {

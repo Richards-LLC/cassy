@@ -38,8 +38,9 @@ pub fn execute(args: &PeersArgs, cli: &super::Cli, cas_root: &Path) -> Result<()
             args.peer.as_deref().ok_or_else(|| anyhow::anyhow!("--peer is required"))?,
             args.session_id.as_deref().unwrap_or("current"), pattern, args.context.unwrap_or(2),
         ).map_err(anyhow::Error::msg)?;
-        if cli.json { println!("{}", serde_json::json!({"status":"queued", "message":output})); }
-        else { println!("{output}"); }
+        let status = output.status();
+        if cli.json { println!("{}", serde_json::json!({"status":status, "message":output.into_text()})); }
+        else { println!("{}", output.into_text()); }
         return Ok(());
     }
     if args.all {

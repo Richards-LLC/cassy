@@ -7483,6 +7483,7 @@ impl CasService {
     }
 
     pub(super) async fn coordination_peer_transcript(&self, req: CoordinationRequest) -> Result<CallToolResult, McpError> {
+        use crate::cloud::peer_mailbox::transcript::Refused;
         let root = self.inner.cas_root.clone();
         let sender = self.inner.get_registered_agent_id_read_only()?;
         let output = tokio::task::spawn_blocking(move || {
@@ -7493,8 +7494,11 @@ impl CasService {
                 req.limit.unwrap_or(2),
             )
         }).await.map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?
-            .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
-        Ok(Self::success(output))
+            .map_err(|e| match e {
+                Refused::Forbidden(m) => Self::error(ErrorCode::INVALID_REQUEST, m),
+                Refused::Invalid(m) => Self::error(ErrorCode::INVALID_PARAMS, m),
+            })?;
+        Ok(Self::success(output.into_text()))
     }
 
     /// `coordination action=peers` (cas-e477): the live supervisors of this

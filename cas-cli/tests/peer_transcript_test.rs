@@ -248,3 +248,70 @@ async fn own_account_peer_transcript_is_bounded_redacted_and_daemon_served_cas_0
     }
     assert_eq!(std::fs::read_to_string(transcript).unwrap(), original);
 }
+
+#[tokio::test]
+async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
+    use rmcp::model::ErrorCode;
+    let env = TestEnvGuard::temp_home();
+    let dir = tempfile::tempdir().unwrap();
+    let root = init_cas_dir(dir.path()).unwrap();
+    for (id, name, role, factory) in [
+        ("sup", "sup-1", AgentRole::Supervisor, "fs-1"),
+        ("other", "sup-2", AgentRole::Supervisor, "fs-2"),
+        ("worker", "wrk-1", AgentRole::Worker, "fs-1"),
+        ("std", "std-1", AgentRole::Standard, "fs-1"),
+    ] {
+        let mut agent = Agent::new(id.into(), name.into());
+        agent.role = role;
+        agent.factory_session = Some(factory.into());
+        agent.cc_session_id = Some(format!("{id}-session"));
+        open_agent_store(&root).unwrap().register(&agent).unwrap();
+    }
+    let user = |text: String| json!({"type":"user", "message":{"role":"user", "content":text}});
+    let mut records = vec![
+        user("OWN-MATCH /mcp".into()),
+        json!({"type":"user", "password":"fixture-secret", "message":{"role":"user", "content":"/mcp"}}),
+    ];
+    records.extend((0..400).map(|i| user(format!("/mcp filler {i} {}", "x".repeat(60)))));
+    let slug = dir.path().to_str().unwrap().replace(['/', '.'], "-");
+    let transcript = env
+        .home()
+        .join(".claude/projects")
+        .join(slug)
+        .join("sup-session.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    let records: Vec<_> = records.iter().map(Value::to_string).collect();
+    std::fs::write(transcript, records.join("\n") + "\n").unwrap();
+
+    let call = |caller: &str, peer: &str, session: &str| {
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing(caller.into());
+        let service = CasService::new(core, None);
+        let request = serde_json::from_value(json!({
+            "action":"peer_transcript", "peer":peer, "session_id":session, "message":"/mcp", "limit":0
+        }))
+        .unwrap();
+        async move { service.coordination(Parameters(request)).await }
+    };
+
+    for peer in ["sup-1", "supervisor"] {
+        let reply = text(call("worker", peer, "current").await.unwrap());
+        assert!(reply.contains("OWN-MATCH"), "{reply}");
+        assert!(!reply.contains("fixture-secret"), "{reply}");
+        assert!(reply.contains("output_truncated=true"), "{reply}");
+        assert!(reply.len() <= 8192, "{} bytes", reply.len());
+    }
+    for (caller, peer, session) in [
+        ("worker", "sup-2", "current"),
+        ("worker", "sup-1", "sup-session"),
+        ("worker", "wrk-1", "current"),
+        ("std", "sup-1", "current"),
+    ] {
+        let error = call(caller, peer, session).await.unwrap_err();
+        assert_eq!(
+            error.code,
+            ErrorCode::INVALID_REQUEST,
+            "{caller} {peer} {session}"
+        );
+    }
+}

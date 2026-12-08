@@ -190,7 +190,7 @@ mod batch_landed_tests {
         let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
         let sweep = crate::qa_batch::production_tests::write_sweep(repo, &staging);
         let (ledger, artifact) = crate::qa_batch::production_tests::publish_walk(
-            &artifacts, &root, repo, &owner, &task.id, &staging, Some(&sweep),
+            &artifacts, &root, repo, &owner, &task.id, &staging, &[(task.id.as_str(), Some(sweep.as_str()))],
         );
         let receipt = crate::qa_batch::prepare_receipt(
             &root, &recorder, "external-reviewer", std::slice::from_ref(&task.id), &staging,

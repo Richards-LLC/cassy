@@ -23,7 +23,7 @@ fn lift(fields: &mut Map<String, Value>, from: &str, to: &str) {
 }
 
 /// agy dispatches every MCP tool as `call_mcp_tool{ServerName, ToolName,
-/// Arguments}`; the MCP gates (worker-denied servers, `factory`/`coordination`
+/// Arguments}`; the MCP gates (Slack transport, `factory`/`coordination`
 /// actions, `mcp_execute` dispatch) match Claude's `mcp__<server>__<tool>` with
 /// the tool's own arguments as its input. `Arguments` is an object in the hook
 /// payload and a JSON string in the transcript, so a string is parsed.
@@ -204,13 +204,14 @@ mod tests {
         assert!(!denied["reason"].as_str().unwrap().is_empty(), "{denied}");
         assert_eq!(decide(&worktree.join("src/new.rs"))["decision"], "allow");
 
-        // agy sends every MCP call as `call_mcp_tool`; a worker's call to an
-        // operator-authenticated server is refused by name, Cassy's own passes.
+        // agy sends every MCP call as `call_mcp_tool`; a Slack write through a
+        // non-Violet server is refused by the tool's real name (H-06 blocks for
+        // every role), Cassy's own call passes.
         let mcp = |server: &str, tool: &str, arguments: Value| {
             decide_call(json!({"id": "t", "name": "call_mcp_tool",
                 "args": {"ServerName": server, "ToolName": tool, "Arguments": arguments}}))
         };
-        assert_eq!(mcp("vercel", "deploy", json!({}))["decision"], "deny");
+        assert_eq!(mcp("slack", "send_message", json!({}))["decision"], "deny");
         assert_eq!(mcp("cas", "task", json!({"action": "mine"}))["decision"], "allow");
     }
 

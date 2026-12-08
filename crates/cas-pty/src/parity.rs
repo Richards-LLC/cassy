@@ -256,7 +256,7 @@ pub const FEATURES: &[Feature] = &[
         what: "an urgent message cancels the running turn and is delivered",
         cells: &[
             (Claude, by_receipt("urgent_esc_interrupt_and_inject")),
-            (Codex, Cell::Gap("cas-bc7c")),
+            (Codex, by_receipt("interruption_resume_approval_continuity")),
             (Grok, by_receipt("urgent_interrupt_redirect")),
         ],
     },

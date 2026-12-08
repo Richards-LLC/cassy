@@ -105,6 +105,15 @@
         "live-linux-worker"
       ],
       "detail": "Hook configured in both effective layers; no independent native firing receipt obtained. Configuration alone is not execution proof."
+    },
+    {
+      "id": "interruption_resume_approval_continuity",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": [
+        "native-interruption-resume"
+      ],
+      "detail": "Native Codex 0.174.0 urgent interrupt-and-inject cancelled the held-tool turn: rollout line 413 records turn_aborted reason=interrupted; line 415 starts the resumed turn. Contexts at lines 379/418 retain approval_policy=never, danger-full-access, identical cwd and gpt-6.1-sol/high. Urgent message 4313881 was confirmed hook_surfaced with marker BC7C_NATIVE_RESUME_20261207. The resumed native tool (call/result lines 423/426) exited 0 with BC7C_RESUMED_TOOL_OK. This proves native turn interruption, redirect and approval continuity; child-process termination is not claimed."
     }
   ],
   "evidence": [
@@ -113,6 +122,12 @@
       "kind": "live_test",
       "reference": "task:cas-956b; session:codex-sharp-hound-17-90582917-840a-48d1-94e4-7258373340a3; artifacts:cas-956b/LEDGER.md; baseline:art-c2923d00",
       "summary": "Fresh Linux Codex 0.174.0 worker reran all seven conformance areas against the installed Cassy runtime. Two failures reproduced and linked to cas-a641/cas-2290; incomplete hook/guard/delivery proof is explicitly not covered. Task-requested 0.166.0 and prior macOS 0.172.0 are not the version tested. No cargo build/test suite run; CI owns Rust execution."
+    },
+    {
+      "id": "native-interruption-resume",
+      "kind": "live_test",
+      "reference": "task:cas-bc7c; session:codex-zen-jaguar-45-d62305d6-346b-4aff-84f0-4a8365331a87; native-thread:01a25306-a3ba-78e0-a992-721f20d7b930; artifact:art-e9884913 (INTERRUPTION-PASS.json); urgent-message:4313881",
+      "summary": "Installed and native rollout version 0.174.0 confirmed. Third probe armed at 7:34:48 PM ET on 2026-12-07; the native turn was interrupted at 7:36:01 PM ET and resumed at 7:36:03 PM ET with approvals, sandbox, cwd, model and effort intact. Sanitized native events and paired resumed tool output establish continuity, superseding the earlier unavailable attempts."
     }
   ]
 }

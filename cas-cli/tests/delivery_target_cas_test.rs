@@ -1815,7 +1815,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         env.set("CAS_CI_RETRY_TEST_RESPONSE", &response);
         let slug = format!("pendingretry{outcome}");
         let fast_lane = outcome == "fast-lane-green";
-        let candidate_ci = outcome == "green-after-cancelled-rerun";
+        let candidate_ci = matches!(outcome, "green-after-cancelled-rerun" | "moved");
         let fixture = arm_delivery_with_selector(&slug, &slug, &mut env,
             &format!("project:github.com/org/{slug}"), fast_lane, candidate_ci).await;
         run_git(&["push", "origin", "--all"], &fixture.repo.root);
@@ -1918,13 +1918,13 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 "a gh lookup failure must not stop the retry or page the supervisor");
             std::fs::write(&response, green).unwrap();
         }
-        if outcome.contains("cancelled") {
+        let origin = fixture.repo.root.join(".git/test-origin.git");
+        let candidate = format!("refs/heads/factory/candidate/{slug}/{}", fixture.receipt.commit_sha);
+        if outcome.contains("cancelled") || candidate_ci {
             // A cancelled worker run waits for isolated replacement CI.
             let green = std::fs::read(&response).unwrap();
             let cancelled = |run: u32, check: u32| format!(r#"{{"id":{check},"name":"Fast Validation","status":"completed","conclusion":"cancelled","html_url":"https://github.com/org/repo/actions/runs/{run}/job/{check}"}}"#);
             std::fs::write(&response, format!(r#"{{"check_runs":[{}]}}"#, cancelled(77, 11))).unwrap();
-            let origin = fixture.repo.root.join(".git/test-origin.git");
-            let candidate = format!("refs/heads/factory/candidate/{slug}/{}", fixture.receipt.commit_sha);
             for poll in ["replacement requested", "original cancellation still the latest"] {
                 retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
                 assert!(request.exists(), "{poll}: the armed retry survives");
@@ -1937,7 +1937,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             assert_eq!(reruns.lines().count(), usize::from(!candidate_ci));
             if outcome == "cancelled" {
                 std::fs::write(&response, format!(r#"{{"check_runs":[{},{}]}}"#, cancelled(78, 12), cancelled(77, 11))).unwrap();
-            } else {
+            } else if outcome != "moved" {
                 std::fs::write(&response, green).unwrap();
             }
         }
@@ -1950,13 +1950,12 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             run_git(&["add", "new-work.txt"], &worker);
             run_git(&["commit", "-m", "new worker tip"], &worker);
             run_git(&["push", "origin", &fixture.receipt.source_branch], &worker);
+            assert_eq!(git_stdout(&origin, &["rev-parse", &candidate]), fixture.receipt.commit_sha);
         }
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
         assert!(!request.exists(), "{outcome}: settled intent is consumed once");
-        if candidate_ci {
-            let origin = fixture.repo.root.join(".git/test-origin.git");
-            let candidate = format!("refs/heads/factory/candidate/{slug}/{}", fixture.receipt.commit_sha);
+        if candidate_ci && outcome != "moved" {
             assert_eq!(git_stdout(&origin, &["for-each-ref", &candidate]), "");
         }
         // pin: retry notices share the CI watcher's durable lifecycle wake namespace.

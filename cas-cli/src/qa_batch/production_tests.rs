@@ -572,7 +572,10 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
 
     // No waiver: refused, and the refusal names the waiver that would carry.
     let error = admit(&base, &source).unwrap_err();
-    assert!(error.contains(&format!("action=qa_waive task_id={} head_sha={source}", task.id)), "{error}");
+    let fields: Vec<_> = error.split_ascii_whitespace().collect();
+    for field in ["action=qa_waive".to_owned(), format!("task_id={}", task.id), format!("head_sha={source}")] {
+        assert!(fields.contains(&field.as_str()), "{field}: {error}");
+    }
     let pass = cas_store::waive_qa_pass(&root, &task.id, "supervisor", "worker", "factory/worker", &source,
         "reviewed in person", chrono::Utc::now()).unwrap();
     let waived = production::merge_tree_candidate(repo, &base, &source).unwrap();

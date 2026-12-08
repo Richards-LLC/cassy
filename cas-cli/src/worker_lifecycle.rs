@@ -8,6 +8,21 @@ const CHECKPOINT_REQUEST: &str = "worker_checkpoint_requested_at";
 /// The checkpoint's queue row carries no origin; the turn ledger names its wake
 /// by this fixed text in the durable row.
 pub(crate) const CHECKPOINT_NUDGE: &str = "latest-call input tokens (worker limit";
+/// A checkpoint whose recycle never came must not hold the worker's close forever.
+const CHECKPOINT_HOLD_MINUTES: i64 = 30;
+
+/// Cassy asked this worker to checkpoint recently. Its close would park partial
+/// work as `awaiting_merge`; the recycle keeps the task `in_progress` instead.
+pub(crate) fn checkpoint_in_flight(worker: &Agent) -> bool {
+    worker
+        .metadata
+        .get(CHECKPOINT_REQUEST)
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .is_some_and(|requested| {
+            chrono::Utc::now().signed_duration_since(requested)
+                < chrono::Duration::minutes(CHECKPOINT_HOLD_MINUTES)
+        })
+}
 
 pub(crate) fn ensure_assignment(
     tasks: &dyn cas_store::TaskStore,
@@ -261,7 +276,7 @@ fn reconcile_context(
     }
     let prefix = cli.backend().capabilities().tool_prefix;
     let prompt = format!(
-        "Cassy measured {} {CHECKPOINT_NUDGE} {INPUT_LIMIT}). Checkpoint task {} now: commit your work, push unless local_merge, write the current state and next steps to {}, then send {prefix}coordination action=message target=supervisor kind=respawn task_id={} summary=Checkpoint message=<return-contract>. End the turn. Cassy will restart this worker on the same task after the checkpoint; your worktree stays intact.",
+        "Cassy measured {} {CHECKPOINT_NUDGE} {INPUT_LIMIT}). Checkpoint task {} now: commit your work, push unless local_merge, write the current state and next steps to {}, then send {prefix}coordination action=message target=supervisor kind=respawn task_id={} summary=Checkpoint message=<return-contract>. Do not close or park the task. End the turn. Cassy will restart this worker on the same task after the checkpoint; your worktree stays intact.",
         usage.input_tokens,
         task.id,
         handoffs[0].display(),
@@ -449,6 +464,48 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_close_during_a_checkpoint_never_parks_the_task_cas_669fc() {
+        let mut env = TestEnvGuard::temp_home();
+        let (root, worker, task) = fixture(&mut env, "claude");
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let transcript = root.join("usage.jsonl");
+        std::fs::write(&transcript, format!("{}\n", serde_json::json!({"type":"assistant", "message":{"usage":{
+            "input_tokens":100, "cache_creation_input_tokens":100, "cache_read_input_tokens":INPUT_LIMIT - 200}}}))).unwrap();
+        assert!(!checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+        reconcile_context(&root, &worker, &task, Some(&transcript)).unwrap();
+        assert!(checkpoint_in_flight(&agents.get(&worker.id).unwrap()));
+
+        // The worker follows its checkpoint with a close.
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing(worker.id.clone());
+        let refused = core
+            .cas_task_close(Parameters(
+                serde_json::from_value(serde_json::json!({"id": task.id, "reason": "partial"})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        let text: String = refused
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                rmcp::model::ContentBlock::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(refused.is_error, Some(true), "{text}");
+        assert_eq!(crate::gates::codes_in(&text), ["G-181"], "{text}");
+        let after = crate::store::open_task_store(&root).unwrap().get(&task.id).unwrap();
+        assert_eq!(after.status, TaskStatus::InProgress);
+        assert_eq!(after.assignee.as_deref(), Some(worker.name.as_str()));
+
+        // Negative control: a checkpoint whose recycle never came stops holding the close.
+        let mut lapsed = agents.get(&worker.id).unwrap();
+        let requested = chrono::Utc::now() - chrono::Duration::minutes(CHECKPOINT_HOLD_MINUTES + 1);
+        lapsed.metadata.insert(CHECKPOINT_REQUEST.into(), requested.to_rfc3339());
+        assert!(!checkpoint_in_flight(&lapsed));
     }
 
     #[tokio::test]

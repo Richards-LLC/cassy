@@ -44,6 +44,7 @@ GLOBAL_FLAGS = {"--json", "--full", "-v", "--verbose", "-h", "--help", "-V", "--
 BARE_WORD = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 COMMAND = re.compile(r"(?:^|&&|\|\||[|;(])\s*(?:[$>]\s+)?(?:[A-Z_]+=\S+\s+)*cas((?: [^\s`|&;)\"']+)+)")
 SPAN = re.compile(r"(`+)([^`\n]+?)\1")
+QUOTED_RECIPE = re.compile(r"(['\"])(cas(?: [^'\"\n]+)+)\1")
 LINK = re.compile(r"\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 PATH_CHARS = re.compile(r"[A-Za-z0-9_.@+\-*?\[\]/]+")
@@ -358,9 +359,10 @@ def lint_text(text: str, origin: str, repo: Repo, roots: set[str], ignored: tupl
 
 
 def literal_units(literal: str, line: int):
-    """Backticked spans of an injected string; prose outside them names nothing checkable."""
-    for match in SPAN.finditer(literal):
-        yield match[2], line + literal[:match.start()].count("\n")
+    """Backticked spans and quoted `'cas ...'` recipes of an injected string; other prose names nothing checkable."""
+    for pattern, group in ((SPAN, 2), (QUOTED_RECIPE, 2)):
+        for match in pattern.finditer(literal):
+            yield match[group], line + literal[:match.start()].count("\n")
 
 
 def scan(repo: Repo, config: dict) -> list[tuple[str, int, str, str, str]]:

@@ -617,11 +617,7 @@ mod tests {
         }
         for cut in 0..whole.len() {
             let (stdout, code) = guard_replying(&whole.as_bytes()[..cut]);
-            assert!(
-                stdout.contains("Cassy guard unavailable"),
-                "cut at {cut} of {}: {stdout:?}",
-                whole.len()
-            );
+            assert_eq!(stdout.trim(), GUARD_UNAVAILABLE_DENY, "cut at {cut}");
             assert_eq!(code, Some(0));
         }
     }
@@ -638,10 +634,7 @@ mod tests {
             format!("x{deny}\n{}", deny.len() + 1), // right count, not a decision
         ] {
             let (stdout, code) = guard_replying(reply.as_bytes());
-            assert!(
-                stdout.contains("Cassy guard unavailable"),
-                "{reply:?}: {stdout:?}"
-            );
+            assert_eq!(stdout.trim(), GUARD_UNAVAILABLE_DENY, "{reply:?}");
             assert_eq!(code, Some(0));
         }
     }

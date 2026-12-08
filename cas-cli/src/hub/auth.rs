@@ -533,6 +533,14 @@ impl DeviceSession {
         self.preview_until.is_some_and(|until| until <= now)
     }
 
+    /// Whether the hub would still authenticate this device at `now`.
+    fn accepted(&self, now: DateTime<Utc>) -> bool {
+        self.revoked_at.is_none()
+            && !self.preview_ended(now)
+            && self.expires_at >= now
+            && self.last_used_at + Duration::days(CREDENTIAL_IDLE_DAYS) >= now
+    }
+
     /// The request context this device authenticates as. A preview device
     /// never carries more than the read-only scopes.
     fn request_context(&self) -> AuthContext {
@@ -551,6 +559,26 @@ impl DeviceSession {
             preview: self.preview_until.is_some(),
         }
     }
+}
+
+/// How many browsers are paired to the hub at `root` with a credential it
+/// still accepts at `now`. Pairing is all `auth.json` records: whether a page
+/// is open is known only inside the running hub. Read the way the hub's own
+/// readers read it, without the lock (the file is replaced by atomic rename),
+/// so a CLI or MCP call never opens the store the hub owns. No file means no
+/// browser was ever paired; `None` is a file that could not be read.
+pub fn paired_browsers(root: &Path, now: DateTime<Utc>) -> Option<usize> {
+    #[derive(Deserialize)]
+    struct Paired {
+        devices: Vec<DeviceSession>,
+    }
+    let bytes = match fs::read(root.join("auth.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(0),
+        Err(_) => return None,
+    };
+    let paired: Paired = serde_json::from_slice(&bytes).ok()?;
+    Some(paired.devices.iter().filter(|device| device.accepted(now)).count())
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]

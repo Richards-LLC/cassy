@@ -161,21 +161,28 @@ struct HookTrustEntry {
 /// against the upstream `NormalizedHookIdentity` implementation: SHA-256 of
 /// canonical JSON for `{ event_name, matcher, hooks: [handler] }`. Events that
 /// ignore matchers omit the `matcher` key (Codex 0.163 `hooks/list`, cas-d0fe).
+/// `on_failure_block` adds `"onFailure": "block"` to the handler identity, which
+/// Codex 0.173+ hashes and older releases ignore (see [`CodexHookIdentity`]).
 fn codex_command_hook_hash(
     event_name: &str,
     matcher: &str,
     command: &str,
     timeout: u64,
     runs_async: bool,
+    on_failure_block: bool,
 ) -> String {
+    let mut handler = serde_json::json!({
+        "type": "command",
+        "command": command,
+        "timeout": timeout,
+        "async": runs_async,
+    });
+    if on_failure_block {
+        handler["onFailure"] = "block".into();
+    }
     let mut identity = serde_json::json!({
         "event_name": event_name,
-        "hooks": [{
-            "type": "command",
-            "command": command,
-            "timeout": timeout,
-            "async": runs_async,
-        }],
+        "hooks": [handler],
     });
     if !event_ignores_matcher(event_name) {
         identity["matcher"] = matcher.into();
@@ -187,7 +194,109 @@ fn codex_command_hook_hash(
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
-fn cas_hook_trust_entries(hooks_path: &Path) -> io::Result<Vec<HookTrustEntry>> {
+/// First Codex release whose command handlers honor `onFailure` (0.173.0,
+/// openai/codex PR #62831). Live `hooks/list` (cas-9c16): 0.166.0 ignores the
+/// key and hashes without it; 0.174.0 hashes the handler with `"onFailure":"block"`.
+const CODEX_ON_FAILURE_FIRST_VERSION: &str = "0.173.0";
+
+/// How a Codex release counts a handler's `onFailure` in its trust hash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexHookHashing {
+    /// Codex before 0.173 ignores `onFailure` and hashes the handler without it.
+    Legacy,
+    /// Codex 0.173+ hashes `"onFailure":"block"` into the handler identity.
+    OnFailureAware,
+}
+
+impl CodexHookHashing {
+    /// The hashing of the Codex that printed `version` (`codex-cli 0.174.0`),
+    /// or `None` when the text names no version.
+    pub fn from_version(version: &str) -> Option<Self> {
+        crate::conformance::compare_version_to_pin(version, CODEX_ON_FAILURE_FIRST_VERSION).map(
+            |order| {
+                if order.is_ge() {
+                    Self::OnFailureAware
+                } else {
+                    Self::Legacy
+                }
+            },
+        )
+    }
+
+    /// The hashing of the `codex` a worker launched from this process runs:
+    /// resolved on the child's PATH, not the daemon's. An unreadable or
+    /// unrecognised version is an error, never a guess at the legacy hash.
+    fn of_worker_codex() -> ResolvedHashing {
+        let version = crate::codex_hook_warning::worker_codex_version().ok_or_else(|| {
+            (
+                io::ErrorKind::NotFound,
+                "codex_version_unreadable: `codex --version` produced no output on the PATH a \
+                 worker is launched with, so Codex's hook trust hash cannot be computed"
+                    .to_string(),
+            )
+        })?;
+        Self::from_version(&version).ok_or_else(|| {
+            (
+                io::ErrorKind::InvalidData,
+                format!(
+                    "codex_version_unrecognized: cannot read a version from `{version}`, so \
+                     Codex's hook trust hash cannot be computed"
+                ),
+            )
+        })
+    }
+}
+
+/// The hash identity of the Codex that will run the hooks (cas-9c16).
+///
+/// `.codex/hooks.json` always carries `onFailure: "block"` on the PreToolUse
+/// guard, which keeps the committed file identical on every machine; only the
+/// trust hash follows the Codex. Counting the key on a Codex that ignores it
+/// leaves the guard untrusted, so trust registration and readiness for one
+/// launch must share a single identity.
+///
+/// [`Self::for_worker`] probes the worker's own `codex` at most once, and only
+/// when a handler declares `onFailure`; pass the same value to every call of
+/// one launch.
+pub struct CodexHookIdentity(std::sync::OnceLock<ResolvedHashing>);
+
+/// A probed hashing, or the kind and message of the refusal to guess one.
+type ResolvedHashing = Result<CodexHookHashing, (io::ErrorKind, String)>;
+
+impl CodexHookIdentity {
+    /// Resolved on first use from the `codex` a worker launched from this
+    /// process runs, on the child's PATH (`~/.local/bin` first), not the daemon's.
+    pub fn for_worker() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+
+    /// A Codex whose hashing is already known.
+    pub fn known(hashing: CodexHookHashing) -> Self {
+        Self(std::sync::OnceLock::from(Ok(hashing)))
+    }
+
+    /// How this Codex hashes handlers; an unreadable version is an error, never
+    /// the legacy hash.
+    pub fn hashing(&self) -> io::Result<CodexHookHashing> {
+        self.0
+            .get_or_init(CodexHookHashing::of_worker_codex)
+            .clone()
+            .map_err(|(kind, message)| io::Error::new(kind, message))
+    }
+
+    /// Whether Codex counts `handler`'s fail-closed setting in its trust identity.
+    fn counts_on_failure(&self, handler: &serde_json::Value) -> io::Result<bool> {
+        if handler.get("onFailure").and_then(serde_json::Value::as_str) != Some("block") {
+            return Ok(false);
+        }
+        Ok(self.hashing()? == CodexHookHashing::OnFailureAware)
+    }
+}
+
+fn cas_hook_trust_entries(
+    hooks_path: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<Vec<HookTrustEntry>> {
     if !hooks_path.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -202,12 +311,13 @@ fn cas_hook_trust_entries(hooks_path: &Path) -> io::Result<Vec<HookTrustEntry>> 
         ));
     }
     let contents = std::fs::read_to_string(hooks_path)?;
-    cas_hook_trust_entries_from(hooks_path, &contents)
+    cas_hook_trust_entries_from(hooks_path, &contents, identity)
 }
 
 fn cas_hook_trust_entries_from(
     hooks_path: &Path,
     contents: &str,
+    identity: &CodexHookIdentity,
 ) -> io::Result<Vec<HookTrustEntry>> {
     let source = hooks_path.to_string_lossy().to_string();
     let hooks: serde_json::Value = serde_json::from_str(contents).map_err(|error| {
@@ -279,6 +389,7 @@ fn cas_hook_trust_entries_from(
                         expected_command,
                         timeout,
                         runs_async,
+                        identity.counts_on_failure(handler)?,
                     ),
                 });
                 break;
@@ -483,14 +594,22 @@ fn ensure_cas_pre_tool_budget(path: &Path) -> io::Result<bool> {
 
 /// Upgrade/trust only existing CAS-owned handlers, preserving other hooks and
 /// the selected account home. Called for worker user and project config layers.
-pub fn prepare_cas_tool_hooks_in(config: &Path, hooks: &Path) -> io::Result<bool> {
-    prepare_cas_tool_hooks(config, hooks, true)
+pub fn prepare_cas_tool_hooks_in(
+    config: &Path,
+    hooks: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
+    prepare_cas_tool_hooks(config, hooks, true, identity)
 }
 
 /// Converge an integrated account's lifecycle hooks before trusting its written
 /// definitions. Project layers must keep using `prepare_cas_tool_hooks_in` so
 /// lifecycle events run once. Custom handlers and their positions stay intact.
-pub fn prepare_cas_user_hooks_in(config: &Path, hooks: &Path) -> io::Result<bool> {
+pub fn prepare_cas_user_hooks_in(
+    config: &Path,
+    hooks: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
     if !has_cas_tool_hooks(hooks)? {
         return Ok(false);
     }
@@ -552,18 +671,23 @@ pub fn prepare_cas_user_hooks_in(config: &Path, hooks: &Path) -> io::Result<bool
         |read_back| parse_hooks_json(hooks, read_back).map(|_| ()),
         |updated| parse_hooks_json(hooks, updated).map(|_| ()),
     )?;
-    Ok(prepare_cas_tool_hooks_in(config, hooks)? || changed)
+    Ok(prepare_cas_tool_hooks_in(config, hooks, identity)? || changed)
 }
 
 /// `upgrade_budget=false` trusts the file as it stands and never writes it.
-fn prepare_cas_tool_hooks(config: &Path, hooks: &Path, upgrade_budget: bool) -> io::Result<bool> {
+fn prepare_cas_tool_hooks(
+    config: &Path,
+    hooks: &Path,
+    upgrade_budget: bool,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
     if !has_cas_tool_hooks(hooks)? {
         return Ok(false);
     }
     if upgrade_budget {
         ensure_cas_pre_tool_budget(hooks)?;
     }
-    register_cas_hook_trust(config, hooks)
+    register_cas_hook_trust(config, hooks, identity)
 }
 
 /// Whether `hooks` exists and carries the CAS PreToolUse handler; a file that
@@ -607,12 +731,17 @@ fn visible_hook_path(path: &Path) -> String {
 /// generated copy (cas-6591). Codex 0.162 runs the main checkout's file, so a
 /// stale body (observed: PreToolUse `^Bash$`, timeout 3) would be trusted and
 /// silently guard less than the current hooks. Neither trust nor rewrite it.
-fn ensure_main_hooks_current(main: &Path, main_hooks: &Path, own: &Path) -> io::Result<()> {
+fn ensure_main_hooks_current(
+    main: &Path,
+    main_hooks: &Path,
+    own: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<()> {
     if !has_cas_tool_hooks(own)? {
         return Ok(());
     }
     let hashes = |path: &Path| -> io::Result<Vec<String>> {
-        Ok(cas_hook_trust_entries(path)
+        Ok(cas_hook_trust_entries(path, identity)
             .map_err(|error| {
                 io::Error::new(
                     error.kind(),
@@ -632,7 +761,7 @@ fn ensure_main_hooks_current(main: &Path, main_hooks: &Path, own: &Path) -> io::
     if hashes(main_hooks)? == own_hashes {
         return Ok(());
     }
-    let advice = main_hooks_advice(main, main_hooks, &own_hashes);
+    let advice = main_hooks_advice(main, main_hooks, &own_hashes, identity);
     Err(io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
@@ -662,9 +791,14 @@ fn main_hooks_at(main: &Path, rev: &str) -> Option<String> {
     String::from_utf8(output.stdout).ok()
 }
 
-fn main_hooks_advice(main: &Path, main_hooks: &Path, own_hashes: &[String]) -> String {
+fn main_hooks_advice(
+    main: &Path,
+    main_hooks: &Path,
+    own_hashes: &[String],
+    identity: &CodexHookIdentity,
+) -> String {
     let matches_own = |text: &str| {
-        cas_hook_trust_entries_from(main_hooks, text)
+        cas_hook_trust_entries_from(main_hooks, text, identity)
             .is_ok_and(|entries| entries.iter().map(|entry| &entry.hash).eq(own_hashes))
     };
     let Some(committed) = main_hooks_at(main, "HEAD") else {
@@ -726,17 +860,21 @@ fn main_hooks_advice(main: &Path, main_hooks: &Path, own_hashes: &[String]) -> S
 /// usually tracked, so it is never rewritten (cas-6591): it is trusted as it
 /// stands only when its CAS hook bodies equal the worker's own copy, and a
 /// stale one fails the spawn. Only the worktree copy gets the budget upgrade.
-pub fn prepare_codex_project_hooks_in(config: &Path, cwd: &Path) -> io::Result<()> {
+pub fn prepare_codex_project_hooks_in(
+    config: &Path,
+    cwd: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<()> {
     let own = cwd.join(".codex/hooks.json");
     // Compare the generated copies before upgrading the worker's local budget.
     if let Some(main) = linked_worktree_main_checkout(cwd) {
         let main_hooks = main.join(".codex/hooks.json");
         if main_hooks != own {
-            ensure_main_hooks_current(&main, &main_hooks, &own)?;
-            prepare_cas_tool_hooks(config, &main_hooks, false)?;
+            ensure_main_hooks_current(&main, &main_hooks, &own, identity)?;
+            prepare_cas_tool_hooks(config, &main_hooks, false, identity)?;
         }
     }
-    prepare_cas_tool_hooks(config, &own, true)?;
+    prepare_cas_tool_hooks(config, &own, true, identity)?;
     Ok(())
 }
 
@@ -837,6 +975,7 @@ fn codex_event_key(event: &str) -> String {
 fn hook_file_readiness(
     config: &toml::Value,
     hooks_path: &Path,
+    identity: &CodexHookIdentity,
 ) -> io::Result<Vec<CodexHookReadiness>> {
     let contents = match std::fs::read_to_string(hooks_path) {
         Ok(contents) => contents,
@@ -883,8 +1022,14 @@ fn hook_file_readiness(
                     "{}:{event_key}:{group_index}:{handler_index}",
                     hooks_path.display()
                 );
-                let hash =
-                    codex_command_hook_hash(&event_key, matcher, command, timeout, runs_async);
+                let hash = codex_command_hook_hash(
+                    &event_key,
+                    matcher,
+                    command,
+                    timeout,
+                    runs_async,
+                    identity.counts_on_failure(handler)?,
+                );
                 let entry = state.and_then(|state| state.get(&key));
                 let trust = if entry
                     .and_then(|entry| entry.get("enabled"))
@@ -922,6 +1067,7 @@ pub fn codex_launch_readiness(
     config_path: &Path,
     codex_home: &Path,
     cwd: &Path,
+    identity: &CodexHookIdentity,
 ) -> io::Result<CodexLaunchReadiness> {
     let contents = match std::fs::read_to_string(config_path) {
         Ok(contents) => contents,
@@ -945,7 +1091,7 @@ pub fn codex_launch_readiness(
     files.dedup();
     let mut hooks = Vec::new();
     for file in &files {
-        hooks.extend(hook_file_readiness(&config, file)?);
+        hooks.extend(hook_file_readiness(&config, file, identity)?);
     }
     Ok(CodexLaunchReadiness {
         cwd: cwd.to_path_buf(),
@@ -997,15 +1143,23 @@ fn normalize_lexically(path: &Path) -> PathBuf {
 /// project-trust writer, and only appends CAS-owned state entries. A changed
 /// definition deliberately receives a new state key only after the generator
 /// has emitted its canonical handler shape.
-pub fn ensure_cas_hooks_trusted_in(config_path: &Path, hooks_path: &Path) -> io::Result<bool> {
+pub fn ensure_cas_hooks_trusted_in(
+    config_path: &Path,
+    hooks_path: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
     ensure_cas_pre_tool_budget(hooks_path)?;
-    register_cas_hook_trust(config_path, hooks_path)
+    register_cas_hook_trust(config_path, hooks_path, identity)
 }
 
 /// Record the CAS handlers in `hooks_path` as trusted, hashing the file as it
 /// stands; never writes the hooks file.
-fn register_cas_hook_trust(config_path: &Path, hooks_path: &Path) -> io::Result<bool> {
-    let entries = cas_hook_trust_entries(hooks_path)?;
+fn register_cas_hook_trust(
+    config_path: &Path,
+    hooks_path: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
+    let entries = cas_hook_trust_entries(hooks_path, identity)?;
     let entries_for_write = entries.clone();
     update_codex_config_locked(
         config_path,
@@ -1041,14 +1195,17 @@ fn register_cas_hook_trust(config_path: &Path, hooks_path: &Path) -> io::Result<
 
 /// Resolve the active Codex user config (`CODEX_HOME` or `~/.codex`) and trust
 /// the CAS handlers in `hooks_path` without an interactive `/hooks` review.
-pub fn ensure_cas_hooks_trusted(hooks_path: &Path) -> io::Result<bool> {
+pub fn ensure_cas_hooks_trusted(
+    hooks_path: &Path,
+    identity: &CodexHookIdentity,
+) -> io::Result<bool> {
     let home = codex_home().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,
             "could not resolve CODEX_HOME or a home directory for Codex hook trust",
         )
     })?;
-    ensure_cas_hooks_trusted_in(&home.join("config.toml"), hooks_path)
+    ensure_cas_hooks_trusted_in(&home.join("config.toml"), hooks_path, identity)
 }
 
 /// The literal block appended for a newly trusted path.
@@ -1410,6 +1567,7 @@ pub const CODEX_HOOK_REVIEW_FAILURE: &str = "codex_hook_trust_unrecognized: Code
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn detects_existing_entry_in_every_toml_spelling() {
@@ -1550,11 +1708,19 @@ mod tests {
                 "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
                 3,
                 false,
+                false,
             ),
             "sha256:1acc1fe9f8d33d69fb3a16be30738b902dac8e20155fdb9a6490b2a52545ca77"
         );
         assert_eq!(
-            codex_command_hook_hash("post_tool_use", "^Bash$", "cas hook PostToolUse", 3, false),
+            codex_command_hook_hash(
+                "post_tool_use",
+                "^Bash$",
+                "cas hook PostToolUse",
+                3,
+                false,
+                false
+            ),
             "sha256:94c125201a0019ec158d7abb96cd3fc0d8282bb499aa506f202ce794748cdb2b"
         );
         // cas-d0fe: recorded from `codex app-server` hooks/list with codex-cli
@@ -1562,7 +1728,7 @@ mod tests {
         // without the key, even though hooks.json spelled `"matcher": ""`.
         let canary = "/usr/bin/python3 -I /mnt/rewind/cas/scratch/d0fe-canary.V68n7o/bin/hook.py";
         assert_eq!(
-            codex_command_hook_hash("stop", "", &format!("{canary} Stop"), 30, false),
+            codex_command_hook_hash("stop", "", &format!("{canary} Stop"), 30, false, false),
             "sha256:bff64b2c90c0cb52b8a199adffcc99cf6fe22551237a209f8a9878d1330d42ea"
         );
         assert_eq!(
@@ -1571,10 +1737,139 @@ mod tests {
                 "",
                 &format!("{canary} UserPromptSubmit"),
                 30,
-                false
+                false,
+                false,
             ),
             "sha256:b40740aab62ccfbbeee73a15cec823c1a1b2f46862ebfc4f2ad742fac8791f2d"
         );
+        // cas-9c16: `codex app-server` hooks/list on codex-cli 0.174.0 for the
+        // PreToolUse guard written with `"onFailure": "block"`.
+        assert_eq!(
+            codex_command_hook_hash(
+                "pre_tool_use",
+                "^(Bash|apply_patch)$",
+                "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
+                120,
+                false,
+                true,
+            ),
+            "sha256:4432d2b5670628d400058cb21706d3c7e752195e8ada75218c95b01cddee46bd"
+        );
+    }
+
+    fn legacy() -> CodexHookIdentity {
+        CodexHookIdentity::known(CodexHookHashing::Legacy)
+    }
+
+    /// cas-9c16: `.codex/hooks.json` always carries `onFailure: "block"`, but
+    /// Codex 0.166.0 ignores it and hashes the handler without it, so counting
+    /// it there would leave the guard untrusted and not running at all.
+    #[test]
+    fn guard_trust_hash_counts_on_failure_only_on_a_codex_that_honors_it_cas_9c16() {
+        let hooks = r#"{"hooks":{
+  "PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}],
+  "PreToolUse":[{"matcher":"^(Bash|apply_patch)$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120,"onFailure":"block"}]}]
+}}"#;
+        let pre_tool_hash = |hashing| {
+            let identity = CodexHookIdentity::known(hashing);
+            cas_hook_trust_entries_from(Path::new("/h/hooks.json"), hooks, &identity).unwrap()[0]
+                .hash
+                .clone()
+        };
+        assert_eq!(
+            pre_tool_hash(CodexHookHashing::OnFailureAware),
+            "sha256:4432d2b5670628d400058cb21706d3c7e752195e8ada75218c95b01cddee46bd"
+        );
+        assert_eq!(
+            pre_tool_hash(CodexHookHashing::Legacy),
+            "sha256:06a6a2b38e68da7193b1f3d10f21ca73dde9bc974cd5020e0164fd23d5af0253"
+        );
+        assert_eq!(
+            CodexHookHashing::from_version("codex-cli 0.166.0"),
+            Some(CodexHookHashing::Legacy)
+        );
+        assert_eq!(
+            CodexHookHashing::from_version("codex-cli 0.173.0"),
+            Some(CodexHookHashing::OnFailureAware)
+        );
+        assert_eq!(
+            CodexHookHashing::from_version("codex-cli 0.174.0 (abc1234)"),
+            Some(CodexHookHashing::OnFailureAware)
+        );
+        assert_eq!(CodexHookHashing::from_version("not a version"), None);
+    }
+
+    #[cfg(unix)]
+    fn fake_codex(dir: &Path, version_output: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join("codex");
+        std::fs::write(&path, format!("#!/bin/sh\necho '{version_output}'\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// cas-9c16: a worker's `codex` resolves on the child's PATH, where
+    /// `~/.local/bin` comes first, so the daemon's own PATH can name an older
+    /// Codex whose trust hash the launched worker will not accept.
+    #[cfg(unix)]
+    #[test]
+    fn worker_hook_identity_follows_the_child_path_not_the_daemons_cas_9c16() {
+        let mut guard = TestEnvGuard::temp_home();
+        let home = guard.home().to_path_buf();
+        let daemon = home.join("daemon-bin");
+        fake_codex(&daemon, "codex-cli 0.166.0");
+        fake_codex(&home.join(".local/bin"), "codex-cli 0.174.0");
+        guard.set("PATH", &daemon);
+        assert_eq!(
+            CodexHookIdentity::for_worker().hashing().unwrap(),
+            CodexHookHashing::OnFailureAware,
+            "the daemon's PATH alone would have chosen the legacy hash"
+        );
+
+        std::fs::remove_file(home.join(".local/bin/codex")).unwrap();
+        assert_eq!(
+            CodexHookIdentity::for_worker().hashing().unwrap(),
+            CodexHookHashing::Legacy
+        );
+    }
+
+    /// cas-9c16: a Codex that cannot be asked for its version is a refusal, not
+    /// the legacy hash, which would leave an `onFailure`-aware Codex untrusted.
+    /// A hooks file with no `onFailure` handler never needs the version.
+    #[cfg(unix)]
+    #[test]
+    fn worker_hook_identity_refuses_an_unreadable_codex_version_cas_9c16() {
+        let mut guard = TestEnvGuard::temp_home();
+        let bin = guard.home().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        guard.set("PATH", &bin);
+        let hooks = r#"{"hooks":{
+  "PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}],
+  "PreToolUse":[{"matcher":"^(Bash|apply_patch)$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120,"onFailure":"block"}]}]
+}}"#;
+        let hooks_path = Path::new("/h/hooks.json");
+        let identity = CodexHookIdentity::for_worker();
+        let missing = cas_hook_trust_entries_from(hooks_path, hooks, &identity)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            missing.starts_with("codex_version_unreadable:"),
+            "{missing}"
+        );
+
+        fake_codex(&bin, "something else entirely");
+        let unrecognised = CodexHookIdentity::for_worker()
+            .hashing()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            unrecognised.starts_with("codex_version_unrecognized:"),
+            "{unrecognised}"
+        );
+
+        let without_guard = hooks.replace(r#","onFailure":"block""#, "");
+        let identity = CodexHookIdentity::for_worker();
+        assert!(cas_hook_trust_entries_from(hooks_path, &without_guard, &identity).is_ok());
     }
 
     fn readiness_fixture(dir: &TempDir, stop_hash: &str) -> (PathBuf, PathBuf, PathBuf) {
@@ -1599,6 +1894,7 @@ mod tests {
             "^(Bash|apply_patch)$",
             "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
             120,
+            false,
             false,
         );
         let config = home.join("config.toml");
@@ -1635,7 +1931,7 @@ mod tests {
             )
         };
         let (config, home, cwd) = readiness_fixture(&dir, &stale);
-        let readiness = codex_launch_readiness(&config, &home, &cwd).unwrap();
+        let readiness = codex_launch_readiness(&config, &home, &cwd, &legacy()).unwrap();
         let blocking = readiness.blocking();
         assert_eq!(blocking.len(), 1, "{blocking:?}");
         assert!(
@@ -1656,7 +1952,9 @@ mod tests {
                 .unwrap()
                 .replace(home.to_str().unwrap(), unsafe_home.to_str().unwrap());
             std::fs::write(&unsafe_config, &config_before).unwrap();
-            let readiness = codex_launch_readiness(&unsafe_config, &unsafe_home, &unsafe_cwd).unwrap();
+            let readiness =
+                codex_launch_readiness(&unsafe_config, &unsafe_home, &unsafe_cwd, &legacy())
+                    .unwrap();
             let key = format!("{}:pre_tool_use:0:0", hooks.display());
             assert!(
                 readiness
@@ -1676,9 +1974,10 @@ mod tests {
                 "{blocking:?}"
             );
             std::fs::write(&hooks, "{invalid JSON").unwrap();
-            let error = codex_launch_readiness(&unsafe_config, &unsafe_home, &unsafe_cwd)
-                .unwrap_err()
-                .to_string();
+            let error =
+                codex_launch_readiness(&unsafe_config, &unsafe_home, &unsafe_cwd, &legacy())
+                    .unwrap_err()
+                    .to_string();
 
             assert!(!error.contains(suffix), "{error:?}");
             assert_eq!(
@@ -1699,9 +1998,10 @@ mod tests {
             "CAS_HOOK_HARNESS=codex cas hook Stop",
             60,
             false,
+            false,
         );
         let (config, home, cwd) = readiness_fixture(&dir, &stop);
-        let readiness = codex_launch_readiness(&config, &home, &cwd).unwrap();
+        let readiness = codex_launch_readiness(&config, &home, &cwd, &legacy()).unwrap();
         assert!(
             readiness.blocking().is_empty(),
             "{:?}",
@@ -1717,7 +2017,7 @@ mod tests {
         assert_eq!(review, ["/opt/operator/audit.sh"]);
         assert!(readiness.hooks.iter().any(|h| h.command == "/opt/operator/off.sh" && h.trust == CodexHookTrust::Disabled));
         let config_before = std::fs::read_to_string(&config).unwrap();
-        codex_launch_readiness(&config, &home, &cwd).unwrap();
+        codex_launch_readiness(&config, &home, &cwd, &legacy()).unwrap();
         // pin: readiness is read-only, so the config bytes must be identical.
         assert_eq!(
             std::fs::read_to_string(&config).unwrap(),
@@ -1754,7 +2054,7 @@ mod tests {
         .unwrap();
         std::fs::write(&config_path, "# operator content\nmodel = \"gpt-5\"\n").unwrap();
 
-        assert!(ensure_cas_hooks_trusted_in(&config_path, &hooks_path).unwrap());
+        assert!(ensure_cas_hooks_trusted_in(&config_path, &hooks_path, &legacy()).unwrap());
         let after_first = std::fs::read_to_string(&config_path).unwrap();
         let hook_source = std::fs::read_to_string(&hooks_path).unwrap();
         let hook_value: serde_json::Value = serde_json::from_str(&hook_source).unwrap();
@@ -1770,7 +2070,7 @@ mod tests {
             hook_value["hooks"]["PostToolUse"][0]["hooks"][0]["timeout"],
             3
         );
-        let entries = cas_hook_trust_entries(&hooks_path).unwrap();
+        let entries = cas_hook_trust_entries(&hooks_path, &legacy()).unwrap();
         assert_eq!(entries.len(), 3);
         assert_eq!(
             entries[0].key,
@@ -1786,7 +2086,7 @@ mod tests {
         }
         assert!(after_first.contains("# operator content"));
 
-        assert!(!ensure_cas_hooks_trusted_in(&config_path, &hooks_path).unwrap());
+        assert!(!ensure_cas_hooks_trusted_in(&config_path, &hooks_path, &legacy()).unwrap());
         assert_eq!(std::fs::read_to_string(&config_path).unwrap(), after_first);
         assert_eq!(std::fs::read_to_string(&hooks_path).unwrap(), hook_source);
     }
@@ -1802,7 +2102,7 @@ mod tests {
             if present {
                 std::fs::write(&hooks_path, "").unwrap();
             }
-            let message = ensure_cas_hooks_trusted_in(&config_path, &hooks_path)
+            let message = ensure_cas_hooks_trusted_in(&config_path, &hooks_path, &legacy())
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -1948,7 +2248,7 @@ mod tests {
                 }
             }
             let config_path = dir.join("config.toml");
-            let message = prepare_codex_project_hooks_in(&config_path, &linked)
+            let message = prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -1960,7 +2260,9 @@ mod tests {
                 assert!(commands.is_empty(), "{message}");
                 for args in [["pull"].as_slice(), &["checkout", ".codex/hooks.json"]] {
                     git(&main, args);
-                    assert!(prepare_codex_project_hooks_in(&config_path, &linked).is_err());
+                    assert!(
+                        prepare_codex_project_hooks_in(&config_path, &linked, &legacy()).is_err()
+                    );
                 }
                 git(&main, &["merge", "-q", "--ff-only", "factory/w"]);
             } else {
@@ -1972,7 +2274,7 @@ mod tests {
                     .unwrap();
                 assert!(status.success(), "{scenario}: {}", commands[0]);
             }
-            prepare_codex_project_hooks_in(&config_path, &linked)
+            prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
                 .unwrap_or_else(|error| panic!("{scenario}: recovery did not clear: {error}"));
         }
     }
@@ -1985,7 +2287,7 @@ mod tests {
         let (main, linked) = linked_pair(&dir, CURRENT_HOOKS, CURRENT_HOOKS);
         let main_hooks = main.join(".codex/hooks.json");
         let config_path = dir.join("config.toml");
-        prepare_codex_project_hooks_in(&config_path, &linked).unwrap();
+        prepare_codex_project_hooks_in(&config_path, &linked, &legacy()).unwrap();
         assert_eq!(std::fs::read_to_string(&main_hooks).unwrap(), CURRENT_HOOKS);
         let config: toml::Value =
             toml::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
@@ -2011,21 +2313,21 @@ mod tests {
         std::fs::write(&main_hooks, &short_budget).unwrap();
         let own_hooks = linked.join(".codex/hooks.json");
         std::fs::write(&own_hooks, &short_budget).unwrap();
-        prepare_codex_project_hooks_in(&config_path, &linked).unwrap();
+        prepare_codex_project_hooks_in(&config_path, &linked, &legacy()).unwrap();
         assert_eq!(std::fs::read_to_string(&main_hooks).unwrap(), short_budget);
         let own: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&own_hooks).unwrap()).unwrap();
         assert_eq!(own["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], 120);
         let config = std::fs::read_to_string(&config_path).unwrap();
         for path in [&main_hooks, &own_hooks] {
-            for entry in cas_hook_trust_entries(path).unwrap() {
+            for entry in cas_hook_trust_entries(path, &legacy()).unwrap() {
                 assert!(hook_state_is_trusted(&config, &entry).unwrap());
             }
         }
 
         // cas-6591: an unparseable main-checkout file is a named failure.
         std::fs::write(&main_hooks, "{ not json").unwrap();
-        let message = prepare_codex_project_hooks_in(&config_path, &linked)
+        let message = prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
             .unwrap_err()
             .to_string();
         assert!(
@@ -2059,7 +2361,7 @@ mod tests {
         std::fs::write(main.join(".codex/hooks.json"), &edited).unwrap();
         let main_hooks = main.join(".codex/hooks.json");
         let config_path = dir.join("config.toml");
-        let message = prepare_codex_project_hooks_in(&config_path, &linked)
+        let message = prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
             .unwrap_err()
             .to_string();
         assert!(
@@ -2126,7 +2428,7 @@ mod tests {
             .remove("PostToolUse");
         let broken = serde_json::to_string(&broken).unwrap();
         std::fs::write(&main_hooks, &broken).unwrap();
-        let error = prepare_codex_project_hooks_in(&config_path, &linked).unwrap_err();
+        let error = prepare_codex_project_hooks_in(&config_path, &linked, &legacy()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         let message = error.to_string();
         assert!(message.starts_with("codex_hooks_invalid: "), "{message}");
@@ -2161,7 +2463,7 @@ mod tests {
                 ),
             )
             .unwrap();
-            let message = prepare_codex_project_hooks_in(&config_path, &linked)
+            let message = prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
                 .unwrap_err()
                 .to_string();
             assert!(message.starts_with(prefix), "{message:?}");
@@ -2183,7 +2485,7 @@ mod tests {
             let unsafe_hooks = unsafe_main.join(".codex/hooks.json");
             for contents in [&broken, "{invalid JSON"] {
                 std::fs::write(&unsafe_hooks, contents).unwrap();
-                let message = prepare_codex_project_hooks_in(&config_path, &linked)
+                let message = prepare_codex_project_hooks_in(&config_path, &linked, &legacy())
                     .unwrap_err()
                     .to_string();
                 assert!(
@@ -2211,13 +2513,13 @@ mod tests {
             r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":3}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}]}}"#,
         )
         .unwrap();
-        ensure_cas_hooks_trusted_in(&config_path, &hooks_path).unwrap();
-        let entries = cas_hook_trust_entries(&hooks_path).unwrap();
+        ensure_cas_hooks_trusted_in(&config_path, &hooks_path, &legacy()).unwrap();
+        let entries = cas_hook_trust_entries(&hooks_path, &legacy()).unwrap();
         let original = std::fs::read_to_string(&config_path).unwrap();
         let stale = original.replacen(&entries[0].hash, "sha256:stale", 1);
         std::fs::write(&config_path, stale).unwrap();
 
-        assert!(ensure_cas_hooks_trusted_in(&config_path, &hooks_path).unwrap());
+        assert!(ensure_cas_hooks_trusted_in(&config_path, &hooks_path, &legacy()).unwrap());
         let refreshed = std::fs::read_to_string(&config_path).unwrap();
         assert!(hook_state_is_trusted(&refreshed, &entries[0]).unwrap());
         assert!(hook_state_is_trusted(&refreshed, &entries[1]).unwrap());

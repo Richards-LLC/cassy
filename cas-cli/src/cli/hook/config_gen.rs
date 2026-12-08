@@ -290,6 +290,10 @@ pub fn strip_cas_hooks(settings: &mut serde_json::Value) -> bool {
 /// - PostToolUse and Stop should run on every matching event
 ///
 /// Users can manually add `"once": true` to specific hooks if desired.
+///
+/// Grok reads this same file. It reports `field 'async' is not supported` as a
+/// hook load error for the `async: true` observers and runs them synchronously;
+/// that noise is accepted (cas-9c16), since Claude Code honors the field.
 pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_json::Value {
     // Build hooks config, only including enabled hooks
     let mut hooks = serde_json::Map::new();
@@ -406,6 +410,8 @@ pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_
         );
     }
 
+    // The guard: Claude Code and Grok both read this file, and both let the
+    // tool run when a hook fails unless the handler says `onFailure: "block"`.
     {
         let matcher = config.pre_tool_use.claude_matcher();
         hooks.insert(
@@ -414,11 +420,9 @@ pub(crate) fn get_cas_hooks_config(config: &crate::config::HookConfig) -> serde_
                 {
                     "matcher": matcher,
                     "hooks": [
-                        {
-                            "type": "command",
-                            "command": "cas hook PreToolUse",
-                            "timeout": config.pre_tool_use.timeout
-                        }
+                        crate::config::hooks::pre_tool_guard_handler(
+                            config.pre_tool_use.guard_timeout_secs(),
+                        )
                     ]
                 }
             ]),
@@ -961,21 +965,70 @@ pub(crate) fn provision_codex_project_excluding(project_root: &Path, skip_config
     let mut user_changed = false;
     if !skip_hooks {
         let home = cas_pty::codex_home().ok_or_else(|| anyhow::anyhow!("could not resolve Codex home"))?;
-        user_changed = cas_pty::prepare_cas_user_hooks_in(&home.join("config.toml"), &home.join("hooks.json"))?;
+        let identity = cas_pty::CodexHookIdentity::for_worker();
+        user_changed = prepare_codex_user_hooks(&home.join("config.toml"), &home.join("hooks.json"), &identity)?;
         match cas_pty::ensure_project_trusted_in(&home.join("config.toml"), project_root)? {
             cas_pty::CodexTrustOutcome::Skipped(reason) => anyhow::bail!("Codex project trust could not be verified: {reason}"),
             _ => {}
         }
-        cas_pty::ensure_cas_hooks_trusted_in(&home.join("config.toml"), &project_root.join(".codex/hooks.json"))?;
+        trust_codex_hooks(
+            &home.join("config.toml"),
+            &project_root.join(".codex/hooks.json"),
+            &identity,
+        )?;
     }
     Ok(configured || user_changed)
+}
+
+/// Converge the user-level CAS hooks under `identity`; like [`trust_codex_hooks`],
+/// a Codex whose version cannot be read leaves them for the launch to settle.
+fn prepare_codex_user_hooks(
+    config_path: &Path,
+    hooks_path: &Path,
+    identity: &cas_pty::CodexHookIdentity,
+) -> anyhow::Result<bool> {
+    if let Err(error) = identity.hashing() {
+        tracing::warn!(
+            %error,
+            hooks = %hooks_path.display(),
+            "Codex user hooks not converged; the first Codex worker launch settles them"
+        );
+        return Ok(false);
+    }
+    Ok(cas_pty::prepare_cas_user_hooks_in(config_path, hooks_path, identity)?)
+}
+
+/// Pre-register Cassy's Codex hook trust for `hooks_path` under `identity`.
+///
+/// Provisioning runs before any worker launch, so a Codex whose version cannot
+/// be read registers nothing here and says so. The launch refuses to guess the
+/// trust hash and registers it once the version is readable (cas-9c16).
+fn trust_codex_hooks(
+    config_path: &Path,
+    hooks_path: &Path,
+    identity: &cas_pty::CodexHookIdentity,
+) -> anyhow::Result<()> {
+    if let Err(error) = identity.hashing() {
+        tracing::warn!(
+            %error,
+            hooks = %hooks_path.display(),
+            "Codex hook trust not registered; the first Codex worker launch registers it"
+        );
+        return Ok(());
+    }
+    cas_pty::ensure_cas_hooks_trusted_in(config_path, hooks_path, identity)?;
+    Ok(())
 }
 
 pub fn provision_codex_project(project_root: &Path) -> anyhow::Result<bool> {
     let codex_home = cas_pty::codex_home().ok_or_else(|| {
         anyhow::anyhow!("could not resolve CODEX_HOME or a home directory for Codex trust")
     })?;
-    provision_codex_project_with_config(project_root, &codex_home.join("config.toml"))
+    provision_codex_project_with_config(
+        project_root,
+        &codex_home.join("config.toml"),
+        &cas_pty::CodexHookIdentity::for_worker(),
+    )
 }
 
 /// Testable form of [`provision_codex_project`] with an explicit user config.
@@ -985,10 +1038,11 @@ pub fn provision_codex_project(project_root: &Path) -> anyhow::Result<bool> {
 fn provision_codex_project_with_config(
     project_root: &Path,
     user_config_path: &Path,
+    identity: &cas_pty::CodexHookIdentity,
 ) -> anyhow::Result<bool> {
     let configured = configure_codex_mcp_server(project_root)?;
     let user_hooks = user_config_path.with_file_name("hooks.json");
-    let user_changed = cas_pty::prepare_cas_user_hooks_in(user_config_path, &user_hooks)?;
+    let user_changed = prepare_codex_user_hooks(user_config_path, &user_hooks, identity)?;
     match cas_pty::ensure_project_trusted_in(user_config_path, project_root)? {
         cas_pty::CodexTrustOutcome::Added(_) | cas_pty::CodexTrustOutcome::AlreadyPresent => {}
         cas_pty::CodexTrustOutcome::Skipped(reason) => {
@@ -996,7 +1050,7 @@ fn provision_codex_project_with_config(
         }
     }
     let hooks_path = project_root.join(".codex/hooks.json");
-    cas_pty::ensure_cas_hooks_trusted_in(user_config_path, &hooks_path)?;
+    trust_codex_hooks(user_config_path, &hooks_path, identity)?;
     Ok(configured || user_changed)
 }
 
@@ -1004,10 +1058,19 @@ fn provision_codex_project_with_config(
 /// not depend on a project trust entry, but their own hash state still lives in
 /// this same `config.toml` and must be registered before Codex can run them.
 pub fn provision_codex_user_config(codex_dir: &Path) -> anyhow::Result<bool> {
+    provision_codex_user_config_with(codex_dir, &cas_pty::CodexHookIdentity::for_worker())
+}
+
+/// Testable form of [`provision_codex_user_config`] with an explicit identity.
+fn provision_codex_user_config_with(
+    codex_dir: &Path,
+    identity: &cas_pty::CodexHookIdentity,
+) -> anyhow::Result<bool> {
     let configured = configure_codex_user_config(codex_dir)?;
-    cas_pty::ensure_cas_hooks_trusted_in(
+    trust_codex_hooks(
         &codex_dir.join("config.toml"),
         &codex_dir.join("hooks.json"),
+        identity,
     )?;
     Ok(configured)
 }
@@ -1025,6 +1088,9 @@ struct CodexHandlerSpec {
     /// `None` writes no `matcher` key (events whose matcher Codex ignores).
     matcher: Option<String>,
     timeout: u64,
+    /// Write `onFailure: "block"`: a failed or timed-out handler denies the tool
+    /// instead of letting it run. Codex 0.173+ reads it; older Codex ignores it.
+    fail_closed: bool,
 }
 
 fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
@@ -1034,12 +1100,14 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
             command: "CAS_HOOK_HARNESS=codex cas hook PreToolUse",
             matcher: Some(codex_hook_matcher("PreToolUse", layer)),
             timeout: cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS,
+            fail_closed: true,
         },
         CodexHandlerSpec {
             event: "PostToolUse",
             command: "cas hook PostToolUse",
             matcher: Some(codex_hook_matcher("PostToolUse", layer)),
             timeout: 3,
+            fail_closed: false,
         },
     ];
     if layer == CodexHookLayer::User {
@@ -1048,18 +1116,21 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
             command: "CAS_HOOK_HARNESS=codex cas hook UserPromptSubmit",
             matcher: None,
             timeout: 3,
+            fail_closed: false,
         });
         specs.push(CodexHandlerSpec {
             event: "SessionStart",
             command: "CAS_HOOK_HARNESS=codex cas hook SessionStart",
             matcher: Some("startup|resume|clear|compact".to_string()),
             timeout: CODEX_SESSION_START_TIMEOUT_SECS,
+            fail_closed: false,
         });
         specs.push(CodexHandlerSpec {
             event: "Stop",
             command: "CAS_HOOK_HARNESS=codex cas hook Stop",
             matcher: None,
             timeout: CODEX_STOP_TIMEOUT_SECS,
+            fail_closed: false,
         });
     }
     specs
@@ -1068,8 +1139,9 @@ fn codex_handler_specs(layer: CodexHookLayer) -> Vec<CodexHandlerSpec> {
 /// Install Cassy's command guards, task-anchor hook and (user layer only)
 /// lifecycle handlers using Codex's native `hooks.json` schema.
 ///
-/// PreToolUse gets a generous response budget; PostToolUse remains three
-/// seconds. Codex timeout units are seconds, unlike Claude's settings. Existing
+/// PreToolUse gets a generous response budget and `onFailure: "block"` (Codex
+/// 0.173+; older Codex ignores the key) so a failed guard denies the tool;
+/// PostToolUse remains three seconds and fail-open. Codex timeout units are seconds. Existing
 /// non-Cassy hook groups are preserved, while older Cassy entries are converged to these exact matchers and
 /// handlers.
 fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow::Result<bool> {
@@ -1116,13 +1188,15 @@ fn configure_codex_tool_hooks(codex_dir: &Path, layer: CodexHookLayer) -> anyhow
                 .and_then(|h| h.as_array())
                 .is_some_and(Vec::is_empty)
         });
-        let mut group = serde_json::json!({
-            "hooks": [{
-                "type": "command",
-                "command": command,
-                "timeout": spec.timeout
-            }]
+        let mut handler = serde_json::json!({
+            "type": "command",
+            "command": command,
+            "timeout": spec.timeout
         });
+        if spec.fail_closed {
+            handler["onFailure"] = "block".into();
+        }
+        let mut group = serde_json::json!({ "hooks": [handler] });
         if let Some(matcher) = spec.matcher {
             group["matcher"] = matcher.into();
         }
@@ -1200,7 +1274,10 @@ mod codex_provision_tests {
         let user_hooks = user_home.path().join("hooks.json");
         std::fs::write(&user_hooks, r#"{"hooks":{"PreToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"CAS_HOOK_HARNESS=codex cas hook PreToolUse","timeout":120}]}],"PostToolUse":[{"matcher":"^Bash$","hooks":[{"type":"command","command":"cas hook PostToolUse","timeout":3}]}]}}"#).unwrap();
 
-        assert!(provision_codex_project_with_config(project.path(), &user_config).unwrap());
+        let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::OnFailureAware);
+        assert!(
+            provision_codex_project_with_config(project.path(), &user_config, &identity).unwrap()
+        );
         let after_first = std::fs::read_to_string(&user_config).unwrap();
         let config: toml::Value = toml::from_str(&after_first).unwrap();
         let project_key = project.path().to_string_lossy().to_string();
@@ -1228,7 +1305,7 @@ mod codex_provision_tests {
         assert!(after_first.contains("# retain this"));
 
         assert!(
-            !provision_codex_project_with_config(project.path(), &user_config).unwrap(),
+            !provision_codex_project_with_config(project.path(), &user_config, &identity).unwrap(),
             "the second provisioning run must not rewrite config.toml or hooks.json"
         );
         assert_eq!(std::fs::read_to_string(&user_config).unwrap(), after_first);
@@ -1237,7 +1314,8 @@ mod codex_provision_tests {
     #[test]
     fn user_provisioning_registers_global_hook_state_in_its_own_config() {
         let codex_dir = TempDir::new().unwrap();
-        assert!(provision_codex_user_config(codex_dir.path()).unwrap());
+        let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::OnFailureAware);
+        assert!(provision_codex_user_config_with(codex_dir.path(), &identity).unwrap());
         let config: toml::Value =
             toml::from_str(&std::fs::read_to_string(codex_dir.path().join("config.toml")).unwrap())
                 .unwrap();
@@ -1264,6 +1342,7 @@ mod codex_provision_tests {
             &codex_dir.path().join("config.toml"),
             codex_dir.path(),
             codex_dir.path(),
+            &identity,
         )
         .unwrap();
         let cas_hooks: Vec<_> = readiness

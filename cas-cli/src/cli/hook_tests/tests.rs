@@ -374,6 +374,12 @@ fn test_configure_codex_creates_config() {
         hooks.pointer("/hooks/PreToolUse/0/hooks/0/timeout"),
         Some(&serde_json::json!(cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS))
     );
+    // cas-9c16: Codex 0.173+ denies the tool when the guard fails; observers stay open.
+    assert_eq!(
+        hooks.pointer("/hooks/PreToolUse/0/hooks/0/onFailure"),
+        Some(&serde_json::json!("block"))
+    );
+    assert_eq!(hooks.pointer("/hooks/PostToolUse/0/hooks/0/onFailure"), None);
     let matcher = regex::Regex::new(
         hooks.pointer("/hooks/PostToolUse/0/matcher").unwrap().as_str().unwrap(),
     ).unwrap();
@@ -915,6 +921,32 @@ fn hook_entries_emit_shell_form_command() {
             "{event} hook must carry shell-form command string"
         );
     }
+}
+
+/// cas-9c16: Claude Code and Grok both run this file, and both let the tool run
+/// when a hook crashes, times out or is missing unless the handler says
+/// `onFailure: "block"` (live runs: Claude 2.1.337, Grok 1.0.106). Both read
+/// `timeout` in seconds. Only the guard fails closed; observers stay open.
+#[test]
+fn pre_tool_use_guard_fails_closed_in_seconds_and_observers_stay_open_cas_9c16() {
+    let config = get_cas_hooks_config(&HookConfig::default());
+    let guard = &config["hooks"]["PreToolUse"][0]["hooks"][0];
+    assert_eq!(guard["onFailure"], "block");
+    assert_eq!(guard["timeout"], serde_json::json!(cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS));
+    for (event, entries) in config["hooks"].as_object().unwrap() {
+        for hook in entries.as_array().unwrap().iter().flat_map(|entry| entry["hooks"].as_array().unwrap()) {
+            assert_eq!(
+                hook.get("onFailure").is_some(),
+                event == "PreToolUse",
+                "{event} hook must keep its harness default: {hook}"
+            );
+        }
+    }
+    // The configured value is milliseconds; a longer wait than the floor survives.
+    let mut slow = HookConfig::default();
+    slow.pre_tool_use.timeout = 300_000;
+    let slow = get_cas_hooks_config(&slow);
+    assert_eq!(slow["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], serde_json::json!(300));
 }
 
 /// AC#2 — no event hook leaks an `"args"` array. The malformed cas-9a60

@@ -121,13 +121,22 @@ impl Backend for Codex {
         let account_home = config_dir
             .filter(|dir| !dir.trim().is_empty())
             .map(|dir| std::path::PathBuf::from(cas_pty::expand_codex_home(dir)));
+        // cas-9c16: Codex's trust hash follows the version of the `codex` this
+        // worker will run, found on its own PATH. One lazily probed identity
+        // serves both trust registration and readiness; a version that cannot
+        // be read refuses the launch instead of guessing the legacy hash.
+        let identity = cas_pty::CodexHookIdentity::for_worker();
         let trust = match account_home.as_deref() {
             Some(home) => {
                 let config = home.join("config.toml");
                 match cas_pty::ensure_project_trusted_in(&config, cwd)? {
                     cas_pty::CodexTrustOutcome::Added(_)
                     | cas_pty::CodexTrustOutcome::AlreadyPresent => {
-                        cas_pty::ensure_cas_hooks_trusted_in(&config, &home.join("hooks.json"))?;
+                        cas_pty::ensure_cas_hooks_trusted_in(
+                            &config,
+                            &home.join("hooks.json"),
+                            &identity,
+                        )?;
                         Ok(())
                     }
                     cas_pty::CodexTrustOutcome::Skipped(reason) => Err(Error::pty(format!(
@@ -146,15 +155,15 @@ impl Backend for Codex {
         trust?;
         if let Some(home) = account_home.or_else(cas_pty::codex_home) {
             let config = home.join("config.toml");
-            cas_pty::prepare_cas_user_hooks_in(&config, &home.join("hooks.json"))?;
+            cas_pty::prepare_cas_user_hooks_in(&config, &home.join("hooks.json"), &identity)?;
             // Codex 0.162 loads a linked worktree's hooks from its main
             // checkout; trust every file a supported version may load.
-            cas_pty::prepare_codex_project_hooks_in(&config, cwd)?;
+            cas_pty::prepare_codex_project_hooks_in(&config, cwd, &identity)?;
             // cas-d0fe: verify, read-only, that Codex will start without
             // parking on its "Hooks need review" prompt. Only the directory and
             // CAS's own handlers are launch requirements; any other hook is
             // reported for operator review and never trusted here.
-            let readiness = cas_pty::codex_launch_readiness(&config, &home, cwd)?;
+            let readiness = cas_pty::codex_launch_readiness(&config, &home, cwd, &identity)?;
             for hook in readiness.foreign_needing_review() {
                 tracing::warn!(
                     key = %hook.key,
@@ -494,7 +503,8 @@ mod tests {
         assert_eq!(user_hooks["hooks"]["UserPromptSubmit"][1]["hooks"][0]["command"], "CAS_HOOK_HARNESS=codex cas hook UserPromptSubmit");
         assert!(config.contains(":user_prompt_submit:1:0"));
         assert!(!config.contains(":user_prompt_submit:0:0"), "never approve an operator hook");
-        let readiness = cas_pty::codex_launch_readiness(&home.join("config.toml"), &home, &worktree).unwrap();
+        let identity = cas_pty::CodexHookIdentity::known(cas_pty::CodexHookHashing::Legacy);
+        let readiness = cas_pty::codex_launch_readiness(&home.join("config.toml"), &home, &worktree, &identity).unwrap();
         assert!(readiness.hooks.iter().filter(|hook| hook.cas_owned).all(|hook| hook.trust == cas_pty::CodexHookTrust::Trusted));
         assert_eq!(readiness.foreign_needing_review().len(), 2);
         let project_hooks: serde_json::Value = serde_json::from_str(

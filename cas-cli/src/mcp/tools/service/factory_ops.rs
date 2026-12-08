@@ -617,6 +617,19 @@ pub(crate) fn worker_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::Superv
         .unwrap_or(cas_mux::SupervisorCli::Claude)
 }
 
+/// The harness a supervisor registered under, read from
+/// `Agent.metadata["supervisor_cli"]` (written by `apply_factory_worker_metadata`).
+/// A supervisor never carries `worker_cli`, so [`worker_cli_from_agent`] would
+/// name Claude for every Codex or Grok supervisor. Defaults to `Claude` when the
+/// key is missing or unparseable.
+pub(crate) fn supervisor_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
+    agent
+        .metadata
+        .get("supervisor_cli")
+        .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
+        .unwrap_or(cas_mux::SupervisorCli::Claude)
+}
+
 /// How a confirmed context reset was recorded on the worker's row (cas-e9fc).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ResetRegistration {
@@ -12589,11 +12602,7 @@ pub(crate) fn supervisor_auth_failure_evidence(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> crate::factory_auth_health::AuthFailureEvidence {
-    let cli = agent
-        .metadata
-        .get("supervisor_cli")
-        .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
-        .unwrap_or(cas_mux::SupervisorCli::Claude);
+    let cli = supervisor_cli_from_agent(agent);
     let project = agent
         .metadata
         .get("clone_path")

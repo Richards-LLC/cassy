@@ -1,8 +1,8 @@
-import { createServer, type Server } from "node:http";
+import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 import { runtime } from "./journeys/hub-double-runtime";
-import { sceneCsp } from "./journeys/scene-csp";
+import { sceneCsp, sceneWrapperCsp } from "./journeys/scene-csp";
 
 // cas-0625: a theme's scene is agent-written script. Served under the scene
 // policy it can draw, but it reaches no network, no storage, no parent page
@@ -55,6 +55,12 @@ async function listen(server: Server) {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
+/** Chromium may hold a speculative socket that never sends a request; Node counts it as busy until headersTimeout (60s), so close() alone can hang. */
+function stop(server: Server) {
+  server.closeAllConnections();
+  return new Promise((done) => server.close(done));
+}
+
 /** Controller page framing the hostile scene, a hub serving it, and an unrelated host that logs every hit. */
 async function frame(policy: boolean) {
   const hits: string[] = [];
@@ -83,7 +89,7 @@ async function frame(policy: boolean) {
   return {
     hits,
     controllerOrigin,
-    close: () => Promise.all([evil, controller, hubServer].map((server) => new Promise((done) => server.close(done)))),
+    close: () => Promise.all([evil, controller, hubServer].map(stop)),
   };
 }
 
@@ -122,5 +128,103 @@ test("the same scene without the policy reaches the network", async ({ page }) =
     await expect.poll(() => fixture.hits).toEqual(expect.arrayContaining(["GET /fetch", "GET /xhr", "GET /image.png"]));
   } finally {
     await fixture.close();
+  }
+});
+
+/** Static production wrapper bytes, real HTTP headers and the full ancestor chain. */
+async function wrappedScene(containment: "path" | "origin" | "none", attack: string, local = false) {
+  const hits: string[] = [];
+  let controllerOrigin = "", hubOrigin = "";
+  const receive: RequestListener = (request, response) => {
+    hits.push(request.url!);
+    response.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><script>
+      addEventListener("message", event => {
+        fetch("/seen/" + event.data.scene);
+        const port = event.ports[0];
+        if (port) {
+          port.onmessage = ({data}) => fetch("/seen/" + data.scene);
+          port.postMessage({scene:"pong",frames:60,work:0});
+          port.start();
+        }
+      });</script>`);
+  };
+  const receiver = createServer(receive);
+  const foreignOrigin = await listen(receiver);
+  const controllerHtml = () => `<!doctype html><iframe id="f" sandbox="allow-scripts allow-same-origin" src="${hubOrigin}/v1/scenes/t/id/wrapper"></iframe><script>
+    window.reports = [];
+    f.onload = () => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = event => reports.push(event.data);
+      f.contentWindow.postMessage({scene:"hello",version:1}, ${JSON.stringify(hubOrigin)}, [channel.port2]);
+      channel.port1.postMessage({scene:"signal",version:1,type:"merge-landed"});
+    };
+  </script>`;
+  const controller = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(controllerHtml()));
+  if (!local) controllerOrigin = await listen(controller);
+  const script = containment === "path" ? runtime.sceneWrapperScript : runtime.sceneWrapperScript.replace('policy.content = "frame-src " + sceneUrl.href;', 'policy.content = "frame-src *";');
+  const wrapper = runtime.sceneWrapperTemplate.replace("{bootstrap}", script);
+  const hub = createServer((request, response) => {
+    if (request.url === "/" && local) return void response.writeHead(200, { "content-type": "text/html" }).end(controllerHtml());
+    if (request.url === "/v1/scenes/t/id/wrapper" && request.headers["sec-fetch-dest"] === "iframe") {
+      const policy = sceneWrapperCsp(controllerOrigin, runtime.hash(script));
+      return void response.writeHead(200, { "content-type": "text/html", "content-security-policy": containment !== "none" ? policy : policy.replace("frame-src 'self'", "frame-src *") }).end(wrapper);
+    }
+    if (request.url === "/v1/scenes/other/id/scene" || request.url?.startsWith("/seen/")) return void receive(request, response);
+    if (request.url === "/v1/scenes/t/id/scene") return void response.writeHead(200, {
+      "content-type": "text/html", "content-security-policy": sceneCsp(runtime.visualPageCsp, `${controllerOrigin} 'self'`),
+    }).end(attack.replaceAll("FOREIGN", foreignOrigin).replaceAll("HUB", hubOrigin));
+    response.writeHead(404, { "content-type": "application/json" }).end('{"error":"not_found"}');
+  });
+  hubOrigin = await listen(hub);
+  if (local) controllerOrigin = hubOrigin;
+  const foreign = createServer((_, response) => response.writeHead(200, { "content-type": "text/html" }).end(controllerHtml()));
+  const foreignController = await listen(foreign);
+  return { hits, controllerOrigin, hubOrigin, foreignController, wrapper, close: () => Promise.all([receiver, hub, foreign, ...(!local ? [controller] : [])].map(stop)) };
+}
+
+test("the static wrapper confines an opaque scene and refuses parent, top, foreign ancestors and direct loads", async ({ page }) => {
+  for (const local of [false, true]) {
+    const fixture = await wrappedScene("path", `<!doctype html><p id="scene">Scene</p><script>
+      let parentBlocked = false, topBlocked = false, readBlocked = false;
+      try { parent.location.href = "FOREIGN/parent"; } catch { parentBlocked = true; }
+      try { top.location.href = "FOREIGN/top"; } catch { topBlocked = true; }
+      try { void parent.document.body; } catch { readBlocked = true; }
+      addEventListener("message", event => event.ports[0]?.postMessage({parentBlocked,topBlocked,readBlocked,origin:self.origin}));
+    </script>`, local);
+    try {
+      await page.goto(fixture.controllerOrigin);
+      await expect.poll(() => page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toEqual([{ parentBlocked: true, topBlocked: true, readBlocked: true, origin: "null" }]);
+      await expect(page.frameLocator("#f").locator("iframe")).toHaveAttribute("sandbox", "allow-scripts");
+      await expect(page.frameLocator("#f").frameLocator("iframe").locator("#scene")).toHaveText("Scene");
+      expect(fixture.hits).toEqual([]);
+      const wrapper = page.frames().find(frame => frame.url().endsWith("/wrapper"))!;
+      expect(await wrapper.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content")).toBe(`frame-src ${fixture.hubOrigin}/v1/scenes/t/id/scene`);
+      await page.goto(fixture.foreignController);
+      await expect(page.frameLocator("#f").locator("iframe")).toHaveCount(0);
+      expect((await page.goto(`${fixture.hubOrigin}/v1/scenes/t/id/wrapper`))!.status()).toBe(404);
+    } finally { await fixture.close(); }
+  }
+});
+
+test("the wrapper blocks foreign and same-origin navigation before hello or signals, while removing containment admits navigation", async ({ page }) => {
+  for (const destination of ["FOREIGN/destination", "HUB/v1/scenes/other/id/scene"]) {
+    // For the same-origin control, remove only the exact-path meta pin:
+    // the HTTP frame-src 'self' policy remains in force in both runs.
+    for (const containment of ["path", destination.startsWith("HUB") ? "origin" : "none"] as const) {
+      const fixture = await wrappedScene(containment, `<!doctype html><script>addEventListener("load", () => { location.href = "${destination}"; });</script>`);
+      try {
+        await page.goto(fixture.controllerOrigin);
+        if (containment === "path") {
+          await expect(page.frameLocator("#f").locator("iframe")).toHaveCount(0);
+          expect(fixture.hits, "navigation was refused before reaching either receiver").toEqual([]);
+          expect(await page.evaluate(() => (window as unknown as { reports: unknown[] }).reports)).toEqual([]);
+        } else {
+          const path = destination.startsWith("HUB") ? "/v1/scenes/other/id/scene" : "/destination";
+          // This sabotages navigation containment only. The wrapper's one-shot
+          // document port and second-load removal still protect message delivery.
+          await expect.poll(() => fixture.hits).toContain(path);
+        }
+      } finally { await fixture.close(); }
+    }
   }
 });

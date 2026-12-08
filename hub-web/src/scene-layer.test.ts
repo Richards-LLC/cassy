@@ -16,7 +16,7 @@ let channels: ReturnType<typeof stubSceneChannels>;
 
 function mount(still = false): void {
   channels = stubSceneChannels();
-  layer = mountScene("https://hub.test/v1/scenes/t/id", { still, onSuspend: suspended });
+  layer = mountScene("https://hub.test/v1/scenes/t/id/wrapper", { still, onSuspend: suspended });
   frame = document.querySelector<HTMLIFrameElement>("iframe.scene-frame")!;
   sent = [];
   vi.spyOn(frame.contentWindow!, "postMessage").mockImplementation(() => {
@@ -56,7 +56,7 @@ afterEach(() => {
 
 it("holds the scene in an inert script-only frame and tells it when to stand still, go light, pause or go dark", async () => {
   mount();
-  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
   expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
   expect(frame.getAttribute("allow")).toBe("");
   expect(frame.getAttribute("aria-hidden")).toBe("true");
@@ -64,7 +64,7 @@ it("holds the scene in an inert script-only frame and tells it when to stand sti
   expect(root.hasAttribute("data-scene")).toBe(true);
 
   loaded();
-  expect(frame.contentWindow!.postMessage).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "*", [channels[0]!.port2]);
+  expect(frame.contentWindow!.postMessage).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "https://hub.test", [channels[0]!.port2]);
   expect(lastState()).toEqual({ scene: "state", still: false, lite: false, paused: false, dark: false });
   const change = () => listeners.forEach(listener => listener());
   media.reduced = true; change();
@@ -90,20 +90,34 @@ it("draws a still frame when the theme's own pace is still", () => {
   expect(lastState()).toMatchObject({ still: true });
 });
 
-it("sends only a fixed v1 local-time bucket and stops sending after removal", () => {
+it("sends only the three fixed v1 signals, with local time buckets and an anonymous nonnegative count", () => {
   vi.setSystemTime(new Date(2026, 11, 7, 5));
   mount();
   loaded();
-  expect(signals()).toEqual([{ scene: "signal", version: 1, type: "time-of-day", bucket: "night" }]);
+  expect(signals()).toEqual([
+    { scene: "signal", version: 1, type: "time-of-day", bucket: "night" },
+    { scene: "signal", version: 1, type: "needs-you", count: 0 },
+  ]);
+  layer!.setNeedsYou(3);
+  layer!.setNeedsYou(3);
+  layer!.mergeLanded();
+  expect(signals().slice(2)).toEqual([
+    { scene: "signal", version: 1, type: "needs-you", count: 3 },
+    { scene: "signal", version: 1, type: "merge-landed" },
+  ]);
   for (const [hour, bucket] of [[6, "morning"], [12, "afternoon"], [18, "evening"], [22, "night"]] as const) {
     vi.setSystemTime(new Date(2026, 11, 7, hour));
     document.dispatchEvent(new Event("visibilitychange"));
     expect(signals().at(-1)).toEqual({ scene: "signal", version: 1, type: "time-of-day", bucket });
   }
-  expect(signals()).toHaveLength(5);
+  for (const invalid of [-1, NaN, Infinity, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    layer!.setNeedsYou(1);
+    layer!.setNeedsYou(invalid);
+    expect(signals().at(-1)).toEqual({ scene: "signal", version: 1, type: "needs-you", count: 0 });
+  }
   layer!.remove();
   const before = [...sent];
-  document.dispatchEvent(new Event("visibilitychange"));
+  layer!.mergeLanded(); layer!.setNeedsYou(4);
   vi.advanceTimersByTime(1000);
   expect(sent).toEqual(before);
 });
@@ -116,6 +130,8 @@ it("ignores a scene trying to drive Commander with messages to its parent", asyn
   const stored = vi.spyOn(Storage.prototype, "setItem");
   for (const data of [
     { scene: "state", still: true, paused: true, dark: true },
+    { scene: "signal", version: 1, type: "merge-landed" },
+    { scene: "signal", version: 1, type: "needs-you", count: 99 },
     { action: "theme_changed", revision: 99, colourway: "moss" },
     { action: "request_merge", task_id: "cas-untrusted" },
     { scene: "pong", frames: 60, work: 0 },
@@ -162,18 +178,19 @@ it("suspends a scene after three heartbeats over budget, and one good one starts
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
 });
 
-it("transfers once and ignores window pongs after the hello even before another load", () => {
+it("transfers once, ignores window pongs even before another load, and removes a silent navigated document", () => {
   mount();
   loaded();
   beat(5);
   const windowMessages = vi.mocked(frame.contentWindow!.postMessage);
-  // After the hello, the WindowProxy survives navigation but the next document has no port.
+  // The WindowProxy survives navigation; a document that never finishes loading has no port.
   for (let i = 0; i < 3; i++) {
     window.dispatchEvent(new MessageEvent("message", { source: frame.contentWindow, origin: "null", data: { scene: "pong", frames: 60, work: 0 } }));
+    layer!.setNeedsYou(i + 1);
     vi.advanceTimersByTime(1000);
   }
   expect(suspended).toHaveBeenCalledOnce();
-  expect(windowMessages).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "*", [channels[0]!.port2]);
+  expect(windowMessages).toHaveBeenCalledExactlyOnceWith({ scene: "hello", version: 1 }, "https://hub.test", [channels[0]!.port2]);
   expect(channels[0]!.port1.close).toHaveBeenCalledOnce();
   expect(document.querySelector("iframe.scene-frame")).toBeNull();
   loaded();

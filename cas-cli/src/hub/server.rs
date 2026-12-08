@@ -226,7 +226,8 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route("/v1/theme/revert", post(theme_routes::revert::<R>).options(preflight::<R>))
         .route("/v1/theme/image/{id}", get(theme_routes::image::<R>).options(preflight::<R>))
         .route("/v1/theme/scene/{id}", post(theme_routes::scene_ticket::<R>).options(preflight::<R>))
-        .route("/v1/scenes/{ticket}/{id}", get(theme_routes::scene::<R>))
+        .route("/v1/scenes/{ticket}/{id}/wrapper", get(theme_routes::scene_wrapper::<R>))
+        .route("/v1/scenes/{ticket}/{id}/scene", get(theme_routes::scene::<R>))
         .route(
             "/v1/launch/profiles",
             get(launch_profiles::<R>).options(preflight::<R>),
@@ -318,7 +319,7 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
             post(visual_page_ticket::<R>).options(preflight::<R>),
         )
         .route("/v1/pages/{ticket}/{artifact}", get(visual_page::<R>))
-        .route("/{*path}", options(preflight::<R>))
+        .route("/{*path}", options(preflight::<R>).get(|| async { generic_not_found() }))
         .with_state(state)
         .layer(middleware::from_fn_with_state(recovery, connection_evidence))
         .layer(middleware::from_fn_with_state(

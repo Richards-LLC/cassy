@@ -7,6 +7,8 @@ import { journeyNow } from "./clock";
 export const runtime = {
   now: journeyNow,
   visualPageCsp: readFileSync(new URL("../../../cas-cli/src/hub/visual_page_csp.txt", import.meta.url), "utf8").trim(),
+  sceneWrapperScript: readFileSync(new URL("../../../cas-cli/src/hub/scene_wrapper.js", import.meta.url), "utf8"),
+  sceneWrapperTemplate: readFileSync(new URL("../../../cas-cli/src/hub/scene_wrapper.html", import.meta.url), "utf8"),
   hash: (value: string) => createHash("sha256").update(value).digest("base64url"),
   async verifyInstallation(key: JsonWebKey, proof: string, transcript: unknown[]): Promise<boolean> {
     try {

@@ -5,7 +5,7 @@ use crate::theme::ops::Themes;
 use crate::theme::show::ShowStore;
 use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore};
 use crate::theme::{Refusal, RefusalCode, Role, Scheme, solve};
-use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp};
+use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp, scene_wrapper_csp};
 use base64::Engine as _;
 use serde_json::json;
 
@@ -215,7 +215,7 @@ pub(super) async fn scene_ticket<R: SessionReadModel>(
     let (ticket, expires) = state.scenes.issue("scene", &id, &context, Instant::now());
     let expires_at = chrono::Utc::now() + chrono::Duration::from_std(expires.saturating_duration_since(Instant::now())).unwrap_or_default();
     let mut response = with_cors(
-        Json(serde_json::json!({"url": format!("/v1/scenes/{ticket}/{id}"), "expires_at": expires_at.to_rfc3339()})).into_response(),
+        Json(serde_json::json!({"url": format!("/v1/scenes/{ticket}/{id}/wrapper"), "expires_at": expires_at.to_rfc3339()})).into_response(),
         &headers,
     );
     response.headers_mut().insert("cache-control", HeaderValue::from_static("no-store"));
@@ -224,12 +224,28 @@ pub(super) async fn scene_ticket<R: SessionReadModel>(
 
 /// A theme's scene, under the visual-reply sandbox with script allowed
 /// ([`scene_csp`]), framed only by the
-/// minting device's Commander origin. The minting device is rechecked on
+/// minting device's Commander origin and the trusted hub wrapper. The device is rechecked on
 /// every fetch, so revoking it closes the scene.
 pub(super) async fn scene<R: SessionReadModel>(
     State(state): State<HubState<R>>,
     Path((ticket, id)): Path<(String, String)>,
 ) -> Response {
+    scene_document(&state, &ticket, &id, false)
+}
+
+pub(super) async fn scene_wrapper<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    Path((ticket, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    // frame-ancestors applies only to embedding, not top-level navigation.
+    if headers.get("sec-fetch-dest").and_then(|value| value.to_str().ok()) != Some("iframe") {
+        return generic_not_found();
+    }
+    scene_document(&state, &ticket, &id, true)
+}
+
+fn scene_document<R: SessionReadModel>(state: &HubState<R>, ticket: &str, id: &str, wrapper: bool) -> Response {
     let Some(held) = state.scenes.resolve(&ticket, Instant::now()).filter(|held| held.page == id) else {
         return generic_not_found();
     };
@@ -239,13 +255,18 @@ pub(super) async fn scene<R: SessionReadModel>(
     if !held.context.has(Scope::MachineRead) || auth.ensure_active_context(&held.context, chrono::Utc::now()).is_err() {
         return generic_not_found();
     }
-    let Ok(policy) = HeaderValue::from_str(&scene_csp(&held.context.controller_origin)) else {
+    let policy = if wrapper {
+        scene_wrapper_csp(&held.context.controller_origin)
+    } else {
+        scene_csp(&format!("{} 'self'", held.context.controller_origin))
+    };
+    let Ok(policy) = HeaderValue::from_str(&policy) else {
         return generic_not_found();
     };
     let Some(html) = ThemeStore::new(auth.root()).scene(&id) else {
         return generic_not_found();
     };
-    let mut response = html.into_response();
+    let mut response = if wrapper { super::super::visual_pages::scene_wrapper() } else { html }.into_response();
     let headers = response.headers_mut();
     headers.insert("content-type", HeaderValue::from_static("text/html; charset=utf-8"));
     headers.insert("content-disposition", HeaderValue::from_static("inline"));

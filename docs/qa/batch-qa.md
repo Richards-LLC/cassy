@@ -22,10 +22,8 @@ require an implementer's per-task bundle. Proven integrated deliveries retain
 their final-close evidence path rather than acquiring new deferral. Repeated parks
 with unknown ancestry remain deferred. Known integrated deliveries with recorded
 debt still require the batch receipt before they close, and the final transition
-guard enforces that debt independently of QA mode. A supervisor can still request
-one explicitly with `verification action=qa_request`. A pending or failed explicit
-round still binds: re-parking a changed tip opens the next round. A logged
-waiver ends that per-task obligation; deferred batch evidence is still owed.
+guard enforces that debt independently of QA mode. A park opens no per-task round
+and merge and close wait on none; deferred batch evidence is still owed.
 
 Once per release, at the frozen tip after the fix-diff re-review, the supervisor
 builds a candidate, walks the combined batch matrix and records the reviewed

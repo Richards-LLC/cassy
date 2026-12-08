@@ -1,0 +1,8 @@
+title: The theme specimen renders a different tree depending on the time of day
+statement: >-
+  Specimen fixtures stamp turns at fixed hours of today, and a stamp ahead of
+  now adds a clock-ahead hint. Every specimen load the themeability probe
+  compares reads one fixed page instant, so the default and themed looks
+  render the same elements whatever the wall clock reads.
+tasks: [cas-b8cc]
+journeys: [HUB-J10]

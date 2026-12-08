@@ -11,6 +11,7 @@ import type { Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import type { ViewName } from "../../fixtures/fixture-names";
 import allowlist from "../../theme-probe-allowlist.json" with { type: "json" };
+import { JOURNEY_NOW } from "./clock";
 import fixtureTheme from "../../fixtures/probe-theme.json" with { type: "json" };
 
 /** The theme the probe renders: the fixture, or the solved theme at the absolute path in CAS_PROBE_THEME, to probe a real theme. */
@@ -193,6 +194,9 @@ function nameElements(indexes: number[]): { selector: string; label: string }[] 
 export async function specimenLooks(page: Page, url: string, themed: boolean, plant?: string): Promise<(Look | null)[]> {
   await page.unroute("**/preview-theme.json");
   if (themed) await page.route("**/preview-theme.json", route => route.fulfill({ json: probeTheme }));
+  // cas-b8cc: fixtures stamp turns at today's hours, and a stamp ahead of now adds a clock-ahead hint,
+  // so a load either side of a stamp renders another tree. Every load reads one instant; timers still run.
+  await page.clock.setFixedTime(JOURNEY_NOW);
   await page.goto(url);
   await page.waitForFunction(() => document.documentElement.dataset.themeSpecimen !== undefined);
   const state = await page.evaluate(() => document.documentElement.dataset.themeSpecimen);

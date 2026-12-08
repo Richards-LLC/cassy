@@ -3,6 +3,7 @@ use cas_factory::DirectorData;
 use cas_store::{EventStore, SqliteEventStore};
 use cas_types::Event;
 
+use crate::mcp::tools::core::task::lifecycle::close_ops::RefTips;
 use crate::store::{find_cas_root_ignoring_env, open_prompt_queue_store};
 
 use crate::bridge::server::types::{
@@ -159,7 +160,7 @@ fn build_status_json_within(
         cas_root,
         None,
         false,
-        crate::cloud::resolve_canonical_id(cas_root).as_deref(),
+        status_canonical_id(cas_root).as_deref(),
     )?;
 
     let counts = epic_counts(&data);
@@ -437,14 +438,76 @@ fn has_recorded_delivery(task: &cas_types::Task) -> bool {
         || delivery.integration_batch.is_some()
 }
 
-/// Whether `commit` is on `target` or `origin/<target>`. Only refs that still
-/// resolve are asked: a merged epic's deleted local branch is skipped, not
-/// probed on every status refresh.
-fn landed_on_target(repo: &std::path::Path, commit: &str, target: &str) -> bool {
-    [target.to_string(), format!("origin/{target}")]
-        .iter()
-        .filter_map(|name| crate::git_evidence::resolve_ref_commit_sha(repo, name))
-        .any(|tip| crate::git_evidence::git_commit_is_ancestor(repo, commit, &tip))
+/// How long a repository identity answer serves status refreshes.
+const STATUS_IDENTITY_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+type TimedAnswers<K, V> = std::sync::Mutex<std::collections::HashMap<K, (std::time::Instant, V)>>;
+
+/// A repository's location and identity take several git probes and change
+/// rarely, while the hub refreshes status every few seconds.
+fn remembered<K: Eq + std::hash::Hash, V: Clone>(
+    answers: &TimedAnswers<K, V>,
+    key: K,
+    ask: impl FnOnce() -> V,
+) -> V {
+    let lock = || answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, answer)) = lock().get(&key)
+        && at.elapsed() < STATUS_IDENTITY_TTL
+    {
+        return answer.clone();
+    }
+    let answer = ask();
+    let mut answers = lock();
+    answers.retain(|_, (at, _)| at.elapsed() < STATUS_IDENTITY_TTL);
+    answers.insert(key, (std::time::Instant::now(), answer.clone()));
+    answer
+}
+
+fn status_repo_context(
+    root: &std::path::Path,
+    target: &cas_types::WorkTarget,
+) -> Result<crate::mcp::tools::core::task::repo_context::RepoContext, String> {
+    type Contexts = TimedAnswers<
+        (std::path::PathBuf, String, String),
+        Result<crate::mcp::tools::core::task::repo_context::RepoContext, String>,
+    >;
+    static CONTEXTS: std::sync::LazyLock<Contexts> = std::sync::LazyLock::new(Default::default);
+    remembered(
+        &CONTEXTS,
+        (root.to_path_buf(), target.repo_selector.clone(), target.target_branch.clone()),
+        || crate::mcp::tools::core::task::repo_context::resolve_repo_context(root, target),
+    )
+}
+
+fn status_canonical_id(cas_root: &std::path::Path) -> Option<String> {
+    static IDS: std::sync::LazyLock<TimedAnswers<std::path::PathBuf, Option<String>>> =
+        std::sync::LazyLock::new(Default::default);
+    remembered(&IDS, cas_root.to_path_buf(), || crate::cloud::resolve_canonical_id(cas_root))
+}
+
+/// Branch tips read once per repository per refresh.
+fn refresh_tips<'a>(
+    tips: &'a mut std::collections::HashMap<std::path::PathBuf, Option<RefTips>>,
+    repo: &std::path::Path,
+    budget: std::time::Duration,
+) -> Option<&'a RefTips> {
+    tips.entry(repo.to_path_buf())
+        .or_insert_with(|| RefTips::read(repo, budget))
+        .as_ref()
+}
+
+/// A standalone delivery's verdict, kept while its task and its repository's
+/// refs are unchanged: (merge check done, merged).
+fn standalone_verdict_cache()
+-> std::sync::MutexGuard<'static, std::collections::HashMap<(std::path::PathBuf, String, i64, u64), (bool, bool)>> {
+    static VERDICTS: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf, String, i64, u64), (bool, bool)>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut verdicts = VERDICTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if verdicts.len() > 4096 {
+        verdicts.clear();
+    }
+    verdicts
 }
 
 /// Optional evidence never turns a timed-out/unreadable proof into zero work.
@@ -458,13 +521,14 @@ fn project_deliveries(
 ) {
     use crate::mcp::tools::core::task::lifecycle::close_ops::{
         EpicStatusOptions, collect_epic_ancestry_merges,
-        collect_epic_branch_statuses_with_options, last_commit_unix,
+        collect_epic_branch_statuses_with_options, commit_landed, commit_time,
     };
     let Some(store) = store else { return };
     let started = std::time::Instant::now();
     let now = chrono::Utc::now();
     let mut merged_ids = std::collections::HashSet::new();
     let mut checked_ids = std::collections::HashSet::new();
+    let mut tips_by_repo = std::collections::HashMap::new();
     // Team selects among the selected supervisor's live epics. Prefer the one
     // staffed in this conversation before spending the bounded read on the
     // project-wide historical catalog. Registrations and tasks may use either
@@ -538,9 +602,7 @@ fn project_deliveries(
             .deliverables
             .work_target
             .as_ref()
-            .map(|target| {
-                crate::mcp::tools::core::task::repo_context::resolve_repo_context(root, target)
-            })
+            .map(|target| status_repo_context(root, target))
             .transpose()
         {
             Ok(context) => context,
@@ -570,12 +632,14 @@ fn project_deliveries(
             .filter(|task| task.has_delivery_to_integrate() && has_recorded_delivery(task))
             .cloned()
             .collect();
-        let Some(merged_children) = collect_epic_ancestry_merges(
-            &deliveries,
-            target,
-            repo,
-            budget.per_epic,
-        ) else {
+        // An epic with no anchored delivery needs no repository read at all.
+        let anchored = deliveries.iter().any(|task| task.deliverables.factory_branch_anchor.is_some());
+        let tips = if anchored { refresh_tips(&mut tips_by_repo, repo, budget.per_epic) } else { None };
+        let merged_children = match tips {
+            Some(tips) => collect_epic_ancestry_merges(&deliveries, target, repo, tips, budget.per_epic),
+            None => (!anchored).then(Default::default),
+        };
+        let Some(merged_children) = merged_children else {
             continue;
         };
         let mut progress = EpicProgressJson {
@@ -607,10 +671,10 @@ fn project_deliveries(
                             .map(|target| target.target_branch.as_str())
                             .unwrap_or(target);
                         (delivery.merge_ci_admission == Some(cas_types::MergeCiAdmission::Green)
-                            && landed_on_target(repo, commit, child_target))
+                            && tips.is_some_and(|tips| commit_landed(repo, tips, commit, child_target)))
                             .then_some(commit)
                     })
-                    .and_then(|commit| last_commit_unix(repo, commit))
+                    .and_then(|commit| commit_time(repo, commit))
                     .and_then(|unix| chrono::DateTime::<chrono::Utc>::from_timestamp(unix, 0))
             });
             if let Some(at) = at {
@@ -649,10 +713,25 @@ fn project_deliveries(
             continue;
         }
         let Some(context) = record.deliverables.work_target.as_ref().and_then(|target| {
-            crate::mcp::tools::core::task::repo_context::resolve_repo_context(root, target).ok()
+            status_repo_context(root, target).ok()
         }) else {
             continue;
         };
+        let Some(fingerprint) =
+            refresh_tips(&mut tips_by_repo, &context.repo_root, budget.per_epic).map(RefTips::fingerprint)
+        else {
+            continue;
+        };
+        let key = (context.repo_root.clone(), record.id.clone(), record.updated_at.timestamp_micros(), fingerprint);
+        if let Some(&(checked, merged)) = standalone_verdict_cache().get(&key) {
+            if checked {
+                task.merge_check_pending = false;
+            }
+            if merged {
+                task.delivery_state = Some("merged");
+            }
+            continue;
+        }
         let collection = collect_epic_branch_statuses_with_options(
             std::slice::from_ref(&record),
             &context.target_branch,
@@ -664,20 +743,24 @@ fn project_deliveries(
                 budget: budget.per_epic,
             },
         );
-        if collection
+        let checked = collection
             .statuses
             .first()
-            .is_some_and(|row| !row.refs_unresolved && row.content_check_error.is_none())
-        {
-            task.merge_check_pending = false;
-        }
-        if collection.statuses.first().is_some_and(|row| {
+            .is_some_and(|row| !row.refs_unresolved && row.content_check_error.is_none());
+        let merged = collection.statuses.first().is_some_and(|row| {
             !row.refs_unresolved
                 && (row.recorded_anchor.is_some() || row.factory_branch.is_some())
                 && row.unmerged_count == 0
                 && row.dropped_paths.is_empty()
                 && row.content_check_error.is_none()
-        }) {
+        });
+        if collection.statuses.first().is_some_and(|row| row.content_check_error.is_none()) {
+            standalone_verdict_cache().insert(key, (checked, merged));
+        }
+        if checked {
+            task.merge_check_pending = false;
+        }
+        if merged {
             task.delivery_state = Some("merged");
         }
     }
@@ -1052,7 +1135,9 @@ mod focused_epic_tests {
         git(&["config", "user.name", "Fixture"]);
         git(&["commit", "--allow-empty", "-m", "base"]);
         let base = git(&["rev-parse", "HEAD"]);
-        git(&["branch", "historical"]);
+        // The closed release's local branch was deleted after merge; only
+        // origin/historical remains, as on prowl.
+        git(&["update-ref", "refs/remotes/origin/historical", &base]);
         git(&["commit", "--allow-empty", "-m", "landed"]);
         let landed = git(&["rev-parse", "HEAD"]);
         git(&["checkout", "-b", "factory/pending"]);
@@ -1114,21 +1199,28 @@ mod focused_epic_tests {
             total: std::time::Duration::from_secs(3600),
             per_epic: std::time::Duration::from_secs(3600),
         };
-        let measure = || {
+        // Each refresh returns its status, the first delivery proof it ran
+        // and every git command it started.
+        let refresh = || {
             std::fs::write(&trace, "").unwrap();
             let status = serde_json::to_value(
                 build_status_json_within(&session, &root, 20, allowance).unwrap(),
             ).unwrap();
-            let reads = std::fs::read_to_string(&trace).unwrap();
-            let first_read = reads.lines()
-                .find(|line| line.contains("for-each-ref") && line.contains("committerdate:unix"))
-                .expect("status must collect real Git delivery evidence")
-                .to_string();
-            (status, first_read)
+            let gits: Vec<String> = std::fs::read_to_string(&trace).unwrap().lines()
+                .filter(|line| line.contains("built-in: git "))
+                .map(str::to_string)
+                .collect();
+            let first_read = gits.iter().find(|line| line.contains("rev-list")).cloned();
+            (status, first_read, gits)
+        };
+        let measure = || {
+            crate::mcp::tools::core::task::lifecycle::close_ops::forget_commit_facts();
+            let (status, first_read, _) = refresh();
+            (status, first_read.expect("status must collect real Git delivery evidence"))
         };
         let (status, first_read) = measure();
         assert!(status["focused_epic"].is_null());
-        assert!(first_read.contains("refs/heads/main"), "the staffed epic precedes history: {first_read}");
+        assert!(first_read.contains(&pending), "the staffed epic precedes history: {first_read}");
         let task = |status: &serde_json::Value, id: &str| status["tasks_in_progress"].as_array().unwrap()
             .iter().find(|task| task["id"] == id).unwrap().clone();
         assert_eq!(task(&status, "cas-landed")["delivery_state"], "merged", "{status:#}");
@@ -1143,12 +1235,20 @@ mod focused_epic_tests {
         assert!(chrono::DateTime::parse_from_rfc3339(row["progress"]["last_merged_at"].as_str().unwrap()).is_ok());
         // cas-9b99: every epic carries the TUI's open / in-progress / merged split.
         assert_eq!(row["counts"], serde_json::json!({"open": 1, "in_progress": 3, "merged": 0}));
+        // The hub refreshes status every few seconds. Over unchanged refs a
+        // refresh reads the tips once and asks nothing else, and nothing ever
+        // names the deleted branch.
+        let (steady, _, gits) = refresh();
+        assert_eq!(epic_row(&steady)["progress"], row["progress"]);
+        assert_eq!(task(&steady, "cas-landed")["delivery_state"], "merged");
+        assert_eq!(gits.len(), 1, "{gits:#?}");
+        assert!(gits[0].contains("for-each-ref") && !gits[0].contains("historical"), "{gits:#?}");
         // cas-c5fa: the release keeps priority after its last active worker parks.
         let mut active = store.get("cas-active").unwrap();
         active.status = TaskStatus::AwaitingMerge;
         store.update(&active).unwrap();
         let (parked, first_read) = measure();
-        assert!(first_read.contains("refs/heads/main"), "parked staffing keeps its place ahead of history: {first_read}");
+        assert!(first_read.contains(&pending), "parked staffing keeps its place ahead of history: {first_read}");
         assert_eq!(task(&parked, "cas-landed")["delivery_state"], "merged", "{parked:#}");
         // Read-only live verdicts cannot authorize a close-gate decision.
         let gate = collect_epic_branch_statuses_with_options(
@@ -1274,36 +1374,5 @@ mod focused_epic_tests {
         store.update(&finished).unwrap();
         assert!(status_json()["agents"].as_array().unwrap().iter()
             .find(|agent| agent["name"] == "supervisor").unwrap()["current_task"].is_null());
-    }
-
-    /// A closed epic's local branch is deleted after merge while
-    /// `origin/epic/...` remains. Every status refresh asked git about the
-    /// dead local name, and its "Not a valid object name" landed in the
-    /// hub's stderr log.
-    #[test]
-    fn landed_on_target_skips_a_deleted_local_epic_branch() {
-        let repo = tempfile::tempdir().unwrap();
-        let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
-                .args(args)
-                .current_dir(repo.path())
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
-        };
-        git(&["init", "-b", "main"]);
-        git(&["config", "user.email", "fixture@example.test"]);
-        git(&["config", "user.name", "Fixture"]);
-        git(&["commit", "--allow-empty", "-m", "merged"]);
-        let merged = git(&["rev-parse", "HEAD"]);
-        git(&["update-ref", "refs/remotes/origin/epic/closed", &merged]);
-        let before = crate::git_evidence::ancestry_probes();
-        assert!(super::landed_on_target(repo.path(), &merged, "epic/closed"));
-        assert_eq!(
-            crate::git_evidence::ancestry_probes() - before,
-            1,
-            "only origin/epic/closed resolves, so only it is probed"
-        );
     }
 }

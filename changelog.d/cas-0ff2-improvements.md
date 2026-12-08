@@ -1,0 +1,3 @@
+### Fixed — Worker status
+
+- **A long Codex error is judged by the message the provider sent, not by words anywhere in the record** — Was: a Codex `error` record too long to hold in memory was matched by scanning its whole text for refusal and budget phrases, so a phrase in an unrelated field, or one hidden behind a JSON escape, could end the turn or be missed, and the same error read differently once it grew past the size limit. Now: it is read in bounded blocks as JSON, the same message the shorter records use (the provider's own message, unwrapped from the JSON it nests) is the only text checked for a model refusal, escapes are decoded, and short and long records give the same answer.

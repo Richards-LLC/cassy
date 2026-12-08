@@ -1122,18 +1122,24 @@ mod tests {
         let error_record = |message: &str, info: &str| {
             format!(r#"{{"timestamp":"2026-07-31T20:08:00Z","type":"event_msg","payload":{{"type":"error","message":"{message}","codex_error_info":"{info}"}}}}"#)
         };
-        let head = error_record("", "").find(r#"","codex_error_info""#).unwrap();
-        let straddle = "x".repeat(64 * 1024 - head - 3);
-        for (info, lead, phrase, terminal) in [
-            ("response_stream_disconnected", "", "stream disconnected", false),
-            ("unauthorized", "", "", true),
-            ("other", straddle.as_str(), "model is not supported", true),
+        let straddle = "x".repeat(64 * 1024 - 11);
+        let unrelated = r#"{\"error\":{\"message\":\"stream disconnected\"},\"model\":\"gpt\",\"note\":\"is not supported\",\"pad\":\""#;
+        let refused = r#"{\"type\":\"error\",\"error\":{\"message\":\"The 'gpt-6' model is not supported when using Codex with a ChatGPT account.\"},\"pad\":\""#;
+        for (case, info, prefix, suffix, terminal) in [
+            ("dropped stream", "response_stream_disconnected", "stream disconnected".to_string(), "", false),
+            ("auth info", "unauthorized", String::new(), "", true),
+            ("refusal across a block edge", "other", format!("{straddle}model is not supported"), "", true),
+            ("budget", "other", "rollout token budget".to_string(), "", true),
+            ("fatal words in unrelated members", "other", unrelated.to_string(), r#"\"}"#, false),
+            ("refusal inside provider JSON", "other", refused.to_string(), r#"\"}"#, true),
+            ("escaped refusal", "other", r"mo\u0064el is not supported".to_string(), "", true),
+            ("escaped auth info", r"unauthoriz\u0065d", String::new(), "", true),
         ] {
-            for bloat in [0, 700_000] {
+            for bloat in [0, 300_000] {
                 for padding in [0, CHUNK - 1, CHUNK, 100_000] {
                     let records = [
                         r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#.to_string(),
-                        error_record(&format!("{lead}{phrase}{}", "x".repeat(bloat)), info),
+                        error_record(&format!("{prefix}{}{suffix}", "x".repeat(bloat)), info),
                         "p".repeat(padding),
                     ];
                     std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
@@ -1141,7 +1147,7 @@ mod tests {
                     assert_eq!(
                         got.completion.map(|end| end.at),
                         terminal.then(|| ts("2026-07-31T20:08:00Z")),
-                        "error {info} {phrase:?} bloat {bloat} padding {padding}"
+                        "{case}: bloat {bloat} padding {padding}"
                     );
                 }
             }

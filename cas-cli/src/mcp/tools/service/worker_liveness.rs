@@ -8,7 +8,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::factory_auth_health::MODEL_REFUSAL_NEEDLES;
+mod error_scan;
+use error_scan::error_evidence;
 
 const TAIL_BYTES: u64 = 256 * 1024;
 const LONG_RECORD_PREFIX: u64 = 4096;
@@ -316,50 +317,6 @@ fn long_record(
         compacted["payload"]["codex_error_info"] = info.into();
     }
     Some(compacted)
-}
-
-const ERROR_SCAN_BLOCK: u64 = 64 * 1024;
-const ERROR_SCAN_OVERLAP: usize = 128;
-const ERROR_INFO_MAX: usize = 64;
-
-/// What an oversized `error` record says, read in blocks so memory stays at one
-/// block however long the message: which of the phrases [`codex_error_is_terminal`]
-/// reads occur anywhere in it, joined as a stand-in `message`, and its short
-/// `codex_error_info`. Consecutive blocks overlap, so no phrase is cut in two.
-fn error_evidence(file: &mut std::fs::File, start: u64, end: u64) -> Option<(String, Option<String>)> {
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut record = file.by_ref().take(end - start);
-    let mut window: Vec<u8> = Vec::new();
-    let mut phrases: Vec<&str> = Vec::new();
-    let mut info = None;
-    loop {
-        window.drain(..window.len().saturating_sub(ERROR_SCAN_OVERLAP));
-        if record.by_ref().take(ERROR_SCAN_BLOCK).read_to_end(&mut window).ok()? == 0 {
-            return Some((phrases.join(" "), info));
-        }
-        let text = String::from_utf8_lossy(&window).to_ascii_lowercase();
-        for &phrase in MODEL_REFUSAL_NEEDLES.iter().chain(&BUDGET_NEEDLES) {
-            if !phrases.contains(&phrase) && text.contains(phrase) {
-                phrases.push(phrase);
-            }
-        }
-        info = info.or_else(|| error_info(&text));
-    }
-}
-
-/// The string value of the first `"codex_error_info"` key whole in `text`. An
-/// unescaped key cannot sit inside a JSON string, so a quoted message cannot forge it.
-fn error_info(text: &str) -> Option<String> {
-    let value = text
-        .split_once("\"codex_error_info\"")?
-        .1
-        .trim_start()
-        .strip_prefix(':')?
-        .trim_start()
-        .strip_prefix('"')?
-        .split_once('"')?
-        .0;
-    (value.len() <= ERROR_INFO_MAX).then(|| value.to_owned())
 }
 
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {

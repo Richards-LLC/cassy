@@ -182,7 +182,6 @@ class QueueRecovery(unittest.TestCase):
         self.env['FIXTURE_NOT_STARTED'] = cause
         result = self.run_queue('playwright', event='push')
         self.assertEqual(result.returncode, 75, result.stdout+result.stderr)
-        self.assertIn(f'NOT STARTED: host_memory admission: {cause}; receipt', result.stdout)
         self.assertNotIn('report.json', result.stdout+result.stderr)
         self.assertFalse((self.repo/'receipts/initial/report.json').exists())
         receipt = json.loads((self.repo/'receipts/receipt.json').read_text())

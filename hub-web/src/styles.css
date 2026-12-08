@@ -3703,7 +3703,9 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
   /* Reserve the draft's full line when its controls and project placeholder cannot fit together. */
   .conversation-composer:has(#message-emoji) { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "field field" "clip send" "status status"; }
   .conversation-composer:has(#message-emoji):has(.composer-uploads:not([hidden])) { grid-template-areas: "uploads uploads" "field field" "clip send" "status status"; }
-  .conversation-composer:has(#message-emoji) .composer-actions { justify-content: flex-end; }
+  /* A pane too narrow for every control in one row wraps them: flex-end alone spills the first ones back over the attach button. */
+  .conversation-composer:has(#message-emoji) .composer-actions { justify-content: flex-end; flex-wrap: wrap; }
+  .conversation-composer:has(#message-emoji) .composer-clip { align-self: start; }
 }
 .conversation-composer textarea { font-family: Inter, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji", ui-sans-serif, system-ui, sans-serif; }
 

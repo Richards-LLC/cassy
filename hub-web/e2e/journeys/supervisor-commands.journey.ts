@@ -45,6 +45,14 @@ async function inkOverlaps(page: Page, a: string, b: string): Promise<boolean> {
   return x.left < x.right && y.left < y.right && x.left < y.right - 0.5 && y.left < x.right - 0.5 && x.top < y.bottom - 0.5 && y.top < x.bottom - 0.5;
 }
 
+/** cas-d289: each pair of the composer's field and controls whose visible ink overlaps. */
+async function composerOverlaps(page: Page): Promise<string[]> {
+  const parts = ["#message-text", "#message-attach", "#message-mic", "#message-emoji", "#message-send"];
+  const clashes: string[] = [];
+  for (const [index, a] of parts.entries()) for (const b of parts.slice(index + 1)) if (await inkOverlaps(page, a, b)) clashes.push(`${a} over ${b}`);
+  return clashes;
+}
+
 /** cas-4aaf: the width of an element still drawn after every clip around it; clipped to nothing is 0. */
 async function inkWidth(page: Page, selector: string): Promise<number> {
   const box = await inkBox(page, selector);
@@ -356,6 +364,8 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
                 badge: (await inkWidth(page, "[data-testid=conversation-cassy]")) > 24,
                 clear: !(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")),
               }), { message: `machine and badge are drawn clear of the actions at ${width}px in ${scheme}` }).toEqual({ machine: true, badge: true, clear: true });
+              // cas-d289: the composer's controls and field each keep their own box; none draws over another.
+              await expect.poll(() => composerOverlaps(page), { message: `composer controls overlap at ${width}px in ${scheme}` }).toEqual([]);
             }
           }
           await page.setViewportSize(viewport);

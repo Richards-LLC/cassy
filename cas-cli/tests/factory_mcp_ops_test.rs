@@ -2711,6 +2711,71 @@ async fn test_codex_exec_host_that_never_starts_refuses_spawn_and_recycle_gh_187
     assert!(error.message.contains(host.to_str().unwrap()), "{error}");
     assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
 
+    // cas-7769: after a Homebrew cask upgrade macOS held the still-quarantined
+    // host at `_dyld_start`; the refusal names the flag instead of a reinstall
+    // that writes it back.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        // Its own script, so the flag lands on a stub no other test shares.
+        cas::test_paths::warm_stub(
+            &host,
+            "#!/bin/sh\n# cas-7769 quarantined host\nexec /bin/sleep 30\n",
+        );
+        let path = std::ffi::CString::new(host.as_os_str().as_bytes()).unwrap();
+        let value = b"0181;6b172c10;;";
+        // SAFETY: NUL-terminated path and name; the value buffer outlives the call.
+        let set = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                c"com.apple.quarantine".as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        assert_eq!(set, 0, "{}", std::io::Error::last_os_error());
+        let mut spawn = factory_req("spawn_workers");
+        spawn.count = Some(1);
+        spawn.cli = Some("codex".to_string());
+        let error = env
+            .service
+            .factory_request(Parameters(spawn))
+            .await
+            .expect_err("a quarantined host that never starts refuses the spawn");
+        assert!(error.message.contains(host.to_str().unwrap()), "{error}");
+        assert!(error.message.contains("com.apple.quarantine"), "{error}");
+        assert!(env.spawn_queue().peek(10).expect("peek").is_empty());
+    }
+
+    // cas-7769: an npm install links `codex` to `@openai/codex/bin/codex.js`
+    // and keeps the host in a sibling platform package's vendor tree.
+    let codex = home.join("fake-bin/codex");
+    let openai = home.join("npm/lib/node_modules/@openai");
+    let codex_js = openai.join("codex/bin/codex.js");
+    let vendored = "codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex-code-mode-host";
+    std::fs::create_dir_all(codex_js.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(openai.join(vendored).parent().unwrap()).unwrap();
+    std::fs::copy(&codex, &codex_js).unwrap();
+    let warm = std::process::Command::new(&codex_js).output().unwrap();
+    assert!(warm.status.success(), "{warm:?}");
+    std::fs::remove_file(&codex).unwrap();
+    std::os::unix::fs::symlink(&codex_js, &codex).unwrap();
+    std::fs::remove_file(&host).unwrap();
+    cas::test_paths::warm_stub(&openai.join(vendored), "#!/bin/sh\nexec /bin/sleep 30\n");
+    let mut spawn = factory_req("spawn_workers");
+    spawn.count = Some(1);
+    spawn.cli = Some("codex".to_string());
+    let error = env
+        .service
+        .factory_request(Parameters(spawn))
+        .await
+        .expect_err("a vendored host that never starts refuses the spawn");
+    assert!(error.message.contains(vendored), "{error}");
+    cas::test_paths::warm_stub(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n");
+    cas::test_paths::warm_stub(&host, "#!/bin/sh\nexec /bin/sleep 30\n");
+
     let mut session = TestEnvGuard::new();
     session.set("CAS_FACTORY_SESSION", "session-recycle");
     let account = home.join(".codex").display().to_string();

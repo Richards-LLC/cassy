@@ -264,3 +264,25 @@ it("with the home gateway on, a login it doesn't hold shows no number, and a ↻
   expect(document.querySelector('[data-testid="account-hub-unreachable"]')!.textContent).toMatch(/\b30\b/);
   expect(document.querySelector('[data-testid="account-meter"][data-left]')).toBeNull();
 });
+
+it("lists Antigravity as one meter per model group and window, or says why it has none", async () => {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const unsupported = "Antigravity has one account; named account management is unavailable.";
+  const agy: AccountRow = { ...row, key: "antigravity:default", provider: "antigravity", name: "default", display_name: "Antigravity", location: "agy", login_state: "logged_in", is_default: true, usage_observed_at: at(-1),
+    capabilities: { remove: unsupported, disable: unsupported, enable: unsupported, rename: unsupported, set_default: unsupported },
+    windows: [{ name: "Gemini models 5h", used_percent: 25, resets_at: at(90) }, { name: "Claude and GPT models weekly", used_percent: 10, resets_at: null }, { name: "Claude and GPT models monthly", used_percent: 80, resets_at: at(3 * 1440) }] };
+  setup(true, agy);
+  await settle();
+  const meters = [...document.querySelectorAll<HTMLElement>('[data-testid="account-meter"]')];
+  expect(meters.map(meter => meter.querySelector(".meter-window")!.textContent)).toEqual(["Gemini models 5h", "Claude and GPT models weekly", "Claude and GPT models monthly"]);
+  expect(meters.map(meter => meter.dataset.left)).toEqual(["75", "90", "20"]);
+  expect(document.querySelector('[data-testid="account-actions"]')).toBeNull();
+  document.body.innerHTML = "";
+
+  const signedOut: AccountRow = { ...agy, login_state: "logged_out", windows: [], usage_observed_at: null, reason: "Sign in to Antigravity with a subscription." };
+  setup(true, signedOut);
+  await settle();
+  expect(document.querySelector('[data-testid="antigravity-unavailable"]')!.textContent).toContain("Sign in to Antigravity with a subscription.");
+  expect(document.querySelector('[data-testid="account-meter"]')).toBeNull();
+  expect(document.querySelector("[data-login]")).toBeNull();
+});

@@ -2,7 +2,7 @@
 export interface AccountWindow { name: string; used_percent: number | null; resets_at: string | null }
 export type AccountOperation = "remove" | "disable" | "enable" | "rename" | "set_default";
 export interface AccountRow {
-  key: string; provider: "claude" | "codex" | "grok"; name: string; display_name: string;
+  key: string; provider: "claude" | "codex" | "grok" | "antigravity"; name: string; display_name: string;
   /** Home-relative profile folder ("~/.claude-work"); older hubs omit it. */
   location?: string;
   login_state: "logged_in" | "logged_out" | "never_logged_in" | "stale_login" | "unknown";
@@ -12,6 +12,8 @@ export interface AccountRow {
   windows: AccountWindow[]; usage_observed_at: string | null;
   /** With the home gateway on, its number is the only one: `hub` (its read), `not_on_hub` or `hub_unreachable` (none shown). Absent: gateway off, this machine's own read. */
   usage_source?: UsageSource;
+  /** Why the row has no windows, when its reader knows (Antigravity); older hubs omit it. */
+  reason?: string | null;
   capabilities: Record<AccountOperation, string | null>;
 }
 export type UsageSource = "hub" | "not_on_hub" | "hub_unreachable";

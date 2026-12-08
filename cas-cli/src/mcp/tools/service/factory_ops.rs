@@ -456,6 +456,41 @@ fn preflight_codex_model_support(
     Ok(())
 }
 
+/// cas-3857: move each Codex slot whose model is only the registry default
+/// (`registry_model[slot]`) to the first registry fallback model its account's
+/// catalogue can run, returning one notice per move. A slot the catalogue
+/// rules out entirely keeps its model, so the preflight still refuses it; an
+/// explicit or configured model is never touched.
+fn fall_back_registry_codex_models(
+    specs: &mut [cas_mux::WorkerSpec],
+    registry_model: &[bool],
+    now: chrono::DateTime<chrono::Utc>,
+    codex_version: &dyn Fn() -> Option<String>,
+) -> Vec<String> {
+    let installed_codex: std::cell::OnceCell<Option<String>> = std::cell::OnceCell::new();
+    let installed = || installed_codex.get_or_init(codex_version).clone();
+    let mut notices = Vec::new();
+    for (slot, spec) in specs.iter_mut().enumerate() {
+        if spec.cli != cas_mux::SupervisorCli::Codex || !registry_model.get(slot).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(model) = spec.model.clone() else { continue };
+        let account_dir = spec.config_dir.as_deref().or(spec.requester_config_dir.as_deref());
+        let Some(home) = codex_home_path(account_dir.map(str::trim).filter(|dir| !dir.is_empty())) else { continue };
+        if let Some(fallback) = crate::factory_auth_health::codex_model_for_account(&home, &model, now, &installed)
+            && !fallback.eq_ignore_ascii_case(&model)
+        {
+            notices.push(format!(
+                "slot {}: the codex account at {} does not list registry default {model}; using {fallback}",
+                slot + 1,
+                home.display(),
+            ));
+            spec.model = Some(fallback);
+        }
+    }
+    notices
+}
+
 /// What to call the account when the caller named no directory.
 fn default_account_label(cli: cas_mux::SupervisorCli) -> String {
     match cli {
@@ -579,6 +614,19 @@ pub(crate) fn worker_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::Superv
         .metadata
         .get("worker_cli")
         .and_then(|s| s.parse::<cas_mux::SupervisorCli>().ok())
+        .unwrap_or(cas_mux::SupervisorCli::Claude)
+}
+
+/// The harness a supervisor registered under, read from
+/// `Agent.metadata["supervisor_cli"]` (written by `apply_factory_worker_metadata`).
+/// A supervisor never carries `worker_cli`, so [`worker_cli_from_agent`] would
+/// name Claude for every Codex or Grok supervisor. Defaults to `Claude` when the
+/// key is missing or unparseable.
+pub(crate) fn supervisor_cli_from_agent(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
+    agent
+        .metadata
+        .get("supervisor_cli")
+        .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
         .unwrap_or(cas_mux::SupervisorCli::Claude)
 }
 
@@ -1491,7 +1539,7 @@ fn build_spawn_specs_with_project_config(
         workers_json,
         project_config,
     )
-    .map(|(specs, _)| specs)
+    .map(|(specs, ..)| specs)
 }
 
 fn resolve_spawn_specs_with_project_config(
@@ -1502,7 +1550,7 @@ fn resolve_spawn_specs_with_project_config(
     config_dir: Option<&str>,
     workers_json: Option<&str>,
     project_config: Option<std::path::PathBuf>,
-) -> Result<(Vec<cas_mux::WorkerSpec>, String), String> {
+) -> Result<(Vec<cas_mux::WorkerSpec>, String, Vec<bool>), String> {
     let worker_spec_jsons = parse_spawn_worker_specs(workers_json, slots)?;
     let parsed_cli = parse_spawn_cli(cli)?;
     let parsed_effort = parse_spawn_effort(effort)?;
@@ -1541,6 +1589,9 @@ fn resolve_spawn_specs_with_project_config(
         .map_err(|e| format!("failed to resolve worker spec: {e}"))?;
     let opencode_accepted_efforts = configured_opencode_efforts(project_config.as_deref())?;
     let mut source_notices = Vec::new();
+    // Slots whose model is only the registry's stock default, the one kind of
+    // model that may fall back when an account's catalogue lacks it (cas-3857).
+    let mut registry_model = Vec::new();
 
     // Apply role fallbacks only to fields omitted by factory recipes and
     // the request. Lane requests bypass this cascade entirely.
@@ -1685,6 +1736,7 @@ fn resolve_spawn_specs_with_project_config(
                 }
             }
         }
+        registry_model.push(model_source == "registry");
         source_notices.push(format!(
             "slot {}: cli={cli_source}, model={model_source}, effort={effort_source}",
             slot + 1,
@@ -1693,6 +1745,7 @@ fn resolve_spawn_specs_with_project_config(
     Ok((
         specs,
         format!("\nWorker spec sources: {}", source_notices.join("; ")),
+        registry_model,
     ))
 }
 
@@ -3439,6 +3492,7 @@ impl CasService {
         // remain the resolver defaults; `workers=[{...}]` is its final,
         // per-slot layer.
         let mut lane_snapshot = None;
+        let mut registry_model = Vec::new();
         let (mut specs, mut lane_recipe, mut lane_warnings, default_sources_notice) =
             if let Some(lane) = req.lane.as_deref() {
                 validate_lane_request(
@@ -3469,7 +3523,7 @@ impl CasService {
                 lane_snapshot = Some(snapshot);
                 (specs, recipe, warnings, String::new())
             } else {
-                let (specs, sources_notice) = resolve_spawn_specs_with_project_config(
+                let (specs, sources_notice, registry_models) = resolve_spawn_specs_with_project_config(
                     slots,
                     req.cli.as_deref(),
                     req.model.as_deref(),
@@ -3479,6 +3533,7 @@ impl CasService {
                     Some(self.inner.cas_root.join("config.toml")),
                 )
                 .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?;
+                registry_model = registry_models;
                 (specs, String::new(), Vec::new(), sources_notice)
             };
 
@@ -3572,6 +3627,15 @@ impl CasService {
             .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e.to_string()))?;
         }
 
+        // cas-3857: a registry-default model the chosen account cannot run
+        // moves to the next registry recipe it can, instead of refusing.
+        let mut model_fallback_notices = fall_back_registry_codex_models(
+            &mut specs,
+            &registry_model,
+            chrono::Utc::now(),
+            &|| installed_codex_version(crate::bounded_process::Deadline::after(ACCOUNT_PREFLIGHT_BUDGET)),
+        );
+
         for spec in &specs {
             if spec.cli == cas_mux::SupervisorCli::Codex
                 && let Some(config_dir) = spec.config_dir.as_deref()
@@ -3589,7 +3653,7 @@ impl CasService {
         // A caller who requested Codex must either receive Codex or an
         // actionable refusal. Rewriting the provider/tier to Claude here is
         // a cost and capability change the supervisor did not approve.
-        let notices = if req.lane.is_some() {
+        let mut notices = if req.lane.is_some() {
             // Lane resolution owns capability-aware substitution and warning
             // semantics. The legacy fallback must not rewrite a selected lane
             // route after its receipt has been constructed.
@@ -3602,6 +3666,7 @@ impl CasService {
             )
             .map_err(|error| account_error(error.to_string()))?
         };
+        notices.append(&mut model_fallback_notices);
         let mut config_dir_warnings = Vec::new();
         for spec in &specs {
             if spec.cli == cas_mux::SupervisorCli::Codex
@@ -12537,11 +12602,7 @@ pub(crate) fn supervisor_auth_failure_evidence(
     cas_root: &std::path::Path,
     agent: &cas_types::Agent,
 ) -> crate::factory_auth_health::AuthFailureEvidence {
-    let cli = agent
-        .metadata
-        .get("supervisor_cli")
-        .and_then(|value| value.parse::<cas_mux::SupervisorCli>().ok())
-        .unwrap_or(cas_mux::SupervisorCli::Claude);
+    let cli = supervisor_cli_from_agent(agent);
     let project = agent
         .metadata
         .get("clone_path")
@@ -14589,6 +14650,33 @@ mod spawn_lifecycle_tests {
         cache("0.146.0", &model);
         preflight_account_auth_with(&specs, logged_in, installed).unwrap();
         assert_eq!(probes.get(), 0, "a listed model needs no codex --version");
+    }
+
+    /// cas-3857: a registry-default model the account's catalogue lacks moves
+    /// to the next listed registry model, with a notice; an explicit model is
+    /// left alone and still refuses at the preflight.
+    #[test]
+    fn a_registry_default_model_falls_back_but_an_explicit_one_refuses_cas_3857() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt","tokens":{}}"#).unwrap();
+        std::fs::write(home.path().join("models_cache.json"), serde_json::json!({
+            "fetched_at": chrono::Utc::now(), "client_version": "0.163.0",
+            "models": [{"slug": "gpt-6-sol"}, {"slug": "gpt-6-astra"}, {"slug": "gpt-5.6-sol"}]
+        }).to_string()).unwrap();
+        let mut specs = vec![spec_for(cas_mux::SupervisorCli::Codex, home.path().to_str()); 2];
+        for spec in &mut specs {
+            spec.model = Some("gpt-6.1-sol".into());
+        }
+        let installed = || Some("codex-cli 0.163.0".to_string());
+        let now = chrono::Utc::now();
+
+        let notices = fall_back_registry_codex_models(&mut specs, &[true, false], now, &installed);
+
+        assert_eq!(specs[0].model.as_deref(), Some("gpt-6-sol"));
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert_eq!(specs[1].model.as_deref(), Some("gpt-6.1-sol"));
+        assert!(preflight_codex_model_support(&specs[..1], now, &installed).is_ok());
+        assert!(preflight_codex_model_support(&specs[1..], now, &installed).is_err());
     }
 
     #[cfg(unix)]
@@ -18500,7 +18588,7 @@ model = "local/qwen3.8"
                 "qwencloud/qwen3.8-max",
             ),
         ] {
-            let (specs, sources) =
+            let (specs, sources, _) =
                 resolve_spawn_specs_with_project_config(1, cli, model, None, None, workers, None)
                     .unwrap();
             assert_eq!(specs[0].cli, cas_mux::SupervisorCli::OpenCode);
@@ -18516,7 +18604,7 @@ model = "local/qwen3.8"
             "[factory.defaults]\ncli = \"opencode\"\nmodel = \"local/qwen3.8\"\n",
         )
         .unwrap();
-        let (specs, sources) =
+        let (specs, sources, _) =
             resolve_spawn_specs_with_project_config(1, None, None, None, None, None, Some(config))
                 .unwrap();
         assert_eq!(specs[0].cli, cas_mux::SupervisorCli::OpenCode);
@@ -18540,7 +18628,7 @@ model = "local/qwen3.8"
                 ),
             )
             .unwrap();
-            let (specs, sources) = resolve_spawn_specs_with_project_config(
+            let (specs, sources, _) = resolve_spawn_specs_with_project_config(
                 1,
                 Some("opencode"),
                 None,
@@ -18643,7 +18731,7 @@ model = "local/qwen3.8"
             std::fs::write(&config, format!(
                 "[{section}]\nharness = \"{harness}\"\nmodel = \"{model}\"\nreasoning_effort = \"{effort}\"\n",
             )).unwrap();
-            let (specs, sources) = resolve_spawn_specs_with_project_config(
+            let (specs, sources, _) = resolve_spawn_specs_with_project_config(
                 1,
                 None,
                 None,
@@ -18664,7 +18752,7 @@ model = "local/qwen3.8"
             );
         }
         std::fs::write(&config, "").unwrap();
-        let (specs, sources) =
+        let (specs, sources, _) =
             resolve_spawn_specs_with_project_config(1, None, None, None, None, None, Some(config))
                 .unwrap();
         assert_eq!(specs[0].model.as_deref(), Some("gpt-6.1-sol"));
@@ -18708,7 +18796,7 @@ model = "local/qwen3.8"
         std::fs::write(&config,
             "[llm.worker]\nharness = \"codex\"\nmodel = \"gpt-6.1-sol\"\nreasoning_effort = \"high\"\n[factory.defaults]\ncli = \"codex\"\nmodel = \"gpt-6-sol\"\neffort = \"medium\"\n",
         ).unwrap();
-        let (specs, sources) = resolve_spawn_specs_with_project_config(
+        let (specs, sources, _) = resolve_spawn_specs_with_project_config(
             1,
             None,
             None,
@@ -18724,7 +18812,7 @@ model = "local/qwen3.8"
             sources.contains("cli=factory config, model=factory config, effort=factory config"),
             "{sources}"
         );
-        let (specs, sources) = resolve_spawn_specs_with_project_config(
+        let (specs, sources, _) = resolve_spawn_specs_with_project_config(
             2,
             Some("codex"),
             Some("gpt-6.1-sol"),
@@ -18757,7 +18845,7 @@ model = "local/qwen3.8"
         std::fs::write(&config,
             "[llm.worker]\nharness = \"codex\"\nmodel = \"gpt-6.1-sol\"\nreasoning_effort = \"low\"\n",
         ).unwrap();
-        let (specs, sources) = resolve_spawn_specs_with_project_config(
+        let (specs, sources, _) = resolve_spawn_specs_with_project_config(
             1,
             Some("claude"),
             None,

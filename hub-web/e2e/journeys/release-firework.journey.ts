@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import rose from "../../fixtures/solved-rose.json" with { type: "json" };
 import type { SolvedTheme } from "../../src/theme";
 import { journeyStamp } from "./clock";
-import { test, expect, journeyPart } from "./journey";
+import { test, expect, holdPageClock, journeyPart } from "./journey";
 import { SUPERVISOR, ThemeDouble } from "./theme-double";
 import { ATLAS, STUDIO } from "./world";
 
@@ -28,6 +28,16 @@ const painted = (page: Page) => page.getByTestId("firework-show").evaluate(surfa
   return lit;
 });
 const BURST_PIXELS = 1500;
+
+/**
+ * The show stops itself when its frames come slower than its budget, which a
+ * loaded host makes them (src/firework-show.ts). The journey draws it on a held
+ * page clock instead: one frame every 16 ms whatever the host, up to its burst.
+ */
+const drawBurst = async (page: Page) => {
+  await expect(page.getByTestId("firework-show")).toBeAttached();
+  await page.clock.runFor(1200);
+};
 
 test("HUB-J3 the first visit and later releases each celebrate once", journeyPart, async ({ page, journey }) => {
   const versions = { atlas: "3.87.0", studio: "3.86.0" };
@@ -99,14 +109,17 @@ test("HUB-J3 the firework demo follows the active theme on desktop and phone", j
       await page.setViewportSize({ width, height });
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme });
+        await holdPageClock(page);
         await page.goto("?celebrate=1");
-        // The release show is the table's preset: wait for its burst, not the rocket before it.
-        await expect.poll(() => painted(page)).toBeGreaterThan(BURST_PIXELS);
+        // The release show is the table's preset: draw to its burst, not the rocket before it.
+        await drawBurst(page);
+        expect(await painted(page)).toBeGreaterThan(BURST_PIXELS);
         await expect(firework).toHaveCSS("pointer-events", "none");
         await page.screenshot({ path: testInfo.outputPath(`release-firework-${device}-${appearance}-${colorScheme}.png`) });
         await expect(root).toHaveAttribute("data-scheme", colorScheme);
         if (appearance === "rose") await expect(root).toHaveAttribute("data-theme", "custom");
         else await expect(root).not.toHaveAttribute("data-theme");
+        await page.clock.resume();
       }
     }
   }
@@ -144,12 +157,15 @@ test("HUB-J3 a supervisor's live show plays on the open page, and a hub's replay
 
   await journey.open();
   await connected();
+  await holdPageClock(page);
   await send([row(1)]);
   await expect(show).toBeAttached({ timeout: 2000 });
   await expect(show).toHaveCSS("pointer-events", "none");
-  await expect.poll(() => painted(page)).toBeGreaterThan(BURST_PIXELS);
+  await drawBurst(page);
+  expect(await painted(page)).toBeGreaterThan(BURST_PIXELS);
   await page.screenshot({ path: testInfo.outputPath("supervisor-show-mid-burst.png") });
   expect(await shownCount(page)).toBe(1);
+  await page.clock.resume();
 
   // A new page is sent the hub's retained rows first, then live ones: only a live row plays.
   await page.reload();

@@ -9194,15 +9194,17 @@ mod workspace_contract_tests {
                 ..tool_input(tool, payload, &worktree)
             };
             let value = serde_json::to_value(handle_pre_tool_use(&input, Some(&cas_root)).unwrap()).unwrap();
-            let decision = value["hookSpecificOutput"]["permissionDecision"].as_str().unwrap_or("");
-            let reason = value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or("");
-            (decision == "deny" && reason.contains(WORKSPACE_CONTRACT_DENIAL), format!("{decision}: {reason}"))
+            let decision = value["hookSpecificOutput"]["permissionDecision"].as_str().unwrap_or("").to_string();
+            let reason = value["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap_or("").to_string();
+            (decision, reason)
         };
+        let meets_workspace_contract =
+            |(decision, reason): &(String, String)| decision == "deny" && reason.contains(WORKSPACE_CONTRACT_DENIAL);
         for (case, tool, key, kind) in tools {
-            let (refused, outcome) = decide(tool, call(kind, key, &outside));
-            assert!(refused, "{case}: a write outside the worktree must meet the workspace contract: {outcome}");
-            let (refused, outcome) = decide(tool, call(kind, key, &inside));
-            assert!(!refused, "{case}: the same call inside the worktree is free: {outcome}");
+            let outcome = decide(tool, call(kind, key, &outside));
+            assert!(meets_workspace_contract(&outcome), "{case}: a write outside the worktree must meet the workspace contract: {outcome:?}");
+            let outcome = decide(tool, call(kind, key, &inside));
+            assert_ne!(outcome.0, "deny", "{case}: the same call inside the worktree is free: {outcome:?}");
         }
         for (case, tool, input) in [
             ("Claude Read", "Read", json!({ "file_path": outside })),
@@ -9212,8 +9214,8 @@ mod workspace_contract_tests {
             ("Grok glob", "glob", json!({ "path": outside, "pattern": "*.rs" })),
             ("a Cassy tool", "cas__search", json!({ "path": outside })),
         ] {
-            let (refused, outcome) = decide(tool, input);
-            assert!(!refused, "{case} reads, and a read outside the worktree is free: {outcome}");
+            let outcome = decide(tool, input);
+            assert_ne!(outcome.0, "deny", "{case} reads, and a read outside the worktree is free: {outcome:?}");
         }
     }
 

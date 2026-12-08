@@ -292,8 +292,11 @@ pub(crate) const PRE_TOOL_GUARD_TIMEOUT_SECS: u64 = cas_pty::CODEX_PRE_TOOL_TIME
 /// The Claude-format PreToolUse guard handler, shared by `.claude/settings.json`
 /// (read by Claude Code and by Grok) and the factory per-role settings. It is
 /// the only safety boundary for workers launched with bypassed permissions, so
-/// a crash, spawn failure, timeout or unreadable reply denies the tool call;
-/// both harnesses default to letting it run. Observational hooks stay open.
+/// a crash, spawn failure or timeout denies the tool call; both harnesses
+/// default to letting it run. Observational hooks stay open. `onFailure` does
+/// not cover an exit-0 reply the harness cannot parse (it reads that as allow),
+/// so `cas hook PreToolUse` answers its own failures with a parseable deny
+/// (`process_hook_input`) instead of relying on the harness.
 pub(crate) fn pre_tool_guard_handler(timeout_secs: u64) -> serde_json::Value {
     serde_json::json!({
         "type": "command",

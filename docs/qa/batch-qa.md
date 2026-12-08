@@ -126,17 +126,37 @@ and states the walk it requires in these fields:
 | `walk_sweep` | the flags that sweep ran with, against `walk_build` |
 | `walk_matrix` | the viewports and color schemes every sweep covers: `320x568,390x844,1440x900/light,dark`; a missing frame holds the receipt |
 | `walk_journeys` | the live `main_journeys` of the candidate's registry that a rendered delivery affects and that open at a rendered entry; none when it reads `none` |
+| `walk_journey_evidence` | the id of the rule each journey's PASS row follows: `native_or_sweep`, below |
 
 The base sweep covers the matrix at rest and at least one PASS row cites one
 of its captures. That row is also the changed-state cell a rendered delivery
-with no selected main journey owes. Each `walk_journeys` entry is swept by its
-own runner call on the same served origin and build, into
-`walk/<journey>/visual-qa` beside the ledger. The call names one state per
-registry step, `step-1` to `step-<steps>`, and the sweep holds each state at
-every `walk_matrix` frame. The ledger passes a row whose id is the journey
-and cites a capture from that sweep. A sweep served from another origin, or
-whose build differs from the base sweep's, is refused as
-`PRODUCTION_BATCH_QA_BUILD_MISMATCH`.
+with no selected main journey owes. Each `walk_journeys` entry is a PASS row
+whose id is the journey, citing a capture of that journey from one of two
+sources; the refusal carries them as `walk_journey_evidence=native_or_sweep`:
+
+- **Native.** The project's journey runner (journey-eval) run on the candidate
+  into the ledger directory. Its `journey-receipt.json` and `journeys/` captures
+  record passing native tests, the candidate build and the entry assets the base
+  sweep observed; the capture's cell is the journey's page plus `[step-N]`. The
+  runner serves from its own origin, so the build binds it, not the origin. It
+  is the only source for a journey that needs live hub state, which a
+  mocked-HTTP sweep cannot reach.
+- **Sweep.** The journey's own `runVisualQa` call on the same served origin and
+  build, into `walk/<journey>/visual-qa` beside the ledger. The call names one
+  state per registry step, `step-1` to `step-<steps>`, and the sweep holds each
+  state at every `walk_matrix` frame.
+
+A base-sweep frame, a capture from another build, or a row whose id is another
+journey is not journey evidence. A sweep served from another origin, or whose
+build differs from the base sweep's, is refused as
+`PRODUCTION_BATCH_QA_BUILD_MISMATCH`. The refusal, `cas qa ledger check` and the
+verifier's walk review all apply this one rule (`journey_evidence_rule` in
+`qa_batch/production.rs`).
+
+A walk worker cannot record its own batch receipt: the supervisor records it
+after the worker parks. The verifier reads the receipts recorded for the task
+now (the `batch_receipts` list in its QA input), so a receipt recorded after the worker wrote its
+checklist meets a criterion that asks for it.
 
 The receipt validates the ledger against the same rule, and so does
 `cas qa ledger check <path> --task <walk task>` before publishing: its

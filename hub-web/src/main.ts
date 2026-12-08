@@ -5184,7 +5184,11 @@ let revealedConversation: string | undefined;
 function keepConversationListPlace(container: HTMLElement, selectedKey: string | undefined): void {
   if (container.dataset.placeKept !== "true") {
     container.dataset.placeKept = "true";
-    container.scrollTop = conversationListScroll;
+    // Already scrolled before its first frame (End session's confirmation
+    // brought into view): that is the place now. Only a list still at its top
+    // goes back to where the operator left the last one.
+    if (container.scrollTop === 0) container.scrollTop = conversationListScroll;
+    else conversationListScroll = container.scrollTop;
     container.addEventListener("scroll", () => { conversationListScroll = container.scrollTop; }, { passive: true });
   }
   if (selectedKey === revealedConversation) return;

@@ -1,0 +1,4 @@
+title: An unreceived Commander copy of a pane reply never wakes the supervisor into the next reply
+tasks: [cas-6d29]
+invariants: [HUB-J5-SELECTED-REPLY-RECOVERY]
+journeys: [FACTORY-SUPERVISE, HUB-J5]

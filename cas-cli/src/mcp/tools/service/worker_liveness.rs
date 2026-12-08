@@ -163,15 +163,15 @@ pub(crate) fn tail_records(path: &Path, mut visit: impl FnMut(&Value)) {
 /// The last `window` bytes of an append-only JSONL transcript, as text, with
 /// the byte offset they start at (cas-b76b). Never more than the window, even
 /// while the file grows. A window that starts inside a line drops that cut
-/// line, and the seek point may split a UTF-8 character, so the bytes are
-/// decoded lossily rather than refused: a strict read failed on long
-/// transcripts and hid a logged-out or out-of-credit harness (cas-ceeb).
+/// line; one that starts exactly on a line boundary keeps its first line. The
+/// seek point may split a UTF-8 character, so the bytes are decoded lossily.
 pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)> {
     let mut file = std::fs::File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(window);
-    file.seek(SeekFrom::Start(start)).ok()?;
+    let from = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
-    file.take(window).read_to_end(&mut bytes).ok()?;
+    file.take(window + (start - from)).read_to_end(&mut bytes).ok()?;
     if start > 0 {
         let cut = bytes
             .iter()
@@ -202,6 +202,14 @@ struct PayloadHeader {
     kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    internal_chat_message_metadata_passthrough: Option<TurnMetadata>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct TurnMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     turn_id: Option<String>,
 }

@@ -22892,13 +22892,13 @@ mod gh_1153_idle_pty_delivery_tests {
         at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
     }
 
-    fn turn_event(kind: &str, at: chrono::DateTime<chrono::Utc>) -> String {
+    fn turn_event(kind: &str, turn: &str, at: chrono::DateTime<chrono::Utc>) -> String {
         format!(
             "{}\n",
             serde_json::json!({
                 "timestamp": rfc3339(at),
                 "type": "event_msg",
-                "payload": {"type": kind, "turn_id": format!("turn-{kind}-{}", at.timestamp_millis())},
+                "payload": {"type": kind, "turn_id": turn},
             })
         )
     }
@@ -22924,10 +22924,12 @@ mod gh_1153_idle_pty_delivery_tests {
         let mut body = format!("{meta}\n");
         body.push_str(&turn_event(
             "task_started",
+            "idle-turn",
             now - chrono::Duration::seconds(60),
         ));
         body.push_str(&turn_event(
             "task_complete",
+            "idle-turn",
             now - chrono::Duration::seconds(50),
         ));
         std::fs::write(&rollout, body).unwrap();
@@ -23120,6 +23122,7 @@ mod gh_1153_idle_pty_delivery_tests {
         let mut body = std::fs::read_to_string(&rollout).unwrap();
         body.push_str(&turn_event(
             "task_started",
+            "delivered-turn",
             delivery - chrono::Duration::seconds(1),
         ));
         // The turn start falls outside the bounded transcript tail during a long turn.
@@ -23402,7 +23405,7 @@ mod gh_1153_idle_pty_delivery_tests {
         } = deliver_to_idle_worker().await;
 
         let mut body = std::fs::read_to_string(&rollout).unwrap();
-        body.push_str(&turn_event("task_started", chrono::Utc::now()));
+        body.push_str(&turn_event("task_started", "delivered-turn", chrono::Utc::now()));
         std::fs::write(&rollout, body).unwrap();
 
         daemon.resolve_normal_delivery_probes(queue.as_ref()).await;

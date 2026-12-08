@@ -74,6 +74,21 @@ fn codex_all_states_and_terminal_aliases() {
 }
 
 #[test]
+fn tail_keeps_a_first_line_that_starts_exactly_at_the_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("transcript.jsonl");
+    let old = "{\"type\":\"old\"}\n";
+    let last = "{\"type\":\"last\"}\n";
+    let line = |pad: usize| format!("{{\"type\":\"first\",\"pad\":\"{}\"}}\n", "x".repeat(pad));
+    let first = line(TAIL_BYTES as usize - last.len() - line(0).len());
+    assert_eq!(first.len() + last.len(), TAIL_BYTES as usize);
+    std::fs::write(&path, format!("{old}{first}{last}")).unwrap();
+    let mut seen = Vec::new();
+    tail_records(&path, |record| seen.push(record["type"].as_str().unwrap().to_owned()));
+    assert_eq!(seen, ["first", "last"]);
+}
+
+#[test]
 fn fixed_cpu_evidence_agrees_while_cold_to_warm_sampling_changes_liveness() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("transcript.jsonl");

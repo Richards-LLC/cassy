@@ -905,13 +905,13 @@ impl CasCore {
         {
             let existing = cas_store::get_verification_for_dispatch(&self.cas_root, &requested_dispatch_id)
                 .map_err(|e| Self::error(ErrorCode::INTERNAL_ERROR, e.to_string()))?;
+            // cas-d8cd5: the verifier also owes nothing when this tip only merges the
+            // target into one an earlier dispatch of the same cycle already approved.
             let verifier_asked = existing.as_ref().is_some_and(|call| {
                 call.status == VerificationStatus::SupervisorCall && call.agent_id.as_deref() == Some(verifier)
-            });
-            if existing.as_ref().is_none_or(|call| call.status == VerificationStatus::SupervisorCall) && !verifier_asked
-                && !(status == VerificationStatus::Approved
-                    && super::premerge_verification::merges_target_only(self, &task, &proof_dispatch))
-            {
+            }) || (status == VerificationStatus::Approved
+                && super::premerge_verification::merges_target_only(self, &task, &proof_dispatch));
+            if existing.as_ref().is_none_or(|call| call.status == VerificationStatus::SupervisorCall) && !verifier_asked {
                 return Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!("Supervisor-direct verification refused: verifier {verifier} is still running on dispatch {requested_dispatch_id} and owes its verdict. Wait for it, or end that verifier first."),

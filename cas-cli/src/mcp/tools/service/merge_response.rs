@@ -463,7 +463,7 @@ fn merge_is_held(joined: &Joined) -> bool {
             matches!(error.data.as_ref().and_then(|data| data["reason"].as_str()),
                 Some(CI_PENDING | CI_PENDING_RETRY_ARMED))
                 || crate::gates::codes_in(&error.message).into_iter().any(|code|
-                    matches!(code, "G-92" | "G-94" | "G-95" | "G-104" | "G-172" | "G-178"))
+                    matches!(code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
         }
         Ok(Ok(result)) => result.structured_content.as_ref().is_some_and(|data|
             data["reason"] == PR_MERGE_QUEUED),

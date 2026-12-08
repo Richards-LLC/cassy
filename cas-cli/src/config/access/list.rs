@@ -402,10 +402,6 @@ impl Config {
                 "factory.ai_enrichment.effort".to_string(),
                 factory.ai_enrichment.effort.clone(),
             ),
-            (
-                "qa.independent_pass".to_string(),
-                qa.independent_pass.to_string(),
-            ),
             ("upkeep.codemap".into(), self.upkeep().codemap().to_string()),
             ("upkeep.product_overview".into(), self.upkeep().product_overview().to_string()),
             ("qa.registry.enforce".into(), qa.registry.enforce.to_string()),
@@ -697,6 +693,14 @@ impl Config {
                     .clone()
                     .unwrap_or_default()
                     .force_bypass_allowed
+                    .to_string(),
+            ),
+            (
+                "verification.criteria_only".to_string(),
+                self.verification
+                    .clone()
+                    .unwrap_or_default()
+                    .criteria_only
                     .to_string(),
             ),
             (

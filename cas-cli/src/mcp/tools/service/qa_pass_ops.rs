@@ -205,98 +205,8 @@ impl CasService {
         )))
     }
 
-    /// cas-74284 / cas-9ffa: `verification action=qa_request task_id=<delivery>
-    /// summary=<reason>`. Supervisor-only. Opens an independent QA round for a
-    /// parked delivery the park did not judge user-facing (for example a
-    /// hub-web change parked without a demo_statement, whose demo_statement
-    /// the delivery-proof scope lock no longer lets anyone add). From then on
-    /// every merge gate waits for that round's verdict. An explicit head_sha
-    /// identifies pushed Open/InProgress corrections through the WorkTarget;
-    /// requesting QA does not park or close that delivery.
-    pub(super) async fn verification_qa_request(
-        &self,
-        req: VerificationRequest,
-    ) -> Result<CallToolResult, McpError> {
-        if !crate::harness_policy::is_supervisor_from_env() {
-            return Err(Self::error(
-                ErrorCode::INVALID_PARAMS,
-                crate::gates::tag("H-45", "qa_request is supervisor-only; a worker's close dispatches QA for a user-facing delivery itself"),
-            ));
-        }
-        let task_id = required(req.task_id.as_deref(), "task_id (the delivery to review)")?;
-        let reason = required(req.summary.as_deref(), "summary (why this delivery needs independent QA)")?;
-        if let Some(message) = crate::mcp::tools::core::task::caller_note_marker_rejection(reason) {
-            return Err(Self::error(ErrorCode::INVALID_PARAMS, format!("qa_request rejected: {message}")));
-        }
-        let supervisor = if req.head_sha.is_some() {
-            // Recovering an explicit receipt can open review of an unparked
-            // delivery, so require the registered factory supervisor role.
-            self.inner.resolve_live_supervisor_authority()
-                .map_err(|_| Self::error(ErrorCode::INVALID_PARAMS,
-                    "qa_request requires a live registered supervisor"))?.id
-        } else {
-            // Preserve the existing parked-request contract for a standalone
-            // Standard session running in supervisor mode. This does not grant
-            // workers, dead sessions, or explicit receipt recovery authority.
-            let id = self.inner.get_registered_agent_id_read_only()?;
-            let caller = self.inner.open_agent_store()?.get(&id)
-                .map_err(|_| Self::error(ErrorCode::INVALID_PARAMS,
-                    "qa_request requires a live registered supervisor"))?;
-            if !caller.is_alive() || !matches!(caller.role,
-                cas_types::AgentRole::Supervisor | cas_types::AgentRole::Standard)
-            {
-                return Err(Self::error(ErrorCode::INVALID_PARAMS,
-                    "qa_request requires a live registered supervisor"));
-            }
-            caller.id
-        };
-        let task = self
-            .inner
-            .open_task_store()?
-            .get(task_id)
-            .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, format!("Task not found: {error}")))?;
-        // cas-624f: past the escalation (max_rounds rejections) this request
-        // is the supervisor's fix plan, and it opens exactly one more round.
-        // Log it as the override it is.
-        let rejected_rounds = cas_store::list_qa_passes(&self.inner.cas_root, task_id)
-            .unwrap_or_default()
-            .iter()
-            .filter(|pass| pass.state == cas_types::QaPassState::Failed)
-            .count() as u32;
-        let max_rounds = crate::config::Config::load(&self.inner.cas_root)
-            .map(|config| config.qa().max_rounds)
-            .unwrap_or(3)
-            .max(1);
-        let dispatch = self
-            .inner
-            .request_independent_qa_at_receipt(&task, reason.trim(), req.head_sha.as_deref())
-            .map_err(|why| Self::error(ErrorCode::INVALID_PARAMS, format!("qa_request rejected: {why}")))?;
-        let note = if rejected_rounds >= max_rounds {
-            format!(
-                "[{}] ✅ DECISION Independent QA fix plan: supervisor {supervisor} opened round {} past the \
-                 escalation after {rejected_rounds} rejected rounds (qa.max_rounds {max_rounds}). A further \
-                 rejection escalates again. Fix plan: {}",
-                chrono::Utc::now().format("%Y-%m-%d %H:%M"),
-                rejected_rounds + 1,
-                reason.trim(),
-            )
-        } else {
-            format!(
-                "[{}] ✅ DECISION Independent QA requested by supervisor {supervisor}. Reason: {}",
-                chrono::Utc::now().format("%Y-%m-%d %H:%M"),
-                reason.trim(),
-            )
-        };
-        if let Err(error) = self.inner.open_task_store()?.append_note(task_id, &note) {
-            tracing::warn!(task_id = %task_id, error = %error, "cas-74284: qa_request decision note not recorded");
-        }
-        Ok(Self::success(format!(
-            "Independent QA requested for {task_id}.{dispatch}"
-        )))
-    }
-
     // gate[G-119 release-verdict]: qa_waive authority and head binding
-    // gate-audit[production_waiver]: bypass G-94 The authenticated supervisor waiver is logged and additionally bound to the exact production candidate.
+    // gate-audit[production_waiver]: selector The authenticated supervisor waiver is logged and additionally bound to the exact production candidate.
     pub(super) async fn verification_qa_waive(
         &self,
         req: VerificationRequest,
@@ -439,11 +349,11 @@ impl CasService {
                 format!("qa_waive recorded pass {} but the decision note failed: {error}", pass.id),
             ));
         }
-        Ok(Self::success(crate::gates::override_tag("G-94", format!(
-            "Independent QA waived for {task_id} @{} (pass {}).{binding} The waiver is logged on the task; merge and close accept this exact tip only.{retired}",
+        Ok(Self::success(format!(
+            "Independent QA waived for {task_id} @{} (pass {}).{binding} The waiver is logged on the task and covers this exact tip only.{retired}",
             pass.head8(),
             pass.id
-        ))))
+        )))
     }
 
     /// cas-5c38: a no-code task has no tip to bind a waiver to, and the QA

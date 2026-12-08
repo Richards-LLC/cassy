@@ -750,6 +750,8 @@ pub const OPERATOR_ONLY_CONFIG_KEYS: &[&str] = &[
     "factory.commander_mirror_enabled",
     "verification.enabled",
     "verification.force_bypass_allowed",
+    // cas-ac975: the criteria-only verifier rejects less than the full prompt.
+    "verification.criteria_only",
     "slack.transport",
     "factory.supervisor_only_mcp",
     "factory.supervisor_only_env",
@@ -760,7 +762,6 @@ pub const OPERATOR_ONLY_CONFIG_KEYS: &[&str] = &[
     "factory.worker_denied_mcp_tools",
     "qa.mode",
     "qa.evidence_gate",
-    "qa.independent_pass",
     "release.claude_account_allowlist",
     // cas-e060: release cadence is the operator's call.
     // cas-444b: lets a supervisor lift a freeze the operator applied.

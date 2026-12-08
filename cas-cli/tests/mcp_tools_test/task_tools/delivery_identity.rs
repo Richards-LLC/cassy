@@ -72,7 +72,7 @@ fn fixture(epic_owns_train_a: bool) -> Fixture {
     git(repo, &["push", "-q", "origin", "main", "epic/train-a", "epic/train-b"]);
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id='cas-faa9-fixture'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+        "[project]\ncanonical_id='cas-faa9-fixture'\n[verification]\nenabled=false\n",
     )
     .unwrap();
     cas::store::known_repos::ensure_host_schema().unwrap();

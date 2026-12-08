@@ -83,12 +83,10 @@ reuses the snapshot. The state supports a bounded 1 MiB impact report separately
 from the existing 16 KiB resume fields. Cassy manages `qa_impact`; public task updates cannot replace or clear
 it. A new delivery head refreshes the snapshot.
 
-Independent QA dispatch includes a journey table with invariant statements,
-read-back checks and generated evidence requirements. An explicit QA request
-before park computes the same snapshot. Registry journeys can trigger independent
-QA even when their files are outside the configured UI/API path lists. Missing or
-malformed impact inputs produce a warning and leave the existing dispatch rules
-in force; impact collection itself never refuses a delivery.
+A QA task's brief includes a journey table with invariant statements,
+read-back checks and generated evidence requirements. Missing or malformed
+impact inputs produce a warning; impact collection itself never refuses a
+delivery.
 
 When a YAML registry exists and the snapshot lists live journeys, an approved
 `qa_record` requires a ledger row for **each** live journey. Rejections remain

@@ -35,8 +35,8 @@ Options:
   --next-version      print the version and draft path, change nothing
   --no-watch          compatible alias; reminders are armed automatically
   --dry-run           prepare and commit locally; no push, no PR
-  --merge-main        merge a newer main into a prepared release branch; by
-                      default it keeps its cut and merges only on a conflict
+  --merge-main        merge a newer main into a prepared release branch; from
+                      main the default rebuilds the release on the newer main
 EOF
 }
 
@@ -174,7 +174,8 @@ our_conflict_draft=""
 # cas-3211: a prepared branch keeps the main commit it was cut from, the commit
 # release PR admission checks. Merging a newer main would wait on that commit's
 # main CI again, so it merges only on a conflict with main (another release
-# landed) or with --merge-main.
+# landed) or with --merge-main. A cut from main never gets here with a branch
+# main has moved past: enter_release_worktree rebuilds it first (cas-5662).
 sync_with_base() {
     local merge_base merge_base_version file conflicted=() other=() scratch
     if git merge-base --is-ancestor "$remote/$base" HEAD; then
@@ -533,11 +534,18 @@ query($owner: String!, $name: String!, $number: Int!) {
     else null end)}'
 }
 
+# A branch rebuilt on newer main replaces the stale one it had published, so
+# the push leases exactly that remote tip instead of failing as non-fast-forward.
 publish_branch() {
-    git push --quiet "$remote" "HEAD:refs/heads/$branch"
+    if [[ -n "$replaced_remote_tip" ]]; then
+        git push --quiet --force-with-lease="refs/heads/$branch:$replaced_remote_tip" "$remote" "HEAD:refs/heads/$branch"
+    else
+        git push --quiet "$remote" "HEAD:refs/heads/$branch"
+    fi
 }
 
 release_worktree=""
+replaced_remote_tip=""
 carried_files=()
 
 say_left_in_place() {
@@ -552,12 +560,22 @@ say_left_in_place() {
 # branch. Untracked release docs and a pending CODEMAP refresh in the invoking
 # checkout ride the release commit, exactly as they did when it switched branch.
 enter_release_worktree() {
-    local parent file
+    local parent file old_base
     parent="$(git rev-parse --path-format=absolute --git-common-dir)/release-worktrees"
     mkdir -p "$parent"
     release_worktree="$(mktemp -d "$parent/XXXXXX")"
     if git show-ref --verify --quiet "refs/heads/$branch"; then
-        git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
+        if [[ "$merge_main" != true ]] && ! git merge-base --is-ancestor "$main_sha" "refs/heads/$branch"; then
+            # cas-5662: admission checks the main commit the release was cut from.
+            # A branch cut before main moved keeps an old base, possibly one whose
+            # main CI never finished, so rebuild it on main and update the same PR.
+            old_base="$(git merge-base "refs/heads/$branch" "$main_sha" || true)"
+            say "$branch was cut from main ${old_base:0:10}, not $remote/main ${main_sha:0:10}; rebuilding it on $remote/main and updating its PR"
+            replaced_remote_tip="$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)"
+            git -c core.hooksPath=/dev/null worktree add --quiet -B "$branch" "$release_worktree" "$main_sha"
+        else
+            git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
+        fi
     else
         git -c core.hooksPath=/dev/null worktree add --quiet -b "$branch" "$release_worktree" "$main_sha"
     fi

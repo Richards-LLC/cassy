@@ -1406,6 +1406,25 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
                                 for selection in selections), label)
             self.assertFalse(self.gh_expr(step.get('if', 'true'), {**base, 'steps.heavy.outputs.adopted': 'true'}), label)
 
+    def test_heavy_slot_clears_its_incremental_cache_after_a_compiler_panic_cas_7cc4(self):
+        steps = self.ci()['jobs']['suite-archive-heavy']['steps']
+        names = [step.get('name') for step in steps]
+        clear = steps[names.index('Clear the incremental cache after a compiler panic')]
+        self.assertGreater(names.index(clear['name']), names.index('Build full suite archive'))
+        self.assertTrue(self.gh_expr(clear['if'], {'steps.build.outcome': 'failure'}))
+        self.assertFalse(self.gh_expr(clear['if'], {'steps.build.outcome': 'skipped'}))
+        for log, cleared in (('error: internal compiler error: encountered incremental compilation error with x', True),
+                             ('error[E0382]: borrow of moved value', False)):
+            with self.subTest(log=log):
+                target = self.root / 'cargo-target'
+                (target / 'debug/incremental').mkdir(parents=True, exist_ok=True)
+                (self.root / 'target/suite-build').mkdir(parents=True, exist_ok=True)
+                (self.root / 'target/suite-build/build.log').write_text(log)
+                result = self.run_body(clear['run'], {'CARGO_TARGET_DIR': str(target)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(not (target / 'debug/incremental').exists(), cleared)
+                self.assertEqual('incremental cache cleared after a compiler panic' in result.stdout, cleared)
+
     @unittest.skipUnless(sys.platform == 'linux', 'installer only runs on Linux')
     def test_self_hosted_nextest_installs_do_not_touch_the_shared_bin(self):
         installer = Path('scripts/install-cassy-actions-nextest.sh')

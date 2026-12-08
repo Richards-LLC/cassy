@@ -1,3 +1,0 @@
-### Fixed — Workspace guard
-
-- **Grok and other harness tools meet the workspace guard** — Was: the PreToolUse guard judged a call by Claude's tool names only, so a Grok worker's `write` and `run_terminal_command` passed unchecked and created files outside its worktree. Now: Grok (`write`, `search_replace`, `run_terminal_command`, `monitor`), Antigravity (`write_file`, `edit_file`, `run_command`) and Codex `exec_command` calls are judged as the Claude `Write`, `Edit` and `Bash` calls they are, and any other tool that carries a command or a path is judged the same way instead of skipped; read-only and MCP tools are unchanged.

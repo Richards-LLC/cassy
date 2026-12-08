@@ -1,3 +1,0 @@
-### Changed — Claude Code tool loading
-
-- **Core Cassy tools load without a search step** — Was: Claude Code started `task`, `memory`, `search` and `coordination` deferred, so every session ran a ToolSearch call before its first Cassy call and `CLAUDE.md` carried a bootstrap line to say so. Now: the MCP server marks those four tools (plus `factory` for a supervisor) always loaded, the first request carries them (about 6k tokens, against about 20k to load the whole server), and every other Cassy tool stays deferred. The managed `CLAUDE.md` block is only the `@AGENTS.md` import; `cas update` rewrites existing blocks.

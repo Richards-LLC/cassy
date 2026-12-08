@@ -3522,6 +3522,56 @@ bug_families:
     statement: Every required journey has its own PASS capture bound to the candidate build, original run time and passing native test result; shell captures cannot stand for paired protocol states.
     tasks: [cas-1c43]
     journeys: [FACTORY-QA-RECEIPT, HUB-J4, HUB-J5, HUB-J13, HUB-J26]
+  cas-6a77:
+    title: Commander paints colours outside the theme, so an applied theme leaves the unread badge and machine avatars behind
+    tasks: [cas-6a77]
+    journeys: [HUB-J8]
+  codex-account-hook-convergence:
+    title: Existing Codex account hooks converge before worker launch
+    statement: Selected integrated accounts receive missing lifecycle handlers before trust registration, preserving custom hook definitions and positions without trusting them; project layers retain tool hooks only.
+    tasks: [cas-a641]
+    journeys: [FACTORY-SPAWN]
+  composer-controls-overlap-narrow-pane:
+    title: The conversation composer's attach and voice buttons overlap when the thread pane is narrow
+    tasks: [cas-d289]
+    invariants: [HUB-J27-RELOAD-PROOF]
+    journeys: [HUB-J27]
+  conversation-list-place-keeps-confirmation:
+    title: The conversation list restores its saved place only when it has not already been scrolled
+    statement: >-
+      A list rebuilt after the back tap puts the operator's saved scroll position
+      back on its first frame. A list that End session's confirmation already
+      scrolled into view keeps that place and adopts it as the saved one, so the
+      Cancel and End session buttons stay whole in the viewport.
+    tasks: [cas-a6dff]
+    journeys: [HUB-J16]
+  pane-mirror-unreceived-wake-loop:
+    title: An unreceived Commander copy of a pane reply never wakes the supervisor into the next reply
+    tasks: [cas-6d29]
+    invariants: [HUB-J5-SELECTED-REPLY-RECOVERY]
+    journeys: [FACTORY-SUPERVISE, HUB-J5]
+  spawn-behind-epic-lane:
+    title: A live epic lane that trails trunk still staffs its own tasks
+    statement: >-
+      A task pinned to a live epic lane spawns on that lane however many commits
+      trunk is ahead, and the spawn receipt names the gap. Only a deleted lane or a
+      retired epic's lane refuses or retargets the task, so a refresh task or a new
+      child never needs a temporary retarget to trunk.
+    found: "2026-12-07"
+    tasks: [cas-acf9]
+    fixed_by: [cas-acf9]
+    journeys: [FACTORY-SPAWN]
+  stale-park-revision:
+    title: A parked task crosses a consumed Cloud cursor without overwriting a competing lifecycle decision
+    statement: >-
+      A rejected parked task revision gets one full scoped reconciliation attempt. Foreign
+      notes survive, a safe local park is delivered in the same sync, and an
+      independent merge owner reads its parked branch. Same-delivery close, review
+      or hold decisions and Cloud body edits survive. Different anchors, newer
+      cycles, explicit rework or missing rows stay visible without blind retries
+      or endless full pulls.
+    tasks: [cas-6c8b]
+    journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

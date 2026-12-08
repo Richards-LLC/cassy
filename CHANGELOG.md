@@ -7,6 +7,222 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.84.0] - 2026-12-08
+
+### Fixed — Search
+
+- **`search action=grep` no longer returns copies from `.git`** — Was: the grep walk entered `.git`, so leftover merge scratch trees under `.git/cas-merge/` duplicated the source and filled the result limit before the real file appeared. Now: grep skips `.git` like ripgrep does, unless the caller's glob names a `.git` path.
+
+### Fixed — Text audit
+
+- **The text-ablation leak audit no longer mistakes a quoted `>` for a redirect** — Was: `rg 'x>y' AGENTS.md` read the pattern as a redirect operator and dropped AGENTS.md, so the audit reported the prompt-loaded file as never opened. Now: only a bare operator token is a redirect, so a quoted pattern containing `>` keeps its file operands and the read is counted.
+- **The text-ablation leak audit counts a file as opened only when a command reads it** — Was: any existing file named by a shell token counted as opened, so `rg --files -g 'AGENTS.md'` labelled AGENTS.md opened and prompt-only versus actually-opened evidence was wrong. Now: only the file operands of cat, sed, head, tail, rg or grep with a pattern, and Read calls, count as opened; listings, option values such as `-g` globs and redirect targets do not, and a file named by a command the audit cannot classify is listed as `unresolved_text` instead of being claimed.
+
+### Fixed — Batch QA
+
+- **A production walk's own receipt reaches the verifier** — Was: a walk's receipt names the deliveries it walked, so the verifier's list of receipts for the walk task came back empty and the walk was rejected for a receipt the supervisor had recorded. Now: the list also holds the receipts backed by the ledger the walk task published.
+- **A production walk's journey evidence has one rule** — Was: the `PRODUCTION_BATCH_QA_REQUIRED` refusal demanded a per-journey `runVisualQa` sweep that cannot reach live hub states, while the ledger check accepted native journey captures, and the verifier held walks to the refusal's wording and rejected them. Now: the refusal, `cas qa ledger check` and the verifier's walk review carry the same rule, `walk_journey_evidence=native_or_sweep` (native journey-eval captures or the journey's own sweep), and the verifier reads the batch receipts the supervisor records after the worker's checklist.
+- **The production walk check refuses what the receipt refuses** — Was: `cas qa ledger check --task` approved a production walk ledger that recorded a FAIL cell beside its PASS rows, or that dropped its `build:` line, and the batch receipt then refused it. Now: the check returns the same refusal (`QA_BATCH_LEDGER_FAIL_CELLS`, `PRODUCTION_BATCH_QA_BUILD_MISMATCH`) before the ledger is published.
+- **The pre-merge verifier no longer asks for a visual bundle the production walk supplies after approval** — Was: a rendered-surface delivery to a branch whose merge gate demands a production walk (`PRODUCTION_BATCH_QA_REQUIRED`) reached the verifier with `visual_evidence_present=false` and no waiver, so it returned a supervisor question for a bundle that cannot exist until the merge candidate is approved. Now: the verifier input carries `production_walk_owns_visual_evidence` when that gate scopes the delivery, the verifier treats the post-approval walk as the evidence and says so in its verdict, and a delivery to a branch without the gate still owes the bundle or a waiver.
+- **Every rendered delivery with no affected main journey keeps its own changed-state cell in a production walk** — Was: a production batch receipt accepted any one PASS row on the base sweep for the whole batch, so a rendered delivery that selected no rendered journey could be receipted while its own cell stayed not exercised, and an unrelated PASS or another journey's evidence covered for it. Now: the refusal, `cas qa ledger check` and the verifier's walk review name each such delivery as `walk_fallbacks=<task ids>`, and the receipt requires a PASS row whose id is that task id, citing a capture of the base sweep.
+
+### Fixed — Coordination
+
+- **`peer_transcript` reads a Codex or Grok supervisor's own transcript** — Was: a worker asking for its own Codex or Grok supervisor, and a daemon answering a peer query for one, looked in Claude's transcript folders and answered "supervisor transcript is unavailable". Now: the lookup follows the harness the supervisor registered under, and a transcript is returned only when its session id names that supervisor's session, never on a shared working directory alone.
+- **A worker can read its own supervisor's transcript with `peer_transcript`** — Was: every worker call failed with "registered supervisor required", even for the supervisor that spawned it. Now: a worker names its supervisor (or `supervisor`) and gets the same redacted, 8 KB-capped excerpt back at once, for that supervisor's current session only. Any other supervisor, another session, or a caller that is neither worker nor supervisor is refused with `INVALID_REQUEST` (was `INVALID_PARAMS`).
+- **`peer_transcript` skips Claude Code's API-request records** — Was: since Claude Code 2.1.300 each session transcript also holds `api-request`, `api-request-shape` and `api-request-blob` records (system prompt, tool schemas, replayed messages, up to 40 KB each), so a query that matched a tool name or CLAUDE.md text returned mostly schema and cut the real conversation hit off at the 8 KB reply limit. Now: those records are dropped before the regex runs, so the reply holds only conversation records.
+- **`peer_transcript` returns only conversation from Claude Code sessions** — Was: a query could match Claude Code's other record types (`attachment` holding loaded CLAUDE.md and memory files, `system`, bookkeeping) and fill the 8 KB reply with text nobody said; the previous fix hid only `api-request*` records. Now: only `user` (prompts and tool results) and `assistant` records are searched, so any other record type stays out. Codex and Grok transcripts are unchanged.
+
+### Fixed — Worker status
+
+- **A recoverable Codex error no longer ends the turn** — Was: any Codex `error` record counted as the turn's end, so later output from the same turn was ignored and the worker showed as stalled. Now: only a budget or fatal-refusal error ends the turn, including an error record too long to hold in memory, which is classified by reading it in bounded blocks; `task_complete` and `turn_aborted` still end it.
+- **Another turn's late records no longer count for the latest turn** — Was: a reaction or completion with a different turn id, appended after the latest start, was shown as that turn's. Now: records naming another turn are skipped; records without a turn id keep the positional rule.
+- **Liveness keeps the first record of an aligned tail** — Was: a 256 KiB tail that began exactly on a line boundary lost its first record. Now: that record is kept; only a line the window actually cut is dropped.
+- **Long Codex turns keep their start** — Was: once a Codex turn's rollout grew past 256 KiB after its start, `worker_status` showed "harness turn: unobserved". Now: the latest turn's real start is found at any rollout size, and a completed turn is never shown as current.
+
+### Added — Usage
+
+- **Antigravity subscription usage** — Was: `cas limits`, `cas accounts list` and Commander's Accounts showed only Claude and Codex usage. Now: all three list Antigravity with one row per model group and window (used percent and reset time), read from the official `agy usage --json` through the usage cache with a 3-second limit. A missing `agy`, a signed-out or API-key login, or a timeout shows a plain unavailable row and leaves the other providers untouched.
+
+### Fixed — MCP proxy
+
+- **`cas mcp add` and `proxy_add` refuse a flag or URL scheme as the command** — Was: `cas mcp add serve --help` read `--help` as the server's command and registered it, so a probe that ran help on each subcommand left 19 upstreams (command `--help`, or `https --help`) that failed to spawn and kept preflight degraded. Now: both refuse a stdio command that is a flag or URL scheme and say what to pass instead, and `cas serve` removes any such entries already in `.cas/proxy.toml` or the user proxy config at startup, leaving every other server as written.
+
+### Fixed — QA
+
+- **The QA impact gate blames the right file for a validation problem** — Was: a validation problem was traced to a bug family file by parsing its subject text, so a journey whose id spelled `bug_families.<key>` was blamed on that family file and its journeys.yaml warning disappeared. Now: validation records which bug family a problem came from, and the warning names journeys.yaml or the family file by that record alone.
+
+### Fixed — Task start
+
+- **Returned delivery start refusal always names the adoption route** — Was: when the receiving worker already had its own branch for the task, the refusal told it to `git switch` onto that branch, which can sit behind the reviewed delivery. Now: whenever the delivery is recorded on another worker's branch, the refusal names `task action=transfer adopt_branch=true`, which keeps the reviewed tip.
+
+### Fixed — Error recovery hints
+
+- **Skill-not-found hint lists every skill** — Was: the hint pointed at `skill action=list`, which shows only enabled skills. Now: it points at `skill action=list_all`, which also covers disabled, file-based and shipped skills. The relationship-not-found hint is gone because no tool shows relationship IDs.
+
+### Fixed — CLI errors
+
+- **Error suggestions name commands that exist** — Was: a not-found, bad-status or dependency-cycle error told you to run `cas search`, `cas show`, `cas task list`, `cas task dep tree` and other CLI commands that do not exist, and the doc-identifier lint skipped single-quoted recipes in runtime strings so it never noticed. Now: each suggestion names the real `mcp__cas__*` call, and the lint checks quoted `'cas …'` recipes in runtime strings too.
+
+### Changed — Claude Code tool loading
+
+- **Core Cassy tools load without a search step** — Was: Claude Code started `task`, `memory`, `search` and `coordination` deferred, so every session ran a ToolSearch call before its first Cassy call and `CLAUDE.md` carried a bootstrap line to say so. Now: the MCP server marks those four tools (plus `factory` for a supervisor) always loaded, the first request carries them (about 6k tokens, against about 20k to load the whole server), and every other Cassy tool stays deferred. The managed `CLAUDE.md` block is only the `@AGENTS.md` import; `cas update` rewrites existing blocks.
+
+### Fixed — Commander
+
+- **Shell-mode journey no longer flakes on slow runners** — Was: the HUB-J27 test pressed Enter before the header was Live, so nothing was sent. Now: it waits for Live first.
+- **A Commander `!` shell command no longer makes an idle Claude session read busy** — Was: the bash input and output records Claude writes after a `!` command counted as a new model turn, so the earlier completion was discarded and a second `!` command (or a slash control) was refused or queued until an unrelated turn finished. Now: both bash records are skipped like slash-command records, so the session stays idle after a shell command, while a genuine later user message still reads busy.
+- **The machine name and loaded version stay on the conversation header on a narrow desktop** — Was: with the context rail open between about 850 and 1024 px wide, the conversation header's buttons left the identity almost no room, so the machine name drew at nothing and the loaded-version pill spilled over the buttons. Now: a thread pane under 30rem puts the buttons on their own row under the identity, and a header still too tight for the model, machine and version steps the model aside (still read by screen readers, as on a phone), so the machine ellipsises beside the version pill, in light and dark.
+- **A first agent theme can be reverted at once** — Was: when an agent's theme was the only one in history, the header chip had no Revert and Appearance disabled it, so the one-step undo was missing on first use. Now: Revert is there and returns the default look; the default alone still has nothing to go back to.
+- **The unread badge and the no-harness monogram follow the theme** — Was: a project card's unread count stayed lilac, and each machine's avatar kept its own fixed hue, while the applied theme's action colour was blue; code-frame syntax and the release firework also painted fixed colours. Now: the badge and the monogram a conversation shows when it has no harness paint with the theme's action colour and its readable on-action text; provider avatars (harness marks) stay on the neutral themed disc so each harness's own brand colour stays legible; machines are told apart by name and initial; and code-frame syntax and the firework take their colours from theme roles. `--accent`, `--accent-fg`, `--accent-soft` and the per-machine hue classes are gone, and `npm run lint:colours` plus stylelint refuse a raw colour or a retired token outside `tokens.css`.
+
+- **Code-frame syntax and the release firework repaint with the theme** — Was: syntax strings and literals and the firework sparks painted the fixed status colours (green, amber, red), so no theme could change them. Now: syntax keywords, strings, literals and comments and every firework spark derive from the link, action, ink and ink2 roles a theme writes, and a lint that traces each colour token back to a role refuses a decorative surface that paints a status colour.
+- **Reference links in the quality sheet follow the theme** — Was: they kept the
+  browser's default blue. Now: they take the row's ink.
+- **End session no longer clips after coming back to the list** — Was: ending a session right after returning to the conversation list could scroll its Cancel and End session buttons out of view when the list restored its saved place. Now: a list already scrolled to its confirmation keeps that place.
+- **A pairing link opens under the address the browser reports** — Was: an origin typed as `https://PHONE.example:443` was stored and linked as typed, so the browser, which reports `https://phone.example`, could not pair with it. Now: the hub mints every pairing under the browser's own spelling (lowercase host, default port dropped), for `cas hub pair` and Commander's pairing dialog alike.
+- **The composer's buttons no longer overlap on a narrow desktop** — Was: with the context rail open at about 850 px wide, the conversation composer's controls did not fit in one row, so the voice button slid over the attach button. Now: the controls wrap onto their own row under the message field, with room for each, in light and dark.
+- **The pairing QR code stays black on white under any theme** — Was: the QR's paper and ink were named colours that the themeable-Commander colour lint refuses, and its card drew a literal border. Now: the QR pins the light colour scheme and paints system Canvas on CanvasText, so no theme or scheme can invert it, and the card's border follows the theme's line style.
+
+### Fixed — Factory
+
+- **Workers and the pre-merge verifier fall back when a ChatGPT Codex account lacks the stock model** — Was: a ChatGPT-account Codex home whose model list omitted `gpt-6.1-sol` refused every default `spawn_workers`, and the daemon verifier exited 1 with "model is not supported". Now: a registry-default model falls back to the next listed model (`gpt-6-sol`, then `gpt-5.6-sol`), the verifier does the same and falls through to Claude when none is listed, and the receipt or verifier notice names the model it replaced; an explicitly chosen model still refuses.
+- **Unreceived pane copies stop waking the supervisor** — Was: with no Commander device receiving, each supervisor reply left an unreceived Commander copy, and five minutes later (or fifteen after a forward) the delivery watchdog woke the supervisor into the next reply and the next copy. Now: a copy of a pane reply raises no notice when it expires, and the five-minute alert covers only copies a Commander connection selected, for asks, blockers and answers to a paired device's own message. Answers to questions typed in the pane stay quiet.
+- **The automatic verifier moves to the next Claude account when one hits its weekly or 5-hour limit** — Was: the failover only recognised a refusal line that began with older Claude wording ("You've hit your limit" or "usage limit"), so a "weekly limit" or "5-hour limit" refusal surfaced as a plain verifier failure and the next account was never tried. Now: the failover follows the usage-limit marker Claude Code writes into the run's own session transcript, whatever wording it prints, and falls back to the printed line only when that line opens with a "you've hit your … limit" refusal. A transient 429 and a line that merely mentions the phrase keep their account.
+- **Every spawn path reports how far an epic lane trails trunk** — Was: only the MCP spawn request named `SPAWN BASE BEHIND` and its commit count; a spawn provisioned directly, or a behind lane the spawn then refreshed, named SHAs but no gap. Now: provisioning raises the same notice, counted before any refresh moves the lane, through the one shared helper.
+- **A task on an epic lane that trails trunk now spawns** — Was: a spawn refused a task pinned to its epic lane with `SPAWN_TARGET_STALE` once trunk was more than one commit ahead of the lane, and retargeted an empty lane's task to trunk, so a refresh task or a fresh child needed a temporary retarget to trunk that could ship epic work there. Now: only a deleted lane or a retired epic's lane is refused or moved; a live lane spawns as it is, and the spawn receipt reports how many commits it is behind trunk.
+- **A long successful shell result in a Claude pane keeps its end** — Was: the shell output cap gave a Claude pane `BASH_MAX_OUTPUT_LENGTH`, which on Claude Code 2.1.339 turns a successful result over the cap into its first 2 KB and a file path, and a failing one into 5,000 characters from each end of only its first 16,000, dropping the rest without a count. Now: a Claude pane gets no such limit. Its PostToolUse hook shortens a successful Bash result over `factory.tool_output_tokens` (default 4000) to its first and last halves around an omitted-token count, as a Codex pane's `tool_output_token_limit` already does; a result Claude has saved to a file (over 30,000 characters) keeps Claude's preview and path, and a failing command's 10,000-character excerpt now comes from the first 30,000 characters instead of 16,000. Measured on Claude Code 2.1.339 and Codex 0.174.0.
+- **`worker_status` lists live workers first** — Was: the default view printed dead rows, supervisors and peers ahead of the roster and cut the output at its size limit, so a factory with many dead rows showed no live worker at all (only `summary_mode` and `full` did). Now: every live worker and its task print directly under the scope header and are never cut; dead rows collapse to one `Not live (N)` line below them, and only the context after the roster stays bounded.
+
+### Fixed — Usage limits
+
+- **Grok usage-limit notice and `cas limits` row** — Was: a usage-limit report for a Grok worker failed with "unsupported usage-limit provider", and `cas limits` said nothing about Grok. Now: the supervisor's notice names the worker and its held tasks and says "reset time unavailable (not reported by Grok)", and `cas limits` lists Grok as unavailable with the same reason, because Grok prints plan usage only from its background service, which Cassy's workers do not use.
+
+### Fixed — CI audit
+
+- **`cas ci audit` blames the right job for a slow run** — Was: any job that finished earlier counted as a dependency, so parallel test shards looked like a chain and a 7-minute build was named as the cause of a 110-minute lane run. Now: dependencies come only from the workflow's `needs`, sibling shards stay parallel, and the path line reports queue time apart from run time.
+
+### Changed — Agent themes
+
+- **A theme no longer has to read on five machine hues** — Was: the solver also required on-action text to read on five fixed machine accent colours, which no screen painted any more. Now: the solver, the vocabulary it returns to agents and `design-tokens.json` drop that measurement, so action fills are solved against the field and foreground pairs only.
+
+### Fixed — Cloud sync
+
+- **Pull receipt keeps the task transition beside a memory-fold warning** — Was: a pull with folded memory conflicts and no errors printed only the fold warning, so the task status change the team pull recorded vanished from the non-verbose receipt. Now: the transition line prints right after the warning.
+- **A team-linked sync reports the task status change it applied** — Was: when a team pull cancelled, closed or held a task, the final `cas cloud sync` receipt, human and JSON, omitted the status change although the task had changed. Now: the combined receipt carries the team's task status transition, joined to any personal one.
+- **A stale park can reach the merge owner in one sync** — Parked task revision rejections request one full scoped pull even when its cursor already consumed the Cloud row. Sync replays the park and notes over Cloud's current fields, or adopts a close, review or hold for the same delivery and reports it as an applied pull with its status change, then retries the reconciled payload. Different delivery anchors, newer cycles and explicit rework stay visible as conflicts; missing or unreconciled rows keep their task IDs and recovery commands in subsequent pull results.
+- **A peer's park keeps the lead's work-target edit whichever clock is newer** — Was: when a peer parked a delivery in the same minute the lead edited its work target, and the peer's row carried the newer clock, the lead took the peer's row wholesale and lost the target and its pinned setting. Now: the park lands on the lead with the lead's target correction kept, in either clock order.
+
+### Fixed — Codex worker spawn
+
+- **The code-mode host check finds Codex 0.174.0's npm host** — Was: Codex 0.174.0 from npm keeps its platform package inside the `@openai/codex` package's own `node_modules`, so the check found no host and allowed the spawn unchecked. Now: it looks where Codex itself resolves the package (nested first, then the sibling layout), picks this machine's platform, and refuses a spawn when that host never starts.
+- **A Codex spawn refusal on macOS names the real cause** — Was: after a Homebrew upgrade to Codex 0.174.0, every Codex spawn was refused because "the code-mode host did not start within 2s", and the suggested `brew reinstall --cask codex` changed nothing. Now: when the host is still flagged as downloaded (`com.apple.quarantine`), the refusal says macOS Gatekeeper is holding its first launch, explains that clearing the flag alone does not release a held path and that a reinstall puts the flag back, and lists how to release it.
+- **The code-mode host check works for npm installs** — Was: with Codex installed from npm (Linux), the check found no host and checked nothing. Now: it finds the host in Codex's platform package and refuses a spawn when that host never starts.
+
+### Added — Commander
+
+- **A check names every component that ignores a theme** — Was: nothing proved a
+  theme reached every component, so the unread badge stayed lilac under a blue
+  theme. Now: the journey lane renders each Commander view under an extreme theme,
+  in light and dark, and fails naming the selector of any element that keeps its
+  colour, fill, border, radius or shadow. The status colours, provider marks,
+  transcript colours and swatches are the only exceptions, each with its reason
+  in `hub-web/theme-probe-allowlist.json`.
+- **A theme can give each component its own look, sprites and motion** — Was: a
+  theme set colours and shape for the whole page and could only restyle a part
+  with the same knobs. Now: any of the thirty-four parts can carry a skin of its
+  own: colours, a gradient or pattern fill, images the theme ships (corners,
+  edge art, a mascot, a seal, a cursor) and named moments (appear, idle, hover,
+  press, new message, success) with keyframes the theme defines. Sprites stay
+  inside the theme and are size-capped, text must stay readable on the skin, and
+  reduced motion and the new per-device Calm switch in Appearance turn motion
+  into a quiet fade. A skin Commander cannot use is dropped and the part keeps
+  the theme's global look.
+- **Scenes respond to activity safely** — A fixed hub wrapper confines scene navigation to its ticketed document. Scenes can react to anonymous merge and needs-you signals alongside local daylight; foreign navigation and forged window heartbeats cannot retain a scene.
+
+### Fixed — Codex conformance parity
+
+- **Current receipt evidence** — Renew the Linux Codex conformance receipt with its observed failures, align instruction and MCP support with its passing checks, and report interruption coverage as an owned evidence gap.
+
+### Fixed — Quality ledger
+
+- **A recovered wake keeps its task** — Was: replaying a retired agent's old turns wrote the notice detail without the task the original turn was recorded under, so its spend moved to "(no task)" in the ledger report. Now: the detail row keeps the original turn's task.
+
+### Fixed — Hooks
+
+- **The PreToolUse guard answers its own failures with a deny on Claude Code and Grok** — Was: when `cas hook PreToolUse` could not read its input (empty or garbled stdin), it exited non-zero with no reply, so the tool ran on any Claude Code or Grok that did not honor `onFailure: block`; `onFailure` never covers an exit-0 reply the harness cannot parse, which both read as allow. Now: any failure inside the guard returns a well-formed deny reply (H-01) on every harness, the same as the Codex route already did, so denial no longer depends on the harness version.
+- **A failing PreToolUse guard now denies the tool on Claude Code, Grok and Codex** — Was: Cassy's guard handler (`cas hook PreToolUse`) carried no failure policy, so a crash, a missing `cas`, an unreadable reply or a timeout let the tool run on every harness, and workers launched with bypassed permissions had no other guard; the Claude and Grok timeout (written in milliseconds into a seconds field) meant a hung guard was waited on for about 2000 seconds. Now: the guard is written with `"onFailure": "block"` in `.claude/settings.json` (Claude Code and Grok), the factory per-role settings and `.codex/hooks.json` (honored by Codex 0.173+, ignored by older Codex; Cassy computes the trust hash from the `codex --version` the worker itself will run, and refuses a Codex launch whose version it cannot read instead of guessing), with a 120-second budget in seconds on all three; observational hooks keep each harness's fail-open default. Existing projects pick it up on the next `cas update`.
+
+### Fixed — Codex account lifecycle hooks
+
+- **Refresh lifecycle hooks before launch** — Existing integrated Codex accounts receive missing lifecycle hooks when a worker starts or a project is integrated. Cassy preserves custom handlers and registers trust against the resulting account configuration, restoring per-prompt context delivery through UserPromptSubmit.
+- **Record native Codex hook support** — The harness parity table marks UserPromptSubmit and PostToolUse supported, backed by native firing evidence and their context-delivery regression.
+
+### Fixed — Fixy sync
+
+- **A Fixy Draft held out of ready can no longer be assigned to or started by a factory worker** — Was: sync blocked a Draft item's task and kept it out of ready, but a fresh worker could still be assigned it and start it. Now: assignment and start refuse a task carrying the Draft hold, and the worker is told to move the Fixy item out of Draft and run `cas fixy sync`.
+- **Fixy sync recognises a custom Draft or Done status whose ID differs in letter case** — Was: an item status of `S-DRAFT` against a workspace status `s-draft` was not recognised, so sync created an ordinary ready task and did not skip a Done item. Now: custom status IDs compare without regard to letter case.
+- **A Fixy Draft task stays out of `task ready` even with an open blocker** — Was: a Draft-held task that also had an open `blocks` dependency still appeared in `task ready`. Now: the `fixy-draft` hold keeps it out whatever its dependencies say, until sync lifts it.
+
+### Fixed — Merge gate
+
+- **A reverted executable bit is no longer re-accepted by the ordinary-anchor fallback** — Was: when a delivery changed text and its executable mode and the target later restored the old mode while keeping the delivered text (also after a rename), the first check dropped the path but the fallback re-walked line ownership alone and returned Superseded, so the close gate accepted a delivery whose executable effect was gone. Now: the fallback holds the delivered mode at the path the walk resolved to, so the path stays dropped until the mode is restored.
+
+### Fixed — Peer supervisors
+
+- **A raw GitHub merge of another team member's PR now needs the operator's decision** — Was: the ownership guard ran only for a merge that named its task, and the supervisor's raw `gh pr merge` returned early when no peer ask was open, so another user's PR merged without the operator. Now: every raw merge resolves its PR to the delivery it carries (by recorded PR number or head branch, within the repository being merged), whether or not an ask is open, and refuses until the operator records a decision for that delivery's epic.
+
+### Fixed — Codex interruption conformance
+
+- **Record current native interruption proof** — Codex 0.174.0 interrupts now cite a passing current receipt, captured from a live urgent turn cancellation and resume that preserved approval settings and the working directory. The receipt retains its other failures and uncovered checks.
+
+### Added — Commander themes
+
+- **A theme can restyle everything beyond colour** — Was: a theme set colours, three corner radii, a shadow and a motion pace; type, spacing, borders and icon weight were fixed in the component CSS. Now: a theme's `surface` sets 23 knobs (corner radii including the pill, border width, rule and style, focus ring, type scale, leading, tracking, weights and the interface, mono and display faces, density, raised and control shadows, chrome and reveal motion, icon stroke), and `parts` overrides them on 30 named components such as the unread badge, status chip and composer. `hub-web/surface-tokens.json` is the one table, and the `theme` tool lists it for agents.
+- **Theme guardrails refuse only what breaks Commander** — Was: radius and shadow had narrow bounds and nothing else could be set. Now: a value is refused only when text would stop being readable (scale under 0.92, weights outside 300 to 900), a control would stop being tappable (density, 28px and 44px floors), the focus ring would vanish, or a symbol font would replace words. Square corners, dashed borders, hard shadows and monospace interfaces pass.
+- **New literal sizes, fonts, spacing, borders and durations in component CSS fail the build** — Was: component CSS carried literal values that no theme could reach. Now: `npm run lint:surface`, stylelint and the markup lint refuse them, with a named, counted allowlist for exceptions such as CSS triangles and 16px input floors.
+
+### Fixed — CI
+
+- **Suite archive build survives the cas compile** — Was: the hosted suite archive build died with "The runner has received a shutdown signal" (exit 143) when the one `cas` compile peaked at 13-15 GB on a 16 GB runner; three kills in two days, each a manual rerun. Now: the job adds a 16 GB swapfile before compiling, so that compile pages out instead of killing the runner.
+
+### Fixed — Themes
+
+- **`theme preview` now measures a sprite behind the text of parts the specimen does not show** — Was: a skin's sprite on the toast, a sheet, an empty state, a dialog or another part outside the default specimen's rendered check was never photographed where its text appears, so a cover sprite that hid the toast's message passed preview and was applied. Now: preview also measures the view that shows each such part, and refuses `render_unreadable` naming that view (`the toast view (desktop, dark)`), with the themed shot kept beside the captures. A preview saved by an earlier build, which measured the specimen alone, is measured again instead of reused.
+
+### Fixed — Harness parity live evidence
+
+- **Mark observed Grok Stop and UserPromptSubmit supported** — Live Grok Build worker sessions fired both hooks; the parity table cites the settings configuration test with that firing evidence.
+- **Mark Claude delivery_loop supported** — Tonight's Claude park + automatic verifier dispatches (cas-6582, cas-bdd1) flip `delivery_loop_park_and_verifier` to pass in the Claude conformance receipt.
+
+### Added — Factory
+
+- **Harness parity is checked, not assumed** — Was: nothing recorded which Cassy features work on which worker harness, so a guard that knew only Claude's tool names or a hook Codex never fires shipped unnoticed. Now: one typed table in `crates/cas-pty/src/parity.rs` gives every feature a cell for Claude Code, Codex and Grok, naming the test or conformance check that proves it or the task that owns the gap; CI fails on a missing cell or on evidence that does not exist, and `cas factory preflight` prints each harness's gaps.
+
+### Fixed — Commander themes
+
+- **An operator revert holds the theme** — Was: reverting to the previous theme or the default from Commander changed the look but left mood themes free to replace it, so a supervisor's mood could overwrite the operator's manual choice. Now: an operator revert holds the theme like any other pick until they hand control back; an agent's revert leaves ownership as it was.
+
+### Fixed — Commander under a theme
+
+- **Native controls follow the theme** — Was: radios, checkboxes and progress bars outside the launch sheet painted the browser's own blue under every theme. Now: every native control takes the theme's action colour.
+- **One-weight display faces stay crisp** — Was: a theme whose display face has a single weight (a poster face) had its titles smeared by a synthetic bold. Now: the list title, the brand, the empty-state headline and the connecting title draw the face as cut.
+- **A row's state word keeps its distance** — Was: under a monospace face or a tight density, a list row read "patient-pelican-9needs you". Now: the state word keeps a gap that scales with the type.
+- **The empty-state headline balances** — Was: a wide face left one word alone on the second line. Now: the two lines are balanced.
+- **The tab bar clears its own corner** — Was: under a very round theme, the selected tab's rule ran into the tab bar's rounded corner on desktop. Now: the tabs start clear of the corner at any radius.
+
+### Fixed — Workspace guard
+
+- **Grok and other harness tools meet the workspace guard** — Was: the PreToolUse guard judged a call by Claude's tool names only, so a Grok worker's `write` and `run_terminal_command` passed unchecked and created files outside its worktree. Now: Grok (`write`, `search_replace`, `run_terminal_command`, `monitor`), Antigravity (`write_file`, `edit_file`, `run_command`) and Codex `exec_command` calls are judged as the Claude `Write`, `Edit` and `Bash` calls they are, and any other tool that carries a command or a path is judged the same way instead of skipped; read-only and MCP tools are unchanged.
+
+### Fixed — Pre-merge verification
+
+- **A stack landing that drops a reviewed correction is refused** — Was: when a worker parked a delivery and then pushed a reviewed correction onto the same lane, a stack PR landing that kept the parked content but dropped the correction still passed close, because only the parked commit's content was checked. Now: close checks the content of the whole reviewed delivery, so the dropped correction is refused with G-65 and the delivery must land complete.
+
+### Changed — Commander themes
+
+- **`theme set` reports its reach** — Was: the reply said only whether a hub process was running, so an agent could not tell where the theme had gone. Now: it adds `applied` with `hubs_written` and `browsers_paired`, the browsers paired to the hub with a credential it still accepts. It does not claim a page is open or has repainted.
+
 ## [4.83.0] - 2026-12-07
 
 ### Fixed — Factory

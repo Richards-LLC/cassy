@@ -153,9 +153,24 @@ pub(crate) fn merge_outcome_occurrence(task: &cas_types::Task) -> Option<String>
     Some(format!("{}:{tip}:{}", task.id, task.status))
 }
 
+/// A typed hold reason whose continuation is automatic: until the merge lands
+/// or is refused, the supervisor has nothing to do.
+pub(crate) fn hold_continues_automatically(reason: &str) -> bool {
+    matches!(
+        reason,
+        cas_types::CI_PENDING_RETRY_ARMED
+            | crate::mcp::tools::core::workflow::gate_hold::GATE_HOLD_QUEUED
+            | "candidate_preparation_pending"
+            | "automatic_verifier_scheduled"
+            | "verifier_replacement_scheduled"
+    )
+}
+
 /// The one `merge_outcome` publisher: a manual merge that finished after its
 /// caller left, and a merge an approved verdict continued, landed or refused
-/// (GH #2365, GH #2837).
+/// (GH #2365, GH #2837). `context.no_action` marks an automatic hold: it is
+/// readable state, not a wake, and keeps its own occurrence so a refusal at
+/// the same tip still reaches the supervisor.
 pub(crate) fn publish_merge_outcome(
     root: &Path,
     owner: Option<&str>,
@@ -165,7 +180,8 @@ pub(crate) fn publish_merge_outcome(
 ) -> Result<(), String> {
     let agents = open_agent_store(root).map_err(|e| e.to_string())?
         .list(None).map_err(|e| e.to_string())?;
-    enqueue_once(root, &resolve(&agents, owner, None), "merge_outcome", detail, occurrence, Some(context))
+    let occurrence = if context["no_action"] == true { format!("{occurrence}:held") } else { occurrence.to_string() };
+    enqueue_once(root, &resolve(&agents, owner, None), "merge_outcome", detail, &occurrence, Some(context))
         .map_err(|e| e.to_string())
 }
 

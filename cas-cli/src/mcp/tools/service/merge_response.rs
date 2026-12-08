@@ -381,6 +381,9 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
+        let automatic_hold = matches!(&joined, Ok(Err(error)) if error.data.as_ref()
+            .and_then(|data| data["reason"].as_str())
+            .is_some_and(crate::supervisor_notices::hold_continues_automatically));
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
@@ -421,8 +424,9 @@ impl MutationResponseReceipt {
                 let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
                     .unwrap_or_else(|| self.id.clone());
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
-                    &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path,
-                        "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone())}))
+                    &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
+                        "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),
+                        "no_action":state == "held" && automatic_hold && self.task.is_some()}))
         })();
         if let Err(error) = recorded {
             tracing::warn!(%error, "MCP merge outcome notice could not be recorded");

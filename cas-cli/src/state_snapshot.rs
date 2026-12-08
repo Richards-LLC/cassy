@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use fs2::FileExt;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 use crate::hooks::HookInput;
@@ -111,6 +111,23 @@ fn ci_resolved(
     )?)
 }
 
+
+/// A merge held on an automatic continuation never woke the supervisor; its
+/// newest `merge_outcome` notice says so until a refusal or a landing replaces it.
+fn merge_held_automatically(db: &Connection, task: &str) -> anyhow::Result<bool> {
+    Ok(db
+        .query_row(
+            "SELECT COALESCE(json_extract(payload,'$.context.no_action'),0) FROM supervisor_queue
+             WHERE event_type='supervisor_notice' AND json_valid(payload)
+               AND json_extract(payload,'$.kind')='merge_outcome'
+               AND json_extract(payload,'$.context.task_id')=?1
+             ORDER BY id DESC LIMIT 1",
+            [task],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
 
 fn restated_stall(prompt: &str, age: chrono::Duration) -> bool {
     use crate::ui::factory::{SUPERVISOR_STALL_REFIRE_SECS, daemon::runtime::progress_watchdog::QUIET_SECS};
@@ -251,6 +268,7 @@ pub(crate) fn render(
         }
     }
 
+    let has_notices: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='supervisor_queue')", [], |row| row.get(0))?;
     let mut merge = Vec::new();
     let mut merge_error = None;
     for task in all_tasks.iter().filter(|task| {
@@ -268,6 +286,7 @@ pub(crate) fn render(
             }
         };
         let held = state.get("merge_hold").filter(|hold| !hold.is_null());
+        let held_automatically = has_notices && task.status == TaskStatus::AwaitingMerge && merge_held_automatically(&db, &task.id)?;
         let reason = if task.deliverables.merge_conflicted {
             Some("conflict")
         } else if changes_requested(task) {
@@ -280,6 +299,7 @@ pub(crate) fn render(
                     .is_none_or(|at| at > chrono::Utc::now())
             })
             .and_then(|hold| hold["reason"].as_str())
+            .or_else(|| held_automatically.then_some("held, continues automatically"))
         };
         if let Some(reason) = reason {
             merge.push((
@@ -1233,6 +1253,63 @@ mod tests {
         hook.user_prompt = Some(wake_line(&row));
         let surfaced = surface_factory_inbox(Some(&root), &hook).unwrap_or_default();
         assert!(surfaced.contains(body), "{surfaced}");
+    }
+
+    /// An approved merge held on an automatic continuation woke the supervisor
+    /// for nothing. It is state now: silent, still in the inbox and in the next
+    /// turn's `<cas-state>`; a refusal at the same tip still wakes.
+    #[test]
+    fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() {
+        let temp = tempfile::tempdir().unwrap();
+        let _env = env(temp.path());
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let mut supervisor = crate::types::Agent::new_with_role(
+            "snapshot-supervisor-id".into(),
+            "snapshot-supervisor".into(),
+            AgentRole::Supervisor,
+        );
+        supervisor.factory_session = Some("snapshot-factory".into());
+        crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+        let mut task = crate::types::Task::new("cas-held-merge".into(), "held merge fixture".into());
+        task.status = TaskStatus::AwaitingMerge;
+        crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
+        let kinds = || -> Vec<Option<String>> {
+            let db = Connection::open(root.join("cas.db")).unwrap();
+            let mut statement = db
+                .prepare("SELECT kind FROM prompt_queue WHERE source LIKE 'supervisor-notice:%' ORDER BY id")
+                .unwrap();
+            let rows: Vec<Option<String>> = statement
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            rows
+        };
+        let publish = |detail: &str, no_action: bool| {
+            crate::supervisor_notices::publish_merge_outcome(
+                &root,
+                Some("snapshot-supervisor"),
+                detail,
+                "cas-held-merge:tip:awaiting_merge",
+                serde_json::json!({"task_id":"cas-held-merge","task_status":"awaiting_merge","no_action":no_action}),
+            )
+            .unwrap();
+        };
+        let hook = input("UserPromptSubmit");
+        assert!(!snapshot_part(&surface_factory_inbox(Some(&root), &hook).unwrap()).contains(&task.id));
+
+        publish("Merge held for factory/held; the merge continues automatically.", true);
+        assert_eq!(kinds(), vec![Some("state".to_string())]);
+        let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
+        assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
+        let held = surface_factory_inbox(Some(&root), &hook).unwrap();
+        assert!(snapshot_part(&held).contains("cas-held-merge held, continues automatically"), "{held}");
+
+        publish("Merge refused for factory/held; resolve the refusal.", false);
+        assert_eq!(kinds(), vec![Some("state".to_string()), None]);
+        let refused = surface_factory_inbox(Some(&root), &hook).unwrap();
+        assert!(!snapshot_part(&refused).contains("held, continues automatically"), "{refused}");
     }
 
     #[test]

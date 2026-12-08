@@ -24,7 +24,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         | "task_assignment" | "lifecycle:reopened" | "worker_stall_nudge"
         | "supervisor_mail" | "supervisor-handoff" | "delivery_stalled_operator" => Wake,
         "auto_clear_skipped_digest" | "lifecycle:closed" | "context_reset_notice" | "delete" => Delete,
-        "merge_outcome" | "task_ready" | "train_merge"
+        "merge_outcome_held" | "task_ready" | "train_merge"
         | "director_liveness" | "worker_status:in_progress" | "worker_status:partial"
         | "worker_idle" | "worker_stalled" | "ack_receipt" | "batch_receipt_offer"
         | "release_closeout" | "progress_close_refused" | "supervisor_digest:quiet"
@@ -105,7 +105,7 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
     } else if daemon && prompt.starts_with("<cas-supervisor-notice ") {
         let tag = prompt.lines().next().unwrap_or_default();
         let notice = attribute(tag, "kind").unwrap_or_default();
-        if !matches!(notice, "premerge_candidate_ready" | "premerge_verification") {
+        if !matches!(notice, "premerge_candidate_ready" | "premerge_verification" | "merge_outcome") {
             return Ok(Event { kind: format!("notice:{notice}"), boundary });
         }
         let id = attribute(tag, "notification_id").and_then(|id| id.parse::<i64>().ok());
@@ -118,6 +118,12 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
         if notice == "premerge_verification" {
             let armed = context["reason"].as_str() == Some(cas_types::CI_PENDING_RETRY_ARMED);
             let kind = if armed { "premerge_retry_armed".to_string() } else { format!("notice:{notice}") };
+            return Ok(Event { kind, boundary });
+        }
+        // A hold whose continuation is automatic is state; every other merge
+        // outcome, and a notice without the producer's flag, wakes.
+        if notice == "merge_outcome" {
+            let kind = if context["no_action"] == true { "merge_outcome_held".to_string() } else { format!("notice:{notice}") };
             return Ok(Event { kind, boundary });
         }
         // The merge-ready boundary folds a repeat candidate into the one wake.
@@ -259,6 +265,8 @@ mod tests {
             ("director", "batch hold".into(), Some(("batch_close_hold", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "batch receipt".into(), Some(("batch_receipt_offer", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "merge refused".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge"}))), DeliveryClass::Wake),
+            // A merge held on an automatic continuation is state the inbox still reads.
+            ("director", "merge held".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge","no_action":true}))), DeliveryClass::State),
             ("director", "sync".into(), Some(("train_main_sync", serde_json::json!({"rebase_required":true}))), DeliveryClass::Wake),
             // cas-f5dc: the task start is the acceptance, so its relay is state.
             ("director", format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"), None, DeliveryClass::State),

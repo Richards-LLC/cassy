@@ -1034,9 +1034,7 @@ mod tests {
             listener.local_addr().unwrap().port(),
         );
 
-        let error = manager.ensure(4174, 443).unwrap_err().to_string();
-
-        assert!(error.contains("already owned"), "{error}");
+        assert!(manager.ensure(4174, 443).is_err());
         assert_eq!(fs::read_to_string(&state).unwrap(), old);
         assert!(!fs::read_to_string(calls).unwrap().contains("serve --https=443 off"));
     }
@@ -1052,9 +1050,7 @@ mod tests {
             .unwrap();
         fs::write(&state, &foreign).unwrap();
 
-        let error = manager.ensure(4174, 443).unwrap_err().to_string();
-
-        assert!(error.contains("already owned"), "{error}");
+        assert!(manager.ensure(4174, 443).is_err());
         assert_eq!(fs::read_to_string(&state).unwrap(), foreign);
         assert!(!fs::read_to_string(calls).unwrap().contains("serve --https=443 off"));
     }

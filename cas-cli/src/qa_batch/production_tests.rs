@@ -542,7 +542,8 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
     }
     // The refusal a ledger check returns for a journey without evidence carries the shared rule's id.
     let refusal = validate(&receipt, "other-journey", crate::qa_ledger::Verdict::Pass).expect_err("a frame cannot attest another journey");
-    assert!(refusal.contains(&format!("walk_journey_evidence={}", production::JOURNEY_EVIDENCE_ID)), "{refusal}");
+    let fields: Vec<_> = refusal.split_ascii_whitespace().collect();
+    assert!(fields.contains(&format!("walk_journey_evidence={}", production::JOURNEY_EVIDENCE_ID).as_str()), "{refusal}");
     std::fs::write(ledger_dir.join(&cited), b"replaced after the run").unwrap();
     assert!(validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).is_err());
 }

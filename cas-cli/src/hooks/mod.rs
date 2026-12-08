@@ -32,6 +32,7 @@ pub mod scorer;
 pub mod transcript;
 pub(crate) mod session_start_fallback;
 pub(crate) mod tool_card;
+pub(crate) mod tool_output_cap;
 pub(crate) mod turn_context;
 mod types;
 
@@ -182,7 +183,8 @@ pub fn handle_hook(event_name: &str, mut input: HookInput) -> Result<HookOutput,
         "Stop" => handle_stop(&input, cas_root.as_deref()),
         "SubagentStart" => handle_subagent_start(&input, cas_root.as_deref()),
         "SubagentStop" => handle_subagent_stop(&input, cas_root.as_deref()),
-        "PostToolUse" => handle_post_tool_use(&input, cas_root.as_deref()),
+        "PostToolUse" => handle_post_tool_use(&input, cas_root.as_deref())
+            .map(|output| tool_output_cap::cap_bash_result(output, &input)),
         "PostToolUseFailure" | "PermissionDenied" => {
             handle_verifier_spawn_cleanup(&input, cas_root.as_deref())
         }

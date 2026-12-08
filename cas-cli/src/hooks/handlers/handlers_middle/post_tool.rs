@@ -286,7 +286,7 @@ fn should_run_tmpfs_guardrail(tool_name: &str) -> bool {
 
 fn post_tool_context(output: &HookOutput) -> Option<&str> {
     match output.hook_specific_output.as_ref()? {
-        HookSpecificOutput::PostToolUse { additional_context } => additional_context.as_deref(),
+        HookSpecificOutput::PostToolUse { additional_context, .. } => additional_context.as_deref(),
         _ => None,
     }
 }

@@ -1100,9 +1100,10 @@ pub struct FactoryConfig {
 
     /// Most tokens one shell/exec tool call may return into an agent's
     /// context, applied to every Claude and Codex pane the factory launches
-    /// (supervisor and workers). Claude gets `BASH_MAX_OUTPUT_LENGTH` at four
-    /// characters per token; Codex gets `tool_output_token_limit`. Read when
-    /// the factory daemon starts. 0 leaves each harness at its own default.
+    /// (supervisor and workers). A Claude pane's PostToolUse hook keeps the
+    /// head and tail of a successful Bash result over it (four characters per
+    /// token); Codex gets `tool_output_token_limit`. Read when the factory
+    /// daemon starts. 0 leaves each harness at its own default.
     #[serde(default = "default_tool_output_tokens")]
     pub tool_output_tokens: u32,
 

@@ -158,10 +158,7 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
     let issues = &content.issues;
     let normalized = if issues.iter().any(blocks_today) {
         VerificationStatus::Rejected
-    } else if status == VerificationStatus::Rejected && !issues.is_empty()
-        && (issues.iter().any(VerificationIssue::is_blocking)
-            || issues.iter().any(|issue| issue.impact.is_some()))
-    {
+    } else if status == VerificationStatus::Rejected && !issues.is_empty() {
         VerificationStatus::Approved
     } else {
         status
@@ -1944,9 +1941,6 @@ mod lifecycle_friction_tests {
         }
     }
 
-    /// cas-a368c: cas-5805 was rejected three times; the only blocker was the
-    /// shape of its regression test (impact=signal), after the verifier read the
-    /// code as VERIFIED. Only the correctness defect in the third verdict may reject.
     #[tokio::test]
     async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
         let mut env = TestEnvGuard::temp_home();
@@ -1959,9 +1953,16 @@ mod lifecycle_friction_tests {
             "problem":"A repository Git rejects now resolves as a launch target"});
         let wording = serde_json::json!({"file":"docs/product-overview.d/cas-5805.md", "line":3,
             "category":"readability", "severity":"warning", "impact":"improvement", "problem":"Claim overstates"});
+        let unrated_warning = serde_json::json!({"file":"docs/guide.md", "category":"readability",
+            "severity":"warning", "problem":"Claim overstates"});
+        let unrated_blocking = serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":112,
+            "category":"missing_validation", "severity":"blocking", "triage":reproduced,
+            "problem":"A repository Git rejects now resolves as a launch target"});
         for (issues, expected, blocking) in [
             (vec![signal(564)], VerificationStatus::Approved, 0),
             (vec![signal(563), wording.clone()], VerificationStatus::Approved, 0),
+            (vec![unrated_warning], VerificationStatus::Approved, 0),
+            (vec![unrated_blocking], VerificationStatus::Approved, 0),
             (vec![correctness.clone(), signal(512), wording], VerificationStatus::Rejected, 1),
         ] {
             let (_dir, core, task, dispatch) = fixture(&mut env);
@@ -2212,7 +2213,7 @@ mod lifecycle_friction_tests {
             serde_json::from_value(serde_json::json!({
                 "task_id":task.id,"dispatch_id":dispatch.id,
                 "status":"rejected","summary":"Recover after verifier exit",
-                "issues":"[{\"file\":\"src/lib.rs\",\"category\":\"correctness\",\"problem\":\"incomplete\",\"triage\":{\"reach\":\"secondary\",\"repro\":\"cargo test lib fails\"}}]"
+                "issues":"[{\"file\":\"src/lib.rs\",\"category\":\"correctness\",\"impact\":\"correctness\",\"problem\":\"incomplete\",\"triage\":{\"reach\":\"secondary\",\"repro\":\"cargo test lib fails\"}}]"
             })).unwrap(),
         )).await.expect("an exited verifier cannot block a supervisor verdict");
         assert_ne!(result.is_error, Some(true), "{result:?}");

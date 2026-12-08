@@ -1097,7 +1097,7 @@ impl VerificationIssue {
 
 pub fn review_issue_blocks_today(issue: &VerificationIssue) -> bool {
     issue.is_blocking()
-        && issue.impact.is_none_or(ReviewImpact::blocks)
+        && issue.impact.is_some_and(ReviewImpact::blocks)
         && issue.triage.reach != FindingReach::Theoretical
 }
 

@@ -74,6 +74,8 @@ Operator order: nitpicks never block. Only these reject, each recorded with
 - an acceptance criterion whose behavior is not implemented (a delivery-level
   issue without a file is allowed).
 
+A finding without `impact=correctness` or `impact=safety` never rejects.
+
 Everything else is a warning (`severity=warning`, `impact=signal`,
 `user_experience` or `improvement`) and the verdict approves: the shape of an
 existing test (seam vs end-to-end, negative control, fixture fidelity), criterion

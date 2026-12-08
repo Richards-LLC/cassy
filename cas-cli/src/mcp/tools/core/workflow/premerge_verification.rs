@@ -2964,12 +2964,12 @@ pub(crate) mod tests {
         // and ver-22c4d2451b27 (cas-d740), independent of their summary prose.
         let simplicity: VerificationIssue = serde_json::from_value(serde_json::json!({
             "file": "scripts/ci-queue-flakes.py", "line": 320,
-            "severity": "blocking", "category": "unnecessary_complexity",
+            "severity": "blocking", "category": "unnecessary_complexity", "impact": "correctness",
             "problem": "unused --expect", "triage": {"severity": "awkward", "reach": "secondary", "repro": "replayed on the delivery"}
         })).unwrap();
         let data_loss: VerificationIssue = serde_json::from_value(serde_json::json!({
             "file": "cas-cli/src/factory_review_scratch.rs", "line": 1221,
-            "severity": "blocking", "category": "missing_validation",
+            "severity": "blocking", "category": "missing_validation", "impact": "safety",
             "problem": "citation protection bypass", "triage": {"severity": "data_loss", "reach": "secondary", "repro": "replayed on the delivery"}
         })).unwrap();
         env.set("CAS_FACTORY_SESSION", "ed08-fixture");
@@ -3000,6 +3000,7 @@ pub(crate) mod tests {
         // repair round, behavioural findings and a dead owner included.
         let mut warning = simplicity.clone();
         warning.severity = IssueSeverity::Warning;
+        warning.impact = None;
         let mut cases = vec![
             ("cas-2f46", vec![simplicity.clone()], true),
             ("cas-d740", vec![data_loss], true),

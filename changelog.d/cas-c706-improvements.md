@@ -1,3 +1,0 @@
-### Fixed — Batch QA
-
-- **Every rendered delivery with no affected main journey keeps its own changed-state cell in a production walk** — Was: a production batch receipt accepted any one PASS row on the base sweep for the whole batch, so a rendered delivery that selected no rendered journey could be receipted while its own cell stayed not exercised, and an unrelated PASS or another journey's evidence covered for it. Now: the refusal, `cas qa ledger check` and the verifier's walk review name each such delivery as `walk_fallbacks=<task ids>`, and the receipt requires a PASS row whose id is that task id, citing a capture of the base sweep.

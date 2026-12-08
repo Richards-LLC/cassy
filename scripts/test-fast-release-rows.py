@@ -1086,8 +1086,74 @@ esac
         self.commit()
         refused = self.push(**env)
         self.assertNotEqual(refused.returncode, 0, refused.stderr)
-        self.assertIn("FAIL hub-web-dist-drift", refused.stderr)
+        self.assertIn("LANE_COMMANDER_OUTPUT", refused.stderr)
         self.assertEqual(command(self.repo, "git", "ls-remote", "origin", branch).stdout.split()[0], head)
+
+    def test_lane_never_carries_commander_output_and_its_target_merge_stays_clean_cas_e621(self):
+        # A lane that built and committed hub-web/dist owes a rebuild after
+        # every merge of a target that moved it. A lane that delivers source
+        # only does not, and merging a target whose dist moved is not the
+        # lane's change.
+        remote = Path(self.scratch.name) / "remote.git"
+        command(self.repo, "git", "init", "-q", "--bare", str(remote))
+        command(self.repo, "git", "remote", "add", "origin", str(remote))
+        hook = self.repo / ".git/hooks/pre-push"
+        hook.write_text('#!/bin/sh\nexec bash scripts/fast-rows-pre-push.sh "$@"\n')
+        hook.chmod(0o755)
+        self.write("hub-web/package.json", '{"name":"fixture","private":true}\n')
+        self.write("hub-web/package-lock.json", '{}\n')
+        self.write("hub-web/dist/app.js", "signup\n")
+        self.commit()
+        fork = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        command(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        validator = self.repo / ".git/receipt-validator"
+        validator.write_text('#!/bin/sh\ncase "$*" in\n'
+                             "'qa journeys --help') echo --base;;\n"
+                             "'qa journeys --check'*) exit 0;;\n*) exit 1;;\nesac\n")
+        validator.chmod(0o755)
+        npm = self.repo / ".git/npm-fixture"
+        npm.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> {self.repo}/.git/npm-calls\nexit 1\n')
+        npm.chmod(0o755)
+        env = {"CAS_BIN": str(validator), "NPM": str(npm)}
+        branch = "refs/heads/factory/lane"
+        command(self.repo, "git", "checkout", "-qb", "factory/lane")
+        root = self.repo / ".cas"
+        root.mkdir()
+        with (self.repo / ".git/info/exclude").open("a") as exclude:
+            exclude.write("\n/.cas/\n")
+        task = {"work_target": {"target_branch": "main"}, "factory_branch_start": {"branch": "factory/lane"}}
+        with sqlite3.connect(root / "cas.db") as db:
+            db.execute("CREATE TABLE tasks (status TEXT, deliverables TEXT)")
+            db.execute("INSERT INTO tasks VALUES (?, ?)", ("in_progress", json.dumps(task)))
+        self.write("hub-web/src/signup.ts", "lane signup\n")
+        self.write("hub-web/dist/app.js", "lane built bundle\n")
+        self.commit()
+        refused = self.push(**env)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+        self.assertIn("LANE_COMMANDER_OUTPUT", refused.stderr)
+        self.assertIn("hub-web/dist/app.js", refused.stderr)
+        self.assertEqual(command(self.repo, "git", "ls-remote", "origin", branch).stdout, "")
+        # The printed fix leaves source only, and the push then owes no build.
+        restore = command(self.repo, "git", "restore", f"--source={fork}", "--staged", "--worktree", "--", "hub-web/dist")
+        self.assertEqual(restore.returncode, 0, restore.stderr)
+        command(self.repo, "git", "commit", "-qm", "drop generated hub-web/dist")
+        pushed = self.push(**env)
+        self.assertEqual(pushed.returncode, 0, pushed.stdout + pushed.stderr)
+        self.assertFalse((self.repo / ".git/npm-calls").exists(), "a source-only lane owes no dist build")
+        # The target moves its dist and the lane merges it: still the target's change.
+        command(self.repo, "git", "checkout", "-qb", "train", fork)
+        self.write("hub-web/src/other.ts", "another delivery\n")
+        self.write("hub-web/dist/app.js", "target regenerated bundle\n")
+        self.commit()
+        command(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        command(self.repo, "git", "checkout", "-q", "factory/lane")
+        merged = command(self.repo, "git", "merge", "-q", "--no-ff", "train", "-m", "merge target")
+        self.assertEqual(merged.returncode, 0, merged.stderr)
+        again = self.push(**env)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertFalse((self.repo / ".git/npm-calls").exists(), "a target merge owes no rebuild")
+        self.assertEqual(command(self.repo, "git", "show", "HEAD:hub-web/dist/app.js").stdout,
+                         command(self.repo, "git", "show", "train:hub-web/dist/app.js").stdout)
 
     def non_head_push_fixture(self, web_change=False):
         remote = Path(self.scratch.name) / "remote.git"

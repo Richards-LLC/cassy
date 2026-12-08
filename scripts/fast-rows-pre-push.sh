@@ -123,6 +123,32 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
         base="$fork"
     fi
     base="$(git merge-base "$base" "$local_sha" 2>/dev/null || printf '%s' "$base")"
+    # cas-e621: a lane delivers source, never committed Commander output. The
+    # merge regenerates hub-web/dist on the target and release preparation
+    # rebuilds it, so a lane's copy is discarded at landing; carrying it only
+    # makes the check below demand a fresh build after every merge of the
+    # target. The lane's net change from the newest target commit it contains
+    # decides, so merged-in target output is not the lane's. A version change
+    # (release preparation) keeps the equality check below.
+    if [[ "$remote_ref" == refs/heads/factory/* ]]; then
+        lane_target="$(task_target_ref)"
+        lane_fork="$(git merge-base "${lane_target:-origin/main}" "$local_sha" 2>/dev/null || :)"
+        manifest_version() { git show "$1:cas-cli/Cargo.toml" 2>/dev/null | sed -n 's/^version = "\([^" ]*\)".*/\1/p' | head -n1; }
+        lane_dist=0
+        if [[ -n "$lane_fork" && "$(manifest_version "$lane_fork")" == "$(manifest_version "$local_sha")" ]]; then
+            git diff --quiet "$lane_fork" "$local_sha" -- hub-web/dist
+            lane_dist=$?
+        fi
+        if [[ "$lane_dist" == 1 ]]; then
+            printf 'pre-push: refused: LANE_COMMANDER_OUTPUT %s carries committed Commander output (hub-web/dist) against %s:\n' \
+                "${remote_ref#refs/heads/}" "${lane_fork:0:12}" >&2
+            git diff --name-only "$lane_fork" "$local_sha" -- hub-web/dist | sed -n '1,5s/^/  /p' >&2
+            printf 'A lane delivers source only. Merging the target and release preparation rebuild hub-web/dist, so a lane copy is thrown away and only forces a rebuild after every target merge.\n' >&2
+            printf 'FIX: git fetch origin, then git restore --source=%s --staged --worktree -- hub-web/dist && git commit -m "drop generated hub-web/dist" and push again\n' "${lane_fork:0:12}" >&2
+            status=1
+            continue
+        fi
+    fi
     # cas-5a04: committed Commander output must match a fresh build exactly
     # where the merge queue requires it: the shared classifier's dist policy
     # (a version or dist change, or an unreadable version). A source-only lane

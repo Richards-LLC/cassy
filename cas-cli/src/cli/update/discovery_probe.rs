@@ -26,6 +26,9 @@ pub(super) struct Observation {
     pub skip: Option<RegistrySkip>,
     pub artifacts: Vec<PathBuf>,
     pub inode: Option<(u64, u64)>,
+    /// A mount point of a filesystem that is not local (network, FUSE, virtual).
+    /// The scan never walks into one it reaches from a parent directory.
+    pub virtual_mount: bool,
     pub children: Vec<PathBuf>,
     notices: Vec<RetiredConfigNotice>,
 }
@@ -43,6 +46,7 @@ impl Observation {
         let artifacts = root.join(".cas/artifacts");
         let artifacts = vec![artifacts.clone(), super::canonical_path(&artifacts)];
         let inode = known_repos::project_inode_key(&root);
+        let virtual_mount = is_virtual_mount(&root, inode);
         let archive = dirs::home_dir().map(|home| super::canonical_path(&home.join("Archive")));
         let children = std::fs::read_dir(&root)
             .into_iter()
@@ -84,11 +88,41 @@ impl Observation {
             skip,
             artifacts,
             inode,
+            virtual_mount,
             children,
             notices: notices.take(),
         }
     }
 }
+
+/// A mount boundary (its device differs from its parent's) whose filesystem is
+/// not local. macOS `~/OrbStack` is an NFS view of the VM disks: 15,471
+/// directories no Cassy project lives in, 42 s of walking on one host. An
+/// unreadable filesystem type counts as local so a project is never hidden by
+/// a failed query.
+fn is_virtual_mount(root: &Path, inode: Option<(u64, u64)>) -> bool {
+    #[cfg(test)]
+    if TEST_VIRTUAL_MOUNTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|mount| mount == root)
+    {
+        return true;
+    }
+    let parent = root.parent().and_then(known_repos::project_inode_key);
+    match (inode, parent) {
+        (Some((dev, _)), Some((parent_dev, _))) if dev != parent_dev => {
+            crate::fs_space::is_local_filesystem(root).is_ok_and(|local| !local)
+        }
+        _ => false,
+    }
+}
+
+/// Linux CI has no unprivileged way to mount an NFS tree, so tests name the
+/// canonical path that stands in for one.
+#[cfg(test)]
+pub(super) static TEST_VIRTUAL_MOUNTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 struct Pending {
     started: Instant,

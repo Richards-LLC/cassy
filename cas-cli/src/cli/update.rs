@@ -3219,6 +3219,18 @@ fn scan_observed_projects(
         skipped.insert(root.to_path_buf(), discovery_probe::TIMEOUT.into());
         return;
     };
+    scan_observation(observation, depth, projects, inspector, skipped);
+}
+
+/// A named scan root is walked even when it is a network mount: the operator
+/// asked for it. A mount reached from a parent directory is never walked.
+fn scan_observation(
+    observation: discovery_probe::Observation,
+    depth: usize,
+    projects: &mut BTreeSet<PathBuf>,
+    inspector: &mut discovery_probe::Inspector,
+    skipped: &mut BTreeMap<PathBuf, String>,
+) {
     if observation.project_root {
         projects.insert(observation.root);
     }
@@ -3226,7 +3238,15 @@ fn scan_observed_projects(
         return;
     }
     for child in observation.children {
-        scan_observed_projects(&child, depth - 1, projects, inspector, skipped);
+        match inspector.observe(&child) {
+            Some(observation) if observation.virtual_mount => {}
+            Some(observation) => {
+                scan_observation(observation, depth - 1, projects, inspector, skipped)
+            }
+            None => {
+                skipped.insert(child, discovery_probe::TIMEOUT.into());
+            }
+        }
     }
 }
 

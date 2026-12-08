@@ -66,6 +66,66 @@ pub fn fs_space(_path: &Path) -> io::Result<FsSpace> {
     ))
 }
 
+/// Whether the filesystem backing `path` is local to this host. Network, FUSE
+/// and other virtual mounts (macOS `~/OrbStack` is an NFS view of the VM disks)
+/// report `false`. Platforms without a locality signal report `true`, so an
+/// unknown mount is walked rather than hidden.
+#[cfg(unix)]
+pub fn is_local_filesystem(path: &Path) -> io::Result<bool> {
+    use libc::statfs;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
+    let mut stat = std::mem::MaybeUninit::<statfs>::uninit();
+    // SAFETY: `c_path` is NUL-terminated and `stat` points to writable storage.
+    if unsafe { statfs(c_path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: statfs returned success and initialized the structure.
+    let stat = unsafe { stat.assume_init() };
+
+    #[cfg(target_os = "macos")]
+    {
+        Ok(stat.f_flags as libc::c_int & libc::MNT_LOCAL != 0)
+    }
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        // `f_type` is signed on some targets; keep the low 32 magic bits.
+        Ok(!is_remote_fs_magic(stat.f_type as u64 & 0xFFFF_FFFF))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+    {
+        let _ = stat;
+        Ok(true)
+    }
+}
+
+/// Non-Unix platforms have no mount-boundary signal either (see
+/// `known_repos::project_inode_key`), so nothing is classified remote.
+#[cfg(not(unix))]
+pub fn is_local_filesystem(_path: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
+/// statfs(2) `f_type` magic numbers of the network and FUSE filesystems: NFS,
+/// SMB, SMB2, CIFS, 9p, FUSE, Ceph and AFS.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn is_remote_fs_magic(magic: u64) -> bool {
+    matches!(
+        magic,
+        0x6969
+            | 0x517B
+            | 0xFE53_4D42
+            | 0xFF53_4D42
+            | 0x0102_1997
+            | 0x6573_5546
+            | 0x00C3_6400
+            | 0x5346_414F
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +166,21 @@ mod tests {
         assert!(space.free_bytes <= space.total_bytes);
         assert!(space.available_bytes <= space.free_bytes);
         assert_eq!(space.used_bytes(), space.total_bytes - space.free_bytes);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn network_and_fuse_magics_are_remote_and_disk_filesystems_are_not() {
+        for remote in [0x6969, 0xFF53_4D42, 0x6573_5546] {
+            assert!(is_remote_fs_magic(remote), "{remote:#x}");
+        }
+        for local in [
+            0xEF53,      /* ext4 */
+            0x0102_1994, /* tmpfs */
+            0x9123_683E, /* btrfs */
+        ] {
+            assert!(!is_remote_fs_magic(local), "{local:#x}");
+        }
     }
 
     #[cfg(unix)]

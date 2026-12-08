@@ -751,6 +751,7 @@ fn launch_with_runner(
         // deadline is the live one: a progressing review may have extended it.
         let deadline = cas_store::get_verification_dispatch(&worker.cas_root, &live.id)
             .map_or(live.deadline_at, |dispatch| dispatch.deadline_at);
+        let mut told = false;
         if let Err(error) = result && chrono::Utc::now() < deadline && !resolved(&worker, &live) {
             let error = crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(&error);
             let code = refusal_code(&error);
@@ -771,6 +772,7 @@ fn launch_with_runner(
                 if let Err(notice) = attention(&worker, &live, &detail) {
                     tracing::warn!(dispatch_id = %live.id, %notice, "{detail}");
                 }
+                told = true;
             } else { match cas_store::release_failed_verifier_dispatch(&worker.cas_root, &live.id, &child.id, &error) {
                 Ok(true) => {
                     let retry = recovery(&worker.cas_root, &live);
@@ -778,25 +780,36 @@ fn launch_with_runner(
                         "Automatic verifier stopped: {error}. Its claim was released and audited. {retry}"
                     ));
                 }
-                // A verdict, timeout or replacement already owns recovery. A delivery that moved
-                // retired the dispatch: its queued merge is dropped, so say so once.
-                Ok(false) => if cas_store::get_verification_dispatch(&worker.cas_root, &live.id)
-                    .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated)
-                {
-                    let _ = attention(&worker, &live, &format!(
-                        "Automatic verifier stopped: {error}. The delivery or target moved, so this dispatch was retired, its queued merge was dropped and nothing landed. Request the merge again: {}",
-                        retry_call(&worker.cas_root, &live)));
-                },
+                Ok(false) => {} // A verdict, timeout or replacement already owns recovery.
                 Err(recovery) => {
                     let _ = attention(&worker, &live, &format!("Automatic verifier stopped: {error}. Claim recovery failed: {recovery}. Inspect this exact dispatch before retrying."));
                 }
             } }
+        }
+        if !told {
+            notify_retired(&worker, &live);
         }
         if let Ok(agents) = worker.open_agent_store() {
             let _ = agents.graceful_shutdown(&child.id);
         }
     }).map_err(|e| e.to_string())?;
     Ok(Some(handle))
+}
+
+fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
+    let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
+        .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
+    let replaced = cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)
+        .ok().flatten().is_none_or(|latest| latest.id != dispatch.id);
+    if !retired || replaced || super::self_review::is_dispatch(&core.cas_root, &dispatch.id).unwrap_or(false) {
+        return;
+    }
+    let detail = format!(
+        "The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. Request it again: {}",
+        dispatch.id, retry_call(&core.cas_root, dispatch));
+    if let Err(error) = notice(core, dispatch, &detail, &format!("{}:retired", dispatch.id), "decision", None) {
+        tracing::warn!(dispatch_id = %dispatch.id, %error, "retired review notice not recorded");
+    }
 }
 
 /// A retry is executable only while its recorded owner can launch it.
@@ -1304,7 +1317,6 @@ pub(super) async fn approved(
             let held = other.as_ref().err().and_then(|error| error.data.as_ref());
             let reason = held.and_then(|data| data["reason"].as_str());
             if reason == Some("automatic_verifier_scheduled") {
-                // The candidate moved after approval: the queued merge is dropped, not landed.
                 detail = format!("Approved, but the candidate changed after approval, so the queued merge was dropped and nothing landed. New review dispatch {} re-queues it; its approval continues the merge.",
                     held.map_or("", |data| data["dispatch_id"].as_str().unwrap_or("")));
             }
@@ -1850,7 +1862,7 @@ mod tests {
             assert!(second.is_none(), "{case}");
             assert_eq!(serde_json::to_value(&after).unwrap(), serde_json::to_value(&before).unwrap(), "{case}");
             assert_eq!((recoveries, claims), (0, 1), "{case}");
-            assert!(held.data.is_none(), "{case}: {held:?}");
+            assert_eq!(super::super::queued_dispatch(&held), Some(dispatch.id.as_str()), "{case}: {held:?}");
             drop(resume_first);
             stalled.unwrap().join().unwrap();
             return;
@@ -2266,6 +2278,34 @@ mod tests {
                 .unwrap();
             assert_eq!(cas_store::delivery_class(kind.as_deref().unwrap_or("wake")), class, "{reason}");
         }
+    }
+
+    #[test]
+    fn a_review_retired_past_its_deadline_drops_the_queued_merge_once_cas_e5de() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let (_dir, core, _owner, mut rows) = contention_fixture(&["cas-e5de-retired"]);
+        env.set("CAS_ROOT", &core.cas_root);
+        let (task, dispatch) = rows.pop().unwrap();
+        let root = core.cas_root.clone();
+        let (retire_root, id) = (root.clone(), dispatch.id.clone());
+        let output = root.join(format!("{}.json", dispatch.id));
+        launch_with_preparation(&core, &task, &dispatch, output, move |_| {
+            cas_store::invalidate_verification_dispatch_for_proof_drift(&retire_root, &id).map_err(|e| e.to_string())?;
+            let expired = (chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339();
+            rusqlite::Connection::open(retire_root.join("cas.db")).unwrap()
+                .execute("UPDATE verification_dispatches SET deadline_at = ?2 WHERE id = ?1", rusqlite::params![id, expired])
+                .unwrap();
+            Err::<(Command, Option<String>), String>("review ran past its deadline".into())
+        }).unwrap().unwrap().join().unwrap();
+
+        let retired = cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap();
+        assert_eq!(retired.state, cas_types::VerificationDispatchState::Invalidated);
+        assert!(retired.deadline_at < chrono::Utc::now());
+        notify_retired(&core, &dispatch);
+        let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap()
+            .query_row("SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0", [&dispatch.id], |row| row.get(0))
+            .unwrap();
+        assert_eq!(told, 1, "the dropped queued merge wakes the owner once");
     }
 
     /// GH #2141: Codex's safety filter refused a review of a credential-read
@@ -2690,7 +2730,6 @@ echo '{"loggedIn":true}'
             let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id)
                 .unwrap()
                 .unwrap();
-            // cas-e5de: the hold queues the merge on this dispatch's verdict.
             assert_eq!(super::super::queued_dispatch(&held), Some(dispatch.id.as_str()), "{status}: {held:?}");
             let candidate = candidate_for_dispatch(&root, &dispatch).unwrap().unwrap();
             let directory = std::fs::read_dir(root.join("verification-runs").join(&dispatch.id))
@@ -2851,7 +2890,6 @@ echo '{"loggedIn":true}'
                     prompts[0]
                 );
                 if status == "rejected" {
-                    // cas-e5de: a rejection drops the queued merge: one notice, nothing landed.
                     assert!(!Command::new("git").current_dir(repo)
                         .args(["merge-base", "--is-ancestor", &source, "epic/train"])
                         .status().unwrap().success(), "rejected code never lands");

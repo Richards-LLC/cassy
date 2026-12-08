@@ -283,8 +283,6 @@ impl MutationResponseReceipt {
         answer
     }
 
-    /// A merge held on a verdict the daemon's verifier will deliver: approval
-    /// lands it through the normal merge path, any other outcome wakes the owner.
     fn queued_answer(&self, dispatch: &str, batch_qa: Option<&str>) -> CallToolResult {
         let batch = batch_qa.map_or_else(String::new, |refusal| format!(
             " The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
@@ -416,8 +414,6 @@ impl MutationResponseReceipt {
         }
         let recorded = (|| -> Result<(), String> {
             let state = state.map_err(|error| error.to_string())?;
-            // The verdict's own outcome wakes the owner once; a held-style notice
-            // now would share the landing's occurrence and swallow its wake.
             if state == "queued_on_verdict" {
                 return Ok(());
             }

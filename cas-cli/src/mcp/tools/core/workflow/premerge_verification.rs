@@ -556,10 +556,6 @@ fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
     )
 }
 
-/// The verification dispatch holding this merge request when the daemon's own
-/// verifier owns it: approval lands the merge through `automatic::approved`, a
-/// rejection or a replaced candidate wakes the owner, so the request is queued
-/// on the verdict and the supervisor need not retry (audit row 3, G-104).
 pub(crate) fn queued_dispatch(error: &McpError) -> Option<&str> {
     let data = error.data.as_ref()?;
     matches!(
@@ -1774,15 +1770,12 @@ impl CasCore {
                 } else {
                     format!(" {}", automatic::direct_verdict(dispatch))
                 };
-                // The daemon's own verifier holds the claim: its approval continues
-                // the merge, so a retry only repeats this hold.
-                if live
-                    && dispatch.state == cas_types::VerificationDispatchState::Claimed
+                if dispatch.state == cas_types::VerificationDispatchState::Claimed
                     && automatic::owns(&self.cas_root, dispatch)
                 {
                     let mut error = premerge_verification_refusal(format!(
-                        "task {}: merge held on verification dispatch {} (Claimed). The automatic verifier is reviewing this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier",
-                        task.id, dispatch.id
+                        "task {}: merge held on verification dispatch {} (Claimed). The automatic verifier is reviewing this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier{}{route}",
+                        task.id, dispatch.id, if route.is_empty() { "" } else { "." }
                     ));
                     error.data = Some(serde_json::json!({
                         "reason": "automatic_verifier_running", "dispatch_id": dispatch.id,
@@ -4263,9 +4256,6 @@ pub(crate) mod tests {
         assert_eq!(run(repo, &["rev-parse", "main"]), target);
     }
 
-    /// cas-e5de (audit row 3, G-104): a merge held on the daemon verifier's
-    /// verdict is queued, not refused; a repeat call finds the same queue entry and
-    /// the owner is not woken until the verdict decides the merge.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
         use crate::mcp::tools::service::CasService;

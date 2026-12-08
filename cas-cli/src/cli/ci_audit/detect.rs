@@ -1,5 +1,6 @@
 //! The nine detectors. Each judges only job and step names, durations,
-//! conclusions, log lines and annotations, so any language's CI qualifies.
+//! conclusions, log lines, annotations and the workflow's `needs`, so any
+//! language's CI qualifies.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
@@ -355,7 +356,10 @@ pub struct Critical {
     pub chain: Vec<String>,
     pub chain_runs: usize,
     pub wall_job: String,
+    /// Median minutes the wall job ran, not counting its queue.
     pub wall_job_median_minutes: f64,
+    /// Median minutes the chain's jobs sat queued before starting.
+    pub queue_median_minutes: f64,
 }
 
 #[derive(Serialize)]
@@ -705,55 +709,80 @@ fn run_wall(r: &Run) -> Option<f64> {
     Some(secs(Some(r.started_at.as_str()), Some(end)) / 60.0)
 }
 
-/// (h) Over the 10 slowest green runs per workflow, the chain of jobs that
-/// ends last, and the chain's longest job: the one that sets the wall time.
-fn critical_path(s: &Snapshot) -> Vec<Critical> {
-    let mut by_wf: BTreeMap<&str, Vec<(f64, &Run)>> = BTreeMap::new();
-    for r in s.runs.iter().filter(|r| is(&r.conclusion, "success")) {
+/// The 10 slowest green runs of each workflow: (wall minutes, index into `s.runs`).
+fn slowest_green(s: &Snapshot) -> BTreeMap<&str, Vec<(f64, usize)>> {
+    let mut by_wf: BTreeMap<&str, Vec<(f64, usize)>> = BTreeMap::new();
+    for (i, r) in s.runs.iter().enumerate().filter(|(_, r)| is(&r.conclusion, "success")) {
         if let Some(wall) = run_wall(r) {
-            by_wf.entry(&r.path).or_default().push((wall, r));
+            by_wf.entry(&r.path).or_default().push((wall, i));
         }
     }
-    let mut out = Vec::new();
-    for (wf, mut rs) in by_wf {
+    for rs in by_wf.values_mut() {
         rs.sort_by(|a, b| b.0.total_cmp(&a.0));
         rs.truncate(10);
-        let mut walls: Vec<f64> = rs.iter().map(|(w, _)| *w).collect();
-        let mut chains: BTreeMap<Vec<String>, Vec<Vec<f64>>> = BTreeMap::new();
-        for (_, r) in &rs {
-            let jobs: Vec<&Job> = r.jobs.iter().filter(|j| ran(j)).collect();
-            let fan = fan_in(r).map(|i| &r.jobs[i]);
-            let mut cur = *jobs.iter().filter(|j| fan.is_none_or(|f| !std::ptr::eq(**j, f))).max_by(|a, b| a.completed_at.cmp(&b.completed_at)).unwrap_or(&jobs[0]);
-            let mut chain = vec![cur];
-            loop {
-                let Some(start) = ts(cur.started_at.as_deref()) else { break };
-                let prev = jobs
-                    .iter()
-                    .filter(|j| {
-                        !std::ptr::eq(**j, cur)
-                            && job_secs(j) >= 30.0
-                            && ts(j.completed_at.as_deref()).is_some_and(|d| d <= start + chrono::Duration::seconds(5))
-                    })
-                    .max_by(|a, b| a.completed_at.cmp(&b.completed_at));
-                let Some(p) = prev else { break };
-                cur = *p;
-                chain.insert(0, cur);
-            }
-            let names = chain.iter().map(|j| ident(&j.name)).collect();
-            chains.entry(names).or_default().push(chain.iter().map(|j| job_secs(j) / 60.0).collect());
+    }
+    by_wf
+}
+
+/// The runs (indices into `s.runs`) whose workflow `needs` the critical path reads.
+pub fn critical_runs(s: &Snapshot) -> Vec<usize> {
+    slowest_green(s).into_values().flatten().map(|(_, i)| i).collect()
+}
+
+/// From the job that finished last back along `needs`, each hop the needed job
+/// that finished last, with the seconds that job sat queued: from its last
+/// needed job finishing (the run starting, for a root) to its own start.
+fn completion_path(r: &Run) -> Vec<(&Job, f64)> {
+    let live: HashMap<u64, &Job> = r.jobs.iter().filter(|j| ran(j)).map(|j| (j.id, j)).collect();
+    let Some(mut cur) = live.values().copied().max_by(|a, b| a.completed_at.cmp(&b.completed_at).then(a.id.cmp(&b.id))) else {
+        return Vec::new();
+    };
+    let mut path: Vec<(&Job, f64)> = Vec::new();
+    loop {
+        let needed: Vec<&Job> = cur.needs.iter().filter_map(|id| live.get(id).copied()).collect();
+        let ready = needed.iter().filter_map(|n| ts(n.completed_at.as_deref())).max().or_else(|| ts(Some(r.started_at.as_str())));
+        let queued = match (ready, ts(cur.started_at.as_deref())) {
+            (Some(ready), Some(start)) => ((start - ready).num_milliseconds() as f64 / 1000.0).max(0.0),
+            _ => 0.0,
+        };
+        path.push((cur, queued));
+        let last = needed.into_iter().max_by(|a, b| a.completed_at.cmp(&b.completed_at).then(a.id.cmp(&b.id)));
+        match last {
+            Some(prev) if path.iter().all(|(j, _)| j.id != prev.id) => cur = prev,
+            _ => break,
         }
-        let Some((chain, per_run)) = chains.into_iter().max_by(|a, b| a.1.len().cmp(&b.1.len()).then(b.0.cmp(&a.0))) else { continue };
-        let (wall_job, wall_job_median) = (0..chain.len())
-            .map(|i| (i, median(&mut per_run.iter().map(|d| d[i]).collect::<Vec<f64>>())))
-            .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
-            .unwrap_or((0, 0.0));
+    }
+    path.reverse();
+    path
+}
+
+/// (h) Over the 10 slowest green runs per workflow, the most common completion
+/// path, its queue time apart from its run time, and the last job on it that
+/// ran a minute or more: the one that sets the wall time.
+fn critical_path(s: &Snapshot) -> Vec<Critical> {
+    let mut out = Vec::new();
+    for (wf, rs) in slowest_green(s) {
+        let mut walls: Vec<f64> = rs.iter().map(|(w, _)| *w).collect();
+        let mut chains: BTreeMap<Vec<String>, Vec<Vec<(f64, f64)>>> = BTreeMap::new();
+        for (_, i) in &rs {
+            let path = completion_path(&s.runs[*i]);
+            let names = path.iter().map(|(j, _)| ident(&j.name)).collect();
+            chains.entry(names).or_default().push(path.iter().map(|(j, queued)| (job_secs(j) / 60.0, queued / 60.0)).collect());
+        }
+        let Some((chain, per_run)) = chains.into_iter().filter(|(c, _)| !c.is_empty()).max_by(|a, b| a.1.len().cmp(&b.1.len()).then(b.0.cmp(&a.0))) else {
+            continue;
+        };
+        let ran_median = |i: usize| median(&mut per_run.iter().map(|p| p[i].0).collect::<Vec<f64>>());
+        let wall_job = (0..chain.len()).rev().find(|&i| ran_median(i) >= 1.0).unwrap_or(chain.len() - 1);
+        let mut queued: Vec<f64> = per_run.iter().map(|p| p.iter().map(|x| x.1).sum()).collect();
         out.push(Critical {
             workflow: wf.to_string(),
             runs: walls.len(),
             median_wall_minutes: round1(median(&mut walls)),
             chain_runs: per_run.len(),
             wall_job: chain[wall_job].clone(),
-            wall_job_median_minutes: round1(wall_job_median),
+            wall_job_median_minutes: round1(ran_median(wall_job)),
+            queue_median_minutes: round1(median(&mut queued)),
             chain,
         });
     }
@@ -888,9 +917,20 @@ pub(crate) mod tests {
 
     #[test]
     fn critical_path_names_the_shard_that_sets_the_wall() {
-        let c = analyze(&cassy()).critical_path;
-        assert_eq!(c[0].workflow, ".github/workflows/full-validation.yml");
-        assert_eq!(c[0].wall_job, "Fast Validation — suite shard */3");
+        let s = cassy();
+        let c = analyze(&s).critical_path;
+        let lane = c.iter().find(|x| x.workflow.ends_with("/lane.yml")).expect("lane.yml");
+        let full = c.iter().find(|x| x.workflow.ends_with("/full-validation.yml")).expect("full-validation.yml");
+        assert_eq!(full.wall_job, "Fast Validation — suite shard */3");
+        // Run 46683084748: four impact shards need only the impact build and queued behind other work
+        // for the self-hosted runner. Not the 5-minute build, and not a chain of shards: shard 3/4 ends
+        // the run, 59 minutes queued for 7 minutes of running.
+        let run = s.runs.iter().find(|r| r.id == 46683084748).expect("recorded queued-shard run");
+        let path = completion_path(run);
+        let ids: Vec<u64> = path.iter().map(|(j, _)| j.id).collect();
+        assert_eq!(ids, [142769554220, 142773627016, 142816546678], "classify, impact build, shard 3/4");
+        assert_eq!((path[2].1 / 60.0).round(), 59.0);
+        assert_eq!((lane.wall_job.as_str(), lane.wall_job_median_minutes, lane.queue_median_minutes), ("Scoped Validation — impact tests */4", 6.8, 117.8));
     }
 
     #[test]

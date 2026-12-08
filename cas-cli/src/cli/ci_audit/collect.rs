@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::detect::{self, Heur};
+use super::needs;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Snapshot {
@@ -52,6 +53,9 @@ pub struct Job {
     pub completed_at: Option<String>,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// Ids of the jobs this one lists in `needs`; empty when not read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<u64>,
     #[serde(default)]
     pub steps: Vec<Step>,
     #[serde(default)]
@@ -133,6 +137,11 @@ impl Gh {
             Some(text) => serde_json::from_str(&text).ok(),
             None => None,
         })
+    }
+
+    /// A repository file at a commit.
+    fn file(&self, path: &str, sha: &str) -> anyhow::Result<Option<String>> {
+        self.run(&["-H", "Accept: application/vnd.github.raw", &format!("repos/{}/contents/{path}?ref={sha}", self.repo)])
     }
 
     /// Job logs; gh 2.106 refuses raw escape bytes without the flag older gh lacks.
@@ -217,7 +226,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
     }
     let budget = remaining_calls(&gh);
     if let Some((left, reset)) = budget {
-        let need = raw_runs.len() + raw_runs.len() / 3 + 100;
+        let need = raw_runs.len() + raw_runs.len() / 3 + 300;
         if left < need {
             bail!(
                 "needs about {need} GitHub API calls for {} runs; {left} left until {reset}. Shorten --days or rerun after the reset",
@@ -282,6 +291,7 @@ pub fn collect(repo: &str, since: NaiveDate, until: NaiveDate) -> anyhow::Result
                 .collect(),
         });
     }
+    fetch_needs(&gh, &mut snap)?;
     annotate(&gh, &mut snap)?;
     fetch_logs(&gh, &mut snap)?;
     let usage = gh.json(&format!("repos/{repo}/actions/cache/usage"))?.unwrap_or_default();
@@ -301,6 +311,23 @@ fn remaining_calls(gh: &Gh) -> Option<(usize, String)> {
     let left = core["remaining"].as_u64()? as usize;
     let reset = chrono::DateTime::from_timestamp(core["reset"].as_i64()?, 0)?.with_timezone(&chrono::Local).format("%-I:%M %p").to_string();
     Some((left, reset))
+}
+
+/// Each job's `needs`, from the workflow file at the commit of the runs the
+/// critical path reads.
+fn fetch_needs(gh: &Gh, snap: &mut Snapshot) -> anyhow::Result<()> {
+    let picked = detect::critical_runs(snap);
+    let got = par(&picked, |&ri| -> anyhow::Result<Vec<Vec<u64>>> {
+        let r = &snap.runs[ri];
+        let path = r.path.split('@').next().unwrap_or(&r.path);
+        Ok(needs::resolve(path, &r.jobs, &|p| gh.file(p, &r.sha).ok().flatten()))
+    })?;
+    for (ri, per_job) in picked.into_iter().zip(got) {
+        for (j, n) in snap.runs[ri].jobs.iter_mut().zip(per_job) {
+            j.needs = n;
+        }
+    }
+    Ok(())
 }
 
 /// Annotations of every failed, cancelled or timed-out job that ran, plus the

@@ -27,6 +27,10 @@ attempt = len(state.read_text().splitlines())
 name = os.environ.get('FIXTURE_TEST', 'sometimes')
 failed = not os.environ.get('FIXTURE_PASS') and (attempt == 1 or name == 'always-fail')
 if os.environ.get('FIXTURE_MISSING_REPORT'): sys.exit(2)
+if os.environ.get('FIXTURE_NOT_STARTED'):
+    print('{"status":"NOT_STARTED","reason":"memory_admission"}', file=sys.stderr)
+    print('journey-dist: journey snapshot build not started: memory admission: '+os.environ['FIXTURE_NOT_STARTED'], file=sys.stderr)
+    sys.exit(75)
 if pathlib.Path(sys.argv[0]).name == 'cargo':
     report = root/'target/nextest/queue/junit.xml'
     report.parent.mkdir(parents=True, exist_ok=True)
@@ -171,6 +175,19 @@ class QueueRecovery(unittest.TestCase):
                         self.assertEqual(self.git('rev-parse','HEAD^{tree}'),before)
                         self.assertEqual(self.git('status','--porcelain','--untracked-files=no'),'')
                         for key in case: self.env.pop(key)
+
+    def test_memory_admission_refusal_reports_not_started_and_keeps_exit_75(self):
+        cause = ('worker host memory admission deadline expired after 600s: command was not started '
+                 '(budget 4.4 GiB, estimate 4.0 GiB + headroom 2.0 GiB, available 16.4 GiB); see build.log')
+        self.env['FIXTURE_NOT_STARTED'] = cause
+        result = self.run_queue('playwright', event='push')
+        self.assertEqual(result.returncode, 75, result.stdout+result.stderr)
+        self.assertIn(f'NOT STARTED: host_memory admission: {cause}; receipt', result.stdout)
+        self.assertNotIn('report.json', result.stdout+result.stderr)
+        self.assertFalse((self.repo/'receipts/initial/report.json').exists())
+        receipt = json.loads((self.repo/'receipts/receipt.json').read_text())
+        self.assertEqual((receipt['outcome'], receipt['initial_status'], receipt['failed']), ('FAIL', 75, []))
+        self.assertEqual(receipt['report_error'], 'host_memory admission: '+cause)
 
     def reconcile(self):
         return subprocess.run([sys.executable,str(SCRIPT),'reconcile','--issues-repo','fixture/repo',

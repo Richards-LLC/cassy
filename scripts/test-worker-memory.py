@@ -642,6 +642,29 @@ with host.admission('worker',dict(os.environ),lambda env:{HIGH!r},directory=path
         self.assertGreaterEqual(time.monotonic() - started, 2.5, 'the guard polled while the job ran')
         with self.admit('worker'): pass
 
+    def run_until_job_deadline(self, frees_at):
+        """worker.run under a 900 s job deadline on a fake admission clock."""
+        clock = [0.0]
+        fake = mock.Mock(monotonic=lambda: clock[0], sleep=lambda secs: clock.__setitem__(0, clock[0] + secs),
+                         time=time.time)
+        low = dict(HIGH, available_bytes=16*GIB, budget_bytes=4*GIB)
+        env = dict(self.env, GITHUB_ACTIONS='true', CAS_HOST_MEMORY_DEADLINE=str(int(time.time()) + 900),
+                   CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS='60')
+        with mock.patch.object(host, 'time', fake), mock.patch.object(worker, 'time', fake), \
+             mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: HIGH if clock[0] >= frees_at else low), \
+             contextlib.redirect_stdout(io.StringIO()):
+            return worker.run([sys.executable, '-c', 'pass'], env=env, directory=self.pool), clock[0]
+
+    def test_ci_admission_waits_past_600s_until_memory_frees(self):
+        code, waited = self.run_until_job_deadline(frees_at=700)
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(waited, 700)
+
+    def test_ci_admission_expires_at_the_job_deadline(self):
+        with self.assertRaises(host.NotStarted) as refused:
+            self.run_until_job_deadline(frees_at=float('inf'))
+        self.assertRegex(str(refused.exception), r'^worker host memory admission deadline expired after (899|900)s: ')
+
     def test_cas_f632_only_github_actions_true_is_a_ci_job(self):
         for value in ('false', '1', ''):
             with self.subTest(GITHUB_ACTIONS=value):

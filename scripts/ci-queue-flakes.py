@@ -26,6 +26,9 @@ from uuid import uuid4
 
 HERE = Path(__file__).resolve().parent
 MARKER = re.compile(r'^<!-- cas-queue-flake: (.+?) -->$',re.MULTILINE)
+# scripts/host_memory.py NOT_STARTED_EXIT: memory admission refused the run.
+NOT_STARTED_EXIT = 75
+ADMISSION = re.compile(r'memory admission: (.+)$',re.MULTILINE)
 
 
 class GitHub:
@@ -204,17 +207,22 @@ def run(args):
     log = attempt/'console.log'
     with log.open('w') as output:
         status = subprocess.run(command,cwd=cwd,env=env,stdout=output,stderr=subprocess.STDOUT).returncode
-    sys.stdout.write(log.read_text(errors='replace'))
+    console = log.read_text(errors='replace')
+    sys.stdout.write(console)
     original_log = os.environ.get('VERIFIED_TEST_LOG')
     if original_log and (attempt/'native.log').is_file():
         shutil.copyfile(attempt/'native.log',original_log)
     report = attempt/('report.xml' if args.runner=='rust' else 'report.json')
     tests, error = [], None
-    try:
-        shutil.copyfile(native,report)
-        tests = read_results(args.runner,report)
-    except (OSError,ValueError,KeyError,ET.ParseError) as problem:
-        error = str(problem)
+    refusal = ADMISSION.findall(console) if status==NOT_STARTED_EXIT else []
+    if refusal:
+        error = 'host_memory admission: '+refusal[-1]
+    else:
+        try:
+            shutil.copyfile(native,report)
+            tests = read_results(args.runner,report)
+        except (OSError,ValueError,KeyError,ET.ParseError) as problem:
+            error = str(problem)
     failed = [test for test in tests if not test['passed']]
     success = status==0 and not failed and error is None
     if git(repo,'rev-parse','HEAD')!=head or git(repo,'rev-parse','HEAD^{tree}')!=tree or subprocess.run(['git','-C',str(repo),'diff','--quiet','HEAD']).returncode:
@@ -224,7 +232,7 @@ def run(args):
                'initial_status':status,'failed':failed,'report_error':error,
                'attempts':[{'status':status,'seconds':time.monotonic()-started,'tests':tests}]}
     write_json(out/'receipt.json',receipt)
-    print(f'{receipt["outcome"]}: {", ".join(label(t) for t in failed) or error or args.shard}; receipt {out/"receipt.json"}')
+    print(f'{"NOT STARTED" if refusal else receipt["outcome"]}: {", ".join(label(t) for t in failed) or error or args.shard}; receipt {out/"receipt.json"}')
     flaky = [test for test in tests if test.get('flaky')]
     if flaky:
         write_json(out/'retry-passed.json',{'schema':1,'run_id':receipt['run_id'],'head':head,'shard':args.shard,

@@ -2805,7 +2805,7 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     env.set("CAS_CLONE_PATH", &repo);
     env.set("CAS_AGENT_ROLE", "supervisor");
     env.set("CAS_SESSION_ID", "retarget-supervisor");
-    let core = crate::mcp::tools::core::CasCore::with_daemon(root.clone(), None, None);
+    let core = crate::mcp::CasCore::with_daemon(root.clone(), None, None);
     let supervisor = Agent::new_with_role("retarget-supervisor".into(), "supervisor".into(), AgentRole::Supervisor);
     core.open_agent_store().unwrap().register(&supervisor).unwrap();
     core.set_agent_id_for_testing(supervisor.id.clone());

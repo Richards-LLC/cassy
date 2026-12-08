@@ -222,7 +222,7 @@ class PolicyTests(unittest.TestCase):
     def test_release_pr_passes_fast_validation_by_its_validated_main_base_never_by_a_rebuild_cas_3169(self):
         """No merge queue vouches for a PR tree, and a release PR changes only release files:
         its check is the cheap main-base admission, read from the base revision, and no
-        pipeline lane runs on any pull request."""
+        pipeline lane runs on a release pull request."""
         jobs = self.ci()['jobs']
         fan_in = jobs['fast-validation']
         steps = {step['name']: step for step in fan_in['steps'] if 'name' in step}
@@ -282,6 +282,35 @@ class PolicyTests(unittest.TestCase):
         for step_id in ('route', 'tree-dedupe', 'mac-route'):
             step = next(s for s in jobs['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertFalse(self.gh_expr(step['if'], pr), step_id)
+
+    def test_pull_request_into_main_walks_the_journeys_unless_a_lane_or_release_admission_vouches_cas_614f(self):
+        """PR #2860 (an epic into main, 215 web inputs changed) skipped both journeys shards, so main's
+        push was the first run to walk them. The job gate admits a same-repository PR into main."""
+        jobs = self.ci()['jobs']
+        pr = {'github.event_name': 'pull_request', 'github.ref': 'refs/pull/1/merge', 'github.repository': 'Richards-LLC/cassy',
+              'github.event.pull_request.head.repo.full_name': 'Richards-LLC/cassy', 'github.event.repository.default_branch': 'main',
+              'github.base_ref': 'main', 'github.head_ref': 'epic/themes', 'needs.ci-diff.outputs.class': 'rust-touched',
+              'needs.ci-diff.outputs.journeys-check-needed': 'true'}
+        for change, expected in [({}, True),
+                                 ({'needs.ci-diff.outputs.class': 'hub-web-only'}, True),
+                                 ({'needs.ci-diff.outputs.class': 'docs-only', 'needs.ci-diff.outputs.journeys-check-needed': 'false'}, False),
+                                 ({'needs.ci-diff.outputs.journeys-check-needed': 'false'}, False),
+                                 ({'github.head_ref': 'release/v9.9.9'}, False),
+                                 ({'github.head_ref': 'factory/worker'}, False),
+                                 ({'github.event.pull_request.head.repo.full_name': 'someone/fork'}, False),
+                                 ({'github.base_ref': 'epic/themes'}, False)]:
+            with self.subTest(change=change):
+                self.assertEqual(self.gh_expr(jobs['fast-validation-journeys']['if'], {**pr, **change}), expected)
+        # The rest of the pipeline still never runs on a pull request.
+        for name in ('fast-validation-suite-build', 'fast-validation-suite-shards', 'fast-validation-light'):
+            self.assertFalse(self.gh_expr(jobs[name].get('if', 'true'), pr), name)
+        # A red or cancelled journeys lane fails the required check; a skipped one does not.
+        step = next(s for s in jobs['fast-validation']['steps'] if s.get('name') == 'Require the Commander journeys on a pull request')
+        self.assertTrue(self.gh_expr(step['if'], pr))
+        self.assertFalse(self.gh_expr(step['if'], {**pr, 'github.event_name': 'push'}))
+        for result, code in [('success', 0), ('skipped', 0), ('failure', 1), ('cancelled', 1)]:
+            with self.subTest(result=result):
+                self.assertEqual(self.run_body(step['run'], {'JOURNEYS': result}).returncode, code)
 
     def test_light_job_keeps_each_folded_lane_gate_and_red_lanes_do_not_hide_later_ones_cas_9037(self):
         """CI tiers, Commander web and Slack bridge share one hosted job; each still

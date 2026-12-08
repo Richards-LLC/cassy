@@ -585,10 +585,14 @@ remove_release_worktree() {
 
 # Once the release branch is pushed, a carried file the release commit holds
 # unchanged no longer needs to sit in the invoking checkout, where it would
-# block the fast-forward onto the merged release.
+# block the fast-forward onto the merged release. The notes draft settles the
+# same way: --notes hands it over from the invoking checkout, which keeps an
+# untracked copy at the path the release commit adds (G-110). A copy that
+# differs is the operator's and stays.
 settle_carried_files() {
-    local file
-    for file in "${carried_files[@]}"; do
+    local file drafts=()
+    mapfile -t drafts < <(git ls-files "docs/release-notes/*-v$version-slack.md")
+    for file in "${carried_files[@]}" "${drafts[@]}"; do
         git cat-file -e "HEAD:$file" 2>/dev/null || continue
         git show "HEAD:$file" | cmp -s - "$invoking_root/$file" || continue
         if git -C "$invoking_root" ls-files --error-unmatch -- "$file" >/dev/null 2>&1; then

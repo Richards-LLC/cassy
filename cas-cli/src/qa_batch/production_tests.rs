@@ -260,7 +260,9 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert_eq!(code(receive(&source, &source, Some("unrelated.png")).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
     // task; naming it records the receipt for every delivery the merge carries.
-    receive_for(&owner.id, &source, &source, Some(&walked)).unwrap();
+    let walk_receipt = receive_for(&owner.id, &source, &source, Some(&walked)).unwrap();
+    // The receipt names the walked deliveries, yet the verifier reads the walk owner's receipts to learn it was recorded.
+    assert!(production::task_receipts(&root, &owner.id).iter().any(|receipt| receipt["id"] == walk_receipt.id.as_str()));
     admit().unwrap();
     for role in ["supervisor", "worker"] {
         assert_eq!(raw_merge(role, "main", &base, &pinned), None, "{role}");

@@ -537,6 +537,29 @@ publish_branch() {
     git push --quiet "$remote" "HEAD:refs/heads/$branch"
 }
 
+dispatch_linux_prebuild() {
+    local sha="$1" run_id live=false
+    while read -r run_id; do
+        if "$gh_bin" api "repos/$repo_slug/actions/runs/$run_id/jobs" --jq '
+            [.jobs[] | select(.name == "Prebuild Linux x86_64"
+                and (.conclusion == null or .conclusion == "success")
+                and ([.steps[]? | select(.name == "Upload artifact"
+                    and .conclusion != null and .conclusion != "success")] | length) == 0)]
+            | length > 0' | grep -qx true; then
+            live=true
+            break
+        fi
+    done < <("$gh_bin" api "repos/$repo_slug/actions/workflows/release-prebuild.yml/runs?head_sha=$sha&event=workflow_dispatch" \
+        --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' || true)
+    if [[ "$live" == true ]]; then
+        say "Linux prebuild already dispatched for ${sha:0:10}"
+    elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$branch" -f platform=linux >/dev/null; then
+        say "dispatched the Linux prebuild for ${sha:0:10}"
+    else
+        say "warning: Linux prebuild dispatch failed; Release will build Linux after the merge"
+    fi
+}
+
 release_worktree=""
 carried_files=()
 
@@ -585,10 +608,14 @@ remove_release_worktree() {
 
 # Once the release branch is pushed, a carried file the release commit holds
 # unchanged no longer needs to sit in the invoking checkout, where it would
-# block the fast-forward onto the merged release.
+# block the fast-forward onto the merged release. The notes draft settles the
+# same way: --notes hands it over from the invoking checkout, which keeps an
+# untracked copy at the path the release commit adds (G-110). A copy that
+# differs is the operator's and stays.
 settle_carried_files() {
-    local file
-    for file in "${carried_files[@]}"; do
+    local file drafts=()
+    mapfile -t drafts < <(git ls-files "docs/release-notes/*-v$version-slack.md")
+    for file in "${carried_files[@]}" "${drafts[@]}"; do
         git cat-file -e "HEAD:$file" 2>/dev/null || continue
         git show "HEAD:$file" | cmp -s - "$invoking_root/$file" || continue
         if git -C "$invoking_root" ls-files --error-unmatch -- "$file" >/dev/null 2>&1; then
@@ -650,5 +677,6 @@ admit_production "$candidate_sha" "$base_sha" \
 publish_branch
 settle_carried_files
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
+dispatch_linux_prebuild "$candidate_sha"
 open_or_update_pr "$version"
 say "v$version is prepared; PR handoff complete"

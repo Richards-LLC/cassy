@@ -7,6 +7,30 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.85.1] - 2026-12-08
+
+### Fixed — QA
+
+- **A production walk accepts a delivery's own PASS row whatever its cell says** — Was: a delivery that selects no walk journey was refused with `walk_fallback_missing` even when its own PASS row cited a capture the base sweep lists with the same bytes, because the row's cell had to equal the sweep's page path (for example `light-1440x900` vs `/dashboard/analytics?tab=events`), and the refusal never said which check failed. Now: the cited file binds the row; a capture the sweep doesn't list, or whose bytes differ, still refuses, and `walk_fallback_rows=line<N>:<condition>` names the failing check per row.
+- **Ledger source citations with bracketed file names count as cited** — Was: `pages/items/[itemId].tsx:12` or `app/[[...slug]]/page.tsx:3` in an expected cell counted as uncited. Now: both are citations.
+
+### Fixed — Hub
+
+- **Hub restart replaces its own dead Tailscale Serve mapping** — Was: if the hub stopped while Tailscale reported no Serve config, the mapping came back after `tailscale up` pointing at the old hub's closed local port, and `cas hub restart --tailscale-serve` refused with "HTTPS port 443 is already owned by another mapping" until you ran `tailscale serve --https=443 off`. Now: when that mapping matches the target Cassy last tore down and nothing listens behind it, restart replaces it. A mapping Cassy didn't create, or one with a live listener, still refuses.
+- **The hub no longer runs thousands of git processes a minute while Commander is open** — Was: every catalog and status read resolved each listed session's project with `git rev-parse`, several times per row and once per ended session, re-read every repository's branch tips, and ran `cas --version` every ten seconds, so an idle hub on a busy machine started about 3,600 git processes a minute. Now: a project's store is remembered while it exists, branch tips are reused until the repository's refs change on disk, and the installed `cas` is asked its version again only after an install replaces it. An idle minute of Commander reads starts no git at all.
+
+### Fixed — Merge
+
+- **An approved parked delivery merges even when the worker kept working** — Was: `worktree_merge` refused with `G-59` when the worker's local `factory/<worker>` branch held commits or unsaved files beyond the pushed, approved tip, so a worker that carried on while parked stalled its own merge. Now: the pushed tip merges; local-only commits and unsaved files move to a `preserved/factory/<worker>-<sha>` branch, the worker's checkout switches to it, and the worker is told where its work went.
+
+### Changed — Verification
+
+- **Only correctness and safety findings reject a delivery** — Was: a verifier finding about test shape (impact `signal`) or a user-experience gap rejected the delivery even when the verifier read the code as verified, so one test-shape nit cost three rejections and three review rounds. Now: only an explicit `impact=correctness` or `impact=safety` can reject, and a finding without impact never rejects; `signal`, `user_experience` and `improvement` findings are recorded as warnings and the verdict approves, and the verifier prompt limits rejection to a correctness defect, a security or data-loss risk, or an unimplemented criterion and treats supervisor decisions as binding.
+
+### Fixed — Pre-merge verification
+
+- **A merge-only re-park keeps its approval** — Was: after a verifier approved a delivery, merging the target into the branch (and rebuilding `hub-web/dist`) changed the tip, so the next merge dispatched a whole new verifier run, and a supervisor-direct approval was refused while it ran. Now: when the new tip differs only by merging the target or by generated output, and the delivery's own patch against the target is unchanged, the approval carries to the new tip with no new dispatch; a supervisor-direct approval may end a running verifier whose tip is such a merge-only delta of an approved one. Any real delivery commit still gets its own verifier.
+
 ## [4.85.0] - 2026-12-08
 
 ### Added — CLI

@@ -21591,7 +21591,7 @@ fn child_delivery_target<'a>(child: &'a Task, epic_target: &'a str) -> &'a str {
 /// `main` or `origin/main`. One `git for-each-ref` serves every epic of a
 /// status refresh. A deleted branch is simply absent, so nothing asks git
 /// about a name that no longer resolves.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct RefTips {
     tips: std::collections::HashMap<String, String>,
     fingerprint: u64,

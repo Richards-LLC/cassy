@@ -334,31 +334,38 @@ pub(crate) fn relaunch_program() -> Option<std::path::PathBuf> {
         .or_else(installed_program)
 }
 
-/// The version `program --version` reports, cached for ten seconds per
-/// program and PATH (cas-d786).
+/// The version `program --version` reports, cached per program and PATH
+/// (cas-d786).
 pub(crate) fn installed_version_of(program: &std::ffi::OsStr) -> Option<String> {
     installed_identity_of(program).map(|(version, _)| version)
 }
 
 /// `program --version`'s version and the build hash after it in parentheses.
+/// A known answer serves until an install replaces the file; an unknown one,
+/// or one for a program that cannot be found on disk, ten seconds.
 fn installed_identity_of(program: &std::ffi::OsStr) -> Option<(String, Option<String>)> {
+    use std::os::unix::fs::MetadataExt;
     type Identity = Option<(String, Option<String>)>;
-    type Cache = BTreeMap<(std::ffi::OsString, String), (Instant, Identity)>;
+    type FileStamp = Option<(u64, u64, i64, i64)>;
+    type Cache = BTreeMap<(std::ffi::OsString, String), (Instant, FileStamp, Identity)>;
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let key = (
         program.to_owned(),
         std::env::var("PATH").unwrap_or_default(),
     );
+    let stamp = Path::new(program).metadata().ok()
+        .map(|meta| (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()));
     let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Ok(guard) = cache.lock()
-        && let Some((checked_at, identity)) = guard.get(&key)
-        && checked_at.elapsed() < Duration::from_secs(10)
+        && let Some((checked_at, seen, identity)) = guard.get(&key)
+        && *seen == stamp
+        && ((identity.is_some() && stamp.is_some()) || checked_at.elapsed() < Duration::from_secs(10))
     {
         return identity.clone();
     }
     let identity = probe_identity(program);
     if let Ok(mut guard) = cache.lock() {
-        guard.insert(key, (Instant::now(), identity.clone()));
+        guard.insert(key, (Instant::now(), stamp, identity.clone()));
     }
     identity
 }
@@ -888,15 +895,29 @@ mod tests {
     }
 
     /// cas-724e: the installed identity is the version and the build hash
-    /// `cas --version` prints after it, so two builds of 4.52.0 differ.
+    /// `cas --version` prints after it, so two builds of 4.52.0 differ. The
+    /// hub asks every few seconds; only an install runs the program again.
     #[test]
     fn installed_identity_reads_the_build_hash_after_the_version() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("cas");
-        std::fs::write(&program, "#!/bin/sh\nprintf 'cas 4.52.0 (f28538f-dirty 2026-11-24)\\n'\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(installed_identity_of(program.as_os_str()), Some(("4.52.0".into(), Some("f28538f-dirty".into()))));
+        let runs = dir.path().join("runs");
+        let install = |build: &str| {
+            let staged = dir.path().join("staged");
+            std::fs::write(&staged, format!(
+                "#!/bin/sh\necho run >> '{}'\nprintf 'cas 4.52.0 ({build} 2026-11-24)\\n'\n", runs.display(),
+            )).unwrap();
+            std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::rename(&staged, &program).unwrap();
+        };
+        install("f28538f-dirty");
+        for _ in 0..3 {
+            assert_eq!(installed_identity_of(program.as_os_str()), Some(("4.52.0".into(), Some("f28538f-dirty".into()))));
+        }
+        assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 1);
+        install("a1b2c3d");
+        assert_eq!(installed_identity_of(program.as_os_str()), Some(("4.52.0".into(), Some("a1b2c3d".into()))));
     }
 
     /// cas-c596b: the hub runs as a user service whose PATH has no `cas`, so

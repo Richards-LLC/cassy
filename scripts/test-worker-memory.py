@@ -642,6 +642,31 @@ with host.admission('worker',dict(os.environ),lambda env:{HIGH!r},directory=path
         self.assertGreaterEqual(time.monotonic() - started, 2.5, 'the guard polled while the job ran')
         with self.admit('worker'): pass
 
+    def run_until_job_deadline(self, frees_at):
+        """worker.run under a 900 s job deadline on a fake admission clock: (result, seconds waited)."""
+        clock = [0.0]
+        admission_clock = mock.Mock(monotonic=lambda: clock[0], sleep=lambda secs: clock.__setitem__(0, clock[0] + secs))
+        run_clock = mock.Mock(time=time.time, sleep=lambda _: time.sleep(.01))
+        low = dict(HIGH, available_bytes=16*GIB, budget_bytes=4*GIB)
+        env = dict(self.env, GITHUB_ACTIONS='true', CAS_HOST_MEMORY_DEADLINE=str(int(time.time()) + 900),
+                   CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS='60')
+        with mock.patch.object(host, 'time', admission_clock), mock.patch.object(worker, 'time', run_clock), \
+             mock.patch.object(worker.proof, 'memory_budget', side_effect=lambda _: HIGH if clock[0] >= frees_at else low), \
+             contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return worker.run([sys.executable, '-c', 'pass'], env=env, directory=self.pool), clock[0]
+            except host.NotStarted as refused:
+                return refused, clock[0]
+
+    def test_ci_admission_waits_past_600s_until_memory_frees(self):
+        self.assertEqual(self.run_until_job_deadline(frees_at=700), (0, 720))
+
+    def test_ci_admission_expires_at_the_job_deadline(self):
+        refused, waited = self.run_until_job_deadline(frees_at=float('inf'))
+        self.assertIsInstance(refused, host.NotStarted)
+        self.assertIn(waited, (899, 900))
+        self.assertEqual(refused.memory['budget_bytes'], 4*GIB)
+
     def test_cas_f632_only_github_actions_true_is_a_ci_job(self):
         for value in ('false', '1', ''):
             with self.subTest(GITHUB_ACTIONS=value):

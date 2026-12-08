@@ -131,7 +131,8 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         "verification_tier": verification_tier,
         "inherited_supervisor_call": inherited,
         "qa": {"mode": qa.mode, "evidence_gate": qa.evidence_gate, "rendered_surface": rendered_surface, "visual_evidence_present": visual_evidence_present, "visual_waiver": visual_waiver,
-            "frame_review_evidence": crate::qa_batch::frame_review::for_task(&core.cas_root, &task.id)},
+            "frame_review_evidence": crate::qa_batch::frame_review::for_task(&core.cas_root, &task.id),
+            "batch_receipts": crate::qa_batch::production::task_receipts(&core.cas_root, &task.id)},
         "supervisor_calls": supervisor_calls,
         "supervisor_decisions": supervisor_decisions,
         "artifacts": artifacts,
@@ -153,7 +154,15 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
         evidence_dir.display(),
         input,
     );
-    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently.\nqa.frame_review_evidence and artifacts[].frame_review_evidence supply optional ledger-bound design/UX annotations and the union of sweep and functional-walk captures, including Frame index entries. Use available frames within this existing independent review against the resolved surface DESIGN.md, its kitchen sink when present, and UX checks on changed screens, including applicable pending, empty and confirmation states. Annotations are author declarations: assess their independence and evidence yourself. Missing, substituted or failing per-frame annotations, unavailable captures and omitted states are advisory: report their counts and findings, without requiring another review or blocking the PASS receipt solely for these coverage gaps. The existing independent review verdict still governs actual delivery defects.\n"))
+    Ok(format!("{body}\nThe supervisor_calls array is this dispatch's persisted questions and answers. Apply supervisor_direct answers as scope context, then independently review and return the final verdict; an answer is not an approval.\nThe supervisor_decisions array holds the task's DECISION notes written by a live registered supervisor, oldest first, in full and delta reviews alike. A decision that revises or interprets an acceptance criterion is the authorized revision the criterion check asks for: judge the delivery against it instead of the superseded wording, and still verify the implementation independently.\nqa.frame_review_evidence and artifacts[].frame_review_evidence supply optional ledger-bound design/UX annotations and the union of sweep and functional-walk captures, including Frame index entries. Use available frames within this existing independent review against the resolved surface DESIGN.md, its kitchen sink when present, and UX checks on changed screens, including applicable pending, empty and confirmation states. Annotations are author declarations: assess their independence and evidence yourself. Missing, substituted or failing per-frame annotations, unavailable captures and omitted states are advisory: report their counts and findings, without requiring another review or blocking the PASS receipt solely for these coverage gaps. The existing independent review verdict still governs actual delivery defects.\n{}\n", walk_review()))
+}
+
+/// How a production browser walk (a no-code task whose ledger `build:` names a merge candidate) is judged.
+/// The journey rule is the one the merge refusal and `cas qa ledger check` enforce.
+fn walk_review() -> String {
+    format!("Production walk review, only when the task is a production browser walk (a no-code task whose ledger `build:` names a merge candidate). Judge each journey criterion by this rule, which the merge refusal, `cas qa ledger check` and `verification action=batch_receipt` all enforce; an acceptance criterion that names only per-journey runVisualQa sweeps is met by native journey-eval captures that satisfy it, and a different origin for those captures is by design. {} \
+        A walk worker cannot record its batch receipt: the supervisor records it after the worker parks, so the worker's AC-CHECKLIST.md or ledger may truthfully call it pending. qa.batch_receipts lists the receipts recorded for this task now; one there meets a criterion that asks for the receipt and supersedes the checklist row. An empty list is a real gap.",
+        crate::qa_batch::production::journey_evidence_rule())
 }
 
 /// The account spawn_workers would launch (cas-c386). With no eligible home,

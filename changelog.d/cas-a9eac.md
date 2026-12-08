@@ -6,3 +6,4 @@
 
 - **Acceptance-criteria checklist advisory** — Was: every park without an `AC-CHECKLIST.md` returned a warning, and the start context asked for the file. Now: neither exists; check the criteria against the code and name any narrowing in the close note.
 - **Missing-risk advisory** — Was: every task created without a `risk` carried a note saying risk was optional. Now: no note; `risk` and `proof_targets` stay optional declarations. `supervisor_override` on create no longer demands a reason for the risk check it no longer makes (it still waives the demo-statement rule).
+- **Call-shape lint no longer demands `risk`** — Was: `scripts/check-call-shapes.py` flagged any documented `task action=create` without `risk`. Now: `risk` is optional there too.

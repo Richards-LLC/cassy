@@ -148,10 +148,10 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
     }
     for issue in &mut content.issues {
         if let Some(impact) = issue.impact {
-            issue.severity = if impact == cas_types::ReviewImpact::Improvement {
-                IssueSeverity::Warning
-            } else {
+            issue.severity = if impact.blocks() {
                 IssueSeverity::Blocking
+            } else {
+                IssueSeverity::Warning
             };
         }
     }
@@ -160,7 +160,7 @@ fn apply_review_policy(status: VerificationStatus, content: &mut Verification) -
         VerificationStatus::Rejected
     } else if status == VerificationStatus::Rejected && !issues.is_empty()
         && (issues.iter().any(VerificationIssue::is_blocking)
-            || issues.iter().all(|issue| issue.impact == Some(cas_types::ReviewImpact::Improvement)))
+            || issues.iter().any(|issue| issue.impact.is_some()))
     {
         VerificationStatus::Approved
     } else {
@@ -1912,8 +1912,8 @@ mod lifecycle_friction_tests {
             ("improvement", &reproduced, "rejected", VerificationStatus::Approved),
             ("correctness", &reproduced, "approved", VerificationStatus::Rejected),
             ("safety", &reproduced, "approved", VerificationStatus::Rejected),
-            ("signal", &reproduced, "approved", VerificationStatus::Rejected),
-            ("user_experience", &reproduced, "approved", VerificationStatus::Rejected),
+            ("signal", &reproduced, "rejected", VerificationStatus::Approved),
+            ("user_experience", &reproduced, "rejected", VerificationStatus::Approved),
             ("correctness", &serde_json::json!({"reach":"theoretical"}), "rejected", VerificationStatus::Approved),
         ] {
             let (_dir, core, task, dispatch) = fixture(&mut env);
@@ -1941,6 +1941,36 @@ mod lifecycle_friction_tests {
             assert_eq!(saved.len(), 1, "{impact}");
             assert!(saved.iter().all(|issue| issue["impact"] == "improvement"));
             assert!(tasks.iter().all(|row| !row.id.contains("-finding-")), "{impact}");
+        }
+    }
+
+    /// cas-a368c: cas-5805 was rejected three times; the only blocker was the
+    /// shape of its regression test (impact=signal), after the verifier read the
+    /// code as VERIFIED. Only the correctness defect in the third verdict may reject.
+    #[tokio::test]
+    async fn test_shape_findings_warn_and_only_correctness_rejects_cas_a368c() {
+        let mut env = TestEnvGuard::temp_home();
+        let reproduced = serde_json::json!({"reach":"secondary", "repro":"cargo test hub::projects"});
+        let signal = |line: u32| serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":line,
+            "category":"missing_validation", "severity":"blocking", "impact":"signal", "triage":reproduced,
+            "problem":"The regression test counts a post-selection callback, never Git processes"});
+        let correctness = serde_json::json!({"file":"cas-cli/src/hub/projects.rs", "line":112,
+            "category":"missing_validation", "severity":"blocking", "impact":"correctness", "triage":reproduced,
+            "problem":"A repository Git rejects now resolves as a launch target"});
+        let wording = serde_json::json!({"file":"docs/product-overview.d/cas-5805.md", "line":3,
+            "category":"readability", "severity":"warning", "impact":"improvement", "problem":"Claim overstates"});
+        for (issues, expected, blocking) in [
+            (vec![signal(564)], VerificationStatus::Approved, 0),
+            (vec![signal(563), wording.clone()], VerificationStatus::Approved, 0),
+            (vec![correctness.clone(), signal(512), wording], VerificationStatus::Rejected, 1),
+        ] {
+            let (_dir, core, task, dispatch) = fixture(&mut env);
+            let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id, "status":"rejected",
+                "summary":"Code VERIFIED; regression test shape differs", "issues":serde_json::to_string(&issues).unwrap()});
+            core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
+            let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
+            assert_eq!((verdict.status, verdict.blocking_count()), (expected, blocking));
+            assert_eq!(verdict.issues.len(), issues.len());
         }
     }
 

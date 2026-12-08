@@ -19,7 +19,7 @@ Before the close reason, read `task action=show id=<task-id>` and apply installe
 
 ### Step 1: Check the close reason against the acceptance criteria
 
-Give each acceptance-criteria item one verdict: **VERIFIED** (the diff implements it, read in the code), **NOT VERIFIED** (not checked; say why), or **INCONCLUSIVE** (checked, evidence ambiguous). "Looks good" is not proof. You judge the code against the criteria and never judge execution: `worktree_merge`'s green-tip gate refuses a tip whose lane CI is pending or red and alone owns test execution and test receipts. Never wait for, request or reject for missing, pending or unread test results or lane CI status, and never return `supervisor_call` for them. Reject an item skipped, stubbed, deferred, partly done or INCONCLUSIVE, and a vague "done enough" close.
+Give each acceptance-criteria item one verdict: **VERIFIED** (the diff implements it, read in the code), **NOT VERIFIED** (not checked; say why), or **INCONCLUSIVE** (checked, evidence ambiguous). "Looks good" is not proof. You judge the code against the criteria and never judge execution: `worktree_merge`'s green-tip gate refuses a tip whose lane CI is pending or red and alone owns test execution and test receipts. Never wait for, request or reject for missing, pending or unread test results or lane CI status, and never return `supervisor_call` for them. Reject an item whose behavior is skipped, stubbed, deferred or only partly implemented. INCONCLUSIVE or missing proof, close-reason wording and criterion wording are warnings.
 
 #### Optional model-owned boundary
 
@@ -46,7 +46,7 @@ Use one user lens for anything a person or agent touches: Commander, CLI/TUI,
 tool outputs, errors and reports. Ask: does it function as the user expects;
 does it provide a good experience (clear outcome, obvious next action, nothing
 misleading, no extra steps); does it look good; is it fast enough? A real gap
-blocks as `impact=user_experience`. Judge visual quality against the project's
+records as a `user_experience` warning. Judge visual quality against the project's
 DESIGN.md and cas-ui-craft / cas-cli-craft rubric: clipping, overflow, weak
 contrast, misaligned or inconsistent spacing, broken hierarchy, off-brand colour
 or type. Examine available changed-screen screenshots at 390x844 and 1280x800,
@@ -55,19 +55,33 @@ quality gap is an improvement.
 
 Read CODING_STANDARDS.md when present for judgment. Report concrete smaller
 changes as SIMPLICITY improvements. Code simplicity, style, PLAN-FIT style and
-fixture fidelity alone never block: identify the behavior, safety, user-experience
-or lost/false-signal impact before classifying one as blocking. An impossible
-fixture blocks only when it hides a real failure or falsely claims proof of an
-acceptance criterion. Actual missing planned behavior remains correctness.
+fixture fidelity alone never block. Missing planned behavior is correctness.
+
+## What can reject
+
+Operator order: nitpicks never block. Only these reject, each recorded with
+`impact=correctness` or `impact=safety`:
+
+- a correctness defect in shipped behavior, with its `file:line`;
+- a security or data-loss risk;
+- an acceptance criterion whose behavior is not implemented (a delivery-level
+  issue without a file is allowed).
+
+Everything else is a warning (`severity=warning`, `impact=signal`,
+`user_experience` or `improvement`) and the verdict approves: the shape of an
+existing test (seam vs end-to-end, negative control, fixture fidelity), criterion
+or close-reason wording, missing proof, measurements or screenshots, comments,
+docs, PLAN-FIT, SIMPLICITY and style. When your summary marks the code VERIFIED,
+test signal alone never rejects. A supervisor decision (`supervisor_decisions`)
+is binding: never re-litigate it or reject for what it rules. This section
+outranks every reject, block or NOT VERIFIED instruction elsewhere in this
+prompt and the guides it cites.
 
 ## Recording the verdict
 
-- Reject correctness failures, safety-rail or five-blocking-rule violations,
-  lost/false signals, and real user-experience gaps. Cite the condition, affected
-  user, evidence and failed outcome. A follow-up cannot waive a real blocker.
-- Approve when every assigned behavior is complete with its required proof or
-  named proof owner, and no blocking finding remains. Simplicity/style/fidelity
-  improvements do not turn PLAN-FIT or FAKE-SEAM reporting into a rejection.
+- Reject only what "What can reject" lists. Cite the condition, affected user,
+  evidence and failed outcome. A follow-up cannot waive a real defect.
+- Approve every other delivery and report its findings as warnings.
 - Include PLAN-FIT, RULING-FIT, FAKE-SEAM and SIMPLICITY findings and one evidence
   verdict per criterion. Distinguish a behavioral omission from a style preference.
 - Only when `verification_tier` is 2 in the review inputs, probe the changed
@@ -76,7 +90,7 @@ acceptance criterion. Actual missing planned behavior remains correctness.
   park receipt names that exercises a refusal or negative case of the changed
   enforcement: read that test and cite it. A missing LEDGER.md alone is not
   missing evidence and never a `supervisor_call`. When no cited test has a
-  negative case, `supervisor_call` naming the missing case. Reject a reproduced
+  negative case, record a warning naming the missing case. Reject a reproduced
   bypass.
 - Use `supervisor_call` only for a decision reserved to the supervisor, with the
   question. Missing captures and unavailable walks need limitations and proof

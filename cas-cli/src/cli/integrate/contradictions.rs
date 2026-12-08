@@ -11,7 +11,7 @@ use cas_types::tool_contract::WORKER_TEST_RULE;
 pub enum ContradictionKind {
     /// A line recommends the Grep tool, which agents here do not have.
     GrepTool,
-    /// CLAUDE.md's ToolSearch lists differ from Cassy's role tool lists.
+    /// CLAUDE.md carries a ToolSearch bootstrap list Cassy no longer generates.
     ToolSearchLists,
     /// A line gives workers a test rule other than [`WORKER_TEST_RULE`].
     WorkerTestRule,
@@ -63,16 +63,12 @@ pub fn check(project_root: &Path, user_cas_dir: Option<&Path>) -> Vec<Contradict
             }
         }
         if name == "CLAUDE.md" {
-            let queries = |text: &str| -> Vec<String> {
-                tool_search.captures_iter(text).map(|captures| captures[1].to_string()).collect()
-            };
-            let stated = queries(&text);
-            let expected = queries(&crate::cli::init::build_cas_section());
-            if !stated.is_empty() && stated != expected {
+            let stated: Vec<String> = tool_search.captures_iter(&text).map(|captures| captures[1].to_string()).collect();
+            if !stated.is_empty() {
                 found.push(Contradiction {
                     kind: ContradictionKind::ToolSearchLists,
                     source: name.into(),
-                    detail: format!("ToolSearch lists {stated:?} differ from {expected:?}; run `cas update`"),
+                    detail: format!("ToolSearch lists {stated:?} are a bootstrap Cassy no longer generates; run `cas update`"),
                 });
             }
         }

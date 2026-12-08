@@ -79,8 +79,14 @@ pub const FEATURES: &[Feature] = &[
         id: "mcp_tools",
         what: "task, memory, search and coordination are callable directly under the harness's own prefix",
         cells: &[
-            // Claude starts them behind tool search; Codex and Grok call them directly.
-            (Claude, Cell::Gap("cas-2c0f")),
+            // Claude would start them behind tool search; the server publishes them always loaded.
+            (
+                Claude,
+                by_test(
+                    "cas-cli/src/mcp/tools/service/tool_schema.rs",
+                    "core_tools_publish_always_load_by_role",
+                ),
+            ),
             (Codex, by_receipt("mcp_operations")),
             (Grok, by_receipt("persistent_mcp_discovery_and_namespace")),
         ],
@@ -296,6 +302,7 @@ mod tests {
         "cas-cli/src/hooks/mod.rs",
         "cas-cli/src/mcp/tools/service/factory_ops.rs",
         "cas-cli/src/mcp/tools/service/harness_observation.rs",
+        "cas-cli/src/mcp/tools/service/tool_schema.rs",
     );
 
     fn evidence_exists(harness: Harness, evidence: &Evidence) -> bool {

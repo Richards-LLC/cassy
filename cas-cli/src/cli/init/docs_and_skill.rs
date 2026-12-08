@@ -24,22 +24,14 @@ Bug routing (`issues.repo` for project bugs; `issues.components.{cassy,violet,cl
 Deliverables: use `cas-sow-delivery-report` for SOW deliveries, `cas-feature-report` for feature reports, `cas-release-notes` + `cas-release-report` for internal releases, `cas-client-report` for client findings, and `cas-customer-release-notes` for customer product updates; follow DESIGN.md and use real before/after pairs.
 Release notes: when a merge reaches `staging` or `main` and docs/release-notes/RUBRIC.md exists, use the `cas-release-notes` skill and follow docs/release-notes/RUBRIC.md."#;
 
-/// The Claude Code directive: import the neutral AGENTS.md block, plus the
-/// one Claude-only instruction (the ToolSearch schema bootstrap). The two
-/// role lists come from `cas_types::tool_contract`, the same lists the MCP
-/// server instructions and launch contracts name (cas-b538).
-fn claude_directive_content() -> String {
-    use cas_types::tool_contract::{SUPERVISOR_TOOLS, WORKER_TOOLS, toolsearch_query};
-    let worker = toolsearch_query("mcp__cas__", WORKER_TOOLS);
-    let supervisor = toolsearch_query("mcp__cas__", SUPERVISOR_TOOLS);
-    format!(
-        "@AGENTS.md\n\nClaude Code: load the Cassy tool schemas once per session with ToolSearch(query=\"{worker}\"); a factory supervisor uses ToolSearch(query=\"{supervisor}\"). ToolSearch only loads the schema — it does not call the tool. Once it succeeds, call `mcp__cas__task` etc. directly; never re-run ToolSearch for a tool already resolved."
-    )
-}
+/// The Claude Code directive: only the import of the neutral AGENTS.md block.
+/// The MCP server publishes the role's core tools as always loaded, so no
+/// ToolSearch bootstrap line is needed (cas-2c0f).
+const CLAUDE_DIRECTIVE_CONTENT: &str = "@AGENTS.md";
 
 /// Build the CLAUDE.md managed section with markers.
 pub(crate) fn build_cas_section() -> String {
-    format!("{CAS_SECTION_BEGIN}\n{}\n{CAS_SECTION_END}", claude_directive_content())
+    format!("{CAS_SECTION_BEGIN}\n{CLAUDE_DIRECTIVE_CONTENT}\n{CAS_SECTION_END}")
 }
 
 /// Build the AGENTS.md managed section with markers.
@@ -416,20 +408,6 @@ mod tests {
     use crate::test_support::TestEnvGuard;
     use std::fs;
 
-    /// cas-e7c8: a haiku/low-tier worker never got past the ToolSearch
-    /// discovery step — it re-ran ToolSearch 7+ times instead of calling
-    /// `mcp__cas__task` directly. The CLAUDE.md-level bootstrap line is the
-    /// very first thing every session reads, so it must say explicitly that
-    /// ToolSearch only loads the schema and does not call the tool.
-    #[test]
-    fn template_clarifies_toolsearch_does_not_call_the_tool() {
-        let section = build_cas_section();
-        assert!(
-            section.contains("ToolSearch only loads the schema — it does not call the tool"),
-            "Managed block must clarify ToolSearch is a discovery step, not a call; got:\n{section}"
-        );
-    }
-
     /// GH #65: the Cassy-managed block must breadcrumb the release-notes rubric
     /// so every Cassy project inherits the "announce every staging/main merge"
     /// expectation instead of it living only in one project's hand-edited
@@ -463,9 +441,9 @@ mod tests {
     }
 
     /// Audit D3/M44 (cas-6930d): AGENTS.md carries one harness-neutral
-    /// directive; CLAUDE.md imports it and adds only the Claude-only
-    /// ToolSearch bootstrap. No harness sees another harness's tool spelling
-    /// as its own, and nothing names tools current models may not have.
+    /// directive; CLAUDE.md only imports it. No harness sees another harness's
+    /// tool spelling as its own, and nothing names tools current models may
+    /// not have.
     #[test]
     fn agents_block_is_harness_neutral_and_claude_block_imports_it() {
         let agents = build_agents_section();

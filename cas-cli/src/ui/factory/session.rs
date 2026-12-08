@@ -447,6 +447,8 @@ impl SessionManager {
     ) -> std::io::Result<SessionMetadata> {
         metadata.cas_root = Some(cas_dir.to_string_lossy().to_string());
         self.save_metadata(&metadata)?;
+        // The session is now visible to the hub's listing (cas-01d5).
+        crate::timings::launch_mark(&metadata.name, "daemon_up");
         Ok(metadata)
     }
 

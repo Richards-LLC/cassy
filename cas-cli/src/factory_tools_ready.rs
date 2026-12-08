@@ -140,6 +140,7 @@ pub(crate) fn record_tools_listed(cas_root: &Path, session: &str, worker: &str, 
 pub(crate) fn note_tools_listed(cas_root: &Path, request_id: &str) {
     if !request_id.starts_with(FRONT_PROBE_PREFIX) {
         record_from_environment(cas_root);
+        crate::timings::supervisor_launch_mark("mcp_ready");
     }
 }
 

@@ -1161,15 +1161,18 @@ async fn sessions<R: SessionReadModel>(
                     }
                 }
             }
+            let stopped_sessions = sessions.iter().filter(|session| {
+                session.ended.is_some() || session.liveness == super::DaemonLiveness::StaleMetadata
+            }).cloned().collect();
+            let sessions = supervisor_sessions(sessions, query.dormant);
+            crate::timings::note_listed(sessions.iter().map(|session| session.name.as_str()));
             with_cors(
             Json(SessionsResponse {
                 schema_version: super::HUB_SCHEMA_VERSION,
                 freshness_threshold_secs:
                     crate::mcp::tools::service::agent_liveness::WORKER_STALE_SECS,
-                stopped_sessions: sessions.iter().filter(|session| {
-                    session.ended.is_some() || session.liveness == super::DaemonLiveness::StaleMetadata
-                }).cloned().collect(),
-                sessions: supervisor_sessions(sessions, query.dormant),
+                stopped_sessions,
+                sessions,
             })
             .into_response(),
             &headers,
@@ -2236,6 +2239,8 @@ fn launch_session_blocking(
     context: &AuthContext,
     launches: &Mutex<HashMap<std::path::PathBuf, (String, Instant, String)>>,
 ) -> Response {
+    let mut trace = crate::timings::Trace::new(crate::timings::Kind::Launch);
+    trace.mark("accepted");
     let supervisor_cli = match request.supervisor_cli.parse::<cas_mux::SupervisorCli>() {
         Ok(
             cli @ (cas_mux::SupervisorCli::Claude
@@ -2280,6 +2285,7 @@ fn launch_session_blocking(
             );
         }
     };
+    trace.mark("resolve_target");
     let project_cas_root = root.join(".cas");
     match request.routing.as_deref() {
         None | Some("direct") => {}
@@ -2327,6 +2333,7 @@ fn launch_session_blocking(
         }
     };
 
+    trace.mark("probe_profiles");
     let mut pending = match launches.lock() {
         Ok(lock) => lock,
         Err(_) => {
@@ -2391,6 +2398,7 @@ fn launch_session_blocking(
             return launch_error(StatusCode::UNPROCESSABLE_ENTITY, code, &error.to_string());
         }
     };
+    trace.mark("probe_environment");
     // The daemon and every worker it spawns read this pin, never a later config edit.
     if let Some(routing) = request.routing.as_deref() {
         environment.set.push((cas_mux::gateway::ROUTE_ENV.into(), routing.into()));
@@ -2407,6 +2415,7 @@ fn launch_session_blocking(
             "session name already exists",
         );
     }
+    trace.bind(&name);
     let now = chrono::Utc::now();
     if auth.ensure_active_context(context, now).is_err() {
         return launch_error(
@@ -2475,6 +2484,8 @@ fn launch_session_blocking(
             );
         }
     };
+    trace.mark("spawn");
+    crate::timings::expect_listed(&name);
     if let Err(error) = auth.audit_launch(
         context,
         "allowed",

@@ -2921,11 +2921,12 @@ label.launch-opt.is-on { background: var(--bg-active); border-color: var(--color
 .launch-crumb { min-height: var(--pill-action-height); padding: 0 var(--space-2); background: var(--color-transparent); color: var(--color-action); font: var(--weight-medium) var(--fs-meta)/1.4 var(--font-ui); }
 .launch-crumb-current { padding: 0 var(--space-2); color: var(--ink); font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
 .launch-crumb-sep { color: var(--ink-mid); }
-/* The supervisor strip: three native radios drawn as segments. The chosen one
+/* The supervisor strip: native radios drawn as segments. The chosen one
    differs by fill and edge, not weight, so the labels never shift. */
-.launch-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(2 * var(--space-unit)); margin: 0 var(--space-3) var(--space-2); padding: calc(2 * var(--space-unit)); border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-panel); }
+.launch-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(2 * var(--space-unit)); margin: 0 var(--space-3) var(--space-2); padding: calc(2 * var(--space-unit)); border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-panel); }
 .launch-seg-o { position: relative; display: flex; align-items: center; justify-content: center; gap: calc(6 * var(--space-unit)); min-width: 0; min-height: 36px; border: var(--line-width) var(--line-style) var(--color-transparent); border-radius: var(--radius-tag); color: var(--ink-mid); font-size: var(--fs-base); font-weight: var(--weight-medium); cursor: pointer; }
 .launch-seg-o input { position: absolute; width: var(--line-width); height: var(--line-width); margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); opacity: 0; }
+.launch-seg-o[hidden] { display: none; }
 .launch-seg-o:hover { color: var(--ink); }
 .launch-seg-o.is-on { background: var(--bg-active); border-color: var(--color-action); color: var(--ink); }
 .launch-seg-o:focus-within { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-width); }

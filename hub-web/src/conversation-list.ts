@@ -55,7 +55,7 @@ export interface ConversationRow {
   /** When the session started (ms epoch): ranks Most recent when no session of a group has activity (cas-6acf). */
   startedAt?: number;
   /** Optional additive hub metadata (older hubs omit these fields). */
-  harness?: "claude" | "codex" | "grok" | "opencode";
+  harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   account_email?: string;
   project?: string;
   /** The project's human name; `project` stays the grouping identity (cas-6f79). */

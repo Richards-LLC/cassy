@@ -1,13 +1,13 @@
 import { escapeHtml } from "./cloud-brand";
 
 /** Harnesses a session or worker may report (hub catalog and worker_status). */
-export type Harness = "claude" | "codex" | "grok" | "opencode";
+export type Harness = "claude" | "codex" | "grok" | "agy" | "opencode";
 export type AvatarState = "working" | "idle" | "needs-you" | "offline";
 
 /** The provider behind each harness, as the operator names the model's maker. */
-export const HARNESS_PROVIDER: Readonly<Record<Harness, string>> = { claude: "Claude", codex: "OpenAI", grok: "Grok", opencode: "OpenCode" };
+export const HARNESS_PROVIDER: Readonly<Record<Harness, string>> = { claude: "Claude", codex: "OpenAI", grok: "Grok", agy: "Antigravity", opencode: "OpenCode" };
 /** The harness as a product name, for the header line when no model is reported. */
-export const HARNESS_NAME: Readonly<Record<Harness, string>> = { claude: "Claude Code", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
+export const HARNESS_NAME: Readonly<Record<Harness, string>> = { claude: "Claude Code", codex: "Codex", grok: "Grok", agy: "Antigravity", opencode: "OpenCode" };
 
 const ray = (angle: number, length: number) => {
   const r = (angle * Math.PI) / 180;
@@ -25,6 +25,7 @@ const MARKS: Readonly<Partial<Record<Harness, string>>> = {
   claude: `<g stroke="#D97757" stroke-width="2.3" stroke-linecap="round">${[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map((angle, index) => ray(angle - 90, index % 2 ? 7.4 : 10)).join("")}</g>`,
   codex: `<g fill="none" stroke="currentColor" stroke-width="1.6">${[0, 60, 120, 180, 240, 300].map(petal).join("")}</g>`,
   grok: `<g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M17.6 6.9A8 8 0 1 0 18.9 15"/><path d="M4.5 20.5L20.5 3.5"/></g>`,
+  agy: `<g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 19.5C7.5 14.5 8.8 8.5 12 4.5C15.2 8.5 16.5 14.5 20.5 19.5"/></g>`,
 };
 
 /** A harness's bare mark for a surface that draws no avatar disc; empty when it has none. */
@@ -47,6 +48,9 @@ export function modelLabel(harness: string | undefined, model?: string | null, e
   if (known === "claude" && !/^claude\b/i.test(name)) name = `Claude ${name}`;
   return effort?.trim() ? `${name} · ${effort.trim()}` : name;
 }
+
+/** The Accounts ledger calls Antigravity's provider "antigravity"; its harness on every other surface is "agy". */
+export const harnessOfProvider = (provider: string): string => provider === "antigravity" ? "agy" : provider;
 
 export function isHarness(value: unknown): value is Harness {
   return typeof value === "string" && Object.hasOwn(HARNESS_PROVIDER, value);

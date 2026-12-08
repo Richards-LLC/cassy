@@ -12,7 +12,7 @@ use crate::store::known_repos::host_cas_dir;
 /// Arguments for `cas default`
 #[derive(Args, Debug, Clone)]
 pub struct DefaultArgs {
-    /// Provider to persist as the default supervisor harness (`claude`, `codex`, or `grok`)
+    /// Provider to persist as the default supervisor harness (`claude`, `codex`, `grok`, or `agy`)
     pub provider: String,
 }
 
@@ -35,15 +35,16 @@ pub fn execute(args: &DefaultArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Validate that `s` is "claude", "codex", or "grok"; return the normalised
+/// Validate that `s` is "claude", "codex", "grok", or "agy"; return the normalised
 /// lowercase string on success, or a descriptive error on failure.
 pub(crate) fn validate_provider(s: &str) -> anyhow::Result<&str> {
     match s.trim() {
         "claude" => Ok("claude"),
         "codex" => Ok("codex"),
         "grok" => Ok("grok"),
+        "agy" => Ok("agy"),
         other => anyhow::bail!(
-            "Unknown provider '{other}'. Use 'claude', 'codex', or 'grok'."
+            "Unknown provider '{other}'. Use 'claude', 'codex', 'grok', or 'agy'."
         ),
     }
 }
@@ -61,10 +62,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validate_provider_accepts_claude_codex_grok() {
+    fn validate_provider_accepts_claude_codex_grok_agy() {
         assert_eq!(validate_provider("claude").unwrap(), "claude");
         assert_eq!(validate_provider("codex").unwrap(), "codex");
         assert_eq!(validate_provider("grok").unwrap(), "grok");
+        assert_eq!(validate_provider("agy").unwrap(), "agy");
     }
 
     #[test]

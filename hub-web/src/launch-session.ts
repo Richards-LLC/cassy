@@ -10,7 +10,7 @@ import type { AccountWindow, UsageSource } from "./accounts-model";
 // Wire contracts (cas-cli hub/projects.rs, hub/server.rs):
 //   GET  /v1/projects                  {projects[], browse_roots[]}
 //   GET  /v1/projects/browse?root&path {root, path, entries[], truncated}
-//   GET  /v1/launch/profiles?target   {claude, codex, grok}; optional JSON LaunchTarget
+//   GET  /v1/launch/profiles?target   {claude, codex, grok, agy}; optional JSON LaunchTarget
 //   POST /v1/sessions {target, supervisor_cli, workers?}
 //        202/200 {session, attached} · error {error, detail} · 403 scope_denied
 //   POST /v1/launch/timings {session, click_to_accepted_ms, click_to_close_ms}  best effort, once per landed launch
@@ -25,12 +25,13 @@ import type { Scope } from "./types";
 import { countUsage } from "./usage";
 
 /** The supervisors POST /v1/sessions accepts (hub/server.rs launch_session_blocking). */
-export type SupervisorCli = "claude" | "codex" | "grok";
+export type SupervisorCli = "claude" | "codex" | "grok" | "agy";
 
 export const SUPERVISOR_CLIS: ReadonlyArray<{ readonly id: SupervisorCli; readonly label: string }> = [
   { id: "claude", label: "Claude" },
   { id: "codex", label: "Codex" },
   { id: "grok", label: "Grok" },
+  { id: "agy", label: "Antigravity" },
 ];
 
 export type LaunchTarget = { readonly kind: "project"; readonly id: string } | { readonly kind: "browse"; readonly root_id: string; readonly path: string };
@@ -85,7 +86,7 @@ export function routeStep(option: GatewayRouteOption | null | undefined, chosen:
   return { kind: "choice", route, gateway: option.available, routed };
 }
 
-/** The supervisors that run as a chosen account; Grok has none. */
+/** The supervisors that run as a chosen account; Grok and Antigravity have none. */
 const ACCOUNT_CLIS: readonly SupervisorCli[] = ["claude", "codex"];
 
 /** Prefer the shared recommendation, then retain the machine default fallback. */
@@ -107,7 +108,7 @@ export type AccountStep =
   | { kind: "list"; entry: CliProfiles };
 
 /**
- * What the supervisor step shows under the CLI. Grok and a CLI that is not
+ * What the supervisor step shows under the CLI. Grok, Antigravity and a CLI that is not
  * installed have no accounts; a failed check says so and the launch falls
  * back to the machine's default account.
  */
@@ -916,7 +917,12 @@ export class LaunchSheet {
   /** The supervisor strip, its accounts and its note, then everything that reads them. */
   private renderStep2(): void {
     if (!this.dialog) return;
-    for (const input of this.dialog.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")) input.checked = input.value === this.cli;
+    const agyInstalled = this.profiles.status === "ready" && this.profiles.data.agy?.installed === true;
+    for (const input of this.dialog.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")) {
+      input.checked = input.value === this.cli;
+      // Antigravity is offered where the machine has it, or once it is already chosen.
+      if (input.value === "agy") (input.parentElement as HTMLElement).hidden = !agyInstalled && this.cli !== "agy";
+    }
     const body = this.$("[data-launch-accounts]");
     const state = this.accountState();
     const machine = escapeHtml(this.label());

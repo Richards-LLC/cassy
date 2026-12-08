@@ -276,8 +276,15 @@ mod tests {
                 .filter(|check| check.required)
                 .all(|check| check.status == ConformanceStatus::Pass)
         );
+        let delivery_loop = receipt
+            .checklist
+            .iter()
+            .find(|check| check.id == "delivery_loop_park_and_verifier")
+            .unwrap();
+        assert!(!delivery_loop.required);
+        assert_eq!(delivery_loop.status, ConformanceStatus::Pass);
+        assert!(!delivery_loop.detail.is_empty());
         for id in [
-            "delivery_loop_park_and_verifier",
             "cassy_skill_precedence_over_user_cloud",
             "mcp_auto_background_after_two_minutes",
         ] {

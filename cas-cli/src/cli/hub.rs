@@ -2362,7 +2362,6 @@ fn serve_foreground_logged(
         // cas-2f55: delete secrets saved with a stated time once it passes.
         let secret_sweep_task = crate::hub::secret_auto_delete::spawn_sweep_loop();
 
-        // The login-shell PATH takes seconds on a Mac; start it before any launch asks.
         crate::hub::launch_env::warm_login_path();
         lock.set_phase("running")?;
         let result = if let Some(proxy_listener) = tailscale_listener {

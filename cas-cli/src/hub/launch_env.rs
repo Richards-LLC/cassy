@@ -3,7 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use cas_mux::SupervisorCli;
@@ -608,12 +608,8 @@ fn mark_recommendation(
     }
 }
 
-/// A login-shell PATH is reused this long before a background refresh.
 const LOGIN_PATH_TTL: Duration = Duration::from_secs(300);
-/// Wait before probing again after a probe that produced no PATH.
 const LOGIN_PATH_RETRY: Duration = Duration::from_secs(30);
-/// Nobody waits on the probe, so a slow dotfile (nvm.sh: ~3 s on prowl) is
-/// allowed to finish instead of being killed with its PATH dropped.
 const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(20);
 
 static LOGIN_PATH: LazyLock<LoginPathCache> = LazyLock::new(LoginPathCache::default);
@@ -624,17 +620,25 @@ struct LoginPathState {
     paths: Option<Vec<PathBuf>>,
     attempted: Option<Instant>,
     in_flight: bool,
+    settled: bool,
 }
 
-/// The login shell's PATH, probed by one background thread at a time.
+#[derive(Default)]
+struct LoginPathShared {
+    state: Mutex<LoginPathState>,
+    settled: Condvar,
+}
+
 #[derive(Clone, Default)]
-struct LoginPathCache(Arc<Mutex<LoginPathState>>);
+struct LoginPathCache(Arc<LoginPathShared>);
 
 impl LoginPathCache {
-    /// Never waits on a probe: the cached PATH, or nothing until the first
-    /// probe lands. A PATH past its TTL is served while a refresh runs.
-    fn get(&self, shell: &OsStr, probe: fn(&OsStr) -> Option<Vec<PathBuf>>) -> Vec<PathBuf> {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+    fn start(
+        &self,
+        shell: &OsStr,
+        probe: fn(&OsStr) -> Option<Vec<PathBuf>>,
+    ) -> MutexGuard<'_, LoginPathState> {
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.shell != shell {
             *state = LoginPathState { shell: shell.to_owned(), ..Default::default() };
         }
@@ -645,19 +649,37 @@ impl LoginPathCache {
             let shell = shell.to_owned();
             let spawned = std::thread::Builder::new().name("hub-login-path".into()).spawn(move || {
                 let probed = probe(&shell);
-                let mut state = cache.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut state = cache.0.state.lock().unwrap_or_else(PoisonError::into_inner);
                 if state.shell == shell {
                     state.in_flight = false;
+                    state.settled = true;
                     state.attempted = Some(Instant::now());
                     if probed.is_some() {
                         state.paths = probed;
                     }
+                    cache.0.settled.notify_all();
                 }
             });
             if spawned.is_err() {
                 state.in_flight = false;
             }
         }
+        state
+    }
+
+    /// Waits only for the first probe, so an installed provider is never
+    /// reported missing before the login-shell PATH is known. Every later call
+    /// returns the cached PATH at once and refreshes it in the background.
+    fn get(&self, shell: &OsStr, probe: fn(&OsStr) -> Option<Vec<PathBuf>>) -> Vec<PathBuf> {
+        let state = self.start(shell, probe);
+        let state = self
+            .0
+            .settled
+            .wait_timeout_while(state, LOGIN_PATH_TIMEOUT + Duration::from_secs(5), |state| {
+                state.in_flight && !state.settled
+            })
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
         state.paths.clone().unwrap_or_default()
     }
 }
@@ -680,10 +702,11 @@ fn probe_login_shell_path(shell: &OsStr) -> Option<Vec<PathBuf>> {
     Some(std::env::split_paths(&OsString::from(probed)).collect())
 }
 
-/// Start the login-shell probe now, so the first launch finds it done.
+/// Start the first login-shell probe without waiting for it, so the first
+/// launch finds it done.
 pub fn warm_login_path() {
     if std::env::var_os("CAS_TEST_HUB_PATH").is_none() {
-        LOGIN_PATH.get(&login_shell(), probe_login_shell_path);
+        drop(LOGIN_PATH.start(&login_shell(), probe_login_shell_path));
     }
 }
 
@@ -695,9 +718,8 @@ fn launch_path(home: &Path) -> Vec<PathBuf> {
         return std::env::split_paths(&path).filter(|path| path.is_absolute()).collect();
     }
     let mut paths: Vec<PathBuf> = Vec::new();
-    // A user service does not inherit the terminal's PATH. Take it from a login
-    // shell, once and off the request path; neither the shell's output nor any
-    // credential value is retained beyond the PATH itself.
+    // A user service does not inherit the terminal's PATH. Probe a login shell
+    // only for its PATH; neither its output nor any credential value is retained.
     paths.extend(LOGIN_PATH.get(&login_shell(), probe_login_shell_path));
     if let Some(ambient) = std::env::var_os("PATH") {
         paths.extend(std::env::split_paths(&ambient));
@@ -1102,31 +1124,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn launch_path_probes_the_login_shell_once_and_never_waits_on_it() {
+    fn a_provider_only_on_the_login_shell_path_resolves_from_one_probe() {
+        use std::os::unix::fs::PermissionsExt;
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         env.remove("CAS_TEST_HUB_PATH");
-        let (count, release) = (home.join("probes"), home.join("release"));
+        let custom = home.join("custom-bin");
+        std::fs::create_dir_all(&custom).unwrap();
+        let codex = custom.join("codex");
+        std::fs::write(&codex, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let count = home.join("probes");
         let shell = home.join("counting-shell");
         crate::test_paths::warm_stub(&shell, &format!(
-            "#!/bin/sh\necho x >> '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\n\
-             printf '__CAS_PATH_BEGIN__/probed/bin__CAS_PATH_END__'\n",
-            count.display(), release.display(),
+            "#!/bin/sh\necho x >> '{}'\nprintf '__CAS_PATH_BEGIN__{}__CAS_PATH_END__'\n",
+            count.display(), custom.display(),
         ));
         env.set("SHELL", &shell);
-        let probed = PathBuf::from("/probed/bin");
 
-        // The shell is parked on `release`; a launch that waited on it would hang here.
-        assert!(!launch_path(&home).contains(&probed));
-        std::fs::write(&release, "").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !launch_path(&home).contains(&probed) {
-            assert!(Instant::now() < deadline, "login-shell PATH never arrived");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        // Two lookups per launch plus the picker: all served from the one probe.
-        for _ in 0..5 {
-            assert!(launch_path(&home).contains(&probed));
+        for _ in 0..6 {
+            assert_eq!(launch_executable("codex", &home, &launch_path(&home)).unwrap(), codex);
         }
         assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
     }

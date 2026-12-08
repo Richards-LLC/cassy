@@ -430,11 +430,10 @@ pub(crate) fn codex_turn_end_kind(value: &Value) -> Option<&str> {
     value
         .pointer("/payload/type")
         .and_then(Value::as_str)
-        .filter(|kind| {
-            matches!(
-                *kind,
-                "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" | "error"
-            )
+        .filter(|kind| match *kind {
+            "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" => true,
+            "error" => super::worker_liveness::codex_error_is_terminal(value),
+            _ => false,
         })
 }
 
@@ -1117,6 +1116,33 @@ mod tests {
                     assert_eq!(got.wake.map(|wake| wake.at), Some(ts("2026-07-31T20:01:02Z")), "{case}");
                     assert_eq!(got.reaction.map(|reaction| reaction.at), Some(ts("2026-07-31T20:07:00Z")), "{case}");
                     assert_eq!(got.completion.map(|end| end.at), Some(ts("2026-07-31T20:08:00Z")), "{case}");
+                }
+            }
+        }
+        let error_record = |message: &str, info: &str| {
+            format!(r#"{{"timestamp":"2026-07-31T20:08:00Z","type":"event_msg","payload":{{"type":"error","message":"{message}","codex_error_info":"{info}"}}}}"#)
+        };
+        let head = error_record("", "").find(r#"","codex_error_info""#).unwrap();
+        let straddle = "x".repeat(64 * 1024 - head - 3);
+        for (info, lead, phrase, terminal) in [
+            ("response_stream_disconnected", "", "stream disconnected", false),
+            ("unauthorized", "", "", true),
+            ("other", straddle.as_str(), "model is not supported", true),
+        ] {
+            for bloat in [0, 700_000] {
+                for padding in [0, CHUNK - 1, CHUNK, 100_000] {
+                    let records = [
+                        r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#.to_string(),
+                        error_record(&format!("{lead}{phrase}{}", "x".repeat(bloat)), info),
+                        "p".repeat(padding),
+                    ];
+                    std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
+                    let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+                    assert_eq!(
+                        got.completion.map(|end| end.at),
+                        terminal.then(|| ts("2026-07-31T20:08:00Z")),
+                        "error {info} {phrase:?} bloat {bloat} padding {padding}"
+                    );
                 }
             }
         }

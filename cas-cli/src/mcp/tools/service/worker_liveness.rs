@@ -8,6 +8,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::factory_auth_health::MODEL_REFUSAL_NEEDLES;
+
 const TAIL_BYTES: u64 = 256 * 1024;
 const LONG_RECORD_PREFIX: u64 = 4096;
 
@@ -218,8 +220,9 @@ struct TurnMetadata {
 /// newest first, until `visit` breaks (cas-2290). Reads backward in
 /// `TAIL_BYTES` chunks, so a turn boundary far outside the tail window is found
 /// at the cost of the turn, not the file. A record longer than a chunk is
-/// visited as its [`RolloutHeader`] fields only, read from the file when its
-/// span is known, so memory stays at two chunks. Invalid UTF-8 is decoded
+/// visited as its [`RolloutHeader`] fields only (an `error` also carries its
+/// [`error_evidence`]), read from the file when its span is known, so memory
+/// stays at two chunks. Invalid UTF-8 is decoded
 /// lossily as in [`tail_records`]; malformed JSON and a final line without its
 /// newline (still being written) are skipped.
 pub(crate) fn rev_rollout_records(
@@ -302,7 +305,61 @@ fn long_record(
     file.seek(SeekFrom::Start(start)).ok()?;
     let reader = std::io::BufReader::new(file.by_ref().take(end - start));
     let header: RolloutHeader = serde_json::from_reader(reader).ok()?;
-    serde_json::to_value(header).ok()
+    let is_error = header
+        .payload
+        .as_ref()
+        .is_some_and(|payload| payload.kind.as_deref() == Some("error"));
+    let mut compacted = serde_json::to_value(header).ok()?;
+    if is_error {
+        let (message, info) = error_evidence(file, start, end)?;
+        compacted["payload"]["message"] = message.into();
+        compacted["payload"]["codex_error_info"] = info.into();
+    }
+    Some(compacted)
+}
+
+const ERROR_SCAN_BLOCK: u64 = 64 * 1024;
+const ERROR_SCAN_OVERLAP: usize = 128;
+const ERROR_INFO_MAX: usize = 64;
+
+/// What an oversized `error` record says, read in blocks so memory stays at one
+/// block however long the message: which of the phrases [`codex_error_is_terminal`]
+/// reads occur anywhere in it, joined as a stand-in `message`, and its short
+/// `codex_error_info`. Consecutive blocks overlap, so no phrase is cut in two.
+fn error_evidence(file: &mut std::fs::File, start: u64, end: u64) -> Option<(String, Option<String>)> {
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut record = file.by_ref().take(end - start);
+    let mut window: Vec<u8> = Vec::new();
+    let mut phrases: Vec<&str> = Vec::new();
+    let mut info = None;
+    loop {
+        window.drain(..window.len().saturating_sub(ERROR_SCAN_OVERLAP));
+        if record.by_ref().take(ERROR_SCAN_BLOCK).read_to_end(&mut window).ok()? == 0 {
+            return Some((phrases.join(" "), info));
+        }
+        let text = String::from_utf8_lossy(&window).to_ascii_lowercase();
+        for &phrase in MODEL_REFUSAL_NEEDLES.iter().chain(&BUDGET_NEEDLES) {
+            if !phrases.contains(&phrase) && text.contains(phrase) {
+                phrases.push(phrase);
+            }
+        }
+        info = info.or_else(|| error_info(&text));
+    }
+}
+
+/// The string value of the first `"codex_error_info"` key whole in `text`. An
+/// unescaped key cannot sit inside a JSON string, so a quoted message cannot forge it.
+fn error_info(text: &str) -> Option<String> {
+    let value = text
+        .split_once("\"codex_error_info\"")?
+        .1
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?
+        .split_once('"')?
+        .0;
+    (value.len() <= ERROR_INFO_MAX).then(|| value.to_owned())
 }
 
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {
@@ -411,6 +468,19 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
     })
 }
 
+/// A standalone rollout `error` ends the turn only as budget exhaustion or a
+/// fatal provider refusal; any other error is one the turn can recover from.
+pub(crate) fn codex_error_is_terminal(value: &Value) -> bool {
+    use crate::factory_auth_health::{CodexRecordVerdict, codex_record_verdict};
+    codex_budget_terminal(value) || matches!(codex_record_verdict(value), CodexRecordVerdict::Fatal(_))
+}
+
+const BUDGET_NEEDLES: [&str; 3] = [
+    "rolloutbudgetexceeded",
+    "rollout_budget_exceeded",
+    "rollout token budget",
+];
+
 fn codex_budget_terminal(value: &Value) -> bool {
     let payload = &value["payload"];
     let reason = payload["reason"].as_str().unwrap_or_default();
@@ -423,9 +493,7 @@ fn codex_budget_terminal(value: &Value) -> bool {
         .into_iter()
         .any(|field| {
             let body = payload[field].to_string().to_ascii_lowercase();
-            body.contains("rolloutbudgetexceeded")
-                || body.contains("rollout_budget_exceeded")
-                || body.contains("rollout token budget")
+            BUDGET_NEEDLES.iter().any(|needle| body.contains(needle))
         })
 }
 

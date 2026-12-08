@@ -206,6 +206,27 @@ struct PayloadHeader {
     turn_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     internal_chat_message_metadata_passthrough: Option<TurnMetadata>,
+    #[serde(default, deserialize_with = "text_prefix", skip_serializing_if = "Option::is_none")]
+    codex_error_info: Option<String>,
+    #[serde(default, deserialize_with = "text_prefix", skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+/// A string field cut to its first [`LONG_RECORD_PREFIX`] bytes; anything else is absent.
+fn text_prefix<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(deserializer)? {
+        Value::String(mut text) => {
+            let mut end = text.len().min(LONG_RECORD_PREFIX as usize);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+            Some(text)
+        }
+        _ => None,
+    })
 }
 
 #[derive(Deserialize, Serialize)]
@@ -218,10 +239,10 @@ struct TurnMetadata {
 /// newest first, until `visit` breaks (cas-2290). Reads backward in
 /// `TAIL_BYTES` chunks, so a turn boundary far outside the tail window is found
 /// at the cost of the turn, not the file. A record longer than a chunk is
-/// visited as its [`RolloutHeader`] fields and `"compacted": true` only, read
-/// from the file when its span is known, so memory stays at two chunks.
-/// Invalid UTF-8 is decoded lossily as in [`tail_records`]; malformed JSON and
-/// a final line without its newline (still being written) are skipped.
+/// visited as its [`RolloutHeader`] fields only, read from the file when its
+/// span is known, so memory stays at two chunks. Invalid UTF-8 is decoded
+/// lossily as in [`tail_records`]; malformed JSON and a final line without its
+/// newline (still being written) are skipped.
 pub(crate) fn rev_rollout_records(
     path: &Path,
     needles: &[&str],
@@ -302,9 +323,7 @@ fn long_record(
     file.seek(SeekFrom::Start(start)).ok()?;
     let reader = std::io::BufReader::new(file.by_ref().take(end - start));
     let header: RolloutHeader = serde_json::from_reader(reader).ok()?;
-    let mut compacted = serde_json::to_value(header).ok()?;
-    compacted["compacted"] = Value::Bool(true);
-    Some(compacted)
+    serde_json::to_value(header).ok()
 }
 
 fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {
@@ -413,13 +432,11 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
     })
 }
 
-/// A standalone rollout `error` ends the turn unless it is readable as
-/// recoverable: only budget exhaustion or a fatal provider refusal is terminal
-/// then. A record compacted to its header cannot be read, so it stays terminal.
+/// A standalone rollout `error` ends the turn only when it is budget
+/// exhaustion or a fatal provider refusal.
 pub(crate) fn codex_error_is_terminal(value: &Value) -> bool {
     use crate::factory_auth_health::{CodexRecordVerdict, codex_record_verdict};
-    value.get("compacted").and_then(Value::as_bool) == Some(true)
-        || codex_budget_terminal(value)
+    codex_budget_terminal(value)
         || matches!(codex_record_verdict(value), CodexRecordVerdict::Fatal(_))
 }
 

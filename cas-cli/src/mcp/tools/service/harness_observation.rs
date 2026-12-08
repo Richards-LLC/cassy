@@ -1119,20 +1119,22 @@ mod tests {
                 }
             }
         }
-        for padding in [0, CHUNK - 1, CHUNK, 100_000] {
-            let body = "x".repeat(700_000);
-            let records = [
-                r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#.to_string(),
-                format!(r#"{{"timestamp":"2026-07-31T20:08:00Z","type":"event_msg","payload":{{"type":"error","message":"{body}","codex_error_info":"unauthorized"}}}}"#),
-                "p".repeat(padding),
-            ];
-            std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
-            let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
-            assert_eq!(
-                got.completion.map(|end| end.at),
-                Some(ts("2026-07-31T20:08:00Z")),
-                "fatal error padding {padding}"
-            );
+        for (info, terminal) in [("unauthorized", true), ("other", false)] {
+            for padding in [0, CHUNK - 1, CHUNK, 100_000] {
+                let body = "x".repeat(700_000);
+                let records = [
+                    r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#.to_string(),
+                    format!(r#"{{"timestamp":"2026-07-31T20:08:00Z","type":"event_msg","payload":{{"type":"error","message":"{body}","codex_error_info":"{info}"}}}}"#),
+                    "p".repeat(padding),
+                ];
+                std::fs::write(&rollout, records.join("\n") + "\n").unwrap();
+                let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+                assert_eq!(
+                    got.completion.map(|end| end.at),
+                    terminal.then(|| ts("2026-07-31T20:08:00Z")),
+                    "error {info} padding {padding}"
+                );
+            }
         }
     }
 }

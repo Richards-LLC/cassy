@@ -543,6 +543,10 @@ publish_branch() {
         && "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" == "$rec_tip" ]]; then
         lease=(--force-with-lease="refs/heads/$branch:$rec_tip")
     fi
+    if ((${#lease[@]} == 0)) && git fetch --quiet "$remote" "refs/heads/$branch" 2>/dev/null \
+        && ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+        die "$remote/$branch is at $(git rev-parse FETCH_HEAD) and is not an ancestor of this release; it may hold commits that exist nowhere else, so nothing was pushed. Merge or remove it, then rerun"
+    fi
     git push --quiet "${lease[@]}" "$remote" "HEAD:refs/heads/$branch"
     rm -f "$record"
 }

@@ -269,7 +269,7 @@ remote_only="$(git -C "$tmp/origin.git" commit-tree "$rebuilt^{tree}" -p "$(git 
 git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
 status=0
 run "$tmp/release" --hotfix >"$tmp/remote-only.log" 2>&1 || status=$?
-check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]]' 'a push with no rebuild refuses a divergent remote release branch and keeps its commit'
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]] && grep -q "^error: origin/$rebuilt is at $remote_only " "$tmp/remote-only.log"' 'a push with no rebuild refuses a divergent remote release branch, names its tip and keeps its commit'
 
 for surface in backend commander; do
     fixture "$tmp/$surface"

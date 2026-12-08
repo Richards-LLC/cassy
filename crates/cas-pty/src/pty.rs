@@ -2870,10 +2870,10 @@ impl Pty {
         }) {
             let key = crate::gateway_key::read_gateway_key(std::path::Path::new(path))
                 .map_err(|error| Error::pty(format!("gateway worker cannot start: {error}")))?;
-            let name = if is_codex {
-                crate::gateway_key::CODEX_GATEWAY_KEY_ENV
-            } else {
-                "ANTHROPIC_AUTH_TOKEN"
+            let name = match config.effective_command() {
+                "codex" => crate::gateway_key::CODEX_GATEWAY_KEY_ENV,
+                "agy" => crate::gateway_key::AGY_GATEWAY_KEY_ENV,
+                _ => "ANTHROPIC_AUTH_TOKEN",
             };
             cmd.env(name, key);
         }
@@ -5202,6 +5202,53 @@ echo SMOKE_DONE
             assert_eq!(environment, expected);
             assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
         }
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn gateway_key_reaches_an_agy_worker_as_its_enterprise_gateway_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut env = TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let seen = temp.path().join("seen");
+        let agy = temp.path().join("agy");
+        std::fs::write(
+            &agy,
+            format!(
+                "#!/bin/sh\n{{ printf 'key=%s file=%s\\n' \"${{AGY_LLM_GATEWAY_API_KEY-unset}}\" \"${{CAS_FACTORY_GATEWAY_KEY_FILE-unset}}\"; printf '%s\\n' \"$@\"; }} > {}\n",
+                shell_quote(&seen.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        env.set("PATH", temp.path());
+        let key = temp.path().join("client.key");
+        std::fs::write(&key, "fixture-gateway-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mut config = PtyConfig::agy(
+            "gateway-probe", "worker", temp.path().to_path_buf(), None, None, None, None, None, None,
+        );
+        config.env.push((
+            crate::gateway_key::GATEWAY_KEY_FILE_ENV.into(),
+            key.to_string_lossy().into_owned(),
+        ));
+        let mut pty = Pty::spawn("gateway-probe", config).unwrap();
+        let deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
+        loop {
+            match next_pty_event_until(&mut pty, deadline).await {
+                Some(PtyEvent::Exited(code)) => {
+                    assert_eq!(code, Some(0));
+                    break;
+                }
+                Some(PtyEvent::Output(_)) => {}
+                event => panic!("gateway launch did not complete: {event:?}"),
+            }
+        }
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        let (environment, argv) = seen.split_once('\n').unwrap();
+        assert_eq!(environment, "key=fixture-gateway-key file=unset");
+        assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
     }
 
     #[tokio::test]

@@ -61,6 +61,7 @@ impl Backend for Agy {
             None,
             launch.cas_root,
         );
+        crate::gateway::apply(&mut config, launch.cas_root, launch.name);
         config
     }
 

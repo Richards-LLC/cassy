@@ -137,15 +137,21 @@ fn innermost_error_message(value: &serde_json::Value) -> Option<String> {
 /// "Selected model is at capacity" deliberately does not match.
 pub fn message_is_model_refusal(message: &str) -> bool {
     let lowered = message.to_ascii_lowercase();
-    if lowered.contains("not supported when using codex with a chatgpt account") {
-        return true;
-    }
-    lowered.contains("model")
-        && (lowered.contains("is not supported")
-            || lowered.contains("does not exist")
-            || lowered.contains("model_not_found")
-            || lowered.contains("do not have access"))
+    let [chatgpt_account, model, refusals @ ..] = MODEL_REFUSAL_NEEDLES;
+    lowered.contains(chatgpt_account)
+        || lowered.contains(model) && refusals.iter().any(|refusal| lowered.contains(refusal))
 }
+
+/// The only text [`message_is_model_refusal`] reads, so a reader that cannot
+/// hold a whole message can report which of these it holds.
+pub(crate) const MODEL_REFUSAL_NEEDLES: [&str; 6] = [
+    "not supported when using codex with a chatgpt account",
+    "model",
+    "is not supported",
+    "does not exist",
+    "model_not_found",
+    "do not have access",
+];
 
 /// Codex writes one JSON object per line; the fields we need live under
 /// `payload` on `event_msg` records. See [`codex_record_verdict`] for which

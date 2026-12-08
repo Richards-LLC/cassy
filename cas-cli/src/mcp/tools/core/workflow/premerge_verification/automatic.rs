@@ -2342,7 +2342,7 @@ mod tests {
         let prompts = prompts.lock().unwrap();
         assert_eq!(prompts.len(), 2, "one correction round");
         assert!(!prompts[0].contains(INVALID_VERIFICATION_ISSUES));
-        assert!(prompts[1].contains(INVALID_VERIFICATION_ISSUES) && prompts[1].contains("field `file` must be a string"), "{}", prompts[1]);
+        assert!(prompts[1].starts_with(prompts[0].as_str()) && prompts[1].contains(INVALID_VERIFICATION_ISSUES), "{}", prompts[1]);
         let verdict = cas_store::get_verification_for_dispatch(&root, &dispatch.id).unwrap().unwrap();
         assert_eq!(verdict.issues.len(), 1);
         assert!(verdict.issues[0].file.is_empty());

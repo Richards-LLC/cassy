@@ -498,12 +498,12 @@ fn probe_codex_home_auth(home: &Path, now_ms: u64, deadline: Deadline) -> Capabi
 /// Can Codex start its shell-execution host (GH #1870)?
 ///
 /// Codex runs `functions.exec` in a `codex-code-mode-host` process shipped
-/// beside the `codex` binary. In the incident macOS held that launch before
-/// the binary ran (the process sat in `_dyld_start`), so every exec call
+/// beside the `codex` binary, or in its npm platform package. In the incident
+/// macOS held that launch before the binary ran (`_dyld_start`), so every exec call
 /// failed with "timed out negotiating with the code-mode host" while model
 /// turns and MCP tools still worked. A healthy host exits at once on a closed
 /// stdin. Only one that cannot within the bound is `Unavailable`; no host
-/// beside `codex` or too little budget left gives no verdict. The probe reads
+/// found or too little budget left gives no verdict. The probe reads
 /// no account, so its verdict never reads as a login failure.
 pub(crate) fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
     let now_ms = cas_factory::CapabilitySnapshot::now_ms();
@@ -517,15 +517,41 @@ pub(crate) fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
                 .map(|dir| dir.join("codex"))
                 .find(|codex| codex.is_file())
         })
-        .and_then(|codex| beside(&codex).or_else(|| beside(&codex.canonicalize().ok()?)));
+        .and_then(|codex| {
+            beside(&codex).or_else(|| {
+                let target = codex.canonicalize().ok()?;
+                beside(&target).or_else(|| npm_vendored_host(&target))
+            })
+        });
     let Some(host) = host else {
-        return unknown(now_ms, "no Codex code-mode host beside codex on PATH", "None.");
+        return unknown(now_ms, "no Codex code-mode host found for codex on PATH", "None.");
     };
     if deadline.remaining() < AUTH_PROBE_TIMEOUT {
         return unknown(now_ms, "Codex code-mode host probe had no budget left", "Retry the spawn.");
     }
     match run_command(&mut Command::new(&host), deadline, AUTH_PROBE_TIMEOUT) {
         Ok(_) => available(now_ms, "Codex code-mode host starts"),
+        // cas-7769: after a cask upgrade macOS held every fresh, still-quarantined
+        // Codex binary at `_dyld_start`; the same bytes without the flag exit at
+        // once. A held path stays held after the flag is cleared or the file is
+        // replaced, and `brew reinstall` writes the flag back.
+        Err(BoundedCommandError::TimedOut) if quarantined(&host) => unavailable(
+            now_ms,
+            format!(
+                "macOS Gatekeeper is holding the first launch of the Codex code-mode host {} \
+                 (it carries the com.apple.quarantine flag from the download), so every shell \
+                 command would time out negotiating with it; the account login is not the cause",
+                host.display()
+            ),
+            format!(
+                "Clear the flag with `xattr -dr com.apple.quarantine '{}'`, then release the hold: \
+                 approve the pending Gatekeeper prompt (System Settings > Privacy & Security > \
+                 Open Anyway), otherwise restart syspolicyd (`sudo killall syspolicyd`) or reboot. \
+                 Clearing the flag alone does not release a path macOS already held, and \
+                 `brew reinstall --cask codex` puts the flag back. Then re-issue the spawn.",
+                host.parent().unwrap_or(host.as_path()).display()
+            ),
+        ),
         Err(BoundedCommandError::TimedOut) => unavailable(
             now_ms,
             format!(
@@ -544,6 +570,48 @@ pub(crate) fn probe_codex_exec_host(deadline: Deadline) -> CapabilityEvidence {
             unknown(now_ms, "Codex code-mode host could not be launched", "None.")
         }
     }
+}
+
+/// npm links `codex` to `@openai/codex/bin/codex.js` and ships the native
+/// binaries in a sibling platform package, for example
+/// `@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/`.
+fn npm_vendored_host(codex_js: &Path) -> Option<std::path::PathBuf> {
+    let scope = codex_js.parent()?.parent()?.parent()?;
+    std::fs::read_dir(scope)
+        .ok()?
+        .flatten()
+        .filter(|package| package.file_name().to_string_lossy().starts_with("codex-"))
+        .filter_map(|package| std::fs::read_dir(package.path().join("vendor")).ok())
+        .flatten()
+        .flatten()
+        .map(|target| target.path().join("bin/codex-code-mode-host"))
+        .find(|host| host.is_file())
+}
+
+#[cfg(target_os = "macos")]
+fn quarantined(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: both pointers are valid NUL-terminated strings; a null buffer
+    // asks only for the attribute's size.
+    let size = unsafe {
+        libc::getxattr(
+            path.as_ptr(),
+            c"com.apple.quarantine".as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+        )
+    };
+    size >= 0
+}
+
+#[cfg(not(target_os = "macos"))]
+fn quarantined(_: &Path) -> bool {
+    false
 }
 
 fn classify_codex_auth(

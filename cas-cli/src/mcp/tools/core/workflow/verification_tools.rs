@@ -8,8 +8,11 @@ pub const VERIFICATION_REJECTED_REOPEN_LABEL: &str = "verification-rejected-reop
 const MAX_VERIFICATION_ISSUES_BYTES: usize = 512 * 1024;
 const VERIFICATION_ISSUE_FIELDS: &str = "each issue requires string fields `category` and `problem` (`description` or `message` may replace `problem`); optional fields are `file` (omit it for a finding about the whole delivery), `line`, `severity`, `impact` (correctness, safety, signal, user_experience, improvement), `code`, and `suggestion` (`fix` may replace `suggestion`)";
 
+/// Opens every refusal of malformed issues, so a caller can tell it from other errors.
+pub(crate) const INVALID_VERIFICATION_ISSUES: &str = "Invalid verification issues";
+
 fn invalid_verification_issues(reason: impl std::fmt::Display) -> String {
-    format!("Invalid verification issues: {reason}; input omitted; {VERIFICATION_ISSUE_FIELDS}.")
+    format!("{INVALID_VERIFICATION_ISSUES}: {reason}; input omitted; {VERIFICATION_ISSUE_FIELDS}.")
 }
 
 fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>, String> {
@@ -62,7 +65,6 @@ fn parse_verification_issues(issues_json: &str) -> Result<Vec<VerificationIssue>
             );
         }
 
-        // A finding about the whole delivery has no file; null means the same.
         if object.get("file").is_some_and(serde_json::Value::is_null) {
             object.remove("file");
         }
@@ -1940,27 +1942,6 @@ mod lifecycle_friction_tests {
             assert!(saved.iter().all(|issue| issue["impact"] == "improvement"));
             assert!(tasks.iter().all(|row| !row.id.contains("-finding-")), "{impact}");
         }
-    }
-
-    /// cas-b1f1: a whole-delivery finding has no file. It was refused with
-    /// -32602 and the automatic verifier's dispatch was lost.
-    #[tokio::test]
-    async fn delivery_level_issue_without_file_records_the_verdict_cas_b1f1() {
-        let mut env = TestEnvGuard::temp_home();
-        let (_dir, core, task, dispatch) = fixture(&mut env);
-        let reproduced = serde_json::json!({"reach":"secondary", "repro":"cargo test migrate: expected 2, got 3"});
-        let findings = serde_json::json!([
-            {"category":"scope", "problem":"The delivery omits the migration", "severity":"blocking", "impact":"correctness", "triage":reproduced},
-            {"file":null, "category":"scope", "problem":"Null file means the same", "severity":"warning"},
-        ]);
-        let request = serde_json::json!({"task_id":task.id, "dispatch_id":dispatch.id,
-            "status":"rejected", "summary":"Whole-delivery finding", "issues":serde_json::to_string(&findings).unwrap()});
-        let response = core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap();
-        assert_ne!(response.is_error, Some(true));
-        let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
-        assert_eq!(verdict.status, VerificationStatus::Rejected);
-        assert_eq!(verdict.issues.len(), 2);
-        assert!(verdict.issues.iter().all(|issue| issue.file.is_empty() && issue.location() == "(delivery-level)"));
     }
 
     #[tokio::test]

@@ -211,6 +211,9 @@ fn sync_pages_links_items_once_and_reports_unassigned_or_deleted_items() {
     assert_eq!(first.created.len(), 4, "every assigned item but the Done one");
     assert_eq!(fake.requests("GET /workspaces/w1/items"), 3, "five items at two per page");
     assert!(ready().contains(&linked("a1").id) && !ready().contains(&linked("a4").id), "a Draft is held out of ready");
+    // An open `blocks` edge makes a Blocked task ready elsewhere; the Draft hold still wins.
+    store.add_dependency(&cas_types::Dependency::new(linked("a4").id, linked("a1").id, cas_types::DependencyType::Blocks)).unwrap();
+    assert!(!ready().contains(&linked("a4").id), "a Draft with an open blocker is still held out of ready");
     let task = linked("a1");
     assert_eq!((task.title.as_str(), task.description.as_str()), ("Fix login", "Fix login details"));
     assert_eq!(task.labels, ["fixy", "fixy-status:todo", "fixy-due:2026-12-10"]);

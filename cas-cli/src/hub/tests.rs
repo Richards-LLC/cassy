@@ -5139,6 +5139,38 @@ async fn cas_b5c8_operator_device_mints_a_read_only_pairing_only_it_sees() {
     assert!(!rows.contains(&token) && !rows.contains("#pair="), "an audit row never carries the link: {rows}");
 }
 
+/// cas-b5c8: an origin the operator confirms in any spelling a URL accepts is
+/// minted as the browser's `location.origin`, so the device that opens the
+/// link pairs. The hub compares origins byte for byte.
+#[tokio::test]
+async fn cas_b5c8_pairing_mints_the_browser_origin_not_the_typed_spelling() {
+    let mut scopes = control_scopes();
+    scopes.insert(Scope::PaneInput);
+    let fixture = ops_fixture(scopes);
+
+    for (typed, browser) in [
+        ("https://PHONE.example:443", "https://phone.example"),
+        ("HTTP://Phone.Example:80/", "http://phone.example"),
+        ("https://phone.example:8443", "https://phone.example:8443"),
+    ] {
+        let (status, body) = fixture
+            .call("POST", COMMANDER_PAIR_URI, Some(serde_json::json!({"origin": typed, "scopes": read_only_wire()})))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{typed}: {body}");
+        assert_eq!(body["origin"], browser, "{typed}");
+        let url = body["url"].as_str().expect("the link");
+        assert!(url.starts_with(&format!("{browser}/#pair=")), "{typed}: {url}");
+        let token = url.split("#pair=").nth(1).unwrap().split('&').next().unwrap().to_owned();
+        fixture
+            .auth
+            .exchange_pairing(
+                PairingExchange::test_fixture(token, "machine-test", browser, Scope::default_read_only()),
+                chrono::Utc::now(),
+            )
+            .unwrap_or_else(|error| panic!("{typed}: the browser's own origin must pair: {error:?}"));
+    }
+}
+
 /// cas-b5c8: the attestation is the device credential. An agent holds none, a
 /// device without pane:input is refused, and a confirmed scope set wider than
 /// read-only or an unusable origin mints nothing.

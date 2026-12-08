@@ -1,0 +1,4 @@
+title: The conversation composer's attach and voice buttons overlap when the thread pane is narrow
+tasks: [cas-d289]
+invariants: [HUB-J27-RELOAD-PROOF]
+journeys: [HUB-J27]

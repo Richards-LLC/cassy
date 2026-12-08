@@ -2681,8 +2681,9 @@ async fn team_pull_stale_active_row_preserves_local_park_cas_86eb() {
 
 /// cas-b3f4: the lead corrects a task's proof scope (target) in the same
 /// minute a peer parks it. The park wins the lifecycle on both machines and
-/// the lead's target edit survives; before the fix the lead skipped the park
-/// as a lifecycle-timestamp loss and the delivery stayed Open there.
+/// the lead's target edit survives, whichever clock is newer; before the fix
+/// the lead skipped the park as a lifecycle-timestamp loss (lead newer) or
+/// took the peer's row wholesale and lost the target (peer newer).
 #[tokio::test]
 async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f4() {
     use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note};
@@ -2705,56 +2706,65 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
     };
     let tip = "a".repeat(40);
 
-    let mut peer = Task::new("cas-b3f4-delivery".into(), "parked on the peer".into());
-    peer.origin_project = Some(project.into());
-    peer.assignee = Some("quiet-finch".into());
-    peer.status = TaskStatus::AwaitingMerge;
-    peer.updated_at = at("2026-12-07T10:33:20Z");
-    peer.deliverables
-        .record_park(Some("factory/quiet-finch"), Some(tip.as_str()), None);
-    peer.notes = parked_note(peer.updated_at, "MERGE REQUIRED");
+    for (peer_clock, lead_clock) in [
+        ("2026-12-07T10:33:20Z", "2026-12-07T10:33:52Z"),
+        ("2026-12-07T10:33:52Z", "2026-12-07T10:33:20Z"),
+    ] {
+        let mut peer = Task::new("cas-b3f4-delivery".into(), "parked on the peer".into());
+        peer.origin_project = Some(project.into());
+        peer.assignee = Some("quiet-finch".into());
+        peer.status = TaskStatus::AwaitingMerge;
+        peer.updated_at = at(peer_clock);
+        peer.deliverables
+            .record_park(Some("factory/quiet-finch"), Some(tip.as_str()), None);
+        peer.notes = parked_note(peer.updated_at, "MERGE REQUIRED");
 
-    let mut lead = Task::new(peer.id.clone(), peer.title.clone());
-    lead.origin_project = Some(project.into());
-    lead.assignee = peer.assignee.clone();
-    lead.updated_at = at("2026-12-07T10:33:52Z");
-    lead.deliverables.work_target = Some(target.clone());
-    lead.deliverables.work_target_pinned = true;
-    lead.notes = proof_scope_fix_note(
-        lead.updated_at,
-        &cas_types::Agent::new("lead-id".into(), "lead".into()),
-        "Setting target to main before it parks.",
-        "Target is main.",
-    );
+        let mut lead = Task::new(peer.id.clone(), peer.title.clone());
+        lead.origin_project = Some(project.into());
+        lead.assignee = peer.assignee.clone();
+        lead.updated_at = at(lead_clock);
+        lead.deliverables.work_target = Some(target.clone());
+        lead.deliverables.work_target_pinned = true;
+        lead.notes = proof_scope_fix_note(
+            lead.updated_at,
+            &cas_types::Agent::new("lead-id".into(), "lead".into()),
+            "Setting target to main before it parks.",
+            "Target is main.",
+        );
 
-    // The peer already holds its park and refuses the lead's Open row.
-    let (_peer_temp, result, peer_store, _queue) =
-        pull_team_task_fixtures(project, vec![wire(&lead)], Some(peer.clone())).await;
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    assert_eq!(peer_store.get(&peer.id).unwrap().status, TaskStatus::AwaitingMerge);
+        // The peer already holds its park and refuses the lead's Open row.
+        let (_peer_temp, result, peer_store, _queue) =
+            pull_team_task_fixtures(project, vec![wire(&lead)], Some(peer.clone())).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(peer_store.get(&peer.id).unwrap().status, TaskStatus::AwaitingMerge);
 
-    // The lead pulls the park: it lands, and the target edit is kept.
-    let (_lead_temp, result, lead_store, _queue) =
-        pull_team_task_fixtures(project, vec![wire(&peer)], Some(lead.clone())).await;
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    assert_eq!(result.pulled_tasks, 1);
-    let merged = lead_store.get(&lead.id).unwrap();
-    assert_eq!(merged.status, TaskStatus::AwaitingMerge);
-    assert_eq!(merged.deliverables.parked_branch.as_deref(), Some("factory/quiet-finch"));
-    assert_eq!(merged.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()));
-    assert_eq!(merged.deliverables.work_target.as_ref(), Some(&target));
-    assert!(merged.deliverables.work_target_pinned);
-    assert!(merged.notes.contains(crate::mcp::tools::core::task::audit::PARKED_STATE));
-    assert!(merged.notes.contains(crate::mcp::tools::core::task::audit::PROOF_SCOPE_FIX));
+        // The lead pulls the park: it lands, and the target edit is kept.
+        let (_lead_temp, result, lead_store, _queue) =
+            pull_team_task_fixtures(project, vec![wire(&peer)], Some(lead.clone())).await;
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        assert_eq!(result.pulled_tasks, 1);
+        let merged = lead_store.get(&lead.id).unwrap();
+        assert_eq!(merged.status, TaskStatus::AwaitingMerge);
+        assert_eq!(merged.deliverables.parked_branch.as_deref(), Some("factory/quiet-finch"));
+        assert_eq!(merged.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()));
+        assert_eq!(merged.deliverables.work_target.as_ref(), Some(&target));
+        assert!(merged.deliverables.work_target_pinned);
+        assert!(merged.notes.contains(crate::mcp::tools::core::task::audit::PARKED_STATE));
+        assert!(merged.notes.contains(crate::mcp::tools::core::task::audit::PROOF_SCOPE_FIX));
 
-    // The peer takes the lead's merged row back and converges on it.
-    let (_peer_temp, result, peer_store, _queue) =
-        pull_team_task_fixtures(project, vec![wire(&merged)], Some(peer.clone())).await;
-    assert!(result.errors.is_empty(), "{:?}", result.errors);
-    let converged = peer_store.get(&peer.id).unwrap();
-    assert_eq!(converged.status, TaskStatus::AwaitingMerge);
-    assert_eq!(converged.deliverables.work_target.as_ref(), Some(&target));
-    assert_eq!(converged.deliverables.parked_branch.as_deref(), Some("factory/quiet-finch"));
+        // The peer takes the lead's merged row back and converges on it when
+        // the lead's clock is the newer one; with the peer's clock ahead the
+        // merged row ties the peer's own and the peer keeps its row.
+        if lead.updated_at > peer.updated_at {
+            let (_peer_temp, result, peer_store, _queue) =
+                pull_team_task_fixtures(project, vec![wire(&merged)], Some(peer.clone())).await;
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            let converged = peer_store.get(&peer.id).unwrap();
+            assert_eq!(converged.status, TaskStatus::AwaitingMerge);
+            assert_eq!(converged.deliverables.work_target.as_ref(), Some(&target));
+            assert_eq!(converged.deliverables.parked_branch.as_deref(), Some("factory/quiet-finch"));
+        }
+    }
 }
 
 #[tokio::test]

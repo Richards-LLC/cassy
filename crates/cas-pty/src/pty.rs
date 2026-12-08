@@ -1390,9 +1390,11 @@ impl PtyConfig {
         // workers only. The supervisor keeps feature-flag evaluation (Remote
         // Control) and the auto-updater (security patches).
         push_worker_quiet_network_env(&mut env, role);
+        // cas-b143: the PostToolUse hook shortens an oversized Bash result to
+        // this many tokens. Claude's own BASH_MAX_OUTPUT_LENGTH is not set: it
+        // cannot keep a result's tail.
         if let Some(tokens) = tool_output_tokens() {
-            let chars = tokens.saturating_mul(TOOL_OUTPUT_CHARS_PER_TOKEN);
-            env.push(("BASH_MAX_OUTPUT_LENGTH".to_string(), chars.to_string()));
+            env.push((TOOL_OUTPUT_TOKENS_ENV.to_string(), tokens.to_string()));
         }
 
         // Enable native Agent Teams for inter-agent messaging
@@ -2381,12 +2383,10 @@ fn push_worker_quiet_network_env(env: &mut Vec<(String, String)>, role: &str) {
 /// any pane; a value already in the shell wins.
 pub const TOOL_OUTPUT_TOKENS_ENV: &str = "CAS_FACTORY_TOOL_OUTPUT_TOKENS";
 
-/// Claude's `BASH_MAX_OUTPUT_LENGTH` counts characters, Codex's limit tokens.
-const TOOL_OUTPUT_CHARS_PER_TOKEN: u32 = 4;
-
-/// The cap both harness launches share: `None` (harness default) when the
-/// variable is unset, 0 or not a number.
-fn tool_output_tokens() -> Option<u32> {
+/// The cap both harnesses share: `None` (harness default) when the variable
+/// is unset, 0 or not a number. Codex gets it as `tool_output_token_limit`;
+/// a Claude pane's PostToolUse hook reads it.
+pub fn tool_output_tokens() -> Option<u32> {
     std::env::var(TOOL_OUTPUT_TOKENS_ENV)
         .ok()?
         .trim()
@@ -6273,7 +6273,7 @@ echo SMOKE_DONE
             let (_, value) = config
                 .env
                 .iter()
-                .find(|(key, _)| key == "BASH_MAX_OUTPUT_LENGTH")?;
+                .find(|(key, _)| key == TOOL_OUTPUT_TOKENS_ENV)?;
             Some(value)
         }
 
@@ -6291,8 +6291,13 @@ echo SMOKE_DONE
             env.set(TOOL_OUTPUT_TOKENS_ENV, "4000");
             for role in ["worker", "supervisor"] {
                 let (claude, codex) = launches(role);
-                // Claude counts characters, Codex tokens.
-                assert_eq!(claude_cap(&claude), Some("16000"), "{role}");
+                // Claude's hook reads the key; its own character limit would
+                // cut a failing result's tail, so the pane gets none.
+                assert_eq!(claude_cap(&claude), Some("4000"), "{role}");
+                assert!(
+                    !claude.env.iter().any(|(key, _)| key == "BASH_MAX_OUTPUT_LENGTH"),
+                    "{role}"
+                );
                 assert_eq!(codex_cap(&codex), Some("4000"), "{role}");
             }
         }

@@ -158,7 +158,7 @@ class LeakAndGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             tree, run_dir, elsewhere = root / "run/tree", root / "run", root / "elsewhere"
-            for rel in ("AGENTS.md", "CLAUDE.md", "docs/guide.md", "docs/other.md", ".agents/skills/foo/SKILL.md", "scripts/test-x.py"):
+            for rel in ("AGENTS.md", "CLAUDE.md", "docs/guide.md", "docs/other.md", "docs/third.md", ".agents/skills/foo/SKILL.md", "scripts/test-x.py"):
                 (tree / rel).parent.mkdir(parents=True, exist_ok=True)
                 (tree / rel).write_text("@AGENTS.md\n" if rel == "CLAUDE.md" else "x\n")
             elsewhere.mkdir()
@@ -174,16 +174,23 @@ class LeakAndGateTest(unittest.TestCase):
                 event(f"/bin/bash -lc 'cat {elsewhere}/notes.txt'"),
                 event("/bin/bash -lc 'git log --oneline'"),
                 event("/bin/bash -lc 'rg -l topic'", "docs/other.md\n"),
+                event("/bin/bash -lc \"rg --files -g 'AGENTS.md' -g '*.md' 2>/dev/null; ls AGENTS.md\""),
+                event("/bin/bash -lc 'rg -n AGENTS.md docs/guide.md > found.txt'"),
+                event("/bin/bash -lc 'cp docs/third.md copy.md'"),
                 json.dumps({"type": "turn.completed"})]))
             config = conditions.load_config()
             report = leak.audit(leak.codex_actions(events), tree, "codex", run_dir, config["text_paths"], matches_any)
             self.assertEqual(report["opened_text"], ["docs/guide.md"])
             self.assertEqual(report["surfaced_text"], ["docs/other.md"])
+            self.assertEqual(report["unresolved_text"], ["docs/third.md"])
             self.assertEqual(report["prompt_only_never_opened"], [".agents/skills/foo/SKILL.md", "AGENTS.md"])
             self.assertEqual(report["opened_not_in_prompt"], ["docs/guide.md"])
             self.assertEqual(report["outside_worktree"], [str(elsewhere / "notes.txt")])
             self.assertEqual(len(report["history_probes"]), 1)
             self.assertEqual(leak.prompt_loaded(tree, "claude")["instructions"], ["AGENTS.md", "CLAUDE.md"])
+            tools = [{"type": "tool_use", "name": name, "input": {"file_path": "docs/guide.md", "command": "pwd"}} for name in ("Read", "Write", "Bash")]
+            events.write_text(json.dumps({"message": {"content": tools}}))
+            self.assertEqual([action["command"] for action in leak.claude_actions(events)], ["cat docs/guide.md", "pwd"])
 
     def test_claude_gate_fails_closed_and_models_must_differ(self):
         ok = {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": "Dev@Example.test"}

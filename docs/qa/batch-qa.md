@@ -126,11 +126,15 @@ and states the walk it requires in these fields:
 | `walk_sweep` | the flags that sweep ran with, against `walk_build` |
 | `walk_matrix` | the viewports and color schemes every sweep covers: `320x568,390x844,1440x900/light,dark`; a missing frame holds the receipt |
 | `walk_journeys` | the live `main_journeys` of the candidate's registry that a rendered delivery affects and that open at a rendered entry; none when it reads `none` |
+| `walk_fallbacks` | the rendered deliveries that select none of those journeys, each owing its own changed-state row; none when it reads `none` |
 | `walk_journey_evidence` | the id of the rule each journey's PASS row follows: `native_or_sweep`, below |
 
 The base sweep covers the matrix at rest and at least one PASS row cites one
-of its captures. That row is also the changed-state cell a rendered delivery
-with no selected main journey owes. Each `walk_journeys` entry is a PASS row
+of its captures. Each `walk_fallbacks` delivery, a rendered delivery with no
+selected main journey, owes its own changed-state cell: a PASS row whose id is
+its task id, citing a capture of the base sweep. A PASS row of another id or
+a row not exercised does not stand in for it, and each delivery cites a frame
+of its own because one frame cannot grade two rows. Each `walk_journeys` entry is a PASS row
 whose id is the journey, citing a capture of that journey from one of two
 sources; the refusal carries them as `walk_journey_evidence=native_or_sweep`:
 
@@ -160,7 +164,10 @@ checklist meets a criterion that asks for it.
 
 The receipt validates the ledger against the same rule, and so does
 `cas qa ledger check <path> --task <walk task>` before publishing: its
-`production_walk` diagnostic carries the refusal the receipt would return.
+`production_walk` diagnostic carries the refusal the receipt would return,
+including `QA_BATCH_LEDGER_FAIL_CELLS` for a ledger that records any FAIL cell
+beside its PASS rows and `PRODUCTION_BATCH_QA_BUILD_MISMATCH` for a ledger that
+covers a deferred rendered delivery but names no `build:`.
 `cas qa ledger init --task <walk task>`, run in a checkout of the candidate,
 prints the same fields (`production_walk` with `--json`).
 A walk of the same source stays valid when the production branch moves after

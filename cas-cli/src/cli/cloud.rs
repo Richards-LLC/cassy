@@ -3515,6 +3515,12 @@ impl SyncSummary {
             *self.rejected_by_reason.entry(reason.clone()).or_default() += count;
         }
         self.requeued_after_upgrade += team.requeued_after_upgrade;
+        // A team settlement that cancelled, closed or held a task is a status
+        // mutation the receipt must keep beside any personal one.
+        self.task_transition = match (self.task_transition.take(), &team.task_transition) {
+            (Some(own), Some(theirs)) => Some(format!("{own}; {theirs}")),
+            (own, theirs) => own.or_else(|| theirs.clone()),
+        };
         if team.is_push() {
             self.team_push_attention += team.errors.len();
         }
@@ -3765,6 +3771,11 @@ pub(crate) fn render_sync_summary(
             };
             if error_count == 0 && !summary.memory_fold_conflicts.is_empty() {
                 render_memory_fold_warning(fmt, summary.memory_fold_conflicts.len())?;
+                // The warning replaces `message`, so keep the transition it carried.
+                if let Some(transition) = summary.task_transition.as_ref().filter(|_| !verbose) {
+                    fmt.write_raw(transition)?;
+                    fmt.newline()?;
+                }
             } else if error_count == 0 {
                 fmt.success(&message)?;
             } else {
@@ -9349,6 +9360,49 @@ mod team_cmd_tests {
                 "Task status transitions: 1 task(s) — project=gabber-studio source=personal_pull closed→open (1)"
             )
         );
+    }
+
+    #[test]
+    fn team_pull_task_transition_survives_the_combined_sync_receipt() {
+        let transition = |source: &str, folds: &[&str]| crate::cloud::SyncResult {
+            task_status_transitions: vec![crate::cloud::TaskStatusTransition {
+                task_id: "cas-t1".to_string(),
+                project_id: "proj".to_string(),
+                source: source.to_string(),
+                from: crate::types::TaskStatus::InProgress,
+                to: crate::types::TaskStatus::Closed,
+            }],
+            memory_fold_conflicts: folds.iter().map(|fold| fold.to_string()).collect(),
+            ..Default::default()
+        };
+        // Team-linked sync (empty personal summary) and a combined personal+team pull,
+        // each also with a folded memory conflict, whose warning replaces the one-line receipt.
+        let mut team_only = SyncSummary::pull(&crate::cloud::SyncResult::default(), true);
+        team_only.merge_team_pull(&transition("team_pull", &[]));
+        let mut combined = SyncSummary::pull(&transition("personal_pull", &[]), true);
+        combined.merge_team_pull(&transition("team_pull", &[]));
+        let mut team_only_folded = SyncSummary::pull(&crate::cloud::SyncResult::default(), true);
+        team_only_folded.merge_team_pull(&transition("team_pull", &["fold-a"]));
+        let mut combined_folded = SyncSummary::pull(&transition("personal_pull", &[]), true);
+        combined_folded.merge_team_pull(&transition("team_pull", &["fold-a"]));
+
+        for (summary, sources) in [
+            (&team_only, vec!["team_pull"]),
+            (&combined, vec!["personal_pull", "team_pull"]),
+            (&team_only_folded, vec!["team_pull"]),
+            (&combined_folded, vec!["personal_pull", "team_pull"]),
+        ] {
+            let mut json = Vec::new();
+            write_sync_summaries(&mut json, std::slice::from_ref(summary), true, false).unwrap();
+            let json = String::from_utf8(json).unwrap();
+            let mut tf = crate::ui::components::test_helpers::TestFormatter::plain(200);
+            render_sync_summary(&mut tf.fmt(), summary, false).unwrap();
+            for source in sources {
+                let needle = format!("source={source} in_progress→closed");
+                assert!(json.contains(&needle), "json receipt lost {source}: {json}");
+                assert!(tf.output().contains(&needle), "human receipt lost {source}");
+            }
+        }
     }
 
     #[test]

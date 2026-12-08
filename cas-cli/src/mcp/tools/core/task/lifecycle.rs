@@ -246,10 +246,9 @@ fn foreign_task_branch_start_refusal(
     let own = format!("factory/{worker_name}-{task_id}");
     let git = GitOperations::new(worker_checkout.to_path_buf());
     // GH #2844: a delivery recorded on another worker's branch is adopted with
-    // its tip; a fresh cut from the target would leave it behind.
-    if git.resolve_commit(&format!("refs/heads/{own}")).is_none()
-        && crate::factory_isolation::delivery_recorded_beside(task, worker_name)
-    {
+    // its tip, whether or not the receiver's own branch already exists: that
+    // branch may sit at the target base, behind the reviewed delivery.
+    if crate::factory_isolation::delivery_recorded_beside(task, worker_name) {
         return format!(
             "Cannot start task {task_id}: {branch} is {owner_task}'s per-task branch; reusing it for \
              {task_id} breaks worktree_merge and close attribution. Leave {branch} unchanged. {}",

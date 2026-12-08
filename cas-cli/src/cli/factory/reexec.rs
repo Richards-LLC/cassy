@@ -126,7 +126,8 @@ fn request_with_timeout(session: &str, binary: &Path, timeout: Duration) -> Resu
                     "Daemon changed PID during reexec: {pid} -> {}",
                     receipt.pid
                 );
-                crate::timings::mark(crate::timings::Kind::Reload, &reload_run, "daemon_reexec");
+                let name = if receipt.fallback || receipt.error.is_some() { "reexec_rolled_back" } else { "daemon_reexec" };
+                crate::timings::mark_as(crate::timings::Kind::Reload, &reload_run, name, &receipt.version);
                 return Ok(receipt);
             }
             DaemonMessage::Error {

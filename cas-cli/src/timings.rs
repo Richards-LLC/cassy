@@ -11,7 +11,7 @@
 //!
 //! Each kind has one ordered chain. Its first mark is the run's origin and
 //! every later mark names the phase it ends, so a phase is the time since the
-//! latest earlier mark. Marks outside the chain (`MILESTONES`) are reported as
+//! latest earlier mark. Marks outside the chain (`Kind::milestones`) are reported as
 //! seconds since the origin.
 
 use std::collections::BTreeMap;
@@ -497,8 +497,6 @@ mod tests {
         steps.iter().map(|(name, t)| Mark::at(Kind::Launch, run, name, *t)).collect()
     }
 
-    /// A Commander launch written by three processes reads back as phase seconds,
-    /// with the dialog on its own clock and the file staying bounded.
     #[test]
     fn a_launch_recorded_across_processes_reads_back_as_phases_and_stays_bounded() {
         let dir = tempfile::tempdir().unwrap();
@@ -540,8 +538,6 @@ mod tests {
         assert!(read(&path).iter().any(|mark| mark.r == "run-1999"), "the newest marks survive");
     }
 
-    /// The median, the slowest phase and the twice-the-median flag, on a fixture
-    /// of prowl-like launches whose latest run stalls in `spawn`.
     #[test]
     fn medians_outliers_and_the_slowest_phase_come_from_the_recent_runs() {
         let launch = |at: i64, resolve: i64, spawn: i64| {
@@ -568,5 +564,6 @@ mod tests {
         let few = summarize(Kind::Launch, &runs(Kind::Launch, &all[..20]));
         assert!(few.phases.iter().all(|phase| !phase.outlier), "two runs have no median to exceed");
         assert_eq!(median(&[4.0, 1.0, 3.0, 2.0]), 2.5);
+        assert!(super::stat("x", &[0.01, 0.01, 0.04]).unwrap().outlier, "four times the median is flagged however small");
     }
 }

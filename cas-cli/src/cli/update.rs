@@ -1867,6 +1867,7 @@ fn refresh_all_projects_with_user_refresh(
                 .or_insert_with(|| refresh_project_head(args, cli, store));
             !head.migration.failed()
         });
+        crate::timings::update_mark("daemon_reload");
     }
 
     live::set_activity("finding projects");

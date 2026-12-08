@@ -73,6 +73,7 @@ fn fetch(host: &str) -> Result<Vec<Mark>> {
 
 fn render(machines: &[(String, Vec<Mark>)], fmt: &mut Formatter<'_>) -> io::Result<()> {
     let mut shown = false;
+    let mut listed = false;
     for kind in Kind::ALL {
         let summaries: Vec<(&str, Summary)> = machines
             .iter()
@@ -82,12 +83,17 @@ fn render(machines: &[(String, Vec<Mark>)], fmt: &mut Formatter<'_>) -> io::Resu
             continue;
         }
         shown = true;
+        listed |= !kind.milestones().is_empty();
         fmt.subheading(&format!("{}: median seconds per phase", kind.as_str()))?;
         table(kind, &summaries).render(fmt)?;
         fmt.newline()?;
     }
     if shown {
         fmt.write_muted("slowest: the phase with the largest median. last Ns !: the latest run took over twice its median.")?;
+        if listed {
+            fmt.newline()?;
+            fmt.write_muted("listed: the hub's first sessions listing that holds the session; the Commander dialog closes a poll later.")?;
+        }
     } else {
         fmt.write_text("No timings recorded yet. Launch a session from Commander or run `cas update`.")?;
     }
@@ -149,14 +155,14 @@ mod tests {
     use crate::ui::components::OutputMode;
 
     /// One Commander launch: the click at `at`, each phase `gaps_ms` after the last.
-    fn launch(run: &str, at: i64, gaps_ms: [i64; 9], dialog_ms: i64) -> Vec<Mark> {
+    fn launch(run: &str, at: i64, gaps_ms: [i64; 9], listed_ms: i64) -> Vec<Mark> {
         let mut t = at;
         let mut marks = vec![Mark::at(Kind::Launch, run, "accepted", t)];
         for (name, gap) in Kind::Launch.chain()[1..].iter().zip(gaps_ms) {
             t += gap;
             marks.push(Mark::at(Kind::Launch, run, name, t));
         }
-        marks.push(Mark::at(Kind::Launch, run, "dialog_close", at + dialog_ms));
+        marks.push(Mark::at(Kind::Launch, run, "listed", at + listed_ms));
         marks
     }
 
@@ -186,7 +192,7 @@ mod tests {
         assert!(line("spawn").contains("6.0s slowest last 15.0s !") && line("spawn").contains("0.8s"), "{text}");
         assert!(line("daemon_up").contains("4.0s slowest"), "{text}");
         assert!(line("total").contains("16.5s"), "{text}");
-        assert!(line("dialog_close").contains("9.0s") && line("dialog_close").contains("7.0s"), "{text}");
+        assert!(line("listed").contains("9.0s") && line("listed").contains("7.0s"), "{text}");
         assert!(!text.contains("update:") && !text.contains("reload:"), "kinds with no runs are left out:\n{text}");
     }
 }

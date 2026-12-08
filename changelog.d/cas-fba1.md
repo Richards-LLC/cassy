@@ -1,0 +1,3 @@
+### Fixed — Hub
+
+- **The hub no longer runs thousands of git processes a minute while Commander is open** — Was: every catalog and status read resolved each listed session's project with `git rev-parse`, several times per row and once per ended session, re-read every repository's branch tips, and ran `cas --version` every ten seconds, so an idle hub on a busy machine started about 3,600 git processes a minute. Now: a project's store is remembered while it exists, branch tips are reused until the repository's refs change on disk, and the installed `cas` is asked its version again only after an install replaces it. An idle minute of Commander reads starts no git at all.

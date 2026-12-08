@@ -12,7 +12,7 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
-use crate::store::{find_cas_root_ignoring_env, open_agent_store};
+use crate::store::open_agent_store;
 use crate::ui::factory::{DaemonMessage, SessionInfo, SessionManager};
 
 mod accounts;
@@ -790,7 +790,7 @@ fn project_display_name(cas_root: &std::path::Path) -> Option<String> {
 
 fn session_cas_root(session: &SessionInfo) -> Option<std::path::PathBuf> {
     let project_dir = session.metadata.project_dir.as_deref()?;
-    find_cas_root_ignoring_env(std::path::Path::new(project_dir)).ok()
+    crate::bridge::server::session::project_cas_root(std::path::Path::new(project_dir)).ok()
 }
 
 impl LocalSessionReadModel {
@@ -1159,13 +1159,10 @@ fn session_account(session: &SessionInfo) -> (Option<String>, Option<String>) {
 /// recorded supervisor name.
 fn has_live_supervisor(session: &SessionInfo) -> bool {
     let supervisor_name = session.metadata.supervisor.name.trim();
-    let Some(project_dir) = session.metadata.project_dir.as_deref() else {
-        return false;
-    };
     if supervisor_name.is_empty() {
         return false;
     }
-    let Ok(cas_root) = find_cas_root_ignoring_env(std::path::Path::new(project_dir)) else {
+    let Some(cas_root) = session_cas_root(session) else {
         return false;
     };
     let Ok(agent_store) = open_agent_store(&cas_root) else {

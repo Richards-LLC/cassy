@@ -33,12 +33,12 @@ pub(crate) fn cas_root_for_session_with_fallback(
         let project = std::path::PathBuf::from(project_dir);
         // A hub serves several projects; its launch environment does not own
         // the selected session's agents, lifecycle or operator queue.
-        match find_cas_root_ignoring_env(&project) {
+        match project_cas_root(&project) {
             Ok(root) => return Ok(root),
             Err(_) if fallback.is_some() => {
                 // Fall through to fallback root.
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => bail!(e),
         }
     }
 
@@ -50,6 +50,29 @@ pub(crate) fn cas_root_for_session_with_fallback(
     };
 
     Ok(fallback.to_path_buf())
+}
+
+/// How long a project directory's store answers hub reads, and how long a
+/// directory without a store stays unresolved.
+const PROJECT_ROOT_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const UNRESOLVED_ROOT_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The store a project directory resolves to, ignoring ambient `CAS_ROOT`.
+/// Hub catalog and status reads ask this for every listed session several
+/// times a second, and each answer takes a git probe. An answer is kept while
+/// its store is still there; a directory that gains a `.cas` resolves again.
+pub(crate) fn project_cas_root(project_dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    type Roots = TimedAnswers<std::path::PathBuf, Result<std::path::PathBuf, String>>;
+    static ROOTS: std::sync::LazyLock<Roots> = std::sync::LazyLock::new(Default::default);
+    remembered(
+        &ROOTS,
+        project_dir.to_path_buf(),
+        |dir, age, root| match root {
+            Ok(root) => age < PROJECT_ROOT_TTL && root.is_dir(),
+            Err(_) => age < UNRESOLVED_ROOT_TTL && !dir.join(".cas").exists(),
+        },
+        || find_cas_root_ignoring_env(project_dir).map_err(|error| error.to_string()),
+    )
 }
 
 pub(crate) fn filter_events_for_session_agents(
@@ -439,28 +462,34 @@ fn has_recorded_delivery(task: &cas_types::Task) -> bool {
 }
 
 /// How long a repository identity answer serves status refreshes.
-const STATUS_IDENTITY_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const STATUS_IDENTITY_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
 type TimedAnswers<K, V> = std::sync::Mutex<std::collections::HashMap<K, (std::time::Instant, V)>>;
 
 /// A repository's location and identity take several git probes and change
-/// rarely, while the hub refreshes status every few seconds.
+/// rarely, while the hub refreshes status every few seconds. `fresh` decides,
+/// from its key, age and value, whether an answer still serves.
 fn remembered<K: Eq + std::hash::Hash, V: Clone>(
     answers: &TimedAnswers<K, V>,
     key: K,
+    fresh: impl Fn(&K, std::time::Duration, &V) -> bool,
     ask: impl FnOnce() -> V,
 ) -> V {
     let lock = || answers.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((at, answer)) = lock().get(&key)
-        && at.elapsed() < STATUS_IDENTITY_TTL
+        && fresh(&key, at.elapsed(), answer)
     {
         return answer.clone();
     }
     let answer = ask();
     let mut answers = lock();
-    answers.retain(|_, (at, _)| at.elapsed() < STATUS_IDENTITY_TTL);
+    answers.retain(|key, (at, answer)| fresh(key, at.elapsed(), answer));
     answers.insert(key, (std::time::Instant::now(), answer.clone()));
     answer
+}
+
+fn within_identity_ttl<K, V>(_: &K, age: std::time::Duration, _: &V) -> bool {
+    age < STATUS_IDENTITY_TTL
 }
 
 fn status_repo_context(
@@ -475,6 +504,7 @@ fn status_repo_context(
     remembered(
         &CONTEXTS,
         (root.to_path_buf(), target.repo_selector.clone(), target.target_branch.clone()),
+        within_identity_ttl,
         || crate::mcp::tools::core::task::repo_context::resolve_repo_context(root, target),
     )
 }
@@ -482,18 +512,77 @@ fn status_repo_context(
 fn status_canonical_id(cas_root: &std::path::Path) -> Option<String> {
     static IDS: std::sync::LazyLock<TimedAnswers<std::path::PathBuf, Option<String>>> =
         std::sync::LazyLock::new(Default::default);
-    remembered(&IDS, cas_root.to_path_buf(), || crate::cloud::resolve_canonical_id(cas_root))
+    remembered(&IDS, cas_root.to_path_buf(), within_identity_ttl, || crate::cloud::resolve_canonical_id(cas_root))
 }
 
-/// Branch tips read once per repository per refresh.
+/// How long branch tips serve refreshes while ref storage looks unchanged.
+const REF_TIPS_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Branch tips read once per repository per refresh, and reused by later
+/// refreshes while the repository's ref storage is unchanged.
 fn refresh_tips<'a>(
     tips: &'a mut std::collections::HashMap<std::path::PathBuf, Option<RefTips>>,
     repo: &std::path::Path,
     budget: std::time::Duration,
 ) -> Option<&'a RefTips> {
+    type Tips = TimedAnswers<(std::path::PathBuf, u64), Option<RefTips>>;
+    static TIPS: std::sync::LazyLock<Tips> = std::sync::LazyLock::new(Default::default);
     tips.entry(repo.to_path_buf())
-        .or_insert_with(|| RefTips::read(repo, budget))
+        .or_insert_with(|| match ref_storage_stamp(repo) {
+            Some(stamp) => remembered(
+                &TIPS,
+                (repo.to_path_buf(), stamp),
+                |_, age, tips| age < REF_TIPS_TTL && tips.is_some(),
+                || RefTips::read(repo, budget),
+            ),
+            None => RefTips::read(repo, budget),
+        })
         .as_ref()
+}
+
+/// A spawn-free fingerprint of a repository's branch refs: `packed-refs` and
+/// every directory under `refs/heads` and `refs/remotes/origin`. Writing a
+/// loose ref renames it into its directory, which moves that directory's
+/// mtime. Taken before the read, so a ref that moves during it is read again.
+/// `None` for a layout this cannot see into, such as reftable.
+fn ref_storage_stamp(repo: &std::path::Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    use std::os::unix::fs::MetadataExt;
+    let dot_git = repo.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let pointer = std::fs::read_to_string(&dot_git).ok()?;
+        repo.join(pointer.strip_prefix("gitdir:")?.trim())
+    };
+    let common = match std::fs::read_to_string(git_dir.join("commondir")) {
+        Ok(common) => git_dir.join(common.trim()),
+        Err(_) => git_dir,
+    };
+    if common.join("reftable").exists() {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut stamp = |path: &std::path::Path| {
+        let meta = std::fs::metadata(path).ok();
+        path.hash(&mut hasher);
+        meta.map(|meta| (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec())).hash(&mut hasher);
+    };
+    stamp(&common.join("packed-refs"));
+    let mut dirs = vec![common.join("refs/heads"), common.join("refs/remotes/origin")];
+    while let Some(dir) = dirs.pop() {
+        stamp(&dir);
+        let mut children: Vec<_> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect();
+        children.sort();
+        dirs.extend(children);
+    }
+    Some(hasher.finish())
 }
 
 /// A standalone delivery's verdict, kept while its task and its repository's
@@ -1236,13 +1325,13 @@ mod focused_epic_tests {
         // cas-9b99: every epic carries the TUI's open / in-progress / merged split.
         assert_eq!(row["counts"], serde_json::json!({"open": 1, "in_progress": 3, "merged": 0}));
         // The hub refreshes status every few seconds. Over unchanged refs a
-        // refresh reads the tips once and asks nothing else, and nothing ever
-        // names the deleted branch.
-        let (steady, _, gits) = refresh();
-        assert_eq!(epic_row(&steady)["progress"], row["progress"]);
-        assert_eq!(task(&steady, "cas-landed")["delivery_state"], "merged");
-        assert_eq!(gits.len(), 1, "{gits:#?}");
-        assert!(gits[0].contains("for-each-ref") && !gits[0].contains("historical"), "{gits:#?}");
+        // minute of refreshes asks git nothing.
+        for _ in 0..12 {
+            let (steady, _, gits) = refresh();
+            assert_eq!(epic_row(&steady)["progress"], row["progress"]);
+            assert_eq!(task(&steady, "cas-landed")["delivery_state"], "merged");
+            assert!(gits.is_empty(), "{gits:#?}");
+        }
         // cas-c5fa: the release keeps priority after its last active worker parks.
         let mut active = store.get("cas-active").unwrap();
         active.status = TaskStatus::AwaitingMerge;

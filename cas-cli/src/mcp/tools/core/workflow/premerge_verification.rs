@@ -2943,7 +2943,7 @@ pub(crate) mod tests {
             assert_ne!(response.is_error, Some(true), "{response:?}");
         };
 
-        let prepare = |task| core.prepare_premerge_verification(task, repo, "factory/worker", "main");
+        let prepare = |task: &Task| core.prepare_premerge_verification(task, repo, "factory/worker", "main");
         let held = prepare(&task).unwrap_err();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap()
             .unwrap_or_else(|| panic!("candidate never reached dispatch creation: {held:?}"));

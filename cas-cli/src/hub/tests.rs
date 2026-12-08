@@ -291,6 +291,65 @@ async fn commander_usage_post_is_device_keyed_idempotent_and_validated() {
     assert_eq!(app.oneshot(unsigned).await.unwrap().status(), StatusCode::UNAUTHORIZED);
 }
 
+/// cas-64fb9: the browser that launched a session reports how long its dialog
+/// stayed open; the launch scope gates it and the body is two bounded numbers
+/// and the session's name.
+#[tokio::test]
+async fn launch_timing_report_needs_the_launch_scope_and_a_bounded_body() {
+    use chrono::Utc;
+    use p256::ecdsa::SigningKey;
+    use p256::elliptic_curve::rand_core::OsRng;
+    let temp = private_tempdir();
+    let auth = AuthStore::open(&temp.path().join("hub"), "machine-test").unwrap();
+    let signing = SigningKey::random(&mut OsRng);
+    let pair = |scopes: std::collections::BTreeSet<Scope>| {
+        let invitation = auth.mint_pairing("https://controller.example", scopes.clone(), Utc::now()).unwrap();
+        let mut exchange = PairingExchange::test_fixture(invitation.token, "machine-test", "https://controller.example", scopes);
+        exchange.public_key_jwk = public_jwk(&signing);
+        auth.exchange_pairing(exchange, Utc::now()).unwrap()
+    };
+    let launcher = pair([Scope::MachineRead, Scope::SessionLaunch].into_iter().collect());
+    let reader = pair(Scope::default_read_only());
+    let events = MachineEventBus::new(16);
+    let app = router(HubState::new(
+        SessionCatalog::new(RecordingReadModel::with_sessions(vec![])),
+        Arc::new(PreAuthAuthorizer), MachineIdentity { id: "machine-test".into() },
+        DaemonConnector::new(SessionMultiplexer::new(8), events.clone()), events,
+    ).with_auth(auth));
+    let post = |credential: Option<&str>, body: &str| {
+        let mut request = Request::post("/v1/launch/timings")
+            .header("origin", "https://controller.example")
+            .header("content-type", "application/json");
+        if let Some(credential) = credential {
+            request = request
+                .header("authorization", format!("DPoP {credential}"))
+                .header("dpop", sign_dpop(&signing, credential, "POST", "/v1/launch/timings", Utc::now(), &uuid::Uuid::new_v4().to_string()));
+        }
+        request.body(Body::from(body.to_owned())).unwrap()
+    };
+    let report = |session: &str, accepted: u64, closed: u64| format!(r#"{{"session":"{session}","click_to_accepted_ms":{accepted},"click_to_close_ms":{closed}}}"#);
+    let status = |credential: Option<&str>, body: String| {
+        let app = app.clone();
+        let request = post(credential, &body);
+        async move { app.oneshot(request).await.unwrap() }
+    };
+
+    let taken = status(Some(launcher.credential.as_str()), report("swift-fox-3", 900, 9_000)).await;
+    assert_eq!(taken.status(), StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_slice(&to_bytes(taken.into_body(), 4096).await.unwrap()).unwrap();
+    assert_eq!(body["recorded"], false, "this test process keeps no timings store, so nothing is written");
+    for (body, want) in [
+        (report("../escape", 1, 2), StatusCode::BAD_REQUEST),
+        (report("swift-fox-3", 1, 600_001), StatusCode::BAD_REQUEST),
+        (report("swift-fox-3", 1, 2).replace('}', r#","note":"free text"}"#), StatusCode::UNPROCESSABLE_ENTITY),
+        (r#"{"session":"swift-fox-3","click_to_accepted_ms":-1,"click_to_close_ms":2}"#.to_owned(), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        assert_eq!(status(Some(launcher.credential.as_str()), body.clone()).await.status(), want, "{body}");
+    }
+    assert_eq!(status(Some(reader.credential.as_str()), report("swift-fox-3", 1, 2)).await.status(), StatusCode::UNAUTHORIZED, "a read-only pairing launched nothing");
+    assert_eq!(status(None, report("swift-fox-3", 1, 2)).await.status(), StatusCode::UNAUTHORIZED);
+}
+
 /// cas-4634: the account challenge is issued to an authenticated device,
 /// and an enrollment assertion on a hub with no operator-inbox principal is
 /// refused with a closed code, leaving the installation unenrolled.

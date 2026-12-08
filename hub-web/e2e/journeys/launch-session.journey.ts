@@ -217,6 +217,11 @@ test("HUB-J13 recover from a refused launch by browsing a folder", journeyPart, 
     await expect(page.getByRole("button", { name: "Send to the acme-portal supervisor", exact: true })).toBeVisible();
     // The account the machine just refused stays out for the next project too; the recommended one goes instead.
     expect(hub.launches.at(-1)?.body).toEqual({ target: { kind: "browse", root_id: "root-code", path: "clients/acme-portal" }, supervisor_cli: "claude", profile: "support@petrastella.io" });
+    // cas-64fb9: the landed launch told the machine how long the dialog took, click to accepted and click to close.
+    await expect.poll(() => hub.launchTimings.length).toBe(1);
+    const { machine, body } = hub.launchTimings[0]!;
+    expect([machine, body.session, Object.keys(body).sort()]).toEqual(["atlas", "bright-heron-21", ["click_to_accepted_ms", "click_to_close_ms", "session"]]);
+    expect(Number.isInteger(body.click_to_accepted_ms) && Number(body.click_to_accepted_ms) <= Number(body.click_to_close_ms)).toBe(true);
   });
 });
 

@@ -38,18 +38,30 @@ pub const UPDATE_RUN_ENV: &str = "CAS_TIMINGS_UPDATE_RUN";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Launch,
+    /// The operator's wait for one Commander launch (cas-64fb9): a second
+    /// reading of a launch run's marks, from the click to the dialog closing.
+    Dialog,
     Update,
     Reload,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Launch, Kind::Update, Kind::Reload];
+    pub const ALL: [Kind; 4] = [Kind::Launch, Kind::Dialog, Kind::Update, Kind::Reload];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Launch => "launch",
+            Kind::Dialog => "dialog",
             Kind::Update => "update",
             Kind::Reload => "reload",
+        }
+    }
+
+    /// The kind its marks are written under: a dialog is read from launch runs.
+    fn stored(self) -> &'static str {
+        match self {
+            Kind::Dialog => Kind::Launch.as_str(),
+            other => other.as_str(),
         }
     }
 
@@ -64,6 +76,7 @@ impl Kind {
                 "accepted", "resolve_target", "probe_profiles", "probe_environment", "spawn",
                 "harness_boot", "daemon_up", "mcp_ready", "session_hooks", "first_prompt",
             ],
+            Kind::Dialog => &["click", "accepted", "spawn", "listed", "dialog_closed"],
             Kind::Update => &[
                 "started", "release_check", "download_install", "macos_identity", "first_exec",
                 "hub_reload", "daemon_reload", "project_refresh",
@@ -74,16 +87,12 @@ impl Kind {
 
     /// Marks off the chain, reported as seconds since the origin. `listed` is
     /// the first sessions listing that holds the launched session, as the hub
-    /// sent it; the Commander dialog closes a poll later.
+    /// sent it; the dialog's own close is timed by `Kind::Dialog`.
     pub fn milestones(self) -> &'static [&'static str] {
         match self {
             Kind::Launch => &["listed"],
-            Kind::Update | Kind::Reload => &[],
+            Kind::Dialog | Kind::Update | Kind::Reload => &[],
         }
-    }
-
-    fn parse(text: &str) -> Option<Kind> {
-        Kind::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
 }
 
@@ -274,6 +283,47 @@ pub fn note_listed<'a>(listed: impl Iterator<Item = &'a str>) {
     }
 }
 
+/// The longest wait a browser may report: the hub's own bound on a launch listing.
+const MAX_REPORTED_MS: u32 = 600_000;
+
+/// What one Commander browser measured for a launch on its own clock, in
+/// milliseconds from the click (cas-64fb9).
+#[derive(Debug, Clone, Copy)]
+pub struct DialogTimes {
+    /// Until the hub's answer to the launch arrived.
+    pub click_to_accepted_ms: u32,
+    /// Until the dialog closed.
+    pub click_to_close_ms: u32,
+}
+
+impl DialogTimes {
+    pub fn in_bounds(&self) -> bool {
+        self.click_to_accepted_ms.max(self.click_to_close_ms) <= MAX_REPORTED_MS
+    }
+}
+
+/// Place a browser's click and dialog close on this machine's clock for a
+/// launch this hub started; whether the report was taken. The hub's answer left
+/// at its `spawn` mark, so the click came `click_to_accepted_ms` before it and
+/// the dialog closed `click_to_close_ms` after the click. A session this hub
+/// never launched, or one already reported, takes nothing.
+pub fn dialog_report(session: &str, times: DialogTimes) -> bool {
+    global_path().is_some_and(|path| dialog_report_at(&path, session, times))
+}
+
+fn dialog_report_at(path: &Path, session: &str, times: DialogTimes) -> bool {
+    let marks = read(path);
+    let at = |name: &str| {
+        marks.iter().find(|mark| mark.k == Kind::Launch.as_str() && mark.r == session && mark.m == name).map(|mark| mark.t)
+    };
+    let (Some(accepted), Some(spawn), None) = (at("accepted"), at("spawn"), at("click")) else { return false };
+    let click = (spawn - i64::from(times.click_to_accepted_ms)).min(accepted);
+    let closed = click + i64::from(times.click_to_close_ms);
+    [("click", click), ("dialog_closed", closed)]
+        .into_iter()
+        .all(|(name, t)| append(path, &Mark::at(Kind::Launch, session, name, t)).is_ok())
+}
+
 static UPDATE: Mutex<Option<Trace>> = Mutex::new(None);
 
 /// The old process starts an update. Nothing is written until the binary
@@ -385,7 +435,7 @@ pub struct RunTimes {
 /// Every run of `kind`, oldest first. A run keeps the first time of each mark.
 pub fn runs(kind: Kind, marks: &[Mark]) -> Vec<RunTimes> {
     let mut by_run: BTreeMap<&str, BTreeMap<&str, i64>> = BTreeMap::new();
-    for mark in marks.iter().filter(|mark| Kind::parse(&mark.k) == Some(kind)) {
+    for mark in marks.iter().filter(|mark| mark.k == kind.stored()) {
         let first = by_run.entry(&mark.r).or_default().entry(&mark.m).or_insert(mark.t);
         *first = (*first).min(mark.t);
     }
@@ -399,6 +449,10 @@ pub fn runs(kind: Kind, marks: &[Mark]) -> Vec<RunTimes> {
 
 fn run_times(kind: Kind, run: &str, times: &BTreeMap<&str, i64>) -> Option<(i64, RunTimes)> {
     let chain = kind.chain();
+    // Only a Commander launch has a dialog to time; the browser's click starts it.
+    if kind == Kind::Dialog && !times.contains_key("click") {
+        return None;
+    }
     let present: Vec<(&str, i64)> = chain.iter().filter_map(|name| Some((*name, *times.get(name)?))).collect();
     let (&(_, origin), rest) = present.split_first()?;
     let mut latest = origin;
@@ -536,6 +590,38 @@ mod tests {
         }
         assert!(fs::metadata(&path).unwrap().len() <= MAX_BYTES + 200);
         assert!(read(&path).iter().any(|mark| mark.r == "run-1999"), "the newest marks survive");
+    }
+
+    #[test]
+    fn a_browser_report_places_the_click_and_the_close_around_a_launch_the_hub_started_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let report = |accepted, closed| DialogTimes { click_to_accepted_ms: accepted, click_to_close_ms: closed };
+        let launched = |session: &str, steps: [i64; 3]| {
+            for (name, t) in ["accepted", "spawn", "listed"].into_iter().zip(steps) {
+                append(&path, &Mark::at(Kind::Launch, session, name, t)).unwrap();
+            }
+        };
+        assert!(!dialog_report_at(&path, "swift-fox", report(900, 9_000)), "a session this hub never launched takes nothing");
+        launched("swift-fox", [10_000, 13_000, 20_000]);
+        launched("quiet-owl", [100_000, 103_000, 104_000]);
+        launched("old-build", [200_000, 203_000, 204_000]);
+
+        assert!(dialog_report_at(&path, "swift-fox", report(4_000, 12_000)));
+        assert!(!dialog_report_at(&path, "swift-fox", report(1, 2)), "a launch is reported once");
+        assert!(dialog_report_at(&path, "quiet-owl", report(50, 8_000)));
+        assert!(!report(1, MAX_REPORTED_MS + 1).in_bounds() && report(MAX_REPORTED_MS, 0).in_bounds());
+
+        let dialogs = runs(Kind::Dialog, &read(&path));
+        fn phases(run: &RunTimes) -> Vec<(&str, f64)> {
+            run.phases.iter().map(|(name, secs)| (name.as_str(), *secs)).collect()
+        }
+        assert_eq!(dialogs.iter().map(|run| run.run.as_str()).collect::<Vec<_>>(), ["swift-fox", "quiet-owl"], "a launch nobody reported has no dialog");
+        // The answer left at spawn (13 s) after 4 s of waiting, so the click was at 9 s; the close came 12 s after it.
+        assert_eq!(phases(&dialogs[0]), [("accepted", 1.0), ("spawn", 3.0), ("listed", 7.0), ("dialog_closed", 1.0)]);
+        assert_eq!(dialogs[0].total, Some(12.0));
+        // A browser that measured less than the hub spent cannot click after the hub accepted.
+        assert_eq!(phases(&dialogs[1])[0], ("accepted", 0.0));
     }
 
     #[test]

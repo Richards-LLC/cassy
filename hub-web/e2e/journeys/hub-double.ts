@@ -340,6 +340,8 @@ export class HubDouble {
   readonly hubRestarts: Array<{ machine: string; scopes: string[] }> = [];
   /** POST /v1/sessions bodies, in order (cas-0f51). */
   readonly launches: LaunchCall[] = [];
+  /** POST /v1/launch/timings bodies, in order: what the page reported about how long a launch took (cas-64fb9). */
+  readonly launchTimings: Array<{ machine: string; body: Record<string, unknown> }> = [];
   /** Sessions started but still booting: listed after this many more session fetches. */
   private readonly booting = new Map<string, { machine: string; session: Session; polls: number }>();
   /** Every session frame the page sent (SendMessage, InterruptPane, ...), in order (cas-0546). */
@@ -1201,6 +1203,11 @@ export class HubDouble {
       this.usagePosts.push({ machine: machineId, entries: (route.request().postDataJSON() as { entries: HubDouble["usagePosts"][number]["entries"] }).entries });
       this.observed();
       return route.fulfill({ json: { recorded: 1 } });
+    }
+    if (path === "/v1/launch/timings" && method === "POST") {
+      this.launchTimings.push({ machine: machineId, body: route.request().postDataJSON() as Record<string, unknown> });
+      this.observed();
+      return route.fulfill({ json: { recorded: true } });
     }
     if (path === "/v1/machine") {
       this.machineProbes.set(machineId, (this.machineProbes.get(machineId) ?? 0) + 1);

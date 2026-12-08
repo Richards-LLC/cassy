@@ -2927,6 +2927,8 @@ label.launch-opt.is-on { background: var(--bg-active); border-color: var(--color
 .launch-seg-o { position: relative; display: flex; align-items: center; justify-content: center; gap: calc(6 * var(--space-unit)); min-width: 0; min-height: 36px; border: var(--line-width) var(--line-style) var(--color-transparent); border-radius: var(--radius-tag); color: var(--ink-mid); font-size: var(--fs-base); font-weight: var(--weight-medium); cursor: pointer; }
 .launch-seg-o input { position: absolute; width: var(--line-width); height: var(--line-width); margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); opacity: 0; }
 .launch-seg-o[hidden] { display: none; }
+/* Four segments do not fit a phone in one row: two by two. */
+@media (max-width: 30rem) { .launch-seg:has(.launch-seg-o:nth-child(4):not([hidden])) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .launch-seg-o:hover { color: var(--ink); }
 .launch-seg-o.is-on { background: var(--bg-active); border-color: var(--color-action); color: var(--ink); }
 .launch-seg-o:focus-within { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-width); }

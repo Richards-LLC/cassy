@@ -12770,7 +12770,7 @@ fn synthesized_unknown_codex_clone_path(session_id: &str) -> String {
     )
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct CodexRolloutMetadata {
     cwd: Option<String>,
     originator: Option<String>,
@@ -12815,7 +12815,16 @@ impl CodexRolloutMetadata {
 /// Read the first Codex JSONL line's session metadata. Returns defaults on
 /// parse/IO failure so callers can conservatively treat it as an unknown
 /// rollout rather than an exec child.
+///
+/// Codex writes that line once, so a complete line is remembered per path and
+/// the transcript resolvers never reopen a known rollout.
 fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMetadata {
+    static KNOWN: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CodexRolloutMetadata>>,
+    > = std::sync::LazyLock::new(Default::default);
+    if let Some(known) = KNOWN.lock().ok().and_then(|known| known.get(path).cloned()) {
+        return known;
+    }
     let Ok(file) = std::fs::File::open(path) else {
         return CodexRolloutMetadata::default();
     };
@@ -12829,7 +12838,7 @@ fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMetadata {
     };
     // Be tolerant of missing/mismatched type — still try payload.cwd.
     let payload = value.get("payload");
-    CodexRolloutMetadata {
+    let metadata = CodexRolloutMetadata {
         cwd: payload
             .and_then(|p| p.get("cwd"))
             .and_then(|value| value.as_str())
@@ -12842,8 +12851,17 @@ fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMetadata {
             .and_then(|p| p.get("source"))
             .and_then(|value| value.as_str())
             .map(str::to_owned),
+    };
+    if line.ends_with('\n') && let Ok(mut known) = KNOWN.lock() {
+        if known.len() >= MAX_KNOWN_CODEX_ROLLOUTS {
+            known.clear();
+        }
+        known.insert(path.to_path_buf(), metadata.clone());
     }
+    metadata
 }
+
+const MAX_KNOWN_CODEX_ROLLOUTS: usize = 4_096;
 
 /// Scan budget for `**/rollout-*.jsonl` under the sessions root. Codex hosts
 /// accumulate hundreds of historical rollouts; matching by cwd only needs
@@ -12891,38 +12909,83 @@ pub(crate) fn expire_worker_transcript_resolution(session_id: &str) {
     }
 }
 
-/// Collect recent rollout paths under `sessions_dir`, newest mtime first.
-fn collect_codex_rollouts(sessions_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let pattern = format!("{}/**/rollout-*.jsonl", sessions_dir.to_string_lossy());
-    let iter = match glob::glob(&pattern) {
-        Ok(it) => it,
-        Err(_) => return Vec::new(),
-    };
-    // Keep only the newest bounded working set while walking. The previous
-    // collect-all-then-truncate shape capped the returned vector but still
-    // allocated every historical rollout on each worker_status poll.
-    let mut newest = std::collections::BinaryHeap::with_capacity(MAX_CODEX_ROLLOUT_SCAN);
-    for path in iter.flatten() {
-        let modified = std::fs::metadata(&path)
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        if newest.len() < MAX_CODEX_ROLLOUT_SCAN {
-            newest.push(std::cmp::Reverse((modified, path)));
-            continue;
-        }
-        if newest
-            .peek()
-            .is_some_and(|std::cmp::Reverse((oldest, _))| modified > *oldest)
+/// A sessions tree as of its last listing: each settled directory's
+/// modification time and subdirectories, and the newest rollouts found.
+#[derive(Default)]
+struct CodexRolloutIndex {
+    listed_at: Option<std::time::Instant>,
+    dirs: std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, Vec<std::path::PathBuf>)>,
+    newest: Vec<std::path::PathBuf>,
+}
+
+/// The whole tree is listed again this often, so an old rollout that Codex
+/// appends to again rejoins the newest set.
+const CODEX_ROLLOUT_RELIST: std::time::Duration = std::time::Duration::from_secs(60);
+/// A directory time younger than this may still absorb a later write on a
+/// filesystem with coarse timestamps, so such a directory is listed again.
+const CODEX_ROLLOUT_DIR_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl CodexRolloutIndex {
+    /// List only directories whose time moved; new rollouts land in a new
+    /// file or directory, which moves the parent's time.
+    fn visit(&mut self, dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(modified) = std::fs::metadata(dir).and_then(|metadata| metadata.modified()) else {
+            self.dirs.remove(dir);
+            return;
+        };
+        if let Some((listed, subdirs)) = self.dirs.get(dir)
+            && *listed == modified
         {
-            newest.pop();
-            newest.push(std::cmp::Reverse((modified, path)));
+            for subdir in subdirs.clone() {
+                self.visit(&subdir, found);
+            }
+            return;
+        }
+        let mut subdirs = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                self.visit(&path, found);
+                subdirs.push(path);
+            } else if path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.starts_with("rollout-") && name.ends_with(".jsonl")
+            }) {
+                found.push(path);
+            }
+        }
+        if modified.elapsed().is_ok_and(|age| age >= CODEX_ROLLOUT_DIR_SETTLE) {
+            self.dirs.insert(dir.to_path_buf(), (modified, subdirs));
+        } else {
+            self.dirs.remove(dir);
         }
     }
-    newest
-        .into_sorted_vec()
+}
+
+/// Collect recent rollout paths under `sessions_dir`, newest mtime first.
+///
+/// Callers poll this for every worker. Between full listings only changed
+/// directories are read and only the retained rollouts are stat'ed again.
+fn collect_codex_rollouts(sessions_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    static INDEXES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CodexRolloutIndex>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut indexes = INDEXES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let index = indexes.entry(sessions_dir.to_path_buf()).or_default();
+    if index.listed_at.is_none_or(|at| at.elapsed() >= CODEX_ROLLOUT_RELIST) {
+        *index = CodexRolloutIndex { listed_at: Some(std::time::Instant::now()), ..Default::default() };
+    }
+    let mut candidates = std::mem::take(&mut index.newest);
+    index.visit(sessions_dir, &mut candidates);
+    candidates.sort_unstable();
+    candidates.dedup();
+    let mut dated: Vec<_> = candidates
         .into_iter()
-        .map(|std::cmp::Reverse((_, path))| path)
-        .collect()
+        .filter_map(|path| Some((std::fs::metadata(&path).ok()?.modified().ok()?, path)))
+        .collect();
+    dated.sort_unstable_by(|left, right| right.cmp(left));
+    dated.truncate(MAX_CODEX_ROLLOUT_SCAN);
+    index.newest = dated.into_iter().map(|(_, path)| path).collect();
+    index.newest.clone()
 }
 
 /// Whether `path`'s filename contains `session_id` (rollout UUID match).
@@ -21221,6 +21284,45 @@ effort = "high"
             elapsed.as_micros()
         );
         assert_eq!(candidates.len(), MAX_CODEX_ROLLOUT_SCAN);
+    }
+
+    #[test]
+    fn idle_codex_session_tree_is_not_relisted_or_reopened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sessions = tmp.path().join("sessions");
+        let day = sessions.join("2026/07/28");
+        std::fs::create_dir_all(&day).unwrap();
+        let meta = |cwd: &str| format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":\"{cwd}\",\"source\":\"cli\"}}}}\n"
+        );
+        let live = day.join("rollout-live.jsonl");
+        std::fs::write(&live, meta("/tmp/idle-worker")).unwrap();
+        let settle = |dir: &std::path::Path| {
+            let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+            std::fs::File::open(dir).unwrap().set_modified(past).unwrap();
+            past
+        };
+        let mut settled = Vec::new();
+        for dir in [&day, &sessions.join("2026/07"), &sessions.join("2026"), &sessions] {
+            settled.push(settle(dir));
+        }
+        let resolve = || resolve_codex_transcript(Some(&sessions), Some("/tmp/idle-worker"), "unknown");
+        assert!(matches!(resolve(), TranscriptResolution::Resolved(path) if path == live));
+
+        // Codex never rewrites a session's first line, and a new session
+        // always moves its directory's time. Neither change below is
+        // visible until it does, so idle polls neither reopen nor relist.
+        std::fs::write(&live, meta("/tmp/other-worker")).unwrap();
+        let hidden = day.join("rollout-hidden.jsonl");
+        std::fs::write(&hidden, meta("/tmp/hidden-worker")).unwrap();
+        std::fs::File::open(&day).unwrap().set_modified(settled[0]).unwrap();
+        // A minute of one-second polls.
+        for _ in 0..60 {
+            assert!(matches!(resolve(), TranscriptResolution::Resolved(ref path) if *path == live));
+            assert!(!collect_codex_rollouts(&sessions).contains(&hidden));
+        }
+        std::fs::File::open(&day).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+        assert!(collect_codex_rollouts(&sessions).contains(&hidden), "a moved directory is listed again");
     }
 
     #[test]

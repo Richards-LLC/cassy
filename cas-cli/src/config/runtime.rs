@@ -131,6 +131,12 @@ pub struct VerificationConfig {
     #[serde(default = "default_verification_timeout")]
     pub timeout_secs: u64,
 
+    /// The pre-merge verifier checks only acceptance criteria, correctness
+    /// and safety; quality review moves to the release batch as advice.
+    /// `false` restores the full review prompt.
+    #[serde(default = "default_true")]
+    pub criteria_only: bool,
+
     /// Pattern detection configuration
     #[serde(default)]
     pub patterns: VerificationPatterns,
@@ -187,6 +193,7 @@ impl Default for VerificationConfig {
             model: default_verification_model(),
             force_bypass_allowed: false,
             timeout_secs: default_verification_timeout(),
+            criteria_only: true,
             patterns: VerificationPatterns::default(),
         }
     }

@@ -53,6 +53,8 @@ This pass does not replace fixture, unit or integration tests. Time-box every pa
    defect; implementers fix their own delivery. Add the ledger path, build revision, label split
    and verdict counts to a task note and the `task action=close` reason. Stop registered servers
    before close.
+7. **Release batch round only:** run the [release quality review](references/release-quality-review.md)
+   once over the batch. Its findings are advice and never fail the round or its receipt.
 
 ## Walk rules
 

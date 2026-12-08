@@ -1546,6 +1546,14 @@ impl Config {
                     .parse()
                     .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
             }
+            "verification.criteria_only" => {
+                let verification = self
+                    .verification
+                    .get_or_insert_with(VerificationConfig::default);
+                verification.criteria_only = value
+                    .parse()
+                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            }
             "verification.timeout_secs" => {
                 let verification = self
                     .verification

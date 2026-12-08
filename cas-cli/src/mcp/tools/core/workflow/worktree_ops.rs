@@ -5409,6 +5409,9 @@ impl CasCore {
             target_fetched = matches!(refreshed, Ok(Some(_)));
             match contained_merge_receipt(manager.git(), &worktree.branch, &worktree.parent_branch, refreshed) {
                 Containment::Contained { receipt, origin_verified, target_tip } => {
+                    if origin_verified {
+                        crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, &target_tip);
+                    }
                     let receipt = if deferred_contained_review {
                         format!("{receipt}\n\nNo review verdict was inferred from containment. A live registered supervisor can record its review directly with {}verification action=add task_id={} dispatch_id=null status=approved|rejected summary=\"<review evidence>\"; the verdict binds the integrated target and parked anchor.",
                             crate::mcp::tools::core::guidance::caller_prefix(),
@@ -6194,6 +6197,11 @@ impl CasCore {
             &worktree.branch, &push_branch, &push_outcome, task_id,
         );
         record_published_merge(manager.git(), merge_commit.as_deref(), &push_branch, &push_outcome);
+        if let crate::worktree::git::TargetPushOutcome::Pushed { sha: landed }
+            | crate::worktree::git::TargetPushOutcome::AlreadyCurrent { sha: landed } = &push_outcome
+        {
+            crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, landed);
+        }
         if let (Some(approval), Some(attempted)) = (premerge_approval.as_ref(), reviewed_attempt.as_deref()) {
             if let Some(held) = approval.finish_publication(manager.git(), &push_outcome, attempted)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?

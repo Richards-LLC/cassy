@@ -311,6 +311,12 @@ pub(crate) async fn reconcile_contained(root: &Path, session: &str) -> Result<()
             }
             continue
         };
+        if task.delivery_mode != cas_types::DeliveryMode::LocalMerge
+            && let Some(branch) = task.deliverables.parked_branch.as_deref()
+            && crate::git_evidence::git_commit_is_ancestor(&project, anchor, &format!("refs/remotes/origin/{target}"))
+        {
+            crate::factory_ci_retry::clean_landed_candidate_ci(&project, branch, anchor);
+        }
         crate::deterministic_red::release_fix(root, anchor);
         let approved = close_ops::close_cycle_verdict(
             root,

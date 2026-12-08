@@ -1954,6 +1954,11 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
         assert!(!request.exists(), "{outcome}: settled intent is consumed once");
+        if candidate_ci {
+            let origin = fixture.repo.root.join(".git/test-origin.git");
+            let candidate = format!("refs/heads/factory/candidate/{slug}/{}", fixture.receipt.commit_sha);
+            assert_eq!(git_stdout(&origin, &["for-each-ref", &candidate]), "");
+        }
         // pin: retry notices share the CI watcher's durable lifecycle wake namespace.
         let notices: Vec<_> = cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap()
             .peek_all(100).unwrap().into_iter().filter(|p| p.source.starts_with("lifecycle-wake:ci-red-run:") || p.source.starts_with("lifecycle-wake:merge-ci-retry:")).collect();

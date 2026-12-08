@@ -88,6 +88,8 @@ queued merge needs to replace cancelled code CI, it publishes the commit under
 `factory/candidate/<worker>/<sha>`. The separate ref runs the factory workflow
 while newer worker pushes continue to supersede older tips on `factory/<worker>`.
 The queued merge still reads the checks by commit and requires green CI.
+Cassy removes the candidate ref after landing or replacement. Worker shutdown
+sweeps the worker's remaining candidate refs.
 
 ## For `cas-supervisor/references/epic-flow-walk.md` and `cas-qa-craft` — exact-tip binaries
 

@@ -122,8 +122,8 @@ pub(crate) enum CiStatus {
 
 fn git(repo: &Path, args: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
-    command.current_dir(repo).args(args);
-    let timeout = Duration::from_secs(5);
+    command.current_dir(repo).env("GIT_TERMINAL_PROMPT", "0").args(args);
+    let timeout = Duration::from_secs(if args.first() == Some(&"push") { 15 } else { 5 });
     let output = run_command(&mut command, Deadline::after(timeout), timeout)
         .map_err(|e| anyhow::anyhow!("retry Git lookup failed: {e:?}"))?;
     anyhow::ensure!(
@@ -145,6 +145,54 @@ fn has_factory_lane_ci(repo: &Path, sha: &str) -> bool {
                     branches.len() == 1 && branches[0].as_str() == Some("factory/**")
                 })
         })
+}
+
+fn candidate_branch_prefix(worker: &str) -> Option<String> {
+    (!worker.is_empty() && worker.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+    })).then(|| format!("factory/candidate/{worker}/"))
+}
+
+fn candidate_ci_refs(repo: &Path, prefix: &str) -> Result<Vec<String>> {
+    let prefix = format!("refs/heads/{prefix}");
+    let listing = git(repo, &["ls-remote", "--heads", "origin", &format!("{prefix}*")])?;
+    Ok(listing.lines().filter_map(|line| {
+        let (sha, reference) = line.split_once('\t')?;
+        (reference.strip_prefix(&prefix) == Some(sha) && crate::factory_delivery_wake::full_sha(sha))
+            .then(|| sha.to_owned())
+    }).collect())
+}
+
+fn delete_candidate_ci_refs(repo: &Path, prefix: &str, shas: &[String]) -> Result<()> {
+    if shas.is_empty() { return Ok(()); }
+    let prefix = format!("refs/heads/{prefix}");
+    let mut args = vec!["push".to_string(), "--atomic".into()];
+    args.extend(shas.iter().map(|sha| format!("--force-with-lease={prefix}{sha}:{sha}")));
+    args.push("origin".into());
+    args.extend(shas.iter().map(|sha| format!(":{prefix}{sha}")));
+    git(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(())
+}
+
+pub(crate) fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bool) {
+    let Some(prefix) = candidate_branch_prefix(worker) else { return; };
+    if !crate::worktree::GitOperations::new(repo.to_path_buf()).has_origin_remote() { return; }
+    let result = candidate_ci_refs(repo, &prefix).and_then(|mut refs| {
+        refs.retain(|sha| delete(sha));
+        delete_candidate_ci_refs(repo, &prefix, &refs)
+    });
+    if let Err(error) = result {
+        tracing::warn!(%worker, %error, "candidate CI ref cleanup deferred");
+    }
+}
+
+pub(crate) fn clean_landed_candidate_ci(repo: &Path, branch: &str, source: &str) {
+    let Some(worker) = branch.strip_prefix("factory/") else { return; };
+    if !has_factory_lane_ci(repo, source) {
+        return;
+    }
+    let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    sweep_candidate_ci(repo, worker, |sha| git.is_ancestor(sha, source));
 }
 
 fn source_matches(request: &Retry) -> Result<bool> {
@@ -568,14 +616,15 @@ async fn attempt(
             if request.ci_rerun.is_empty() {
                 let worker = task.as_ref()
                     .filter(|_| !request.fast_lane)
-                    .and_then(|_| request.branch.strip_prefix("factory/"))
-                    .filter(|worker| !worker.starts_with("candidate/"));
+                    .and_then(|_| request.branch.strip_prefix("factory/"));
                 if let Some(worker) = worker
+                    && let Some(prefix) = candidate_branch_prefix(worker)
                     && has_factory_lane_ci(&request.repo, &sha)
                 {
                     source?;
                     use crate::worktree::git::{GitOperations, TargetPushOutcome};
-                    let candidate = format!("factory/candidate/{worker}/{sha}");
+                    let candidate = format!("{prefix}{sha}");
+                    let previous = candidate_ci_refs(&request.repo, &prefix);
                     let git = GitOperations::new(request.repo.clone());
                     let outcome = git.publish_pinned_source_to_origin(
                         &candidate,
@@ -583,6 +632,14 @@ async fn attempt(
                         Duration::from_secs(120),
                     );
                     if matches!(outcome, TargetPushOutcome::Pushed { .. } | TargetPushOutcome::AlreadyCurrent { .. }) {
+                        if source_matches(request).is_ok_and(|matches| matches)
+                            && let Err(error) = previous.and_then(|mut refs| {
+                                refs.retain(|older| older != &sha);
+                                delete_candidate_ci_refs(&request.repo, &prefix, &refs)
+                            })
+                        {
+                            tracing::warn!(%worker, %error, "superseded candidate CI ref cleanup deferred");
+                        }
                         // Retrying the same ref and SHA is a no-op on origin.
                         mark_rerun(root, request, &checks)?;
                         return Ok(false);

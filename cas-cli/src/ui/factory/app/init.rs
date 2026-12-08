@@ -246,6 +246,9 @@ impl FactoryApp {
         let worker_host = config.worker_host.is_some();
         let mut mux = if worker_host { Mux::worker_host(mux_config)? } else { Mux::factory(mux_config)? };
         if !worker_host { mux.focus(&supervisor_name); }
+        if let Some(session) = factory_session_for_mux().filter(|_| !worker_host) {
+            crate::timings::launch_mark(&session, "harness_boot");
+        }
 
         let mut event_detector =
             DirectorEventDetector::new(worker_names.clone(), supervisor_name.clone());

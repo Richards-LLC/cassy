@@ -2362,6 +2362,7 @@ fn serve_foreground_logged(
         // cas-2f55: delete secrets saved with a stated time once it passes.
         let secret_sweep_task = crate::hub::secret_auto_delete::spawn_sweep_loop();
 
+        crate::hub::launch_env::warm_login_path();
         lock.set_phase("running")?;
         let result = if let Some(proxy_listener) = tailscale_listener {
             serve_with_trusted_tls_proxy(listener, state, proxy_listener).await

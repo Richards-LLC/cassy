@@ -188,3 +188,58 @@ fn issue_triage_failures_are_silent_and_timeout_is_bounded() {
         );
     }
 }
+
+/// cas-d4bc: SessionStart asked git the same two questions about one directory
+/// 28 times (a spawn costs 30-45 ms on macOS). The hook process now answers
+/// each once, so a plain repository costs eight spawns; the old code spent 30.
+#[cfg(unix)]
+#[test]
+fn session_start_spawns_few_git_processes() {
+    let project = TempDir::new().unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.email=a@b", "-c", "user.name=n"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+    init(&project);
+
+    let path = std::env::var_os("PATH").unwrap();
+    let real_git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|candidate| candidate.is_file())
+        .expect("git on PATH");
+    let shim = root.join("git-shim");
+    fs::create_dir_all(&shim).unwrap();
+    cas::test_paths::warm_stub(
+        &shim.join("git"),
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$GIT_SPAWN_LOG\"\nexec \"$REAL_GIT\" \"$@\"\n",
+    );
+    let log = root.join("git-spawns.log");
+    let input = serde_json::json!({
+        "session_id": "git-spawns",
+        "cwd": root,
+        "hook_event_name": "SessionStart"
+    });
+    cas_cmd(&project)
+        .args(["hook", "SessionStart"])
+        .env(
+            "PATH",
+            std::env::join_paths(std::iter::once(shim).chain(std::env::split_paths(&path)))
+                .unwrap(),
+        )
+        .env("REAL_GIT", real_git)
+        .env("GIT_SPAWN_LOG", &log)
+        .write_stdin(serde_json::to_string(&input).unwrap())
+        .assert()
+        .success();
+
+    let spawns = fs::read_to_string(&log).unwrap();
+    assert!(spawns.lines().count() <= 8, "{spawns}");
+}

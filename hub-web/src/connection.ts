@@ -15,7 +15,7 @@ import { uploadRequest } from "./upload-transport";
 import { localNetworkAccessHelp } from "./local-network-access";
 import type { ArtifactView, ArtifactViewResult } from "./artifact-open";
 import { SessionLaunchGrantError } from "./launch-session";
-import type { BrowseListing, LaunchProfiles, LaunchRequest, LaunchResult, LaunchTarget, ProjectCatalog } from "./launch-session";
+import type { BrowseListing, LaunchProfiles, LaunchRequest, LaunchTiming, LaunchResult, LaunchTarget, ProjectCatalog } from "./launch-session";
 import {
   backoffDelay,
   connectingAnchor,
@@ -1114,6 +1114,11 @@ export class HubConnectionSupervisor {
   /** Report this browser's usage counts (cas-0b3d); the hub keeps the highest count per day and action. */
   async postUsage(entries: readonly { day: string; action: string; journey: string; count: number }[]): Promise<void> {
     await this.request("POST", "/v1/usage", { entries });
+  }
+
+  /** How long a launch took the operator, click to dialog close (cas-64fb9); the hub lines it up with its own phases. */
+  async postLaunchTiming(timing: LaunchTiming): Promise<void> {
+    await this.request("POST", "/v1/launch/timings", timing);
   }
 
   async diagnose(): Promise<Record<string, unknown>> {

@@ -93,6 +93,7 @@ pub(crate) mod statusline;
 pub mod store_choice;
 mod sync;
 mod theme_cmd;
+mod timings_cmd;
 mod tools_cmd;
 mod update;
 pub mod update_transaction;
@@ -493,6 +494,9 @@ pub enum Commands {
     /// Wait until a process exits or a log line appears (never matches itself)
     Wait(wait::WaitArgs),
 
+    /// Recent launch, update and reload phase seconds, per machine
+    Timings(timings_cmd::TimingsArgs),
+
     /// The project's tool manifest (.cas/tools.toml)
     #[command(subcommand)]
     Tools(tools_cmd::ToolsCommands),
@@ -602,7 +606,8 @@ fn auth_requirement(command: &Option<Commands>) -> AuthRequirement {
         | Commands::RetrievalParity(_)
         | Commands::Tools(_)
         | Commands::Theme(_)
-        | Commands::Wait(_) => AuthRequirement::NotRequired,
+        | Commands::Wait(_)
+        | Commands::Timings(_) => AuthRequirement::NotRequired,
 
         Commands::Serve(_) => AuthRequirement::NotRequired,
 
@@ -957,6 +962,7 @@ fn get_command_name(cmd: &Option<Commands>) -> String {
         Commands::SweepAll(_) => "sweep-all".to_string(),
         Commands::RetrievalParity(_) => "retrieval-parity".to_string(),
         Commands::Wait(_) => "wait".to_string(),
+        Commands::Timings(_) => "timings".to_string(),
         Commands::Tools(_) => "tools".to_string(),
         Commands::Theme(_) => "theme".to_string(),
     }
@@ -998,6 +1004,18 @@ fn command_store_guard(command: &Option<Commands>) -> StoreGuard {
         Some(Commands::Config(cmd)) => config_store_guard(cmd),
         Some(Commands::Cloud(cmd)) => cloud_store_guard(cmd),
         _ => None,
+    }
+}
+
+/// Hook commands run once per harness event and exit, so they remember git's
+/// answers about one directory instead of re-asking dozens of times. Must run
+/// before the first store lookup.
+pub fn memoize_git_probes_for_hook(command: &Option<Commands>) {
+    let hook = matches!(command, Some(Commands::Hook(_)))
+        || matches!(command, Some(Commands::Factory(args))
+            if matches!(args.command, Some(factory::FactoryCommands::CheckStaleness { .. })));
+    if hook {
+        crate::git_memo::enable_for_process();
     }
 }
 
@@ -1129,6 +1147,7 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::SweepAll(args) => sweep::execute_sweep_all(args),
         Commands::RetrievalParity(cmd) => retrieval_parity::execute(cmd, cas_root),
         Commands::Wait(args) => wait::execute(args),
+        Commands::Timings(args) => timings_cmd::execute(args),
         Commands::Tools(cmd) => tools_cmd::execute(cmd, require_cas_root(cas_root)?),
         Commands::Theme(cmd) => theme_cmd::execute(cmd, cli.json),
     }

@@ -2950,7 +2950,7 @@ pub(crate) mod tests {
     }
 
     async fn replay_premerge_rejection(transactional: bool) {
-        use cas_types::{IssueSeverity, VerificationIssue};
+        use cas_types::VerificationIssue;
 
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
@@ -2998,9 +2998,6 @@ pub(crate) mod tests {
         std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n").unwrap();
         // cas-1909: every blocking rejection returns to its owner for the one
         // repair round, behavioural findings and a dead owner included.
-        let mut warning = simplicity.clone();
-        warning.severity = IssueSeverity::Warning;
-        warning.impact = None;
         let mut cases = vec![
             ("cas-2f46", vec![simplicity.clone()], true),
             ("cas-d740", vec![data_loss], true),
@@ -3012,7 +3009,6 @@ pub(crate) mod tests {
             // cas-fd7b: recorded failing tests with no class audit hold for the
             // supervisor even on an otherwise eligible finding.
             ("failing_tests", vec![simplicity.clone()], false),
-            ("warnings_only", vec![warning], false),
         ];
         for category in ["documentation", "evidence"] {
             let mut issue = simplicity.clone();

@@ -17,10 +17,8 @@ use std::sync::mpsc;
 use super::{ProjectRefreshReceipt, UpdateArgs};
 use crate::cli::Cli;
 
-/// Projects refreshed at once when `CAS_UPDATE_JOBS` does not say.
 const DEFAULT_JOBS: usize = 4;
 
-/// The most `CAS_UPDATE_JOBS` can ask for.
 const MAX_JOBS: usize = 16;
 
 /// How many projects to refresh at once: the `CAS_UPDATE_JOBS` setting when it
@@ -38,7 +36,7 @@ pub(super) fn pool_width(setting: Option<&str>, cores: usize) -> usize {
 /// `done` receives each job's result on the calling thread as it finishes, in
 /// completion order, so it may hold state no other thread may touch. A job
 /// that panics reports `None` and leaves the others running.
-pub(super) fn run_pool<T: Send>(
+fn run_pool<T: Send>(
     jobs: usize,
     width: usize,
     work: impl Fn(usize) -> T + Sync,
@@ -71,11 +69,34 @@ pub(super) fn run_pool<T: Send>(
     });
 }
 
-/// The child processes of one sweep: this binary, asked to refresh one project.
+/// Run `jobs` jobs through [`run_pool`], handing each result to `done` as it
+/// arrives. A job that fails or panics is not retried inside the pool: once
+/// every worker thread has finished, `fallback` redoes it on the calling
+/// thread, one at a time, so the work never exceeds `width`. Returns how many
+/// jobs fell back.
+pub(super) fn run_with_fallback<T: Send>(
+    jobs: usize,
+    width: usize,
+    work: impl Fn(usize) -> Result<T, String> + Sync,
+    mut fallback: impl FnMut(usize, &str) -> T,
+    mut done: impl FnMut(usize, T),
+) -> usize {
+    let mut failed: Vec<(usize, String)> = Vec::new();
+    run_pool(jobs, width, work, |job, outcome| match outcome {
+        Some(Ok(value)) => done(job, value),
+        Some(Err(why)) => failed.push((job, why)),
+        None => failed.push((job, "its thread panicked".to_owned())),
+    });
+    let fell_back = failed.len();
+    for (job, why) in failed {
+        done(job, fallback(job, &why));
+    }
+    fell_back
+}
+
 pub(super) struct Workers {
     exe: PathBuf,
     flags: Vec<OsString>,
-    /// Where each worker leaves its receipt; removed with the sweep.
     receipts: tempfile::TempDir,
 }
 
@@ -143,46 +164,52 @@ mod tests {
         assert_eq!(pool_width(Some("1"), 8), 1);
         assert_eq!(pool_width(Some(" 6 "), 2), 6);
         assert_eq!(pool_width(Some("500"), 2), MAX_JOBS);
-        // Neither zero nor words make a pool.
         assert_eq!(pool_width(Some("0"), 8), 4);
         assert_eq!(pool_width(Some("many"), 8), 4);
     }
 
     #[test]
-    fn pool_runs_jobs_concurrently_within_its_width_and_isolates_a_panic() {
+    fn failed_jobs_fall_back_after_the_pool_and_every_refresh_stays_within_the_width() {
         const WIDTH: usize = 3;
         let running = AtomicUsize::new(0);
         let peak = AtomicUsize::new(0);
+        let enter = || {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+        };
+        let leave = || {
+            std::thread::sleep(Duration::from_millis(20));
+            running.fetch_sub(1, Ordering::SeqCst);
+        };
         let mut results: Vec<Option<usize>> = vec![None; 8];
-        let mut finished = 0;
 
-        run_pool(
+        let fell_back = run_with_fallback(
             8,
             WIDTH,
             |job| {
-                let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(now, Ordering::SeqCst);
+                enter();
                 // The first jobs wait for a full pool; a serial one never gets there.
                 let give_up = Instant::now() + Duration::from_secs(10);
                 while job < WIDTH && running.load(Ordering::SeqCst) < WIDTH && Instant::now() < give_up {
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                std::thread::sleep(Duration::from_millis(20));
-                running.fetch_sub(1, Ordering::SeqCst);
+                leave();
                 assert_ne!(job, 5, "one project's refresh blows up");
-                job * 10
+                if job == 2 { Err("its worker exited".to_owned()) } else { Ok(job * 10) }
             },
-            |job, result| {
-                finished += 1;
-                results[job] = result;
+            |job, _why| {
+                enter();
+                leave();
+                job * 10 + 1
+            },
+            |job, value| {
+                assert!(results[job].replace(value).is_none(), "job {job} reports once");
             },
         );
 
-        assert_eq!(finished, 8, "every job reports, even the one that panicked");
-        assert_eq!(peak.load(Ordering::SeqCst), WIDTH, "jobs overlap, up to the width and no more");
-        for (job, result) in results.iter().enumerate() {
-            let expected = (job != 5).then_some(job * 10);
-            assert_eq!(*result, expected, "job {job}");
-        }
+        assert_eq!(fell_back, 2, "the erroring job and the panicking one");
+        assert_eq!(peak.load(Ordering::SeqCst), WIDTH, "jobs overlap, up to the width and no more, fallbacks included");
+        let expected = [0, 10, 21, 30, 40, 51, 60, 70].map(Some);
+        assert_eq!(results, expected);
     }
 }

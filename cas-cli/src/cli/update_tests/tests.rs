@@ -2562,7 +2562,7 @@ fn worker_update_is_scoped_to_its_own_worktree_cas_49c0() {
         WorkerUpdatePlan::SyncWorktree(worktree.to_path_buf()),
         "a worker's --sync writes its own worktree, not the main checkout"
     );
-    for mode in [UpdateMode::AllProjects, UpdateMode::Register, UpdateMode::User, UpdateMode::Full, UpdateMode::SchemaOnly] {
+    for mode in [UpdateMode::AllProjects, UpdateMode::Register, UpdateMode::User, UpdateMode::Full, UpdateMode::SchemaOnly, UpdateMode::Refresh] {
         match worker_update_plan(Some("worker"), Some(worktree), mode) {
             WorkerUpdatePlan::Refuse(message) => assert!(
                 message.contains("cas update --sync") && message.contains(&worktree.display().to_string()),

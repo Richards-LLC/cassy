@@ -462,11 +462,14 @@ pub(crate) enum UpdateMode {
     SchemaOnly,
     Check,
     Full,
+    Refresh,
 }
 
 impl UpdateMode {
     fn of(args: &UpdateArgs) -> Self {
-        if args.post_swap {
+        if args.refresh_project.is_some() {
+            Self::Refresh
+        } else if args.post_swap {
             Self::PostSwap
         } else if args.register.is_some() {
             Self::Register
@@ -535,11 +538,6 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     // (e.g., binary update only, or checking for updates before init)
     let current_version = env!("CARGO_PKG_VERSION");
 
-    // A host-wide sweep's worker refreshes its one project and nothing else.
-    if let (Some(project), Some(receipt)) = (&args.refresh_project, &args.project_receipt) {
-        return run_project_worker(args, cli, project, receipt);
-    }
-
     // A post-swap invocation is dispatched by the newly installed binary. It
     // must terminate before any path that can download or install another
     // binary, otherwise every update would recursively launch updates.
@@ -580,6 +578,10 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
             return sync_claude_files_into(cli, cas_root, Some(&worktree))
                 .and_then(check_managed_commit);
         }
+    }
+
+    if let (Some(project), Some(receipt)) = (&args.refresh_project, &args.project_receipt) {
+        return run_project_worker(args, cli, project, receipt);
     }
 
     if let Some(path) = &args.register {
@@ -2031,7 +2033,6 @@ fn refresh_all_projects_with_user_refresh(
     };
 
     let mut slots: Vec<Option<ProjectRefreshReceipt>> = (0..total).map(|_| None).collect();
-    // What follows a project's refresh, in whichever process it ran.
     let mut finish = |index: usize, mut receipt: ProjectRefreshReceipt| {
         let project = &discovery.projects[index];
         let cas_root = project.join(".cas");
@@ -2074,7 +2075,7 @@ fn refresh_all_projects_with_user_refresh(
     if let Some(workers) = &workers
         && !pooled.is_empty()
     {
-        pool::run_pool(
+        let fell_back = pool::run_with_fallback(
             pooled.len(),
             jobs,
             |job| {
@@ -2082,36 +2083,24 @@ fn refresh_all_projects_with_user_refresh(
                 live::set_activity(format!("{} of {total} · {}", index + 1, names[index]));
                 workers.refresh(index, &discovery.projects[index])
             },
-            |job, outcome| {
+            |job, why| {
                 let index = pooled[job];
-                let receipt = match outcome {
-                    Some(Ok((receipt, diagnostics))) => {
-                        worker_runs += 1;
-                        // Under --json a worker's non-document output is
-                        // diagnostics, which belong on this process's stderr.
-                        if cli.json {
-                            let mut err = io::stderr();
-                            let _ = err.write_all(&diagnostics);
-                        }
-                        receipt
-                    }
-                    failed => {
-                        let why = match failed {
-                            Some(Err(why)) => why,
-                            _ => "its thread panicked".to_owned(),
-                        };
-                        tracing::warn!(
-                            project = %discovery.projects[index].display(),
-                            %why,
-                            "refresh worker failed; refreshing the project in this process"
-                        );
-                        let project = discovery.projects[index].clone();
-                        refresh_project_phases(args, cli, project, None, &runtime_inventory)
-                    }
-                };
-                finish(index, receipt);
+                tracing::warn!(
+                    project = %discovery.projects[index].display(),
+                    %why,
+                    "refresh worker failed; refreshing the project in this process"
+                );
+                let project = discovery.projects[index].clone();
+                (refresh_project_phases(args, cli, project, None, &runtime_inventory), Vec::new())
+            },
+            |job, (receipt, diagnostics)| {
+                if cli.json {
+                    let _ = io::stderr().write_all(&diagnostics);
+                }
+                finish(pooled[job], receipt);
             },
         );
+        worker_runs = pooled.len() - fell_back;
     }
 
     let receipts: Vec<ProjectRefreshReceipt> = slots.into_iter().flatten().collect();
@@ -2282,8 +2271,6 @@ fn run_project_worker(
     project: &Path,
     receipt_file: &Path,
 ) -> anyhow::Result<()> {
-    // The sweep's scope owns this host's retired-setting notices; a worker
-    // only keeps its own project's from printing mid-phase.
     let _notices = crate::config::RetiredNoticeScope::begin(|_, _| {}, false);
     let inventory = crate::coordination::binding_repair::RuntimeSnapshot::capture(false);
     let receipt = refresh_project_phases(args, cli, project.to_path_buf(), None, &inventory);

@@ -181,6 +181,47 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
     );
 }
 
+/// cas-c738: the hidden `--refresh-project` route belongs to the sweep. A
+/// factory worker is refused it like every other host-wide mode, whichever
+/// checkout it names, before anything is written there.
+#[test]
+fn a_factory_worker_cannot_refresh_another_checkout_through_refresh_project() {
+    let temp = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
+    let root = temp.path();
+    let other = root.join("projects/other");
+    init_project(root, &other);
+    let missing = worker_skill(&other);
+    std::fs::remove_file(&missing).unwrap();
+    let own_worktree = root.join("own-worktree");
+    std::fs::create_dir_all(&own_worktree).unwrap();
+    let receipt_file = root.join("receipt.json");
+
+    let refresh = |extra: &[&str]| {
+        let mut cmd = cas_cmd(root);
+        cmd.current_dir(&own_worktree)
+            .args(["update", "--refresh-project"])
+            .arg(&other)
+            .arg("--project-receipt")
+            .arg(&receipt_file)
+            .args(extra);
+        cmd
+    };
+    for extra in [&[][..], &["--check"]] {
+        refresh(extra)
+            .env("CAS_AGENT_ROLE", "worker")
+            .env("CAS_CLONE_PATH", &own_worktree)
+            .assert()
+            .failure();
+    }
+    assert!(!receipt_file.exists(), "a refused worker writes no receipt");
+    assert!(!missing.exists(), "a refused worker restores nothing in another checkout");
+
+    // The same command from the sweep's own (non-worker) process is the route.
+    refresh(&[]).assert().success();
+    assert!(receipt_file.is_file(), "the sweep's worker leaves its receipt");
+    assert!(missing.is_file(), "and refreshes the project it was handed");
+}
+
 /// cas-9d5c: the sweep used to stop descending at the first directory carrying
 /// a `.cas/`, so a project nested inside another project was invisible, and the
 /// user-level store was never migrated at all — while the banner still reported

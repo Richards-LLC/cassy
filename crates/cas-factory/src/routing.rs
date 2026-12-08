@@ -1515,6 +1515,14 @@ candidates = ["codex_luna"]
                 .iter()
                 .any(|candidate| candidate == "qwencloud_qwen")
         }));
+        let agy = &registry.recipes["agy_default"];
+        assert_eq!(agy.harness, SupervisorCli::Agy);
+        assert_eq!(agy.model, default_worker_model_for_cli(SupervisorCli::Agy));
+        assert!(registry.lanes.values().all(|lane| {
+            !lane_references(lane)
+                .iter()
+                .any(|candidate| candidate == "agy_default")
+        }));
     }
 
     #[test]
@@ -1706,6 +1714,7 @@ candidates = ["codex_luna"]
                 SupervisorCli::Codex,
                 SupervisorCli::Grok,
                 SupervisorCli::OpenCode,
+                SupervisorCli::Agy,
             ]
         );
     }

@@ -2772,7 +2772,7 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     use crate::mcp::tools::core::task::audit::{parked_note, reopen_note};
     use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local};
     use cas_store::AgentStore;
-    use cas_types::{Agent, AgentRole, FactoryBranchStart, PortablePremergeApproval, WorkTarget};
+    use cas_types::{Agent, AgentRole, FactoryBranchStart, PortablePremergeApproval, WorkTarget, WorkerCompletionReceiptInput, WorkerDeliveryState};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
 
     let mut env = crate::test_support::TestEnvGuard::temp_home();
@@ -2821,7 +2821,7 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     let target = WorkTarget { repo_selector: format!("project:{project}"), target_branch: "epic/train".into() };
     peer.deliverables.work_target = Some(target.clone());
     peer.deliverables.factory_branch_start = Some(FactoryBranchStart {
-        work_target: target, assignee: "worker".into(), branch: branch.into(), base_sha: base,
+        work_target: target.clone(), assignee: "worker".into(), branch: branch.into(), base_sha: base.clone(),
     });
     peer.deliverables.record_park(Some(branch), Some(&tip), None);
     peer.deliverables.parked_close_reason = Some("Complete at the recorded source".into());
@@ -2832,6 +2832,13 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     peer.notes = parked_note(peer.updated_at, "MERGE REQUIRED");
     store.add(&peer).unwrap();
     let peer = store.get(&peer.id).unwrap();
+    let receipt = cas_store::build_worker_completion_receipt(&WorkerCompletionReceiptInput {
+        task_id: peer.id.clone(), worker_agent_id: "worker".into(), repo_selector: target.repo_selector,
+        source_branch: branch.into(), commit_sha: tip, merge_base_sha: base.clone(),
+        target_branch: target.target_branch, target_sha: base, proof_reference: "proof:worker".into(),
+        scope_summary: "parked delivery".into(), artifact_path: None,
+    }, "worker", peer.updated_at);
+    cas_store::create_worker_delivery(&root, &receipt, WorkerDeliveryState::AwaitingMerge, "worker").unwrap();
     let request = serde_json::from_value(serde_json::json!({
         "action": "update", "id": peer.id, "proof_scope_fix": true,
         "target_branch": "main", "reason": "The train retired.",
@@ -2849,10 +2856,14 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
         raw["project_id"] = serde_json::json!(project);
         raw
     };
-    let (_peer_dir, result, peer_store, _) =
-        pull_team_task_fixtures(project, vec![wire(&corrected)], Some(peer.clone())).await;
+    let (peer_dir, result, peer_store, _) = pull_team_fixtures_with_delivery(
+        project, vec![wire(&corrected)], vec![peer.clone()], Vec::new(), Vec::new(),
+        1, Some(WorkerDeliveryState::AwaitingMerge), None,
+    ).await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert!(peer_store.get(&peer.id).unwrap().lifecycle_matches(&corrected));
+    assert_eq!(cas_store::get_latest_worker_delivery(peer_dir.path(), &peer.id).unwrap().unwrap().1.state,
+        WorkerDeliveryState::Stale);
 
     let mut legacy = corrected.clone();
     legacy.status = TaskStatus::Open;

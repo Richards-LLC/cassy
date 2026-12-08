@@ -335,8 +335,9 @@ impl SqliteTaskStore {
                         && task.status == TaskStatus::AwaitingMerge
                         && task.same_parked_source(expected)
                         && task.origin_project == expected.origin_project
-                        && task.deliverables.work_target == expected.deliverables.work_target
-                        && task.deliverables.work_target.is_some()
+                        && task.deliverables.work_target.as_ref()
+                            .zip(expected.deliverables.work_target.as_ref())
+                            .is_some_and(|(new, old)| new.repo_selector == old.repo_selector)
                         && !task.pending_verification
                         && task.deliverables.premerge_approval.is_none()
                         && task.deliverables.merge_ci_admission.is_none()

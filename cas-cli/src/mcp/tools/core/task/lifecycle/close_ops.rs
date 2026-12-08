@@ -28606,7 +28606,8 @@ mod merge_state_gate_tests {
             .unwrap();
         assert_ne!(repaired.is_error, Some(true), "{repaired:?}");
         let repaired = store.get(&task.id).unwrap();
-        assert_eq!(repaired.status, TaskStatus::Open);
+        assert_eq!(repaired.status, TaskStatus::AwaitingMerge);
+        assert!(repaired.same_parked_source(&parked));
         assert_eq!(
             repaired.deliverables.work_target.unwrap().target_branch,
             "epic/current-cas-new-parent"

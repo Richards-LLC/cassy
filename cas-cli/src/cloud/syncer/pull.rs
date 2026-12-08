@@ -1765,7 +1765,7 @@ fn target_correction_note(task: &Task) -> Option<(DateTime<Utc>, &str)> {
         " Work target is now {} @ {}. Ordinary delivery and close proofs still apply; no failed-review verdict was recorded.",
         target.repo_selector, target.target_branch,
     );
-    task.notes.rsplit("\n\n").find_map(|block| {
+    cas_store::task_note_markers::note_blocks(&task.notes).into_iter().rev().find_map(|block| {
         let (at, event) = lifecycle_audit_note(block)?;
         let decision = event.strip_prefix(audit::PROOF_SCOPE_FIX)?;
         decision.ends_with(&ending).then_some((at, block.trim()))
@@ -1792,18 +1792,16 @@ pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Ta
     {
         return None;
     }
-    let retargeted = if other.status == TaskStatus::Open {
+    if other.status == TaskStatus::Open {
         let (_, correction) = target_correction_note(other)?;
         if has_explicit_remote_reopen_except(parked, other, Some(correction)) {
             return None;
         }
-        other
-    } else {
-        [local, peer].into_iter().filter_map(|task| {
-            let (at, note) = target_correction_note(task)?;
-            Some(((at, task.updated_at, note), task))
-        }).max_by_key(|(key, _)| *key)?.1
-    };
+    }
+    let retargeted = [local, peer].into_iter().filter_map(|task| {
+        let (at, note) = target_correction_note(task)?;
+        Some(((at, task.updated_at, note), task))
+    }).max_by_key(|(key, _)| *key)?.1;
 
     let mut projected = if peer.updated_at > local.updated_at { peer.clone() } else { local.clone() };
     projected.status = TaskStatus::AwaitingMerge;
@@ -2004,7 +2002,7 @@ fn has_explicit_remote_reopen_except(local: &Task, remote: &Task, correction: Op
     let boundary = (local.is_terminal().then_some(local.closed_at).flatten())
         .or(local_boundary.map(|(at, _)| at))
         .unwrap_or(local.updated_at);
-    remote.notes.split("\n\n").any(|block| {
+    cas_store::task_note_markers::note_blocks(&remote.notes).into_iter().any(|block| {
         if correction == Some(block.trim()) {
             return false;
         }
@@ -2363,6 +2361,9 @@ impl CloudSyncer {
                     return Ok(UpsertResult::Skipped("parked_retarget_source_unconfirmed"));
                 }
                 append_sync_status_provenance(&mut projected, &local, sync_id, source);
+                if local.status == TaskStatus::AwaitingMerge {
+                    return self.apply_correction_to_local_park(store, &local, &task, projected);
+                }
                 return self.apply_task_from_sync(store, &projected, &local, "merged", "parked_retarget");
             }
             if local.status == TaskStatus::AwaitingMerge
@@ -2561,6 +2562,46 @@ impl CloudSyncer {
             if !result.errors.contains(&diagnostic) { result.errors.push(diagnostic); }
         }
         Ok(())
+    }
+
+    fn apply_correction_to_local_park(
+        &self,
+        store: &dyn TaskStore,
+        local: &Task,
+        remote: &Task,
+        projected: Task,
+    ) -> Result<UpsertResult, CasError> {
+        let mut corrected = local.clone();
+        corrected.notes = projected.notes;
+        corrected.updated_at = projected.updated_at.max(local.updated_at);
+        if local.deliverables.work_target == projected.deliverables.work_target
+            && local.deliverables.work_target_pinned == projected.deliverables.work_target_pinned
+        {
+            return self.apply_task_from_sync(store, &corrected, local, "merged", "parked_retarget");
+        }
+        corrected.deliverables.work_target = projected.deliverables.work_target;
+        corrected.deliverables.work_target_pinned = projected.deliverables.work_target_pinned;
+        let actor = target_correction_note(&corrected)
+            .and_then(|(_, note)| note.split_once("): "))
+            .and_then(|(actor, _)| actor.rsplit_once(" ("))
+            .map(|(_, id)| id);
+        if let Some(actor) = actor {
+            match cas_store::correct_parked_delivery_proof_scope(
+                self.queue.cas_dir(), &corrected, local.updated_at, actor,
+                "Apply the peer's target correction to the same parked delivery",
+            ) {
+                Ok(_) => {
+                    self.journal_local_overwrite(
+                        EntityType::Task, &local.id, local, "merged", "parked_retarget",
+                    )?;
+                    return Ok(UpsertResult::Updated);
+                }
+                Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
+            }
+        }
+        let current = store.get(&local.id)?;
+        self.record_task_lifecycle_conflict(&current, remote, "parked_retarget_correction_refused")?;
+        Ok(UpsertResult::Skipped("parked_retarget_correction_refused"))
     }
 
     fn apply_task_from_sync(

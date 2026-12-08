@@ -376,7 +376,15 @@ test("HUB-J4 open reports and recover their notices without moving the reader", 
   // before asserting that their top line holds.
   const parkReader = async () => {
     await thread.hover();
-    await page.mouse.wheel(0, -await thread.evaluate((element) => element.clientHeight / 2));
+    const scrollTop = () => thread.evaluate((element) => element.scrollTop);
+    const from = await scrollTop();
+    const delta = await thread.evaluate((element) => element.clientHeight / 2);
+    await page.mouse.wheel(0, -delta);
+    // The wheel call returns before the browser has scrolled. A thread already
+    // above its tail shows "Jump to latest" and leaves room below it before
+    // the wheel lands, so wait for the thread to travel the wheel's distance:
+    // a reading taken earlier is the position the wheel then moves away from.
+    await expect.poll(scrollTop, { message: "the wheel has scrolled the thread" }).toBeLessThanOrEqual(Math.max(0, from - delta) + 1);
     await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
     await expect.poll(() => thread.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeGreaterThan(80);
     return settledReading();

@@ -211,6 +211,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
         for field in [
             "action=batch_receipt".to_owned(), format!("staging_sha={source}"), format!("walk_build={source}"),
             format!("walk_bundle={}", crate::qa_evidence::BATCH_VISUAL_REPORT), "walk_journeys=none".to_owned(),
+            format!("walk_journey_evidence={}", production::JOURNEY_EVIDENCE_ID),
         ] {
             assert!(fields.contains(&field.as_str()), "{field}: {error}");
         }
@@ -539,7 +540,10 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
         corrupt(&mut run);
         assert!(validate(&run, "journey-a", crate::qa_ledger::Verdict::Pass).is_err(), "accepted corruption: {case}");
     }
-    assert!(validate(&receipt, "other-journey", crate::qa_ledger::Verdict::Pass).is_err(), "a frame cannot attest another journey");
+    // The refusal a ledger check returns for a journey without evidence carries the shared rule's id.
+    let refusal = validate(&receipt, "other-journey", crate::qa_ledger::Verdict::Pass).expect_err("a frame cannot attest another journey");
+    let fields: Vec<_> = refusal.split_ascii_whitespace().collect();
+    assert!(fields.contains(&format!("walk_journey_evidence={}", production::JOURNEY_EVIDENCE_ID).as_str()), "{refusal}");
     std::fs::write(ledger_dir.join(&cited), b"replaced after the run").unwrap();
     assert!(validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).is_err());
 }

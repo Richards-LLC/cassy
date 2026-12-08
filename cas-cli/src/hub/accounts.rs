@@ -46,6 +46,9 @@ pub(super) struct Row {
     /// `hub`, `not_on_hub` or `hub_unreachable`; absent when no hub is configured.
     #[serde(skip_serializing_if = "Option::is_none")]
     usage_source: Option<&'static str>,
+    /// Why a row has no usage windows, when its reader knows (Antigravity).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
     /// None means supported; a string explains the refusal.
     capabilities: BTreeMap<&'static str, Option<&'static str>>,
 }
@@ -105,6 +108,7 @@ pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalo
         windows: Vec::new(),
         usage_observed_at: None,
         usage_source: None,
+        reason: None,
         capabilities: OPERATIONS
             .into_iter()
             .map(|op| {
@@ -115,6 +119,7 @@ pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalo
             })
             .collect(),
     });
+    rows.push(antigravity_row(crate::cli::limits::antigravity_usage()));
     // The reader gives every account the same source; say it once for the machine.
     let quota_source = match accounts.iter().map(|account| &account.usage_source).find(|source| **source != UsageSource::Local) {
         None => QuotaSource { state: "off", reason: None, last_read_at: None },
@@ -122,6 +127,36 @@ pub(super) fn catalog_from(home: &Path, accounts: Vec<Account>) -> Result<Catalo
         Some(_) => QuotaSource { state: "hub", reason: None, last_read_at: None },
     };
     Ok(Catalog { accounts: rows, quota_source })
+}
+
+fn antigravity_row(usage: crate::cli::limits::AccountUsage) -> Row {
+    Row {
+        key: "antigravity:default".into(),
+        provider: "antigravity".into(),
+        name: "default".into(),
+        display_name: "Antigravity".into(),
+        location: "agy".into(),
+        login_state: if !usage.windows.is_empty() {
+            LoginState::LoggedIn
+        } else if usage.rejected {
+            LoginState::LoggedOut
+        } else {
+            LoginState::Unknown
+        },
+        disabled: false,
+        duplicate_of: None,
+        is_default: true,
+        recommendation: None,
+        exclusion: None,
+        windows: usage.windows,
+        usage_observed_at: usage.observed_at,
+        usage_source: None,
+        reason: usage.note,
+        capabilities: OPERATIONS
+            .into_iter()
+            .map(|op| (op, Some("Antigravity has one account; named account management is unavailable.")))
+            .collect(),
+    }
 }
 
 fn project(
@@ -168,6 +203,7 @@ fn project(
         windows: account.windows.clone(),
         usage_observed_at: account.usage_observed_at,
         usage_source: account.usage_source.wire(),
+        reason: None,
         capabilities,
     }
 }
@@ -278,4 +314,24 @@ pub(super) fn apply(home: &Path, op: &Operation) -> Result<()> {
         config.save(&root)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::limits::AccountUsage;
+
+    #[test]
+    fn antigravity_row_lists_its_windows_or_says_why_it_has_none() {
+        let usage = |windows: Vec<UsageWindow>, rejected: bool, note: Option<&str>| AccountUsage {
+            observed_at: None, plan: None, windows, rejected, authenticated: false, note: note.map(str::to_owned),
+        };
+        let window = UsageWindow { name: "Gemini models 5h".into(), used_percent: Some(25.0), resets_at: None };
+        let row = serde_json::to_value(antigravity_row(usage(vec![window], false, None))).unwrap();
+        assert_eq!((row["key"].as_str(), row["login_state"].as_str()), (Some("antigravity:default"), Some("logged_in")));
+        assert_eq!(row["windows"][0]["name"], "Gemini models 5h");
+        assert!(row.get("reason").is_none());
+        let row = serde_json::to_value(antigravity_row(usage(Vec::new(), true, Some("Sign in")))).unwrap();
+        assert_eq!((row["login_state"].as_str(), row["reason"].as_str()), (Some("logged_out"), Some("Sign in")));
+    }
 }

@@ -125,6 +125,11 @@ with the folder alias, plan, login state, usage and reset times. `main`, `alt`
 and email folder names remain valid arguments to `cas claude`, `cas codex`
 and worker `config_dir` settings. Display names do not change those aliases.
 
+A closing Antigravity group (and an `antigravity` object in `--json`) lists the
+usage that the official `agy usage --json` reports, one row per model group and
+window. A missing `agy`, a signed-out or API-key login, or a read that takes
+longer than three seconds shows its state and reason instead of rows.
+
 `duplicate_of` identifies a second folder holding the same provider account
 and organization/workspace ID. Different subscriptions sharing an email stay
 separate; email is the fallback identity only when no provider ID is available.

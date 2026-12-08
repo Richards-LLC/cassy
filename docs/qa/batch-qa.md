@@ -131,6 +131,13 @@ and states the walk it requires in these fields:
 | `walk_fallbacks` | the rendered deliveries that select none of those journeys, each owing its own changed-state row; none when it reads `none` |
 | `walk_journey_evidence` | the id of the rule each journey's PASS row follows: `native_or_sweep`, below |
 
+The refusal also names the `verification action=qa_waive` call for the
+delivery. A logged waiver on the parked tip admits the merge in place of the
+walk, and keeps admitting it after the target moves, while the candidate is
+that same tip, the delivery's diff over its merge base is unchanged and the
+target only moved forward. A new delivery commit needs a walk or a new waiver;
+the release walk still covers the shipped build.
+
 The base sweep covers the matrix at rest and at least one PASS row cites one
 of its captures. Each `walk_fallbacks` delivery, a rendered delivery with no
 selected main journey, owes its own changed-state cell: a PASS row whose id is

@@ -426,7 +426,7 @@ fn receipt_drift(repo: &Path, qa: &QaConfig, receipt: &cas_store::QaBatchReceipt
     Some(crate::qa_pass::rendered_surface_paths(qa, &paths))
 }
 
-// gate-audit[has_production_waiver]: selector Revalidates the G-94 waiver already issued and logged for this exact source, base and tree; does not issue a new waiver.
+// gate-audit[has_production_waiver]: selector Revalidates the G-94 waiver already issued and logged for this exact source, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
 pub(crate) fn admit_scoped(
     root: &Path, repo: &Path, candidate: &ProductionCandidate, candidate_sha: Option<&str>, waiver_task: Option<&str>,
     scope: &[(String, String)],
@@ -435,7 +435,7 @@ pub(crate) fn admit_scoped(
         return Ok(());
     }
     if let Some(id) = waiver_task
-        && crate::qa_pass::sync::has_production_waiver(root, id, candidate)?
+        && crate::qa_pass::sync::has_production_waiver(root, repo, id, candidate)?
     {
         return Ok(());
     }
@@ -463,6 +463,7 @@ pub(crate) fn admit_scoped(
     let named = candidate_sha.unwrap_or(&candidate.source_sha);
     let assets = asset_hash(repo, &qa, &candidate.tree);
     let required = requirements(named, &qa, assets.as_deref(), scope_owed(root, repo, scope, named).ok().as_ref());
+    let waiver = waiver_task.or(scope.first().map(|(id, _)| id.as_str())).unwrap_or("<the delivery task>");
     Err(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
         staff the browser walk of this candidate as its own no-code QA task. Its ledger carries `build: {named}`; \
         the report of a sweep run with the walk_sweep flags against this build sits beside the ledger at walk_bundle, \
@@ -470,8 +471,12 @@ pub(crate) fn admit_scoped(
         {} \
         `cas qa ledger check <ledger path> --task <the walk task>` applies these rules before publishing. Then record it: \
         `verification action=batch_receipt task_ids=<the walk's no-code QA task> staging_sha={named} \
-        ledger_artifact_id=<ledger artifact> ledger_path=<ledger path> ledger_author=<who walked it>`",
-        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule()))
+        ledger_artifact_id=<ledger artifact> ledger_path=<ledger path> ledger_author=<who walked it>`. \
+        Or, when the supervisor accepts the delivery without a walk, log one waiver instead: \
+        `verification action=qa_waive task_id={waiver} head_sha={} summary=<why>`; it carries to this merge while the \
+        tip and its diff stay unchanged and the target only moves forward",
+        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule(),
+        candidate.source_sha))
 }
 
 /// Whether a published strict batch walk saw the rendered surface `source` has on `target`: a

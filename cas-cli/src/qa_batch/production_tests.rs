@@ -526,6 +526,81 @@ fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
     assert!(fields(&error).contains(&"drifted_paths=apps/site/dist".to_owned()), "{error}");
 }
 
+/// cas-6647 (replay of cas-36af): a waiver logged on the parked tip also admits the merge once
+/// production moved on, while the delivery is the same tip with the same diff. One more delivery
+/// commit after the waiver needs a walk or a new waiver.
+#[test]
+fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let directory = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    git(repo, &["add", ".gitignore"]);
+    git(repo, &["commit", "-qm", "base"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "factory/worker"]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/index.html"), "<h1>Connection log</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/index.html"]);
+    git(repo, &["commit", "-qm", "fix(cas-rendered): close button"]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n").unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    agents.register(&Agent::new_with_role("supervisor".into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
+    agents.register(&Agent::new_with_role("worker".into(), "worker".into(), AgentRole::Worker)).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut task = Task::new("cas-rendered".into(), "Close button".into());
+    task.status = TaskStatus::AwaitingMerge;
+    task.assignee = Some("worker".into());
+    task.origin_project = Some("candidate-fixture".into());
+    task.deliverables.record_park(Some("factory/worker"), Some(&source), Some("worker"));
+    tasks.add(&task).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &task.id, &source).unwrap();
+    let admit = |base: &str, tip: &str| production::admit_tip(&root, repo, "main", base, tip, Some(&task.id));
+    let code = |error: String| error.split_ascii_whitespace().next().unwrap().to_owned();
+
+    // No waiver: refused, and the refusal names the waiver that would carry.
+    let error = admit(&base, &source).unwrap_err();
+    let fields: Vec<_> = error.split_ascii_whitespace().collect();
+    for field in ["action=qa_waive".to_owned(), format!("task_id={}", task.id), format!("head_sha={source}")] {
+        assert!(fields.contains(&field.as_str()), "{field}: {error}");
+    }
+    let pass = cas_store::waive_qa_pass(&root, &task.id, "supervisor", "worker", "factory/worker", &source,
+        "reviewed in person", chrono::Utc::now()).unwrap();
+    let waived = production::merge_tree_candidate(repo, &base, &source).unwrap();
+    crate::qa_pass::sync::record_production_waiver(&root, &pass, waived).unwrap();
+    admit(&base, &source).unwrap();
+
+    // Production moves; the candidate is main plus the same tip.
+    git(repo, &["checkout", "-q", "--detach", &base]);
+    std::fs::write(repo.join("engine.rs"), "changed\n").unwrap();
+    git(repo, &["add", "engine.rs"]);
+    git(repo, &["commit", "-qm", "advance production"]);
+    let moved = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    for reference in ["refs/heads/main", "refs/remotes/origin/main"] {
+        git(repo, &["update-ref", reference, &moved]);
+    }
+    admit(&moved, &source).unwrap();
+
+    // One delivery commit after the waiver is new work.
+    std::fs::write(repo.join("hub-web/src/index.html"), "<h1>Connection log</h1>\n<p>more</p>\n").unwrap();
+    git(repo, &["commit", "-qam", "more"]);
+    let extended = git(repo, &["rev-parse", "HEAD"]);
+    assert_eq!(code(admit(&moved, &extended).unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
+}
+
 /// The ledger body and parsed rows of a walk of `head` whose PASS rows are `(id, cell, capture)`.
 fn walk_ledger(head: &str, rows: &[(&str, &str, &str)]) -> (String, crate::qa_ledger::Report) {
     let matrix: String = rows.iter().map(|(id, cell, capture)| format!(

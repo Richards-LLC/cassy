@@ -74,10 +74,10 @@ fn resolve(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     })
 }
 
-/// One record per spawn, so a storm of short-lived children cannot hide
+/// One record per spawn (`<ppid> <cwd> <name> <args>`), so a storm of short-lived children cannot hide
 /// between samples.
 fn install_shims(bin: &Path, log: &Path, gh_log: &Path, system_path: &std::ffi::OsStr) {
-    let record = |name: &str| format!("printf '\\036%s {name} %s\\n' \"$PPID\" \"$*\" >> '{}'\n", log.display());
+    let record = |name: &str| format!("printf '\\036%s %s {name} %s\\n' \"$PPID\" \"$PWD\" \"$*\" >> '{}'\n", log.display());
     for name in PASS_THROUGH {
         if let Some(real) = resolve(name, system_path) {
             write_script(&bin.join(name), &format!("{}exec '{}' \"$@\"\n", record(name), real.display()));
@@ -294,7 +294,7 @@ fn watch(roots: &[PathBuf], counting: Arc<AtomicBool>, counts: Arc<Mutex<FsCount
 fn top<K: std::fmt::Debug, V: Ord + Copy + std::fmt::Display>(items: impl IntoIterator<Item = (K, V)>) -> String {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_by(|left, right| right.1.cmp(&left.1));
-    items.iter().take(12).map(|(key, value)| format!("    {value:>6}  {key:?}\n")).collect()
+    items.iter().take(20).map(|(key, value)| format!("    {value:>6}  {key:?}\n")).collect()
 }
 
 /// An idle factory with a Commander attached costs almost nothing per
@@ -443,14 +443,15 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let window_polls: Vec<_> = polls.iter().filter(|(window, _, _)| *window).collect();
     let mut spawn_kinds: BTreeMap<String, u64> = BTreeMap::new();
     for spawn in &spawns {
-        let mut fields = spawn.splitn(4, ' ');
+        let mut fields = spawn.splitn(3, ' ');
         let parent = match fields.next().and_then(|pid| pid.parse::<u32>().ok()) {
             Some(pid) if pid == hub_pid => "hub",
             Some(pid) if pid == daemon_pid => "daemon",
             _ => "other",
         };
-        let command: Vec<&str> = fields.take(2).collect();
-        *spawn_kinds.entry(format!("{parent}: {}", command.join(" "))).or_default() += 1;
+        let (cwd, command) = (fields.next().unwrap_or_default(), fields.next().unwrap_or_default());
+        let short = |text: &str| text.replace(projects_root.to_str().unwrap(), "<projects>").replace(home.to_str().unwrap(), "~");
+        *spawn_kinds.entry(format!("{parent} in {}: {}", short(cwd), short(command))).or_default() += 1;
     }
     let rate = |count: f64| count / minutes;
     let report = format!(

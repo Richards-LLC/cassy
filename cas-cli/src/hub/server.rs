@@ -42,6 +42,8 @@ mod local_image;
 
 #[path = "dismissed_sessions.rs"]
 mod dismissed_sessions;
+#[path = "launch_timing.rs"]
+mod launch_timing;
 #[path = "theme_routes.rs"]
 mod theme_routes;
 pub use theme_routes::watch_theme;
@@ -231,6 +233,10 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route(
             "/v1/launch/profiles",
             get(launch_profiles::<R>).options(preflight::<R>),
+        )
+        .route(
+            "/v1/launch/timings",
+            post(launch_timing::report::<R>).options(preflight::<R>),
         )
         .route(
             "/v1/diagnostics",

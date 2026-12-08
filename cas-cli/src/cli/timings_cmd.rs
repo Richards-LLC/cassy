@@ -74,6 +74,7 @@ fn fetch(host: &str) -> Result<Vec<Mark>> {
 fn render(machines: &[(String, Vec<Mark>)], fmt: &mut Formatter<'_>) -> io::Result<()> {
     let mut shown = false;
     let mut listed = false;
+    let mut dialog = false;
     for kind in Kind::ALL {
         let summaries: Vec<(&str, Summary)> = machines
             .iter()
@@ -84,6 +85,7 @@ fn render(machines: &[(String, Vec<Mark>)], fmt: &mut Formatter<'_>) -> io::Resu
         }
         shown = true;
         listed |= !kind.milestones().is_empty();
+        dialog |= kind == Kind::Dialog;
         fmt.subheading(&format!("{}: median seconds per phase", kind.as_str()))?;
         table(kind, &summaries).render(fmt)?;
         fmt.newline()?;
@@ -93,6 +95,10 @@ fn render(machines: &[(String, Vec<Mark>)], fmt: &mut Formatter<'_>) -> io::Resu
         if listed {
             fmt.newline()?;
             fmt.write_muted("listed: the hub's first sessions listing that holds the session; the Commander dialog closes a poll later.")?;
+        }
+        if dialog {
+            fmt.newline()?;
+            fmt.write_muted("dialog: the wait from the click to the Commander dialog closing, timed by the browser. accepted is the click reaching the hub, dialog_closed the close after the listing.")?;
         }
     } else {
         fmt.write_text("No timings recorded yet. Launch a session from Commander or run `cas update`.")?;
@@ -177,6 +183,8 @@ mod tests {
             launch("c", 200_000, prowl_gaps(15_000), 18_000),
         ]
         .concat();
+        // The browser behind prowl's slow launch clicked 2 s before the hub accepted it and closed the dialog 6 s after the listing.
+        let prowl: Vec<Mark> = [prowl, vec![Mark::at(Kind::Launch, "c", "click", 198_000), Mark::at(Kind::Launch, "c", "dialog_closed", 224_000)]].concat();
         let soundwave_gaps = [500, 100, 100, 800, 1_500, 4_000, 1_000, 500, 700];
         let soundwave: Vec<Mark> = (0..3).flat_map(|n| launch(&format!("s{n}"), n * 100_000, soundwave_gaps, 7_000)).collect();
 
@@ -193,6 +201,8 @@ mod tests {
         assert!(line("daemon_up").contains("4.0s slowest"), "{text}");
         assert!(line("total").contains("16.5s"), "{text}");
         assert!(line("listed").contains("9.0s") && line("listed").contains("7.0s"), "{text}");
+        assert!(text.contains("dialog: median seconds per phase") && text.contains("prowl (1 run)"), "{text}");
+        assert!(line("dialog_closed").contains("6.0s") && line("dialog_closed").ends_with('-'), "{text}");
         assert!(!text.contains("update:") && !text.contains("reload:"), "kinds with no runs are left out:\n{text}");
     }
 }

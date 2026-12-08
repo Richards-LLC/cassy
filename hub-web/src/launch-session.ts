@@ -13,6 +13,7 @@ import type { AccountWindow, UsageSource } from "./accounts-model";
 //   GET  /v1/launch/profiles?target   {claude, codex, grok}; optional JSON LaunchTarget
 //   POST /v1/sessions {target, supervisor_cli, workers?}
 //        202/200 {session, attached} · error {error, detail} · 403 scope_denied
+//   POST /v1/launch/timings {session, click_to_accepted_ms, click_to_close_ms}  best effort, once per landed launch
 import { escapeHtml, projectTitle } from "./cloud-brand";
 import { bindForm, fieldFeedback } from "./form-submit";
 import { announce } from "./live-region";
@@ -182,6 +183,13 @@ export function launchRefusal(result: { status: number; code?: string }, context
   }
 }
 
+/**
+ * What the operator waited for, on this browser's clock (cas-64fb9): the click
+ * until the hub accepted the launch, and until the dialog closed. The hub
+ * lines both up with its own phases for `cas timings`. Numbers only.
+ */
+export interface LaunchTiming { session: string; click_to_accepted_ms: number; click_to_close_ms: number }
+
 export type LaunchResult =
   | { readonly ok: true; readonly session: string; readonly attached: boolean }
   | { readonly ok: false; readonly status: number; readonly code?: string; readonly detail?: string };
@@ -211,6 +219,8 @@ export interface LaunchHost {
   profiles(machineId: string, signal: AbortSignal, target?: LaunchTarget): Promise<LaunchProfiles>;
   browse(machineId: string, rootId: string, path: string, signal: AbortSignal): Promise<BrowseListing>;
   launch(machineId: string, request: LaunchRequest): Promise<LaunchResult>;
+  /** Tell the machine how long a launch took to land; best effort, never throws. */
+  reportLaunchTiming(machineId: string, timing: LaunchTiming): void;
   grant(machineId: string): Promise<void>;
   /** Refresh the machine's session list; whether `session` is on it now. */
   sessionListed(machineId: string, session: string): Promise<boolean>;
@@ -1000,6 +1010,7 @@ export class LaunchSheet {
   private async start(): Promise<void> {
     const machine = this.machine();
     if (!machine || !this.selection || !this.usable() || this.view === "starting") return;
+    const clicked = performance.now();
     const generation = ++this.launchGeneration;
     const selection = this.selection;
     const cli = this.cli;
@@ -1044,12 +1055,13 @@ export class LaunchSheet {
     }
     countUsage("session.launch");
     if (result.attached) { this.land(machine.id, result.session); return; }
+    const accepted = performance.now();
     const deadline = Date.now() + LAUNCH_SETTLE_MS;
     while (generation === this.launchGeneration) {
       let listed = false;
       try { listed = await this.host.sessionListed(machine.id, result.session); } catch { /* keep waiting: the machine may be busy starting it */ }
       if (generation !== this.launchGeneration) return;
-      if (listed) { this.land(machine.id, result.session); return; }
+      if (listed) { this.land(machine.id, result.session, { clicked, accepted }); return; }
       if (Date.now() >= deadline) { refuse({ status: 200, code: NOT_LISTED }); return; }
       await new Promise((resolve) => setTimeout(resolve, LAUNCH_POLL_MS));
     }
@@ -1071,10 +1083,12 @@ export class LaunchSheet {
     this.$('.launch-foot [data-launch-action="close"]').focus();
   }
 
-  private land(machineId: string, session: string): void {
+  private land(machineId: string, session: string, launched?: { clicked: number; accepted: number }): void {
     // Landing moves focus to the conversation, not back to the opener.
     if (this.dialog?.open) closeModal(this.dialog, { restoreFocus: false });
+    const closed = performance.now();
     this.host.open(machineId, session);
+    if (launched) this.host.reportLaunchTiming(machineId, { session, click_to_accepted_ms: Math.round(launched.accepted - launched.clicked), click_to_close_ms: Math.round(closed - launched.clicked) });
   }
 
   /** The machine line's button when it asks for something, else the filter, else the title. */

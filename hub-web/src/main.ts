@@ -1464,6 +1464,8 @@ const launchSheet = new LaunchSheet({
   profiles: (machineId, signal, target) => launchConnection(machineId).launchProfiles(signal, target),
   browse: (machineId, root, path, signal) => launchConnection(machineId).browseProjects(root, path, signal),
   launch: (machineId, request) => launchConnection(machineId).launchSession(request),
+  // Best effort: a hub that predates the route answers 404 and the launch is already done.
+  reportLaunchTiming: (machineId, timing) => { void Promise.resolve().then(() => launchConnection(machineId).postLaunchTiming(timing)).catch(() => {}); },
   grant: async (machineId) => {
     await launchConnection(machineId).enableSessionLaunch();
     // cas-0e14 F29: allowed again, so the re-pair notice is done.

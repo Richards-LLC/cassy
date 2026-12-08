@@ -4,7 +4,7 @@ import {
   LaunchSheet, SessionLaunchGrantError, accountLoginCommand, accountStep, canLaunch, commandTokensMarkup, defaultAccount, defaultSupervisorCli,
   filterProjects, launchReachable, launchRefusal, launchSheetMarkup, sortProjects,
   type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
-  type LaunchRequest, type LaunchResult, type LaunchTarget, type ProjectCatalog,
+  type LaunchRequest, type LaunchResult, type LaunchTarget, type LaunchTiming, type ProjectCatalog,
 } from "./launch-session";
 import { canEnableSessionLaunch, launchDropped, launchDroppedNotice, launchGrantCommand, parseGrantedScopes, repairCommand, repairStatus, scopeChoices } from "./pairing-scopes";
 import type { Scope } from "./types";
@@ -120,6 +120,8 @@ describe("session launch scope (cas-0f51)", () => {
 
 type Calls = {
   launches: Array<{ machineId: string; request: LaunchRequest }>;
+  /** What the sheet told each machine about how long a landed launch took. */
+  timings: Array<{ machineId: string; timing: LaunchTiming }>;
   grants: string[];
   opened: Array<[string, string]>;
   browsed: Array<[string, string]>;
@@ -142,7 +144,7 @@ function sheet(options: {
   grantError?: SessionLaunchGrantError;
   grantWait?: Promise<void>;
 }): { sheet: LaunchSheet; calls: Calls; dialog: () => HTMLDialogElement } {
-  const calls: Calls = { launches: [], grants: [], opened: [], browsed: [], projects: [], accounts: [], pairing: [] };
+  const calls: Calls = { launches: [], timings: [], grants: [], opened: [], browsed: [], projects: [], accounts: [], pairing: [] };
   let polls = 0;
   const host: LaunchHost = {
     machines: () => options.machines,
@@ -151,6 +153,7 @@ function sheet(options: {
     profiles: async (_machine, _signal, target?: LaunchTarget) => typeof options.profiles === "function" ? options.profiles(target) : options.profiles ?? {},
     browse: async (_machine, root, path) => { calls.browsed.push([root, path]); return options.listing!(root, path); },
     launch: async (machineId, request) => { calls.launches.push({ machineId, request }); return options.result ?? { ok: true, session: "new-otter-1", attached: false }; },
+    reportLaunchTiming: (machineId, timing) => { calls.timings.push({ machineId, timing }); },
     grant: async (machineId) => { calls.grants.push(machineId); await options.grantWait; if (options.grantError) throw options.grantError; const machine = options.machines.find((entry) => entry.id === machineId); if (machine) machine.scopes = [...machine.scopes, "session-launch"]; },
     sessionListed: async () => ++polls >= (options.listedAfter ?? 1),
     open: (machineId, session) => { calls.opened.push([machineId, session]); },
@@ -204,6 +207,12 @@ describe("LaunchSheet", () => {
     expect(calls.launches).toEqual([{ machineId: "atlas", request: { target: CAS_SRC, supervisor_cli: "claude" } }]);
     expect(calls.launches[0]!.request).not.toHaveProperty("workers");
     expect(dialog().open).toBe(false);
+    // cas-64fb9: one report, click to accepted then click to close, which spans the one-second wait for the listing.
+    expect(calls.timings).toHaveLength(1);
+    const { machineId, timing } = calls.timings[0]!;
+    expect([machineId, timing.session, Object.keys(timing).sort()]).toEqual(["atlas", "new-otter-1", ["click_to_accepted_ms", "click_to_close_ms", "session"]]);
+    expect(timing.click_to_accepted_ms).toBeLessThan(500);
+    expect(timing.click_to_close_ms).toBeGreaterThanOrEqual(900);
   });
 
   it("lands straight away when the machine joins an already-running session", async () => {
@@ -213,6 +222,7 @@ describe("LaunchSheet", () => {
     pick(dialog(), 'input[name="launch-project"]');
     submit(dialog());
     await vi.waitFor(() => expect(calls.opened).toEqual([["atlas", "patient-pelican-9"]]));
+    expect(calls.timings, "joining a running session starts no launch to time").toEqual([]);
   });
 
   it("asks for a project before Next leaves step 1, then walks the steps without starting anything", async () => {

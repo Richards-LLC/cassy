@@ -778,7 +778,15 @@ fn launch_with_runner(
                         "Automatic verifier stopped: {error}. Its claim was released and audited. {retry}"
                     ));
                 }
-                Ok(false) => {} // A verdict, timeout or replacement already owns recovery.
+                // A verdict, timeout or replacement already owns recovery. A delivery that moved
+                // retired the dispatch: its queued merge is dropped, so say so once.
+                Ok(false) => if cas_store::get_verification_dispatch(&worker.cas_root, &live.id)
+                    .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated)
+                {
+                    let _ = attention(&worker, &live, &format!(
+                        "Automatic verifier stopped: {error}. The delivery or target moved, so this dispatch was retired, its queued merge was dropped and nothing landed. Request the merge again: {}",
+                        retry_call(&worker.cas_root, &live)));
+                },
                 Err(recovery) => {
                     let _ = attention(&worker, &live, &format!("Automatic verifier stopped: {error}. Claim recovery failed: {recovery}. Inspect this exact dispatch before retrying."));
                 }
@@ -1292,9 +1300,14 @@ pub(super) async fn approved(
             "Approved; the train queue continues this merge.".to_string()
         }
         other => {
-            let detail = format!("Approved; automatic merge held: {other:?}");
-            let reason = other.as_ref().err().and_then(|error| error.data.as_ref())
-                .and_then(|data| data["reason"].as_str());
+            let mut detail = format!("Approved; automatic merge held: {other:?}");
+            let held = other.as_ref().err().and_then(|error| error.data.as_ref());
+            let reason = held.and_then(|data| data["reason"].as_str());
+            if reason == Some("automatic_verifier_scheduled") {
+                // The candidate moved after approval: the queued merge is dropped, not landed.
+                detail = format!("Approved, but the candidate changed after approval, so the queued merge was dropped and nothing landed. New review dispatch {} re-queues it; its approval continues the merge.",
+                    held.map_or("", |data| data["dispatch_id"].as_str().unwrap_or("")));
+            }
             if let Some(reason @ (cas_types::CI_PENDING_RETRY_ARMED | super::super::gate_hold::GATE_HOLD_QUEUED | "candidate_preparation_pending" | "automatic_verifier_scheduled")) = reason {
                 notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", Some(reason)).map_err(fail)?;
                 return Ok(detail);
@@ -2672,13 +2685,13 @@ echo '{"loggedIn":true}'
             env.set("CAS_TEST_VERIFIER_STATUS", status);
             // cas-f2dc: drive the real merge refusal with automatic review on;
             // the refusal leaves the one running verifier's dispatch in place.
-            assert!(
-                core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").is_err(),
-                "{status}: an unreviewed delivery cannot merge"
-            );
+            let held = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train")
+                .err().unwrap_or_else(|| panic!("{status}: an unreviewed delivery cannot merge"));
             let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id)
                 .unwrap()
                 .unwrap();
+            // cas-e5de: the hold queues the merge on this dispatch's verdict.
+            assert_eq!(super::super::queued_dispatch(&held), Some(dispatch.id.as_str()), "{status}: {held:?}");
             let candidate = candidate_for_dispatch(&root, &dispatch).unwrap().unwrap();
             let directory = std::fs::read_dir(root.join("verification-runs").join(&dispatch.id))
                 .unwrap().next().unwrap().unwrap().path();
@@ -2837,6 +2850,13 @@ echo '{"loggedIn":true}'
                     "{status}: {:?}",
                     prompts[0]
                 );
+                if status == "rejected" {
+                    // cas-e5de: a rejection drops the queued merge and names it once.
+                    assert!(prompts[0].prompt.contains("Queued merge dropped, not landed"), "{:?}", prompts[0]);
+                    assert!(!Command::new("git").current_dir(repo)
+                        .args(["merge-base", "--is-ancestor", &source, "epic/train"])
+                        .status().unwrap().success(), "rejected code never lands");
+                }
                 if status == "harness_failed" {
                     let diagnostics =
                         std::fs::read_to_string(output.with_file_name("harness.log")).unwrap();

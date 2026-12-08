@@ -285,12 +285,15 @@ impl MutationResponseReceipt {
 
     /// A merge held on a verdict the daemon's verifier will deliver: approval
     /// lands it through the normal merge path, any other outcome wakes the owner.
-    fn queued_answer(&self, dispatch: &str) -> CallToolResult {
+    fn queued_answer(&self, dispatch: &str, batch_qa: Option<&str>) -> CallToolResult {
+        let batch = batch_qa.map_or_else(String::new, |refusal| format!(
+            " The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
         let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(
-            "NOT_COMMITTED: merge queued_on_verdict. Verification dispatch {dispatch} is reviewing this exact candidate. Its approval lands this merge through the normal merge path and wakes you once; a rejection or a changed candidate drops the request and wakes you once, naming why. Do not retry the merge or spawn another verifier. Receipt: {}.",
+            "NOT_COMMITTED: merge queued_on_verdict. Verification dispatch {dispatch} is reviewing this exact candidate. Its approval lands this merge through the normal merge path and wakes you once; a rejection or a changed candidate drops the request and wakes you once, naming why. Do not retry the merge or spawn another verifier.{batch} Receipt: {}.",
             self.path.display()))]);
         answer.structured_content = Some(json!({"mutation_outcome":"NOT_COMMITTED", "state":"queued_on_verdict",
-            "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task, "dispatch_id":dispatch}));
+            "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task, "dispatch_id":dispatch,
+            "production_batch_qa":batch_qa}));
         answer
     }
 
@@ -393,14 +396,14 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
-        let queued = queued_dispatch(&joined).map(str::to_owned);
+        let queued = queued_dispatch(&joined).map(|(dispatch, batch)| (dispatch.to_owned(), batch.map(str::to_owned)));
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
-        } else if let Some(dispatch) = &queued {
-            result = Ok(self.queued_answer(dispatch));
+        } else if let Some((dispatch, batch)) = &queued {
+            result = Ok(self.queued_answer(dispatch, batch.as_deref()));
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();
@@ -450,11 +453,10 @@ impl MutationResponseReceipt {
     }
 }
 
-fn queued_dispatch(joined: &Joined) -> Option<&str> {
-    match joined {
-        Ok(Err(error)) => crate::mcp::tools::core::workflow::premerge_verification::queued_dispatch(error),
-        _ => None,
-    }
+fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {
+    let Ok(Err(error)) = joined else { return None };
+    let dispatch = crate::mcp::tools::core::workflow::premerge_verification::queued_dispatch(error)?;
+    Some((dispatch, error.data.as_ref().and_then(|data| data["production_batch_qa"].as_str())))
 }
 
 fn merge_is_held(joined: &Joined) -> bool {

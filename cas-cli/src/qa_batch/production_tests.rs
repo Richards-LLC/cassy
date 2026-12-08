@@ -688,6 +688,39 @@ fn walk_validate_holds_a_sweep_missing_a_matrix_frame_or_from_another_served_can
     }
 }
 
+/// cas-4fc9: in a project without a committed bundle, a delivery that selects no journey is bound to the
+/// base sweep by the capture its own PASS row cites, whatever the row calls the cell. A capture the
+/// sweep does not list, or whose bytes differ, still refuses, and the refusal names why per row.
+#[test]
+fn walk_fallback_row_is_bound_by_its_cited_capture_and_refusals_name_the_failing_condition() {
+    let (directory, head) = committed(&[("apps/frontend/app/src/utils/index.ts", "export const formatDate = String;\n")]);
+    let repo = directory.path();
+    let ledger_dir = repo.join("ledger");
+    let listed = write_sweep(&ledger_dir, &head);
+    std::fs::write(ledger_dir.join("forged.png"), CAPTURE).unwrap();
+    let validate = |capture: &str| {
+        let (body, report) = walk_ledger(&head, &[("cas-f7ba", "Dashboard analytics events tab light-1440x900", capture)]);
+        let candidate = cas_store::ProductionCandidate { base_sha: head.clone(), source_sha: head.clone(), tree: head.clone() };
+        production::Walk {
+            candidate: Some((candidate, repo.to_path_buf())),
+            carry: None,
+            owed: production::Owed { journeys: Default::default(), fallbacks: std::collections::BTreeSet::from(["cas-f7ba".to_owned()]) },
+            template_journeys: Default::default(),
+        }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
+    };
+    validate(&format!("visual-qa/{}", frame_name(None, 1440, 900, "light"))).unwrap();
+    validate(&listed).unwrap();
+    let mut altered = CAPTURE.to_vec();
+    altered.push(0);
+    std::fs::write(ledger_dir.join(&listed), altered).unwrap();
+    for (capture, condition) in [("forged.png", "capture_not_in_sweep"), (listed.as_str(), "capture_bytes_differ")] {
+        let error = validate(capture).unwrap_err();
+        let fields: Vec<_> = error.split_ascii_whitespace().collect();
+        assert!(fields.contains(&"walk_fallback_missing=cas-f7ba"), "{error}");
+        assert!(fields.contains(&format!("walk_fallback_rows=line7:{condition}").as_str()), "{error}");
+    }
+}
+
 /// A native journey capture and receipt bound to the existing candidate sweep.
 fn native_capture(ledger_dir: &Path, head: &str, journey: &str) -> (String, serde_json::Value) {
     let sweep: serde_json::Value = serde_json::from_slice(&std::fs::read(ledger_dir.join(crate::qa_evidence::BATCH_VISUAL_REPORT)).unwrap()).unwrap();

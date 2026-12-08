@@ -534,9 +534,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await journey.open();
         await conversationRow(page).click();
         await input.fill("! echo hi");
-        // Until the supervisor's welcome says it takes commands, Enter says so
-        // and sends nothing. The header turns Live right after the welcome, so
-        // wait for it, as a user would (the "/" tests wait for the palette).
+        await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
         await input.press("Enter");
         await expect.poll(() => mutations().length).toBe(1);
         const request = mutations()[0].body as { client_ref: string; command: string; confirmed: boolean; input: string };

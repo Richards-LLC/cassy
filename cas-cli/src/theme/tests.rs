@@ -123,7 +123,15 @@ fn mood_is_refused_when_off_held_or_limited() {
     let state = mood("graphite", t0 + Duration::minutes(5)).unwrap();
     assert_eq!(state.history.len(), 3);
 
-    let reverted = store.revert(RevertTo::Previous, Author::operator(), t0 + Duration::minutes(6)).unwrap();
-    assert_eq!(reverted.current.unwrap().choice, ThemeChoice::Colourway("moss".into()));
-    assert_eq!(reverted.revision, store.read().unwrap().revision);
+    // An agent's revert leaves mood sets open; the operator's, either target, holds the theme.
+    let at = t0 + Duration::minutes(10);
+    assert_eq!(store.revert(RevertTo::Previous, agent(), at).unwrap().owner, Owner::Open);
+    for (to, step) in [(RevertTo::Previous, 11), (RevertTo::Default, 20)] {
+        store.hand_back().unwrap();
+        let reverted = store.revert(to, Author::operator(), t0 + Duration::minutes(step)).unwrap();
+        assert_eq!(reverted.owner, Owner::Operator);
+        assert_eq!(reverted.revision, store.read().unwrap().revision);
+        assert_eq!(mood("moss", t0 + Duration::minutes(step + 6)).unwrap_err().code, RefusalCode::OperatorHoldsTheme);
+    }
+    assert_eq!(store.read().unwrap().current.unwrap().choice, ThemeChoice::Colourway(default_colourway().to_owned()));
 }

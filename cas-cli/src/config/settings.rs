@@ -625,6 +625,12 @@ pub struct QaConfig {
     #[serde(default)]
     pub api_paths: Vec<String>,
 
+    /// Project-relative directory of committed built assets (`apps/web/dist`). Its tree hash
+    /// binds a production browser walk to the bundle it served. Empty reads Cassy's own
+    /// `hub-web/dist`, which binds a candidate only where one commits it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub asset_root: String,
+
     /// cas-619f: minutes one independent QA round may take before it times
     /// out and the supervisor must redispatch or waive.
     #[serde(default = "default_pass_timeout_mins")]
@@ -766,6 +772,7 @@ impl Default for QaConfig {
             terminal_interaction_paths: default_terminal_interaction_paths(),
             user_facing_paths: default_user_facing_paths(),
             api_paths: Vec::new(),
+            asset_root: String::new(),
             pass_timeout_mins: default_pass_timeout_mins(),
             max_rounds: default_max_rounds(),
             github_status: false,

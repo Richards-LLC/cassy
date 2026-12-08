@@ -317,6 +317,20 @@ pub(super) fn register_qa(registry: &mut ConfigRegistry) {
     });
 
     registry.register(ConfigMeta {
+        key: "qa.asset_root",
+        section: "qa",
+        name: "Walk Asset Root",
+        description: "Project-relative directory of committed built assets (apps/web/dist) whose tree hash binds a production browser walk to the bundle it served; a bundle change under it re-opens the walk. Empty reads hub-web/dist where the candidate commits one. A project that commits no bundle is bound by its candidate tree and rendered paths.",
+        value_type: ConfigType::String,
+        default: "",
+        constraint: Constraint::None,
+        advanced: true,
+        requires_feature: None,
+        keywords: &["qa", "walk", "production", "asset", "bundle", "dist", "batch"],
+        use_cases: &["Name the committed build output of a project whose bundle is not hub-web/dist"],
+    });
+
+    registry.register(ConfigMeta {
         key: "qa.pass_timeout_mins",
         section: "qa",
         name: "QA Pass Timeout",

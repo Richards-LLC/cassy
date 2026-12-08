@@ -600,8 +600,9 @@ fn production_refusal(detail: &str) -> String {
         format!(
             "{detail}\nA raw GitHub merge of a production-branch PR that carries a deferred rendered \
              delivery needs the browser-walk PASS receipt for this exact source, base and merged tree, \
-             and must pin the PR head it was walked at (`gh pr merge --match-head-commit <head sha>`, \
-             or `-f sha=<head sha>` on the REST merge)."
+             or a supervisor waiver logged on each such delivery at its own tip, and must pin the PR \
+             head it was admitted at (`gh pr merge --match-head-commit <head sha>`, or `-f sha=<head sha>` \
+             on the REST merge)."
         ),
     )
 }
@@ -613,7 +614,7 @@ fn production_refusal(detail: &str) -> String {
 /// branch, or one carrying none of them, is untouched. A merge Cassy cannot map to a PR
 /// or read the base of fails closed, because it could be the production merge. Unreadable
 /// Cassy state fails open to the close backstop, like the rest of this guard.
-// gate[G-173 pre-tool]: Raw PR merge into production needs the exact-candidate browser-walk receipt and a head pin
+// gate[G-173 pre-tool]: Raw PR merge into production needs the exact-candidate browser-walk receipt or per-delivery waivers, and a head pin
 fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge) -> Option<String> {
     let Ok(deferred) = cas_store::production_qa_batch_deferrals(cas_root) else {
         return None;

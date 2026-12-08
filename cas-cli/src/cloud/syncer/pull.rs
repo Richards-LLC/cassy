@@ -1763,10 +1763,11 @@ fn closes_before_local_park(local: &Task, remote: &Task) -> bool {
 /// for the exact execution already recorded here. This imports no approval
 /// or publication authority; merge admission still checks the pushed tip.
 /// The receiver's own scope edit (its work target) is a field edit, not a
-/// lifecycle event: the park wins the lifecycle and the edit is kept (cas-b3f4).
+/// lifecycle event: the park wins the lifecycle and the edit is kept, whichever
+/// clock is newer (cas-b3f4).
 fn receipted_park_projection(local: &Task, remote: &Task) -> Option<Task> {
     if !matches!(local.status, TaskStatus::Open | TaskStatus::InProgress | TaskStatus::Blocked)
-        || remote.status != TaskStatus::AwaitingMerge || remote.updated_at > local.updated_at
+        || remote.status != TaskStatus::AwaitingMerge
         || local.deliverables.delivery_cycle != remote.deliverables.delivery_cycle
         || local.assignee != remote.assignee
         || local.deliverables.factory_branch_start != remote.deliverables.factory_branch_start
@@ -1808,15 +1809,25 @@ fn receipted_park_projection(local: &Task, remote: &Task) -> Option<Task> {
             { return None; }
         }
     }
-    let mut projected = local.clone();
+    // The newer row carries the other fields; the park supplies the lifecycle
+    // and the receiver keeps its own target edit.
+    let remote_newer = remote.updated_at > local.updated_at;
+    let mut projected = if remote_newer { remote.clone() } else { local.clone() };
     projected.status = remote.status;
     projected.pending_verification = remote.pending_verification;
     projected.pending_worktree_merge = remote.pending_worktree_merge;
     projected.deliverables = remote.deliverables.clone();
-    projected.deliverables.work_target = local.deliverables.work_target.clone();
-    projected.deliverables.work_target_pinned = local.deliverables.work_target_pinned;
-    projected.deliverables.work_target_cleared = local.deliverables.work_target_cleared;
-    projected.deliverables.prior_work_targets = local.deliverables.prior_work_targets.clone();
+    let edited = &local.deliverables;
+    if !remote_newer
+        || edited.work_target.is_some()
+        || edited.work_target_cleared
+        || !edited.prior_work_targets.is_empty()
+    {
+        projected.deliverables.work_target = edited.work_target.clone();
+        projected.deliverables.work_target_pinned = edited.work_target_pinned;
+        projected.deliverables.work_target_cleared = edited.work_target_cleared;
+        projected.deliverables.prior_work_targets = edited.prior_work_targets.clone();
+    }
     projected.notes = merge_task_notes(&local.notes, &remote.notes);
     Some(projected)
 }

@@ -18,7 +18,6 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cas::footprint_budget::idle;
 use cas::hub::{AuthStore, HubRuntimePaths, MachineIdentityStore, PairingExchange, PublicJwk, Scope};
-use cas::store::AgentStore;
 use cas::ui::factory::{SessionEndOutcome, SessionManager, create_metadata};
 use notify::Watcher;
 use p256::ecdsa::signature::Signer;
@@ -164,7 +163,7 @@ fn seed_codex_tree(codex: &Path) {
     for day in 1..=5 {
         let dir = sessions.join(format!("2026/12/0{day}"));
         fs::create_dir_all(&dir).unwrap();
-        for index in 0..40 {
+        for _ in 0..40 {
             let line = r#"{"type":"session_meta","payload":{"cwd":"/elsewhere","source":"cli"}}"#;
             fs::write(dir.join(format!("rollout-2026-12-0{day}T00-00-00-{}.jsonl", uuid::Uuid::new_v4())), format!("{line}\n{{}}\n")).unwrap();
         }
@@ -292,7 +291,7 @@ fn watch(roots: &[PathBuf], counting: Arc<AtomicBool>, counts: Arc<Mutex<FsCount
     watcher
 }
 
-fn top<K: std::fmt::Debug, V: Ord + Copy>(items: impl IntoIterator<Item = (K, V)>) -> String {
+fn top<K: std::fmt::Debug, V: Ord + Copy + std::fmt::Display>(items: impl IntoIterator<Item = (K, V)>) -> String {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_by(|left, right| right.1.cmp(&left.1));
     items.iter().take(12).map(|(key, value)| format!("    {value:>6}  {key:?}\n")).collect()

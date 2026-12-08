@@ -1406,6 +1406,25 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
                                 for selection in selections), label)
             self.assertFalse(self.gh_expr(step.get('if', 'true'), {**base, 'steps.heavy.outputs.adopted': 'true'}), label)
 
+    def test_heavy_slot_clears_its_incremental_cache_after_a_compiler_panic_cas_7cc4(self):
+        steps = self.ci()['jobs']['suite-archive-heavy']['steps']
+        names = [step.get('name') for step in steps]
+        clear = steps[names.index('Clear the incremental cache after a compiler panic')]
+        self.assertGreater(names.index(clear['name']), names.index('Build full suite archive'))
+        self.assertTrue(self.gh_expr(clear['if'], {'steps.build.outcome': 'failure'}))
+        self.assertFalse(self.gh_expr(clear['if'], {'steps.build.outcome': 'skipped'}))
+        for log, cleared in (('error: internal compiler error: encountered incremental compilation error with x', True),
+                             ('error[E0382]: borrow of moved value', False)):
+            with self.subTest(log=log):
+                target = self.root / 'cargo-target'
+                (target / 'debug/incremental').mkdir(parents=True, exist_ok=True)
+                (self.root / 'target/suite-build').mkdir(parents=True, exist_ok=True)
+                (self.root / 'target/suite-build/build.log').write_text(log)
+                result = self.run_body(clear['run'], {'CARGO_TARGET_DIR': str(target)})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(not (target / 'debug/incremental').exists(), cleared)
+                self.assertEqual('incremental cache cleared after a compiler panic' in result.stdout, cleared)
+
     @unittest.skipUnless(sys.platform == 'linux', 'installer only runs on Linux')
     def test_self_hosted_nextest_installs_do_not_touch_the_shared_bin(self):
         installer = Path('scripts/install-cassy-actions-nextest.sh')
@@ -1567,7 +1586,7 @@ done
         guard = next(s for s in workflow['jobs']['build-macos']['steps'] if s.get('id') == 'mac-trust')
         trusted = {
             (event, ref, platform)
-            for event, ref in [('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1-abc'), ('push', 'refs/heads/main')]
+            for event, ref in [('push', 'refs/heads/main')]
             for platform in ['', 'macos', 'all']
         } | {('workflow_dispatch', 'refs/heads/main', 'macos'), ('workflow_dispatch', 'refs/heads/main', 'all')}
         refs = ['refs/heads/main', 'refs/heads/gh-readonly-queue/main/pr-1-abc', 'refs/heads/feature', 'refs/pull/1/merge', 'refs/tags/v1.0.0']
@@ -1592,36 +1611,34 @@ done
                 # A probe that never started is cancelled so it cannot hold the runner later.
                 self.assertEqual('actions/runs/42/cancel' in calls, expected == 'hosted' and not dispatch_fails)
 
-    def test_mac_release_prebuild_and_journey_shards_wait_for_the_same_runner_group(self):
+    def test_mac_release_build_never_waits_in_the_journeys_group_cas_3167(self):
         journeys = self.ci()['jobs']['fast-validation-journeys']
         release = policy.load(self.root / '.github/workflows/release-prebuild.yml')['jobs']['build-macos']
-        for job in (journeys, release):
-            self.assertEqual(job['concurrency']['queue'], 'max')
-            self.assertIs(job['concurrency'].get('cancel-in-progress', False), False)
+        self.assertEqual(journeys['concurrency']['queue'], 'max')
 
-        local_groups, hosted_groups = set(), set()
         shards = journeys['strategy']['matrix']['shard']
-        for shard in shards:
-            for local, groups, runner in (
-                ('true', local_groups, ['self-hosted', 'macOS', 'ARM64', 'cas-mac-runner']),
-                ('false', hosted_groups, 'ubuntu-latest'),
-            ):
-                context = {'needs.ci-diff.outputs.mac-runner': local, 'matrix.shard': shard, 'github.run_id': 47511646935}
-                self.assertEqual(self.gh_value(journeys['runs-on'], context), runner)
-                groups.add(self.gh_value(journeys['concurrency']['group'], context))
-        self.assertEqual(len(local_groups), 1)
-        self.assertNotIn('', local_groups)
-        self.assertEqual(len(hosted_groups), len(shards))
-        self.assertFalse(local_groups & hosted_groups)
+        journey_groups = {
+            self.gh_value(journeys['concurrency']['group'],
+                          {'needs.ci-diff.outputs.mac-runner': local, 'matrix.shard': shard, 'github.run_id': 47511646935})
+            for local in ('true', 'false') for shard in shards}
 
-        for event, platform in [('push', ''), ('merge_group', ''), ('push', 'macos'), ('workflow_dispatch', 'macos')]:
+        def release_group(event, platform, mode, run_id):
+            return self.gh_value(release['concurrency']['group'],
+                                 {'needs.macos-route.outputs.mode': mode, 'github.event_name': event,
+                                  'inputs.platform': platform, 'github.run_id': run_id})
+
+        # v4.85.0: the release build sat 23 minutes behind two journey shards and a stale seed.
+        for event, platform in [('push', ''), ('push', 'all'), ('merge_group', ''), ('workflow_dispatch', 'macos')]:
             for mode in ('self-hosted', 'hosted'):
                 with self.subTest(event=event, platform=platform, mode=mode):
-                    context = {'needs.macos-route.outputs.mode': mode, 'github.event_name': event,
-                               'inputs.platform': platform, 'github.run_id': 47511646930}
-                    group = self.gh_value(release['concurrency']['group'], context)
-                    self.assertEqual(group in local_groups, mode == 'self-hosted')
-
+                    self.assertFalse({release_group(event, platform, mode, 47511646930)} & journey_groups)
+        self.assertNotIn('queue', release['concurrency'])
+        # Only main seeds share a group, so a newer push cancels the superseded seed; builds are never cancelled.
+        self.assertIs(release['concurrency']['cancel-in-progress'], True)
+        self.assertEqual(release_group('push', '', 'self-hosted', 1), release_group('push', '', 'self-hosted', 2))
+        for event, platform in [('push', 'all'), ('merge_group', ''), ('workflow_dispatch', 'macos')]:
+            self.assertNotEqual(release_group(event, platform, 'self-hosted', 1), release_group(event, platform, 'self-hosted', 2))
+        self.assertNotEqual(release_group('push', '', 'self-hosted', 1), release_group('push', 'all', 'self-hosted', 1))
 
     def test_mac_route_runs_the_base_revision_script_whatever_the_pr_head_holds_cas_4bfa(self):
         step = next(s for s in self.ci()['jobs']['ci-diff']['steps'] if s.get('id') == 'mac-route')

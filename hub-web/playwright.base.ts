@@ -70,6 +70,7 @@ export function prepareJourneySnapshot() {
   const built = spawnSync("python3", [resolve(repo, "scripts/journey_dist.py"), "build", "--repo", repo],
     { encoding: "utf8" });
   if (built.error) throw built.error;
+  if (built.status === 0) process.stderr.write(built.stderr);
   if (built.status !== 0) {
     if (built.status === 75) console.error(JSON.stringify({ status: "NOT_STARTED", reason: "memory_admission" }));
     process.stderr.write(built.stderr);

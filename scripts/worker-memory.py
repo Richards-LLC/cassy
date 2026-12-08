@@ -212,7 +212,10 @@ def taste_eligible(command, cwd=None, depth=0):
 
 def run(command, env=None, directory=None, role='worker'):
     env = dict(os.environ if env is None else env)
-    wait = proof.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_WAIT_SECS') or 600
+    # A CI job waits for memory as it waits for a runner: until its deadline.
+    deadline = proof.positive_knob(env, 'CAS_HOST_MEMORY_DEADLINE')
+    wait = (max(0, round(deadline - time.time())) if deadline else
+            proof.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_WAIT_SECS') or 600)
     poll = proof.positive_knob(env, 'CAS_RELEASE_GATE_ASSEMBLY_MEMORY_POLL_SECS') or 1
     command = constrained(command)
     # A compiler-cache server first started inside the suite would inherit the

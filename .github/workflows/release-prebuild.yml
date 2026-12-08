@@ -1,15 +1,12 @@
 name: Release Prebuild
 
-# Build the shipped release artifacts once, on the merge-queue tree (cas-f95b).
+# Build the shipped release artifacts once, ahead of the merge (cas-f95b, cas-6682).
 #
-# scripts/release.sh commits the version bump into the epic PR, so the release
-# tree exists when that PR enters the merge queue. This workflow runs on the
-# same merge_group event as CI: when the queue entry changes the release
-# version, both platform builds start at enqueue, in parallel with the tests,
-# and upload artifacts named by platform. The queue builds one entry at a time
-# and lands its merge commit as main, so release.yml adopts these artifacts by
-# exact commit or tree id (scripts/find-release-prebuild.sh) and never
-# rebuilds. Ordinary queue entries pay one ~20 s gate job and stop.
+# scripts/release.sh commits the version bump into the release PR, pushes the
+# branch and dispatches this workflow with platform=linux on the branch tip, so
+# the Linux build runs in parallel with the PR's checks. The merge commit that
+# lands the PR has the tip's tree, so release.yml adopts the archive by exact
+# commit or tree id (scripts/find-release-prebuild.sh) and does not rebuild.
 #
 # The jobs here are not required status checks. A failed or missing build
 # never blocks a merge; release.yml then builds the same bytes itself by
@@ -19,7 +16,6 @@ name: Release Prebuild
 # release runner (macos-route). workflow_dispatch builds the dispatched ref
 # by default; seed_only skips compilation on an exact cache hit without publishing.
 on:
-  merge_group:
   push:
     branches: [main]
   workflow_call:
@@ -60,50 +56,12 @@ env:
   RELEASE_DIR: release-fast
 
 jobs:
-  # Cheap gate, merge_group only: is this queue entry a release? A called or
-  # dispatched run has already decided to build and skips it.
-  pending-release:
-    name: Detect release version change
-    if: github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
-    outputs:
-      pending: ${{ steps.detect.outputs.pending }}
-      version: ${{ steps.detect.outputs.version }}
-      tag: ${{ steps.detect.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
-
-      - id: detect
-        name: Detect a version change against the queue base
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.merge_group.base_sha }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci-retry.sh git fetch --quiet --depth=1 origin "$BASE_SHA"
-          base_version="$(git show "$BASE_SHA:cas-cli/Cargo.toml" \
-            | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1)"
-          ./scripts/detect-pending-release.sh --base-version "$base_version" | tee -a "$GITHUB_OUTPUT"
-
-      - name: Report gate decision
-        env:
-          PENDING: ${{ steps.detect.outputs.pending }}
-          TAG: ${{ steps.detect.outputs.tag }}
-        run: echo "pending=$PENDING tag=$TAG" >> "$GITHUB_STEP_SUMMARY"
-
   build:
     name: Prebuild Linux x86_64
-    needs: pending-release
-    if: >-
-      !cancelled()
-      && (needs.pending-release.result == 'skipped'
-      || needs.pending-release.outputs.pending == 'true')
-      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'linux')
+    if: inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'linux'
     runs-on: ubuntu-latest
-    # Collapse overlapping main seeds; publication fallbacks and queue builds
-    # keep their own run group so a seed never delays a release build.
+    # Collapse overlapping main seeds; publication fallbacks and release-branch
+    # dispatches keep their own run group so a seed never delays a release build.
     concurrency:
       group: release-deps-linux-${{ github.event_name == 'push' && inputs.platform == '' && 'seed-main' || github.run_id }}
       cancel-in-progress: false
@@ -117,7 +75,7 @@ jobs:
         run: python3 scripts/release-cache-key.py x86_64-unknown-linux-gnu | tee -a "$GITHUB_OUTPUT"
 
       # Scope is the run ref, not the checked-out SHA. A main push seeds only
-      # after an exact-key lookup misses. Queue builds can read main's cache.
+      # after an exact-key lookup misses. Branch dispatches can read main's cache.
       - name: Look up release dependency cache
         id: cache-lookup
         uses: actions/cache/restore@v5
@@ -285,16 +243,11 @@ jobs:
   # this job first dispatches a no-op probe run on the same ref and routes to
   # the runner only if it starts the probe in time. Every other case (an
   # untrusted ref, release.yml's fallback call, a busy or offline runner, an
-  # API error) builds on hosted macOS. Trusted means a merge-queue ref of main
-  # or a direct push to main; this workflow has no pull_request trigger.
+  # API error) builds on hosted macOS. Trusted means a direct push to main or a
+  # dispatch on main; this workflow has no pull_request trigger.
   macos-route:
     name: Route macOS prebuild
-    needs: pending-release
-    if: >-
-      !cancelled()
-      && (needs.pending-release.result == 'skipped'
-      || needs.pending-release.outputs.pending == 'true')
-      && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos')
+    if: inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -318,7 +271,7 @@ jobs:
           }
           hosted='["macos-26"]'
           case "$EVENT_NAME:$REF:$PLATFORM" in
-            merge_group:refs/heads/gh-readonly-queue/main/*:* | push:refs/heads/main:* | workflow_dispatch:refs/heads/main:macos | workflow_dispatch:refs/heads/main:all) ;;
+            push:refs/heads/main:* | workflow_dispatch:refs/heads/main:macos | workflow_dispatch:refs/heads/main:all) ;;
             *) route "$hosted" hosted ;;
           esac
           if ! run_id="$(gh api -X POST "repos/$REPO/actions/workflows/release-prebuild.yml/dispatches" \
@@ -352,23 +305,22 @@ jobs:
 
   build-macos:
     name: Prebuild macOS ARM64
-    needs: [pending-release, macos-route]
+    needs: macos-route
     if: >-
       !cancelled()
       && needs.macos-route.result == 'success'
-      && (needs.pending-release.result == 'skipped'
-      || needs.pending-release.outputs.pending == 'true')
       && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'macos')
     # Zig 0.15.2 needs the Xcode 26.3 / macOS 26.2 SDK; macos-latest uses an
     # incompatible newer SDK. cas-4d76: ci.yml's macOS Check is gone; this
     # job is the macOS compile on main.
     runs-on: ${{ fromJSON(needs.macos-route.outputs.runner) }}
+    # cas-3167: never the Commander journeys' group, so a release build starts
+    # at once. Only main seeds share a group, and a newer main push cancels the
+    # superseded seed; every other run has its own group and is never cancelled.
     concurrency:
       group: >-
-        ${{ needs.macos-route.outputs.mode == 'self-hosted' && 'mac-release-and-journeys'
-        || format('release-deps-macos-{0}', github.event_name == 'push' && inputs.platform == '' && 'seed-main' || github.run_id) }}
-      queue: max
-      cancel-in-progress: false
+        ${{ format('release-deps-macos-{0}', github.event_name == 'push' && inputs.platform == '' && 'seed-main' || github.run_id) }}
+      cancel-in-progress: true
     env:
       DEVELOPER_DIR: ${{ needs.macos-route.outputs.mode == 'self-hosted' && '/Applications/Xcode-26.3.0.app/Contents/Developer' || '/Applications/Xcode_26.3.app/Contents/Developer' }}
       SELF_HOSTED: ${{ needs.macos-route.outputs.mode == 'self-hosted' }}
@@ -393,7 +345,7 @@ jobs:
           PLATFORM: ${{ inputs.platform }}
         run: |
           case "$GITHUB_REPOSITORY:$EVENT_NAME:$REF:$PLATFORM" in
-            Richards-LLC/cassy:merge_group:refs/heads/gh-readonly-queue/main/*:* | Richards-LLC/cassy:push:refs/heads/main:* | Richards-LLC/cassy:workflow_dispatch:refs/heads/main:macos | Richards-LLC/cassy:workflow_dispatch:refs/heads/main:all) ;;
+            Richards-LLC/cassy:push:refs/heads/main:* | Richards-LLC/cassy:workflow_dispatch:refs/heads/main:macos | Richards-LLC/cassy:workflow_dispatch:refs/heads/main:all) ;;
             *) echo "self-hosted Mac route received an untrusted run: $EVENT_NAME $REF" >&2; exit 1 ;;
           esac
           test "$(id -u)" -ne 0
@@ -419,7 +371,7 @@ jobs:
           fi
 
       # Scope is the run ref, not the checked-out SHA. A main push seeds only
-      # after an exact-key lookup misses. Queue builds can read main's cache.
+      # after an exact-key lookup misses.
       - name: Look up release dependency cache
         id: cache-lookup
         if: env.SELF_HOSTED != 'true'

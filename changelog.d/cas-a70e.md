@@ -1,0 +1,3 @@
+### Fixed — Batch QA
+
+- **The pre-merge verifier no longer asks for a visual bundle the production walk supplies after approval** — Was: a rendered-surface delivery to a branch whose merge gate demands a production walk (`PRODUCTION_BATCH_QA_REQUIRED`) reached the verifier with `visual_evidence_present=false` and no waiver, so it returned a supervisor question for a bundle that cannot exist until the merge candidate is approved. Now: the verifier input carries `production_walk_owns_visual_evidence` when that gate scopes the delivery, the verifier treats the post-approval walk as the evidence and says so in its verdict, and a delivery to a branch without the gate still owes the bundle or a waiver.

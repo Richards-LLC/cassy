@@ -19,7 +19,7 @@ pub struct AccountsArgs {
 
 #[derive(Subcommand, Debug, Clone)]
 pub enum AccountsCommand {
-    /// List Claude and Codex subscriptions, usage, resets and login findings
+    /// List Claude, Codex and Antigravity subscriptions, usage, resets and login findings
     List,
     /// Permanently delete a named account (shared base items stay intact)
     #[command(after_help = MACOS_SHELL_NOTE)]
@@ -121,7 +121,8 @@ pub fn execute(args: &AccountsArgs, cli: &Cli) -> Result<()> {
         }
         AccountsCommand::List => {
             let accounts = crate::account_registry::collect(&home)?;
-            print!("{}", render_list(&accounts, cli.json, &home)?);
+            let antigravity = super::limits::antigravity_usage();
+            print!("{}", render_list(&accounts, &antigravity, cli.json, &home)?);
             Ok(())
         }
         AccountsCommand::Link { dry_run, provider } => {
@@ -218,13 +219,22 @@ pub fn execute(args: &AccountsArgs, cli: &Cli) -> Result<()> {
 /// Both the command and its contract test use this serialization/render path.
 fn render_list(
     accounts: &[crate::account_registry::Account],
+    antigravity: &super::limits::AccountUsage,
     json: bool,
     home: &std::path::Path,
 ) -> Result<String> {
     if json {
         return Ok(format!(
             "{}\n",
-            serde_json::to_string_pretty(&serde_json::json!({"accounts": accounts}))?
+            serde_json::to_string_pretty(&serde_json::json!({
+                "accounts": accounts,
+                "antigravity": {
+                    "state": super::limits::antigravity_state(antigravity),
+                    "observed_at": antigravity.observed_at,
+                    "windows": antigravity.windows,
+                    "reason": antigravity.note,
+                },
+            }))?
         ));
     }
     let now = chrono::Utc::now();
@@ -316,6 +326,16 @@ fn render_list(
             out.push_str("  No accounts found.\n");
         }
     }
+    out.push_str("\nAntigravity\n");
+    for window in &antigravity.windows {
+        out.push_str(&format!("  {}\n", cell(&super::limits::window_summary(window, now), 78)));
+    }
+    if antigravity.windows.is_empty() {
+        let reason = antigravity.note.as_deref().unwrap_or("usage unknown; agy gave no reading");
+        for line in crate::cloud::presence::wrap_line(&format!("{}: {reason}", super::limits::antigravity_state(antigravity))).lines() {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
     out.push_str("\nFull values: cas accounts list --json\n");
     Ok(out)
 }
@@ -367,6 +387,13 @@ fn mutation_receipt(
 #[cfg(test)]
 mod reset_render_tests {
     use super::*;
+    use crate::account_registry::UsageWindow;
+    use crate::cli::limits::AccountUsage;
+
+    fn antigravity(windows: Vec<UsageWindow>, rejected: bool, note: Option<&str>) -> AccountUsage {
+        AccountUsage { observed_at: None, plan: None, windows, rejected, authenticated: false, note: note.map(str::to_owned) }
+    }
+
     #[test]
     fn account_list_shows_both_resets_and_keeps_json_instants() {
         let _env = crate::test_support::TestEnvGuard::temp_home();
@@ -378,16 +405,33 @@ mod reset_render_tests {
             if provider == accounts::Provider::Claude { row.windows.push(crate::account_registry::UsageWindow { name: "extra usage".into(), used_percent: None, resets_at: None }); }
             rows.push(row);
         }
-        let text = render_list(&rows, false, std::path::Path::new("/fixture")).unwrap();
-        assert_eq!(text.matches("(in ").count(), 4, "{text}");
+        let agy = antigravity(vec![
+            UsageWindow { name: "Gemini models 5h".into(), used_percent: Some(25.), resets_at: Some(reset) },
+            UsageWindow { name: "Claude and GPT models weekly".into(), used_percent: Some(10.), resets_at: None },
+        ], false, None);
+        let home = std::path::Path::new("/fixture");
+        let text = render_list(&rows, &agy, false, home).unwrap();
+        assert_eq!(text.matches("(in ").count(), 5, "{text}");
+        assert!(text.contains("\nAntigravity\n  Gemini models 5h 25%, resets "), "{text}");
+        assert!(text.contains("\n  Claude and GPT models weekly 10%, reset time unknown\n"), "{text}");
         assert!(!text.contains("extra usage"), "{text}");
         assert!(text.lines().all(|line| line.len() <= 80), "{text}");
-        let json: serde_json::Value = serde_json::from_str(&render_list(&rows, true, std::path::Path::new("/fixture")).unwrap()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&render_list(&rows, &agy, true, home).unwrap()).unwrap();
         for row in json["accounts"].as_array().unwrap() {
             for window in row["windows"].as_array().unwrap().iter().filter(|w| w["name"] != "extra usage") {
                 let instant=window["resets_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap();
                 assert_eq!(instant, reset);
             }
         }
+        assert_eq!(json["antigravity"]["state"], "active");
+        assert_eq!(json["antigravity"]["windows"][0]["resets_at"].as_str().unwrap().parse::<chrono::DateTime<chrono::Utc>>().unwrap(), reset);
+        assert!(json["antigravity"]["windows"][1]["resets_at"].is_null());
+
+        let signed_out = antigravity(Vec::new(), true, Some("Sign in to Antigravity with a subscription."));
+        let text = render_list(&rows, &signed_out, false, home).unwrap();
+        assert!(text.contains("\nAntigravity\n  auth-needed: Sign in to Antigravity with a subscription.\n"), "{text}");
+        let json: serde_json::Value = serde_json::from_str(&render_list(&rows, &signed_out, true, home).unwrap()).unwrap();
+        assert_eq!((json["antigravity"]["state"].as_str(), json["antigravity"]["reason"].as_str()), (Some("auth-needed"), Some("Sign in to Antigravity with a subscription.")));
+        assert!(json["antigravity"]["windows"].as_array().unwrap().is_empty());
     }
 }

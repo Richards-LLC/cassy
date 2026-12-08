@@ -1,5 +1,5 @@
 import { AccountUsageChecks, type CheckAccountUsage } from "./account-usage-check";
-import { exclusionText, fillMeters, meterMarkup, NOT_ON_HUB, pickReason, readAge, readings, unreachableLine, type PickReason, type WindowReading } from "./account-meters";
+import { exclusionText, fillMeters, meterMarkup, namedReadings, NOT_ON_HUB, pickReason, readAge, readings, unreachableLine, type PickReason, type WindowReading } from "./account-meters";
 import "./accounts-panel.css";
 import { escapeHtml } from "./cloud-brand";
 import { fieldMarkup } from "./field";
@@ -30,9 +30,11 @@ const CLEANUP_WORD = "clean up";
 function recommended(rows: readonly AccountRow[]): AccountRow | undefined {
   return rows.find(row => row.recommendation && row.login_state === "logged_in" && !row.disabled);
 }
-const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["grok", "Grok"]] as const;
+const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["grok", "Grok"], ["antigravity", "Antigravity"]] as const;
+const PROVIDER_NAME: Record<AccountRow["provider"], string> = { claude: HARNESS_NAME.claude, codex: HARNESS_NAME.codex, grok: HARNESS_NAME.grok, antigravity: "Antigravity" };
+const oneAccount = (row: AccountRow) => row.provider === "grok" || row.provider === "antigravity";
 /** Removable stale logins and duplicates sort into one cleanup group per machine; protected accounts stay in their provider group. */
-const needsCleanup = (row: AccountRow) => row.provider !== "grok" && row.capabilities.remove === null && (row.duplicate_of !== null || row.login_state === "stale_login");
+const needsCleanup = (row: AccountRow) => !oneAccount(row) && row.capabilities.remove === null && (row.duplicate_of !== null || row.login_state === "stale_login");
 /** The other account a duplicate copies, named for people: never its internal provider:key. */
 function duplicateName(key: string, accounts: readonly AccountRow[]): string {
   const other = accounts.find(row => row.key === key);
@@ -139,7 +141,7 @@ export class AccountsSheet {
       if (account && machine && button.dataset.operation && !this.pending) this.begin(machine, account, button.dataset.operation as AccountOperation);
       if (machine && button.hasAttribute("data-cleanup") && !this.pending) this.beginCleanup(machine);
       if (account && machine && button.hasAttribute("data-login")) {
-        if (account.provider === "grok") return;
+        if (account.provider === "grok" || account.provider === "antigravity") return;
         void this.host.copy(accountLoginCommand(account.provider, account.name)).then(() => this.notice("Login command copied. Run it on the named machine."), () => this.notice("Could not copy. Select the displayed command to copy it."));
       }
     });
@@ -267,10 +269,15 @@ export class AccountsSheet {
       const shown = new Map(accounts.map(account => [account, this.shown(machine, account)]));
       const usable = accounts.filter(row => row.login_state === "logged_in" && !row.disabled && !row.duplicate_of);
       const reason = next ? pickReason({ name: next.display_name, list: shown.get(next)! }, usable.filter(row => row !== next).map(row => ({ name: row.display_name, list: shown.get(row)!, exclusion: exclusionText(row.exclusion) }))) : undefined;
-      return `<section class="accounts-provider-group"><h4 class="accounts-provider">${HARNESS_NAME[provider]} · ${accounts.length}</h4><ul class="accounts-ledger">${accounts.map(account => this.card(machine, account, manage, catalog.accounts, account === next, shown.get(account)!, account === next ? reason : undefined)).join("")}</ul></section>`;
+      return `<section class="accounts-provider-group"><h4 class="accounts-provider">${PROVIDER_NAME[provider]} · ${accounts.length}</h4><ul class="accounts-ledger">${accounts.map(account => this.card(machine, account, manage, catalog.accounts, account === next, shown.get(account)!, account === next ? reason : undefined)).join("")}</ul></section>`;
     }).join("");
     const cols = `<div class="accounts-cols" aria-hidden="true"><span>Account</span><span>5-hour window</span><span>Weekly window</span></div>`;
     return `${summary}${cols}${groups}${gateway}${manage ? "" : this.grantCallout(machine)}`;
+  }
+
+  private antigravityCells(account: AccountRow): string {
+    if (!account.windows.length) return `<div class="accounts-cell accounts-span"><p class="accounts-quiet" data-testid="antigravity-unavailable">Not read · ${escapeHtml(account.reason ?? "Antigravity usage is unavailable.")}</p></div>`;
+    return `<div class="accounts-cell accounts-span accounts-windows">${namedReadings(account.windows, account.usage_observed_at).map(({ name, reading }) => meterMarkup(reading, { labelled: true, name })).join("")}</div>`;
   }
 
   /** DESIGN.md: read-only pairings see the actions and exactly how to unlock them. */
@@ -288,16 +295,16 @@ export class AccountsSheet {
 
   /** Other paired machines holding the same login, by provider and login name. */
   private elsewhere(machine: AccountsMachine, account: AccountRow): string[] {
-    if (account.provider === "grok" || account.duplicate_of) return [];
+    if (oneAccount(account) || account.duplicate_of) return [];
     return this.host.machines().filter(other => other.id !== machine.id && this.catalogs.get(other.id)?.accounts.some(row => row.provider === account.provider && row.display_name === account.display_name && !row.duplicate_of)).map(other => other.label);
   }
 
   /** One ledger row: identity and actions, then the two windows on the shared grid. */
   private card(machine: AccountsMachine, account: AccountRow, manage: boolean, accounts: readonly AccountRow[], next: boolean, shown: WindowReading[], reason: PickReason | undefined): string {
     const attrs = `data-machine="${escapeHtml(machine.id)}" data-account="${escapeHtml(account.key)}"`;
-    const grok = account.provider === "grok";
+    const grok = account.provider === "grok", antigravity = account.provider === "antigravity";
     const checked = this.usageChecks.result(machine.id, account.key);
-    const lookalike = harnessLookalike(account) ? ` · ${HARNESS_NAME[account.provider]} profile` : "";
+    const lookalike = harnessLookalike(account) ? ` · ${PROVIDER_NAME[account.provider]} profile` : "";
     const flag = !account.duplicate_of && account.login_state === "stale_login" ? `<span class="accounts-flag">Stale login</span>` : "";
     // The reason comes from the same readings as the meters; it is the tag's tooltip, and spoken on the row only when the pick is low.
     const nextTag = next ? `<span class="accounts-next" data-testid="account-next"${reason?.reset ? ` data-reset="${reason.reset}"` : ""} title="${escapeHtml(reason?.text ?? "")}">Recommended</span>` : "";
@@ -306,7 +313,7 @@ export class AccountsSheet {
     const others = this.elsewhere(machine, account);
     const lives = others.length ? `<span class="accounts-sub" data-testid="account-elsewhere">also on ${escapeHtml(others.join(", "))}</span>` : "";
     // The profile, not its folder: the folder repeats the email; the whole path is the tooltip.
-    const profile = account.name !== account.display_name && account.provider !== "grok" ? `<code class="accounts-sub" title="${escapeHtml(account.location ?? account.key)} on ${escapeHtml(machine.label)}">${escapeHtml(account.name)}</code>` : "";
+    const profile = account.name !== account.display_name && !oneAccount(account) ? `<code class="accounts-sub" title="${escapeHtml(account.location ?? account.key)} on ${escapeHtml(machine.label)}">${escapeHtml(account.name)}</code>` : "";
     // Why the recommender skips this login, in the same words New session uses.
     const skipped = !next && account.login_state === "logged_in" ? exclusionText(account.exclusion) : undefined;
     const skip = skipped && !account.duplicate_of ? `<span class="accounts-sub accounts-why" data-testid="account-exclusion">${escapeHtml(skipped)}</span>` : "";
@@ -319,9 +326,10 @@ export class AccountsSheet {
     const reasons = [...new Set([account.capabilities.remove, account.capabilities.rename].filter(Boolean))].join(" · ");
     const label = `More actions for ${escapeHtml(account.display_name)}`;
     const menuTriggerId = `accounts-more:${encodeURIComponent(machine.id)}:${encodeURIComponent(account.key)}`;
-    const actions = grok ? "" : `<div class="accounts-actions" role="group" aria-label="Actions for ${escapeHtml(account.display_name)}">${this.usageChecks.markup(machine.id, account.key)}<div class="accounts-more" data-testid="account-actions"><button type="button" id="${menuTriggerId}" class="accounts-more-toggle" ${menuButtonAttributes} aria-label="${label}" title="More actions">⋯</button><div class="accounts-menu-popup" hidden><div class="accounts-menu" role="menu" aria-labelledby="${menuTriggerId}">${this.usageChecks.markup(machine.id, account.key, "menu")}${operations.map(button).join("")}</div>${reasons ? `<p class="accounts-quiet" data-testid="accounts-readonly">${escapeHtml(reasons)}</p>` : ""}</div></div></div>`;
+    const actions = grok || antigravity ? "" : `<div class="accounts-actions" role="group" aria-label="Actions for ${escapeHtml(account.display_name)}">${this.usageChecks.markup(machine.id, account.key)}<div class="accounts-more" data-testid="account-actions"><button type="button" id="${menuTriggerId}" class="accounts-more-toggle" ${menuButtonAttributes} aria-label="${label}" title="More actions">⋯</button><div class="accounts-menu-popup" hidden><div class="accounts-menu" role="menu" aria-labelledby="${menuTriggerId}">${this.usageChecks.markup(machine.id, account.key, "menu")}${operations.map(button).join("")}</div>${reasons ? `<p class="accounts-quiet" data-testid="accounts-readonly">${escapeHtml(reasons)}</p>` : ""}</div></div></div>`;
     const loggedIn = account.login_state === "logged_in";
     const cells = grok ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet" data-testid="accounts-readonly">Grok uses one account and doesn't report usage.</p></div>`
+      : account.provider === "antigravity" ? this.antigravityCells(account)
       : !loggedIn && !checked ? `<div class="accounts-cell accounts-span"><p class="accounts-quiet">Not read · ${account.login_state === "stale_login" ? "stale login" : "logged out"}</p><div class="accounts-login"><code>${escapeHtml(accountLoginCommand(account.provider, account.name))}</code><button type="button" ${attrs} data-login aria-label="Copy login command for ${escapeHtml(account.display_name)}">Copy</button></div></div>`
       // A duplicate is the same login twice: say so and offer the fix, rather than repeat its twin's meters.
       : account.duplicate_of ? `<div class="accounts-cell accounts-span accounts-duplicate"><p class="accounts-quiet" data-duplicate-of>Same login as ${duplicateName(account.duplicate_of, accounts)}</p>${grok ? "" : button("remove")}</div>`

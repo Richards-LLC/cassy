@@ -3249,7 +3249,7 @@ bug_families:
     journeys: [FACTORY-CLOSE]
   stale-epic-ready-work:
     title: Factory staffing does not act on stale or already delivered work
-    statement: A retired, deleted, or stale epic target refuses provisioning with a retarget remedy; ready totals omit contained delivery and open Commander asks suppress actionable-idle notices.
+    statement: A retired or deleted epic target refuses provisioning with a retarget remedy; ready totals omit contained delivery and open Commander asks suppress actionable-idle notices.
     tasks: [cas-cc6b]
     journeys: [FACTORY-SPAWN, FACTORY-SUPERVISE]
   fast-lane-visual-refusal:
@@ -3346,7 +3346,7 @@ bug_families:
     journeys: [HUB-J22]
   dead-epic-lane-staffing:
     title: Staffing moves or sets apart tasks pinned to a dead epic lane
-    statement: A task eligible for automatic retargeting moves to trunk at spawn with one decision note when its epic lane is deleted or when trunk already holds a retired or stale lane. Epics, tasks with recorded deliveries, and tasks pinned to lanes with work trunk lacks require manual resolution and stay out of ready counts when staffing refuses their targets.
+    statement: A task eligible for automatic retargeting moves to trunk at spawn with one decision note when its epic lane is deleted or when trunk already holds a retired lane. Epics, tasks with recorded deliveries, and tasks pinned to lanes with work trunk lacks require manual resolution and stay out of ready counts when staffing refuses their targets.
     tasks: [cas-3798, cas-3798-finding-f1f3cd58]
     journeys: [FACTORY-SPAWN, FACTORY-SUPERVISE]
   displaced-ci-job-cancels-green-lane:

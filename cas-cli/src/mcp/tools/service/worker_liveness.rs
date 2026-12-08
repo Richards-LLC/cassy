@@ -163,15 +163,19 @@ pub(crate) fn tail_records(path: &Path, mut visit: impl FnMut(&Value)) {
 /// The last `window` bytes of an append-only JSONL transcript, as text, with
 /// the byte offset they start at (cas-b76b). Never more than the window, even
 /// while the file grows. A window that starts inside a line drops that cut
-/// line, and the seek point may split a UTF-8 character, so the bytes are
-/// decoded lossily rather than refused: a strict read failed on long
-/// transcripts and hid a logged-out or out-of-credit harness (cas-ceeb).
+/// line; one that starts exactly on a line boundary keeps its first line. The
+/// seek point may split a UTF-8 character, so the bytes are decoded lossily
+/// rather than refused: a strict read failed on long transcripts and hid a
+/// logged-out or out-of-credit harness (cas-ceeb).
 pub(crate) fn read_jsonl_tail(path: &Path, window: u64) -> Option<(u64, String)> {
     let mut file = std::fs::File::open(path).ok()?;
     let start = file.metadata().ok()?.len().saturating_sub(window);
-    file.seek(SeekFrom::Start(start)).ok()?;
+    // Read the byte before the window too: when it is a newline, the cut below
+    // drops only that byte and the window's first line is whole.
+    let from = start.saturating_sub(1);
+    file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
-    file.take(window).read_to_end(&mut bytes).ok()?;
+    file.take(window + (start - from)).read_to_end(&mut bytes).ok()?;
     if start > 0 {
         let cut = bytes
             .iter()
@@ -401,6 +405,16 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
         state,
         kind: kind.into(),
     })
+}
+
+/// A standalone rollout `error` ends the turn only when it is non-retryable:
+/// budget exhaustion or a fatal provider refusal. Any other error is one the
+/// turn can recover from, and a real terminal carries its own `task_complete`
+/// or `turn_aborted` record.
+pub(crate) fn codex_error_is_terminal(value: &Value) -> bool {
+    use crate::factory_auth_health::{CodexRecordVerdict, codex_record_verdict};
+    codex_budget_terminal(value)
+        || matches!(codex_record_verdict(value), CodexRecordVerdict::Fatal(_))
 }
 
 fn codex_budget_terminal(value: &Value) -> bool {

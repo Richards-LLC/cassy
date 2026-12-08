@@ -358,12 +358,21 @@ const CODEX_TURN_RECORD_MARKERS: &[&str] = &[
 ];
 
 fn scan_codex_turns(path: &Path) -> HarnessObservations {
+    type Candidate = (Option<String>, ArtifactObservation);
     let mut observations = HarnessObservations::default();
+    // The walk is newest-first, so the start's turn id is known only once the
+    // candidates after it are seen. Keep the newest of each (kind, turn id) and
+    // choose among them at the start: a record of another turn cannot be this
+    // turn's reaction or end, and must not hide one that is.
+    let mut reactions: Vec<Candidate> = Vec::new();
+    let mut completions: Vec<Candidate> = Vec::new();
+    let mut start_turn = None;
     super::worker_liveness::rev_rollout_records(path, CODEX_TURN_RECORD_MARKERS, |value| {
         let Some(at) = json_timestamp(value) else {
             return ControlFlow::Continue(());
         };
-        if codex_turn_start_id(value).is_some() {
+        if let Some(turn) = codex_turn_start_id(value) {
+            start_turn = Some(turn.to_owned());
             observations.wake = Some(ArtifactObservation {
                 at,
                 evidence: format!(
@@ -373,25 +382,45 @@ fn scan_codex_turns(path: &Path) -> HarnessObservations {
             });
             return ControlFlow::Break(());
         }
-        if observations.reaction.is_none() && codex_is_assistant_reaction(value) {
-            observations.reaction = Some(ArtifactObservation {
-                at,
-                evidence: format!(
-                    "Codex rollout {} contains an assistant response after the observed turn start",
-                    path.display()
-                ),
-            });
+        let turn = codex_record_turn_id(value);
+        let new_turn = |seen: &[Candidate]| seen.iter().all(|(id, _)| id.as_deref() != turn);
+        if codex_is_assistant_reaction(value) && new_turn(&reactions) {
+            reactions.push((
+                turn.map(str::to_owned),
+                ArtifactObservation {
+                    at,
+                    evidence: format!(
+                        "Codex rollout {} contains an assistant response after the observed turn start",
+                        path.display()
+                    ),
+                },
+            ));
         }
-        if observations.completion.is_none()
-            && let Some(kind) = codex_turn_end_kind(value)
+        if let Some(kind) = codex_turn_end_kind(value)
+            && new_turn(&completions)
         {
-            observations.completion = Some(ArtifactObservation {
-                at,
-                evidence: format!("Codex rollout {} contains {kind}", path.display()),
-            });
+            completions.push((
+                turn.map(str::to_owned),
+                ArtifactObservation {
+                    at,
+                    evidence: format!("Codex rollout {} contains {kind}", path.display()),
+                },
+            ));
         }
         ControlFlow::Continue(())
     });
+    // A record without an explicit turn id falls back to its position after the
+    // start; without any start the first candidate stands.
+    let pick = |candidates: Vec<Candidate>| {
+        candidates
+            .into_iter()
+            .find(|(turn, _)| {
+                start_turn.is_none() || turn.is_none() || turn.as_deref() == start_turn.as_deref()
+            })
+            .map(|(_, observation)| observation)
+    };
+    observations.reaction = pick(reactions);
+    observations.completion = pick(completions);
     if observations.wake.is_none() {
         observations.reaction = None;
     }
@@ -407,11 +436,10 @@ pub(crate) fn codex_turn_end_kind(value: &Value) -> Option<&str> {
     value
         .pointer("/payload/type")
         .and_then(Value::as_str)
-        .filter(|kind| {
-            matches!(
-                *kind,
-                "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" | "error"
-            )
+        .filter(|kind| match *kind {
+            "turn_completed" | "turn_complete" | "task_complete" | "turn_aborted" => true,
+            "error" => super::worker_liveness::codex_error_is_terminal(value),
+            _ => false,
         })
 }
 
@@ -726,6 +754,16 @@ fn codex_assistant_turn(value: &Value) -> Option<&str> {
     .flatten()
 }
 
+/// The turn a Codex record names itself: a turn boundary's `turn_id`, or an
+/// assistant response's passthrough metadata. Other records name none.
+fn codex_record_turn_id(value: &Value) -> Option<&str> {
+    let payload = value.get("payload")?;
+    payload
+        .get("turn_id")
+        .and_then(Value::as_str)
+        .or_else(|| codex_response_turn_id(payload))
+}
+
 fn codex_response_turn_id(payload: &Value) -> Option<&str> {
     payload
         .get("internal_chat_message_metadata_passthrough")
@@ -987,6 +1025,26 @@ mod tests {
         let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
         assert_eq!(got.wake.unwrap().at, ts("2026-07-31T20:01:02Z"));
         assert!(got.reaction.is_none());
+    }
+
+    #[test]
+    fn latest_codex_turn_ignores_reaction_and_completion_of_another_turn() {
+        let temp = tempfile::tempdir().unwrap();
+        let rollout = temp.path().join("rollout.jsonl");
+        write_lines(
+            &rollout,
+            &[
+                r#"{"timestamp":"2026-07-31T20:01:02Z","type":"event_msg","payload":{"type":"task_started","turn_id":"latest"}}"#,
+                r#"{"timestamp":"2026-07-31T20:02:00Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"latest"}}}"#,
+                r#"{"timestamp":"2026-07-31T20:03:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"latest"}}"#,
+                // The previous turn's late flush lands after this turn's records.
+                r#"{"timestamp":"2026-07-31T20:04:00Z","type":"response_item","payload":{"type":"message","role":"assistant","internal_chat_message_metadata_passthrough":{"turn_id":"previous"}}}"#,
+                r#"{"timestamp":"2026-07-31T20:04:01Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"previous"}}"#,
+            ],
+        );
+        let got = latest_turn_observations(&rollout, cas_mux::SupervisorCli::Codex);
+        assert_eq!(got.reaction.unwrap().at, ts("2026-07-31T20:02:00Z"));
+        assert_eq!(got.completion.unwrap().at, ts("2026-07-31T20:03:00Z"));
     }
 
     #[test]

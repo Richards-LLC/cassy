@@ -26011,7 +26011,7 @@ fn delivery_content_presence_on_target_for_paths_raw(
     // path that cannot be measured still decides the answer, as before.
     let proofs = measure_in_parallel(&paths, |path| {
         let delivery_evolution::WalkProof { presence, target_path } = delivery_evolution::line_content_proof(
-            repo_path, &delivery_parent, delivery_commit, &target, path, resolution_only,
+            repo_path, &delivery_parent, delivery_commit, &target, path, &[], resolution_only,
         )?;
         match presence {
             Some(proof @ (DeliveryContentPresence::Present { .. } | DeliveryContentPresence::Superseded { .. })) => {
@@ -36170,6 +36170,11 @@ esac
                 }]);
             }
             assert_eq!(delivery_content_presence_on_target(p, &renamed_delivery, "main"),
+                DeliveryContentPresence::Dropped { paths: vec![added.into()] });
+            // The ordinary-anchor fallback re-walks dropped paths and must not
+            // turn a reverted mode into Superseded by line ownership alone.
+            assert_eq!(
+                task_attribution::ordinary_anchor_content_presence(p, "main", &renamed_delivery, &TaskCommitIdentity::default()),
                 DeliveryContentPresence::Dropped { paths: vec![added.into()] });
         }
         assert!(!crate::delivery_identity::mode_effect_stands(

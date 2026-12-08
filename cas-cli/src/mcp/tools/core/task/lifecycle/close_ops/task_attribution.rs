@@ -2071,7 +2071,7 @@ fn merge_tip_content_presence_selected(
                         )
                         && let Some(base) = git_text(repo, &["rev-parse", &format!("{commit}^1")])
                         && match delivery_evolution::line_content_proof(
-                            repo, &base, merge_tip, &target_ref, &renamed, false,
+                            repo, &base, merge_tip, &target_ref, &renamed, &[], false,
                         ) {
                             Ok(delivery_evolution::WalkProof { presence, target_path }) => match presence {
                                 Some(DeliveryContentPresence::Present { .. }
@@ -2450,14 +2450,28 @@ pub(super) fn ordinary_anchor_content_presence(
         // others; run them concurrently, then decide in the original order.
         let walks = super::measure_in_parallel(&plan, |(path, authorized, artifact)| {
             (!artifact).then(|| {
-                delivery_evolution::line_content_presence_with_resolutions(
-                    repo,
-                    &parent,
-                    &anchor,
-                    &target_ref,
-                    path,
-                    authorized,
-                )
+                let delivery_evolution::WalkProof { presence, target_path } =
+                    delivery_evolution::line_content_proof(
+                        repo,
+                        &parent,
+                        &anchor,
+                        &target_ref,
+                        path,
+                        authorized,
+                        false,
+                    )?;
+                // cas-afbc: line ownership alone cannot re-accept a path the
+                // first measurement dropped for a reverted delivered mode.
+                match presence {
+                    Some(proof @ (DeliveryContentPresence::Present { .. }
+                    | DeliveryContentPresence::Superseded { .. })) => {
+                        crate::delivery_identity::mode_effect_stands(
+                            repo, &parent, &anchor, &target_ref, path, &target_path,
+                        )
+                        .map(|stands| stands.then_some(proof))
+                    }
+                    other => Ok(other),
+                }
             })
         });
         for ((path, _, _), walk) in plan.into_iter().zip(walks) {

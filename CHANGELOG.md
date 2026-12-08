@@ -7,6 +7,59 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.85.0] - 2026-12-08
+
+### Added — CLI
+
+- **`cas timings` shows where launch, update and reload time goes** — Was: only a session's launch time and an update's first-launch time were kept, nothing covered the whole path, and no view compared machines. Now: every Commander launch, update and reload leaves per-phase marks in `~/.cas/timings.jsonl` (no prompt text, bounded to the newest 600 marks), and `cas timings` prints median seconds per phase, the slowest phase and any latest run over twice its median. A launch is timed from the hub accepting the click to the first sessions listing that holds the session (`listed`); an update has download and install, first run, hub reload and running-sessions daemon reload phases; automatic MCP backend swaps and Reload Cassy are recorded as reload runs, and a daemon that rolled back to the previous build is not counted as a reload. `cas timings --from <ssh-host>` adds another machine's column beside this one.
+- **`cas timings` shows how long the Commander dialog stayed open on each launch** — Was: a launch was timed from the hub accepting the click to the first sessions listing, so the wait before the hub heard the click and the dialog closing after the listing were invisible (up to 30 s on a Mac). Now: Commander reports the click-to-accepted and click-to-close times of every launch it lands to its machine's hub, and `cas timings` adds a `dialog` table (accepted, spawn, listed, dialog_closed, total) per machine. Only the session's name and two whole numbers are sent; a hub older than this build ignores the report.
+
+### Fixed — Hub
+
+- **macOS hub restart no longer waits 10 seconds** — Was: `cas hub restart`, `cas hub service install` and every `cas update` ran `launchctl bootstrap` and then `kickstart -k`, which killed the job `bootstrap` had just started and made launchd hold the relaunch for its default 10 s throttle, so the hub was down about 10.2 s on every restart. Now: the restart runs `bootstrap` alone, which already starts the job, and the hub is back as soon as it can start.
+
+### Fixed — Guards
+
+- **A script piped to a remote host can no longer spawn worker processes that outlive the call** — Was: `ssh prowl 'python3 -I - x' < extract_stdout.py` with a `multiprocessing.Pool` script ran for four days on a Mac, because each spawned child re-ran the missing `<stdin>` file, died and was replaced forever, and killing the local ssh left the remote parent running. Now: an agent's Bash call that pipes a script using `multiprocessing` or `ProcessPoolExecutor` into `python` over ssh is refused with the fix (copy the script to a real file on the remote, then run it there), and a long remote interpreter or job (background, a tool timeout above 60 seconds, or a known long command) must start with `timeout` or `gtimeout` on the remote side. Plain short ssh commands and plain stdin python are unchanged.
+
+### Fixed — Commander
+
+- **The Connection log's close button is visible again** — Was: the × was squeezed to a sliver at the sheet's right edge, so the log looked as if it had no way to close. Now: it keeps its full 44px button at every width, in light and dark and in every theme.
+- **Launching a project no longer runs git on every known repo** — Was: each new Commander session ran two `git` processes per known repo before starting, about 2.1 s for 41 repos on macOS. Now: the launched project is found by reading the known repos' `.git` entries, and only that one project is checked with git, so a launch pays per-repo file reads instead of per-repo git processes.
+- **New sessions launch without waiting on your shell** — Was: every launch ran your login shell twice to read its PATH, about 6 s on a Mac whose dotfiles load nvm, and the picker ran it three more times; a probe killed at 3 s silently dropped the PATH. Now: the hub reads the login-shell PATH once, starting when the hub starts, and every launch and picker open reuses it without waiting (refreshed in the background every 5 minutes, up to 20 s allowed). Only a request that arrives before that first read finishes waits for it, so an installed provider is never reported missing.
+- **A supervisor left on the old Cassy server after an install is reconnected, or named** — Was: after an install, a Claude supervisor that stayed mid-turn kept the old Cassy server for good, because the server cannot swap itself when the tools changed. Commander read "Updating to 4.84.0" for the whole 15-minute window with the lane stuck at "3 of 4". Now: the factory daemon types Reload Cassy into a Claude supervisor at the end of its turn, once per installed build, never into an open turn or an unsent draft. Once the install is over, Commander says "1 supervisor needs Reload Cassy" on the machine line, the fleet line and the row for any supervisor still behind (a Codex supervisor, or a Claude Code too old to reconnect), instead of an open-ended "updating".
+- **Parked Commander changes no longer rebuild after another one lands** — Was: a worker committed the rebuilt `hub-web/dist` with its change (one line of source renamed 116 bundle files), so every later merge of the target forced a rebuild, a new tip and another review. Now: pushing a factory lane whose own changes touch `hub-web/dist` is refused with `LANE_COMMANDER_OUTPUT` and a one-line restore command; the merge and release preparation rebuild the bundle on the target, so two independent Commander changes merge in either order with nothing to rebuild.
+
+### Fixed — Factory
+
+- **A logged QA waiver also admits the production merge** — Was: a waiver on a parked tip satisfied the verifier, but once production moved the merge was refused with `PRODUCTION_BATCH_QA_REQUIRED` and a second browser walk of the main-plus-tip candidate was demanded. Now: the waiver carries to that candidate while the tip and its diff over the merge base are unchanged and the target only moved forward; a new delivery commit still needs a walk or a new waiver, and the refusal names the `qa_waive` command.
+- **Production browser walks bind a project's own bundle** — Was: only `hub-web/dist` bound a walk to its built assets, so a project that commits its bundle elsewhere had a rebuilt bundle slip past an old walk, and a refusal could only name Commander's path. Now: `qa.asset_root` names the committed bundle directory, a change under it re-opens the walk, and the refusal names that root. A project that commits no bundle is bound by its candidate tree and rendered paths, as before.
+- **Factory and hub logs stop growing without bound on macOS** — Was: a job polled every second that always ran over its budget wrote a WARN line every time, and every idle director tick wrote a trace line, so one factory's trace log grew about 56 MB a day. Commander's status refresh kept asking git about a closed epic's deleted local branch, and each answer added a `fatal: Not a valid object name epic/...` line to the hub log (162 MB on one machine). Now: each lane logs an over-budget job kind at most once a minute, with a count of the runs it skipped. Idle director ticks write nothing. The status refresh no longer names a branch that is gone.
+- **The hub stops running thousands of git commands a minute** — Was: each Commander status refresh ran one `git for-each-ref` per epic, re-resolved every work-target repository and re-asked git about commits it had already answered. One hub started about 3,600 git processes a minute. Now: a refresh reads branch tips with one `git for-each-ref` per repository. Answers about commit ids are kept, because they cannot change. Repository identity is reused for a minute. A refresh over unchanged refs starts one git process.
+- **Spawn requests for ended sessions are dropped** — Was: a request queued for a factory session that had since ended stayed in the queue for good, and every daemon start reported it as stalled again. Now: once such a request is a day old, the first daemon that finds it marks it processed and records why.
+- **macOS factories build candidates again** — Was: on macOS every candidate request was refused with "queued candidate builds need Linux bubblewrap isolation", so no worker could get a build to walk and the pre-merge gate that wants a real-app walk of the candidate could never be met; every merge was done by hand. Now: macOS builds queued candidates in a Seatbelt sandbox that hides the same Neon and Vercel credential stores bubblewrap hides, and a timed-out, interrupted or finished build leaves nothing running, including detached npm and Cargo sessions and processes whose parent already exited. A host with no usable sandbox is still refused, with the reason.
+
+### Fixed — Verification
+
+- **A whole-delivery finding no longer loses the verdict** — Was: a verifier issue with no `file` was refused with -32602, the dispatch was lost and the merge stalled until a supervisor retried. Now: `file` is optional, the verdict is recorded, and the finding shows as `(delivery-level)`.
+- **Malformed issues from the automatic verifier get one correction round** — Was: any refused issue shape ended the review and released the dispatch. Now: the verifier is re-run on the same dispatch with the refusal reason and its own output, and its corrected verdict is recorded.
+
+### Changed — Update
+
+- **`cas update --all-projects` refreshes several projects at once** — Was: the sweep refreshed each discovered project one after another, about 2.5 to 2.8 seconds each, so a host with 32 projects waited over a minute. Now: up to four projects (or `CAS_UPDATE_JOBS`, 1 to 16) refresh at once, each in its own worker process, and a project whose worker fails is refreshed in the sweep itself. `cas update --verbose` prints how long each project's migration, index, skills, membership and cloud phases took, and how long the whole sweep took against running one after another; `--json` carries the same seconds as `phase_seconds` and `timing`. `CAS_UPDATE_JOBS=1` restores the one-after-another sweep.
+
+### Fixed — Cloud
+
+- **A login file is replaced whole** — Was: saving `cloud.json` rewrote it in place, so a second process reading it mid-write could see a truncated login. Now: it is written beside the file and renamed over it, and a symlinked `cloud.json` keeps pointing where it did.
+
+### Fixed — Hooks
+
+- **Session start asks git once** — Was: each session start ran git about 30 times, asking the same two questions over and over, roughly a second of a 1.3 s hook on macOS. Now: a hook process asks each question once per directory, about 8 git runs, and every other hook event (tool calls, stops) sheds the same repeats.
+
+### Fixed — Update
+
+- **A host-wide `cas update` no longer walks network and virtual mounts** — Was: project discovery descended into every directory under the home folder, including macOS `~/OrbStack` (an NFS view of the VM disks, 15,471 directories), which cost about 42 s of every host-wide update. Now: discovery skips any directory it reaches from a parent that is a mount of a non-local filesystem (NFS, SMB, FUSE, or any macOS mount without the local flag); a mount named in `CAS_PROJECT_ROOTS` and projects in the known-repo registry are still scanned.
+
 ## [4.84.0] - 2026-12-08
 
 ### Fixed — Search

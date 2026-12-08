@@ -1,3 +1,0 @@
-### Added — CLI
-
-- **`cas timings` shows how long the Commander dialog stayed open on each launch** — Was: a launch was timed from the hub accepting the click to the first sessions listing, so the wait before the hub heard the click and the dialog closing after the listing were invisible (up to 30 s on a Mac). Now: Commander reports the click-to-accepted and click-to-close times of every launch it lands to its machine's hub, and `cas timings` adds a `dialog` table (accepted, spawn, listed, dialog_closed, total) per machine. Only the session's name and two whole numbers are sent; a hub older than this build ignores the report.

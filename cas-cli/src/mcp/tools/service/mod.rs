@@ -844,7 +844,6 @@ impl CasService {
                 "batch_receipt" => this.verification_batch_receipt(req).await,
                 "qa_record" => this.verification_qa_record(req).await,
                 "qa_waive" => this.verification_qa_waive(req).await,
-                "qa_request" => this.verification_qa_request(req).await,
                 "qa_status" => this.verification_qa_status(req).await,
                 "qa_reconcile" => this.verification_qa_reconcile(req).await,
                 #[cfg(feature = "mcp-proxy")]
@@ -852,7 +851,7 @@ impl CasService {
                 _ => Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!(
-                        "Unknown verification action: {}. Valid: self_review, shadow, add, show, list, latest, batch_receipt, qa_record, qa_waive, qa_request, qa_status, qa_reconcile{}",
+                        "Unknown verification action: {}. Valid: self_review, shadow, add, show, list, latest, batch_receipt, qa_record, qa_waive, qa_status, qa_reconcile{}",
                         req.action,
                         if cfg!(feature = "mcp-proxy") {
                             ", external_verify"

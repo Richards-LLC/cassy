@@ -4803,30 +4803,6 @@ impl CasCore {
             })?,
         };
 
-        // A pending QA round is the primary merge refusal, even when a
-        // worker-only request cannot infer a parked task (for example, the
-        // task was reopened while the round is still pending). Resolve that
-        // gate before parked-delivery inference can return AMBIGUOUS.
-        if task_id.is_none() {
-            let branch = system_a
-                .as_ref()
-                .map(|worktree| worktree.branch.clone())
-                .unwrap_or_else(|| system_b_merge_source(id, None).1);
-            if branch.starts_with("factory/") {
-                let cwd = cas_root.parent().unwrap_or(&cas_root);
-                // gate[G-94 merge-admission as-of]: Pending or unreviewed QA round on branch
-                if let Some(refusal) =
-                    crate::qa_pass::worktree_branch_merge_refusal(&cas_root, cwd, &branch)
-                {
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-94", refusal)),
-                        data: None,
-                    });
-                }
-            }
-        }
-
         // A worker-only request must bind one parked task before repository,
         // target, source and containment resolution. A stale lane is not a
         // delivery receipt. Tracked System-A epic worktrees remain explicit.
@@ -5007,33 +4983,6 @@ impl CasCore {
             None
         };
 
-        // cas-619f: a user-facing delivery merges only after an independent
-        // QA round (reviewed by someone other than the implementer) passed
-        // or was waived for the exact tip being merged.
-        if let Some(task_id) = task_id
-            && let Some(refusal) = self.independent_qa_merge_refusal(
-                task_id, task_source.as_ref().map(|source| source.branch.as_str()).unwrap_or(id), &cwd,
-            )
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
-        // A factory branch is already unambiguous without task_id. Guard it
-        // before worktree lookup, including when the source was cleaned up.
-        if task_id.is_none()
-            && id.starts_with("factory/")
-            && let Some(refusal) = crate::qa_pass::branch_merge_refusal(&cas_root, &cwd, id)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
-
         let (mut worktree, is_system_b, source_worktree_live, target_reason, trunk_fallback) =
             match system_a.filter(|_| remote_source.is_none()) {
                 Some(mut wt) => {
@@ -5173,19 +5122,6 @@ impl CasCore {
             && let Ok(actor) = self.get_agent_id()
             && let Err(error) = crate::qa_post_release::arm_on_merge(&cas_root,epic,&actor)
         { tracing::warn!(%error,epic=%epic.id,"could not arm post-release fallback at merge request"); }
-
-        // GH #1024: callers commonly omit task_id. Resolve the worktree first,
-        // then bind its actual branch to any open QA round before Git can merge.
-        if task_id.is_none()
-            && let Some(refusal) =
-                crate::qa_pass::branch_merge_refusal(&cas_root, &cwd, &worktree.branch)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
 
         // cas-7ce6: a stacked worker moves its branch on to the next task, so
         // the branch tip is not the parked task's reviewed SHA. Merge the

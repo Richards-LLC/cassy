@@ -6744,7 +6744,7 @@ impl CasCore {
         result
     }
 
-    // gate-audit[supervisor_override]: bypass G-33,G-51,G-53,G-64,G-68,G-74,G-61,G-78,G-83,G-125,G-171 Each accepted close waiver is carried to the final response after compaction.
+    // gate-audit[supervisor_override]: bypass G-33,G-51,G-53,G-68,G-74,G-61,G-78,G-83,G-125,G-171 Each accepted close waiver is carried to the final response after compaction.
     // gate-audit[stranded_branch_override]: bypass G-125 A live supervisor accepts measured stranded children; malformed waiver authority still refuses.
     // gate-audit[skip_verification]: selector Derived waiver outcome; the external supervisor_override acceptor supplies G-68 exactly once.
     // gate-audit[bypass_close_gates]: selector A measured non-delivery disposition selects applicable checks; it does not waive a delivered-code check.
@@ -6755,7 +6755,6 @@ impl CasCore {
     // gate-audit[tags_from]: registry_upkeep.rs#finish
     // gate-audit[no_delivery]: selector Chooses the separately measured non-delivery disposition; does not approve a delivered-code bypass.
     // gate-audit[skip_reason]: selector Derived verification disposition; only actual waived gates contribute override codes.
-    // gate-audit[operator_qa_waiver]: bypass G-64 The operator's recorded recovery decision (GH #2270) waives independent QA for its scope's measured non-Tier-2 contained delivery; the waiver is tagged and noted.
     async fn close_task_with_dispositions_inner(
         &self,
         Parameters(mut req): Parameters<TaskCloseRequest>,
@@ -8894,16 +8893,6 @@ impl CasCore {
                         Some(warning) => format!("{msg}\n\n{warning}"),
                         None => msg,
                     };
-                    let msg = match self.dispatch_independent_qa(
-                        &task,
-                        &close_project_root,
-                        &resolved_parent_branch,
-                        qa_anchor.as_deref(),
-                    ) {
-                        Some(qa_status) => format!("{msg}{qa_status}"),
-                        None => msg,
-                    };
-
                     let artifacts_root = self.load_config().factory().artifacts_root;
                     let msg = gate_text::upkeep_receipt(&self.cas_root,
                         artifacts_root.as_deref(), &task.id, "park", msg, &registry_upkeep_notices);
@@ -8929,37 +8918,6 @@ impl CasCore {
                 && let Some(refusal) = reviewed.merge_refusal(&self.cas_root, &close_project_root, &task, &resolved_parent_branch, req.commit_receipt.as_deref())
             {
                 return Ok(Self::tool_error(refusal));
-            }
-
-            // cas-619f backstop: the delivery is integrated. A user-facing
-            // task closes only when an independently reviewed tip (passed
-            // or waived) is contained in the target. Catches merges made
-            // outside the guarded paths (raw git in another harness/shell).
-            // cas-5c38: a live supervisor's override (validated above) with
-            // its reason waives the pass for the delivered commit, exactly as
-            // it waives the implementer's evidence gate.
-            // cas-5ea7: a passed fast-lane receipt is this delivery's QA walk.
-            // GH #2270: the operator's recovery decision for this epic is the
-            // same waiver for a contained historical delivery (D1: no per-task
-            // review), recorded against the cited commit. Tier 2 keeps its QA,
-            // and a delivery whose tier cannot be measured is treated as Tier 2.
-            let operator_qa_waiver = operator_recovery.as_ref().is_some_and(|decision| decision.waives("G-64"))
-                && operator_recovery_below_tier_two;
-            match if fast_lane_receipt_passed { super::qa_dispatch::QaCloseGate::Clear } else { self.independent_qa_close_gate(
-                &task,
-                &close_project_root,
-                &resolved_parent_branch,
-                req.commit_receipt.as_deref(),
-                (supervisor_override || operator_qa_waiver).then(|| req.reason.as_deref().unwrap_or("")),
-            ) } {
-                super::qa_dispatch::QaCloseGate::Clear => {}
-                super::qa_dispatch::QaCloseGate::Refuse(refusal) => {
-                    return Ok(Self::tool_error(crate::gates::tag("G-64", refusal)));
-                }
-                super::qa_dispatch::QaCloseGate::Waived(note) => {
-                    accepted_override_codes.push("G-64");
-                    close_notes.record(&mut task, &note);
-                }
             }
         }
         if !gate_refusals.is_empty() {

@@ -5841,7 +5841,7 @@ impl CasCore {
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", format!(
                     "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} ({}); no merge was attempted, retry worktree_merge. Local target and source retained.",
                     worktree.parent_branch,
-                    rate_limited_lookup(&branch_ci_lookup.state).unwrap_or("GitHub repository unresolved"),
+                    rate_limited_lookup(&branch_ci_state).unwrap_or("GitHub repository unresolved"),
                 ))));
             }
             if default_target

@@ -183,9 +183,10 @@ fn all_projects_dry_run_is_non_mutating_then_syncs_every_discovered_project() {
 
 /// cas-c738: the hidden `--refresh-project` route belongs to the sweep. A
 /// factory worker is refused it like every other host-wide mode, whichever
-/// checkout it names, before anything is written there.
+/// checkout it names, and nobody outside the sweep can call it, before
+/// anything is written there.
 #[test]
-fn a_factory_worker_cannot_refresh_another_checkout_through_refresh_project() {
+fn only_the_sweep_can_refresh_another_checkout_through_refresh_project() {
     let temp = TempDir::new_in(cas::test_paths::runtime_fixture_parent()).unwrap();
     let root = temp.path();
     let other = root.join("projects/other");
@@ -216,10 +217,11 @@ fn a_factory_worker_cannot_refresh_another_checkout_through_refresh_project() {
     assert!(!receipt_file.exists(), "a refused worker writes no receipt");
     assert!(!missing.exists(), "a refused worker restores nothing in another checkout");
 
-    // The same command from the sweep's own (non-worker) process is the route.
-    refresh(&[]).assert().success();
-    assert!(receipt_file.is_file(), "the sweep's worker leaves its receipt");
-    assert!(missing.is_file(), "and refreshes the project it was handed");
+    // Nor may anyone else call the route directly: only the sweep's own
+    // workers hold its token.
+    refresh(&[]).assert().failure();
+    assert!(!receipt_file.exists(), "a direct call writes no receipt");
+    assert!(!missing.exists(), "a direct call restores nothing");
 }
 
 /// cas-9d5c: the sweep used to stop descending at the first directory carrying

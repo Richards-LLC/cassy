@@ -581,6 +581,11 @@ pub fn execute(args: &UpdateArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     }
 
     if let (Some(project), Some(receipt)) = (&args.refresh_project, &args.project_receipt) {
+        let token = std::env::var(pool::SWEEP_TOKEN_ENV).ok();
+        anyhow::ensure!(
+            pool::launched_by_sweep(receipt, token.as_deref()),
+            "--refresh-project is the host-wide sweep's own worker; run `cas update --all-projects`"
+        );
         return run_project_worker(args, cli, project, receipt);
     }
 

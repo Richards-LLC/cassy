@@ -94,10 +94,26 @@ pub(super) fn run_with_fallback<T: Send>(
     fell_back
 }
 
+pub(super) const SWEEP_TOKEN_ENV: &str = "CAS_UPDATE_SWEEP_TOKEN";
+
+const SWEEP_TOKEN_FILE: &str = ".sweep-token";
+
+/// Whether `receipt_file` sits in the directory a running sweep made, which
+/// holds that sweep's token, and `token` is that token. `--refresh-project`
+/// writes into the named project, so only the sweep's own workers may use it.
+pub(super) fn launched_by_sweep(receipt_file: &Path, token: Option<&str>) -> bool {
+    let (Some(dir), Some(token)) = (receipt_file.parent(), token) else {
+        return false;
+    };
+    !token.is_empty()
+        && std::fs::read_to_string(dir.join(SWEEP_TOKEN_FILE)).is_ok_and(|saved| saved == token)
+}
+
 pub(super) struct Workers {
     exe: PathBuf,
     flags: Vec<OsString>,
     receipts: tempfile::TempDir,
+    token: String,
 }
 
 impl Workers {
@@ -107,6 +123,8 @@ impl Workers {
     pub(super) fn start(args: &UpdateArgs, cli: &Cli) -> Option<Self> {
         let exe = std::env::current_exe().ok().filter(|exe| exe.is_file())?;
         let receipts = tempfile::tempdir().ok()?;
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        std::fs::write(receipts.path().join(SWEEP_TOKEN_FILE), &token).ok()?;
         let mut flags: Vec<OsString> = Vec::new();
         if cli.json {
             flags.push("--json".into());
@@ -118,7 +136,7 @@ impl Workers {
         if args.keep_backup {
             flags.push("--keep-backup".into());
         }
-        Some(Self { exe, flags, receipts })
+        Some(Self { exe, flags, receipts, token })
     }
 
     /// Refresh `project` in a child process and read its receipt back, with
@@ -132,6 +150,7 @@ impl Workers {
         let receipt_file = self.receipts.path().join(format!("{index}.json"));
         let output = Command::new(&self.exe)
             .args(&self.flags)
+            .env(SWEEP_TOKEN_ENV, &self.token)
             .arg("--refresh-project")
             .arg(project)
             .arg("--project-receipt")
@@ -166,6 +185,19 @@ mod tests {
         assert_eq!(pool_width(Some("500"), 2), MAX_JOBS);
         assert_eq!(pool_width(Some("0"), 8), 4);
         assert_eq!(pool_width(Some("many"), 8), 4);
+    }
+
+    #[test]
+    fn only_a_worker_holding_the_sweeps_token_may_refresh_a_project() {
+        let sweep = tempfile::tempdir().unwrap();
+        let receipt = sweep.path().join("0.json");
+        std::fs::write(sweep.path().join(SWEEP_TOKEN_FILE), "secret").unwrap();
+        assert!(launched_by_sweep(&receipt, Some("secret")));
+        assert!(!launched_by_sweep(&receipt, Some("guess")));
+        assert!(!launched_by_sweep(&receipt, Some("")));
+        assert!(!launched_by_sweep(&receipt, None));
+        let elsewhere = tempfile::tempdir().unwrap();
+        assert!(!launched_by_sweep(&elsewhere.path().join("0.json"), Some("secret")));
     }
 
     #[test]

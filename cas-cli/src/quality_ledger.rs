@@ -158,7 +158,11 @@ pub(crate) fn rendered_merged(cas_root: &Path, repo: &Path, task: &cas_types::Ta
     let parked = cas_store::first_park_at(cas_root, &task.id).ok().flatten()
         .and_then(|at| DateTime::parse_from_rfc3339(&at).ok());
     let Some(parked) = parked else { return };
-    if !crate::qa_batch::production::is_rendered_delivery(cas_root, repo, task, target) {
+    // Rendered deliveries owe batch visual QA, so only a deferred one is read further; the
+    // rendered-path read can touch origin, which other merges must not pay for.
+    if !cas_store::has_qa_batch_deferral(cas_root, &task.id).unwrap_or(false)
+        || !crate::qa_batch::production::is_rendered_delivery(cas_root, repo, task, target)
+    {
         return;
     }
     check_run(cas_root, Check {

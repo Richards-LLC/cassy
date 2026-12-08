@@ -276,6 +276,11 @@ pub type LaneDefinition = Lane;
 pub struct WorkerDefaults {
     pub model: String,
     pub effort: Effort,
+    /// Recipe IDs tried in order when an account cannot run `model` (a
+    /// ChatGPT-account Codex catalogue that does not list it). Only a
+    /// registry-chosen default falls back; an explicit model never does.
+    #[serde(default)]
+    pub fallbacks: Vec<String>,
 }
 
 /// The complete typed static registry.
@@ -403,6 +408,19 @@ pub fn validate_registry(registry: &LaneRegistry) -> Result<(), RoutingError> {
                 "defaults for {} selects disabled Haiku; use the light lane",
                 cli.backend().name()
             )));
+        }
+        for id in &defaults.fallbacks {
+            let usable = registry
+                .recipes
+                .get(id)
+                .is_some_and(|recipe| recipe.harness == cli && recipe.status == RecipeStatus::Active);
+            if !usable {
+                return Err(RoutingError::Registry(format!(
+                    "defaults for {} fall back to {id:?}, which is not an active {} recipe",
+                    cli.backend().name(),
+                    cli.backend().name()
+                )));
+            }
         }
     }
 
@@ -1034,6 +1052,20 @@ pub fn default_worker_model_for_cli(cli: SupervisorCli) -> &'static str {
             },
             |defaults| defaults.model.as_str(),
         )
+}
+
+/// Models of the registry's fallback recipes for a harness's stock model, in
+/// the order to try them (see [`WorkerDefaults::fallbacks`]).
+pub fn default_worker_fallback_models(cli: SupervisorCli) -> Vec<&'static str> {
+    let registry = registry().expect("embedded lane registry must be valid");
+    registry
+        .defaults
+        .get(cli_key(cli))
+        .into_iter()
+        .flat_map(|defaults| &defaults.fallbacks)
+        .filter_map(|id| registry.recipes.get(id))
+        .map(|recipe| recipe.model.as_str())
+        .collect()
 }
 
 /// Return the registry's stock effort for a harness.

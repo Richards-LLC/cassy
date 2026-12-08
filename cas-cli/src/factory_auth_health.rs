@@ -304,6 +304,22 @@ pub fn codex_account_model_support(
     }
 }
 
+/// cas-3857: the model a registry-default Codex run uses on the account at
+/// `codex_home`: `preferred`, or the first registry fallback model when the
+/// account's catalogue affirmatively lacks it. `None` when it lacks them all.
+/// A catalogue that cannot say (stale, missing, older client) keeps `preferred`.
+pub(crate) fn codex_model_for_account(
+    codex_home: &std::path::Path,
+    preferred: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    installed_codex: &dyn Fn() -> Option<String>,
+) -> Option<String> {
+    std::iter::once(preferred)
+        .chain(cas_factory::default_worker_fallback_models(cas_mux::SupervisorCli::Codex))
+        .find(|model| !matches!(codex_account_model_support(codex_home, model, now, installed_codex), CodexModelSupport::Unsupported { .. }))
+        .map(str::to_string)
+}
+
 /// `codex --version` of the codex on `PATH` (the binary a worker spawn runs),
 /// bounded by the preflight's own deadline (cas-c8de) so a hung binary
 /// cannot stall a spawn; `None` when it cannot be read in time.
@@ -657,6 +673,29 @@ mod tests {
             codex_account_model_support(home.path(), "gpt-6.1-sol", now, &installed),
             CodexModelSupport::Supported
         );
+    }
+
+    /// cas-3857 (2026-12-07): a ChatGPT account listing gpt-6-sol, gpt-6-astra
+    /// and gpt-5.6-sol but not the stock gpt-6.1-sol runs the next registry
+    /// fallback it lists; one listing none of them gets no model.
+    #[test]
+    fn a_registry_default_falls_back_to_the_next_model_the_account_lists_cas_3857() {
+        let home = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        std::fs::write(home.path().join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+        let pick = |listed: &[&str]| {
+            let models: Vec<_> = listed.iter().map(|slug| serde_json::json!({"slug": slug})).collect();
+            std::fs::write(
+                home.path().join("models_cache.json"),
+                serde_json::json!({"fetched_at": now, "client_version": "0.163.0", "models": models}).to_string(),
+            )
+            .unwrap();
+            codex_model_for_account(home.path(), "gpt-6.1-sol", now, &|| Some("codex-cli 0.163.0".to_string()))
+        };
+        assert_eq!(pick(&["gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"]).as_deref(), Some("gpt-6-sol"));
+        assert_eq!(pick(&["gpt-6.1-sol", "gpt-6-sol"]).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(pick(&["gpt-6-astra", "gpt-5.6-sol"]).as_deref(), Some("gpt-5.6-sol"));
+        assert_eq!(pick(&["gpt-6-astra"]), None);
     }
 
     /// cas-49d3: on prowl, ChatGPT.app's bundled codex 0.146 rewrote

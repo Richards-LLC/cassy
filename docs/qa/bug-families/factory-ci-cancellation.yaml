@@ -1,0 +1,4 @@
+title: Candidate validation survives an overlapping push to its worker branch
+statement: Factory pushes to distinct commits have independent CI groups. A cancelled workflow leaves merge admission pending even when its rollup check concluded failure.
+tasks: [cas-b23f]
+journeys: [FACTORY-MERGE]

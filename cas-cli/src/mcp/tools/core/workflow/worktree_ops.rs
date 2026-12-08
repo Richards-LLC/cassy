@@ -112,9 +112,14 @@ fn admit_branch_ci(state: &BranchCiState) -> Result<(), String> {
     }
     // cas-6c13: never merge code on pending lane CI. A pending run can still
     // fail (cas-38e7 went red 7 min after a merge on pending); no override.
-    if let BranchCiState::CodePending { sha, url, .. } = state {
+    if let BranchCiState::CodePending { sha, url, waiting_for_rerun } = state {
+        let detail = if *waiting_for_rerun {
+            "was cancelled and awaits a rerun"
+        } else {
+            "is still running"
+        };
         return Err(crate::gates::tag("G-108", format!(
-            "CI PENDING: refusing worktree_merge for {sha}: lane CI is still running ({}). Retry when it finishes; pending CI cannot be overridden. No merge was attempted.",
+            "CI PENDING: refusing worktree_merge for {sha}: lane CI {detail} ({}). Retry when it finishes; pending CI cannot be overridden. No merge was attempted.",
             url.as_deref().unwrap_or("run URL unavailable")
         )));
     }
@@ -788,6 +793,59 @@ pub(crate) fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
 /// Fresh unless the caller is inside [`standing_ci_reads`].
 #[track_caller]
 fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
+    let mut output = fetch_branch_check_runs(sha, cwd, repo, binary);
+    let fetch_cancelled = || {
+        let endpoint = format!("repos/{repo}/actions/runs?head_sha={sha}&status=cancelled");
+        let fetch = || {
+            let response = gh_api_get(&endpoint, cwd, binary);
+            response.success.then_some(response.stdout).ok_or(())
+        };
+        if STANDING_CI_READS.with(std::cell::Cell::get) {
+            crate::gh_budget::shared_read(&endpoint, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL, fetch).ok()
+        } else {
+            fetch().ok()
+        }
+    };
+    if output.success
+        && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, fetch_cancelled)
+    {
+        output.stdout = checks;
+    }
+    output
+}
+
+// A cancelled workflow can have a failed rollup check. Its child checks
+// cannot supply a verdict once GitHub confirms the workflow was cancelled.
+fn reconcile_cancelled_workflow_checks(
+    checks: &[u8],
+    fetch_cancelled: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
+    let runs = response.get_mut("check_runs")?.as_array_mut()?;
+    if !runs.iter().any(|run| check_run_failed(run) && check_run_workflow_id(run).is_some()) {
+        return None;
+    }
+    let cancelled: serde_json::Value = serde_json::from_slice(&fetch_cancelled()?).ok()?;
+    let ids: HashSet<u64> = cancelled.get("workflow_runs")?.as_array()?.iter()
+        .filter(|run| run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled"))
+        .filter_map(|run| run.get("id")?.as_u64())
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    for run in runs.iter_mut().filter(|run| {
+        check_run_workflow_id(run)
+            .and_then(|id| id.parse::<u64>().ok())
+            .is_some_and(|id| ids.contains(&id))
+    }) {
+        run["status"] = "completed".into();
+        run["conclusion"] = "cancelled".into();
+    }
+    serde_json::to_vec(&response).ok()
+}
+
+#[track_caller]
+fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
     let endpoint = format!("repos/{repo}/commits/{sha}/check-runs");
     if !STANDING_CI_READS.with(std::cell::Cell::get) {
         return gh_api_get(&endpoint, cwd, binary);
@@ -1244,10 +1302,11 @@ fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> String {
             "CI check-run (red; merge gated)",
             url.as_deref().unwrap_or("unavailable"),
         ),
-        BranchCiState::Pending { sha, url, .. } => (
+        BranchCiState::Pending { sha, url, waiting_for_rerun } => (
             sha,
             format!(
-                "CI state: pending — checks for {sha} are still running{}.",
+                "CI state: pending — checks for {sha} {}{}.",
+                if *waiting_for_rerun { "were cancelled and await a rerun" } else { "are still running" },
                 url.as_deref()
                     .map(|url| format!(": {url}"))
                     .unwrap_or_default()
@@ -1255,10 +1314,11 @@ fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> String {
             "CI check-run (pending; advisory)",
             url.as_deref().unwrap_or("unavailable"),
         ),
-        BranchCiState::CodePending { sha, url, .. } => (
+        BranchCiState::CodePending { sha, url, waiting_for_rerun } => (
             sha,
             format!(
-                "CI state: pending — code checks for {sha} are still running{}.",
+                "CI state: pending — code checks for {sha} {}{}.",
+                if *waiting_for_rerun { "were cancelled and await a rerun" } else { "are still running" },
                 url.as_deref()
                     .map(|url| format!(": {url}"))
                     .unwrap_or_default()
@@ -7751,6 +7811,45 @@ mod tests {
             require_code_validation(state(classifier)),
             BranchCiState::CodePending { .. }
         ));
+    }
+
+    #[test]
+    fn cancelled_factory_workflow_is_pending_despite_failed_rollup() {
+        let dir = TempDir::new().unwrap();
+        let cwd = dir.path();
+        let gh = cwd.join("gh");
+        let sha = "a".repeat(40);
+        crate::test_paths::warm_stub(&gh, &format!(
+            "#!/bin/sh\ncase \"$4\" in\n\
+             'repos/org/repo/commits/{sha}/check-runs') cat checks.json ;;\n\
+             'repos/org/repo/actions/runs?head_sha={sha}&status=cancelled') cat workflows.json ;;\n\
+             *) exit 1 ;;\nesac\n"
+        ));
+        let check = |name: &str, conclusion: &str, run: u64, id: u64| serde_json::json!({
+            "name": name, "status": "completed", "conclusion": conclusion, "id": id,
+            "html_url": format!("https://github.com/org/repo/actions/runs/{run}/job/{id}")
+        });
+        let rollup = "Full lane / Fast Validation";
+        let scoped = "Full lane / Scoped Validation (fast)";
+        let mut checks = vec![check(rollup, "failure", 77, 11), check(scoped, "cancelled", 77, 12)];
+        let state = |checks: &[serde_json::Value], workflows: &str| {
+            std::fs::write(cwd.join("checks.json"), serde_json::json!({"check_runs": checks}).to_string()).unwrap();
+            std::fs::write(cwd.join("workflows.json"), workflows).unwrap();
+            let output = super::fetch_branch_ci(&sha, cwd, "org/repo", &gh);
+            require_code_validation(super::classify_code_ci_response("factory/fox", &sha, output))
+        };
+        let cancelled = r#"{"workflow_runs":[{"id":77,"conclusion":"cancelled"}]}"#;
+        let pending = state(&checks, cancelled);
+        assert!(matches!(&pending, BranchCiState::CodePending { waiting_for_rerun: true, .. }));
+        assert_eq!(super::ci_refusal_reason(&pending), cas_store::DeliveryReason::CiPending);
+        let refusal = admit_branch_ci(&pending).unwrap_err();
+        assert!(refusal.contains("[G-108]") && !refusal.contains("CI RED"), "{refusal}");
+
+        let red = state(&checks, r#"{"workflow_runs":[]}"#);
+        assert_eq!(super::ci_refusal_reason(&red), cas_store::DeliveryReason::CiRed);
+
+        checks.extend([check(rollup, "success", 78, 13), check(scoped, "success", 78, 14)]);
+        assert!(matches!(state(&checks, cancelled), BranchCiState::Green { .. }));
     }
 
     #[test]

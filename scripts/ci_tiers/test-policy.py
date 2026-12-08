@@ -570,42 +570,46 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
                         shutil.copyfile(self.root / name, self.root / 'release' / name)
                 self.assertEqual(self.run_body(verify, env).returncode == 0, case == 'audited')
 
-    def test_factory_runs_cancel_while_full_runs_stay_independent(self):
-        cases = [('push', 'refs/heads/factory/fixture', True, True),
-                 ('workflow_dispatch', 'refs/heads/main', False, False),
-                 ('push', 'refs/heads/epic/ordinary', False, False),
-                 ('push', 'refs/heads/main', False, False),
-                 ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', False, False)]
+    def test_factory_ci_concurrency_isolates_commits(self):
+        def group(concurrency, context):
+            return re.sub(r'\$\{\{.*?\}\}', lambda m: str(self.gh_value(m.group(), context)),
+                          concurrency['group'])
 
-        def valid(workflow, routes):
-            import re
-            concurrency = workflow.get('concurrency', {})
-            def group(context):
-                return re.sub(r'\$\{\{.*?\}\}', lambda m: str(self.gh_value(m.group(), context)),
-                              concurrency.get('group', ''))
-            for event, ref, cancels, grouped in routes:
-                values = [{'github.event_name': event, 'github.ref': ref, 'github.run_id': str(run)} for run in [1, 2]]
-                if any(self.gh_expr(concurrency.get('cancel-in-progress', 'false'), v) != cancels for v in values):
-                    return False
-                groups = [group(v) for v in values]
-                if (bool(groups[0]) and groups[0] == groups[1]) != grouped:
-                    return False
-            return True
         workflow = self.ci()
-        self.assertTrue(valid(workflow, cases))
-        for mutate in (
-            lambda w: w.pop('concurrency'),
-            lambda w: w['concurrency'].__setitem__('cancel-in-progress', True),
-            lambda w: w['concurrency'].__setitem__('group', 'ci-${{ github.ref }}'),
-            lambda w: w['concurrency'].__setitem__('cancel-in-progress', False),
-        ):
-            changed = copy.deepcopy(workflow)
-            mutate(changed)
-            self.assertFalse(valid(changed, cases))
+        lane = policy.load(self.root / '.github/workflows/lane.yml')
+        jobs = workflow['jobs']
+        factory = [lane['concurrency'], workflow['concurrency'], jobs['scoped-validation-fast']['concurrency'],
+                   jobs['fast-validation']['concurrency']]
+        candidate = {'github.event_name': 'push', 'github.ref': 'refs/heads/factory/fixture',
+                     'github.sha': 'a' * 40, 'github.run_id': '1'}
+        repeat = {**candidate, 'github.run_id': '2'}
+        tip = {**repeat, 'github.sha': 'b' * 40}
+        for concurrency in factory:
+            self.assertTrue(self.gh_expr(concurrency['cancel-in-progress'], candidate))
+            self.assertEqual(group(concurrency, candidate), group(concurrency, repeat))
+        candidate_groups = {group(concurrency, candidate) for concurrency in factory}
+        tip_groups = {group(concurrency, tip) for concurrency in factory}
+        self.assertEqual(len(candidate_groups), len(factory))
+        self.assertEqual(len(tip_groups), len(factory))
+        self.assertTrue(candidate_groups.isdisjoint(tip_groups))
+
+        for event, ref in [('workflow_dispatch', 'refs/heads/main'), ('push', 'refs/heads/epic/ordinary'),
+                           ('push', 'refs/heads/main'), ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1')]:
+            with self.subTest(event=event, ref=ref):
+                concurrency = workflow['concurrency']
+                first = {**candidate, 'github.event_name': event, 'github.ref': ref}
+                second = {**first, 'github.run_id': '2'}
+                self.assertFalse(self.gh_expr(concurrency['cancel-in-progress'], first))
+                self.assertNotEqual(group(concurrency, first), group(concurrency, second))
+
+        pr = {**candidate, 'github.event_name': 'pull_request', 'github.ref': 'refs/pull/42/merge',
+              'github.event.pull_request.number': 42}
+        rollup = jobs['fast-validation']['concurrency']
+        self.assertTrue(self.gh_expr(rollup['cancel-in-progress'], pr))
+        self.assertEqual(group(rollup, pr), group(rollup, {**pr, 'github.sha': tip['github.sha']}))
 
         caller = policy.load(self.root / '.github/workflows/full-validation.yml')
         self.assertNotIn('concurrency', caller)
-        self.assertTrue(valid(caller, [cases[1], cases[-1]]))
 
     @staticmethod
     def gh_value(expression, context):
@@ -677,8 +681,6 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
         self.assertNotIn('factory/**', ci['on']['push']['branches'])
         self.assertIn('workflow_call', ci['on'])
         self.assertNotIn('pull_request_target', ci['on'])
-        # A newer push to the same branch cancels that branch's older run.
-        self.assertEqual(lane['concurrency'], {'group': 'lane-${{ github.ref }}', 'cancel-in-progress': True})
         self.assertEqual(list(lane['jobs']), ['full'])
         full = lane['jobs']['full']
         self.assertEqual(full['uses'], './.github/workflows/ci.yml')

@@ -18,10 +18,10 @@ on:
     branches:
       - "factory/**"
 
-# A newer push to the same branch cancels the run it supersedes. Distinct from
-# ci.yml's group so the called workflow never waits on its own caller.
+# A reviewed commit can still need CI after the branch advances.
+# Use a different prefix from the called workflow.
 concurrency:
-  group: lane-${{ github.ref }}
+  group: lane-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 permissions:

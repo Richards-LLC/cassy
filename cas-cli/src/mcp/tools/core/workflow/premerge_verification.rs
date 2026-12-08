@@ -556,6 +556,19 @@ fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
     )
 }
 
+/// The verification dispatch holding this merge request when the daemon's own
+/// verifier owns it: approval lands the merge through `automatic::approved`, a
+/// rejection or a replaced candidate wakes the owner, so the request is queued
+/// on the verdict and the supervisor need not retry (audit row 3, G-104).
+pub(crate) fn queued_dispatch(error: &McpError) -> Option<&str> {
+    let data = error.data.as_ref()?;
+    matches!(
+        data["reason"].as_str(),
+        Some("automatic_verifier_scheduled" | "verifier_replacement_scheduled" | "automatic_verifier_running")
+    )
+    .then(|| data["dispatch_id"].as_str())?
+}
+
 fn candidate_key(
     task: &str,
     repo: &Path,
@@ -1755,11 +1768,27 @@ impl CasCore {
                 }
                 // GH #2405: an expired hold names the supervisor's route; the
                 // retry already tried to reclaim it.
-                let route = if dispatch.deadline_at <= chrono::Utc::now() {
-                    format!(" {}", automatic::direct_verdict(dispatch))
-                } else {
+                let live = dispatch.deadline_at > chrono::Utc::now();
+                let route = if live {
                     String::new()
+                } else {
+                    format!(" {}", automatic::direct_verdict(dispatch))
                 };
+                // The daemon's own verifier holds the claim: its approval continues
+                // the merge, so a retry only repeats this hold.
+                if live
+                    && dispatch.state == cas_types::VerificationDispatchState::Claimed
+                    && automatic::owns(&self.cas_root, dispatch)
+                {
+                    let mut error = premerge_verification_refusal(format!(
+                        "task {}: merge held on verification dispatch {} (Claimed). The automatic verifier is reviewing this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier",
+                        task.id, dispatch.id
+                    ));
+                    error.data = Some(serde_json::json!({
+                        "reason": "automatic_verifier_running", "dispatch_id": dispatch.id,
+                    }));
+                    return Err(error);
+                }
                 return Err(premerge_verification_refusal(format!(
                     "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route}",
                     task.id, dispatch.id, dispatch.state

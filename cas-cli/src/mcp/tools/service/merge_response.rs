@@ -229,6 +229,7 @@ impl MutationResponseReceipt {
             Some(_) => ("completed", "COMMITTED"),
             None if self.kind == Kind::Record => ("completed", "NOT_COMMITTED"),
             None if joined.is_err() || receipt.merge_unconfirmed.load(std::sync::atomic::Ordering::Relaxed) => ("interrupted", "UNKNOWN"),
+            None if queued_dispatch(joined).is_some() => ("queued_on_verdict", "NOT_COMMITTED"),
             None if merge_is_held(joined) => ("held", "NOT_COMMITTED"),
             None => ("refused", "NOT_COMMITTED"),
         };
@@ -279,6 +280,17 @@ impl MutationResponseReceipt {
         answer.structured_content = Some(json!({"mutation_outcome":outcome, "state":state,
             "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
             "commit":commit, "timings":timings}));
+        answer
+    }
+
+    /// A merge held on a verdict the daemon's verifier will deliver: approval
+    /// lands it through the normal merge path, any other outcome wakes the owner.
+    fn queued_answer(&self, dispatch: &str) -> CallToolResult {
+        let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(
+            "NOT_COMMITTED: merge queued_on_verdict. Verification dispatch {dispatch} is reviewing this exact candidate. Its approval lands this merge through the normal merge path and wakes you once; a rejection or a changed candidate drops the request and wakes you once, naming why. Do not retry the merge or spawn another verifier. Receipt: {}.",
+            self.path.display()))]);
+        answer.structured_content = Some(json!({"mutation_outcome":"NOT_COMMITTED", "state":"queued_on_verdict",
+            "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task, "dispatch_id":dispatch}));
         answer
     }
 
@@ -381,11 +393,14 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
+        let queued = queued_dispatch(&joined).map(str::to_owned);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
+        } else if let Some(dispatch) = &queued {
+            result = Ok(self.queued_answer(dispatch));
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();
@@ -398,6 +413,11 @@ impl MutationResponseReceipt {
         }
         let recorded = (|| -> Result<(), String> {
             let state = state.map_err(|error| error.to_string())?;
+            // The verdict's own outcome wakes the owner once; a held-style notice
+            // now would share the landing's occurrence and swallow its wake.
+            if state == "queued_on_verdict" {
+                return Ok(());
+            }
             let close = receipt.followup.lock().ok().and_then(|followup| followup.clone());
             let outcome = match close {
                 Some(close) if failed => format!("{close}. Merge failure: {summary}"),
@@ -427,6 +447,13 @@ impl MutationResponseReceipt {
         if let Err(error) = recorded {
             tracing::warn!(%error, "MCP merge outcome notice could not be recorded");
         }
+    }
+}
+
+fn queued_dispatch(joined: &Joined) -> Option<&str> {
+    match joined {
+        Ok(Err(error)) => crate::mcp::tools::core::workflow::premerge_verification::queued_dispatch(error),
+        _ => None,
     }
 }
 

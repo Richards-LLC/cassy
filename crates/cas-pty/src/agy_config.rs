@@ -5,9 +5,11 @@
 //! `~/.gemini/config/mcp_config.json`, so Cassy owns exactly two entries in
 //! those shared files and leaves every other key alone:
 //!
-//! - the `cas` hook group (PreToolUse, PostToolUse, SessionStart, Stop), each
-//!   command `CAS_HOOK_HARNESS=agy cas hook <Event>`; PreToolUse alone runs
-//!   inside a fail-closed wrapper ([`pre_tool_command`]);
+//! - the `cas` hook group (PreToolUse, PostToolUse, SessionStart, Stop,
+//!   PreInvocation), each command `CAS_HOOK_HARNESS=agy cas hook <Event>`;
+//!   PreToolUse alone runs inside a fail-closed wrapper ([`pre_tool_command`]),
+//!   and PreInvocation is agy's turn-start hook, so it runs `cas hook
+//!   UserPromptSubmit` (see [`PRE_INVOCATION_TIMEOUT_SECS`]);
 //! - the `cas` MCP server (`cas serve`, eager so tools are `mcp_cas_<tool>`).
 //!
 //! A global hooks file is used because it is the one location measured to load
@@ -108,6 +110,24 @@ fn matched(mut handler: Value) -> Value {
     json!([{ "matcher": "*", "hooks": [handler] }])
 }
 
+/// How long agy waits for the PreInvocation hook before it carries on without
+/// it. Measured on agy 1.5.26: a hook that exits 1, prints non-JSON or outlives
+/// this timeout never stops the turn (a hung one is killed at the timeout), so
+/// the safe failure of a delivery hook is "nothing delivered, mail left unread",
+/// and no wrapper is needed. Without a `timeout` agy waited the whole 20 s a
+/// hung hook slept.
+const PRE_INVOCATION_TIMEOUT_SECS: u64 = 30;
+
+/// The PreInvocation hook: agy's equivalent of UserPromptSubmit. It fires before
+/// every model call; `cas` acts only on the first call of a turn (see
+/// `agy_adapter::runs_at_turn_start`), because agy shows a system message
+/// injected after a tool result to the model as data and it ignores it.
+fn pre_invocation() -> Value {
+    let mut handler = command("UserPromptSubmit");
+    handler["timeout"] = PRE_INVOCATION_TIMEOUT_SECS.into();
+    json!([handler])
+}
+
 fn cas_hook_group() -> Value {
     let pre_tool =
         json!({ "type": "command", "command": pre_tool_command(PRE_TOOL_WATCHDOG_SECS) });
@@ -116,6 +136,7 @@ fn cas_hook_group() -> Value {
         "PostToolUse": matched(command("PostToolUse")),
         "SessionStart": [command("SessionStart")],
         "Stop": [command("Stop")],
+        "PreInvocation": pre_invocation(),
     })
 }
 
@@ -387,6 +408,14 @@ mod tests {
             hooks["cas"]["Stop"][0]["command"],
             "CAS_HOOK_HARNESS=agy cas hook Stop"
         );
+        assert_eq!(
+            hooks["cas"]["PreInvocation"][0],
+            json!({
+                "type": "command",
+                "command": "CAS_HOOK_HARNESS=agy cas hook UserPromptSubmit",
+                "timeout": PRE_INVOCATION_TIMEOUT_SECS,
+            })
+        );
         let mcp: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
         assert_eq!(mcp["mcpServers"]["other"]["command"], "o");
         assert_eq!(mcp["mcpServers"]["cas"]["args"][0], "serve");
@@ -406,6 +435,11 @@ mod tests {
         assert_eq!(
             hooks["cas"]["PreToolUse"][0]["hooks"][0]["command"],
             pre_tool_command(PRE_TOOL_WATCHDOG_SECS)
+        );
+        // The turn-start hook arrives with the same upgrade.
+        assert_eq!(
+            hooks["cas"]["PreInvocation"][0]["command"],
+            "CAS_HOOK_HARNESS=agy cas hook UserPromptSubmit"
         );
     }
 

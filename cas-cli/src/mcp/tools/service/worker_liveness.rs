@@ -370,7 +370,35 @@ fn record_timestamp(value: &Value) -> Option<DateTime<Utc>> {
     Some(DateTime::parse_from_rfc3339(at).ok()?.with_timezone(&Utc))
 }
 
+/// An agy transcript step as a turn event; its steps are described at
+/// [`super::harness_observation::AgyStep`].
+fn agy_event(value: &Value) -> Option<TurnEvent> {
+    use super::harness_observation::{AgyStep, agy_step, agy_step_time};
+    let (state, kind) = match agy_step(value) {
+        AgyStep::TurnStart => (
+            Liveness::Executing,
+            if value.get("type").and_then(Value::as_str) == Some("USER_INPUT") {
+                "user"
+            } else {
+                "system_message"
+            },
+        ),
+        AgyStep::ToolCalls(_) => (Liveness::Executing, "tool_use"),
+        AgyStep::ToolResult => (Liveness::Executing, "tool_result"),
+        AgyStep::TurnEnd => (Liveness::WaitingForInput, "end_turn"),
+        AgyStep::Other => return None,
+    };
+    Some(TurnEvent {
+        at: agy_step_time(value)?,
+        state,
+        kind: kind.into(),
+    })
+}
+
 fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
+    if cli == SupervisorCli::Agy {
+        return agy_event(value);
+    }
     let at = record_timestamp(value)?;
     let kind = value.get("type")?.as_str()?;
     let (state, kind) = match cli {
@@ -459,7 +487,7 @@ fn event(value: &Value, cli: SupervisorCli) -> Option<TurnEvent> {
             "turn_ended" => (Liveness::WaitingForInput, kind),
             _ => return None,
         },
-        // agy transcript events are not parsed yet (see harness_observation).
+        // agy is read above; OpenCode has no transcript events.
         SupervisorCli::OpenCode | SupervisorCli::Agy => return None,
     };
     Some(TurnEvent {
@@ -540,7 +568,7 @@ pub(crate) fn observe(
                     && event.state == Liveness::Executing
                     && !matches!(
                         event.kind.as_str(),
-                        "turn_started" | "task_started" | "user"
+                        "turn_started" | "task_started" | "user" | "system_message"
                     )
                 {
                     return;

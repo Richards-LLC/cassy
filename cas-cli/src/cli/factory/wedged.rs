@@ -520,10 +520,12 @@ pub(crate) fn classify_from_evidence_with_background(
 pub(crate) fn activity_fresh_window(cli: cas_mux::SupervisorCli) -> Duration {
     match cli {
         cas_mux::SupervisorCli::Codex => CODEX_TRANSCRIPT_FRESH_WINDOW,
-        cas_mux::SupervisorCli::Claude => TRANSCRIPT_FRESH_WINDOW,
+        // agy appends a step per finished model response or tool call, as
+        // Claude does.
+        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Agy => TRANSCRIPT_FRESH_WINDOW,
         cas_mux::SupervisorCli::Grok => GROK_TRANSCRIPT_FRESH_WINDOW,
         // cas-7296 owns OpenCode liveness; zero never invents freshness.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => Duration::ZERO,
+        cas_mux::SupervisorCli::OpenCode => Duration::ZERO,
     }
 }
 
@@ -694,6 +696,7 @@ pub(crate) const IN_FLIGHT_TAIL_LINES: usize = 200;
 ///   the one wedged.rs's own comments actually flag as structurally
 ///   different — see the module doc). Always returns `false`, deferring
 ///   entirely to the existing `signals.json`/mtime-based freshness check.
+/// - **agy**: counted from recorded transcripts ([`agy_has_pending_tool_call`]).
 pub(crate) fn has_in_flight_tool_call<R: Read>(
     reader: R,
     cli: cas_mux::SupervisorCli,
@@ -704,9 +707,34 @@ pub(crate) fn has_in_flight_tool_call<R: Read>(
         cas_mux::SupervisorCli::Grok => false,
         cas_mux::SupervisorCli::Claude => claude_has_pending_tool_call(&lines),
         cas_mux::SupervisorCli::Codex => codex_has_pending_tool_call(&lines),
+        cas_mux::SupervisorCli::Agy => agy_has_pending_tool_call(&lines),
         // cas-7296 owns OpenCode tool-activity evidence.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => false,
+        cas_mux::SupervisorCli::OpenCode => false,
     }
+}
+
+/// agy steps carry no call ids (see
+/// [`AgyStep`](crate::mcp::tools::service::harness_observation::AgyStep)), so
+/// calls are counted: a `PLANNER_RESPONSE` opens as many as it lists and each
+/// `GENERIC` result closes one. A turn start or end closes the rest, as Claude's
+/// does (cas-7b23): a call left unanswered by a finished turn is abandoned. A
+/// background task's launch result closes its call; the task itself is the
+/// process scan's evidence.
+fn agy_has_pending_tool_call(lines: &[String]) -> bool {
+    use crate::mcp::tools::service::harness_observation::{AgyStep, agy_step};
+    let mut open = 0usize;
+    for line in lines {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match agy_step(&value) {
+            AgyStep::TurnStart | AgyStep::TurnEnd => open = 0,
+            AgyStep::ToolCalls(calls) => open = calls,
+            AgyStep::ToolResult => open = open.saturating_sub(1),
+            AgyStep::Other => {}
+        }
+    }
+    open > 0
 }
 
 /// Claude Code transcript entries are `{"type":"assistant"|"user"|..,
@@ -860,11 +888,11 @@ pub(crate) fn effective_transcript_age(
 ) -> Option<Duration> {
     match cli {
         cas_mux::SupervisorCli::Grok => grok_activity_age(path),
-        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex => {
-            transcript_mtime_age(path)
-        }
+        cas_mux::SupervisorCli::Claude
+        | cas_mux::SupervisorCli::Codex
+        | cas_mux::SupervisorCli::Agy => transcript_mtime_age(path),
         // cas-7296 owns OpenCode session activity; shared DB mtime is invalid.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => None,
+        cas_mux::SupervisorCli::OpenCode => None,
     }
 }
 
@@ -3997,6 +4025,40 @@ mod tests {
             cas_mux::SupervisorCli::Claude,
             IN_FLIGHT_TAIL_LINES,
         ));
+    }
+
+    /// Recorded agy transcripts (headless live runs, agy 1.5.26). Two parallel
+    /// calls are in flight until both `GENERIC` results land; a background
+    /// task's launch result closes its call, so a finished-turn transcript with a
+    /// task still running reports none (the process scan covers the task).
+    #[test]
+    fn agy_in_flight_tool_call_follows_the_recorded_calls() {
+        let parallel =
+            include_str!("../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+        let background =
+            include_str!("../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+        let in_flight = |text: &str, lines: usize| {
+            let prefix: String = text
+                .lines()
+                .take(lines)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            has_in_flight_tool_call(
+                Cursor::new(prefix),
+                cas_mux::SupervisorCli::Agy,
+                IN_FLIGHT_TAIL_LINES,
+            )
+        };
+        // user prompt; both calls listed; one result back; both back; turn end.
+        assert_eq!(
+            [1, 2, 3, 4, 5].map(|lines| in_flight(parallel, lines)),
+            [false, true, true, false, false]
+        );
+        // launch results of two background tasks, then the turn ended with them running.
+        assert_eq!(
+            [2, 3, 4, 5, 6].map(|lines| in_flight(background, lines)),
+            [true, false, true, false, false]
+        );
     }
 
     /// Codex rollout shape (best-effort schema, see `has_in_flight_tool_call`

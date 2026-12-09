@@ -19,6 +19,11 @@
 //!   per-message wake and reaction remain unobserved rather than being inferred
 //!   from an unrelated later turn.
 //!
+//! - **agy:** `transcript.jsonl` steps (see [`agy_step`]) give turn starts
+//!   (`USER_INPUT`, `SYSTEM_MESSAGE`), model output (`PLANNER_RESPONSE`) and
+//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). Steps carry no
+//!   message correlation, so per-message wake and reaction stay unobserved.
+//!
 //! Codex urgent and non-urgent injections travel through different delivery
 //! paths (interrupt-then-inject versus direct injection) and have different
 //! failure modes. Observations are therefore correlated per queued prompt and
@@ -66,8 +71,8 @@ pub(crate) fn observations_after_delivery(
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
-        // agy's transcript.jsonl shape is not yet parsed: observations stay
-        // unknown rather than implying delivery or a turn.
+        // agy steps carry no message correlation (cas-ef31 owns delivery), so
+        // a per-message observation stays unknown rather than implying a turn.
         cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
     }
 }
@@ -106,9 +111,7 @@ pub(crate) fn latest_turn_observations(
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
-        // agy's transcript.jsonl shape is not yet parsed: observations stay
-        // unknown rather than implying delivery or a turn.
-        cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
+        cas_mux::SupervisorCli::Agy => scan_agy_turns(artifact_path),
     }
 }
 
@@ -537,6 +540,83 @@ fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> Harness
     observations
 }
 
+/// What one agy `transcript.jsonl` step does to the turn. A step is one record:
+/// `USER_INPUT` is a prompt, `SYSTEM_MESSAGE` a system notice that re-invokes
+/// the model (a finished background task), `PLANNER_RESPONSE` the model's output
+/// (it lists the tool calls it makes, and ends the turn when it makes none) and
+/// `GENERIC` one finished tool call. Steps carry no call ids, and a timestamp
+/// only as `created_at` in whole seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgyStep {
+    TurnStart,
+    ToolCalls(usize),
+    ToolResult,
+    TurnEnd,
+    Other,
+}
+
+pub(crate) fn agy_step(value: &Value) -> AgyStep {
+    match value.get("type").and_then(Value::as_str) {
+        Some("USER_INPUT" | "SYSTEM_MESSAGE") => AgyStep::TurnStart,
+        Some("GENERIC") => AgyStep::ToolResult,
+        Some("PLANNER_RESPONSE") => {
+            let calls = value
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if calls > 0 {
+                AgyStep::ToolCalls(calls)
+            } else if value.get("status").and_then(Value::as_str) == Some("DONE") {
+                AgyStep::TurnEnd
+            } else {
+                AgyStep::Other
+            }
+        }
+        _ => AgyStep::Other,
+    }
+}
+
+pub(crate) fn agy_step_time(value: &Value) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value.get("created_at")?.as_str()?)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// The latest turn of an agy transcript. Steps are read in file order, so a
+/// new turn start drops the previous turn's reaction and completion even when
+/// both fall in the same second.
+fn scan_agy_turns(path: &Path) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    super::worker_liveness::tail_records(path, |value| {
+        let Some(at) = agy_step_time(value) else {
+            return;
+        };
+        let step = agy_step(value);
+        let observed = |what: &str| ArtifactObservation {
+            at,
+            evidence: format!("agy transcript {} contains {what}", path.display()),
+        };
+        match step {
+            AgyStep::TurnStart => {
+                observations = HarnessObservations {
+                    wake: Some(observed("a turn start")),
+                    ..HarnessObservations::default()
+                };
+            }
+            AgyStep::ToolCalls(_) | AgyStep::TurnEnd => {
+                if observations.wake.is_some() {
+                    observations.reaction = Some(observed("model output after the turn start"));
+                }
+                if step == AgyStep::TurnEnd {
+                    observations.completion = Some(observed("a turn end"));
+                }
+            }
+            AgyStep::ToolResult | AgyStep::Other => {}
+        }
+    });
+    observations
+}
+
 fn discard_reaction_before_wake(observations: &mut HarnessObservations) {
     if observations
         .wake
@@ -951,6 +1031,53 @@ mod tests {
         let active = latest_turn_observations(&transcript, cas_mux::SupervisorCli::Claude);
         assert_eq!(active.wake.unwrap().at, ts("2026-07-31T20:01:08Z"));
         assert!(active.completion.is_none(), "a genuine later user turn remains busy");
+    }
+
+    /// Recorded agy transcripts (headless live runs, agy 1.5.26), read as they
+    /// grew: a prefix of the file is what the daemon sees mid-turn.
+    #[test]
+    fn agy_live_transcript_records_turn_boundaries_and_reaction() {
+        let temp = tempfile::tempdir().unwrap();
+        let transcript = temp.path().join("transcript.jsonl");
+        let observe = |text: &str, lines: usize| {
+            let prefix: String = text
+                .lines()
+                .take(lines)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            std::fs::write(&transcript, prefix).unwrap();
+            let got = latest_turn_observations(&transcript, cas_mux::SupervisorCli::Agy);
+            (
+                got.wake.map(|at| at.at),
+                got.reaction.map(|at| at.at),
+                got.completion.map(|at| at.at),
+            )
+        };
+        let parallel =
+            include_str!("../../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+        let start = ts("2026-12-09T03:20:16Z");
+        assert_eq!(observe(parallel, 1), (Some(start), None, None));
+        assert_eq!(observe(parallel, 3), (Some(start), Some(start), None));
+        assert_eq!(
+            observe(parallel, 5),
+            (
+                Some(start),
+                Some(ts("2026-12-09T03:20:25Z")),
+                Some(ts("2026-12-09T03:20:25Z"))
+            )
+        );
+
+        // A background task finishing re-invokes the model: the new turn start
+        // drops the previous turn's completion until its own end.
+        let background =
+            include_str!("../../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+        let resumed = ts("2026-12-09T03:17:23Z");
+        assert_eq!(observe(background, 6).2, Some(ts("2026-12-09T03:17:11Z")));
+        assert_eq!(observe(background, 7), (Some(resumed), None, None));
+        assert_eq!(
+            observe(background, 8),
+            (Some(resumed), Some(resumed), Some(resumed))
+        );
     }
 
     #[test]

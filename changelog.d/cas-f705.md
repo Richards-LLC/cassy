@@ -1,3 +1,3 @@
-### Fixed — Theme specimen image readiness
+### Fixed — Commander
 
-- The built theme specimen uses a decodable placeholder instead of an empty image URL, so rich-content and sent-attachment previews can finish loading during the Commander themeability journey. Camera and microphone prompt suppression remains enabled.
+- **Theme check images load** — Was: the theme specimen stubbed its sample screenshot as an empty image, so the themeability check waited about 20 s per view and timed out on macOS. Now: it uses a decodable blank placeholder.

@@ -26,6 +26,8 @@ const alertCheckWarning = (inbox: Locator) => inbox.getByRole("region", { name: 
 const commandState = (inbox: Locator) => inbox.getByTestId("operator-inbox-command-state");
 // A read-only composer leads with its explanation, whether or not it can ask to reply.
 const readOnlyLine = (inbox: Locator) => inbox.getByTestId("operator-inbox-composer").getByRole("paragraph").first();
+// The inbox replays the feed every 5 s; jump the page clock to its next poll instead of sitting through the gap.
+const nextReplay = (page: Page) => page.clock.fastForward(5_000);
 
 async function expectMachineState(row: Locator, state: { monitoring: string; presence?: string }, options?: { timeout?: number }) {
   await expect(row).toHaveAttribute("data-monitoring", state.monitoring, options);
@@ -146,6 +148,7 @@ test("HUB-J19 enable and disable machine alerts without a hub", journeyPart, asy
       const outage = await cloud.appendObserverNotice(soundwave, "machine_unobserved");
       await cloud.appendObserverNotice(soundwave, "machine_recovered", { refEventId: outage.eventId });
       await refresh();
+      await nextReplay(page);
       await expect(recoveredNotice(notices)).toBeVisible();
       await desk.goto(page.url());
       await desk.getByRole("button", { name: "Operator inbox", exact: true }).click();
@@ -206,9 +209,11 @@ test("HUB-J19 machine alerts reach a separate device with no hub online (cas-e3d
       outageId = outage.eventId;
       cloud.presence.set(soundwave.id, { ...report(), presence: "unobserved", open_outage: { outage_epoch: "1", opened_at: new Date(journeyNow()).toISOString(), unobserved_event_id: outageId } });
       await refresh();
+      await nextReplay(page);
       await expect(outageNotice(notices)).toBeVisible({ timeout: 15_000 });
       await expect(inbox.getByRole("heading", { name: "Alert history", exact: true })).toBeVisible();
       expect(await inbox.getByRole("region", { name: "Alert history" }).evaluate((node) => parseFloat(getComputedStyle(node).borderTopWidth))).toBeGreaterThan(0);
+      await nextReplay(desk);
       await expect(outageNotice(alertHistory(deskInbox))).toBeVisible({ timeout: 15_000 });
       const phone = [...cloud.devices.values()].find((device) => device.label === "Presence phone")!;
       const desktop = [...cloud.devices.values()].find((device) => device.label === "Presence desk")!;
@@ -225,9 +230,11 @@ test("HUB-J19 machine alerts reach a separate device with no hub online (cas-e3d
       const recovery = await cloud.appendObserverNotice(soundwave, "machine_recovered", { refEventId: outageId });
       cloud.presence.set(soundwave.id, report());
       await refresh();
+      await nextReplay(page);
       await expect(recoveredNotice(notices)).toBeVisible({ timeout: 15_000 });
       await expect(recoveredNotice(notices)).toHaveAttribute("data-presence-event", recovery.eventId); await expect(recoveredNotice(notices)).toHaveAttribute("data-ref-event", outageId);
       await expect(outageNotice(notices)).toHaveCount(1);
+      await nextReplay(desk);
       await expect(recoveredNotice(alertHistory(deskInbox))).toBeVisible({ timeout: 15_000 });
       const phone = [...cloud.devices.values()].find((device) => device.label === "Presence phone")!;
       await expect.poll(() => cloud.acks.get(phone.id)?.size ?? 0).toBe(2);
@@ -440,6 +447,7 @@ test("HUB-J19 read my inbox on a new phone while the machine is off", async ({ p
   await journey.stage("soundwave returns and accepts the reply; a reload keeps everything", async () => {
     const [command] = cloud.commands.keys();
     cloud.acceptCommand(command);
+    await nextReplay(page);
     await expect(commandState(inbox)).toHaveAttribute("data-state", "accepted", { timeout: 15_000 }); await expect(commandState(inbox)).toBeVisible();
     await page.reload();
     await page.getByRole("button", { name: "Operator inbox", exact: true }).click();
@@ -612,6 +620,7 @@ test("HUB-J19 Ask to reply upgrades the same browser after its owner approves (c
     });
     await journey.stage("The existing phone can reply without signing out or pairing again", async () => {
       const reply = inbox.getByRole("textbox", { name: /Reply — soundwave/ });
+      await nextReplay(page);
       await expect(reply).toBeVisible({ timeout: 15_000 });
       await page.emulateMedia({ colorScheme: "dark" });
       await page.evaluate(() => { document.documentElement.dataset.scheme = "dark"; });
@@ -696,6 +705,7 @@ test("HUB-J19 Ask to reply names denial without granting permission (cas-874b)",
       await routeOperatorCloud(peer, cloud); await owner.goto(page.url());
       const ownerInbox = await enrollReplyBrowser(owner, cloud, "Owner", true);
       await ownerInbox.getByRole("button", { name: /Deny Denied phone/ }).click();
+      await nextReplay(page);
       await expectRequestStatus(inbox, "denied", { timeout: 15_000 });
       await expect(inbox.getByRole("button", { name: "Queue reply", exact: true })).toHaveCount(0);
       await captureReply(page, "F01-denied");
@@ -759,6 +769,7 @@ test("HUB-J19 unavailable or unshipped reply permissions never block history (ca
     await expect(readOnlyLine(inbox)).toBeVisible();
     await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId,
       plaintext: supervisorTurn(799, "New history after grant introspection.", journeyDay(1, 13)) });
+    await nextReplay(page);
     await expect(inbox.getByText("New history after grant introspection.", { exact: true })).toBeVisible({ timeout: 15_000 });
     await captureReply(page, "M06-grants500");
   });
@@ -767,6 +778,7 @@ test("HUB-J19 unavailable or unshipped reply permissions never block history (ca
     const inbox = page.getByRole("dialog", { name: "Operator inbox" });
     await cloud.appendSessionEvent({ hubId: HUB, projectId: PROJECT, sessionId,
       plaintext: supervisorTurn(800, "History after reply-permission recovery.", journeyDay(1, 14)) });
+    await nextReplay(page);
     await expect(inbox.getByText("History after reply-permission recovery.", { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(inbox.getByRole("button", { name: "Ask to reply", exact: true })).toHaveCount(0);
     expect(cloud.log.some(r => r.path === "/api/operator/grants/me")).toBe(true);

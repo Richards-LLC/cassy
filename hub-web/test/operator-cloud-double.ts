@@ -153,6 +153,8 @@ export interface DoubleOptions {
   allowedOrigins?: string[];
   accountId?: string;
   now?: () => number;
+  /** Seconds the double tells a signing-in browser to wait between polls (the real cloud says 5). */
+  signInIntervalS?: number;
 }
 
 function json(status: number, body: Record<string, unknown>, headers: Record<string, string> = {}): DoubleResponse {
@@ -219,6 +221,7 @@ export class OperatorCloudDouble {
   readonly faults: { method: string; pathPrefix: string; status: number; code: string; times: number }[] = [];
   /** Deny the next requests with 503 when true (cloud outage). */
   outage = false;
+  private readonly signInIntervalS: number;
 
   constructor(options: DoubleOptions = {}) {
     this.baseUrl = options.baseUrl ?? "https://psc-double.test";
@@ -226,6 +229,7 @@ export class OperatorCloudDouble {
     this.accountId = options.accountId ?? "acct-double-0001";
     this.allowedOrigins = options.allowedOrigins ?? ["https://hub.petrastella.io", "http://127.0.0.1"];
     this.clock = options.now ?? Date.now;
+    this.signInIntervalS = options.signInIntervalS ?? 5;
   }
 
   now(): number {
@@ -752,7 +756,7 @@ export class OperatorCloudDouble {
       poll_secret: enrollment.pollSecret,
       approval_url: `${this.baseUrl}/operator/approve?code=${enrollment.userCode}`,
       expires_at: iso(enrollment.expiresAt),
-      interval: 5,
+      interval: this.signInIntervalS,
       encryption_key_check: { enc: b64urlEncode(check.enc), ct: b64urlEncode(check.ciphertext) },
     });
   }
@@ -769,12 +773,12 @@ export class OperatorCloudDouble {
     if (enrollment.expiresAt <= this.now()) return error(410, "enrollment_expired");
     if (!this.fastPoll && this.now() - enrollment.lastPolledAt < 5_000) return error(429, "slow_down", {}, { "Retry-After": "5" });
     enrollment.lastPolledAt = this.now();
-    if (enrollment.status === "pending") return json(200, { wire_version: 1, status: "authorization_pending", interval: 5 });
-    if (enrollment.status === "denied") return json(200, { wire_version: 1, status: "denied", interval: 5 });
+    if (enrollment.status === "pending") return json(200, { wire_version: 1, status: "authorization_pending", interval: this.signInIntervalS });
+    if (enrollment.status === "denied") return json(200, { wire_version: 1, status: "denied", interval: this.signInIntervalS });
     return json(200, {
       wire_version: 1,
       status: "approved",
-      interval: 5,
+      interval: this.signInIntervalS,
       approved_capabilities: enrollment.capabilities,
       approved_scopes: enrollment.scopes,
       account_email_hint: "o•••@example.com",

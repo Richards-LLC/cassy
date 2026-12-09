@@ -67,10 +67,11 @@ code_edit() { printf 'sneaky\n' >cas-cli/src/a.rs; version_bump; }
 report_of() { version_bump; mkdir -p docs/release-reports; printf 'report\n' >"docs/release-reports/v$1.md"; }
 
 # check <name> <expected rc> <expected text in output> <base> <head> [env...]
+# An empty <head> asks about the base alone, as release.sh does before it cuts.
 check() {
     local name="$1" want="$2" text="$3" base="$4" head="$5" out rc=0
     shift 5
-    out="$(env PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r FAKE_API="$tmp/api" "$@" "$script" "$base" "$head" 2>&1)" || rc=$?
+    out="$(env PATH="$tmp/bin:$PATH" GITHUB_REPOSITORY=o/r FAKE_API="$tmp/api" "$@" "$script" "$base" ${head:+"$head"} 2>&1)" || rc=$?
     if [[ "$rc" == "$want" && "$out" == *"$text"* ]]; then
         pass=$((pass + 1)); echo "ok   $name"
     else
@@ -89,6 +90,9 @@ head_on_docs="$(release_head "$docs_tip" version_bump)"
 check "a docs-only main tip is covered by the last run that built" 0 "Release PR admitted" "$docs_tip" "$head_on_docs"
 check "a base whose only run reused a receipt counts as built" 0 "run 12" "$code_two" "$head"
 check "a cut that built stays admitted after main moves on (PR #2835)" 0 "run 12" "$moved_main" "$head"
+
+check "release.sh's base-only ask refuses a main that never built, naming the latest that did (the Dec 9 cut)" 1 "the latest that did is ${code_two:0:10}" "$moved_main" ""
+check "the base-only ask admits a main that built, without a PR head" 0 "built in run 12" "$code_two" ""
 
 serve "$code_two" 12 "$deferred"
 check "a green run that only admitted the PR never counts as built" 1 "cas-cli/src/a.rs" "$code_two" "$head"

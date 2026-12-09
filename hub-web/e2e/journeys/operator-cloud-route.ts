@@ -46,5 +46,6 @@ export async function routeOperatorCloud(target: Page | BrowserContext, double: 
 export function operatorCloudDouble(): OperatorCloudDouble {
   // The double shares the journey clock with the page, so proof times and
   // token expiries agree without relying on the skew re-sign.
-  return new OperatorCloudDouble({ baseUrl: OPERATOR_CLOUD, now: journeyNow });
+  // A signing-in browser polls on the interval the cloud names (5 s for real); the double names 1 s so an approval shows within a second, not up to five.
+  return new OperatorCloudDouble({ baseUrl: OPERATOR_CLOUD, now: journeyNow, signInIntervalS: 1 });
 }

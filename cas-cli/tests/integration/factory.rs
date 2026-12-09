@@ -23,6 +23,8 @@ mod provisioning_dispatch_test;
 mod loop_test;
 #[path = "../multi_agent_test.rs"]
 mod multi_agent_test;
+#[path = "../quiet_factory_soak_test.rs"]
+mod quiet_factory_soak_test;
 #[path = "../server_registry_mcp_test.rs"]
 mod server_registry_mcp_test;
 #[path = "../service_tools_test.rs"]

@@ -192,8 +192,15 @@ pub(super) fn bind(path: &Path, sessions: &Path) -> io::Result<std::os::unix::ne
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn remove_if_unheld(path: &Path, sessions: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-        return Ok(());
+    use std::os::unix::fs::FileTypeExt;
+    // Every session listing passes here. A live daemon's socket is not a
+    // removal candidate, so it must not cost the namespace lock.
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(meta) if !meta.file_type().is_socket() || !kernel_proves_unheld(path, &meta) => {
+            return Ok(());
+        }
+        _ => {}
     }
     let Some(base) = sessions.parent() else {
         return Ok(());

@@ -183,7 +183,7 @@ fn main() -> ExitCode {
         };
     }
 
-    cli::memoize_git_probes_for_hook(&cli.command);
+    cli::memoize_git_probes_for_command(&cli.command);
 
     // cas-008b: an explicit --store choice settles the store, so the
     // CAS_ROOT-default notice must be silenced before the first store lookup

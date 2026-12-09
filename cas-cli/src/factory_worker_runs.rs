@@ -511,8 +511,23 @@ pub(crate) fn monitor(root: &Path, id: &str, execute: impl FnOnce() -> Result<()
 
 pub(crate) fn reconcile(root: &Path, session: Option<&str>, now: DateTime<Utc>) -> Result<()> {
     use std::io::{Read, Seek, SeekFrom};
+    // A directory unchanged since a pass found every run finished and
+    // notified has nothing left to reconcile.
+    type Settled = std::collections::HashMap<PathBuf, crate::fs_stamp::Stamp>;
+    static SETTLED: std::sync::Mutex<Option<Settled>> = std::sync::Mutex::new(None);
+    let settled = || SETTLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let stamp = crate::fs_stamp::settled(&directory(root));
+    if stamp.is_some() && settled().get_or_insert_default().get(root) == stamp.as_ref() {
+        return Ok(());
+    }
     let _lock = lock(root)?;
-    for mut run in entries(root)? {
+    let runs = entries(root)?;
+    let idle = runs.iter().all(|run| run.finished_at.is_some() && run.notified);
+    match stamp.filter(|_| idle) {
+        Some(stamp) => settled().get_or_insert_default().insert(root.to_path_buf(), stamp),
+        None => settled().get_or_insert_default().remove(root),
+    };
+    for mut run in runs {
         if session.is_some() && run.session.as_deref() != session {
             continue;
         }

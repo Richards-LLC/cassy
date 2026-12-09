@@ -2,8 +2,9 @@
 use super::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use crate::factory_daemon_health::HealthWriteCadence;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct MailboxHealth {
     written_at: chrono::DateTime<chrono::Utc>,
     receiving: bool,
@@ -72,12 +73,14 @@ pub struct PeerMailboxRuntime {
     cas_dir: PathBuf,
     factory_session: String,
     consumer_id: String,
+    health_cadence: std::sync::Mutex<HealthWriteCadence<MailboxHealth>>,
 }
 
 impl PeerMailboxRuntime {
     /// Always returns a runtime; unavailable prerequisites are a retry state.
     pub fn start(cas_dir: &Path, factory_session: &str) -> Option<Self> {
         let runtime = Self {
+            health_cadence: std::sync::Mutex::new(HealthWriteCadence::default()),
             cas_dir: cas_dir.to_path_buf(),
             factory_session: factory_session.to_string(),
             consumer_id: format!(
@@ -99,7 +102,6 @@ impl PeerMailboxRuntime {
         warnings: &[String],
         retry_after: Option<Duration>,
     ) {
-        let path = health_path(&self.cas_dir, &self.factory_session);
         let health = MailboxHealth {
             written_at: chrono::Utc::now(),
             receiving,
@@ -110,16 +112,25 @@ impl PeerMailboxRuntime {
                 .and_then(|delay| chrono::Utc::now().checked_add_signed(delay)),
             warnings: warnings.to_vec(),
         };
-        let result = (|| -> anyhow::Result<()> {
-            std::fs::create_dir_all(path.parent().expect("health path has parent"))?;
-            let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-            std::fs::write(&tmp, serde_json::to_vec(&health)?)?;
-            std::fs::rename(&tmp, &path)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
+        if let Err(error) = self.persist_health(&health) {
             tracing::warn!(%error,"could not persist peer mailbox health");
         }
+    }
+
+    fn persist_health(&self, health: &MailboxHealth) -> anyhow::Result<()> {
+        let mut key = health.clone();
+        key.written_at = chrono::DateTime::UNIX_EPOCH;
+        let mut cadence = self.health_cadence.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cadence.write_if_due(key, Instant::now(), || {
+            let bytes = serde_json::to_vec(health).map_err(std::io::Error::other)?;
+            let path = health_path(&self.cas_dir, &self.factory_session);
+            std::fs::create_dir_all(path.parent().expect("health path has parent"))?;
+            let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+            std::fs::write(&tmp, &bytes)?;
+            std::fs::rename(&tmp, &path)
+        })?;
+        Ok(())
     }
 
     pub fn tick_blocking(&self) -> DeliveryReport {
@@ -304,7 +315,8 @@ impl PeerMailboxPoller {
         }
         if self.task.is_none() && now >= self.next_poll {
             let runtime = std::sync::Arc::clone(&self.runtime);
-            self.task = Some(tokio::task::spawn_blocking(move || runtime.tick_blocking()));
+            // The poller publishes once, after adding its retry/backoff deadline.
+            self.task = Some(tokio::task::spawn_blocking(move || runtime.tick_inner()));
         }
         None
     }

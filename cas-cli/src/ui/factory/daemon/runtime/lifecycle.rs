@@ -5629,6 +5629,7 @@ impl FactoryDaemon {
                 || !self.gui_clients.is_empty()
                 || !self.ws_clients.is_empty()
                 || self.has_relay_clients();
+            self.app.viewers_attached = has_any_client;
             let sleep_ms = if had_output && has_any_client {
                 4
             } else if spawning && has_any_client {

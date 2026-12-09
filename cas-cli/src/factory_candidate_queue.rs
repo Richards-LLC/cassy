@@ -823,8 +823,20 @@ impl Runner {
 
     /// Build the oldest request while the caller holds the runner lock.
     fn run_next_owned(&self) -> Result<bool> {
+        self.run_next_unless_idle(&mut None)
+    }
+
+    /// Only this runner builds, so a queue directory unchanged since a pass
+    /// found it empty holds no request and no orphaned claim: skip the pass.
+    fn run_next_unless_idle(&self, idle: &mut Option<crate::fs_stamp::Stamp>) -> Result<bool> {
+        let stamp = crate::fs_stamp::settled(&queue_dir(&self.cas_root));
+        if stamp.is_some() && *idle == stamp {
+            return Ok(false);
+        }
+        *idle = None;
         self.requeue_orphans()?;
         let Some(request) = self.queued().into_iter().next() else {
+            *idle = stamp;
             return Ok(false);
         };
         if !machine_lock_is_free()? {
@@ -1042,8 +1054,9 @@ pub(crate) fn spawn_runner(
                     }
                 }
             };
+            let mut idle = None;
             while !runner.shutdown.load(Ordering::Relaxed) {
-                if let Err(error) = runner.run_next_owned() {
+                if let Err(error) = runner.run_next_unless_idle(&mut idle) {
                     tracing::warn!(%error, "candidate queue pass failed");
                 }
                 std::thread::sleep(POLL_INTERVAL);

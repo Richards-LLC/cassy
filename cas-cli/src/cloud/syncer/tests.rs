@@ -2784,6 +2784,27 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
             assert_eq!(converged.deliverables.work_target.as_ref(), Some(&target));
             assert_eq!(converged.deliverables.parked_branch.as_deref(), Some("factory/quiet-finch"));
         }
+
+        if started_elsewhere {
+            // `cas cloud conflicts --accept-peer` restores the park from the
+            // lead's Open row through this projection.
+            let restored = crate::cloud::syncer::pull::peer_park_projection(&lead, &peer).unwrap();
+            assert_eq!(restored.status, TaskStatus::AwaitingMerge);
+            assert_eq!(restored.deliverables.work_target.as_ref(), Some(&target));
+            assert_eq!(restored.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()));
+
+            // A park on a target that is neither the recorded start's nor the
+            // lead's own stays refused.
+            let mut stray = peer.clone();
+            stray.deliverables.work_target = Some(cas_types::WorkTarget {
+                repo_selector: target.repo_selector.clone(),
+                target_branch: "epic/stray".into(),
+            });
+            let (_lead_temp, result, lead_store, _queue) =
+                pull_team_task_fixtures(project, vec![wire(&stray)], Some(lead.clone())).await;
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(lead_store.get(&lead.id).unwrap().status, TaskStatus::Open);
+        }
     }
 }
 

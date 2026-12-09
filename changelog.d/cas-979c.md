@@ -1,0 +1,3 @@
+### Fixed — Factory
+
+- **An idle supervisor is no longer told it stalled every ten minutes while the only ready work waits on someone's decision** — Was: with no workers running, every ready task counted as work to staff, including tasks whose latest decision or blocker note says they wait on the operator or a client and tasks under a blocked or backlog-labelled epic, and the stall wake repeated every ten minutes even after the supervisor acknowledged it (18 wakes in three hours on one project). Now: those tasks are not counted, and the idle-factory wake fires once per set of ready tasks, again only when that set changes, with one operator page after two silent hours. A task's title never decides.

@@ -583,6 +583,30 @@ pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
     marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
 }
 
+fn held_allow_trunk_marker(root: &Path, task_id: &str) -> PathBuf {
+    root.join("verification-held-allow-trunk").join(task_id)
+}
+
+// gate-audit[allow_trunk]: input Persisted for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
+pub(crate) fn record_held_allow_trunk(root: &Path, task_id: &str, allow_trunk: bool) -> std::io::Result<()> {
+    if !task_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "task id is not a file name"));
+    }
+    let marker = held_allow_trunk_marker(root, task_id);
+    if allow_trunk {
+        std::fs::create_dir_all(root.join("verification-held-allow-trunk"))?;
+        return std::fs::write(marker, b"");
+    }
+    match std::fs::remove_file(marker) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn held_allows_trunk(root: &Path, task_id: &str) -> bool {
+    held_allow_trunk_marker(root, task_id).exists()
+}
+
 pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
     let dispatch = cas_store::get_verification_dispatch(root, dispatch_id).ok()?;
     (dispatch.state == cas_types::VerificationDispatchState::Resolved
@@ -4492,7 +4516,7 @@ pub(crate) mod tests {
             "merge-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
         )).unwrap();
         let service = CasService::new(core.clone(), #[cfg(feature = "mcp-proxy")] None);
-        let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de"});
+        let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de", "allow_trunk":true});
         let mut answers = Vec::new();
         for reason in ["automatic_verifier_scheduled", "manual_verifier_pending"] {
             let hold = async move {
@@ -4515,9 +4539,22 @@ pub(crate) mod tests {
             assert_eq!(stored["state"], "queued_on_verdict");
         }
         assert!(queued_merge_marker(&root, "vd-queued").exists(), "the queued request is recorded so an approval lands it");
+        assert!(held_allows_trunk(&root, "cas-e5de"));
         let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap();
         assert!(rows.iter().all(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] != "merge_outcome"),
             "the verdict, not the queueing, wakes the owner: {rows:?}");
+        for allow_trunk in [false, true] {
+            let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de", "allow_trunk":allow_trunk});
+            let preparing = async {
+                let mut error = premerge_verification_refusal("task cas-e5de: candidate preparation continues in the background; merge held");
+                error.data = Some(serde_json::json!({"reason":"candidate_preparation_pending"}));
+                Err::<rmcp::model::CallToolResult, McpError>(error)
+            };
+            let _ = service.call_with_deadline_and_grace("factory", arguments.as_object(),
+                std::time::Duration::from_secs(5), std::time::Duration::ZERO, preparing).await;
+            service.tool_work.wait_idle().await;
+            assert_eq!(held_allows_trunk(&root, "cas-e5de"), allow_trunk, "a hold before any dispatch exists keeps the latest call's allow_trunk");
+        }
     }
 
     #[test]

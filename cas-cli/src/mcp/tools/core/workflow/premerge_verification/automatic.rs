@@ -1341,7 +1341,7 @@ pub(super) async fn approved(
             &candidate.source_branch,
             false,
             Some(&dispatch.task_id),
-            false,
+            held_allows_trunk(&core.cas_root, &dispatch.task_id),
             Some(false),
             false,
             None,

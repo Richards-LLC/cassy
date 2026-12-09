@@ -1546,6 +1546,17 @@ fn post_swap_command_targets_install_destination_path() {
     assert_eq!(command.get_program(), "/usr/local/bin/cas");
     let args: Vec<_> = command.get_args().collect();
     assert_eq!(args, ["update", "--post-swap", "--from", "3.7.7", "--json"]);
+
+    // The installed child must inherit the caller's --verbose (cas-c738).
+    let command = build_post_swap_command_with_receipt(
+        install_destination,
+        "3.7.7",
+        false,
+        true,
+        Some(Path::new("/tmp/receipt")),
+    );
+    let args: Vec<_> = command.get_args().collect();
+    assert!(args.contains(&std::ffi::OsStr::new("--verbose")));
 }
 
 #[test]
@@ -1652,7 +1663,7 @@ fn post_swap_refresh_runs_on_the_installed_binary_and_reports_its_version() {
         let cli = crate::cli::try_parse_from_with_wordmark(["cas", "update", "--yes"]).unwrap();
         let _parent_notices = crate::cli::startup_config_notices(&cli);
         crate::config::Config::load(&root).unwrap();
-        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true)
+        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true, false)
             .expect("the post-swap refresh must run the installed binary")
     });
     assert!(
@@ -1679,7 +1690,7 @@ fn post_swap_refresh_runs_on_the_installed_binary_and_reports_its_version() {
          printf '%s\\n' '{\"store\":\"/x/.cas\",\"schema_status\":\"current\"}'\n\
          printf '%s\\n' '{\"refresh_binary_version\":\"9.9.8-old\",\"projects\":[],\"skipped_unregistered\":[]}'\n",
     );
-    let receipt = run_post_swap_refresh(&old_child, "3.15.1", "9.9.8-old", true)
+    let receipt = run_post_swap_refresh(&old_child, "3.15.1", "9.9.8-old", true, false)
         .expect("a multi-document child still yields its refresh receipt");
     assert_eq!(receipt["refresh_binary_version"], "9.9.8-old", "{receipt}");
 }
@@ -1690,7 +1701,7 @@ fn post_swap_refresh_failure_tells_the_operator_to_run_update_again() {
     let temp_dir = tempfile::tempdir().expect("create post-swap test directory");
     let missing = temp_dir.path().join("cas-not-installed");
 
-    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true)
+    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true, false)
         .expect_err("an unusable installed binary must not read as a successful refresh");
     let message = format!("{error:#}");
     assert!(
@@ -1705,7 +1716,7 @@ fn post_swap_refresh_spawn_failure_has_a_distinct_receipt_status() {
     let temp_dir = tempfile::tempdir().expect("create post-swap test directory");
     let missing = temp_dir.path().join("cas-not-installed");
 
-    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true)
+    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true, false)
         .expect_err("an unusable installed binary must remain an error");
     let failure = error
         .downcast_ref::<PostSwapRefreshFailure>()
@@ -1753,7 +1764,7 @@ fn post_swap_refresh_failure_preserves_the_child_receipt_and_failed_project() {
         let cli = crate::cli::try_parse_from_with_wordmark(["cas", "update"]).unwrap();
         let _scope = crate::cli::startup_config_notices(&cli);
         crate::config::Config::load(&root).unwrap();
-        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true)
+        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true, false)
     });
     assert!(
         !output.contains("remain ignored"),
@@ -1806,7 +1817,7 @@ exit 1
 ",
     );
 
-    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", false)
+    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", false, false)
         .expect_err("a failed plain child refresh must preserve its receipt");
     let failure = error
         .downcast_ref::<PostSwapRefreshFailure>()
@@ -1837,7 +1848,7 @@ fn post_swap_refresh_failure_without_a_receipt_is_not_reported_as_skipped() {
         "#!/bin/sh\nprintf '%s' 'refresh child failed before producing a receipt' >&2\nexit 1\n",
     );
 
-    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true)
+    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true, false)
         .expect_err("a child failure without a receipt must remain an error");
     let failure = error
         .downcast_ref::<PostSwapRefreshFailure>()
@@ -2106,7 +2117,7 @@ fn post_swap_refresh_rejects_a_child_reporting_a_different_version() {
         "#!/bin/sh\nprintf '%s' '{\"refresh_binary_version\":\"3.15.1\",\"projects\":[]}'\n",
     );
 
-    let error = run_post_swap_refresh(&installed_binary, "3.15.0", "3.15.2", true)
+    let error = run_post_swap_refresh(&installed_binary, "3.15.0", "3.15.2", true, false)
         .expect_err("a refresh performed by the wrong version must not read as converged");
     let message = format!("{error:#}");
     assert!(message.contains("3.15.1") && message.contains("3.15.2"), "{message}");
@@ -2161,7 +2172,7 @@ fn post_swap_refresh_accepts_the_real_version_line_and_still_rejects_a_stale_bin
         "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then \
          printf 'cas 3.15.5 (a94b6ac 2026-09-04)\\n'; fi\nexit 0\n",
     );
-    run_post_swap_refresh(&installed_binary, "3.15.4", "3.15.5", false)
+    run_post_swap_refresh(&installed_binary, "3.15.4", "3.15.5", false, false)
         .expect("a correct refresh under the installed binary must read as converged");
 
     let stale_binary = temp_dir.path().join("cas-stale");
@@ -2170,7 +2181,7 @@ fn post_swap_refresh_accepts_the_real_version_line_and_still_rejects_a_stale_bin
         "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then \
          printf 'cas 3.15.4 (0000000 2026-09-03)\\n'; fi\nexit 0\n",
     );
-    let error = run_post_swap_refresh(&stale_binary, "3.15.4", "3.15.5", false)
+    let error = run_post_swap_refresh(&stale_binary, "3.15.4", "3.15.5", false, false)
         .expect_err("a refresh performed by the wrong version must not read as converged");
     let message = format!("{error:#}");
     assert!(message.contains("3.15.4") && message.contains("3.15.5"), "{message}");

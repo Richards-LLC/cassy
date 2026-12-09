@@ -4986,6 +4986,7 @@ fn perform_update(
             installed_version: match &status {
                 Status::UpToDate(v) | Status::Updated(v) => v.trim_start_matches('v').to_owned(),
             },
+            verbose: cli.verbose,
         });
     } else if matches!(&status, Status::Updated(_)) {
         let installed_version = match &status {
@@ -4996,6 +4997,7 @@ fn perform_update(
             current_version,
             &installed_version,
             cli.json,
+            cli.verbose,
         ) {
             Ok(receipt) => post_install_refresh = Some(receipt),
             Err(error) => {
@@ -5200,6 +5202,7 @@ struct BinaryUpdateOutcome {
 struct PendingPostSwap {
     installed_binary: PathBuf,
     installed_version: String,
+    verbose: bool,
 }
 
 /// Run the post-swap phases in the installed binary, which renders them as
@@ -5210,6 +5213,7 @@ fn finish_post_swap(pending: &PendingPostSwap, current_version: &str) -> anyhow:
         current_version,
         &pending.installed_version,
         false,
+        pending.verbose,
     )
     .map(|_| ())
 }
@@ -5301,13 +5305,14 @@ fn build_post_swap_command(
     previous_version: &str,
     json: bool,
 ) -> std::process::Command {
-    build_post_swap_command_with_receipt(installed_binary, previous_version, json, None)
+    build_post_swap_command_with_receipt(installed_binary, previous_version, json, false, None)
 }
 
 fn build_post_swap_command_with_receipt(
     installed_binary: &Path,
     previous_version: &str,
     json: bool,
+    verbose: bool,
     receipt_path: Option<&Path>,
 ) -> std::process::Command {
     let mut command = std::process::Command::new(installed_binary);
@@ -5315,6 +5320,9 @@ fn build_post_swap_command_with_receipt(
     command.arg(previous_version);
     if json {
         command.arg("--json");
+    }
+    if verbose {
+        command.arg("--verbose");
     }
     if let Some(receipt_path) = receipt_path {
         command.args(["--refresh-receipt"]);
@@ -5343,6 +5351,7 @@ fn run_post_swap_refresh(
     previous_version: &str,
     installed_version: &str,
     json: bool,
+    verbose: bool,
 ) -> anyhow::Result<serde_json::Value> {
     let receipt_file = tempfile::NamedTempFile::new()
         .context("could not create a post-swap refresh receipt file")?;
@@ -5351,6 +5360,7 @@ fn run_post_swap_refresh(
         installed_binary,
         previous_version,
         json,
+        verbose,
         Some(&receipt_path),
     );
     let rerun_hint = post_swap_rerun_hint(installed_version, installed_binary);

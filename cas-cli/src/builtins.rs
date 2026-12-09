@@ -3872,7 +3872,7 @@ pub(crate) fn previously_shipped_gitignore_entry(entry: &str) -> bool {
     let Some((directory, path)) = rest.split_once('/') else {
         return false;
     };
-    matches!(directory, ".claude" | ".codex" | ".grok" | ".opencode")
+    matches!(directory, ".claude" | ".codex" | ".grok" | ".opencode" | ".agents")
         && builtin_reference_history().files.contains_key(path)
 }
 

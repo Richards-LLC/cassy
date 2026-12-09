@@ -3612,6 +3612,10 @@ fn sync_claude_files_into(
     let opencode_dir = project_root.join(".opencode");
     let opencode_enabled =
         opencode_dir.exists() || harness_installed_for_user(cas_mux::SupervisorCli::OpenCode);
+    // agy reads project skills from `.agents/skills`, a directory Codex and
+    // Grok also create, so only an installed agy turns the sync on.
+    let agy_dir = project_root.join(".agents");
+    let agy_enabled = harness_installed_for_user(cas_mux::SupervisorCli::Agy);
 
     let theme = ActiveTheme::default();
 
@@ -3806,6 +3810,10 @@ fn sync_claude_files_into(
         )?;
     }
 
+    if agy_enabled {
+        mark_missing_owned_references_for_replacement(cas_mux::SupervisorCli::Agy, &agy_dir)?;
+    }
+
     // Sync database skills (this may remove stale dirs)
     let skill_store = open_skill_store(&cas_root)?;
     let skills = skill_store.list(None)?;
@@ -3938,6 +3946,25 @@ fn sync_claude_files_into(
         0
     };
 
+    // agy reads the project's AGENTS.md block written above natively; its MCP
+    // server and hooks are user-level (`cas update --user`), because agy does
+    // not read the project's `.mcp.json`.
+    let agy_builtins_updated = if agy_enabled {
+        if !cli.json {
+            let mut out = io::stdout();
+            let mut fmt = Formatter::stdout(&mut out, theme.clone());
+            fmt.subheading("Syncing .agents files")?;
+        }
+        let agy_result =
+            crate::builtins::sync_all_builtins_for_project_excluding(cas_mux::SupervisorCli::Agy, project_root, &excluded)?;
+        if !cli.json {
+            report_builtin_sync(&agy_result, ".agents", &theme)?;
+        }
+        agy_result.total_updated()
+    } else {
+        0
+    };
+
     let managed_files = if let Some(plan) = reconciliation {
         let pending_rule_paths = rule_report
             .pending_deletions
@@ -3964,7 +3991,7 @@ fn sync_claude_files_into(
             .map(|s| format!("\"{s}\""))
             .collect();
         println!(
-            r#"{{"config_updated":[{}],"builtins_updated":{},"builtin_reference_conflicts":{},"codex_config_updated":[{}],"codex_builtins_updated":{},"codex_builtin_reference_conflicts":{},"grok_builtins_updated":{},"grok_builtin_reference_conflicts":{},"opencode_builtins_updated":{},"rules_synced":{},"rules_removed":{},"rules_pending_deletions":{},"skills_synced":{},"skills_removed":{},"factory_tooling":"{}","builtin_gitignore_updated":{},"builtin_gitignore_tracked":{},"managed_files":{}}}"#,
+            r#"{{"config_updated":[{}],"builtins_updated":{},"builtin_reference_conflicts":{},"codex_config_updated":[{}],"codex_builtins_updated":{},"codex_builtin_reference_conflicts":{},"grok_builtins_updated":{},"grok_builtin_reference_conflicts":{},"opencode_builtins_updated":{},"agy_builtins_updated":{},"rules_synced":{},"rules_removed":{},"rules_pending_deletions":{},"skills_synced":{},"skills_removed":{},"factory_tooling":"{}","builtin_gitignore_updated":{},"builtin_gitignore_tracked":{},"managed_files":{}}}"#,
             config_json.join(","),
             builtin_result.total_updated(),
             builtin_result.modified_reference_files.len(),
@@ -3974,6 +4001,7 @@ fn sync_claude_files_into(
             grok_builtins_updated,
             grok_modified_references,
             opencode_builtins_updated,
+            agy_builtins_updated,
             rule_report.synced,
             rule_report.removed,
             rule_report.pending_deletions.len(),
@@ -4068,6 +4096,10 @@ fn sync_user_builtins_with_discovery(
     let claude_dir = home.join(".claude");
     let codex_dir = home.join(".codex");
     let grok_dir = home.join(".grok");
+    // agy keeps everything Cassy installs under `~/.gemini/config`; its parent
+    // `~/.gemini` also holds the operator's own instruction files, which are
+    // never written here.
+    let agy_dir = home.join(".gemini").join("config");
     // cas-fcdb: the retired personal /finish command would list beside the builtin skill.
     crate::builtins::remove_legacy_opencode_finish()?;
 
@@ -4085,6 +4117,9 @@ fn sync_user_builtins_with_discovery(
     let mut claude_pruned: Vec<String> = Vec::new();
     let mut codex_pruned: Vec<String> = Vec::new();
     let mut grok_pruned: Vec<String> = Vec::new();
+    let mut agy_pruned: Vec<String> = Vec::new();
+    let mut agy_config_updated = false;
+    let mut agy_warnings: Vec<String> = Vec::new();
 
     let claude_result = if claude_dir.exists() {
         let r = sync_all_builtins_for_harness(cas_mux::SupervisorCli::Claude, &claude_dir)?;
@@ -4207,6 +4242,55 @@ fn sync_user_builtins_with_discovery(
         None
     };
 
+    // agy (EPIC cas-1314): skills, MCP registration and hooks all live under
+    // `~/.gemini/config`, the one location agy 1.5.27 loads for every project
+    // (measured: its project `.mcp.json` is not read). Gated on `~/.gemini`,
+    // like Codex and Grok. A hooks or MCP file Cassy must not rewrite (not a
+    // JSON object) is a warning, never a failed update.
+    let agy_present = home.join(".gemini").is_dir();
+    let agy_result = if agy_present {
+        match cas_pty::ensure_agy_cas_config_in(&agy_dir) {
+            Ok(changed) => agy_config_updated = changed,
+            Err(error) => {
+                let warning = format!("agy hooks and MCP server not installed: {error}. Retry: cas update --user");
+                if !cli.json {
+                    report_builtin_advisory(&warning, &theme)?;
+                }
+                agy_warnings.push(warning);
+            }
+        }
+        let r = sync_all_builtins_for_harness(cas_mux::SupervisorCli::Agy, &agy_dir)?;
+        agy_pruned = prune_stale_user_skills_for_harness(cas_mux::SupervisorCli::Agy, &agy_dir)?;
+        if !cli.json {
+            let mut out = io::stdout();
+            let mut fmt = Formatter::stdout(&mut out, theme.clone());
+            fmt.write_raw("  ")?;
+            if r.total_updated() > 0 || agy_config_updated {
+                fmt.success(&format!(
+                    "~/.gemini/config: updated {} files ({} skills; MCP server and hooks refreshed)",
+                    r.total_updated() + usize::from(agy_config_updated),
+                    r.skills_updated
+                ))?;
+            } else {
+                fmt.success("~/.gemini/config: built-ins up to date")?;
+            }
+            for name in &agy_pruned {
+                fmt.write_raw(&format!("    - skills/{name} (removed stale orphan)"))?;
+                fmt.newline()?;
+            }
+            for file in &r.pruned_files {
+                fmt.write_raw(&format!("    - {file} ({})", builtin_prune_reason(file)))?;
+                fmt.newline()?;
+            }
+            drop(fmt);
+            report_modified_builtin_references(&r, "~/.gemini/config", "cas update --user", &theme)?;
+        }
+        Some(r)
+    } else {
+        // No nag for absent ~/.gemini — agy is opt-in. Silent skip.
+        None
+    };
+
     // Named accounts and linked shared bases can outlive the retired default
     // dirs. Every account profile links `skills` (and agents) to its shared
     // base, and personal skills outrank project skills, so the bases get the
@@ -4289,12 +4373,14 @@ fn sync_user_builtins_with_discovery(
             .map(|r| r.total_updated())
             .unwrap_or(0);
         let grok_total = grok_result.as_ref().map(|r| r.total_updated()).unwrap_or(0);
+        let agy_total = agy_result.as_ref().map(|r| r.total_updated()).unwrap_or(0);
         let claude_present = claude_dir.exists();
         let codex_present = codex_dir.exists();
         let grok_present = grok_dir.exists();
         let claude_pruned_n = claude_pruned.len();
         let codex_pruned_n = codex_pruned.len();
         let grok_pruned_n = grok_pruned.len();
+        let agy_pruned_n = agy_pruned.len();
         let claude_conflicts = claude_result
             .as_ref()
             .map(|r| r.modified_reference_files.len())
@@ -4307,20 +4393,26 @@ fn sync_user_builtins_with_discovery(
             .as_ref()
             .map(|r| r.modified_reference_files.len())
             .unwrap_or(0);
+        let agy_conflicts = agy_result
+            .as_ref()
+            .map(|r| r.modified_reference_files.len())
+            .unwrap_or(0);
         let files_pruned = |result: &Option<SyncResult>| {
             result.as_ref().map(|r| r.pruned_files.len()).unwrap_or(0)
         };
         let claude_files_pruned = files_pruned(&claude_result);
         let codex_files_pruned = files_pruned(&codex_result);
         let grok_files_pruned = files_pruned(&grok_result);
-        let builtin_warnings: Vec<_> = [&claude_result, &codex_result, &grok_result].into_iter()
-            .filter_map(Option::as_ref).flat_map(|result| &result.warnings).collect();
+        let agy_files_pruned = files_pruned(&agy_result);
+        let builtin_warnings: Vec<_> = [&claude_result, &codex_result, &grok_result, &agy_result].into_iter()
+            .filter_map(Option::as_ref).flat_map(|result| &result.warnings)
+            .chain(&agy_warnings).collect();
         let finish_accounts = serde_json::to_string(&finish_accounts)?;
         let account_discovery_warnings = serde_json::to_string(&account_discovery_warnings)?;
         let builtin_warnings = serde_json::to_string(&builtin_warnings)?;
         let violet_warnings_json = serde_json::to_string(&violet_warnings)?;
         println!(
-            r#"{{"claude_present":{claude_present},"claude_builtins_updated":{claude_total},"claude_builtin_reference_conflicts":{claude_conflicts},"claude_skills_pruned":{claude_pruned_n},"claude_files_pruned":{claude_files_pruned},"codex_present":{codex_present},"codex_builtins_updated":{codex_total},"codex_builtin_reference_conflicts":{codex_conflicts},"codex_skills_pruned":{codex_pruned_n},"codex_files_pruned":{codex_files_pruned},"grok_present":{grok_present},"grok_builtins_updated":{grok_total},"grok_builtin_reference_conflicts":{grok_conflicts},"grok_skills_pruned":{grok_pruned_n},"grok_files_pruned":{grok_files_pruned},"finish_accounts":{finish_accounts},"account_discovery_warnings":{account_discovery_warnings},"builtin_warnings":{builtin_warnings},"warnings":{violet_warnings_json}}}"#
+            r#"{{"claude_present":{claude_present},"claude_builtins_updated":{claude_total},"claude_builtin_reference_conflicts":{claude_conflicts},"claude_skills_pruned":{claude_pruned_n},"claude_files_pruned":{claude_files_pruned},"codex_present":{codex_present},"codex_builtins_updated":{codex_total},"codex_builtin_reference_conflicts":{codex_conflicts},"codex_skills_pruned":{codex_pruned_n},"codex_files_pruned":{codex_files_pruned},"grok_present":{grok_present},"grok_builtins_updated":{grok_total},"grok_builtin_reference_conflicts":{grok_conflicts},"grok_skills_pruned":{grok_pruned_n},"grok_files_pruned":{grok_files_pruned},"agy_present":{agy_present},"agy_builtins_updated":{agy_total},"agy_builtin_reference_conflicts":{agy_conflicts},"agy_skills_pruned":{agy_pruned_n},"agy_files_pruned":{agy_files_pruned},"agy_config_updated":{agy_config_updated},"finish_accounts":{finish_accounts},"account_discovery_warnings":{account_discovery_warnings},"builtin_warnings":{builtin_warnings},"warnings":{violet_warnings_json}}}"#
         );
     }
 

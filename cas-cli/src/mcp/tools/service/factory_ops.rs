@@ -8643,13 +8643,18 @@ impl CasService {
             &self.inner.cas_root,
             &subtasks,
         ));
-        // cas-da4b: measured ETA from queued CI rounds and reviews. Local reads only.
-        report.push_str(&crate::epic_eta::render_epic_eta(
+        // cas-da4b: measured ETA from queued CI rounds and reviews, rendered once for
+        // whichever view is returned. Local reads only.
+        let default_view = req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none();
+        let eta = crate::epic_eta::render_epic_eta(
             &self.inner.cas_root,
             &subtasks,
             chrono::Utc::now(),
-            usize::MAX,
-        ));
+            if default_view { 3 } else { usize::MAX },
+        );
+        if !default_view {
+            report.push_str(&eta);
+        }
 
         let project_tasks = task_store.list(None).map_err(|error| {
             Self::error(
@@ -8660,7 +8665,7 @@ impl CasService {
         let encode_chores = crate::mcp::tools::core::rules::render_pending_encode_chores(&project_tasks);
         report.push_str(&encode_chores);
 
-        if req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none() {
+        if default_view {
             let count = |state| subtasks.iter().filter(|task| task.status == state).count();
             let unknown = collection.statuses.iter().filter(|row| row.refs_unresolved).count();
             let unmerged = collection.statuses.iter().filter(|row| row.unmerged_count > 0).count();
@@ -8674,12 +8679,7 @@ impl CasService {
                 retained_tasks.len(), retained.is_partial(),
                 shipping,
             );
-            summary.push_str(&crate::epic_eta::render_epic_eta(
-                &self.inner.cas_root,
-                &subtasks,
-                chrono::Utc::now(),
-                3,
-            ));
+            summary.push_str(&eta);
             summary.push_str(&stale_base);
             summary.push_str(&encode_chores);
             if !stacked_on.is_empty() {

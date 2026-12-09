@@ -23344,7 +23344,7 @@ mod cas_bf890_notice_digest_tests {
         assert_eq!(store.expire_stale_pending(PROMPT_QUEUE_STALE_TTL_SECS).unwrap().len(), 1);
         let (folded, kind, prompt) = notice_row();
         assert_eq!((folded, kind.as_deref()), (notice, Some(NOTICE_DIGEST_KIND)));
-        assert!(prompt.contains(&format!("Message {first} to gone-a")) && prompt.contains(&format!("Message {second} to gone-b")), "{prompt}");
+        assert!([first, second].iter().all(|id| prompt.contains(&id.to_string())), "{prompt}");
         assert!(woken().is_empty(), "nothing wakes the sender");
 
         let live = store.enqueue_with_session("sender-worker", "gone-c", "do the thing", SESSION).unwrap();

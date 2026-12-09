@@ -29,7 +29,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -40,7 +40,7 @@ use chrono::{DateTime, Utc};
 use crate::factory_daemon_health::{
     DaemonLoopStatus, JobLaneHealth, LANE_HEARTBEAT_MS, LANE_WEDGE_MS, LOOP_WEDGED_SECS, LaneWedge,
     RunningJobHealth, SLOW_RING_CAP, SLOW_STATUS_SECS, SlowStepEvent, WATCHDOG_INTERVAL_SECS,
-    HealthWriteCadence, pending_reset, status_path, write_status_if_due,
+    HealthWriteCadence, pending_reset, status_path, status_write_key, write_status,
 };
 
 /// A helper must have run at least this long before a restart may kill it.
@@ -678,6 +678,32 @@ impl LoopProgress {
             .collect()
     }
 
+    fn write_status_if_due(
+        &self,
+        cas_dir: &Path,
+        status: &mut DaemonLoopStatus,
+        cadence: &mut HealthWriteCadence<DaemonLoopStatus>,
+        now: Instant,
+    ) -> std::io::Result<()> {
+        let key = status_write_key(status);
+        if !cadence.due(&key, now) {
+            return Ok(());
+        }
+        let window = self.take_pass_window();
+        let frame_stats = self.take_frame_window();
+        status.max_pass_ms = window.max_ms;
+        status.p99_pass_ms = window.p99_ms;
+        status.window_passes = window.passes;
+        status.passes_over_100ms = window.over_100ms;
+        status.phase_latency = self.take_phase_window();
+        status.frames_per_s = frame_stats.per_second();
+        status.frames = frame_stats.frames;
+        status.frames_coalesced = frame_stats.coalesced;
+        status.frame_bytes_p50 = frame_stats.bytes_p50;
+        status.frame_window_ms = frame_stats.window_ms;
+        cadence.write_if_due(key, now, || write_status(cas_dir, status))
+    }
+
     /// Record the loop entering `phase`.
     pub(crate) fn enter(&self, phase: LoopPhase) {
         self.enter_step(phase.step());
@@ -1212,9 +1238,6 @@ fn spawn_watchdog_with_exit(
             let mut helpers_killed: Vec<String> = Vec::new();
             let ticks_per_write = (WATCHDOG_INTERVAL_SECS * 1000 / LANE_HEARTBEAT_MS).max(1);
             let mut ticks_since_write = ticks_per_write;
-            let mut window = PassWindow::default();
-            let mut phase_latency = std::collections::BTreeMap::new();
-            let mut frame_stats = FrameStats::default();
             let mut shutdown_seen: Option<Instant> = None;
             let mut last_wedge_report: Option<Instant> = None;
             let mut status_cadence = HealthWriteCadence::default();
@@ -1286,26 +1309,16 @@ fn spawn_watchdog_with_exit(
                         helpers_killed.drain(..excess);
                     }
                     status.helpers_killed = helpers_killed.clone();
-                    // The pass windows span the regular interval; a write on a
-                    // new wedge repeats the last one.
                     if ticks_since_write >= ticks_per_write {
                         progress.report_over_budget_jobs();
-                        window = progress.take_pass_window();
-                        phase_latency = progress.take_phase_window();
-                        frame_stats = progress.take_frame_window();
                         ticks_since_write = 0;
                     }
-                    status.max_pass_ms = window.max_ms;
-                    status.p99_pass_ms = window.p99_ms;
-                    status.window_passes = window.passes;
-                    status.passes_over_100ms = window.over_100ms;
-                    status.phase_latency = phase_latency.clone();
-                    status.frames = frame_stats.frames.clone();
-                    status.frames_coalesced = frame_stats.coalesced;
-                    status.frame_bytes_p50 = frame_stats.bytes_p50;
-                    status.frame_window_ms = frame_stats.window_ms;
-                    status.frames_per_s = frame_stats.per_second();
-                    if let Err(error) = write_status_if_due(&cas_dir, &status, &mut status_cadence, progress.clock.now()) {
+                    if let Err(error) = progress.write_status_if_due(
+                        &cas_dir,
+                        &mut status,
+                        &mut status_cadence,
+                        progress.clock.now(),
+                    ) {
                         tracing::debug!(%error, "cas-73b5: could not write the daemon loop status");
                     }
                 }
@@ -1333,7 +1346,7 @@ mod tests {
         let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));
         let mut status = progress.status(4242, "health-cadence", Utc::now());
         let mut cadence = HealthWriteCadence::default();
-        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
         let initial = read_status(dir.path(), &status.session).unwrap();
 
         clock.advance(Duration::from_secs(9));
@@ -1342,31 +1355,44 @@ mod tests {
         status.passes += 100;
         status.phase_latency.insert("idle".into(), PhaseLatency { entries: 100, max_ms: 2, over_100ms: 0 });
         status.frame_window_ms += 9000;
-        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
         assert_eq!(read_status(dir.path(), &status.session), Some(initial));
 
         clock.advance(Duration::from_secs(1));
         status.written_at += chrono::Duration::seconds(1);
-        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
         assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "fresh clocks and metrics reach disk at 10s");
+
+        for tick_secs in [3, 3, 4] {
+            progress.begin_pass();
+            clock.advance(Duration::from_secs(tick_secs));
+            progress.complete_pass();
+            status.written_at += chrono::Duration::seconds(tick_secs as i64);
+            progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
+        }
+        assert_eq!(
+            read_status(dir.path(), &status.session).unwrap().window_passes,
+            3,
+            "two skipped ticks leave all three ticks' passes for the published window"
+        );
 
         let tmp = status_path(dir.path(), &status.session)
             .with_extension(format!("tmp.{}", std::process::id()));
         std::fs::create_dir(&tmp).unwrap();
         status.pending_spawns = 1;
-        assert!(write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).is_err(), "queue changes write immediately");
+        assert!(progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).is_err(), "queue changes write immediately");
         std::fs::remove_dir(&tmp).unwrap();
-        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
         assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "failed writes remain retryable");
 
         status.wedge = Some(LaneWedge {
             lane: "read".into(), step: "blocked".into(), duration_ms: 1000,
             detected_at: status.written_at, wchan: None,
         });
-        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
         assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "wedges write immediately");
         status.wedge = None;
-        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
         assert_eq!(read_status(dir.path(), &status.session), Some(status), "recovery writes immediately");
     }
 

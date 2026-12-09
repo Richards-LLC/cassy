@@ -51,15 +51,19 @@ impl<K> Default for HealthWriteCadence<K> {
 }
 
 impl<K: PartialEq> HealthWriteCadence<K> {
+    pub(crate) fn due(&self, key: &K, now: Instant) -> bool {
+        self.last_written.as_ref().is_none_or(|(previous, at)| {
+            previous != key || now.saturating_duration_since(*at) >= HEALTH_REFRESH_INTERVAL
+        })
+    }
+
     pub(crate) fn write_if_due(
         &mut self,
         key: K,
         now: Instant,
         write: impl FnOnce() -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        if self.last_written.as_ref().is_some_and(|(previous, at)| {
-            previous == &key && now.saturating_duration_since(*at) < HEALTH_REFRESH_INTERVAL
-        }) {
+        if !self.due(&key, now) {
             return Ok(());
         }
         write()?;
@@ -285,12 +289,7 @@ pub fn write_status(cas_dir: &Path, status: &DaemonLoopStatus) -> std::io::Resul
     write_atomic(&status_path(cas_dir, &status.session), &bytes)
 }
 
-pub(crate) fn write_status_if_due(
-    cas_dir: &Path,
-    status: &DaemonLoopStatus,
-    cadence: &mut HealthWriteCadence<DaemonLoopStatus>,
-    now: Instant,
-) -> std::io::Result<()> {
+pub(crate) fn status_write_key(status: &DaemonLoopStatus) -> DaemonLoopStatus {
     // Clock and latency changes refresh on the cadence; retain them in the file.
     let mut key = status.clone();
     key.written_at = DateTime::UNIX_EPOCH;
@@ -317,7 +316,7 @@ pub(crate) fn write_status_if_due(
             job.writer_wait_ms = 0;
         }
     }
-    cadence.write_if_due(key, now, || write_status(cas_dir, status))
+    key
 }
 
 pub fn read_status(cas_dir: &Path, session: &str) -> Option<DaemonLoopStatus> {

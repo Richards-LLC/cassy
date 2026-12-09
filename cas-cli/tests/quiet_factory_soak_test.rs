@@ -422,16 +422,8 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
     let credential = pair(&hub_root, &key);
 
-    let traced_paths = [alpha.join(".cas/cas.db-wal"), alpha.join(".cas/config.toml"), alpha.join(".cas/cas.db")];
-    let strace_k = Command::new("strace").args(["-k", "-qq", "-e", "trace=none", "true"]).status().is_ok_and(|s| s.success());
-    eprintln!("DIAG strace -k available: {strace_k}");
     let command = |args: &[&str]| {
-        let mut command = Command::new("strace");
-        command.args(["-f", "-y", "-qq", "-o"]).arg(tools.join(format!("strace-{}.log", args[0])));
-        if strace_k { command.arg("-k"); }
-        command.args(["-e", "trace=openat,write,pwrite64,pwritev,writev,fsync,fdatasync"]);
-        for path in &traced_paths { command.arg("-P").arg(path); }
-        command.arg(cas::test_paths::cas_binary());
+        let mut command = Command::new(cas::test_paths::cas_binary());
         command
             .env_clear()
             .env("HOME", &home)
@@ -463,7 +455,7 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let paths = HubRuntimePaths::new(&hub_root);
     let deadline = Instant::now() + Duration::from_secs(60);
     let port = loop {
-        if let Ok(record) = paths.read_process_record() && record.port != 0 {
+        if let Ok(record) = paths.read_process_record() && record.pid == hub_pid && record.port != 0 {
             break record.port;
         }
         assert!(Instant::now() < deadline, "hub never published its port\n{}", logs());
@@ -519,6 +511,17 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let cpu_before = tree_cpu(&[hub_pid, daemon_pid]);
     let databases: Vec<PathBuf> = projects.iter().map(|project| project.join(".cas/cas.db")).chain([home.join(".cas/cas.db")]).collect();
     let rows_before: Vec<_> = databases.iter().map(|db| db_rows(db)).collect();
+    let traced_paths = [alpha.join(".cas/cas.db-wal"), alpha.join(".cas/config.toml"), alpha.join(".cas/cas.db")];
+    let mut tracers: Vec<Child> = [("hub", hub_pid), ("factory", daemon_pid)].iter().filter_map(|(name, pid)| {
+        let mut command = Command::new("sudo");
+        command.args(["-n", "strace", "-f", "-k", "-y", "-qq", "-o"]).arg(tools.join(format!("strace-{name}.log")))
+            .args(["-e", "trace=openat,write,pwrite64,pwritev,writev,fsync,fdatasync", "-p", &pid.to_string()]);
+        for path in &traced_paths { command.arg("-P").arg(path); }
+        let child = command.stderr(fs::File::create(tools.join(format!("strace-{name}.err"))).unwrap()).spawn();
+        eprintln!("DIAG tracer for {name}: {:?}", child.as_ref().map(|c| c.id()));
+        child.ok()
+    }).collect();
+    std::thread::sleep(Duration::from_secs(5));
     let trace_from: HashMap<&str, usize> = ["hub", "factory"].iter().map(|name| (*name, len(&tools.join(format!("strace-{name}.log"))))).collect();
     counting.store(true, Ordering::SeqCst);
     let started = Instant::now();
@@ -529,6 +532,14 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let changed_rows: Vec<_> = databases.iter().zip(&rows_before)
         .flat_map(|(db, before)| db_changes(before, &db_rows(db)).into_iter().map(move |(table, changed)| (format!("{} {table}", db.display()), changed)))
         .collect();
+    for tracer in &mut tracers {
+        let _ = Command::new("sudo").args(["-n", "pkill", "-INT", "-P", &tracer.id().to_string()]).status();
+        let _ = Command::new("sudo").args(["-n", "kill", "-INT", &tracer.id().to_string()]).status();
+        let _ = tracer.wait();
+    }
+    for name in ["hub", "factory"] {
+        eprintln!("DIAG {name} strace stderr: {}", fs::read_to_string(tools.join(format!("strace-{name}.err"))).unwrap_or_default());
+    }
     let trace_report: String = ["hub", "factory"].iter().map(|name| {
         let path = tools.join(format!("strace-{name}.log"));
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()[trace_from.get(name).copied().unwrap_or(0)..]).into_owned();

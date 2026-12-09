@@ -71,6 +71,7 @@ pub(crate) mod worker_sandbox_profile;
 pub(crate) mod claude_lsp;
 pub(crate) mod factory_capacity_wait;
 pub(crate) mod factory_worker_runs;
+pub(crate) mod fs_stamp;
 pub mod factory_context_reset;
 pub mod factory_isolation;
 pub mod factory_permission_relay;

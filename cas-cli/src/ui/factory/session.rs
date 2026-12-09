@@ -43,9 +43,6 @@ fn same_session_birth(a: &SessionMetadata, b: &SessionMetadata) -> bool {
         && a.daemon_pid_starttime == b.daemon_pid_starttime
 }
 
-/// Modification time and size of the sessions and ended directories.
-pub(crate) type NamesStamp = [Option<(Option<std::time::SystemTime>, u64)>; 2];
-
 fn write_end_receipt(sessions: &Path, receipt: &EndedSession) -> std::io::Result<()> {
     if !valid_session_name(&receipt.metadata.name) {
         return Err(std::io::Error::other("invalid session name in end receipt"));
@@ -510,12 +507,11 @@ impl SessionManager {
     /// entries change since `seen`; `Ok(None)` means unchanged. A record that
     /// fails to parse (one caught mid-write) leaves `seen` empty so the next
     /// call reads again.
-    pub(crate) fn names_if_changed(&self, seen: &mut Option<NamesStamp>) -> std::io::Result<Option<Vec<String>>> {
+    pub(crate) fn names_if_changed(&self, seen: &mut Option<[crate::fs_stamp::Stamp; 2]>) -> std::io::Result<Option<Vec<String>>> {
         let ended = self.sessions_dir.join("ended");
-        let stamp = [&self.sessions_dir, &ended].map(|dir| {
-            fs::metadata(dir).ok().map(|meta| (meta.modified().ok(), meta.len()))
-        });
-        if seen.as_ref() == Some(&stamp) {
+        let stamp = crate::fs_stamp::settled(&self.sessions_dir).zip(crate::fs_stamp::settled(&ended))
+            .map(|(sessions, ended)| [sessions, ended]);
+        if stamp.is_some() && *seen == stamp {
             return Ok(None);
         }
         let mut complete = true;
@@ -534,7 +530,7 @@ impl SessionManager {
             Err(error) => return Err(error),
         }
         names.extend(self.ended_sessions()?.into_iter().map(|receipt| receipt.metadata.name));
-        *seen = complete.then_some(stamp);
+        *seen = stamp.filter(|_| complete);
         Ok(Some(names))
     }
 
@@ -1009,11 +1005,18 @@ mod tests {
         let manager = SessionManager::new();
         let mut seen = None;
         let names = |seen: &mut _| manager.names_if_changed(seen).unwrap().map(|mut names| { names.sort(); names });
+        // Only a directory older than the filesystem clock's tick is trusted.
+        let settle = || fs::File::open(&manager.sessions_dir).unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10)).unwrap();
         manager.save_metadata(&create_metadata("alpha", 1, "supervisor", &[], None, None, None)).unwrap();
         assert_eq!(names(&mut seen), Some(vec!["alpha".to_owned()]));
-        assert_eq!(names(&mut seen), None, "an unchanged directory is not reread");
+        assert_eq!(names(&mut seen), Some(vec!["alpha".to_owned()]), "a just-changed directory is reread");
+        settle();
+        assert_eq!(names(&mut seen), Some(vec!["alpha".to_owned()]));
+        assert_eq!(names(&mut seen), None, "a settled, unchanged directory is not reread");
         let torn = manager.sessions_dir.join("beta.json");
         fs::write(&torn, "{").unwrap();
+        settle();
         assert_eq!(names(&mut seen), Some(vec!["alpha".to_owned()]));
         assert_eq!(names(&mut seen), Some(vec!["alpha".to_owned()]), "a torn record is read again");
         let beta = create_metadata("beta", 1, "supervisor", &[], None, None, None);

@@ -2043,12 +2043,14 @@ fn execute_conflicts(args: &CloudConflictsArgs, cli: &Cli, cas_root: &Path) -> a
                     &conflict.discarded_row_json,
                 )
                 && row.local.status == cas_types::TaskStatus::Open
-                && crate::cloud::syncer::pull::parked_retarget_projection(
-                    &row.local, &row.rejected_remote,
-                ).is_some()
             {
-                println!("  Run cas cloud conflicts --accept-peer {} or cas cloud conflicts --keep-local {} as supervisor.",
-                    conflict.id, conflict.id);
+                use crate::cloud::syncer::pull::{parked_retarget_projection, peer_park_projection};
+                if parked_retarget_projection(&row.local, &row.rejected_remote).is_some() {
+                    println!("  Run cas cloud conflicts --accept-peer {} or cas cloud conflicts --keep-local {} as supervisor.",
+                        conflict.id, conflict.id);
+                } else if peer_park_projection(&row.local, &row.rejected_remote).is_some() {
+                    println!("  Run cas cloud conflicts --accept-peer {} as supervisor.", conflict.id);
+                }
             }
         }
     }
@@ -2060,7 +2062,8 @@ pub(crate) fn resolve_parked_retarget_conflict(
     cas_root: &Path, queue: &SyncQueue, id: i64, accept_peer: bool,
 ) -> anyhow::Result<()> {
     use crate::cloud::syncer::pull::{
-        TaskLifecycleConflict, parked_retarget_projection, verify_live_parked_source,
+        TaskLifecycleConflict, parked_retarget_projection, peer_park_projection,
+        verify_live_parked_source,
     };
 
     authenticated_task_sync_supervisor(cas_root)?;
@@ -2075,8 +2078,12 @@ pub(crate) fn resolve_parked_retarget_conflict(
         && current.status == cas_types::TaskStatus::Open
         && current.lifecycle_matches(&row.local),
         "Conflict #{id} no longer matches the local retargeted task");
-    let projected = parked_retarget_projection(&current, &row.rejected_remote)
-        .context("This conflict has no matching peer park for the retargeted delivery")?;
+    let projected = if accept_peer {
+        peer_park_projection(&current, &row.rejected_remote)
+    } else {
+        parked_retarget_projection(&current, &row.rejected_remote)
+    }
+    .context("This conflict has no matching peer park for the retargeted delivery")?;
     let (winner, decision) = if accept_peer {
         verify_live_parked_source(cas_root, &projected)?;
         anyhow::ensure!(store.update_from_sync(&projected, &current)?.is_some(),

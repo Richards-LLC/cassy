@@ -2706,9 +2706,12 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
     };
     let tip = "a".repeat(40);
 
-    for (peer_clock, lead_clock) in [
-        ("2026-12-07T10:33:20Z", "2026-12-07T10:33:52Z"),
-        ("2026-12-07T10:33:52Z", "2026-12-07T10:33:20Z"),
+    // The last case replays cas-7702: both rows record the start on the old
+    // target, and the lead's later write lands 52 s after the park.
+    for (peer_clock, lead_clock, started_elsewhere) in [
+        ("2026-12-07T10:33:20Z", "2026-12-07T10:33:52Z", false),
+        ("2026-12-07T10:33:52Z", "2026-12-07T10:33:20Z", false),
+        ("2026-12-07T10:33:20Z", "2026-12-07T10:34:12Z", true),
     ] {
         let mut peer = Task::new("cas-b3f4-delivery".into(), "parked on the peer".into());
         peer.origin_project = Some(project.into());
@@ -2725,8 +2728,25 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
         lead.updated_at = at(lead_clock);
         lead.deliverables.work_target = Some(target.clone());
         lead.deliverables.work_target_pinned = true;
+        if started_elsewhere {
+            let start = cas_types::FactoryBranchStart {
+                work_target: cas_types::WorkTarget {
+                    repo_selector: target.repo_selector.clone(),
+                    target_branch: "epic/retired".into(),
+                },
+                assignee: "quiet-finch".into(),
+                branch: "factory/quiet-finch".into(),
+                base_sha: "b".repeat(40),
+            };
+            peer.deliverables.factory_branch_start = Some(start.clone());
+            peer.deliverables.work_target = Some(target.clone());
+            peer.deliverables.work_target_pinned = true;
+            lead.deliverables.factory_branch_start = Some(start);
+        }
+        // The cas-7702 lead corrected the target hours before the park and
+        // wrote no note afterwards.
         lead.notes = proof_scope_fix_note(
-            lead.updated_at,
+            if started_elsewhere { at("2026-12-07T06:00:00Z") } else { lead.updated_at },
             &cas_types::Agent::new("lead-id".into(), "lead".into()),
             "Setting target to main before it parks.",
             "Target is main.",

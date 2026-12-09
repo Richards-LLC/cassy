@@ -37,6 +37,10 @@ case "$1 $2" in
     if [[ "$2" == repos/example/repo/actions/workflows/ci.yml/runs\?head_sha=* ]]; then
       # Every main commit built, unless FAKE_BUILT_AT names the only one that did.
       sha="${2#*head_sha=}"; sha="${sha%%&*}"
+      if [[ -n "${FAKE_MOVE_MAIN_IN:-}" && ! -f "$state/moved" ]]; then
+        touch "$state/moved"
+        git -C "$FAKE_MOVE_MAIN_IN" update-ref refs/heads/main "$(git -C "$FAKE_MOVE_MAIN_IN" commit-tree 'main^{tree}' -p main -m 'main moves after admission')"
+      fi
       [[ -n "${FAKE_BUILT_AT:-}" && "$sha" != "$FAKE_BUILT_AT" ]] || echo 4242
     elif [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
       jq -r "${!#}" <<<"{\"workflow_runs\": $(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')}"
@@ -249,6 +253,17 @@ status=0
 FAKE_BUILT_AT="$built" run "$tmp/unbuilt" --hotfix --notes "$tmp/notes.md" >"$tmp/unbuilt.log" 2>&1 || status=$?
 check '[[ "$status" != 0 ]] && grep -Fq "the latest that did is ${built:0:10}" "$tmp/unbuilt.log" && ! git -C "$tmp/unbuilt" show-ref --verify --quiet refs/heads/release/v9.99.1 && ! grep -Eq "^(pr|workflow) " "$FAKE_GH_LOG"' 'a main base with no built Fast Validation run is refused before anything is prepared, naming the latest that built'
 git -C "$tmp/origin.git" update-ref refs/heads/main "$built"
+
+# Main moves between the admission answer and the cut: the release rests on the
+# commit that was admitted, not on a main nobody asked about.
+fixture "$tmp/moves"
+admitted="$(git -C "$tmp/moves" rev-parse HEAD)"
+status=0
+FAKE_MOVE_MAIN_IN="$tmp/origin.git" run "$tmp/moves" --hotfix --notes "$tmp/notes.md" >"$tmp/moves.log" 2>&1 || status=$?
+moved="$(git -C "$tmp/origin.git" rev-parse main)"
+check '[[ "$status" == 0 && "$moved" != "$admitted" && "$(git -C "$tmp/moves" rev-parse release/v9.99.1^)" == "$admitted" ]] && ! git -C "$tmp/moves" merge-base --is-ancestor "$moved" release/v9.99.1' 'main moving after admission does not change what the release rests on'
+git -C "$tmp/origin.git" update-ref refs/heads/main "$admitted"
+git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.1
 
 # A prepared release branch keeps the main it was cut from, and that main alone
 # must have built. With nothing of its own it is merged up to the newest main

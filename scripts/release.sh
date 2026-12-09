@@ -318,10 +318,11 @@ lint_release_draft() {
         verify-deliveries "$remote/$base" --notes "$draft" --report "$release_input_report" >&2
 }
 
-# Steps 1-3 plus the commit. Prints the version prepared.
+# Steps 1-3 plus the commit. Prints the version prepared. It does not fetch: the
+# main commit require_validated_base admitted is the one $remote/$base still
+# names, so sync_with_base cannot merge a newer main nobody has validated.
 prepare() {
     local base_version version current prepared_commit drafts=() prepared_drafts=()
-    fetch_base
     base_version="$(version_at "$remote/$base")"
     [[ "$base_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "cannot read $base's version"
     version="$(next_version "$base_version")"

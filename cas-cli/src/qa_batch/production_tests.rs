@@ -640,6 +640,7 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     // An explicit receipt naming it with a still-pending rendered delivery owes it the same walk:
     // the pending delivery's candidate does not discharge it while its row stays unexercised.
     git(repo, &["checkout", "-qb", "factory/pending", &base]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
     std::fs::write(repo.join("hub-web/src/pending.html"), "<h1>Pending</h1>\n").unwrap();
     git(repo, &["add", "hub-web/src/pending.html"]);
     git(repo, &["commit", "-qm", "feat(cas-pending): pending panel"]);

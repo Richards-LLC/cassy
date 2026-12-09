@@ -2509,6 +2509,7 @@ pub fn invalidate_verification_dispatch_and_reopen_task_exact(
     );
     let _ = record_event_with_conn(&tx, &event);
     tx.commit()?;
+    crate::task_store::retire_merge_ci_retry(cas_dir, &task.id);
     Ok(dispatch)
 }
 

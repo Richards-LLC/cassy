@@ -366,6 +366,14 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 continue;
             }
         };
+        // A parked task that moved past this park needs no session, supervisor
+        // or gate release to retire its record, unless a landing is still owed.
+        if moved_on(root, &request).is_some()
+            && delivery_landed(root, &request).is_ok_and(|landed| !landed)
+        {
+            retire_if_unchanged(&path, &request);
+            continue;
+        }
         let successor = if request.session == session {
             None
         } else {
@@ -373,8 +381,11 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 Ok(Some(supervisor)) => Some(supervisor),
                 Ok(None) => {
                     // No live supervisor here can act on it, so nothing else
-                    // will ever clear a record its task has moved past.
-                    drop_if_obsolete(root, &path, &request);
+                    // will ever clear a record its task has moved past, even
+                    // one that owes a landing notice.
+                    if moved_on(root, &request).is_some() {
+                        retire_if_unchanged(&path, &request);
+                    }
                     continue;
                 }
                 Err(error) => {
@@ -398,7 +409,9 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
     }
     for (path, request, successor) in requests {
         let gate_released = released.get(&(request.repo.clone(), request.target.clone())) == Some(&true);
-        if request.gate_hold.is_some() && !gate_released && !expired(&request) {
+        if request.gate_hold.is_some() && !gate_released && !expired(&request)
+            && moved_on(root, &request).is_none()
+        {
             continue;
         }
         match attempt(root, &request, session, successor, gate_released).await {
@@ -427,16 +440,26 @@ fn retire_if_unchanged(path: &Path, request: &Retry) {
     }
 }
 
-/// Drop an unclaimed record whose parked task has moved on, without a merge or
-/// a notice. An unreadable or missing task keeps it for `attempt` to report.
-fn drop_if_obsolete(root: &Path, path: &Path, request: &Retry) {
-    let stale = request.unparked.is_none()
-        && crate::store::open_task_store(root).ok()
-            .and_then(|tasks| tasks.get(&request.task).ok())
-            .is_some_and(|task| obsolete(&task, request));
-    if stale {
-        retire_if_unchanged(path, request);
-    }
+/// The task behind a parked request once it has moved past that park. An
+/// unreadable or missing task is not moved on; `attempt` reports it.
+fn moved_on(root: &Path, request: &Retry) -> Option<cas_types::Task> {
+    if request.unparked.is_some() { return None; }
+    let task = crate::store::open_task_store(root).ok()?.get(&request.task).ok()?;
+    obsolete(&task, request).then_some(task)
+}
+
+/// Whether this park's merge already landed, so its supervisor is owed a notice.
+fn delivery_landed(root: &Path, request: &Retry) -> Result<bool> {
+    Ok(cas_store::get_latest_worker_delivery(root, &request.task)?
+        .is_some_and(|(receipt, transaction)| {
+            receipt.commit_sha == request.sha
+                && matches!(
+                    transaction.state,
+                    cas_types::WorkerDeliveryState::Merged
+                        | cas_types::WorkerDeliveryState::CloseReady
+                        | cas_types::WorkerDeliveryState::Delivered
+                )
+        }))
 }
 
 /// Remember which cancelled checks the replacement covers. False when a newer
@@ -610,16 +633,7 @@ async fn attempt(
             landing_notice(root, request, &supervisor)?;
             return Ok(true);
         }
-        if let Some((receipt, transaction)) =
-            cas_store::get_latest_worker_delivery(root, &request.task)?
-            && receipt.commit_sha == request.sha
-            && matches!(
-                transaction.state,
-                cas_types::WorkerDeliveryState::Merged
-                    | cas_types::WorkerDeliveryState::CloseReady
-                    | cas_types::WorkerDeliveryState::Delivered
-            )
-        {
+        if delivery_landed(root, request)? {
             landing_notice(root, request, &supervisor)?;
             return Ok(true);
         }

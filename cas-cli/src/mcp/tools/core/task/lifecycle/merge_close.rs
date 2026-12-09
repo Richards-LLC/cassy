@@ -20,9 +20,6 @@ pub(crate) fn no_delivery_close_hold<'a>(notes: &'a str, dispatch_id: &str) -> O
     notes.lines().rev().find_map(|line| line.split_once(marker.as_str()).map(|(_, reason)| reason.trim()))
 }
 
-/// cas-42bd: a saved no-code close keeps its claim across the takeovers the
-/// lease store itself allows: the requesting session, a sub-agent it spawned, or
-/// its same-name respawn. Any other holder owns a different claim.
 fn claim_in_close_lineage(
     agents: &dyn cas_store::AgentStore, holder: &str, requester: &str, assignee: Option<&str>,
 ) -> bool {
@@ -622,8 +619,6 @@ impl CasCore {
         if let Err(error) = store.append_note(task_id, &note) {
             tracing::warn!(%task_id, %error, "held no-delivery close reason not recorded");
         }
-        // cas-42bd: a daemon-recorded verdict has no caller to tell, and the
-        // worker may be gone. Wake the supervisor once instead of waiting for a stall.
         let wake = match (store.get(task_id), cas_store::get_verification_dispatch(&self.cas_root, dispatch_id)) {
             (Ok(task), Ok(dispatch)) => match super::supervisor_push::queue_approved_verification_close_recovery(&self.cas_root, &task, &dispatch) {
                 Ok(super::supervisor_push::ApprovedCloseRecovery::Queued) => " Supervisor woken: approved, close stranded.".to_string(),

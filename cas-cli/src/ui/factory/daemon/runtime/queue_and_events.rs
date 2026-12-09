@@ -978,19 +978,17 @@ fn spawn_queue_reset_report(
 /// an anomaly worth reporting — most often a request enqueued against a
 /// different factory session than the one the daemon is running.
 ///
-/// `reported` holds request ids already surfaced, so a stalled row is reported
-/// once rather than on every tick.
+/// Not deduplicated: a row reported at 60 s still has to reach the 24 h orphan
+/// check, so the caller suppresses repeat notices and not the row.
 pub(super) fn stalled_spawn_requests<'a>(
     pending: &'a [cas_store::SpawnRequest],
     now: chrono::DateTime<chrono::Utc>,
     min_age: chrono::Duration,
-    reported: &std::collections::HashSet<i64>,
 ) -> Vec<&'a cas_store::SpawnRequest> {
     pending
         .iter()
         .filter(|request| {
-            !reported.contains(&request.id)
-                && request.processed_at.is_none()
+            request.processed_at.is_none()
                 && now.signed_duration_since(request.created_at) >= min_age
         })
         .collect()
@@ -20353,7 +20351,7 @@ mod tests {
     }
 
     #[test]
-    fn stalled_queue_rows_are_reported_once() {
+    fn only_rows_past_the_stall_budget_are_stalled() {
         let now = chrono::Utc::now();
         let row = |id: i64, session: Option<&str>, age_secs: i64| cas_store::SpawnRequest {
             id,
@@ -20375,10 +20373,8 @@ mod tests {
             row(2, Some("woodworking-silent-cheetah-22"), 2),
             row(3, None, 900),
         ];
-        let mut reported = HashSet::new();
-
         let stalled: Vec<i64> =
-            stalled_spawn_requests(&pending, now, chrono::Duration::seconds(60), &reported)
+            stalled_spawn_requests(&pending, now, chrono::Duration::seconds(60))
                 .iter()
                 .map(|r| r.id)
                 .collect();
@@ -20386,13 +20382,6 @@ mod tests {
             stalled,
             vec![1, 3],
             "only rows older than the stall budget are anomalies"
-        );
-
-        reported.extend(stalled);
-        assert!(
-            stalled_spawn_requests(&pending, now, chrono::Duration::seconds(60), &reported)
-                .is_empty(),
-            "each stalled request must be reported once, not every tick"
         );
     }
 

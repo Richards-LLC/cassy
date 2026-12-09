@@ -2767,6 +2767,52 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
     }
 }
 
+/// cas-095a: two stores hold the same parked source and both saw retarget B.
+/// One retargets to C in the same minute while the other appends an unrelated
+/// note afterward. The later row clock must not pick B over C on either store.
+#[test]
+fn parked_retarget_in_one_minute_survives_a_later_unrelated_note_cas_095a() {
+    use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note};
+    use cas_types::{Agent, WorkTarget};
+    let at = |value: &str| {
+        chrono::DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&chrono::Utc)
+    };
+    let target = |branch: &str| WorkTarget {
+        repo_selector: "project:replay".into(),
+        target_branch: branch.into(),
+    };
+    let lead = Agent::new("lead-id".into(), "lead".into());
+    let correction = |stamp: &str, branch: &str| {
+        proof_scope_fix_note(
+            at(stamp),
+            &lead,
+            "Retarget.",
+            &format!("Work target is now project:replay @ {branch}."),
+        )
+    };
+    let mut base = Task::new("cas-095a-replay".into(), "parked".into());
+    base.assignee = Some("worker".into());
+    base.status = TaskStatus::AwaitingMerge;
+    base.deliverables.record_park(Some("factory/worker"), Some("a".repeat(40).as_str()), None);
+    base.updated_at = at("2026-12-09T10:00:00Z");
+    base.notes = parked_note(base.updated_at, "MERGE REQUIRED");
+    base.notes.push_str(&format!("\n\n{}", correction("2026-12-09T10:05:10Z", "epic/b")));
+    base.deliverables.work_target = Some(target("epic/b"));
+
+    let mut retargeted = base.clone();
+    retargeted.updated_at = at("2026-12-09T10:05:20Z");
+    retargeted.deliverables.work_target = Some(target("epic/c"));
+    retargeted.notes.push_str(&format!("\n\n{}", correction("2026-12-09T10:05:20Z", "epic/c")));
+    let mut noted = base.clone();
+    noted.updated_at = at("2026-12-09T10:05:50Z");
+    noted.notes.push_str("\n\n[2026-12-09 10:05] 📝 PROGRESS unrelated bookkeeping");
+
+    for (local, peer) in [(&noted, &retargeted), (&retargeted, &noted)] {
+        let projected = crate::cloud::syncer::pull::parked_retarget_projection(local, peer).unwrap();
+        assert_eq!(projected.deliverables.work_target, Some(target("epic/c")));
+    }
+}
+
 #[tokio::test]
 async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     use crate::mcp::tools::core::task::audit::{parked_note, reopen_note};

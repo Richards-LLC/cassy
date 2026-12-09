@@ -1768,8 +1768,16 @@ fn target_correction_note(task: &Task) -> Option<(DateTime<Utc>, &str)> {
     cas_store::task_note_markers::note_blocks(&task.notes).into_iter().rev().find_map(|block| {
         let (at, event) = lifecycle_audit_note(block)?;
         let decision = event.strip_prefix(audit::PROOF_SCOPE_FIX)?;
-        decision.ends_with(&ending).then_some((at, block.trim()))
+        decision.ends_with(&ending).then_some((exact_correction_time(decision).unwrap_or(at), block.trim()))
     })
+}
+
+/// A note's own stamp has minute precision; new corrections also record their
+/// exact instant. Older notes have no marker and keep the minute stamp.
+fn exact_correction_time(decision: &str) -> Option<DateTime<Utc>> {
+    let (_, reason) = decision.split_once("): ")?;
+    let (stamp, _) = reason.strip_prefix(audit::PROOF_SCOPE_FIX_AT)?.split_once(']')?;
+    Some(DateTime::parse_from_rfc3339(stamp).ok()?.with_timezone(&Utc))
 }
 
 pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Task> {

@@ -1319,8 +1319,7 @@ async fn cas_4d67_double_retarget_to_fresh_origin_only_epic_still_requires_merge
         "target_branch":"epic/new-short-name", "reason":"Move parked delivery after release"
     })).await;
     assert!(first_fix.contains("Corrected proof scope"), "{first_fix}");
-    set_test_agent_role(&root, AgentRole::Worker);
-    unified_task(&service, serde_json::json!({"action":"start","id":id})).await;
+    assert_eq!(store.get(&id).unwrap().status, TaskStatus::AwaitingMerge);
     let target = "epic/new-generated-name";
     git(repo, &["push", "-q", "origin", &format!("{base}:refs/heads/{target}")]);
     assert!(!Command::new("git").args(["show-ref", "--verify", &format!("refs/heads/{target}")])
@@ -1333,8 +1332,8 @@ async fn cas_4d67_double_retarget_to_fresh_origin_only_epic_still_requires_merge
         "target_branch":target, "reason":"Correct epic-generated target name"
     })).await;
     assert!(second_fix.contains("Corrected proof scope"), "{second_fix}");
+    assert_eq!(store.get(&id).unwrap().status, TaskStatus::AwaitingMerge);
     set_test_agent_role(&root, AgentRole::Worker);
-    unified_task(&service, serde_json::json!({"action":"start","id":id})).await;
     #[cfg(unix)]
     let notice_socket = {
         use std::io::Write;

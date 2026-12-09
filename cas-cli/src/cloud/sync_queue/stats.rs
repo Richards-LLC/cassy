@@ -244,6 +244,30 @@ impl SyncQueue {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    pub(crate) fn task_lifecycle_conflict(&self, id: i64) -> Result<Option<String>, CasError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT discarded_row_json FROM sync_conflicts AS candidate
+             WHERE id = ?1 AND entity_type = 'task' AND strategy = 'task_lifecycle_guard'
+               AND id = (SELECT MAX(id) FROM sync_conflicts WHERE entity_type = 'task'
+                 AND entity_id = candidate.entity_id AND strategy IN (
+                    'task_lifecycle_guard', 'parked_retarget_keep_local', 'parked_retarget_accept_peer'))",
+            [id],
+            |row| row.get(0),
+        ).optional()?)
+    }
+
+    pub(crate) fn kept_parked_retarget(&self, id: &str) -> Result<Option<String>, CasError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT discarded_row_json FROM sync_conflicts WHERE entity_type = 'task'
+             AND entity_id = ?1 AND strategy = 'parked_retarget_keep_local'
+             ORDER BY id DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        ).optional()?)
+    }
+
     /// Latest lifecycle guard per task, without a recent-history limit that
     /// could hide a still-protected delivery behind unrelated conflicts.
     pub(crate) fn latest_task_lifecycle_conflicts(&self) -> Result<Vec<(String, String)>, CasError> {

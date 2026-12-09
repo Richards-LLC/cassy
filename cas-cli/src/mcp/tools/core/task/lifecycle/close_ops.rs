@@ -15424,6 +15424,15 @@ fn anchored_delivery_content_gate_unbounded(
                     with_ledger(note)
                 )));
             }
+            // cas-0424: a path whose delivered patch still reverse-applies on
+            // the target kept its effect, whatever a later merge added beside it.
+            let (standing, paths) = delivered_patch_stands_on_target(repo_path, anchor, parent_branch, paths);
+            if paths.is_empty() {
+                return Some(MergeStateGateOutcome::ProceedWithNote(format!(
+                    "DECISION: delivery content accepted for task {task_id}: {}.",
+                    with_ledger(format!("the delivered patch reverse-applies on {parent_branch} for {}", standing.join(", ")))
+                )));
+            }
             let (artifact_note, paths) = without_regenerated_artifacts(repo_path, paths);
             match validated_delivery_drop_review(
                 repo_path,
@@ -21445,6 +21454,7 @@ fn reanchored_delivery_content_in_parent(
             &delivery_parent,
             anchor,
             &integration,
+            &[],
         )
         .ok()?
         {
@@ -25721,6 +25731,7 @@ fn reverse_delivery_patch_applies_to_tree(
     delivery_parent: &str,
     delivery_commit: &str,
     target_tree: &str,
+    only_paths: &[&str],
 ) -> Result<bool, String> {
     use std::process::Command;
 
@@ -25750,6 +25761,7 @@ fn reverse_delivery_patch_applies_to_tree(
         delivery_commit,
         "--",
     ]);
+    patch_command.args(only_paths);
     let patch = patch_command
         .current_dir(repo_path)
         .measurement_output()
@@ -25780,6 +25792,59 @@ fn reverse_delivery_patch_applies_to_tree(
         .measurement_status()
         .map(|status| status.success())
         .map_err(|error| format!("failed to verify the delivery patch: {error}"))
+}
+
+/// cas-0424: split G-56's dropped paths into those whose delivered patch still
+/// reverse-applies on the target (`stand`) and the rest (still dropped).
+///
+/// The per-commit walk judges a path a target-sync merge also touched one task
+/// commit at a time, so a later merge that only extended the file beside the
+/// task's hunks reads as a drop. The delivery's own effect is the anchor's diff
+/// against its delivery base, and Git reverse-applies that on the target tree.
+/// Only a lane merged into the target by a merge commit qualifies (a
+/// fast-forwarded anchor's base is its own parent, not the lane). The patch
+/// must be non-empty and keep its modes, the path must not have been deleted
+/// after the anchor, and the lane must carry no revert commit for it, so the
+/// reverted-delivery fences keep their verdict. Any failure to prove leaves
+/// the path dropped.
+fn delivered_patch_stands_on_target(
+    repo_path: &std::path::Path,
+    anchor: &str,
+    parent_branch: &str,
+    paths: Vec<String>,
+) -> (Vec<String>, Vec<String>) {
+    let Some(target) = in_parent_target(repo_path, anchor, parent_branch)
+        .and_then(|target| resolve_branch_sha(repo_path, &target))
+    else {
+        return (Vec::new(), paths);
+    };
+    let Some(base) = (crate::qa_evidence::receipt_on_first_parent(repo_path, anchor, &target)
+        == Some(false))
+    .then(|| DeliveryIdentity::measure(repo_path, anchor, &target, None))
+    .flatten()
+    .map(|identity| identity.base) else {
+        return (Vec::new(), paths);
+    };
+    let anchor = resolve_branch_sha(repo_path, &format!("{anchor}^{{commit}}"))
+        .unwrap_or_else(|| anchor.to_string());
+    let log = |range: String, flags: &[&str], path: &str| {
+        let mut args = vec!["log", "--full-history", "--no-renames"];
+        args.extend_from_slice(flags);
+        args.extend([range.as_str(), "--", path]);
+        crate::git_evidence::git_text(repo_path, &args)
+    };
+    paths.into_iter().partition(|path| {
+        reverse_delivery_patch_applies_to_tree(repo_path, &base, &anchor, &target, &[path.as_str()])
+            == Ok(true)
+            && crate::delivery_identity::mode_effect_stands(
+                repo_path, &base, &anchor, &target, path, path,
+            ) == Ok(true)
+            && log(format!("{anchor}..{target}"), &["--diff-filter=D", "--format=%H", "-1"], path)
+                .is_some_and(|deleted| deleted.is_empty())
+            && log(format!("{base}..{anchor}"), &["--format=%B%x1e"], path).is_some_and(|messages| {
+                !messages.split('\x1e').any(delivery_evolution::is_revert_message)
+            })
+    })
 }
 
 fn commit_changes_path(
@@ -38408,6 +38473,109 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         assert!(message.contains("main.ts"), "{message}");
         assert!(message.contains("`export const keep = 1;`"), "{message}");
     }
+
+    /// cas-0424 fixture, the cas-5459 shape: a lane rewrites `merge.txt` in two
+    /// task commits (the second takes the first's replaced line back to its
+    /// base text), then syncs `main`, whose own commit also touched the file,
+    /// so a sync merge changed the path. Returns the repo on `main` and the
+    /// lane's tip.
+    fn lane_rewrote_file_then_synced_main() -> (TempDir, String) {
+        let dir = init_factory_repo("worker");
+        let p = dir.path();
+        let edit = |changes: &[(&str, &str)], message: &str| {
+            let mut text = std::fs::read_to_string(p.join("merge.txt")).unwrap();
+            for (from, to) in changes {
+                assert!(text.contains(from), "{from:?} missing from merge.txt");
+                text = text.replacen(from, to, 1);
+            }
+            std::fs::write(p.join("merge.txt"), text).unwrap();
+            git(p, &["commit", "-q", "-a", "-m", message]);
+        };
+        git(p, &["checkout", "-q", "main"]);
+        std::fs::write(
+            p.join("merge.txt"),
+            "struct Receipt {\n    kind: Kind,\n}\n\nfn finish() {\n    if interrupted {\n        result = interrupted();\n    } else if let Some(q) = &queued\n        && record(root, q)\n    {\n        result = Ok(answer(q));\n    }\n    done();\n}\n\nfn tail() {\n    end();\n}\n",
+        )
+        .unwrap();
+        git(p, &["add", "merge.txt"]);
+        git(p, &["commit", "-q", "-m", "seed merge.txt"]);
+        git(p, &["checkout", "-q", "-B", "factory/worker", "main"]);
+        edit(
+            &[
+                ("    kind: Kind,\n}", "    kind: Kind,\n    allow: bool,\n}"),
+                ("&& record(root, q)", "&& record(root, q, allow)"),
+            ],
+            "feat(cas-test1): carry allow through the receipt",
+        );
+        edit(
+            &[
+                ("&& record(root, q, allow)", "&& record(root, q)"),
+                ("    if interrupted {", "    let held = queued.is_some();\n    if interrupted {"),
+            ],
+            "fix(cas-test1): hold on the verdict instead",
+        );
+        git(p, &["checkout", "-q", "main"]);
+        edit(&[("    end();\n", "    end();\n    flush();\n")], "fix(cas-other): flush at the end");
+        git(p, &["checkout", "-q", "factory/worker"]);
+        git(p, &["merge", "-q", "--no-ff", "main", "-m", "sync main (cas-test1)"]);
+        let anchor = rev_parse_local(p, "HEAD");
+        git(p, &["checkout", "-q", "main"]);
+        (dir, anchor)
+    }
+
+    /// cas-0424: a commit that landed on `main` after the lane's last sync,
+    /// and only added a line beside the delivered hunks, left every delivered
+    /// line in place. The anchor's own patch still reverse-applies on the
+    /// target, so G-56 must not call the file dropped (cas-5459, cas-30c2).
+    #[test]
+    fn a_later_merge_that_only_extended_a_delivered_file_is_not_a_drop_cas_0424() {
+        let (dir, anchor) = lane_rewrote_file_then_synced_main();
+        let p = dir.path();
+        std::fs::write(
+            p.join("merge.txt"),
+            std::fs::read_to_string(p.join("merge.txt"))
+                .unwrap()
+                .replacen("        result = Ok(answer(q));\n", "        result = Ok(answer(q));\n        notify(q);\n", 1),
+        )
+        .unwrap();
+        git(p, &["commit", "-q", "-a", "-m", "fix(cas-later): notify once queued"]);
+        git(p, &["merge", "-q", "--no-ff", "factory/worker", "-m", "Merge branch 'factory/worker'"]);
+        let mut task = worker_task("worker");
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        match run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p) {
+            MergeStateGateOutcome::Proceed | MergeStateGateOutcome::ProceedWithNote(_) => {}
+            other => panic!("a delivered file a later merge only extended is not dropped: {other:?}"),
+        }
+    }
+
+    /// cas-0424: the same delivery whose hunk the target then really reverted
+    /// no longer reverse-applies, so G-56 still names the file.
+    #[test]
+    fn a_delivered_hunk_the_target_reverted_still_rejects_cas_0424() {
+        let (dir, anchor) = lane_rewrote_file_then_synced_main();
+        let p = dir.path();
+        git(p, &["merge", "-q", "--no-ff", "factory/worker", "-m", "Merge branch 'factory/worker'"]);
+        std::fs::write(
+            p.join("merge.txt"),
+            std::fs::read_to_string(p.join("merge.txt"))
+                .unwrap()
+                .replacen("    let held = queued.is_some();\n", "", 1),
+        )
+        .unwrap();
+        git(p, &["commit", "-q", "-a", "-m", "chore: drop the held flag"]);
+        let mut task = worker_task("worker");
+        task.status = TaskStatus::AwaitingMerge;
+        task.deliverables.factory_branch_anchor = Some(anchor);
+        let MergeStateGateOutcome::Reject(message) =
+            run_factory_branch_merge_gate(&task, &base_req(&task.id), "main", p)
+        else {
+            panic!("a delivered hunk the target reverted must still be rejected");
+        };
+        assert!(message.contains("DELIVERY CONTENT DROPPED"), "{message}");
+        assert!(message.contains("merge.txt"), "{message}");
+    }
+
     /// A target-sync merge with no task-attributed content must remain
     /// fail-closed; the presence of a merge commit alone is not delivery.
     #[test]

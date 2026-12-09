@@ -538,7 +538,7 @@ impl ReviewedDelivery {
         // Prove the complete reviewed patch at that immutable landing. Later
         // ordinary edits to the same lines do not undo a legitimate delivery.
         // A private index keeps HEAD, the worktree and the real index untouched.
-        reverse_delivery_patch_applies_to_tree(repo, &base, &candidate.source_sha, &landing)
+        reverse_delivery_patch_applies_to_tree(repo, &base, &candidate.source_sha, &landing, &[])
             .unwrap_or(false)
     }
 

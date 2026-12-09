@@ -115,6 +115,7 @@ fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
     let counts = || THREAD_COUNTS.with(std::cell::Cell::get);
     let before = counts();
     let start = 1_800_000_000;
+    env.set("CAS_TEST_GH_BUDGET_NOW", start.to_string());
     sampler.sample(start);
     assert!(
         doctor_text(&sampler.state, start)
@@ -126,21 +127,60 @@ fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
         "rate_limit",
         br#"{"resources":{"core":{"limit":5000,"remaining":0,"reset":1800003600}}}"#,
     );
-    sampler.sample(start + 60);
-    assert!(sampler.state.github_core_known);
-    assert!(sampler.state.episodes.contains_key("GitHub core API"));
+    let cache = std::fs::read_dir(dirs::home_dir().unwrap().join(".cas/gh-cache"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::File::options()
+        .write(true)
+        .open(&cache)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(601)))
+        .unwrap();
+    let mut alerts = Vec::new();
+    for minute in 0..=11 {
+        let now = start + minute * 60;
+        env.set("CAS_TEST_GH_BUDGET_NOW", now.to_string());
+        for (metric, episode) in sampler.sample(now) {
+            if metric == "GitHub core API" {
+                alerts.push((minute, episode));
+            }
+        }
+        assert!(sampler.state.github_core_known);
+        assert!(sampler.state.episodes.contains_key("GitHub core API"));
+    }
+    assert_eq!(alerts.len(), 1, "{alerts:?}");
+    assert_eq!((alerts[0].0, alerts[0].1.since), (10, start));
 
     crate::gh_budget::invalidate("rate_limit");
-    sampler.sample(start + 120);
+    sampler.sample(start + 12 * 60);
     assert!(!sampler.state.github_core_known);
-    assert!(!sampler.state.episodes.contains_key("GitHub core API"));
+    assert!(sampler.state.episodes["GitHub core API"].alerted);
     assert!(
-        doctor_text(&sampler.state, start + 120)
+        doctor_text(&sampler.state, start + 12 * 60)
             .1
             .contains("GitHub core API unknown")
     );
+    crate::gh_budget::remember(
+        "rate_limit",
+        br#"{"resources":{"core":{"limit":5000,"remaining":0,"reset":1800003600}}}"#,
+    );
+    env.set("CAS_TEST_GH_BUDGET_NOW", (start + 3600).to_string());
+    assert!(sampler.sample(start + 3600).iter().all(|(metric, _)| metric != "GitHub core API"));
+    assert!(!sampler.state.github_core_known);
+    assert!(sampler.state.episodes["GitHub core API"].alerted);
+
+    crate::gh_budget::remember(
+        "rate_limit",
+        br#"{"resources":{"core":{"limit":5000,"remaining":5000,"reset":1800007200}}}"#,
+    );
+    sampler.sample(start + 3660);
+    assert!(sampler.state.github_core_known);
+    assert!(!sampler.state.episodes.contains_key("GitHub core API"));
     let after = counts();
-    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 3));
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 16));
     assert_eq!(
         crate::gh_budget::usage(Duration::from_secs(3600), 0).total,
         0

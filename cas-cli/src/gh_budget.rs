@@ -305,7 +305,19 @@ pub(crate) fn read_core_budget() -> Option<CoreBudget> {
 }
 
 pub(crate) fn remembered_core_budget() -> Option<CoreBudget> {
-    parse_core_budget(&remembered(RATE_LIMIT_KEY, Duration::from_secs(600))?)
+    #[cfg(test)]
+    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        return None;
+    }
+    let path = cas_home()?.join("gh-cache").join(format!("{}.json", cache_name(RATE_LIMIT_KEY)));
+    let modified = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()?;
+    let core = parse_core_budget(&std::fs::read(path).ok()?)?;
+    let valid = if core.remaining < crate::footprint_budget::GH_CORE_REMAINING_FLOOR {
+        now_secs() < core.reset
+    } else {
+        modified.elapsed().ok()? < Duration::from_secs(600)
+    };
+    valid.then_some(core)
 }
 
 /// Which of GitHub's limits answered a call.

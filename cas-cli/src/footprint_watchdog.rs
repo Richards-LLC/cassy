@@ -265,14 +265,15 @@ pub(crate) struct State {
 
 impl State {
     /// Track this sample's over-budget metrics; returns the alerts now due.
-    /// A metric absent from `over` has recovered and its episode ends.
     pub(crate) fn observe(&mut self, now: u64, over: Vec<Reading>) -> Vec<(String, Episode)> {
         self.sampled_at = now;
         let over: BTreeMap<String, Reading> = over
             .into_iter()
             .map(|reading| (reading.metric.to_string(), reading))
             .collect();
-        self.episodes.retain(|metric, _| over.contains_key(metric));
+        self.episodes.retain(|metric, _| {
+            over.contains_key(metric) || (metric == "GitHub core API" && !self.github_core_known)
+        });
         let mut due = Vec::new();
         for (metric, reading) in over {
             let episode = self

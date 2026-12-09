@@ -132,8 +132,6 @@ fn stdin_script_spawns_workers(command: &str, cwd: &Path) -> bool {
     })
 }
 
-/// A redirect operand put in front of a heredoc's `<<` to find the statement
-/// that reads it. It is not a command word, so `<<'EOF' ssh ...` stays ssh.
 const CONSUMER: &str = "__heredoc_consumer__";
 
 /// The statements that run ssh, and the pipeline stages feeding them.

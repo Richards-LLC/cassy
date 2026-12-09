@@ -4094,9 +4094,6 @@ pub(super) fn shell_statement_arguments_with_pipes(command: &str) -> (Vec<Vec<St
     shell_statement_arguments_projection(command, false)
 }
 
-/// `shell_statement_arguments_with_pipes`, with each statement's redirect
-/// operands (files, heredoc delimiters) kept after its arguments: the
-/// executable is still the first word, and the files it reads stay visible.
 pub(super) fn shell_statement_arguments_and_redirects_with_pipes(
     command: &str,
 ) -> (Vec<Vec<String>>, Vec<bool>) {
@@ -4110,9 +4107,7 @@ fn shell_statement_arguments_projection(
     let command = shell_command_without_heredoc_bodies(command);
     let (tokens, _) = factory_shell_tokens_for_projection(&command, ShellProjection::Arguments);
     let mut tokens = tokens.into_iter().peekable();
-    let mut arguments = Vec::new();
-    // Kept redirect operands wait here for the end of their statement.
-    let mut redirects = Vec::new();
+    let mut arguments: Vec<(ShellToken, bool)> = Vec::new();
     while let Some(token) = tokens.next() {
         // Bash's combined stdout/stderr redirect starts with `&>`.
         if token == ShellToken::Operator('&') && tokens.peek() == Some(&ShellToken::Operator('>')) {
@@ -4130,48 +4125,59 @@ fn shell_statement_arguments_projection(
             if matches!(tokens.peek(), Some(ShellToken::Word(_))) {
                 let operand = tokens.next();
                 if keep_redirects {
-                    redirects.extend(operand);
+                    arguments.extend(operand.map(|operand| (operand, true)));
                 }
             }
             continue;
         }
-        if matches!(token, ShellToken::Operator(';' | '|' | '&' | ')')) {
-            arguments.append(&mut redirects);
-        }
-        arguments.push(token);
+        arguments.push((token, false));
     }
-    arguments.append(&mut redirects);
-    shell_statements_with_pipes(arguments)
+    shell_statements_with_redirect_operands(arguments)
 }
 
 /// Statements plus, for each, whether a single `|` (not `||`) feeds it.
 /// Grouping tokens between the pipe and the statement (`| (`) still count.
 fn shell_statements_with_pipes(tokens: Vec<ShellToken>) -> (Vec<Vec<String>>, Vec<bool>) {
+    shell_statements_with_redirect_operands(tokens.into_iter().map(|token| (token, false)).collect())
+}
+
+fn shell_statements_with_redirect_operands(
+    tokens: Vec<(ShellToken, bool)>,
+) -> (Vec<Vec<String>>, Vec<bool>) {
     let mut statements = Vec::new();
     let mut piped = Vec::new();
     let mut words: Vec<String> = Vec::new();
+    let mut operands: Vec<String> = Vec::new();
     let mut separators = String::new();
     let mut words_piped = false;
     // One entry per open `(`: the enclosing statement an argument
     // substitution returns to, or `None` when `)` starts a new statement.
-    let mut open: Vec<Option<(Vec<String>, bool)>> = Vec::new();
-    for token in tokens {
+    let mut open: Vec<Option<(Vec<String>, Vec<String>, bool)>> = Vec::new();
+    for (token, operand) in tokens {
         match token {
             ShellToken::Word(word) => {
-                if words.is_empty() {
+                if words.is_empty() && operands.is_empty() {
                     words_piped = separators.contains('|') && separators != "||";
                 }
                 separators.clear();
-                words.push(word);
+                if operand {
+                    operands.push(word);
+                } else {
+                    words.push(word);
+                }
             }
             ShellToken::Operator('(') => {
                 let argument_substitution = words.last().is_some_and(|word| word.ends_with('$'))
                     && unwrapped_command_index(&words).is_some_and(|index| index + 1 < words.len());
                 if argument_substitution {
-                    open.push(Some((std::mem::take(&mut words), words_piped)));
+                    open.push(Some((
+                        std::mem::take(&mut words),
+                        std::mem::take(&mut operands),
+                        words_piped,
+                    )));
                 } else {
-                    if !words.is_empty() {
-                        statements.push(std::mem::take(&mut words));
+                    if let Some(statement) = take_statement(&mut words, &mut operands) {
+                        statements.push(statement);
                         piped.push(words_piped);
                     }
                     open.push(None);
@@ -4179,19 +4185,20 @@ fn shell_statements_with_pipes(tokens: Vec<ShellToken>) -> (Vec<Vec<String>>, Ve
                 separators.push('(');
             }
             ShellToken::Operator(')') => {
-                if !words.is_empty() {
-                    statements.push(std::mem::take(&mut words));
+                if let Some(statement) = take_statement(&mut words, &mut operands) {
+                    statements.push(statement);
                     piped.push(words_piped);
                 }
-                if let Some(Some((enclosing, enclosing_piped))) = open.pop() {
+                if let Some(Some((enclosing, enclosing_operands, enclosing_piped))) = open.pop() {
                     words = enclosing;
+                    operands = enclosing_operands;
                     words_piped = enclosing_piped;
                 }
                 separators.push(')');
             }
             ShellToken::Operator(operator @ (';' | '|' | '&')) => {
-                if !words.is_empty() {
-                    statements.push(std::mem::take(&mut words));
+                if let Some(statement) = take_statement(&mut words, &mut operands) {
+                    statements.push(statement);
                     piped.push(words_piped);
                 }
                 separators.push(operator);
@@ -4199,18 +4206,26 @@ fn shell_statements_with_pipes(tokens: Vec<ShellToken>) -> (Vec<Vec<String>>, Ve
             ShellToken::Operator(_) => {}
         }
     }
-    if !words.is_empty() {
-        statements.push(words);
+    if let Some(statement) = take_statement(&mut words, &mut operands) {
+        statements.push(statement);
         piped.push(words_piped);
     }
     // An unclosed argument substitution still reports its enclosing words.
-    for (enclosing, enclosing_piped) in open.into_iter().flatten().rev() {
-        if !enclosing.is_empty() {
-            statements.push(enclosing);
+    for (mut enclosing, mut enclosing_operands, enclosing_piped) in open.into_iter().flatten().rev() {
+        if let Some(statement) = take_statement(&mut enclosing, &mut enclosing_operands) {
+            statements.push(statement);
             piped.push(enclosing_piped);
         }
     }
     (statements, piped)
+}
+
+fn take_statement(words: &mut Vec<String>, operands: &mut Vec<String>) -> Option<Vec<String>> {
+    (!words.is_empty() || !operands.is_empty()).then(|| {
+        let mut statement = std::mem::take(words);
+        statement.append(operands);
+        statement
+    })
 }
 
 pub(super) fn shell_word_basename(word: &str) -> &str {

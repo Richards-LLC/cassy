@@ -70,100 +70,23 @@ fn runs_stdin_python(remote: &str) -> bool {
         })
 }
 
-/// What the remote interpreter reads from stdin: the ssh statements (also
-/// inside `bash -c '...'`, which hands its own stdin to the ssh), the pipeline
-/// stages and heredocs that feed them, and any other statement or heredoc that
-/// names a `.py` file they read (the generator that writes it). Local code the
-/// remote never reads is not judged. Every `.py` file that text names is read
-/// from the current directory or a `cd` target; a file that does not exist yet
-/// or cannot be read is not judged.
 fn stdin_script_spawns_workers(command: &str, cwd: &Path) -> bool {
-    let (statements, piped) = shell_statement_arguments_and_redirects_with_pipes(command);
-    let feeding = feeding_statements(&statements, &piped);
-    let texts: Vec<String> = statements.iter().map(|words| words.join(" ")).collect();
-    let read: Vec<&str> = texts
-        .iter()
-        .zip(&feeding)
-        .filter(|(_, feeding)| **feeding)
-        .flat_map(|(text, _)| script_names(text))
-        .collect();
-    let linked = |text: &str| read.iter().any(|name| text.contains(*name));
-    let mut units: Vec<&str> = texts
-        .iter()
-        .zip(&feeding)
-        .filter(|(text, feeding)| **feeding || linked(text.as_str()))
-        .map(|(text, _)| text.as_str())
-        .collect();
-    // A heredoc belongs to the statement its `<<` is in, not to its line.
-    for heredoc in shell_heredocs(command) {
-        let at = heredoc.delimiter.operator_start;
-        let marked = format!(
-            "{} < {CONSUMER} {}",
-            &heredoc.header[..at],
-            &heredoc.header[at..]
-        );
-        let (line, line_piped) = shell_statement_arguments_and_redirects_with_pipes(&marked);
-        let line_feeding = feeding_statements(&line, &line_piped);
-        let consumer = line
-            .iter()
-            .position(|words| words.iter().any(|word| word == CONSUMER));
-        if consumer
-            .is_none_or(|index| line_feeding[index] || linked(line[index].join(" ").as_str()))
-            || linked(heredoc.text)
-        {
-            units.push(heredoc.text);
-        }
+    if spawns_workers(command) {
+        return true;
     }
     let mut directories = vec![cwd.to_path_buf()];
-    for words in &statements {
+    for words in shell_statement_words(command) {
         if words.first().is_some_and(|word| word == "cd")
             && let Some(directory) = words.get(1)
         {
             directories.push(cwd.join(directory));
         }
     }
-    units.iter().any(|text| {
-        spawns_workers(text)
-            || script_names(text).any(|name| {
-                directories.iter().any(|directory| {
-                    read_script(&directory.join(name)).is_some_and(|source| spawns_workers(&source))
-                })
-            })
+    script_names(command).any(|name| {
+        directories.iter().any(|directory| {
+            read_script(&directory.join(name)).is_some_and(|text| spawns_workers(&text))
+        })
     })
-}
-
-const CONSUMER: &str = "__heredoc_consumer__";
-
-/// The statements that run ssh, and the pipeline stages feeding them.
-fn feeding_statements(statements: &[Vec<String>], piped: &[bool]) -> Vec<bool> {
-    let mut feeding = vec![false; statements.len()];
-    for (index, words) in statements.iter().enumerate() {
-        if runs_ssh(words, 0) {
-            let mut stage = index;
-            feeding[stage] = true;
-            while stage > 0 && piped[stage] {
-                stage -= 1;
-                feeding[stage] = true;
-            }
-        }
-    }
-    feeding
-}
-
-/// `ssh ...`, or a shell whose `-c` payload runs one: it passes its own stdin on.
-fn runs_ssh(words: &[String], depth: usize) -> bool {
-    let Some(index) = unwrapped_command_index(words) else {
-        return false;
-    };
-    let name = shell_word_basename(&words[index]);
-    name == "ssh"
-        || (depth < 3
-            && matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh")
-            && shell_command_payload(&words[index + 1..]).is_some_and(|payload| {
-                shell_statement_arguments(payload)
-                    .iter()
-                    .any(|words| runs_ssh(words, depth + 1))
-            }))
 }
 
 fn script_names(text: &str) -> impl Iterator<Item = &str> {

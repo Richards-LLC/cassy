@@ -93,12 +93,12 @@ fn cas_1cc5c_stdin_script_with_worker_processes_is_refused_over_ssh() {
         (
             "python3 -c 'import multiprocessing; print(1)'; ssh prowl python3 - <<'EOF'\nprint('ok')\nEOF"
                 .into(),
-            false,
+            true,
         ),
         (
             "python3 - <<'LOCAL'; ssh prowl python3 - <<'REMOTE'\nimport multiprocessing\nLOCAL\nprint('ok')\nREMOTE"
                 .into(),
-            false,
+            true,
         ),
         (
             "printf 'from multiprocessing import Pool\\nPool(8)\\n' | bash -c 'ssh prowl python3 -'"

@@ -11357,8 +11357,11 @@ impl SqlitePromptQueueStore {
             // just delivered; under a plain id order it sat behind a limit's
             // worth of older, already-handled deliveries and never came back.
             // Other drains keep the delivery order they were built on.
+            // cas-757f: the next-turn digest line lists rows as created.
             let order_sql = if source == SurfacingSource::InboxPoll {
                 INBOX_POLL_ORDER_SQL
+            } else if matches!(transport, TransportEligibility::NoticeDigest) {
+                "ORDER BY q.id ASC"
             } else {
                 "ORDER BY q.priority ASC, q.id ASC"
             };

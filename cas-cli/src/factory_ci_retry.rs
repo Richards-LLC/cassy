@@ -366,12 +366,8 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 continue;
             }
         };
-        // A parked task that moved past this park needs no session, supervisor
-        // or gate release to retire its record, unless a landing is still owed.
-        if moved_on(root, &request).is_some()
-            && delivery_landed(root, &request).is_ok_and(|landed| !landed)
-        {
-            retire_if_unchanged(&path, &request);
+        if moved_on(root, &request) && delivery_landed(root, &request).is_ok_and(|landed| !landed) {
+            retire_unless_replaced(&path, &request);
             continue;
         }
         let successor = if request.session == session {
@@ -379,15 +375,7 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
         } else {
             match successor_supervisor(root, &request, session) {
                 Ok(Some(supervisor)) => Some(supervisor),
-                Ok(None) => {
-                    // No live supervisor here can act on it, so nothing else
-                    // will ever clear a record its task has moved past, even
-                    // one that owes a landing notice.
-                    if moved_on(root, &request).is_some() {
-                        retire_if_unchanged(&path, &request);
-                    }
-                    continue;
-                }
+                Ok(None) => continue,
                 Err(error) => {
                     tracing::warn!(task=%request.task, %error, "CI merge retry deferred");
                     continue;
@@ -409,14 +397,12 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
     }
     for (path, request, successor) in requests {
         let gate_released = released.get(&(request.repo.clone(), request.target.clone())) == Some(&true);
-        if request.gate_hold.is_some() && !gate_released && !expired(&request)
-            && moved_on(root, &request).is_none()
-        {
+        if request.gate_hold.is_some() && !gate_released && !expired(&request) {
             continue;
         }
         match attempt(root, &request, session, successor, gate_released).await {
             Ok(false) => {}
-            Ok(true) => retire_if_unchanged(&path, &request),
+            Ok(true) => retire_unless_replaced(&path, &request),
             Err(error) => {
                 // Transport/store outages retain intent; they are not a CI
                 // result and must not turn a temporary outage into a merge.
@@ -427,9 +413,7 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
     Ok(())
 }
 
-/// A newer supervisor request may have replaced the file while its merge ran.
-/// Never consume that new intent.
-fn retire_if_unchanged(path: &Path, request: &Retry) {
+fn retire_unless_replaced(path: &Path, request: &Retry) {
     let current = std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok());
@@ -440,15 +424,14 @@ fn retire_if_unchanged(path: &Path, request: &Retry) {
     }
 }
 
-/// The task behind a parked request once it has moved past that park. An
-/// unreadable or missing task is not moved on; `attempt` reports it.
-fn moved_on(root: &Path, request: &Retry) -> Option<cas_types::Task> {
-    if request.unparked.is_some() { return None; }
-    let task = crate::store::open_task_store(root).ok()?.get(&request.task).ok()?;
-    obsolete(&task, request).then_some(task)
+fn moved_on(root: &Path, request: &Retry) -> bool {
+    request.unparked.is_none()
+        && crate::store::open_task_store(root)
+            .ok()
+            .and_then(|tasks| tasks.get(&request.task).ok())
+            .is_some_and(|task| obsolete(&task, request))
 }
 
-/// Whether this park's merge already landed, so its supervisor is owed a notice.
 fn delivery_landed(root: &Path, request: &Retry) -> Result<bool> {
     Ok(cas_store::get_latest_worker_delivery(root, &request.task)?
         .is_some_and(|(receipt, transaction)| {
@@ -558,8 +541,6 @@ fn successor_supervisor(
     Ok(None)
 }
 
-/// A parked delivery's retry is only good while its task still awaits merge at
-/// the recorded sha; request_changes, a newer park or a close all end it.
 fn obsolete(task: &cas_types::Task, request: &Retry) -> bool {
     task.status != cas_types::TaskStatus::AwaitingMerge
         || task.deliverables.factory_branch_anchor.as_deref() != Some(&request.sha)
@@ -848,9 +829,6 @@ async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
 }
 
-/// cas-dc01: a retry authorizes one parked delivery. Closing the task retires
-/// it where the status persists, and the runner drops an orphaned record whose
-/// task is no longer parked at its sha, never merging for it.
 #[cfg(test)]
 #[tokio::test]
 async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
@@ -877,8 +855,6 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
     tasks.update(&task).unwrap();
     assert!(!record.exists(), "closing the task must retire its armed retry");
 
-    // A record written before this fix, or by a session that has since died,
-    // is dropped by the next runner pass without a merge or a notice.
     arm(&root, &request).unwrap();
     retry_pending(&root, "live-factory").await.unwrap();
     assert!(!record.exists(), "the runner must drop a record whose task is no longer parked");

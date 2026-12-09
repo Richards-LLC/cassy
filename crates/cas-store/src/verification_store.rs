@@ -6207,6 +6207,48 @@ mod tests {
     }
 
     #[test]
+    fn fresh_scope_reopen_retires_the_parked_merge_retry_cas_dc01() {
+        let (_store, dir) = create_test_store();
+        let dispatch = create_verification_dispatch(
+            dir.path(),
+            "cas-fresh-reopen",
+            "worker",
+            "supervisor",
+            Utc::now() + Duration::minutes(10),
+        )
+        .expect("dispatch");
+        let conn = Connection::open(dir.path().join("cas.db")).expect("db");
+        resolve_verification_dispatch_with_conn(&conn, &dispatch.id, "supervisor", None, true)
+            .expect("resolve dispatch");
+        let mut verdict = Verification::new("ver-fresh-reopen".into(), "cas-fresh-reopen".into());
+        verdict.provenance = VerificationProvenance::SupervisorDirect;
+        verdict.dispatch_id = Some(dispatch.id.clone());
+        insert_verification_with_conn(&conn, &verdict).expect("approved verdict");
+        drop(conn);
+
+        let task_store = SqliteTaskStore::open(dir.path()).expect("task store");
+        task_store.init().expect("task schema");
+        let mut task = Task::new("cas-fresh-reopen".to_string(), "parked delivery".to_string());
+        task.status = TaskStatus::AwaitingMerge;
+        task_store.add(&task).expect("task");
+        task.status = TaskStatus::Open;
+        let retry = dir.path().join(crate::task_store::MERGE_CI_RETRY_DIR).join("cas-fresh-reopen.json");
+        std::fs::create_dir_all(retry.parent().unwrap()).unwrap();
+        std::fs::write(&retry, "{}").unwrap();
+
+        invalidate_verification_dispatch_and_reopen_task_exact(
+            dir.path(),
+            &dispatch.id,
+            &task,
+            TaskStatus::AwaitingMerge,
+        )
+        .expect("fresh-scope reopen");
+
+        assert_eq!(task_store.get(&task.id).unwrap().status, TaskStatus::Open);
+        assert!(!retry.exists(), "a reopened task must not keep its merge retry armed");
+    }
+
+    #[test]
     fn verification_dispatch_corruption_fails_loudly() {
         let (_store, dir) = create_test_store();
         let deadline = Utc::now() + Duration::minutes(10);

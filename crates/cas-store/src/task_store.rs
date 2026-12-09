@@ -420,7 +420,6 @@ impl SqliteTaskStore {
                     |row| row.get(0),
                 )
                 .optional()?;
-            // cas-dc01: ending or leaving a park voids the merge retry armed for it.
             let retires_merge_retry = prev_status.as_deref().is_some_and(|previous| {
                 task.is_terminal() || matches!(previous, "awaiting_merge" | "closed" | "cancelled")
             });

@@ -3637,6 +3637,23 @@ bug_families:
     statement: A target-only correction preserves the parked branch and commit. Cloud can restore an older split after confirming the parked source, while a later explicit reopen still governs the delivery.
     tasks: [cas-095a]
     journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]
+  theme-specimen-empty-image:
+    title: Built theme specimen marks an empty image ready
+    statement: >-
+      Replacing test media in the shipped theme specimen must provide a decodable
+      image. A ready preview with an empty image URL can never satisfy the
+      themeability probe's complete and naturalWidth checks, exhausting its preview
+      waits and timing out on macOS. Keep the media permission flags enabled and
+      preserve the journey's assertions and timeouts.
+    tasks: [cas-f705]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  worker-slot-handoff-relaunch:
+    title: Failed predecessor build-slot handoff repeatedly relaunched its successor
+    statement: A failed handoff must survive harness registration, retain both slots, alert the supervisor once, and let the successor continue without retrying retirement on every start.
+    tasks: [cas-da95]
+    invariants: [FACTORY-BOOT-DIAGNOSTICS]
+    journeys: [FACTORY-SPAWN]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

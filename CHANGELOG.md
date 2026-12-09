@@ -7,6 +7,42 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.88.0] - 2026-12-09
+
+### Fixed — Fixy
+
+- **A workspace with no status for a task's state is warned about once** — Was: when a Fixy workspace had custom statuses but none for in progress, every write-back push failed on the status write and listed it under `failed`, burying real failures. Now: the first push skips that write and warns once, naming the workspace and the missing status; later pushes stay quiet and are not counted as failed, and the next push after the workspace gains the status writes it. Close notes, reports and Compute Hours are unaffected.
+
+### Added — CI
+
+- **CI fails when an idle factory gets expensive** — Was: a loop that spawned `git` per hub poll, reopened the cleanup queue every daemon tick or rescanned the Codex sessions tree on every status read shipped unnoticed and ran for days. Now: a soak test starts a real hub and factory daemon, polls them like Commander every five seconds, and fails when the idle minute exceeds its named budgets for process spawns, file writes and opens, GitHub calls or CPU.
+
+### Fixed — Factory
+
+- **Unchanged daemon health refreshes on a ten-second cadence** — Loop and peer-mailbox writers report state changes immediately and otherwise refresh periodically. Freshness timestamps, latency metrics and retry deadlines remain in each written snapshot. Skipped refreshes and failed writes retain pass, phase and frame windows until successful publication, preserving counts and latency peaks.
+
+- **An unattended factory follows a corrected project pin** — Identity rechecks continue without attached viewers, while git queries for panels remain viewer-gated.
+
+- **An idle factory stops rewriting the socket lock and rereading sessions and config every second** — Was: the factory daemon spawned two `git` processes per tick to resolve each project's origin, every session listing opened and rewrote `~/.cas/factory-sockets.lock` even for live sockets, and the hub reread every session record and project config each second to notice added or removed sessions. Now: only a socket nobody holds takes the lock, the hub rereads session names only when the sessions or ended directory changes and rereads ended-session receipts on a Commander poll only when the ended directory changes, a daemon with no client attached skips the git status and branch-label probes behind panels nobody sees, each `config.toml` is read once per version instead of on every call, and the candidate runner and worker-run reconciliation skip their passes while their queue and run directories are unchanged.
+
+### Fixed — Cloud
+
+- **Idle services refresh git identity once a minute** — Removed the origin URL cache whose stamp covered only the repository's own git config. The shared git probe memo now retains origin and toplevel answers for at most 60 seconds in the hub, factory and MCP server, then asks git again so included and global configuration changes take effect. Short-lived hooks retain their existing process-lifetime memo. CI before this correction measured 113 spawns and 1039 file opens per idle minute.
+
+### Added — Fixy
+
+- **Work time lands in the item's Compute Hours** — Was: a Cassy task linked to a Fixy item wrote back its status, close note and report, but not how long it was worked. Now: each time the task leaves in_progress (closed, blocked, awaiting merge, cancelled or reset), the seconds it spent in_progress are added to the item's Compute Hours. Every interval carries the key `cassy:<task>:<start>`, so a retry after a failed write or a second process counts it once, and a failed write stays pending until the next push.
+
+### Fixed — Releases
+
+- **Release cut refuses an unbuilt main up front** — Was: `scripts/release.sh` cut from a main that no main-push Fast Validation run had built, spent a batch browser walk and opened the PR, and only then did the PR's admission step refuse it (v4.87.0, about 30 minutes lost). Now: the cut asks the same admission check (`scripts/check-release-pr-admission.sh`) about its base before it prepares anything and refuses with the base and the latest commit that did build; `--dry-run` still prepares locally.
+
+### Added — Factory
+
+- **Cassy now watches its own footprint and pages you after 10 minutes over budget** — Was: runaway loops (a process storm, a write churn under `.cas`, an orphaned child, CPU burn, an exhausted GitHub budget) ran silently for days. Now: one factory daemon per machine samples each minute what Cassy's own processes start, write and spend in CPU, how many GitHub core requests are left and which processes outlived their Cassy parent; a metric over its budget for 10 minutes sends one operator alert naming the process, the rate and the budget, and `cas doctor` shows it until it recovers. GitHub refusals and the doctor's GitHub line now say "rate limited until <time>".
+
+- **Sampling adds no subprocesses or API calls** — The watchdog reads the process tree in-process and uses the remembered GitHub core budget. Sampling starts no commands and makes no GitHub requests; an exhausted budget stays known until its recorded reset, and a missing budget is shown as unknown without clearing an ongoing alert episode.
+
 ## [4.87.0] - 2026-12-09
 
 ### Changed — Factory

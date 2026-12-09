@@ -6049,6 +6049,11 @@ impl CasCore {
                 );
                 #[cfg(test)]
                 lifecycle_race_hook::fire_after_park(&task.id);
+                // cas-0ba7: the owner is woken below and merges only once Cloud
+                // reports this park, so publish it now rather than on the next tick.
+                if let Err(error) = crate::cloud::syncer::publish_task(&self.cas_root, &task.id) {
+                    tracing::warn!(task_id = %task.id, %error, "park not published to Cloud; the next sync tick retries");
+                }
                 self.retire_delivered_worker_cache(&parked);
                 // cas-3a82 / P1.5: a successful park produces one AwaitingMerge
                 // relay. A refused close stays a tool error for the worker.
@@ -29692,6 +29697,55 @@ mod merge_state_gate_tests {
             assert!(queue.peek("relay-supervisor-id", 10).unwrap().is_empty(),
                 "refused {field} correction must not relay a park");
         }
+    }
+
+    /// cas-0ba7 (cas-f705, cas-7ba8): a park woke its merge owner at once, but
+    /// its row reached Cloud only on the daemon's next 60 s tick, so the owner's
+    /// merge was refused as "Cloud reports in_progress". The park itself must
+    /// publish its row, in-budget or late, before anyone is woken.
+    #[tokio::test]
+    async fn park_publishes_its_row_to_cloud_instead_of_waiting_for_the_tick_cas_0ba7() {
+        use cas_store::TaskStore;
+        use std::io::Read;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let _env = TestEnvGuard::temp_home();
+        let (project, team) = ("park-publish-project", "park-publish-team");
+        let push_path = format!("/api/teams/{team}/sync/push");
+        let server = MockServer::start().await;
+        Mock::given(method("POST")).and(path(push_path.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "synced": {"tasks": {"inserted": 0, "updated": 1, "skipped": 0}}
+            })))
+            .mount(&server).await;
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("config.toml"), format!("[project]\ncanonical_id = \"{project}\"\n")).unwrap();
+        crate::cloud::CloudConfig {
+            endpoint: server.uri(), token: Some("test-token".into()),
+            team_id: Some(team.into()), team_only: true, ..Default::default()
+        }.save_to_cas_dir(root).unwrap();
+        let (core, local, _, mut task) = close_relay_fixture_cas_3a82(root);
+        task.origin_project = Some(project.into());
+        local.update(&task).unwrap();
+        let syncing = crate::store::open_task_store(root).unwrap();
+        let task = syncing.get(&task.id).unwrap();
+
+        core.park_task_awaiting_merge(
+            syncing.as_ref(), &task, &task, &task, "MERGE REQUIRED", "delivery ready",
+            Some("delivery-tip".into()), false, Some("factory/relay-worker-cas-0ba7".into()),
+            None, ParkSource::Delivery,
+        ).unwrap();
+
+        let pushes: Vec<_> = server.received_requests().await.unwrap().into_iter()
+            .filter(|request| request.url.path() == push_path).collect();
+        assert_eq!(pushes.len(), 1, "the park must publish its own row");
+        let mut body = String::new();
+        flate2::read::GzDecoder::new(pushes[0].body.as_slice()).read_to_string(&mut body).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["tasks"][0]["id"], task.id);
+        assert_eq!(body["tasks"][0]["status"], "awaiting_merge");
     }
 
     #[tokio::test]

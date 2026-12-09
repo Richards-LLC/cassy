@@ -17,6 +17,15 @@ use rusqlite::{OptionalExtension, params};
 use crate::cloud::sync_queue::{EntityType, SyncQueue};
 use crate::error::CasError;
 
+/// The task rows a narrow push drains instead of the whole queue.
+#[derive(Clone, Copy)]
+pub(crate) enum TaskRows<'a> {
+    /// Rows rebuilt on a pulled base (`push_reconciled_tasks`).
+    Reconciled,
+    /// One task's pending upserts (`publish_task`).
+    One(&'a str),
+}
+
 /// DDL for the revision ledger. Shared by the queue schema (fresh databases)
 /// and migration 250 (existing ones).
 pub const SYNC_REVISION_STATEMENTS: &[&str] = &[
@@ -105,13 +114,22 @@ impl SyncQueue {
     /// Only a rebuilt payload, authorized by a pull, earns the bounded
     /// post-pull drain. Ordinary syncs retain their single push/pull shape.
     pub(crate) fn reconciled_tasks(&self, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
+        self.task_rows(TaskRows::Reconciled, team_id, max_retries)
+    }
+
+    /// Pending task upserts selected by `rows`, in the team's queue when
+    /// `team_id` is set, else the personal one.
+    pub(crate) fn task_rows(&self, rows: TaskRows<'_>, team_id: Option<&str>, max_retries: i32) -> Result<Vec<super::QueuedSync>, CasError> {
         let pending = match team_id {
             Some(team) => self.pending_for_team(team, usize::MAX, max_retries)?,
             None => self.pending_for_entity_type(Some(EntityType::Task), usize::MAX, max_retries)?,
         };
         Ok(pending.into_iter().filter(|item| item.entity_type == EntityType::Task
             && item.operation == super::SyncOperation::Upsert
-            && item.last_outcome.as_deref() == Some("reconciled")).collect())
+            && match rows {
+                TaskRows::Reconciled => item.last_outcome.as_deref() == Some("reconciled"),
+                TaskRows::One(id) => item.entity_id == id,
+            }).collect())
     }
 
     /// Rebuild pending upserts and advance their base in one write transaction.

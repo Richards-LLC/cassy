@@ -6,7 +6,7 @@ use std::io::Write;
 use std::time::Instant;
 use tracing::warn;
 
-use crate::cloud::sync_queue::PendingByType;
+use crate::cloud::sync_queue::{PendingByType, TaskRows};
 use crate::cloud::syncer::{
     CloudSyncer, PushBacklog, PushItemizedFailure, PushPlan, PushResponse, PushRowOutcome,
     PushRowResult, PushScope, SyncResult,
@@ -103,7 +103,7 @@ impl CloudSyncer {
         scope: PushScope,
         max_batches: usize,
     ) -> Result<SyncResult, CasError> {
-        self.push_scoped_with_sessions_and_limit(scope, &[], Some(max_batches.max(1)), false)
+        self.push_scoped_with_sessions_and_limit(scope, &[], Some(max_batches.max(1)), None)
     }
 
     /// Push queued changes and sessions to cloud
@@ -116,19 +116,28 @@ impl CloudSyncer {
         scope: PushScope,
         sessions: &[Session],
     ) -> Result<SyncResult, CasError> {
-        self.push_scoped_with_sessions_and_limit(scope, sessions, None, false)
+        self.push_scoped_with_sessions_and_limit(scope, sessions, None, None)
     }
 
     /// A single sync may repair a stale base after its initial push. Drain
     /// only those reconciled task payloads, through the ordinary push guards.
     pub(crate) fn push_reconciled_tasks(&self) -> Result<SyncResult, CasError> {
+        self.push_task_rows(TaskRows::Reconciled)
+    }
+
+    /// Push one task's pending upserts now (cas-0ba7), through the same guards.
+    pub(crate) fn push_task(&self, task_id: &str) -> Result<SyncResult, CasError> {
+        self.push_task_rows(TaskRows::One(task_id))
+    }
+
+    fn push_task_rows(&self, rows: TaskRows<'_>) -> Result<SyncResult, CasError> {
         let team = self.cloud_config.active_team_id();
-        if self.queue.reconciled_tasks(team.as_deref(), self.config.max_retries)?.is_empty() {
+        if self.queue.task_rows(rows, team.as_deref(), self.config.max_retries)?.is_empty() {
             return Ok(SyncResult::default());
         }
         match team.as_deref() {
-            Some(team) => self.push_reconciled_team_tasks(team),
-            None => self.push_scoped_with_sessions_and_limit(PushScope::TasksOnly, &[], None, true),
+            Some(team) => self.push_team_filtered(team, Some(rows)),
+            None => self.push_scoped_with_sessions_and_limit(PushScope::TasksOnly, &[], None, Some(rows)),
         }
     }
 
@@ -137,7 +146,7 @@ impl CloudSyncer {
         scope: PushScope,
         sessions: &[Session],
         max_batches: Option<usize>,
-        reconciled_only: bool,
+        only: Option<TaskRows<'_>>,
     ) -> Result<SyncResult, CasError> {
         crate::store::detect::guard_implicit_worktree_write(
             self.queue.cas_dir(),
@@ -188,8 +197,8 @@ impl CloudSyncer {
                 break;
             }
 
-            let pending = if reconciled_only {
-                let items = self.queue.reconciled_tasks(None, self.config.max_retries)?;
+            let pending = if let Some(rows) = only {
+                let items = self.queue.task_rows(rows, None, self.config.max_retries)?;
                 PendingByType { tasks: items.into_iter().take(batch_limit).collect(), ..Default::default() }
             } else { self.queue.pushable_pending_by_type(
                 scope.entity_type(),
@@ -211,7 +220,7 @@ impl CloudSyncer {
             let before = self
                 .queue
                 .pending_count_for_entity_type(scope.entity_type(), self.config.max_retries)?;
-            if reconciled_only {
+            if matches!(only, Some(TaskRows::Reconciled)) {
                 for item in &pending.tasks {
                     self.queue.record_row_outcome(item.id, "retrying", None)?;
                 }
@@ -1301,6 +1310,38 @@ impl CloudSyncer {
             serde_json::json!(option_env!("CAS_GIT_HASH").unwrap_or("unknown")),
         );
     }
+}
+
+/// Longest one publish waits for Cloud; the daemon's next tick retries a miss.
+const PUBLISH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Publish one task's pending rows to Cloud now, not on the daemon's next
+/// 60 s tick (cas-0ba7). A park wakes its merge owner at once, and the owner
+/// merges only once Cloud reports the park. `Ok(None)` means nothing was
+/// attempted: not logged in, or another syncer holds the store's lease (the
+/// tick stays the fallback).
+pub(crate) fn publish_task(
+    cas_root: &std::path::Path,
+    task_id: &str,
+) -> Result<Option<SyncResult>, CasError> {
+    use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue, sync_lease::SyncLease};
+
+    let config = CloudConfig::load_from_cas_dir(cas_root)?;
+    if !config.is_logged_in() {
+        return Ok(None);
+    }
+    config.validate_team_only().map_err(CasError::Other)?;
+    let Some(_lease) = SyncLease::try_acquire(cas_root)? else {
+        return Ok(None);
+    };
+    let queue = std::sync::Arc::new(SyncQueue::open(cas_root)?);
+    queue.init()?;
+    let syncer = CloudSyncer::new(
+        queue,
+        config,
+        CloudSyncerConfig { timeout: PUBLISH_TIMEOUT, ..Default::default() },
+    );
+    syncer.push_task(task_id).map(Some)
 }
 
 #[cfg(test)]

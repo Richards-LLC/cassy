@@ -7,6 +7,9 @@ name: Release Prebuild
 # the Linux build runs in parallel with the PR's checks. The merge commit that
 # lands the PR has the tip's tree, so release.yml adopts the archive by exact
 # commit or tree id (scripts/find-release-prebuild.sh) and does not rebuild.
+# When main moved after the cut, the merge's tree is not the tip's: release.sh
+# then dispatches this workflow again on release-merge/v<version>, a commit of
+# the tree the merge will produce (cas-ed41), and release.yml adopts that run.
 #
 # The jobs here are not required status checks. A failed or missing build
 # never blocks a merge; release.yml then builds the same bytes itself by

@@ -1394,9 +1394,10 @@ async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lo
     drop(held);
 
     let refusal = answer.expect_err("a merge already owned by the daemon is refused, not replayed");
-    assert!(refusal.message.contains("MERGE IN PROGRESS") && refusal.message.contains("ec4ae4d3ed")
-        && refusal.message.contains(&lock_file), "{refusal:?}");
-    assert_eq!(refusal.data.as_ref().unwrap()["reason"], "delivery_merge_in_progress");
+    let data = refusal.data.as_ref().unwrap();
+    assert_eq!(data["reason"], "delivery_merge_in_progress", "{refusal:?}");
+    assert_eq!(data["holder"]["candidate"], "ec4ae4d3ed");
+    assert!(data["lock_path"].as_str().unwrap().ends_with(&lock_file), "{refusal:?}");
     assert!(elapsed < Duration::from_secs(30), "the retry waited {elapsed:?} behind the lock");
     assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), before, "the refused retry merged nothing");
 }

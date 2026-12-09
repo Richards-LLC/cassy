@@ -329,18 +329,22 @@ fn poll_spawn_queue(
             pending.retain(|row| !requests.iter().any(|taken| taken.id == row.id));
             let now = chrono::Utc::now();
             super::queue_and_events::stalled_spawn_requests(&pending, now,
-                chrono::Duration::seconds(super::queue_and_events::SPAWN_QUEUE_STALL_AGE_SECS), &request.reported)
-                .into_iter().map(|row| {
+                chrono::Duration::seconds(super::queue_and_events::SPAWN_QUEUE_STALL_AGE_SECS))
+                .into_iter().filter_map(|row| {
                     let target = row.factory_session.as_deref().unwrap_or("(unscoped)");
+                    // Reported rows still reach this check: they turn orphan at 24 h, long after the 60 s report.
                     if super::queue_and_events::spawn_request_orphaned(row, &request.session, now,
                         |name| crate::ui::factory::metadata_path(name).exists())
                     {
-                        return (row.id, drop_orphaned_spawn_request(request, row.id, row.action.as_str(), target));
+                        return Some((row.id, drop_orphaned_spawn_request(request, row.id, row.action.as_str(), target)));
+                    }
+                    if request.reported.contains(&row.id) {
+                        return None;
                     }
                     let detail = format!("Spawn request {} ({}) has been queued since {} without being dequeued. It targets factory session '{}' while this daemon is session '{}'. No worker will start for it until a daemon for that session drains it.", row.id, row.action.as_str(), row.created_at.to_rfc3339(), target, request.session);
                     tracing::warn!(request_id = row.id, "cas-2702: spawn request stalled in the queue without being dequeued");
                     append_spawn_audit(&request.cas_dir, &request.session, Some(row.id), None, "dequeue", "stalled", &detail);
-                    (row.id, detail)
+                    Some((row.id, detail))
                 }).collect()
         }
         None => Vec::new(),

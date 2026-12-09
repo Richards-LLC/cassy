@@ -93,7 +93,13 @@ export default defineConfig({
   workers: process.env.CI ? 6 : 1,
   retries: 0,
   reporter: [["list"], ["json", { outputFile: `${process.env.JOURNEY_OUTPUT ?? "e2e/.results"}/report.json` }]],
-  use: { baseURL: origin, trace: "retain-on-failure" },
+  use: {
+    baseURL: origin,
+    trace: "retain-on-failure",
+    launchOptions: {
+      args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
+    },
+  },
   projects: [
     {
       name: "chromium",

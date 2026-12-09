@@ -34,6 +34,7 @@ post-close summary; after a merge request, wait for the supervisor's response.
 - The supervisor writes release notes; workers never draft them.
 - `kind=status` requests an action wake; FYIs use `kind=receipt` or `wake=false`.
 - Never block the pane: run long commands in the background with a log.
+- Wait on CI with one `ci_completed` reminder (`coordination action=remind remind_event=ci_completed cross_session=true remind_filter='{"sha":"<40-hex sha>"}'`), then end the turn; never loop `gh run list/view/watch`, which spends the shared GitHub quota.
 - Checkpoint: `kind=respawn` queues your recycle with the same recipe and task bindings
   ([Interrupted assignment or checkout](references/recovery.md#interrupted-assignment-or-checkout)).
 

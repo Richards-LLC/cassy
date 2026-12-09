@@ -4,8 +4,11 @@
 //! item's Compute Hours. `push` reconciles rather than reacts: it compares
 //! each linked task with what it last wrote, so a missed trigger or a failed
 //! write is retried by the next push (every `cas fixy sync`). Failures are
-//! left as one note on the task and never reach the Cassy close.
-use std::collections::{BTreeMap, HashSet};
+//! left as one note on the task and never reach the Cassy close. A workspace
+//! with custom statuses but none for a task's role is no failure: that write
+//! is skipped and warned about once (`fixy-unmapped.json`), and tried again
+//! every push until the workspace has a status for the role.
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -22,6 +25,8 @@ use super::{FixyClient, FixyError, WorkspaceStatus};
 use crate::config::Config;
 
 const STATE_FILE: &str = "fixy-writeback.json";
+/// The workspaces and roles already warned about as having no status.
+const UNMAPPED_FILE: &str = "fixy-unmapped.json";
 const MAX_NOTE: usize = 1500;
 /// Marks each failure note left on a task.
 pub(super) const FAILED_MARKER: &str = "marker=fixy-writeback-failed";
@@ -32,7 +37,7 @@ const REPORT_MIME: &str = "application/pdf";
 static PUSHING: Mutex<()> = Mutex::new(());
 
 /// What Fixy's status means for a Cassy status.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Role {
     Todo,
@@ -109,13 +114,20 @@ pub struct PushReport {
     pub done: Vec<String>,
     /// `<task>: why a write failed`; each retries on the next push.
     pub failed: Vec<String>,
+    /// `<task>: a write skipped` because the workspace has no status for the
+    /// task's role. Reported once per workspace and role, and not a failure.
+    pub skipped: Vec<String>,
 }
 
 #[derive(Default)]
 struct Outcome {
     done: Vec<String>,
     failed: Vec<String>,
+    skipped: Vec<String>,
 }
+
+/// Workspace and role pairs the workspace has no status for.
+type Unmapped = BTreeSet<(String, Role)>;
 
 /// The Fixy workspace and item a task is linked to.
 fn link(task: &Task) -> Option<(&str, &str)> {
@@ -191,6 +203,8 @@ pub(super) fn push_at(
 ) -> anyhow::Result<PushReport> {
     let _serial = PUSHING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut state = load(cas_dir);
+    let known: Unmapped = resource::load(cas_dir, UNMAPPED_FILE);
+    let mut unmapped = known.clone();
     let tasks = match only {
         Some(id) => vec![store.get(id)?],
         None => store.list(None)?,
@@ -208,10 +222,17 @@ pub(super) fn push_at(
         let entry = state.entry(task.id.clone()).or_default();
         let client: &mut anyhow::Result<FixyClient> = slot.get_or_insert_with(make_client);
         let outcome = match client {
-            Ok(client) => push_task(client, &task, workspace, item, entry, &mut statuses),
+            Ok(client) => push_task(client, &task, workspace, item, entry, &mut statuses, &mut unmapped),
             Err(error) => Outcome { failed: vec![format!("{error:#}")], ..Outcome::default() },
         };
         report.done.extend(outcome.done.into_iter().map(|line| format!("{}: {line}", task.id)));
+        for line in outcome.skipped {
+            let note = format!("[{}] Fixy write-back skipped: {line}", Utc::now().format("%Y-%m-%d %H:%M"));
+            if let Err(error) = store.append_note(&task.id, &note) {
+                tracing::warn!(task = %task.id, %error, "Fixy write-back skip not noted on the task");
+            }
+            report.skipped.push(format!("{}: {line}", task.id));
+        }
         if outcome.failed.is_empty() {
             entry.error = None;
             continue;
@@ -230,6 +251,9 @@ pub(super) fn push_at(
         report.failed.push(format!("{}: {text}", task.id));
     }
     save(cas_dir, &state)?;
+    if unmapped != known {
+        resource::save(cas_dir, UNMAPPED_FILE, &unmapped)?;
+    }
     Ok(report)
 }
 
@@ -240,13 +264,29 @@ fn push_task(
     item: &str,
     entry: &mut Linked,
     statuses: &mut BTreeMap<String, Vec<WorkspaceStatus>>,
+    unmapped: &mut Unmapped,
 ) -> Outcome {
     let mut outcome = Outcome::default();
     if let Some(role) = Role::of(task.status).filter(|role| *role != entry.status.unwrap_or(Role::Todo)) {
-        match push_status(client, workspace, item, role, statuses) {
-            Ok(()) => {
-                entry.status = Some(role);
-                outcome.done.push(format!("Fixy status {}", role.fallback()));
+        let key = (workspace.to_owned(), role);
+        match status_for(client, workspace, role, statuses) {
+            Ok(None) => {
+                if unmapped.insert(key) {
+                    outcome.skipped.push(format!(
+                        "Fixy workspace {workspace} has no active status for {}, so the task's status is not written there until it has one",
+                        role.fallback()
+                    ));
+                }
+            }
+            Ok(Some(target)) => {
+                unmapped.remove(&key);
+                match push_status(client, workspace, item, &target) {
+                    Ok(()) => {
+                        entry.status = Some(role);
+                        outcome.done.push(format!("Fixy status {}", role.fallback()));
+                    }
+                    Err(error) => outcome.failed.push(format!("status not updated: {error:#}")),
+                }
             }
             Err(error) => outcome.failed.push(format!("status not updated: {error:#}")),
         }
@@ -286,17 +326,10 @@ fn push_task(
     outcome
 }
 
-/// Set the item's status to the workspace's status for `role`, from the
-/// item's version just read. A 409 re-reads the item and reports; the write
-/// is not repeated here, so a change made in Fixy meanwhile is not overwritten.
-fn push_status(
-    client: &FixyClient,
-    workspace: &str,
-    item: &str,
-    role: Role,
-    statuses: &mut BTreeMap<String, Vec<WorkspaceStatus>>,
-) -> anyhow::Result<()> {
-    let target = status_id(client, workspace, role, statuses)?;
+/// Set the item's status to `target`, from the item's version just read. A
+/// 409 re-reads the item and reports; the write is not repeated here, so a
+/// change made in Fixy meanwhile is not overwritten.
+fn push_status(client: &FixyClient, workspace: &str, item: &str, target: &str) -> anyhow::Result<()> {
     let current = client.item(workspace, item)?;
     if current.status == target {
         return Ok(());
@@ -320,21 +353,32 @@ fn push_status(
 }
 
 /// The workspace's active status that plays `role`; Fixy's built-in ID when
-/// the workspace has no active custom statuses.
+/// the workspace has no active custom statuses; `None` when it has some and
+/// none plays `role`.
+fn status_for(
+    client: &FixyClient,
+    workspace: &str,
+    role: Role,
+    cache: &mut BTreeMap<String, Vec<WorkspaceStatus>>,
+) -> anyhow::Result<Option<String>> {
+    let statuses = statuses(client, workspace, cache)?;
+    if statuses.is_empty() {
+        return Ok(Some(role.fallback().to_owned()));
+    }
+    Ok(statuses
+        .iter()
+        .find(|status| role.aliases().contains(&normalize(&status.id).as_str()) || role.aliases().contains(&normalize(&status.name).as_str()))
+        .map(|status| status.id.clone()))
+}
+
+/// `status_for`, where having no status for `role` is an error.
 pub(super) fn status_id(
     client: &FixyClient,
     workspace: &str,
     role: Role,
     cache: &mut BTreeMap<String, Vec<WorkspaceStatus>>,
 ) -> anyhow::Result<String> {
-    let statuses = statuses(client, workspace, cache)?;
-    if statuses.is_empty() {
-        return Ok(role.fallback().to_owned());
-    }
-    statuses
-        .iter()
-        .find(|status| role.aliases().contains(&normalize(&status.id).as_str()) || role.aliases().contains(&normalize(&status.name).as_str()))
-        .map(|status| status.id.clone())
+    status_for(client, workspace, role, cache)?
         .with_context(|| format!("no active status of Fixy workspace {workspace} means {}", role.fallback()))
 }
 

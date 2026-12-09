@@ -22,6 +22,7 @@
 //! touched.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,40 @@ pub const IN_FLIGHT_SPAWN_SLOW_SECS: i64 = 120;
 pub const WATCHDOG_INTERVAL_SECS: u64 = 5;
 /// A status file not rewritten for this long means the daemon itself is gone.
 pub const STATUS_STALE_SECS: i64 = 30;
+/// Unchanged health refreshes stay below the loop's 30s and mailbox's 90s stale bounds.
+pub(crate) const HEALTH_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+
+pub(crate) struct HealthWriteCadence<K> {
+    last_written: Option<(K, Instant)>,
+}
+
+impl<K> Default for HealthWriteCadence<K> {
+    fn default() -> Self {
+        Self { last_written: None }
+    }
+}
+
+impl<K: PartialEq> HealthWriteCadence<K> {
+    pub(crate) fn due(&self, key: &K, now: Instant) -> bool {
+        self.last_written.as_ref().is_none_or(|(previous, at)| {
+            previous != key || now.saturating_duration_since(*at) >= HEALTH_REFRESH_INTERVAL
+        })
+    }
+
+    pub(crate) fn write_if_due(
+        &mut self,
+        key: K,
+        now: Instant,
+        write: impl FnOnce() -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        if !self.due(&key, now) {
+            return Ok(());
+        }
+        write()?;
+        self.last_written = Some((key, now));
+        Ok(())
+    }
+}
 /// How often the watchdog checks each lane's heartbeat (factory loop v2 §6.4).
 pub const LANE_HEARTBEAT_MS: u64 = 250;
 /// A lane that has not finished an iteration for this long is wedged, and a
@@ -253,6 +288,36 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub fn write_status(cas_dir: &Path, status: &DaemonLoopStatus) -> std::io::Result<()> {
     let bytes = serde_json::to_vec_pretty(status).map_err(std::io::Error::other)?;
     write_atomic(&status_path(cas_dir, &status.session), &bytes)
+}
+
+pub(crate) fn status_write_key(status: &DaemonLoopStatus) -> DaemonLoopStatus {
+    // Clock and latency changes refresh on the cadence; retain them in the file.
+    let mut key = status.clone();
+    key.written_at = DateTime::UNIX_EPOCH;
+    key.last_pass_at = DateTime::UNIX_EPOCH;
+    key.passes = 0;
+    key.max_pass_ms = None;
+    key.p99_pass_ms = None;
+    key.window_passes = 0;
+    key.passes_over_100ms = 0;
+    key.phase_latency.clear();
+    key.frames.clear();
+    key.frames_coalesced = 0;
+    key.frame_bytes_p50 = None;
+    key.frame_window_ms = 0;
+    key.frames_per_s = None;
+    if let Some(wedge) = &mut key.wedge {
+        wedge.duration_ms = 0;
+    }
+    for lane in key.job_lanes.values_mut() {
+        lane.oldest_queued_ms = None;
+        lane.oldest_critical_ms = None;
+        if let Some(job) = &mut lane.running {
+            job.age_ms = 0;
+            job.writer_wait_ms = 0;
+        }
+    }
+    key
 }
 
 pub fn read_status(cas_dir: &Path, session: &str) -> Option<DaemonLoopStatus> {

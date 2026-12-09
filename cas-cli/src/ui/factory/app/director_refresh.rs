@@ -49,6 +49,7 @@ pub(crate) struct DirectorRefreshRequest {
     cas_dir: PathBuf,
     worktree_root: Option<PathBuf>,
     git_due: bool,
+    identity_due: bool,
     previous_fingerprint: Option<CasDbFingerprint>,
     agent_id_to_name: HashMap<String, String>,
     project_id: Option<String>,
@@ -132,7 +133,7 @@ impl DirectorRefreshRequest {
         // [project] pin or remote kept the factory scoped to the old project
         // and hid the pinned epic. Re-resolve it here, off the loop, with a
         // database change or on the git cadence; a change forces a full read.
-        let corrected = (self.project_id.is_some() && (db_changed || self.git_due))
+        let corrected = (self.project_id.is_some() && (db_changed || self.identity_due))
             .then(|| crate::cloud::resolve_canonical_id(&self.cas_dir))
             .flatten()
             .filter(|resolved| self.project_id.as_deref() != Some(resolved.as_str()));
@@ -705,12 +706,13 @@ impl FactoryApp {
 
     /// Capture what the next director refresh read needs.
     pub(crate) fn director_refresh_request(&self) -> DirectorRefreshRequest {
+        let identity_due = !self.director_data.git_loaded
+            || self.last_git_refresh.elapsed() >= self.git_refresh_interval;
         DirectorRefreshRequest {
             cas_dir: self.cas_dir.clone(),
             worktree_root: self.worktree_manager.as_ref().map(|m| m.worktree_root()),
-            git_due: self.viewers_attached
-                && (!self.director_data.git_loaded
-                    || self.last_git_refresh.elapsed() >= self.git_refresh_interval),
+            git_due: self.viewers_attached && identity_due,
+            identity_due,
             previous_fingerprint: self.last_db_fingerprint,
             agent_id_to_name: self.director_data.agent_id_to_name.clone(),
             project_id: self.project_scope(),

@@ -250,8 +250,21 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 pub fn write_status(cas_dir: &Path, status: &DaemonLoopStatus) -> std::io::Result<()> {
+    write_status_if_changed(cas_dir, status, &mut None)
+}
+
+pub(crate) fn write_status_if_changed(
+    cas_dir: &Path,
+    status: &DaemonLoopStatus,
+    last_written: &mut Option<Vec<u8>>,
+) -> std::io::Result<()> {
     let bytes = serde_json::to_vec_pretty(status).map_err(std::io::Error::other)?;
-    write_atomic(&status_path(cas_dir, &status.session), &bytes)
+    if last_written.as_ref() == Some(&bytes) {
+        return Ok(());
+    }
+    write_atomic(&status_path(cas_dir, &status.session), &bytes)?;
+    *last_written = Some(bytes);
+    Ok(())
 }
 
 pub fn read_status(cas_dir: &Path, session: &str) -> Option<DaemonLoopStatus> {
@@ -497,6 +510,24 @@ mod tests {
             frames_per_s: None,
             commander_clients: None,
         }
+    }
+
+    #[test]
+    fn unchanged_loop_status_skips_atomic_write_and_failed_changes_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut snapshot = status(Utc::now(), 0);
+        let mut last_written = None;
+        write_status_if_changed(dir.path(), &snapshot, &mut last_written).unwrap();
+        let tmp = status_path(dir.path(), &snapshot.session)
+            .with_extension(format!("tmp.{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        write_status_if_changed(dir.path(), &snapshot, &mut last_written).unwrap();
+        snapshot.passes += 1;
+        assert!(write_status_if_changed(dir.path(), &snapshot, &mut last_written).is_err());
+        assert_eq!(read_status(dir.path(), &snapshot.session).unwrap().passes, snapshot.passes - 1);
+        std::fs::remove_dir(&tmp).unwrap();
+        write_status_if_changed(dir.path(), &snapshot, &mut last_written).unwrap();
+        assert_eq!(read_status(dir.path(), &snapshot.session), Some(snapshot));
     }
 
     #[test]

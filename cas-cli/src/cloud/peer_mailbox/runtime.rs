@@ -72,12 +72,14 @@ pub struct PeerMailboxRuntime {
     cas_dir: PathBuf,
     factory_session: String,
     consumer_id: String,
+    last_written_health: std::sync::Mutex<Option<Vec<u8>>>,
 }
 
 impl PeerMailboxRuntime {
     /// Always returns a runtime; unavailable prerequisites are a retry state.
     pub fn start(cas_dir: &Path, factory_session: &str) -> Option<Self> {
         let runtime = Self {
+            last_written_health: std::sync::Mutex::new(None),
             cas_dir: cas_dir.to_path_buf(),
             factory_session: factory_session.to_string(),
             consumer_id: format!(
@@ -99,7 +101,6 @@ impl PeerMailboxRuntime {
         warnings: &[String],
         retry_after: Option<Duration>,
     ) {
-        let path = health_path(&self.cas_dir, &self.factory_session);
         let health = MailboxHealth {
             written_at: chrono::Utc::now(),
             receiving,
@@ -110,16 +111,25 @@ impl PeerMailboxRuntime {
                 .and_then(|delay| chrono::Utc::now().checked_add_signed(delay)),
             warnings: warnings.to_vec(),
         };
-        let result = (|| -> anyhow::Result<()> {
-            std::fs::create_dir_all(path.parent().expect("health path has parent"))?;
-            let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-            std::fs::write(&tmp, serde_json::to_vec(&health)?)?;
-            std::fs::rename(&tmp, &path)?;
-            Ok(())
-        })();
-        if let Err(error) = result {
+        if let Err(error) = self.persist_health(&health) {
             tracing::warn!(%error,"could not persist peer mailbox health");
         }
+    }
+
+    fn persist_health(&self, health: &MailboxHealth) -> anyhow::Result<()> {
+        let bytes = serde_json::to_vec(health)?;
+        let mut last_written = self.last_written_health.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last_written.as_ref() == Some(&bytes) {
+            return Ok(());
+        }
+        let path = health_path(&self.cas_dir, &self.factory_session);
+        std::fs::create_dir_all(path.parent().expect("health path has parent"))?;
+        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+        std::fs::write(&tmp, &bytes)?;
+        std::fs::rename(&tmp, &path)?;
+        *last_written = Some(bytes);
+        Ok(())
     }
 
     pub fn tick_blocking(&self) -> DeliveryReport {
@@ -395,6 +405,25 @@ mod rate_limit_tests {
 #[cfg(test)]
 mod bounded_health_tests {
     use super::*;
+
+    #[test]
+    fn unchanged_mailbox_health_skips_atomic_write_and_failed_changes_retry() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let runtime = PeerMailboxRuntime::start(env.home(), "cached-health").unwrap();
+        let path = health_path(env.home(), "cached-health");
+        let mut health: MailboxHealth = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        runtime.persist_health(&health).unwrap();
+        health.cause = "changed failure".into();
+        assert!(runtime.persist_health(&health).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        std::fs::remove_dir(&tmp).unwrap();
+        runtime.persist_health(&health).unwrap();
+        let saved: MailboxHealth = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.cause, "changed failure");
+    }
 
     #[test]
     fn cas_4ac8_persisted_huge_cooldown_cannot_keep_dead_daemon_fresh() {

@@ -40,7 +40,7 @@ use chrono::{DateTime, Utc};
 use crate::factory_daemon_health::{
     DaemonLoopStatus, JobLaneHealth, LANE_HEARTBEAT_MS, LANE_WEDGE_MS, LOOP_WEDGED_SECS, LaneWedge,
     RunningJobHealth, SLOW_RING_CAP, SLOW_STATUS_SECS, SlowStepEvent, WATCHDOG_INTERVAL_SECS,
-    pending_reset, status_path, write_status,
+    pending_reset, status_path, write_status_if_changed,
 };
 
 /// A helper must have run at least this long before a restart may kill it.
@@ -1217,6 +1217,7 @@ fn spawn_watchdog_with_exit(
             let mut frame_stats = FrameStats::default();
             let mut shutdown_seen: Option<Instant> = None;
             let mut last_wedge_report: Option<Instant> = None;
+            let mut last_written_status = None;
             loop {
                 let wedge = progress.check_wedge();
                 let loop_wedge = wedge.as_ref().filter(|wedge| wedge.lane != Lane::Jobs);
@@ -1304,7 +1305,7 @@ fn spawn_watchdog_with_exit(
                     status.frame_bytes_p50 = frame_stats.bytes_p50;
                     status.frame_window_ms = frame_stats.window_ms;
                     status.frames_per_s = frame_stats.per_second();
-                    if let Err(error) = write_status(&cas_dir, &status) {
+                    if let Err(error) = write_status_if_changed(&cas_dir, &status, &mut last_written_status) {
                         tracing::debug!(%error, "cas-73b5: could not write the daemon loop status");
                     }
                 }

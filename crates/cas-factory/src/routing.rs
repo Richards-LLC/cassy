@@ -1177,15 +1177,17 @@ pub fn normalize_spec_for_harness(
 
     let mut model_repaired = false;
     if let Some(model) = spec.model.as_deref()
-        && spec.cli != SupervisorCli::Agy
         && let Some(model_cli) = model_harness(model)
         && model_cli != spec.cli
     {
         if model_explicit {
+            // Fails closed on every harness but Agy, which serves other
+            // providers' models, so an explicit model survives there.
             validate_model_matches_cli(spec.cli, model).map_err(RoutingError::Policy)?;
+        } else {
+            spec.model = default_spec.model.clone();
+            model_repaired = true;
         }
-        spec.model = default_spec.model.clone();
-        model_repaired = true;
     } else if !model_explicit && spec.model.is_none() && default_spec.model.is_some() {
         spec.model = default_spec.model.clone();
         model_repaired = true;

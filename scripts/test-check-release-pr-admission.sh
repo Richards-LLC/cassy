@@ -91,7 +91,7 @@ check "a docs-only main tip is covered by the last run that built" 0 "Release PR
 check "a base whose only run reused a receipt counts as built" 0 "run 12" "$code_two" "$head"
 check "a cut that built stays admitted after main moves on (PR #2835)" 0 "run 12" "$moved_main" "$head"
 
-check "release.sh's base-only ask refuses a main that never built, naming the latest that did (v4.87.0)" 1 "the latest that did is ${code_two:0:10}" "$moved_main" ""
+check "release.sh's base-only ask refuses a main that never built, naming the latest that did (the Dec 9 cut)" 1 "the latest that did is ${code_two:0:10}" "$moved_main" ""
 check "the base-only ask admits a main that built, without a PR head" 0 "built in run 12" "$code_two" ""
 
 serve "$code_two" 12 "$deferred"

@@ -238,7 +238,7 @@ write_valid_draft "$tmp/default-draft/$draft"
 run "$tmp/default-draft" --dry-run --hotfix >"$tmp/default-draft.log" 2>&1 || { cat "$tmp/default-draft.log"; exit 1; }
 check '[[ "$status" == 1 && "$(git -C "$tmp/default-draft" rev-parse HEAD^)" == "$(git -C "$tmp/default-draft" rev-parse origin/main)" ]] && git -C "$tmp/default-draft" cat-file -e "HEAD:$draft"' 'a release branch accepts a newly written draft at the previewed path after refusing a missing draft'
 
-# cas-a199a (v4.87.0): the cut waited out a browser walk and opened a PR before
+# cas-a199a (the Dec 9 cut): the cut waited out a browser walk and opened a PR before
 # its Fast Validation refused a main nothing had built. The refusal comes first.
 fixture "$tmp/unbuilt"
 built="$(git -C "$tmp/unbuilt" rev-parse HEAD)"

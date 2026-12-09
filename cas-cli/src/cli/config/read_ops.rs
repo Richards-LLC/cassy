@@ -200,6 +200,10 @@ pub(crate) fn set_config_value(
     )
 }
 
+fn explicit_empty_item(key: &str) -> Option<toml_edit::Item> {
+    (key == "qa.asset_root").then(|| toml_edit::value(""))
+}
+
 /// Apply a validated mutation through the config editor without serializing
 /// unrelated defaults back into the document. The guard lets the operator-only
 /// write-roots path retain its separate cgroup policy.
@@ -230,7 +234,9 @@ pub(crate) fn update_config_in_place<T>(
 
     let serialized_after = toml::to_string(&after)?;
     let after_document = toml_edit::Document::parse(serialized_after)?;
-    let replacement = config_document_item(after_document.as_item(), serialized_path).cloned();
+    let replacement = config_document_item(after_document.as_item(), serialized_path)
+        .cloned()
+        .or_else(|| explicit_empty_item(key));
     set_config_document_item(&mut document, stored_path, replacement)?;
     if let Some(alternate_path) = alternate_path {
         set_config_document_item(&mut document, alternate_path, None)?;
@@ -348,8 +354,9 @@ fn persist_editor_changes_for_root(
     for (key, value) in changes {
         let (serialized_path, stored_path, alternate_path) = config_document_paths(&document, key);
         if value.is_some() {
-            if let Some(replacement) =
-                config_document_item(edited_document.as_item(), serialized_path).cloned()
+            if let Some(replacement) = config_document_item(edited_document.as_item(), serialized_path)
+                .cloned()
+                .or_else(|| explicit_empty_item(key))
             {
                 set_config_document_item(&mut document, stored_path, Some(replacement))?;
                 if let Some(alternate_path) = alternate_path {
@@ -1231,6 +1238,50 @@ mod tests {
         set_config_value(&mut config, "factory.nice_cargo", "false", &project, InvocationContext::from_process).unwrap();
         config.save(&project).unwrap();
         assert_eq!(resolved(&project), ("20".into(), "user"));
+    }
+
+    #[test]
+    fn empty_project_asset_root_overrides_user_root_cas_9a64() {
+        let env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = |name: &str, config: &str| {
+            let root = env.home().join(name).join(".cas");
+            std::fs::create_dir_all(&root).unwrap();
+            if !config.is_empty() {
+                std::fs::write(root.join("config.toml"), config).unwrap();
+            }
+            root
+        };
+        dir("", "[qa]\nasset_root = 'user/dist'\n");
+        let project = "[qa]\nasset_root = 'apps/site/dist'\n";
+        let cli_root = dir("cli", project);
+        let editor_root = dir("editor", project);
+        let saved_root = dir("saved", project);
+        let untouched = dir("untouched", "");
+        let resolved = |root: &Path| Config::load(root).unwrap().qa().asset_root;
+
+        let mut config = Config::load(&cli_root).unwrap();
+        set_config_value(&mut config, "qa.asset_root", "", &cli_root, InvocationContext::from_process).unwrap();
+        assert_eq!(resolved(&cli_root), "");
+
+        let original = Config::load(&editor_root).unwrap();
+        let mut edited = original.clone();
+        edited.set("qa.asset_root", "").unwrap();
+        save_editor_changes(&original, &edited, &HashSet::new(), &editor_root).unwrap();
+        assert_eq!(resolved(&editor_root), "");
+
+        let mut config = Config::load(&saved_root).unwrap();
+        config.set("qa.asset_root", "").unwrap();
+        config.save(&saved_root).unwrap();
+        assert_eq!(resolved(&saved_root), "");
+
+        let mut config = Config::load(&untouched).unwrap();
+        set_config_value(&mut config, "qa.max_rounds", "5", &untouched, InvocationContext::from_process).unwrap();
+        let mut config = Config::load(&untouched).unwrap();
+        config.set("qa.max_rounds", "6").unwrap();
+        config.save(&untouched).unwrap();
+        let saved = std::fs::read_to_string(untouched.join("config.toml")).unwrap();
+        assert!(!saved.contains("asset_root"), "{saved}");
+        assert_eq!(resolved(&untouched), "user/dist");
     }
 
     #[test]

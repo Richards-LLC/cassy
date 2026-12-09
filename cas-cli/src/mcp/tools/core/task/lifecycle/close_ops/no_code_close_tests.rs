@@ -3432,7 +3432,7 @@ async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
             let queue = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap();
             assert!(queue.peek_for_targets(&[WORKER], None, 50).unwrap().is_empty());
             let notices = queue.peek_all(50).unwrap().len();
-            f.supervisor.verification(Parameters(serde_json::from_value(approval).unwrap())).await.unwrap();
+            f.supervisor.verification(Parameters(serde_json::from_value(approval.clone()).unwrap())).await.unwrap();
             assert_eq!(f.task(id).closed_at, closed.closed_at);
             assert_eq!(agents.get_lease_history(id, None).unwrap().len(), history.len());
             assert_eq!(queue.peek_all(50).unwrap().len(), notices);

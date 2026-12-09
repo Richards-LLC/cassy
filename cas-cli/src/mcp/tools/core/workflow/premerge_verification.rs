@@ -583,14 +583,25 @@ pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
     marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
 }
 
-/// An approval recorded before the queue marker has no continuation to wake;
-/// the merge that has just queued lands it now.
 pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
     let dispatch = cas_store::get_verification_dispatch(root, dispatch_id).ok()?;
     (dispatch.state == cas_types::VerificationDispatchState::Resolved
         && cas_store::get_verification_for_dispatch(root, dispatch_id).ok().flatten()
             .is_some_and(|verdict| verdict.status == VerificationStatus::Approved))
         .then_some(dispatch)
+}
+
+struct RetiredQueuedMerge<'a> {
+    core: &'a CasCore,
+    replaced: Option<VerificationDispatch>,
+}
+
+impl Drop for RetiredQueuedMerge<'_> {
+    fn drop(&mut self) {
+        if let Some(old) = self.replaced.take().filter(|old| queued_merge_marker(&self.core.cas_root, &old.id).exists()) {
+            automatic::notify_retired(self.core, &old);
+        }
+    }
 }
 
 fn candidate_key(
@@ -1878,10 +1889,13 @@ impl CasCore {
         {
             return Err(error.clone());
         }
-        let replaced = drifted_dispatch
-            .map(|id| cas_store::invalidate_verification_dispatch_for_repository_drift(&self.cas_root, id))
-            .transpose()
-            .map_err(fail)?;
+        let _retired = RetiredQueuedMerge {
+            core: self,
+            replaced: drifted_dispatch
+                .map(|id| cas_store::invalidate_verification_dispatch_for_repository_drift(&self.cas_root, id))
+                .transpose()
+                .map_err(fail)?,
+        };
         let candidate = candidate?;
         candidate.validate(&self.cas_root, task).map_err(fail)?;
         if let Some(inherited) = &candidate.inherited_supervisor_call {
@@ -1919,9 +1933,6 @@ impl CasCore {
         )
         .map_err(fail)?;
         drop(conn);
-        if let Some(replaced) = replaced.filter(|old| queued_merge_marker(&self.cas_root, &old.id).exists()) {
-            automatic::notify_retired(self, &replaced);
-        }
         if let Err(error) = carryover::record_scope(&self.cas_root, task, &candidate) {
             tracing::warn!(task_id = %task.id, %error, "plan scope not recorded; a merge-only re-park will dispatch a new review");
         }
@@ -2927,9 +2938,9 @@ pub(crate) mod tests {
             let replacement = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
             assert_ne!(replacement.id, dispatch.id, "{changed_review:?}");
             let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
-                "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0 AND instr(prompt, 'queued merge was dropped') > 0",
+                "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0 AND instr(prompt, 'queued merge was dropped') > 0 AND instr(prompt, 'kind=\"merge_outcome\"') > 0",
                 [&dispatch.id, &replacement.id], |row| row.get(0)).unwrap();
-            assert_eq!(told, 1, "a replaced queued review drops its merge with one wake naming its successor");
+            assert_eq!(told, 1, "a replaced queued review drops its merge with one merge_outcome wake naming its successor");
             let approve_changed = serde_json::from_value(serde_json::json!({
                 "task_id":task.id, "dispatch_id":replacement.id, "status":"approved",
                 "summary":"Reviewed the changed source", "issues":"[]",

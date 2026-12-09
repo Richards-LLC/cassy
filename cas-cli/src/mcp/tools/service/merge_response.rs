@@ -407,8 +407,9 @@ impl MutationResponseReceipt {
         {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
             if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
-                let core = service.inner.clone();
+                let (core, work) = (service.inner.clone(), service.tool_work.permit());
                 tokio::runtime::Handle::current().spawn(async move {
+                    let _work = work;
                     if let Err(error) = core.continue_premerge_after_verdict(&approved, cas_types::VerificationStatus::Approved).await {
                         tracing::warn!(dispatch_id = %approved.id, error = %error.message, "approval given before the merge queued was not landed");
                     }

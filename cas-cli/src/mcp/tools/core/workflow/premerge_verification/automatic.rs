@@ -857,9 +857,11 @@ pub(super) fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
         None => format!("Request it again: {}", retry_call(&core.cas_root, dispatch)),
     };
     let detail = format!(
-        "The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. {next}",
-        dispatch.id);
-    if let Err(error) = notice(core, dispatch, &detail, &format!("{}:retired", dispatch.id), "decision", None) {
+        "Task {} dispatch {}: The delivery or target moved, so review {} was retired and its queued merge was dropped; nothing landed. {next}",
+        dispatch.task_id, dispatch.id, dispatch.id);
+    if let Err(error) = crate::supervisor_notices::publish_merge_outcome(&core.cas_root, Some(&dispatch.owner_agent_id), &detail,
+        &format!("{}:retired", dispatch.id), serde_json::json!({"task_id":dispatch.task_id, "dispatch_id":dispatch.id}))
+    {
         tracing::warn!(dispatch_id = %dispatch.id, %error, "retired review notice not recorded");
     }
 }

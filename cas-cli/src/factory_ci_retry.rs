@@ -31,9 +31,8 @@ pub(crate) struct Retry {
     /// forever or acquire a new lease every time the daemon reads them.
     #[serde(default)]
     pub armed_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// cas-fef6: the cancelled check runs this intent already re-ran, once.
-    /// Empty until a rerun was requested; those checks stay the latest result
-    /// until the rerun's own check runs appear.
+    /// Cancelled checks for which this intent already requested one replacement.
+    /// They can remain the latest checks until the new run appears.
     #[serde(default)]
     pub ci_rerun: Vec<u64>,
     #[serde(default)]
@@ -116,15 +115,15 @@ pub(crate) enum CiStatus {
     Red,
     Pending,
     /// Cancelled with no replacement run: the cancelled workflow `runs` in
-    /// `repo`, and the ids of the cancelled `checks` they hold.
-    Cancelled { repo: String, runs: Vec<String>, checks: Vec<u64> },
+    /// `repo`, their commit, and the ids of the cancelled `checks` they hold.
+    Cancelled { sha: String, repo: String, runs: Vec<String>, checks: Vec<u64> },
     Stopped(String),
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
-    command.current_dir(repo).args(args);
-    let timeout = Duration::from_secs(5);
+    command.current_dir(repo).env("GIT_TERMINAL_PROMPT", "0").args(args);
+    let timeout = Duration::from_secs(if args.first() == Some(&"push") { 15 } else { 5 });
     let output = run_command(&mut command, Deadline::after(timeout), timeout)
         .map_err(|e| anyhow::anyhow!("retry Git lookup failed: {e:?}"))?;
     anyhow::ensure!(
@@ -133,6 +132,74 @@ fn git(repo: &Path, args: &[&str]) -> Result<String> {
         output.status
     );
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn has_factory_lane_ci(repo: &Path, sha: &str) -> bool {
+    git(repo, &["show", &format!("{sha}:.github/workflows/lane.yml")])
+        .ok()
+        .and_then(|workflow| serde_yaml::from_str::<serde_yaml::Value>(&workflow).ok())
+        .is_some_and(|workflow| {
+            let push = &workflow["on"]["push"];
+            push.as_mapping().is_some_and(|filters| filters.len() == 1)
+                && push["branches"].as_sequence().is_some_and(|branches| {
+                    branches.len() == 1 && branches[0].as_str() == Some("factory/**")
+                })
+        })
+}
+
+fn candidate_branch_prefix(worker: &str) -> Option<String> {
+    (!worker.is_empty() && worker.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')
+    })).then(|| format!("factory/candidate/{worker}/"))
+}
+
+/// Remote candidate refs as (ref, sha). `tasks` also takes per-task namespaces
+/// `<worker>-<task>/`, which a worker's own branch name can produce.
+fn candidate_ci_refs(repo: &Path, prefix: &str, tasks: bool) -> Result<Vec<(String, String)>> {
+    let namespace = format!("refs/heads/{prefix}");
+    let per_task = format!("{}-", namespace.trim_end_matches('/'));
+    let mut args = vec!["ls-remote".to_string(), "--heads".into(), "origin".into(), format!("{namespace}*")];
+    if tasks { args.push(format!("{per_task}*")); }
+    let listing = git(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(listing.lines().filter_map(|line| {
+        let (sha, reference) = line.split_once('\t')?;
+        let owner = reference.strip_suffix(sha)?.strip_suffix('/')?;
+        let ours = format!("{owner}/") == namespace
+            || (tasks && owner.starts_with(&per_task) && !owner[per_task.len()..].contains('/'));
+        (ours && crate::factory_delivery_wake::full_sha(sha))
+            .then(|| (reference.to_owned(), sha.to_owned()))
+    }).collect())
+}
+
+fn delete_candidate_ci_refs(repo: &Path, refs: &[(String, String)]) -> Result<()> {
+    if refs.is_empty() { return Ok(()); }
+    let mut args = vec!["push".to_string(), "--atomic".into()];
+    args.extend(refs.iter().map(|(reference, sha)| format!("--force-with-lease={reference}:{sha}")));
+    args.push("origin".into());
+    args.extend(refs.iter().map(|(reference, _)| format!(":{reference}")));
+    git(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(())
+}
+
+pub(crate) fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bool) {
+    let Some(prefix) = candidate_branch_prefix(worker) else { return; };
+    if !crate::worktree::GitOperations::new(repo.to_path_buf()).has_origin_remote() { return; }
+    let result = candidate_ci_refs(repo, &prefix, true).and_then(|mut refs| {
+        refs.retain(|(_, sha)| delete(sha));
+        delete_candidate_ci_refs(repo, &refs)
+    });
+    if let Err(error) = result {
+        tracing::warn!(%worker, %error, "candidate CI ref cleanup deferred");
+    }
+}
+
+pub(crate) fn clean_landed_candidate_ci(repo: &Path, branch: &str, source: &str) {
+    let Some(worker) = branch.strip_prefix("factory/") else { return; };
+    if !has_factory_lane_ci(repo, source) {
+        return;
+    }
+    let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    sweep_candidate_ci(repo, worker, |sha| git.is_ancestor(sha, source));
 }
 
 fn source_matches(request: &Retry) -> Result<bool> {
@@ -349,8 +416,8 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
     Ok(())
 }
 
-/// Record the one rerun (and the checks it replaces) before requesting it, so a
-/// crash can never repeat it. False when a newer supervisor intent replaced this one.
+/// Remember which cancelled checks the replacement covers. False when a newer
+/// supervisor intent replaced this one.
 fn mark_rerun(root: &Path, request: &Retry, checks: &[u64]) -> Result<bool> {
     let dir = directory(root);
     let path = dir.join(format!("{}.json", request.task));
@@ -552,12 +619,41 @@ async fn attempt(
     let lane = request.fast_lane.then(|| crate::fast_lane::configured(root)).flatten();
     match retry_ci_status(lane.as_ref(), &request.sha, &request.target, &request.repo, &request.ci_sha) {
         CiStatus::Pending => return Ok(false),
-        // cas-fef6: a lane job that hits its timeout reports `cancelled`, and
-        // nothing replaces it. Re-run it once and keep waiting while the
-        // original cancelled checks are still the latest; stop only when a
-        // check the rerun created is cancelled too.
-        CiStatus::Cancelled { repo, runs, checks } => {
+        CiStatus::Cancelled { sha, repo, runs, checks } => {
             if request.ci_rerun.is_empty() {
+                let worker = task.as_ref()
+                    .filter(|_| !request.fast_lane)
+                    .and_then(|_| request.branch.strip_prefix("factory/"));
+                if let Some(worker) = worker
+                    && let Some(prefix) = candidate_branch_prefix(worker)
+                    && has_factory_lane_ci(&request.repo, &sha)
+                {
+                    source?;
+                    use crate::worktree::git::{GitOperations, TargetPushOutcome};
+                    let candidate = format!("{prefix}{sha}");
+                    let previous = candidate_ci_refs(&request.repo, &prefix, false);
+                    let git = GitOperations::new(request.repo.clone());
+                    let outcome = git.publish_pinned_source_to_origin(
+                        &candidate,
+                        &sha,
+                        Duration::from_secs(120),
+                    );
+                    if matches!(outcome, TargetPushOutcome::Pushed { .. } | TargetPushOutcome::AlreadyCurrent { .. }) {
+                        if source_matches(request).is_ok_and(|matches| matches)
+                            && let Err(error) = previous.and_then(|mut refs| {
+                                refs.retain(|(_, older)| older != &sha);
+                                delete_candidate_ci_refs(&request.repo, &refs)
+                            })
+                        {
+                            tracing::warn!(%worker, %error, "superseded candidate CI ref cleanup deferred");
+                        }
+                        // Retrying the same ref and SHA is a no-op on origin.
+                        mark_rerun(root, request, &checks)?;
+                        return Ok(false);
+                    }
+                    notice(&format!("candidate CI for {sha} could not be published ({})", outcome.push_state_label()), false)?;
+                    return Ok(true);
+                }
                 if !mark_rerun(root, request, &checks)? {
                     return Ok(false);
                 }

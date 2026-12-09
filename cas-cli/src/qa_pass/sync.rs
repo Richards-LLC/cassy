@@ -66,18 +66,22 @@ pub(crate) fn record_production_waiver(
     Ok(())
 }
 
+/// Whether `id` holds a production waiver for `candidate`. `delivered` is the delivery's own tip
+/// when the candidate merges more than that delivery (a raw merge of a head that carries it);
+/// otherwise the candidate's source is the waived tip.
 pub(crate) fn has_production_waiver(
-    root: &Path, repo: &Path, id: &str, candidate: &cas_store::ProductionCandidate,
+    root: &Path, repo: &Path, id: &str, candidate: &cas_store::ProductionCandidate, delivered: Option<&str>,
 ) -> Result<bool, String> {
     let passes = cas_store::list_qa_passes(root, id).map_err(|error| error.to_string())?;
     if passes.is_empty() { return Ok(false); }
     let store = crate::store::open_task_store(root).map_err(|error| error.to_string())?;
     let task = store.get(id).map_err(|error| error.to_string())?;
+    let tip = delivered.unwrap_or(&candidate.source_sha);
     Ok(snapshots(&task.notes, id).into_iter().any(|snapshot| {
-        snapshot.production_candidate.as_ref().is_some_and(|waived| waiver_covers(repo, waived, candidate))
+        snapshot.production_candidate.as_ref().is_some_and(|waived| waiver_covers(repo, waived, candidate, tip))
             && passes.iter().any(|pass| {
                 pass == &snapshot.pass
-                    && pass.bound_head == candidate.source_sha
+                    && pass.bound_head == tip
                     && pass.state == cas_types::QaPassState::Waived
                     && pass.issuer_agent_id.as_deref().is_some_and(|issuer| !issuer.trim().is_empty())
                     && pass.summary.as_deref().is_some_and(|reason| !reason.trim().is_empty())
@@ -86,15 +90,18 @@ pub(crate) fn has_production_waiver(
 }
 
 /// cas-6647: a waiver logged for `waived` also covers `candidate` when the delivery is the same
-/// tip, the target only moved forward since, and the delivery's own diff over its merge base with
-/// that target is unchanged. A later delivery commit, a rewritten tip or a rewound target is not
-/// covered; the release walk still covers the shipped build.
-fn waiver_covers(repo: &Path, waived: &cas_store::ProductionCandidate, candidate: &cas_store::ProductionCandidate) -> bool {
+/// tip, contained in the candidate's source, the target only moved forward since, and the
+/// delivery's own diff over its merge base with that target is unchanged. A later delivery commit,
+/// a rewritten tip or a rewound target is not covered; the release walk still covers the shipped build.
+fn waiver_covers(
+    repo: &Path, waived: &cas_store::ProductionCandidate, candidate: &cas_store::ProductionCandidate, tip: &str,
+) -> bool {
     waived == candidate
-        || (waived.source_sha == candidate.source_sha
+        || (waived.source_sha == tip
+            && crate::qa_batch::ancestor(repo, tip, &candidate.source_sha) == Some(true)
             && crate::qa_batch::ancestor(repo, &waived.base_sha, &candidate.base_sha) == Some(true)
-            && super::change_patch_id(repo, &candidate.source_sha, &waived.base_sha)
-                .is_some_and(|delivery| super::change_patch_id(repo, &candidate.source_sha, &candidate.base_sha) == Some(delivery)))
+            && super::change_patch_id(repo, tip, &waived.base_sha)
+                .is_some_and(|delivery| super::change_patch_id(repo, tip, &candidate.base_sha) == Some(delivery)))
 }
 
 /// Publish a freshly recorded batch receipt on each task it lists, so a peer

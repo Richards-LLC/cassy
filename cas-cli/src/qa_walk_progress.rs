@@ -44,6 +44,14 @@ pub(crate) fn read(
     let Some(session) = session else {
         return Ok(Report::default());
     };
+    let tasks = crate::store::open_task_store_cached(cas_dir)?;
+    if !tasks
+        .list(Some(TaskStatus::InProgress))?
+        .iter()
+        .any(is_qa_walk_task)
+    {
+        return Ok(Report::default());
+    }
     let config = crate::config::Config::load(cas_dir)?;
     let project = crate::cloud::resolve_canonical_id(cas_dir);
     let data = cas_factory::DirectorData::load_with_stores_for_project(
@@ -53,7 +61,6 @@ pub(crate) fn read(
         None,
         project.as_deref(),
     )?;
-    let tasks = crate::store::open_task_store_local(cas_dir)?;
     let agents = crate::store::open_agent_store(cas_dir)?.list(None)?;
     let focus =
         crate::ui::factory::preferred_epic_focus_from_session_metadata_named(session).epic_id;

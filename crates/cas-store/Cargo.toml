@@ -47,3 +47,5 @@ tracing = "0.1"
 
 [dev-dependencies]
 tempfile = "3.14"
+# Test-only VM step counting (progress_handler).
+rusqlite = { version = "0.39", features = ["hooks"] }

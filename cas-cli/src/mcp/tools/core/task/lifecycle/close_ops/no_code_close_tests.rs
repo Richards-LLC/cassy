@@ -4406,7 +4406,7 @@ async fn bug_family_statement_extension_parks_through_close_cas_f63f() {
     agents.update(&agent).unwrap();
     let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
     for (key, value) in [("qa.mode", "batch"), ("qa.evidence_gate", "false"),
-        ("qa.independent_pass", "false"), ("qa.registry.enforce", "enforce")] {
+        ("qa.registry.enforce", "enforce")] {
         config.set(key, value).unwrap();
     }
     config.save(&f.cas_dir()).unwrap();
@@ -4445,8 +4445,7 @@ async fn refused_close_keeps_correction_tip_and_restart_cas_56f1() {
         agent.metadata.insert("clone_path".into(), checkout.display().to_string());
         agents.update(&agent).unwrap();
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
-        for (key, value) in [("qa.mode", "batch"), ("qa.evidence_gate", "false"),
-            ("qa.independent_pass", "false")] {
+        for (key, value) in [("qa.mode", "batch"), ("qa.evidence_gate", "false")] {
             config.set(key, value).unwrap();
         }
         config.save(&f.cas_dir()).unwrap();

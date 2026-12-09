@@ -119,6 +119,10 @@ pub struct VerificationConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
+    /// Keep an approval when the source only catches up to its merge target.
+    #[serde(default = "default_true")]
+    pub carry_target_catch_up: bool,
+
     /// Model to use for verification (light lane by default)
     #[serde(default = "default_verification_model")]
     pub model: String,
@@ -130,6 +134,12 @@ pub struct VerificationConfig {
     /// Maximum time for verification (seconds)
     #[serde(default = "default_verification_timeout")]
     pub timeout_secs: u64,
+
+    /// The pre-merge verifier checks only acceptance criteria, correctness
+    /// and safety; quality review moves to the release batch as advice.
+    /// `false` restores the full review prompt.
+    #[serde(default = "default_true")]
+    pub criteria_only: bool,
 
     /// Pattern detection configuration
     #[serde(default)]
@@ -184,9 +194,11 @@ impl Default for VerificationConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            carry_target_catch_up: true,
             model: default_verification_model(),
             force_bypass_allowed: false,
             timeout_secs: default_verification_timeout(),
+            criteria_only: true,
             patterns: VerificationPatterns::default(),
         }
     }

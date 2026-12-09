@@ -1,7 +1,7 @@
 # One staging walk per batch
 
 Batch QA is the built-in default for fresh projects and new machines.
-Opt into per-delivery evidence and independent QA with
+Opt into per-delivery evidence with
 `cas config set qa.mode per_task`. QA keys resolve per key from project
 `.cas/config.toml`, then user `~/.cas/config.toml`, then built-in defaults.
 An unreadable or invalid user QA config warns and is ignored; invalid project
@@ -14,7 +14,12 @@ task evidence directory (`visual-qa/visual-qa.json`) and a PASS or FAIL row in
 `LEDGER.md` citing a changed-state PNG from that run. A strict sweep with findings
 can be compared with a separate strict base sweep (`visual-qa-baseline/visual-qa.json`)
 over the same pages. API-only and demo-only deliveries do not need this evidence.
-A logged supervisor waiver can waive the park requirement. Cassy defers the
+A logged supervisor waiver can waive the park requirement. That paragraph describes
+`qa.visual_gate = "delivery"`. Under the default `qa.visual_gate = "release"`,
+park, review and merge do not require visual evidence, a walk or a waiver. The
+release batch walk is the only visual check, and it holds the release when it
+fails. A delivery whose own sweep fails, with no base sweep showing that the
+findings came before it, is still held at park. Cassy defers the
 journey walk, not the visual sweep, and does
 not automatically dispatch a per-task QA pass. Resolved batch mode owns park
 proof even when target refs are unavailable; unavailable ancestry does not
@@ -22,10 +27,8 @@ require an implementer's per-task bundle. Proven integrated deliveries retain
 their final-close evidence path rather than acquiring new deferral. Repeated parks
 with unknown ancestry remain deferred. Known integrated deliveries with recorded
 debt still require the batch receipt before they close, and the final transition
-guard enforces that debt independently of QA mode. A supervisor can still request
-one explicitly with `verification action=qa_request`. A pending or failed explicit
-round still binds: re-parking a changed tip opens the next round. A logged
-waiver ends that per-task obligation; deferred batch evidence is still owed.
+guard enforces that debt independently of QA mode. A park opens no per-task round
+and merge and close wait on none; deferred batch evidence is still owed.
 
 Once per release, at the frozen tip after the fix-diff re-review, the supervisor
 builds a candidate, walks the combined batch matrix and records the reviewed
@@ -221,8 +224,7 @@ deployed walkthrough from Git ancestry or parse PASS claims from ledger prose.
 Supply 1 to 500 entries per receipt; duplicate IDs collapse. Larger batches
 can use multiple receipts.
 
-Each listed task can then close without a per-task `qa-bundle:` note or an
-automatic independent pass. `verification action=qa_status task_id=<id>`
+Each listed task can then close without a per-task `qa-bundle:` note. `verification action=qa_status task_id=<id>`
 shows its valid batch receipt, and task notes retain the receipt citation.
 Keep the published ledger file available and unchanged for subsequent closes.
 When a valid batch receipt or covering passed independent QA round already
@@ -242,7 +244,7 @@ than only release-owned Tier 1 deliveries. Each integrated, content-preserved
 project delivery without a live review or adverse verdict shows its current
 hold and a close action. Tier 0 still passes mechanical gates; dedicated
 reviews retain their own verdicts, and Tier 2 still needs an adversarial probe.
-CI overrides remain subject to independent QA. Close rechecks these gates; appearing in recovery never approves or closes a delivery.
+Close rechecks these gates; appearing in recovery never approves or closes a delivery.
 Unreadable verification metadata skips and reports that row while preserving
 the other recovery actions and the inherited supervisor handoff.
 

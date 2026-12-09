@@ -1746,6 +1746,8 @@ struct DeferredWorkerCleanup {
     additional_agents: Vec<cas_types::Agent>,
     tasks: Vec<cas_types::Task>,
     worktree: Option<(cas_types::Worktree, PathBuf)>,
+    #[serde(default)]
+    sweep_candidate_refs: bool,
     /// None identifies an older incoming intent that still needs one registry
     /// check. New intents record readiness here, away from the control loop DB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1793,10 +1795,14 @@ impl DeferredWorkerCleanup {
     }
 
     fn run(&self, root: &std::path::Path) -> anyhow::Result<CrashCleanupOutcome> {
-        let Some(clone_path) = self.agent.metadata.get("clone_path") else {
-            return Ok(CrashCleanupOutcome { worktree: None });
-        };
-        let path = std::path::Path::new(clone_path);
+        let checkout = self.agent.metadata.get("clone_path").map(std::path::Path::new);
+        if self.sweep_candidate_refs
+            && let Some(repo) = self.worktree.as_ref().map(|(_, repo)| repo.as_path())
+                .or(checkout).or_else(|| root.parent())
+        {
+            crate::factory_ci_retry::sweep_candidate_ci(repo, &self.agent.name, |_| true);
+        }
+        let Some(path) = checkout else { return Ok(CrashCleanupOutcome { worktree: None }); };
         if !path.exists() && !crate::factory_scratch::worker_target_dir(path).exists() {
             return Ok(CrashCleanupOutcome { worktree: None });
         }
@@ -3246,19 +3252,21 @@ impl FactoryApp {
         let tasks = if pending.is_empty() { Vec::new() } else {
             crate::factory_target_cache::retirement::snapshot_workers_tasks(root, agents)?
         };
-        for (path, group) in pending {
-            if let Some(path) = path {
+        for (checkout, group) in pending {
+            let checkout = checkout.as_deref();
+            if let Some(path) = checkout.or_else(|| root.parent()?.to_str()) {
                 let exists = intents.iter().any(|(_, request)| {
-                    request.agent.metadata.get("clone_path") == Some(&path)
+                    request.agent.metadata.get("clone_path").map(String::as_str) == checkout
                         && group.iter().all(|(agent, _)| request.registrations().any(|owner| owner.id == agent.id))
                 });
                 if !exists {
                     let agent = group[0].0;
                     let request = DeferredWorkerCleanup {
-                        occurrence: worker_cleanup_occurrence(agent, &path), agent: agent.clone(),
+                        occurrence: worker_cleanup_occurrence(agent, path), agent: agent.clone(),
                         additional_agents: agents.iter().filter(|other| other.id != agent.id
-                            && other.metadata.get("clone_path") == Some(&path)).cloned().collect(),
+                            && other.metadata.get("clone_path").map(String::as_str) == checkout).cloned().collect(),
                         tasks: tasks.clone(), worktree: None, staging_complete: Some(false),
+                        sweep_candidate_refs: true,
                     };
                     let file = incoming.join(format!("{}.json", request.occurrence));
                     if file.try_exists()? || request.path(root).try_exists()? {
@@ -3962,7 +3970,7 @@ impl FactoryApp {
                         tracing::warn!(worker = name, "{detail}");
                         self.set_error(detail);
                     }
-                    self.queue_workers_cleanup(&agent_store, group, tasks, false);
+                    self.queue_workers_cleanup(&agent_store, group, tasks, false, false);
                     self.last_db_fingerprint = None;
                     return Ok(Vec::new());
                 }
@@ -4158,7 +4166,8 @@ impl FactoryApp {
         // salvage later, and we flag the agent record + warn the supervisor so
         // nothing is silently abandoned.
         self.queue_worker_cleanup(&agent_store, agent.clone(), retirement_tasks,
-            crate::worktree::should_finalize_worker_worktree(preserve_worktree, has_open_tasks));
+            crate::worktree::should_finalize_worker_worktree(preserve_worktree, has_open_tasks),
+            release_claims);
 
         // Sync pane sizes to adjust layout
         let _ = self.sync_pane_sizes();
@@ -4176,8 +4185,9 @@ impl FactoryApp {
         agent: cas_types::Agent,
         tasks: std::io::Result<Vec<cas_types::Task>>,
         remove_worktree: bool,
+        sweep_candidate_refs: bool,
     ) {
-        self.queue_workers_cleanup(_agent_store, vec![agent], tasks, remove_worktree);
+        self.queue_workers_cleanup(_agent_store, vec![agent], tasks, remove_worktree, sweep_candidate_refs);
     }
 
     fn queue_workers_cleanup(
@@ -4186,8 +4196,11 @@ impl FactoryApp {
         mut agents: Vec<cas_types::Agent>,
         tasks: std::io::Result<Vec<cas_types::Task>>,
         remove_worktree: bool,
+        sweep_candidate_refs: bool,
     ) {
-        let Some(index) = agents.iter().position(|agent| agent.metadata.contains_key("clone_path")) else { return; };
+        let Some(index) = agents.iter().position(|agent| agent.metadata.contains_key("clone_path"))
+            .or_else(|| (sweep_candidate_refs && !agents.is_empty()).then_some(0))
+        else { return; };
         let agent = agents.remove(index);
         let tasks = match tasks {
             Ok(tasks) => tasks,
@@ -4203,6 +4216,7 @@ impl FactoryApp {
             occurrence: uuid::Uuid::new_v4().to_string(), agent, additional_agents: agents, tasks,
             worktree: plan.map(|plan| (plan.worktree, plan.repo_root)),
             staging_complete: None,
+            sweep_candidate_refs,
         });
     }
 
@@ -7730,6 +7744,7 @@ mod tests {
             occurrence: uuid::Uuid::new_v4().to_string(),
             agent: cas_types::Agent::new("queued-id".into(), "queued-worker".into()),
             additional_agents: Vec::new(), tasks: Vec::new(), worktree: None, staging_complete: Some(true),
+            sweep_candidate_refs: false,
         };
         request.persist_at(&incoming.join(format!("{}.json", request.occurrence))).unwrap();
         app.poll_worker_worktree_cleanups();
@@ -7883,6 +7898,7 @@ mod tests {
             let request = DeferredWorkerCleanup {
                 occurrence: uuid::Uuid::new_v4().to_string(), agent, additional_agents: Vec::new(), tasks,
                 staging_complete: None,
+                sweep_candidate_refs: false,
                 worktree: Some((plan.worktree, if disposition == "error" {
                     // A missing repository makes worktree removal return an I/O error.
                     repo.join("missing-repository")
@@ -9810,7 +9826,7 @@ mod tests {
             concat!(
                 "[project]\ncanonical_id = 'takeover-fixture'\n",
                 "[verification]\nenabled = false\n",
-                "[qa]\nmode = 'batch'\nindependent_pass = false\nevidence_gate = false\n",
+                "[qa]\nmode = 'batch'\nevidence_gate = false\n",
             ),
         )
         .unwrap();

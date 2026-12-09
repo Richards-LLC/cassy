@@ -39,12 +39,9 @@ VERIFIER_DISPATCH_TEMPLATES = (
     "agents/task-verifier.body.md",
     "builtins/codex/agents/task-verifier.toml",
 )
-# `task action=create` needs `risk` unless the type is exempt.
-RISK_EXEMPT_TASK_TYPES = {"epic", "spike", "chore", "gate"}
 # Format-string variables that stand for a prefixed tool in runtime text.
 TEMPLATE_TOOL_VARIABLES = {"coord": "coordination", "sup_ver": "verification", "caller_task": "task"}
 KEY = re.compile(r"\[?([a-z_]+)=")
-TASK_TYPE = re.compile(r"task_type=([a-z]+)")
 TEST_MODULE = re.compile(r"^\s*(pub(\(crate\))? )?mod \w+ \{")
 
 
@@ -125,10 +122,6 @@ def lint(text: str, origin: str, surface: dict) -> list[tuple[int, str, str]]:
                         continue
                     if field not in keys:
                         defects.append(f"missing {field}")
-                if (tool, action) == ("task", "create") and "risk" not in keys:
-                    declared = TASK_TYPE.search(shown)
-                    if (declared[1] if declared else "") not in RISK_EXEMPT_TASK_TYPES:
-                        defects.append("missing risk")
         found += [(lines[match.start()], f"{tool} action={action}: {defect}", shown) for defect in defects]
     return found
 

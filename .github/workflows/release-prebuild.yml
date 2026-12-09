@@ -469,6 +469,11 @@ jobs:
         run: |
           mkdir -p package
           cp "${CARGO_TARGET_DIR:-target}/aarch64-apple-darwin/$RELEASE_DIR/cas" package/
+          # The pre-strip copy shares the shipped binary's UUID, so
+          # `atos -o cas -l <load address> <addr>` names frames from `sample`.
+          # Its asset name must not contain the target triple: self_update
+          # installs the first asset whose name does.
+          tar -czf cas-symbols-darwin-arm64.tar.gz -C package cas
           strip package/cas
           # `strip` invalidates an ad-hoc Mach-O signature. Re-sign the exact
           # executable we publish, then fail before packaging if it is invalid.
@@ -484,7 +489,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: cas-aarch64-apple-darwin
-          path: cas-aarch64-apple-darwin.tar.gz
+          path: |
+            cas-aarch64-apple-darwin.tar.gz
+            cas-symbols-darwin-arm64.tar.gz
           retention-days: 14
 
       - name: Report sccache stats

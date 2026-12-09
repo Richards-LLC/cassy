@@ -107,6 +107,8 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority);
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tasks_origin_project ON tasks(origin_project);
+-- Assignee lookups match COLLATE NOCASE; the plain assignee index cannot serve them.
+CREATE INDEX IF NOT EXISTS idx_tasks_assignee_nocase ON tasks(assignee COLLATE NOCASE);
 
 -- Store-owned generations and receipts let callers couple external durable
 -- intent to a task mutation without teaching this layer about an outbox.
@@ -330,10 +332,23 @@ impl SqliteTaskStore {
                 {
                     return Ok(None);
                 }
-                if from_sync && !task.lifecycle_matches(expected)
-                    && crate::delivery_store::delivery_owns_task_lifecycle(&tx, &task.id)?
-                {
-                    return Ok(None);
+                if from_sync && !task.lifecycle_matches(expected) {
+                    let restores_same_park = expected.status == TaskStatus::Open
+                        && task.status == TaskStatus::AwaitingMerge
+                        && task.same_parked_source(expected)
+                        && task.origin_project == expected.origin_project
+                        && task.deliverables.work_target.as_ref()
+                            .zip(expected.deliverables.work_target.as_ref())
+                            .is_some_and(|(new, old)| new.repo_selector == old.repo_selector)
+                        && !task.pending_verification
+                        && task.deliverables.premerge_approval.is_none()
+                        && task.deliverables.merge_ci_admission.is_none()
+                        && task.deliverables.green_merge_commit.is_none();
+                    if crate::delivery_store::delivery_owns_sync_transition(
+                        &tx, &task.id, restores_same_park,
+                    )? {
+                        return Ok(None);
+                    }
                 }
                 // A replica can upload a stale Open/assignee with a newer
                 // whole-row clock. That clock does not authorize undoing a

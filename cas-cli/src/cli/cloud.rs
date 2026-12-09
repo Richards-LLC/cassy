@@ -33,7 +33,7 @@ pub enum CloudCommands {
     Status,
     /// Show sync queue (pending changes)
     Queue(CloudQueueArgs),
-    /// List locally retained pull-side conflicts, or prune old records
+    /// Inspect retained Cloud pull conflicts and resolve parked retargets
     Conflicts(CloudConflictsArgs),
     /// Push local data to cloud
     Push(CloudPushArgs),
@@ -480,6 +480,14 @@ pub struct CloudConflictsArgs {
     /// Delete retained rows older than N days
     #[arg(long)]
     pub prune: Option<i64>,
+
+    /// Restore the peer park for an unchanged retargeted delivery by conflict ID
+    #[arg(long, conflicts_with_all = ["prune", "keep_local"])]
+    pub accept_peer: Option<i64>,
+
+    /// Keep the local retargeted row by conflict ID
+    #[arg(long, conflicts_with = "prune")]
+    pub keep_local: Option<i64>,
 }
 
 pub fn execute(cmd: &CloudCommands, cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
@@ -1988,6 +1996,16 @@ fn execute_team_clear(cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
 fn execute_conflicts(args: &CloudConflictsArgs, cli: &Cli, cas_root: &Path) -> anyhow::Result<()> {
     let queue = SyncQueue::open(cas_root)?;
     queue.init()?;
+    if let Some(id) = args.accept_peer.or(args.keep_local) {
+        resolve_parked_retarget_conflict(cas_root, &queue, id, args.accept_peer.is_some())?;
+        let decision = if args.accept_peer.is_some() { "accepted_peer" } else { "kept_local" };
+        if cli.json {
+            println!("{}", serde_json::json!({"id": id, "decision": decision}));
+        } else {
+            println!("Conflict {id} {decision}");
+        }
+        return Ok(());
+    }
     if let Some(days) = args.prune {
         let pruned = queue.prune_conflicts(days)?;
         if cli.json {
@@ -2011,15 +2029,64 @@ fn execute_conflicts(args: &CloudConflictsArgs, cli: &Cli, cas_root: &Path) -> a
         println!("{count} retained cloud sync conflict(s):");
         for conflict in conflicts {
             println!(
-                "{} {} — winner: {}, strategy: {}, resolved: {}",
+                "#{} {} {} — winner: {}, strategy: {}, resolved: {}",
+                conflict.id,
                 conflict.entity_type,
                 conflict.entity_id,
                 conflict.winner_side,
                 conflict.strategy,
                 conflict.resolved_at
             );
+            if conflict.strategy == "task_lifecycle_guard"
+                && queue.task_lifecycle_conflict(conflict.id)?.is_some()
+                && let Ok(row) = serde_json::from_str::<crate::cloud::syncer::pull::TaskLifecycleConflict>(
+                    &conflict.discarded_row_json,
+                )
+                && row.local.status == cas_types::TaskStatus::Open
+                && crate::cloud::syncer::pull::parked_retarget_projection(
+                    &row.local, &row.rejected_remote,
+                ).is_some()
+            {
+                println!("  Run cas cloud conflicts --accept-peer {} or cas cloud conflicts --keep-local {} as supervisor.",
+                    conflict.id, conflict.id);
+            }
         }
     }
+    Ok(())
+}
+
+// gate-audit[accept_peer]: selector Chooses the conflict outcome after supervisor authentication; the peer write still checks the source and the store guard.
+pub(crate) fn resolve_parked_retarget_conflict(
+    cas_root: &Path, queue: &SyncQueue, id: i64, accept_peer: bool,
+) -> anyhow::Result<()> {
+    use crate::cloud::syncer::pull::{
+        TaskLifecycleConflict, parked_retarget_projection, verify_live_parked_source,
+    };
+
+    authenticated_task_sync_supervisor(cas_root)?;
+    let payload = queue.task_lifecycle_conflict(id)?
+        .with_context(|| format!("No current task lifecycle conflict #{id}"))?;
+    let row: TaskLifecycleConflict = serde_json::from_str(&payload)?;
+    let store = open_task_store_local(cas_root)?;
+    let current = store.get(&row.local.id)?;
+    anyhow::ensure!(current.id == row.rejected_remote.id
+        && current.origin_project == row.rejected_remote.origin_project
+        && current.origin_project == row.local.origin_project
+        && current.status == cas_types::TaskStatus::Open
+        && current.lifecycle_matches(&row.local),
+        "Conflict #{id} no longer matches the local retargeted task");
+    let projected = parked_retarget_projection(&current, &row.rejected_remote)
+        .context("This conflict has no matching peer park for the retargeted delivery")?;
+    let (winner, decision) = if accept_peer {
+        verify_live_parked_source(cas_root, &projected)?;
+        anyhow::ensure!(store.update_from_sync(&projected, &current)?.is_some(),
+            "Local task changed or a delivery transaction still owns it. Sync and inspect the conflict again.");
+        let _ = crate::store::publish_direct_task_write(cas_root, &current.id);
+        ("remote", "parked_retarget_accept_peer")
+    } else {
+        ("local", "parked_retarget_keep_local")
+    };
+    queue.record_conflict("task", &current.id, &payload, winner, decision, None, None)?;
     Ok(())
 }
 
@@ -2762,22 +2829,22 @@ fn execute_queue_migrate_to_team(cas_root: &Path, json: bool, apply: bool, team_
     Ok(())
 }
 
+// gate[G-182 cloud]: Cloud task sync recovery requires a live registered supervisor
 fn authenticated_task_sync_supervisor(cas_root: &Path) -> anyhow::Result<String> {
     let session_id = std::env::var("CAS_SESSION_ID")
         .ok()
         .filter(|id| !id.trim().is_empty())
         .or_else(|| crate::agent_id::read_session_for_mcp(cas_root).ok())
         .ok_or_else(|| {
-            anyhow::anyhow!("task sync quarantine requires an authenticated supervisor session")
+            anyhow::anyhow!(crate::gates::tag("G-182", "Task sync recovery requires a registered supervisor session"))
         })?;
     let agents = open_agent_store(cas_root).context("could not open the registered agent store")?;
     let agent = agents
         .get(&session_id)
-        .context("the current Cassy session is not registered")?;
-    anyhow::ensure!(
-        agent.role == crate::types::AgentRole::Supervisor,
-        "task sync intent quarantine is available only to the authenticated supervisor"
-    );
+        .with_context(|| crate::gates::tag("G-182", "The current Cassy session is not registered"))?;
+    if agent.role != crate::types::AgentRole::Supervisor || !agent.is_alive() {
+        anyhow::bail!(crate::gates::tag("G-182", "Task sync recovery requires a live supervisor"));
+    }
     Ok(agent.id)
 }
 

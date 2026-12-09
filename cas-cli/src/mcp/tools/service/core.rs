@@ -248,13 +248,9 @@ impl CasService {
             .filter(|label| !label.is_empty())
             .map(ToOwned::to_owned)
             .collect::<Vec<_>>();
-        crate::mcp::tools::types::validate_task_risk_declaration(
-            task_type,
+        crate::mcp::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
-            supervisor_override.unwrap_or(false),
-            crate::harness_policy::is_supervisor_from_env(),
-            req.reason.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         crate::mcp::tools::core::task::lifecycle::validate_demo_statement_requirement(

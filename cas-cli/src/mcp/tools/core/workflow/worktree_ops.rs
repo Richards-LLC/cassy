@@ -112,9 +112,14 @@ fn admit_branch_ci(state: &BranchCiState) -> Result<(), String> {
     }
     // cas-6c13: never merge code on pending lane CI. A pending run can still
     // fail (cas-38e7 went red 7 min after a merge on pending); no override.
-    if let BranchCiState::CodePending { sha, url, .. } = state {
+    if let BranchCiState::CodePending { sha, url, waiting_for_rerun } = state {
+        let detail = if *waiting_for_rerun {
+            "was cancelled and awaits a rerun"
+        } else {
+            "is still running"
+        };
         return Err(crate::gates::tag("G-108", format!(
-            "CI PENDING: refusing worktree_merge for {sha}: lane CI is still running ({}). Retry when it finishes; pending CI cannot be overridden. No merge was attempted.",
+            "CI PENDING: refusing worktree_merge for {sha}: lane CI {detail} ({}). Retry when it finishes; pending CI cannot be overridden. No merge was attempted.",
             url.as_deref().unwrap_or("run URL unavailable")
         )));
     }
@@ -187,11 +192,13 @@ pub(crate) fn retry_ci_status(lane: Option<&crate::fast_lane::FastLaneConfig>, s
                 return CiStatus::Stopped(crate::factory_ci_retry::CI_CANCELLED_STOP.into());
             };
             let output = fetch_branch_ci(sha, cwd, &repo, &binary);
-            let (runs, checks) = cancelled_workflow_runs(&output);
+            let (runs, checks) = cancelled_workflow_runs(&output, |run_id| {
+                workflow_run_cancelled(run_id, cwd, &repo, &binary)
+            });
             if runs.is_empty() {
                 CiStatus::Stopped(crate::factory_ci_retry::CI_CANCELLED_STOP.into())
             } else {
-                CiStatus::Cancelled { repo, runs, checks }
+                CiStatus::Cancelled { sha: sha.clone(), repo, runs, checks }
             }
         }
         BranchCiState::Pending { .. } | BranchCiState::CodePending { .. } => CiStatus::Pending,
@@ -628,12 +635,8 @@ fn covering_code_ci(
         .find(|state| covers(state))
 }
 
-/// cas-c59e: the lane's concurrency group cancels a commit's run when a newer push
-/// starts, so once the tip's run has finished, a code commit's cancelled jobs will
-/// never finish or rerun. That is not pending; judge what the run did prove. A docs
-/// tip proves nothing about the code, so with no passed code check this needs the
-/// same override as docs-only success. `None` when nothing was superseded, or a job
-/// is still running in a run that was not cancelled.
+/// A green docs tip cannot replace cancelled code checks. Reuse code evidence
+/// from settled checks or wait for a replacement when no code check passed.
 fn superseded_code_ci(
     branch: &str,
     sha: &str,
@@ -672,9 +675,10 @@ fn superseded_code_ci(
     Some(match classify_branch_ci_response(branch, sha, remaining) {
         state @ BranchCiState::Red { .. } => state,
         state @ BranchCiState::Green { .. } if executed_code_check => state,
-        _ => BranchCiState::UnvalidatedCode {
+        _ => BranchCiState::CodePending {
             sha: sha.to_string(),
-            reason: "a newer push cancelled its CI run before any code check passed".to_string(),
+            url: None,
+            waiting_for_rerun: true,
         },
     })
 }
@@ -692,7 +696,7 @@ fn check_run_workflow_id(run: &serde_json::Value) -> Option<&str> {
 
 /// Workflow runs, and the ids of their cancelled check runs, for the checks
 /// whose every run at this commit was cancelled.
-fn cancelled_workflow_runs(output: &GhApiOutput) -> (Vec<String>, Vec<u64>) {
+fn cancelled_workflow_runs(output: &GhApiOutput, run_cancelled: impl Fn(&str) -> bool) -> (Vec<String>, Vec<u64>) {
     let parsed: Option<serde_json::Value> =
         output.success.then(|| serde_json::from_slice(&output.stdout).ok()).flatten();
     let Some(runs) = parsed.as_ref().and_then(|value| value.get("check_runs")).and_then(serde_json::Value::as_array) else {
@@ -701,11 +705,13 @@ fn cancelled_workflow_runs(output: &GhApiOutput) -> (Vec<String>, Vec<u64>) {
     let (latest, _) = select_latest_check_runs(runs);
     let (mut ids, mut checks): (Vec<String>, Vec<u64>) = Default::default();
     for run in runs {
-        let replaced = latest.iter().any(|kept| kept.get("name") == run.get("name") && run.get("name").is_some());
+        let replaced = latest.iter().any(|kept| !std::ptr::eq(*kept, run)
+            && kept.get("name") == run.get("name") && run.get("name").is_some());
         if !replaced
-            && run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")
             && let Some(id) = check_run_workflow_id(run)
             && let Some(check) = run.get("id").and_then(serde_json::Value::as_u64)
+            && (run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")
+                || check_run_unfinished(run) && run_cancelled(id))
         {
             if !ids.iter().any(|known| known == id) {
                 ids.push(id.to_string());
@@ -788,6 +794,75 @@ pub(crate) fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
 /// Fresh unless the caller is inside [`standing_ci_reads`].
 #[track_caller]
 fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
+    let mut output = fetch_branch_check_runs(sha, cwd, repo, binary);
+    let standing = STANDING_CI_READS.with(std::cell::Cell::get);
+    let fetch_cancelled = || {
+        let endpoint = format!("repos/{repo}/actions/runs?head_sha={sha}&status=cancelled");
+        let fetch = || {
+            let response = gh_api_get(&endpoint, cwd, binary);
+            response.success.then_some(response.stdout).ok_or(())
+        };
+        if standing {
+            crate::gh_budget::shared_read(&endpoint, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL, fetch).ok()
+        } else {
+            fetch().ok()
+        }
+    };
+    if output.success
+        && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, standing, fetch_cancelled)
+    {
+        output.stdout = checks;
+    }
+    output
+}
+
+// A cancelled workflow can have a failed rollup check. Its child checks
+// cannot supply a verdict once GitHub confirms the workflow was cancelled.
+fn reconcile_cancelled_workflow_checks(
+    checks: &[u8],
+    standing: bool,
+    fetch_cancelled: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
+    let runs = response.get_mut("check_runs")?.as_array_mut()?;
+    if !runs.iter().any(|run| check_run_failed(run) && check_run_workflow_id(run).is_some()) {
+        return None;
+    }
+    // A standing read already has a verdict for an ordinary failed job. Probe
+    // the parent only when a failed rollup or cancelled sibling makes it ambiguous.
+    let (latest, _) = select_latest_check_runs(runs);
+    if !latest.into_iter().filter(|run| check_run_failed(run)).any(|run| {
+        let Some(id) = check_run_workflow_id(run) else { return false };
+        !standing
+            || run.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| {
+                name.rsplit_once('/').map_or(name, |(_, job)| job).trim() == "Fast Validation"
+            })
+            || runs.iter().any(|sibling| check_run_workflow_id(sibling) == Some(id)
+                && sibling.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled"))
+    }) {
+        return None;
+    }
+    let cancelled: serde_json::Value = serde_json::from_slice(&fetch_cancelled()?).ok()?;
+    let ids: HashSet<u64> = cancelled.get("workflow_runs")?.as_array()?.iter()
+        .filter(|run| run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled"))
+        .filter_map(|run| run.get("id")?.as_u64())
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    for run in runs.iter_mut().filter(|run| {
+        check_run_workflow_id(run)
+            .and_then(|id| id.parse::<u64>().ok())
+            .is_some_and(|id| ids.contains(&id))
+    }) {
+        run["status"] = "completed".into();
+        run["conclusion"] = "cancelled".into();
+    }
+    serde_json::to_vec(&response).ok()
+}
+
+#[track_caller]
+fn fetch_branch_check_runs(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
     let endpoint = format!("repos/{repo}/commits/{sha}/check-runs");
     if !STANDING_CI_READS.with(std::cell::Cell::get) {
         return gh_api_get(&endpoint, cwd, binary);
@@ -1244,10 +1319,11 @@ fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> String {
             "CI check-run (red; merge gated)",
             url.as_deref().unwrap_or("unavailable"),
         ),
-        BranchCiState::Pending { sha, url, .. } => (
+        BranchCiState::Pending { sha, url, waiting_for_rerun } => (
             sha,
             format!(
-                "CI state: pending — checks for {sha} are still running{}.",
+                "CI state: pending — checks for {sha} {}{}.",
+                if *waiting_for_rerun { "were cancelled and await a rerun" } else { "are still running" },
                 url.as_deref()
                     .map(|url| format!(": {url}"))
                     .unwrap_or_default()
@@ -1255,10 +1331,11 @@ fn describe_branch_ci_state(branch: &str, state: &BranchCiState) -> String {
             "CI check-run (pending; advisory)",
             url.as_deref().unwrap_or("unavailable"),
         ),
-        BranchCiState::CodePending { sha, url, .. } => (
+        BranchCiState::CodePending { sha, url, waiting_for_rerun } => (
             sha,
             format!(
-                "CI state: pending — code checks for {sha} are still running{}.",
+                "CI state: pending — code checks for {sha} {}{}.",
+                if *waiting_for_rerun { "were cancelled and await a rerun" } else { "are still running" },
                 url.as_deref()
                     .map(|url| format!(": {url}"))
                     .unwrap_or_default()
@@ -1333,10 +1410,28 @@ fn describe_branch_ci_lookup(branch: &str, lookup: &BranchCiLookup) -> String {
             "gh endpoint queried: GET",
             "gh endpoint not queried: delivery Git inspection failed; intended GET",
         ),
-        None => receipt.replace(
-            "gh endpoint queried: GET",
-            "gh endpoint unavailable: repository unresolved; intended GET",
-        ),
+        None => match rate_limited_lookup(&lookup.state) {
+            Some(reason) => receipt.replace(
+                "gh endpoint queried: GET",
+                &format!("gh endpoint deferred: {reason}; intended GET"),
+            ),
+            None => receipt.replace(
+                "gh endpoint queried: GET",
+                "gh endpoint unavailable: repository unresolved; intended GET",
+            ),
+        },
+    }
+}
+
+/// The rate-limit refusal that stopped the repository lookup, if one did.
+fn rate_limited_lookup(state: &BranchCiState) -> Option<&str> {
+    match state {
+        BranchCiState::Unknown { reason, .. } | BranchCiState::CodeValidationUnconfirmed { reason, .. }
+            if crate::gh_budget::names_rate_limit(reason) =>
+        {
+            Some(reason)
+        }
+        _ => None,
     }
 }
 
@@ -4405,7 +4500,7 @@ impl CasCore {
 
     /// Recover a retired delivery through task and supervisor authority.
     /// Local deliveries use their local ref; pushed branches are materialized
-    /// for the existing CI/QA gates without overwriting divergent local refs.
+    /// for the existing CI gates without overwriting divergent local refs.
     fn prepare_remote_merge_source(
         &self,
         manager: &crate::worktree::WorktreeManager,
@@ -4480,7 +4575,7 @@ impl CasCore {
                 return Err(refuse(format!("local delivery branch {branch} is missing")));
             }
             // The ordinary parked-source guard validates this local ref and
-            // anchor after independent QA; recovery grants no merge verdict.
+            // anchor before the merge; recovery grants no merge verdict.
             return Ok(Some(RemoteMergeSource {
                 assignee,
                 branch: branch.into(),
@@ -4604,7 +4699,7 @@ impl CasCore {
     /// Remote-only deliveries require an explicit task with a parked branch
     /// and exact anchor; a task with no WorkTarget still needs `allow_trunk`
     /// for its trunk destination. A registered supervisor may name that
-    /// pushed branch or its full SHA; the normal QA/CI and receipt path remains
+    /// pushed branch or its full SHA; the normal CI and receipt path remains
     /// in force, without registering the peer worker or cleaning its checkout.
     ///
     /// `cleanup` (cas-369f) is independent of `force`:
@@ -4803,30 +4898,6 @@ impl CasCore {
             })?,
         };
 
-        // A pending QA round is the primary merge refusal, even when a
-        // worker-only request cannot infer a parked task (for example, the
-        // task was reopened while the round is still pending). Resolve that
-        // gate before parked-delivery inference can return AMBIGUOUS.
-        if task_id.is_none() {
-            let branch = system_a
-                .as_ref()
-                .map(|worktree| worktree.branch.clone())
-                .unwrap_or_else(|| system_b_merge_source(id, None).1);
-            if branch.starts_with("factory/") {
-                let cwd = cas_root.parent().unwrap_or(&cas_root);
-                // gate[G-94 merge-admission as-of]: Pending or unreviewed QA round on branch
-                if let Some(refusal) =
-                    crate::qa_pass::worktree_branch_merge_refusal(&cas_root, cwd, &branch)
-                {
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-94", refusal)),
-                        data: None,
-                    });
-                }
-            }
-        }
-
         // A worker-only request must bind one parked task before repository,
         // target, source and containment resolution. A stale lane is not a
         // delivery receipt. Tracked System-A epic worktrees remain explicit.
@@ -5007,33 +5078,6 @@ impl CasCore {
             None
         };
 
-        // cas-619f: a user-facing delivery merges only after an independent
-        // QA round (reviewed by someone other than the implementer) passed
-        // or was waived for the exact tip being merged.
-        if let Some(task_id) = task_id
-            && let Some(refusal) = self.independent_qa_merge_refusal(
-                task_id, task_source.as_ref().map(|source| source.branch.as_str()).unwrap_or(id), &cwd,
-            )
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
-        // A factory branch is already unambiguous without task_id. Guard it
-        // before worktree lookup, including when the source was cleaned up.
-        if task_id.is_none()
-            && id.starts_with("factory/")
-            && let Some(refusal) = crate::qa_pass::branch_merge_refusal(&cas_root, &cwd, id)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
-
         let (mut worktree, is_system_b, source_worktree_live, target_reason, trunk_fallback) =
             match system_a.filter(|_| remote_source.is_none()) {
                 Some(mut wt) => {
@@ -5173,19 +5217,6 @@ impl CasCore {
             && let Ok(actor) = self.get_agent_id()
             && let Err(error) = crate::qa_post_release::arm_on_merge(&cas_root,epic,&actor)
         { tracing::warn!(%error,epic=%epic.id,"could not arm post-release fallback at merge request"); }
-
-        // GH #1024: callers commonly omit task_id. Resolve the worktree first,
-        // then bind its actual branch to any open QA round before Git can merge.
-        if task_id.is_none()
-            && let Some(refusal) =
-                crate::qa_pass::branch_merge_refusal(&cas_root, &cwd, &worktree.branch)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
 
         // cas-7ce6: a stacked worker moves its branch on to the next task, so
         // the branch tip is not the parked task's reviewed SHA. Merge the
@@ -5348,6 +5379,9 @@ impl CasCore {
             target_fetched = matches!(refreshed, Ok(Some(_)));
             match contained_merge_receipt(manager.git(), &worktree.branch, &worktree.parent_branch, refreshed) {
                 Containment::Contained { receipt, origin_verified, target_tip } => {
+                    if origin_verified {
+                        crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, &target_tip);
+                    }
                     let receipt = if deferred_contained_review {
                         format!("{receipt}\n\nNo review verdict was inferred from containment. A live registered supervisor can record its review directly with {}verification action=add task_id={} dispatch_id=null status=approved|rejected summary=\"<review evidence>\"; the verdict binds the integrated target and parked anchor.",
                             crate::mcp::tools::core::guidance::caller_prefix(),
@@ -5475,7 +5509,18 @@ impl CasCore {
         let branch_ci_state = branch_ci_lookup.state;
         // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
         // integration gate (cas-6f48) is retired with the rolling sweep.
-        if let Err(message) = admit_branch_ci(&branch_ci_state) {
+        let branch_ci_admission = admit_branch_ci(&branch_ci_state).and_then(|()| {
+            if let Some(approval) = premerge_approval.as_ref().filter(|approval| approval.target_catch_up)
+                && !matches!(&branch_ci_state, BranchCiState::Green { sha, .. } if sha == &approval.candidate.source_sha)
+            {
+                return Err(crate::gates::tag("G-108", format!(
+                    "CODE CI REQUIRED: inherited approval needs green lane CI at {}. No merge was attempted.",
+                    approval.candidate.source_sha,
+                )));
+            }
+            Ok(())
+        });
+        if let Err(message) = branch_ci_admission {
             crate::quality_ledger::check_run(&cas_root, crate::quality_ledger::Check {
                 natural_key: format!(
                     "merge_gate|{}|{}|refused",
@@ -5764,7 +5809,10 @@ impl CasCore {
                 approval.validate_for_merge(&cas_root, &current)
                     .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
             }
-            let production_batch = if crate::qa_batch::production::branch(&cas_root, &cwd).as_deref()
+            // qa.visual_gate=release: one delivery's merge owes no walk; the release walk does.
+            let release_walk_owns = scoped_task.as_deref().is_some_and(|task| task.task_type != cas_types::TaskType::Epic)
+                && crate::qa_batch::production::release_owns_visual(&cas_root);
+            let production_batch = if !release_walk_owns && crate::qa_batch::production::branch(&cas_root, &cwd).as_deref()
                 == Some(worktree.parent_branch.as_str())
             {
                 let target = &worktree.parent_branch;
@@ -5820,8 +5868,9 @@ impl CasCore {
             {
                 tracing::warn!(target = %worktree.parent_branch, "GitHub repository unresolved; merge refused before any local merge");
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", format!(
-                    "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} (GitHub repository unresolved); no merge was attempted, retry worktree_merge. Local target and source retained.",
+                    "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} ({}); no merge was attempted, retry worktree_merge. Local target and source retained.",
                     worktree.parent_branch,
+                    rate_limited_lookup(&branch_ci_state).unwrap_or("GitHub repository unresolved"),
                 ))));
             }
             if default_target
@@ -6133,6 +6182,11 @@ impl CasCore {
             &worktree.branch, &push_branch, &push_outcome, task_id,
         );
         record_published_merge(manager.git(), merge_commit.as_deref(), &push_branch, &push_outcome);
+        if let crate::worktree::git::TargetPushOutcome::Pushed { sha: landed }
+            | crate::worktree::git::TargetPushOutcome::AlreadyCurrent { sha: landed } = &push_outcome
+        {
+            crate::factory_ci_retry::clean_landed_candidate_ci(&cwd, &worktree.branch, landed);
+        }
         if let (Some(approval), Some(attempted)) = (premerge_approval.as_ref(), reviewed_attempt.as_deref()) {
             if let Some(held) = approval.finish_publication(manager.git(), &push_outcome, attempted)
                 .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?
@@ -6298,6 +6352,9 @@ impl CasCore {
                 link: None,
                 actor: None,
             });
+            if let Some(task) = scoped_task.as_deref() {
+                crate::quality_ledger::rendered_merged(&self.cas_root, &cwd, task, &worktree.parent_branch, merge_sha);
+            }
         }
 
         // Cassy closes a parked delivery after publication, including when
@@ -6846,12 +6903,11 @@ mod tests {
         }
     }
 
-    /// cas-c59e: a newer push cancels the code commit's lane run, and the docs tip
-    /// runs Docs Lint only. Nothing can finish at that commit any more, so it is not
-    /// pending. What the cancelled run did prove decides; the docs tip proves nothing.
+    /// A docs tip can reuse completed code evidence. With only cancelled code
+    /// checks the merge stays pending until the replacement supplies a verdict.
     #[cfg(unix)]
     #[test]
-    fn cancelled_code_run_under_a_green_docs_tip_is_not_pending_cas_c59e() {
+    fn cancelled_code_run_under_a_green_docs_tip_waits_for_validation() {
         let mut env = crate::test_support::TestEnvGuard::new();
         let job = |name: &str, status: &str, conclusion: Option<&str>| serde_json::json!({
             "name": name, "status": status, "conclusion": conclusion,
@@ -6863,8 +6919,8 @@ mod tests {
         for (jobs, workflow_conclusion, expected) in [
             // The incident: one job passed; GitHub still lists another as running.
             (vec![validated.clone(), lingering.clone()], "\"cancelled\"", "green"),
-            (vec![cancelled], "\"cancelled\"", "unvalidated"),
-            (vec![lingering.clone()], "\"cancelled\"", "unvalidated"),
+            (vec![cancelled], "\"cancelled\"", "replacement"),
+            (vec![lingering.clone()], "\"cancelled\"", "replacement"),
             // That job's own run is still going, so this is genuinely pending.
             (vec![validated, lingering], "null", "pending"),
         ] {
@@ -6881,8 +6937,8 @@ mod tests {
                     assert!(matches!(&state, BranchCiState::Green { sha, .. } if *sha == code_sha), "{state:?}");
                     assert_eq!(admit_branch_ci(&state), Ok(()));
                 }
-                "unvalidated" => {
-                    assert!(matches!(state, BranchCiState::UnvalidatedCode { .. }));
+                "replacement" => {
+                    assert!(matches!(state, BranchCiState::CodePending { waiting_for_rerun: true, .. }));
                     assert!(admit_branch_ci(&state).is_err());
                 }
                 _ => {
@@ -6910,7 +6966,7 @@ mod tests {
         for (tip_response, expected) in [
             (r#"{"check_runs":[{"name":"Classify CI diff","status":"in_progress","conclusion":null,"html_url":"https://github.com/acme/cas/actions/runs/41910920188/job/2"}]}"#, CiStatus::Pending),
             // cas-fef6: no newer run; the armed retry gets the run to re-run.
-            (r#"{"check_runs":[]}"#, CiStatus::Cancelled { repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
+            (r#"{"check_runs":[]}"#, CiStatus::Cancelled { sha: code_sha.clone(), repo: "acme/cas".into(), runs: vec!["41910660428".into()], checks: vec![501] }),
         ] {
             crate::test_paths::warm_stub(&fake_gh, &format!(
                 "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then printf '%s\\n' '{{\"nameWithOwner\":\"acme/cas\"}}'; exit 0; fi\ncase \"$4\" in\n*/{code_sha}/check-runs) printf '%s\\n' '{cancelled}' ;;\n*/{tip}/check-runs) printf '%s\\n' '{tip_response}' ;;\n*) exit 97 ;;\nesac\n"
@@ -6985,17 +7041,21 @@ mod tests {
                 _ => {}
             }
         }
-        for (checks, expected) in [
-            (incident, CiStatus::Green),
-            (fan_in_cancelled, CiStatus::Cancelled {
-                repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
-            }),
+        for (checks, green) in [
+            (incident, true),
+            (fan_in_cancelled, false),
         ] {
             let (repo, code_sha, _tip) = delivery_ci_fixture_with(true, &checks.to_string(), "");
             env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
             let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
-            assert_eq!(admit_branch_ci(&state).is_ok(), expected == CiStatus::Green, "{state:?}");
-            assert_eq!(super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha), expected);
+            assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
+            let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
+            let expected = if green { CiStatus::Green } else {
+                CiStatus::Cancelled {
+                    sha: code_sha, repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
+                }
+            };
+            assert_eq!(status, expected);
         }
     }
 
@@ -7544,6 +7604,13 @@ mod tests {
         assert!(receipt.contains(&format!("CI SHA: {tip}")), "{receipt}");
         assert!(receipt.contains("CI state unknown"), "{receipt}");
         assert!(!receipt.contains("code validation not confirmed"), "{receipt}");
+        let gh = docs.path().join("gh-quota");
+        crate::test_paths::warm_stub(&gh, "#!/bin/sh\necho 'GitHub API quota exhausted until 4:08 PM ET (graphql quota): not sent; Cassy retries after the reset' >&2\nexit 75\n");
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        let lookup = super::lookup_branch_ci("factory/ci-fixture", "main", docs.path());
+        let receipt = super::describe_branch_ci_lookup("factory/ci-fixture", &lookup);
+        assert!(receipt.contains("gh endpoint deferred: canonical GitHub repository lookup for origin acme/cas: GitHub API quota exhausted until 4:08 PM ET"), "{receipt}");
+        assert!(!receipt.contains("repository unresolved"), "{receipt}");
     }
 
     #[test]
@@ -7751,6 +7818,48 @@ mod tests {
             require_code_validation(state(classifier)),
             BranchCiState::CodePending { .. }
         ));
+    }
+
+    #[test]
+    fn cancelled_factory_workflow_is_pending_despite_failed_rollup() {
+        let dir = TempDir::new().unwrap();
+        let cwd = dir.path();
+        let gh = cwd.join("gh");
+        let sha = "a".repeat(40);
+        crate::test_paths::warm_stub(&gh, &format!(
+            "#!/bin/sh\ncase \"$4\" in\n\
+             'repos/org/repo/commits/{sha}/check-runs') cat checks.json ;;\n\
+             'repos/org/repo/actions/runs?head_sha={sha}&status=cancelled') cat workflows.json ;;\n\
+             *) exit 1 ;;\nesac\n"
+        ));
+        let check = |name: &str, conclusion: &str, run: u64, id: u64| serde_json::json!({
+            "name": name, "status": "completed", "conclusion": conclusion, "id": id,
+            "html_url": format!("https://github.com/org/repo/actions/runs/{run}/job/{id}")
+        });
+        let rollup = "Full lane / Fast Validation";
+        let scoped = "Full lane / Scoped Validation (fast)";
+        let mut checks = vec![check(rollup, "failure", 77, 11), check(scoped, "cancelled", 77, 12)];
+        let state = |checks: &[serde_json::Value], workflows: &str| {
+            std::fs::write(cwd.join("checks.json"), serde_json::json!({"check_runs": checks}).to_string()).unwrap();
+            std::fs::write(cwd.join("workflows.json"), workflows).unwrap();
+            let output = super::fetch_branch_ci(&sha, cwd, "org/repo", &gh);
+            require_code_validation(super::classify_code_ci_response("factory/fox", &sha, output))
+        };
+        let cancelled = r#"{"workflow_runs":[{"id":77,"conclusion":"cancelled"}]}"#;
+        let pending = state(&checks, cancelled);
+        assert!(matches!(&pending, BranchCiState::CodePending { waiting_for_rerun: true, .. }));
+        assert_eq!(super::ci_refusal_reason(&pending), cas_store::DeliveryReason::CiPending);
+        let refusal = admit_branch_ci(&pending).unwrap_err();
+        assert!(crate::gates::codes_in(&refusal).contains(&"G-108"));
+
+        let standing = super::standing_ci_reads(|| state(&checks, cancelled));
+        assert_eq!(super::ci_refusal_reason(&standing), cas_store::DeliveryReason::CiPending);
+
+        let red = state(&checks, r#"{"workflow_runs":[]}"#);
+        assert_eq!(super::ci_refusal_reason(&red), cas_store::DeliveryReason::CiRed);
+
+        checks.extend([check(rollup, "success", 78, 13), check(scoped, "success", 78, 14)]);
+        assert!(matches!(state(&checks, cancelled), BranchCiState::Green { .. }));
     }
 
     #[test]
@@ -8753,7 +8862,7 @@ mod cas_6b42_peer_delivery_tests {
         let root = crate::store::init_cas_dir(&repo).unwrap();
         env.set("CAS_ROOT", &root);
         std::fs::write(root.join("config.toml"),
-            "[project]\ncanonical_id='parked-peer-merge'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+            "[project]\ncanonical_id='parked-peer-merge'\n[verification]\nenabled=false\n",
         ).unwrap();
         let server = MockServer::start().await;
         crate::cloud::CloudConfig {
@@ -9263,7 +9372,7 @@ mod cas_6b42_peer_delivery_tests {
         env.set("CAS_ROOT", &cas_dir);
         std::fs::write(
             cas_dir.join("config.toml"),
-            "[project]\ncanonical_id='cas-src'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+            "[project]\ncanonical_id='cas-src'\n[verification]\nenabled=false\n",
         ).unwrap();
         let agents = crate::store::open_agent_store(&cas_dir).unwrap();
         agents.register(&cas_types::Agent::new_with_role(

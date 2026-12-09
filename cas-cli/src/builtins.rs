@@ -821,6 +821,10 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
         content: include_str!("builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
     },
     BuiltinFile {
+        path: "skills/cas-qa-craft/references/release-quality-review.md",
+        content: include_str!("builtins/skills/cas-qa-craft/references/release-quality-review.md"),
+    },
+    BuiltinFile {
         path: "skills/cas-qa-craft/references/exemplar.md",
         content: include_str!("builtins/skills/cas-qa-craft/references/exemplar.md"),
     },
@@ -1736,6 +1740,10 @@ pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
         content: include_str!("builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
     },
     BuiltinFile {
+        path: "skills/cas-qa-craft/references/release-quality-review.md",
+        content: include_str!("builtins/skills/cas-qa-craft/references/release-quality-review.md"),
+    },
+    BuiltinFile {
         path: "skills/cas-qa-craft/references/exemplar.md",
         content: include_str!("builtins/skills/cas-qa-craft/references/exemplar.md"),
     },
@@ -2644,6 +2652,10 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verifier-evidence-gate.md",
         content: include_str!("builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
+    },
+    BuiltinFile {
+        path: "skills/cas-qa-craft/references/release-quality-review.md",
+        content: include_str!("builtins/skills/cas-qa-craft/references/release-quality-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/exemplar.md",

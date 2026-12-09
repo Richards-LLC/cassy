@@ -25,7 +25,6 @@ class CallShapes(unittest.TestCase):
             '`mcp__cs__coordination action=remind remind_delay_secs=60`',
             '{sup_ver} action=add task_id={} status=approved summary=\\"...\\"',
             '`cas__verification action=add task_id=x dispatch_id=d files_reviewed=3 status=approved`',
-            '`mcp__cas__task action=create title="x" \\\n  priority=2`',
             '`system action=status`',
             'Report via `factory action=message target=x summary="s" message="m"`.',
             '`mcp__cas__coordination action=spawn_workers count=1`',
@@ -38,6 +37,7 @@ class CallShapes(unittest.TestCase):
         for text in [
             '`mcp__cas__coordination action=message target=supervisor summary="s" message="m"`',
             'task action=create title="e" task_type=epic',
+            '`mcp__cas__task action=create title="x" \\\n  priority=2`',
             "use coordination action=message after the worker registers",
             "the subtask action=create flow",
             "`mcp__cs__factory action=worktree_merge id=factory/x task_id=cas-1 cleanup=true`",

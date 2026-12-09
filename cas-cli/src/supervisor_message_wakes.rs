@@ -436,7 +436,6 @@ pub(crate) fn schedule(
                 && fact.merge_request.is_none()
         }) && !row.prompt.contains("<cas-blocker ")
             && !row.prompt.contains("<cas-verification-dispatch ")
-            && !row.prompt.contains("<cas-qa-dispatch ")
     };
     let batchable: HashSet<_> = candidates
         .iter()

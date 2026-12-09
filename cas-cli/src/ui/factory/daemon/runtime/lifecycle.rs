@@ -5132,6 +5132,10 @@ impl FactoryDaemon {
                         ) {
                             tracing::warn!(%error, "contained delivery reconcile deferred");
                         }
+                        // cas-30c2: a worker's push to a parked delivery's branch.
+                        if let Err(error) = crate::factory_delivery_wake::follow_parked_pushes(&watch_cas_dir, &session_name) {
+                            tracing::warn!(%error, "parked push follow deferred");
+                        }
                         // cas-c24e: the poll's GitHub reads, shared with
                         // `cas factory ci-watch-dry-run` so their cost is measurable.
                         let super::ci_watch::GithubPoll {
@@ -5170,6 +5174,14 @@ impl FactoryDaemon {
                                 ),
                                 Err(error) => tracing::debug!(%error, "deterministic-red check skipped"),
                             }
+                        }
+                        // cas-30c2: a green parked tip nobody has merged.
+                        if !completed_runs.is_empty()
+                            && let Err(error) = crate::factory_delivery_wake::wake_green_unmerged(
+                                &watch_cas_dir, &session_name, &completed_runs,
+                            )
+                        {
+                            tracing::warn!(%error, "green unmerged delivery sweep deferred");
                         }
                         for (supervisor, task, filter) in ci_rearms {
                             if let Err(error) = crate::factory_delivery_wake::arm_event(

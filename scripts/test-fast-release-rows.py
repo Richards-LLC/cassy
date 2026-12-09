@@ -1278,7 +1278,7 @@ esac
         skipped = self.push(CAS_SKIP_FAST_ROWS=override_reason, CAS_BIN=str(self.repo / "fixture-cas"))
         self.assertEqual(skipped.returncode, 0, skipped.stderr)
         recorded = (self.repo / "gate-argv").read_text().splitlines()
-        self.assertEqual(recorded[:4], ["gates", "record-override", "C-07", "H-38"])
+        self.assertEqual(recorded[:3], ["gates", "record-override", "H-38"])
         head = command(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
         log = (self.repo / ".git/cas/fast-rows/overrides.log").read_text()
         [entry] = log.splitlines()

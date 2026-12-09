@@ -859,9 +859,6 @@ pub(crate) fn recovery(root: &Path, dispatch: &VerificationDispatch) -> String {
 /// The call that starts this dispatch's verifier: the train merge that owns
 /// the target holds single merges (G-101), so it is retried instead.
 pub(crate) fn retry_call(root: &Path, dispatch: &VerificationDispatch) -> String {
-    if super::self_review::is_dispatch(root, &dispatch.id).unwrap_or(false) {
-        return format!("verification action=self_review task_id={} head_sha=<pushed-tip> summary=\"<planned close reason>\"", dispatch.task_id);
-    }
     let prefix = crate::mcp::tools::core::guidance::supervisor_prefix();
     match candidate_for_dispatch(root, dispatch).ok().flatten() {
         Some(candidate) => format!(
@@ -1119,9 +1116,6 @@ fn review(
         return Err("invalid terminal verifier status".into());
     }
     std::fs::write(output, &bytes).map_err(|e| e.to_string())?;
-    if super::self_review::is_dispatch(&core.cas_root, &dispatch.id)? {
-        return super::self_review::record(core, dispatch, child, &request);
-    }
     let verifier = CasCore::with_daemon(core.cas_root.clone(), None, core.daemon.clone());
     verifier
         .bind_agent_identity(
@@ -1217,9 +1211,6 @@ pub(super) fn attention(
     dispatch: &VerificationDispatch,
     detail: &str,
 ) -> Result<(), String> {
-    if super::self_review::is_dispatch(&core.cas_root, &dispatch.id)? {
-        return super::self_review::attention(core, dispatch, detail);
-    }
     notice(core, dispatch, detail, &format!("{}:{detail}", dispatch.id), "decision", None)
 }
 

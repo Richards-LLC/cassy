@@ -336,7 +336,6 @@ mod peer;
 mod carryover;
 mod automatic;
 pub(crate) use automatic::{direct_verdict, waiting_on_exhausted_accounts};
-pub(crate) mod self_review;
 mod review_scope;
 #[cfg(test)]
 pub(crate) use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
@@ -1375,7 +1374,7 @@ impl CasCore {
         dispatch: &VerificationDispatch,
     ) -> Result<Option<std::thread::JoinHandle<()>>, McpError> {
         let _phase = crate::mcp::tools::service::mutation_receipt::phase("dispatch");
-        if self.daemon.is_some() || self_review::is_dispatch(&self.cas_root, &dispatch.id).map_err(fail)? {
+        if self.daemon.is_some() {
             return match automatic::launch(self, task, dispatch) {
                 Ok(handle) => Ok(handle),
                 Err(error) => {

@@ -6051,8 +6051,9 @@ fn supervisor_delivery_kind(
     }
     // Cassy owns verdict/close once this exact delivery has landed. Keep a
     // late readiness fact, but do not ask the supervisor to merge it again.
-    if conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')",
-        [], |row| row.get::<_, bool>(0))?
+    let has_tasks = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='tasks')",
+        [], |row| row.get::<_, bool>(0))?;
+    if has_tasks
         && conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?1 AND status IN ('awaiting_merge','closed')
                AND CASE WHEN json_valid(deliverables) THEN
@@ -6068,10 +6069,19 @@ fn supervisor_delivery_kind(
     if delivery_classification::automatic_merge_pending(conn, &task, &head)? {
         return Ok(Some(DIGEST.into()));
     }
-    let episode = format!(
-        "merge_ready:{}",
-        serde_json::to_string(&(&supervisor, &task, &head))?
-    );
+    // cas-8681: request_changes advances the task's delivery cycle, so a re-park
+    // at the same tip after it is a new episode with its own wake. Cycle 1 keeps
+    // the original three-part key.
+    let cycle: i64 = if has_tasks {
+        conn.query_row(
+            "SELECT COALESCE(CASE WHEN json_valid(deliverables) THEN json_extract(deliverables,'$.delivery_cycle') END, 0)
+               FROM tasks WHERE id=?1",
+            params![task], |row| row.get::<_, i64>(0),
+        ).optional()?.unwrap_or(0)
+    } else { 0 };
+    let mut key = vec![serde_json::json!(supervisor), serde_json::json!(task), serde_json::json!(head)];
+    if cycle > 1 { key.push(serde_json::json!(cycle)); }
+    let episode = format!("merge_ready:{}", serde_json::Value::Array(key));
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM prompt_queue WHERE factory_session IS ?1 AND kind=?2
            AND COALESCE(highest_stage,'enqueued') NOT IN ('dropped','suppressed','abandoned'))",
@@ -23173,6 +23183,24 @@ mod cas_bf890_notice_digest_tests {
                 assert!(selected(&store).contains(&id), "{phase}:{index}");
             }
         }
+
+        // cas-8681: request_changes ends the delivery cycle, so a re-park at the same
+        // tip is its own merge-ready transition and wakes; a repeat of that park is not.
+        store.conn.lock().unwrap().execute("DELETE FROM verification_dispatches WHERE id='auto-review'", []).unwrap();
+        crate::request_changes_for_parked_delivery(temp.path(), &task.id, "lead-sup", "rework").unwrap();
+        store.conn.lock().unwrap().execute(
+            "UPDATE tasks SET status='awaiting_merge', deliverables=json_set(deliverables,'$.factory_branch_anchor',?2) WHERE id=?1",
+            params![task.id, "a".repeat(40)]).unwrap();
+        let reparked = lifecycle.replace(&at, &Utc::now().to_rfc3339());
+        let park = |key: &str| match store.enqueue_idempotent(key, "supervisor", &reparked, Some(SESSION),
+            None, None, key, Some(&QueueOrigin::Daemon)).unwrap() {
+            EnqueueIdempotentResult::Created(id) | EnqueueIdempotentResult::AlreadyExists(id) => id,
+        };
+        let second = park("lifecycle-wake:reparked");
+        assert!(kind_of(&store, second).is_some_and(|kind| kind.starts_with("merge_ready:")), "a re-park wakes");
+        assert!(selected(&store).contains(&second));
+        let repeat = park("lifecycle-wake:reparked-again");
+        assert_eq!(kind_of(&store, repeat).as_deref(), Some("state"));
     }
 
     /// Acceptance 2: an abandoned message to a recipient from an earlier

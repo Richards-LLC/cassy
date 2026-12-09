@@ -46,6 +46,10 @@ fn a_rate_limit_backs_off_every_gh_call_and_calls_are_counted_by_caller_cas_c24e
 
     let usage = usage(Duration::from_secs(3600), 10);
     assert_eq!((usage.total, usage.graphql, usage.refused), (6, 3, 1));
+    // cas-2c0b8: the by-agent line counts the agents it leaves out.
+    let agents = (0..10).map(|n| (format!("agent-{n}"), 10 - n)).collect();
+    let busy = Usage { total: 55, graphql: 0, refused: 0, not_modified: 0, top: Vec::new(), agents };
+    assert_eq!(by_agent(&busy), "by agent: agent-0 10, agent-1 9, agent-2 8, agent-3 7, agent-4 6, agent-5 5, agent-6 4, agent-7 3, +2 more");
     let classes: Vec<&str> = usage.top.iter().map(|(_, class, _)| class.as_str()).collect();
     for class in ["api repos/:repo/commits/:id/check-runs", "api graphql repository.pullRequests", "pr list", "api rate_limit"] {
         assert!(classes.contains(&class), "{class} in {classes:?}");

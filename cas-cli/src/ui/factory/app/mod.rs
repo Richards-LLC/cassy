@@ -5755,6 +5755,15 @@ mod tests {
     /// replaces the old project's in-progress epic, without a restart.
     #[test]
     fn df315_corrected_identity_rescopes_the_live_factory_to_its_pinned_epic() {
+        assert_corrected_identity_rescopes_the_live_factory(true);
+    }
+
+    #[test]
+    fn df315_corrected_identity_rescopes_the_unattended_factory_to_its_pinned_epic() {
+        assert_corrected_identity_rescopes_the_live_factory(false);
+    }
+
+    fn assert_corrected_identity_rescopes_the_live_factory(viewers_attached: bool) {
         let home = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
         let session = "identity-corrected";
@@ -5787,6 +5796,7 @@ mod tests {
         let mut app = super::FactoryApp::for_test();
         app.cas_dir = cas_dir.clone();
         app.factory_session = Some(session.to_string());
+        app.viewers_attached = viewers_attached;
         app.git_refresh_interval = std::time::Duration::ZERO;
         app.director_stores = Some(
             crate::ui::factory::director::DirectorStores::open(&cas_dir)
@@ -5798,10 +5808,14 @@ mod tests {
         assert_eq!(app.epic_state.epic_id(), Some("cas-6e2a"), "the pinned foreign epic is out of scope");
 
         pin("accounting-personal");
+        assert_eq!(app.last_db_fingerprint, Some(super::CasDbFingerprint::from_cas_dir(&cas_dir)), "only the project pin changed");
         let load = app.director_refresh_request().read(None);
         app.apply_director_refresh(load).unwrap();
         assert_eq!(app.project_scope().as_deref(), Some("accounting-personal"));
         assert_eq!(app.epic_state.epic_id(), Some("cas-1229"), "the pin now resolves in the corrected project");
+        if !viewers_attached {
+            assert!(!app.director_data.git_loaded, "unattended identity correction must not load panel git data");
+        }
     }
 
     /// cas-4491f: applying a full snapshot reads nothing on the loop. The

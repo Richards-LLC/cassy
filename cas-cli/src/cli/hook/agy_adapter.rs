@@ -68,6 +68,22 @@ pub(super) fn record_conversation(raw: &str) {
     }
 }
 
+/// Whether `cas` should act on this hook call. Every event but `UserPromptSubmit`
+/// (agy's PreInvocation) always does. PreInvocation fires before every model
+/// call, and only the first of a turn (`invocationNum` 0) may drain mail:
+/// measured on agy 1.5.26 with gemini-3-flash, a system message injected there
+/// was obeyed in 3 of 3 runs, while one injected after a tool result (a later
+/// call) was shown to the model as data and ignored in 5 of 5, so draining the
+/// inbox there would mark mail seen that no turn acted on. An unreadable
+/// `invocationNum` leaves the mail unread for the next turn start.
+pub(super) fn runs_at_turn_start(event: &str, raw: &str) -> bool {
+    event != "UserPromptSubmit"
+        || serde_json::from_str::<Value>(raw)
+            .ok()
+            .and_then(|payload| payload.get("invocationNum")?.as_u64())
+            == Some(0)
+}
+
 /// An agy hook payload as the Claude-shaped JSON `HookInput` deserializes.
 /// `toolCall.{name,args,id}` become `tool_name`/`tool_input`/`tool_use_id`
 /// (`tool_alias` maps agy's `run_command`/`write_file` and their `CommandLine`/
@@ -83,6 +99,16 @@ pub(super) fn to_claude_input(text: &str) -> anyhow::Result<String> {
     lift(&mut fields, "conversationId", "session_id");
     lift(&mut fields, "modelName", "model");
     lift(&mut fields, "continuationActive", "stop_hook_active");
+    // PreInvocation is installed as `cas hook UserPromptSubmit`; the prompt that
+    // started the turn is `lastUserInput`. Other events carry it too, but only
+    // a turn-start handler reads it as the submitted prompt.
+    if fields.get("hookEventName").and_then(Value::as_str) == Some("PreInvocation") {
+        fields.insert(
+            "hookEventName".to_string(),
+            Value::String("UserPromptSubmit".to_string()),
+        );
+        lift(&mut fields, "lastUserInput", "prompt");
+    }
     if let Some(Value::Object(mut call)) = fields.remove("toolCall") {
         if call.get("name").and_then(Value::as_str) == Some("call_mcp_tool")
             && let Some((name, arguments)) = call.get("args").and_then(mcp_call)
@@ -125,6 +151,15 @@ fn denial(output: &HookOutput) -> Option<String> {
     (output.continue_session == Some(false)).then(|| output.stop_reason.clone().unwrap_or_default())
 }
 
+/// agy's reply that adds `context` to the conversation as a system message, or
+/// an empty reply when there is nothing to add.
+fn inject_steps(context: &str) -> Value {
+    if context.trim().is_empty() {
+        return json!({});
+    }
+    json!({ "injectSteps": [{ "systemMessage": { "systemMessage": context } }] })
+}
+
 /// `output` in the shape agy reads back for `event`.
 pub(super) fn project_output(event: &str, output: &HookOutput) -> Value {
     match event {
@@ -147,11 +182,12 @@ pub(super) fn project_output(event: &str, output: &HookOutput) -> Value {
         "SessionStart" => match output.hook_specific_output.as_ref() {
             Some(HookSpecificOutput::SessionStart {
                 additional_context, ..
-            }) if !additional_context.trim().is_empty() => json!({
-                "injectSteps": [{ "systemMessage": { "systemMessage": additional_context } }]
-            }),
+            }) => inject_steps(additional_context),
             _ => json!({}),
         },
+        // PreInvocation's reply: a system message, shown to the model after the
+        // prompt that started the turn.
+        "UserPromptSubmit" => output.user_prompt_context().map_or(json!({}), inject_steps),
         // Claude's Stop `block` means "keep working"; agy's spelling is `continue`.
         "Stop" => match (output.decision.as_deref(), output.reason.as_deref()) {
             (Some("block"), reason) => {
@@ -318,6 +354,52 @@ mod tests {
         assert_eq!(
             project_output("SessionStart", &start),
             json!({"injectSteps": [{"systemMessage": {"systemMessage": "you are a worker"}}]})
+        );
+    }
+
+    #[test]
+    fn a_pre_invocation_hook_delivers_mail_only_at_the_first_model_call_of_a_turn() {
+        let payload = |n: u64| {
+            format!(
+                r#"{{"hookEventName":"PreInvocation","conversationId":"c-1","invocationNum":{n},
+                    "lastUserInput":"Message from supervisor: hi"}}"#
+            )
+        };
+        // The turn's first call runs the turn-start handler; a call after a tool
+        // result and a payload that cannot say which call it is leave mail unread.
+        assert!(runs_at_turn_start("UserPromptSubmit", &payload(0)));
+        assert!(!runs_at_turn_start("UserPromptSubmit", &payload(1)));
+        assert!(!runs_at_turn_start(
+            "UserPromptSubmit",
+            r#"{"conversationId":"c-1"}"#
+        ));
+        assert!(!runs_at_turn_start("UserPromptSubmit", "not json"));
+        assert!(runs_at_turn_start("PostToolUse", "not json"));
+
+        let input: HookInput =
+            serde_json::from_str(&to_claude_input(&payload(0)).unwrap()).unwrap();
+        assert_eq!(input.session_id, "c-1");
+        assert_eq!(input.hook_event_name, "UserPromptSubmit");
+        assert_eq!(
+            input.submitted_prompt(),
+            Some("Message from supervisor: hi")
+        );
+
+        let mail = HookOutput::with_user_prompt_context("[incoming messages]\nping".into());
+        assert_eq!(
+            project_output("UserPromptSubmit", &mail),
+            json!({"injectSteps": [{"systemMessage": {"systemMessage": "[incoming messages]\nping"}}]})
+        );
+        assert_eq!(
+            project_output("UserPromptSubmit", &HookOutput::empty()),
+            json!({})
+        );
+        assert_eq!(
+            project_output(
+                "UserPromptSubmit",
+                &HookOutput::with_user_prompt_context("  ".into())
+            ),
+            json!({})
         );
     }
 

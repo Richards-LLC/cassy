@@ -297,11 +297,13 @@ mod tests {
         assert_eq!(injection_payload_bytes(SupervisorCli::Claude, ""), codex);
     }
 
-    /// cas-7f6f: Grok cancels with Ctrl+C; Claude/Codex keep Esc.
+    /// cas-7f6f: Grok cancels with Ctrl+C; Claude/Codex keep Esc. cas-ef31:
+    /// agy 1.5.26 cancels a running turn on Esc (measured live).
     #[test]
     fn turn_cancel_bytes_are_harness_aware() {
         assert_eq!(SupervisorCli::Claude.backend().turn_cancel_bytes(), &[0x1b]);
         assert_eq!(SupervisorCli::Codex.backend().turn_cancel_bytes(), &[0x1b]);
+        assert_eq!(SupervisorCli::Agy.backend().turn_cancel_bytes(), &[0x1b]);
         assert_eq!(SupervisorCli::Grok.backend().turn_cancel_bytes(), &[0x03]);
         assert_eq!(
             SupervisorCli::OpenCode.backend().turn_cancel_bytes(),

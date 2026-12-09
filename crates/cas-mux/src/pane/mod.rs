@@ -1830,6 +1830,9 @@ impl Pane {
     ///   (Ctrl+C is the double-press quit signal).
     /// - **Grok**: Ctrl+C (`0x03`) — since 0.2.93 Esc is a mid-turn no-op;
     ///   cancel is Ctrl+C (see [`SupervisorCli::turn_cancel_bytes`]).
+    /// - **agy**: Esc (`0x1b`) — measured live on 1.5.26: it ends the running
+    ///   step, and the next injected message is read within seconds instead of
+    ///   waiting for the turn to finish. A second Ctrl+C exits agy.
     ///
     /// Used by the urgent interrupt-and-redirect path and by factory Escape
     /// routing so UI cancel and programmatic cancel share one tested path.

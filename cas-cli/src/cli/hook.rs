@@ -379,6 +379,9 @@ fn handle_event_input(
     let text = input?;
     let text = if agy_adapter::is_agy() {
         agy_adapter::record_conversation(&text);
+        if !agy_adapter::runs_at_turn_start(event, &text) {
+            return Ok(crate::hooks::HookOutput::empty());
+        }
         agy_adapter::to_claude_input(&text)?
     } else {
         text

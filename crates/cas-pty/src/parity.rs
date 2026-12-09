@@ -159,8 +159,16 @@ pub const FEATURES: &[Feature] = &[
             ),
             // Live Grok firing receipt: art-3864251e (cas-d2f3), UserPromptSubmit exit 0.
             (Grok, by_test(HOOK_TESTS, SETTINGS_TEST)),
-            // Not installed: messages reach an agy pane by PTY injection.
-            (Agy, Cell::Gap("cas-ef31")),
+            // PreInvocation, installed as `cas hook UserPromptSubmit`, delivers queued mail
+            // at the start of a turn (receipt check `turn_start_message_delivery`); agy's
+            // model ignores a mid-turn injection, so that is the whole of the delivery.
+            (
+                Agy,
+                by_test(
+                    AGY_ADAPTER,
+                    "a_pre_invocation_hook_delivers_mail_only_at_the_first_model_call_of_a_turn",
+                ),
+            ),
         ],
     },
     Feature {
@@ -328,8 +336,8 @@ pub const FEATURES: &[Feature] = &[
             (Claude, by_receipt("urgent_esc_interrupt_and_inject")),
             (Codex, by_receipt("interruption_resume_approval_continuity")),
             (Grok, by_receipt("urgent_interrupt_redirect")),
-            // backend/agy.rs sends Esc; no live run shows it cancels an agy turn.
-            (Agy, Cell::Gap("cas-ef31")),
+            // Live: Esc cancels the running agy turn and the next message is read in seconds.
+            (Agy, by_receipt("urgent_esc_interrupt_and_inject")),
         ],
     },
 ];

@@ -184,6 +184,11 @@ pub(crate) fn process_commandline(pid: u32) -> Option<Vec<u8>> {
         return None;
     }
     raw.truncate(size);
+    macos_process_argv(&raw).map(<[u8]>::to_vec)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_process_argv(raw: &[u8]) -> Option<&[u8]> {
     // KERN_PROCARGS2: argc, executable path, NUL padding, argv, environ.
     let argc = i32::from_ne_bytes(raw.get(..4)?.try_into().ok()?);
     if argc <= 0 {
@@ -197,7 +202,7 @@ pub(crate) fn process_commandline(pid: u32) -> Option<Vec<u8>> {
     for _ in 0..argc {
         end += raw.get(end..)?.iter().position(|byte| *byte == 0)? + 1;
     }
-    Some(raw.get(start..end)?.to_vec())
+    raw.get(start..end)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -477,6 +482,21 @@ pub fn get_cc_pid_for_hook() -> u32 {
 #[cfg(test)]
 mod tests {
     use crate::agent_id::*;
+
+    #[test]
+    fn macos_procargs_preserves_subcommands_without_the_exec_path_or_environment() {
+        let mut raw = 3_i32.to_ne_bytes().to_vec();
+        raw.extend_from_slice(b"/usr/local/bin/cas\0\0\0cas\0hub\0serve\0TOKEN=private\0");
+        let argv = macos_process_argv(&raw).unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(argv).replace('\0', " ").trim_end(),
+            "cas hub serve"
+        );
+        assert!(macos_process_argv(&raw[..4]).is_none());
+        let unterminated = &raw[..raw.len() - b"\0TOKEN=private\0".len()];
+        assert!(macos_process_argv(unterminated).is_none());
+        assert!(macos_process_argv(&0_i32.to_ne_bytes()).is_none());
+    }
 
     #[test]
     fn test_machine_hash_consistent() {

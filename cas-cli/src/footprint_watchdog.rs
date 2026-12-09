@@ -177,6 +177,15 @@ fn process_table() -> Option<HashMap<u32, Process>> {
                     .take_while(|byte| **byte != 0)
                     .map(|byte| *byte as u8)
                     .collect();
+                let mut command = String::from_utf8_lossy(&name).into_owned();
+                if command == "cas"
+                    && let Some(args) = crate::agent_id::process_commandline(pid)
+                {
+                    let args = String::from_utf8_lossy(&args).replace('\0', " ");
+                    if !args.trim().is_empty() {
+                        command = args.trim_end().to_string();
+                    }
+                }
                 Some((
                     pid,
                     Process {
@@ -184,7 +193,7 @@ fn process_table() -> Option<HashMap<u32, Process>> {
                         cpu_secs: (info.ptinfo.pti_total_user as f64
                             + info.ptinfo.pti_total_system as f64)
                             / 1_000_000_000.0,
-                        command: String::from_utf8_lossy(&name).into_owned(),
+                        command,
                     },
                 ))
             })

@@ -170,6 +170,12 @@ branch_drafts() {
 
 our_conflict_draft=""
 
+# 0 when sync_with_base leaves the branch on the main commit it was cut from.
+keeps_cut() {
+    [[ "$merge_main" != true && "$(git merge-base HEAD "$remote/$base")" != "$(git rev-parse HEAD)" ]] \
+        && git merge-tree --write-tree HEAD "$remote/$base" >/dev/null 2>&1
+}
+
 # Merge the base branch in. Conflicts in the release files resolve
 # mechanically; any other conflict aborts the merge and stops (exit 4).
 # cas-3211: a prepared branch keeps the main commit it was cut from, the commit
@@ -182,8 +188,7 @@ sync_with_base() {
         return 0
     fi
     merge_base="$(git merge-base HEAD "$remote/$base")"
-    if [[ "$merge_main" != true && "$merge_base" != "$(git rev-parse HEAD)" ]] \
-        && git merge-tree --write-tree HEAD "$remote/$base" >/dev/null 2>&1; then
+    if keeps_cut; then
         say "keeping $branch on main ${merge_base:0:10}; --merge-main merges $remote/$base"
         return 0
     fi
@@ -385,12 +390,13 @@ prepare() {
 
 # cas-a199a: the check the release PR's Fast Validation runs on its main base
 # (scripts/check-release-pr-admission.sh), asked before anything is prepared, so
-# a base main never built costs no batch walk and no PR. The cut is the commit
-# the release branch rests on; --merge-main moves it to the newest main.
+# a base main never built costs no batch walk and no PR. The cut is the main
+# commit the release will rest on once sync_with_base has run: the one the branch
+# keeps, else the newest main it merges.
 require_validated_base() {
     local cut="$main_sha"
     if "$dry_run"; then return 0; fi
-    [[ "$merge_main" == true ]] || cut="$(git merge-base HEAD "$main_sha")"
+    ! keeps_cut || cut="$(git merge-base HEAD "$main_sha")"
     GITHUB_REPOSITORY="$repo_slug" GH_BIN="$gh_bin" "$script_dir/check-release-pr-admission.sh" "$cut" >&2 \
         || die "main ${cut:0:10} cannot be released yet; nothing was prepared or published. Rerun once a main-push Fast Validation run has built it"
 }

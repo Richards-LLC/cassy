@@ -250,6 +250,35 @@ FAKE_BUILT_AT="$built" run "$tmp/unbuilt" --hotfix --notes "$tmp/notes.md" >"$tm
 check '[[ "$status" != 0 ]] && grep -Fq "the latest that did is ${built:0:10}" "$tmp/unbuilt.log" && ! git -C "$tmp/unbuilt" show-ref --verify --quiet refs/heads/release/v9.99.1 && ! grep -Eq "^(pr|workflow) " "$FAKE_GH_LOG"' 'a main base with no built Fast Validation run is refused before anything is prepared, naming the latest that built'
 git -C "$tmp/origin.git" update-ref refs/heads/main "$built"
 
+# A prepared release branch keeps the main it was cut from, and that main alone
+# must have built. With nothing of its own it is merged up to the newest main
+# (sync_with_base), so the newest main must have built before the version bump.
+for own in nothing a-commit; do
+    fixture "$tmp/branch-$own"
+    built="$(git -C "$tmp/branch-$own" rev-parse HEAD)"
+    git -C "$tmp/branch-$own" switch --quiet -c release/v9.99.1
+    if [[ "$own" == a-commit ]]; then
+        printf 'prepared\n' >"$tmp/branch-$own/prepared.txt"
+        git -C "$tmp/branch-$own" add prepared.txt
+        git -C "$tmp/branch-$own" commit --quiet -m 'prepared'
+    fi
+    git -C "$tmp/branch-$own" switch --quiet main
+    printf 'merged, never built\n' >"$tmp/branch-$own/app.txt"
+    git -C "$tmp/branch-$own" commit --quiet -am 'main moves on'
+    git -C "$tmp/branch-$own" push --quiet origin main
+    git -C "$tmp/branch-$own" switch --quiet release/v9.99.1
+    before="$(git -C "$tmp/branch-$own" rev-parse HEAD)"
+    status=0
+    FAKE_BUILT_AT="$built" run "$tmp/branch-$own" --hotfix --notes "$tmp/notes.md" >"$tmp/branch-$own.log" 2>&1 || status=$?
+    if [[ "$own" == nothing ]]; then
+        check '[[ "$status" != 0 && "$(git -C "$tmp/branch-nothing" rev-parse HEAD)" == "$before" ]] && grep -Fq "the latest that did is ${built:0:10}" "$tmp/branch-nothing.log" && ! grep -Eq "^(pr|workflow) " "$FAKE_GH_LOG"' 'a release branch that would merge an unbuilt newer main is refused before the merge and the version bump'
+    else
+        check '[[ "$status" == 0 ]] && grep -q "^pr create " "$FAKE_GH_LOG" && git -C "$tmp/branch-a-commit" merge-base --is-ancestor "$built" release/v9.99.1' 'a prepared release branch keeps its built cut when a newer main has not built'
+    fi
+    git -C "$tmp/origin.git" update-ref refs/heads/main "$built"
+    git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.1
+done
+
 fixture "$tmp/crown"
 status=0
 FAKE_CROWN_REFUSED=1 run "$tmp/crown" --dry-run --hotfix --notes "$tmp/notes.md" >"$tmp/crown.log" 2>&1 || status=$?

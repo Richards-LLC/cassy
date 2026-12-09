@@ -5,4 +5,6 @@ statement: >-
   Direct native builders bypassed the bounded probe's counter. Count successful
   launches through owned builders and deny native constructors with Clippy.
   The regression every_counted_launch_records_one_spawn_not_construction_or_failure
-  covers eight real launches, construction, failure, stdio and Tokio timing.
+  covers eight std/Tokio launches plus a PTY launch, construction, failure,
+  stdio and Tokio timing. Worker/supervisor PTYs count at the shared cas-pty
+  process seam, including relaunches from the mux.

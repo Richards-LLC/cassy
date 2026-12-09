@@ -206,6 +206,8 @@ fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
 fn every_counted_launch_records_one_spawn_not_construction_or_failure() {
     use crate::bounded_process::{AsyncCommand, Command, Deadline, run_command};
 
+    let _env = crate::test_support::TestEnvGuard::temp_home();
+
     fn echo() -> Command {
         #[cfg(unix)]
         let mut command = Command::new("sh");
@@ -302,4 +304,21 @@ fn every_counted_launch_records_one_spawn_not_construction_or_failure() {
         assert!(command.spawn().unwrap().wait().await.unwrap().success());
     });
     assert_eq!(count(), before + 8, "N actual launches must increment by N");
+
+    #[cfg(unix)]
+    runtime.block_on(async {
+        crate::init_process_accounting();
+        let before_pty = count();
+        let mut pty = cas_pty::Pty::spawn(
+            "spawn-accounting",
+            cas_pty::PtyConfig {
+                command: "/bin/sh".into(),
+                args: vec!["-c".into(), "exit 0".into()],
+                ..cas_pty::PtyConfig::default()
+            },
+        ).unwrap();
+        let after_pty = count();
+        pty.kill_tree(true).await;
+        assert_eq!(after_pty, before_pty + 1, "PTY launch must count once");
+    });
 }

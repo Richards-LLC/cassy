@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "test-driver tooling, outside the Cassy runtime")]
 //! Async PTY Runner - Tokio-compatible wrapper for PTY operations
 //!
 //! Provides async methods for PTY interaction with timeout and wait capabilities.

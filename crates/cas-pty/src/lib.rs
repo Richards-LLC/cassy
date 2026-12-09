@@ -64,6 +64,7 @@ pub mod gh_shim;
 pub mod input_queue;
 pub mod opencode;
 pub mod parity;
+mod process;
 mod pty;
 pub mod store_isolation;
 pub mod violet_env;
@@ -93,6 +94,7 @@ pub use conformance::{
 pub use display::is_unsafe_terminal_character;
 pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};
+pub use process::register_spawn_observer;
 pub use pty::{
     claude_supports_chrome_flag, claude_supports_flag, expand_claude_selector, expand_codex_home,
 };

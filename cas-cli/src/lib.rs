@@ -23,6 +23,12 @@ compile_error!(
      `panic = \"abort\"` from the build profile."
 );
 
+/// Wire the library's PTY launches into the CLI process's footprint counter.
+#[doc(hidden)]
+pub fn init_process_accounting() {
+    cas_pty::register_spawn_observer(footprint_watchdog::note_spawn);
+}
+
 // Core modules
 pub(crate) mod account_lifecycle;
 pub(crate) mod account_links;

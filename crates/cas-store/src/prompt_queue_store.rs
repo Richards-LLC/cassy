@@ -23050,8 +23050,12 @@ mod cas_bf890_notice_digest_tests {
         let mut selected_ids = selected(&store);
         selected_ids.sort_unstable();
         assert_eq!(selected_ids, vec![first, garbage, fresh, blocker, verdict]);
-        let digested = store.surface_for_recipient_within_budget("lead-sup", Some(SESSION), HookDrain::NoticeDigest, 50, 0).unwrap().rows;
-        assert!(digested.is_empty());
+        // cas-757f: the worker's duplicate state reaches the next turn's
+        // digest line; the Director's state records do not.
+        let digested: Vec<i64> = store.surface_for_recipient_within_budget("lead-sup", Some(SESSION), HookDrain::NoticeDigest, 50, 0)
+            .unwrap().rows.iter().map(|row| row.id).collect();
+        assert!(digested.contains(&ready_id) && digested.contains(&duplicate), "{digested:?}");
+        assert!(!digested.contains(&director_id) && !digested.contains(&candidate), "{digested:?}");
         for id in [director_id, candidate, ready_id, duplicate] {
             assert_eq!(kind_of(&store, id).as_deref(), Some("state"));
         }

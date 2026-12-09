@@ -405,8 +405,8 @@ fn merged_close_blocked_stall_wakes_for_changed_delivery_without_refiring_same_s
 }
 
 /// GH #896 (cas-e4f8): a parked delivery the supervisor deliberately holds —
-/// a held worker, a blocker note after the park, or an open independent QA
-/// pass — is not "merge now", so it never produces a supervisor_stalled wake.
+/// a held worker or a blocker note after the park — is not "merge now", so it
+/// never produces a supervisor_stalled wake.
 fn held_delivery_snapshot() -> DirectorData {
     let mut snapshot = data();
     snapshot.in_progress_tasks.push(task(
@@ -461,15 +461,9 @@ fn held_worker_delivery_produces_no_stall_wake_gh896() {
 }
 
 #[test]
-fn blocker_note_and_open_qa_pass_hold_a_delivery_but_not_its_siblings_gh896() {
+fn blocker_note_holds_a_delivery_but_not_its_siblings_gh896() {
     let now = Utc.with_ymd_and_hms(2026, 9, 24, 20, 0, 0).unwrap();
     let mut snapshot = held_delivery_snapshot();
-    snapshot.in_progress_tasks.push(task(
-        "cas-qa",
-        TaskStatus::AwaitingMerge,
-        Some("blue-owl"),
-        Some("cas-epic"),
-    ));
     snapshot.in_progress_tasks.push(task(
         "cas-ready",
         TaskStatus::AwaitingMerge,
@@ -486,7 +480,6 @@ fn blocker_note_and_open_qa_pass_hold_a_delivery_but_not_its_siblings_gh896() {
         |_, _, _, _| None,
         |task, worker| match (task.id.as_str(), worker) {
             ("cas-held", "gold-fox") => Some(DeliveryHold::BlockerNote),
-            ("cas-qa", "blue-owl") => Some(DeliveryHold::QaPassOpen),
             _ => None,
         },
     );
@@ -510,7 +503,7 @@ fn blocker_note_and_open_qa_pass_hold_a_delivery_but_not_its_siblings_gh896() {
         &HashSet::new(),
         worker_branch_tip,
         |_, _, _, _| None,
-        |_, _| Some(DeliveryHold::QaPassOpen),
+        |_, _| Some(DeliveryHold::BlockerNote),
     );
     assert_eq!(all_held, None);
     assert!(!wake_for(all_held, now));

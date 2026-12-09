@@ -1066,12 +1066,13 @@ impl Config {
                 };
                 self.qa.get_or_insert_with(QaConfig::default).mode = mode;
             }
-            "qa.independent_pass" => {
-                let qa = self.qa.get_or_insert_with(QaConfig::default);
-                qa.independent_pass = value
-                    .trim()
-                    .parse()
-                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            "qa.visual_gate" => {
+                let gate = match value.trim() {
+                    "release" => QaVisualGate::Release,
+                    "delivery" => QaVisualGate::Delivery,
+                    _ => return Err(MemError::Parse("qa.visual_gate must be release or delivery".into())),
+                };
+                self.qa.get_or_insert_with(QaConfig::default).visual_gate = gate;
             }
             "qa.evidence_gate" => {
                 let qa = self.qa.get_or_insert_with(QaConfig::default);
@@ -1538,11 +1539,27 @@ impl Config {
                     .get_or_insert_with(VerificationConfig::default);
                 verification.model = value.to_string();
             }
+            "verification.carry_target_catch_up" => {
+                let verification = self
+                    .verification
+                    .get_or_insert_with(VerificationConfig::default);
+                verification.carry_target_catch_up = value
+                    .parse()
+                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            }
             "verification.force_bypass_allowed" => {
                 let verification = self
                     .verification
                     .get_or_insert_with(VerificationConfig::default);
                 verification.force_bypass_allowed = value
+                    .parse()
+                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
+            }
+            "verification.criteria_only" => {
+                let verification = self
+                    .verification
+                    .get_or_insert_with(VerificationConfig::default);
+                verification.criteria_only = value
                     .parse()
                     .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
             }

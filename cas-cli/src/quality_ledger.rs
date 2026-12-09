@@ -19,8 +19,84 @@ use chrono::{DateTime, Duration, Utc};
 /// Check id of the `worktree_merge` admission gate; its last row for a task tells
 /// a tool merge from a hand merge.
 pub(crate) const MERGE_GATE_CHECK: &str = "worktree_merge";
+/// Duration sample: a rendered delivery's first park to its merge, read before and after
+/// `qa.visual_gate=release`.
+pub(crate) const RENDERED_PARK_TO_MERGE: &str = "rendered_park_to_merge";
+/// A release walk ledger whose FAIL rows held the release, one row per delivery it names.
+pub(crate) const RELEASE_WALK_CHECK: &str = "release_walk";
 /// Check id of a delivery PR's merge-queue result.
 pub(crate) const MERGE_QUEUE_CHECK: &str = "merge_queue";
+
+const INHERITED_VERDICT: &str = "verifier_approval_inherited";
+const INHERITED_APPROVAL_MERGE: &str = "inherited_approval_merge";
+const MAIN_BREAKAGE_AFTER_INHERITANCE: &str = "main_breakage_after_inherited_approval";
+
+pub(crate) fn inherited_verdict(root: &Path, task: &str, verdict: &str, candidate: &str) {
+    check_run(root, Check {
+        natural_key: format!("{INHERITED_VERDICT}|{verdict}|{candidate}"),
+        check_id: INHERITED_VERDICT,
+        stage: CheckStage::Verifier,
+        outcome: CheckOutcome::Pass,
+        task_id: Some(task),
+        sha: Some(candidate),
+        minutes: None,
+        link: None,
+        actor: None,
+    });
+}
+
+pub(crate) fn inherited_verdict_landed(root: &Path, task: &str, verdict: &str, landed: &str) {
+    check_run(root, Check {
+        natural_key: format!("{INHERITED_APPROVAL_MERGE}|{verdict}|{landed}"),
+        check_id: INHERITED_APPROVAL_MERGE,
+        stage: CheckStage::Lane,
+        outcome: CheckOutcome::Pass,
+        task_id: Some(task),
+        sha: Some(landed),
+        minutes: None,
+        link: None,
+        actor: None,
+    });
+}
+
+// Time and ancestry correlate the red run with landed deliveries for the audit.
+pub(crate) fn main_breakage_after_inheritance(
+    root: &Path,
+    repo: &Path,
+    failed_sha: &str,
+    run_id: u64,
+    run_url: &str,
+    at: DateTime<Utc>,
+) {
+    let rows = cas_store::quality_checks_between(root, INHERITED_APPROVAL_MERGE, at - Duration::hours(24), at);
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "could not correlate main CI failure with inherited approvals");
+            return;
+        }
+    };
+    let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    for row in rows {
+        let QualityPayload::CheckRun { sha: Some(landed), .. } = row.payload else { continue };
+        if landed != failed_sha && !git.is_ancestor(&landed, failed_sha) { continue; }
+        let mut event = NewQualityEvent::new(
+            format!("{MAIN_BREAKAGE_AFTER_INHERITANCE}|{}|{run_id}", row.id),
+            QualityPayload::CheckRun {
+                check_id: MAIN_BREAKAGE_AFTER_INHERITANCE.into(),
+                review: None,
+                stage: CheckStage::Lane,
+                outcome: CheckOutcome::Fail,
+                sha: Some(failed_sha.into()),
+                minutes: None,
+            },
+        );
+        event.occurred_at = at;
+        event.task_id = row.task_id;
+        event.link = Some(run_url.into());
+        emit(root, &event);
+    }
+}
 
 #[derive(serde::Deserialize)]
 pub(crate) struct QueueEjection {
@@ -146,6 +222,48 @@ pub(crate) struct Check<'a> {
     pub minutes: Option<f64>,
     pub link: Option<&'a str>,
     pub actor: Option<&'a str>,
+}
+
+/// A merged rendered delivery's park-to-merge minutes. Fails open.
+pub(crate) fn rendered_merged(cas_root: &Path, repo: &Path, task: &cas_types::Task, target: &str, merge_sha: &str) {
+    let parked = cas_store::first_park_at(cas_root, &task.id).ok().flatten()
+        .and_then(|at| DateTime::parse_from_rfc3339(&at).ok());
+    let Some(parked) = parked else { return };
+    // Rendered deliveries owe batch visual QA, so only a deferred one is read further; the
+    // rendered-path read can touch origin, which other merges must not pay for.
+    if !cas_store::has_qa_batch_deferral(cas_root, &task.id).unwrap_or(false)
+        || !crate::qa_batch::production::is_rendered_delivery(cas_root, repo, task, target)
+    {
+        return;
+    }
+    check_run(cas_root, Check {
+        natural_key: format!("{RENDERED_PARK_TO_MERGE}|{}|{merge_sha}", task.id),
+        check_id: RENDERED_PARK_TO_MERGE,
+        stage: CheckStage::Lane,
+        outcome: CheckOutcome::Pass,
+        task_id: Some(&task.id),
+        sha: Some(merge_sha),
+        minutes: Some((Utc::now() - parked.with_timezone(&Utc)).num_seconds().max(0) as f64 / 60.0),
+        link: None,
+        actor: None,
+    });
+}
+
+/// A release walk ledger with FAIL rows: one failed `release_walk` check per delivery it names.
+pub(crate) fn release_walk_failed(cas_root: &Path, ledger: &str, build: &str, deliveries: &[String]) {
+    for task in deliveries {
+        check_run(cas_root, Check {
+            natural_key: format!("{RELEASE_WALK_CHECK}|{ledger}|{task}"),
+            check_id: RELEASE_WALK_CHECK,
+            stage: CheckStage::Journey,
+            outcome: CheckOutcome::Fail,
+            task_id: Some(task),
+            sha: Some(build),
+            minutes: None,
+            link: None,
+            actor: None,
+        });
+    }
 }
 
 pub(crate) fn check_run(cas_root: &Path, check: Check<'_>) {
@@ -462,6 +580,45 @@ pub(crate) fn bug_labelled(
         event.release_version = Some(version);
         event.title = Some(title.to_string());
         event.actor = actor.map(str::to_string);
+        emit(cas_root, &event);
+    }
+}
+
+/// A bug that names a merged rendered delivery is an escape past its visual check,
+/// found in the first release that shipped the delivery (else the target's latest tag).
+pub(crate) fn rendered_escape(cas_root: &Path, bug: &cas_types::Task) {
+    if bug.task_type != cas_types::TaskType::Bug {
+        return;
+    }
+    let Ok(store) = crate::store::open_task_store(cas_root) else { return };
+    let merged: HashSet<String> = cas_store::observed_delivery_merges(cas_root).unwrap_or_default()
+        .into_iter().map(|merge| merge.task_id).collect();
+    let text = format!("{} {}", bug.title, bug.description);
+    let named: std::collections::BTreeSet<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|token| *token != bug.id && merged.contains(*token))
+        .collect();
+    for id in named {
+        let Ok(delivery) = store.get(id) else { continue };
+        let Ok((repo, target)) = crate::qa_batch::task_context(cas_root, &delivery) else { continue };
+        if !crate::qa_batch::production::is_rendered_delivery(cas_root, &repo, &delivery, &target) {
+            continue;
+        }
+        let git = |args: &[&str]| crate::git_evidence::git_text(&repo, args);
+        let shipped = crate::qa_batch::resolved_delivery_anchor(&repo, &delivery, &target)
+            .and_then(|anchor| git(&["tag", "--contains", anchor.as_str(), "--sort=creatordate"]))
+            .and_then(|tags| tags.lines().find_map(cas_store::normalize_release_version))
+            .or_else(|| git(&["describe", "--tags", "--abbrev=0", target.as_str()])
+                .and_then(|tag| cas_store::normalize_release_version(&tag)));
+        let Some(version) = shipped else { continue };
+        let mut event = NewQualityEvent::new(
+            format!("escape|{}|{id}", bug.id),
+            QualityPayload::Escape { found_in: version.clone(), missed_stage: Some(CheckStage::Journey) },
+        );
+        event.task_id = Some(bug.id.clone());
+        event.release_version = Some(version);
+        event.title = Some(bug.title.clone());
+        event.local_note = Some(format!("names merged rendered delivery {id}"));
         emit(cas_root, &event);
     }
 }

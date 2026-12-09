@@ -1,0 +1,3 @@
+### Fixed — Factory
+
+- **An idle factory daemon stops rereading its history every tick** — Was: every 2 s refresh reopened the task store (re-checking every task), reloaded the whole task list for worker lifecycle checks, rebuilt the full director snapshot for QA walk progress even with no QA walk running, and scanned the whole prompt queue, reminders and lifecycle outbox, tens of thousands of database pages a tick on a busy project. Now: both checks reuse one task store opened once per process instead of reopening and re-validating it every tick, the lifecycle check reads only the live workers' own tasks, QA walk progress is skipped unless a QA task is in progress, and new indexes make the remaining tick reads touch only live rows.

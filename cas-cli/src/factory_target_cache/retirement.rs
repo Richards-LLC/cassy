@@ -122,10 +122,24 @@ pub(crate) fn prepare_task_slot_for_launch(
     }
     let artifacts = retirement_artifacts(&cas_root)?;
     if let Some(previous) = previous
-        && !retire(&cas_root, &previous, &artifacts.join(task_id), None, Some(task_id), retirement_process_uses, registered_live_owner)?
+        && let Err(kept) = retire_with_reason(&cas_root, &previous, &artifacts.join(task_id), None, Some(task_id), retirement_process_uses, registered_live_owner)?
         && owner::assigned_predecessor(&cas_root, &worktree, task_id).is_some()
     {
-        return Err(io::Error::new(io::ErrorKind::WouldBlock, "predecessor build slot is still in use"));
+        // The successor continues the same task, so it can take the slot as-is
+        // when nothing holds the target itself.
+        let refused = match displaced_owner {
+            Some(_) => "successor already has a build slot".to_owned(),
+            None => match owner::adopt_predecessor_slot(&cas_root, &previous, &worktree, task_id, |target, fds| {
+                retirement_process_uses(target, target, fds)
+            })? {
+                Ok(()) => return Ok(()),
+                Err(refused) => refused,
+            },
+        };
+        return Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            format!("predecessor build slot is still in use: retirement kept it ({kept}); adoption refused ({refused})"),
+        ));
     }
     if let Some(displaced_owner) = displaced_owner {
         if !valid_owner(&displaced_owner) {
@@ -230,7 +244,7 @@ fn retirement_process_uses(worktree: &Path, cache: &Path, descriptors: &[i32]) -
     }
 }
 
-fn retained(target: &Path, reason: &str) -> io::Result<bool> {
+fn retained(target: &Path, reason: &str) -> io::Result<Result<(), String>> {
     let retained_bytes = fs::symlink_metadata(target).ok().filter(|metadata| metadata.is_dir()).map(|_| {
         WalkDir::new(target)
             .follow_root_links(false)
@@ -242,7 +256,7 @@ fn retained(target: &Path, reason: &str) -> io::Result<bool> {
             .fold(0u64, u64::saturating_add)
     });
     tracing::warn!(target = %target.display(), ?retained_bytes, reason, "retired output retained");
-    Ok(false)
+    Ok(Err(reason.to_owned()))
 }
 
 pub(super) fn registered_live_owner(cas_root: &Path, worktree: &Path) -> io::Result<bool> {
@@ -275,6 +289,19 @@ fn retire(
     probe: impl Fn(&Path, &Path, &[i32]) -> bool,
     registry: impl Fn(&Path, &Path) -> io::Result<bool>,
 ) -> io::Result<bool> {
+    retire_with_reason(cas_root, worktree, artifacts, expected_head, task_id, probe, registry).map(|kept| kept.is_ok())
+}
+
+/// `Err` names the condition that kept the target.
+fn retire_with_reason(
+    cas_root: &Path,
+    worktree: &Path,
+    artifacts: &Path,
+    expected_head: Option<&str>,
+    task_id: Option<&str>,
+    probe: impl Fn(&Path, &Path, &[i32]) -> bool,
+    registry: impl Fn(&Path, &Path) -> io::Result<bool>,
+) -> io::Result<Result<(), String>> {
     let removed = crate::factory_scratch::removed_worker(cas_root, worktree);
     let worktree = if removed {
         worktree.to_path_buf()
@@ -283,7 +310,7 @@ fn retire(
     };
     let workers = cas_root.join("worktrees").canonicalize()?;
     if worktree.parent() != Some(workers.as_path()) {
-        return Ok(false);
+        return Ok(Err("checkout is outside the worker directory".into()));
     }
     let target = crate::factory_scratch::worker_target_dir(&worktree);
     if registry(cas_root, &worktree)? {
@@ -304,7 +331,7 @@ fn retire(
     }
     let head = identity.as_ref().and_then(|tree| tree.commit.as_deref());
     if !removed && head.is_none() {
-        return Ok(false);
+        return Ok(Err("worktree head is unavailable".into()));
     }
     if expected_head.is_some_and(|expected| Some(expected) != head) {
         return retained(&target, "worktree head changed");
@@ -314,7 +341,7 @@ fn retire(
     };
     #[cfg(unix)]
     if removed && super::owner::slot_key(&target).is_none() {
-        return Ok(false);
+        return Ok(Err("removed worktree has no build slot".into()));
     }
     let temporary = crate::factory_scratch::test_tmp_dir(cas_root, &worktree);
     let in_use = |old: &Path, new: &Path, descriptors: &[i32]| {
@@ -327,7 +354,7 @@ fn retire(
                 return retained(&temporary, "live temporary output or unavailable process evidence");
             }
             crate::factory_scratch::reclaim_test_tmp(cas_root, &worktree)?;
-            return Ok(true);
+            return Ok(Ok(()));
         },
         Err(error) => return Err(error),
         Ok(metadata) if metadata.file_type().is_symlink() => return retained(&target, "target is a symlink"),
@@ -336,10 +363,11 @@ fn retire(
     #[cfg(unix)]
     let mut target_lease = match super::owner::open_target(cas_root, &worktree, &target, false) {
         Ok(Some(lease)) => lease,
-        _ => return retained(&target, "unverified ownership or unavailable lifetime lock"),
+        Ok(None) => return retained(&target, "unverified ownership"),
+        Err(error) => return retained(&target, &format!("unavailable lifetime lock: {error}")),
     };
     #[cfg(not(unix))]
-    return Ok(false); // No verified lifetime lease on this platform.
+    return Ok(Err("no verified lifetime lease on this platform".into()));
     if list_validated_git_worktrees(repo)
         .iter()
         .any(|tree| tree.path.starts_with(&target))
@@ -447,7 +475,7 @@ fn retire(
                 fs::remove_file(entry.path())?;
             }
         }
-        return target_lease.release_slot(task_id).map(|()| true);
+        return target_lease.release_slot(task_id).map(Ok);
     }
     // A sibling keeps the rename on the target's filesystem; in-tree that
     // sibling is the checkout itself.
@@ -483,7 +511,7 @@ fn retire(
     }
     fs::remove_dir_all(&quarantine)?;
     tracing::info!(worktree = %worktree.display(), evidence = %destination.display(), "retired worker target reclaimed; checkout retained");
-    Ok(true)
+    Ok(Ok(()))
 }
 
 fn durable_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -691,6 +719,54 @@ mod tests {
         let artifacts = crate::config::project_factory_artifacts_root(&root, &artifacts_base).join(task_id);
         assert!(WalkDir::new(artifacts).into_iter().flatten().any(|entry|
             entry.file_name() == "selected.log" && fs::read(entry.path()).unwrap() == b"worker evidence"));
+    }
+
+    /// Park, shut the worker down, request changes, respawn: a leftover process
+    /// naming the old checkout must not strand the task's slot.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn respawn_adopts_shut_down_predecessor_slot() {
+        use super::super::owner;
+        use cas_types::{Agent, AgentRole, AgentStatus};
+        use std::io::Read;
+        use std::process::{Command, Stdio};
+
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let (_temp, root, predecessor, _) = fixture();
+        let root = root.canonicalize().unwrap();
+        let predecessor = predecessor.canonicalize().unwrap();
+        let successor = root.join("worktrees/successor");
+        super::super::tests::git(
+            root.parent().unwrap(),
+            &["worktree", "add", "-qb", "factory/successor", successor.to_str().unwrap()],
+        );
+        let task_id = "cas-fixture";
+        let mut agent = Agent::new_with_role("retired-id".into(), "retired".into(), AgentRole::Worker);
+        agent.status = AgentStatus::Shutdown;
+        agent.metadata.insert("clone_path".into(), predecessor.to_str().unwrap().into());
+        crate::store::open_agent_store(&root).unwrap().register(&agent).unwrap();
+        owner::assign_slot(&root, &predecessor, Some(task_id)).unwrap();
+        let target = crate::factory_scratch::worker_target_dir(&predecessor);
+        let product = target.join("debug/warm");
+        fs::create_dir_all(product.parent().unwrap()).unwrap();
+        fs::write(&product, b"warm").unwrap();
+
+        let mut leftover = Command::new("sh")
+            .args(["-c", "printf ready; read -r ignored", "sh"])
+            .arg(&predecessor)
+            .current_dir(&predecessor)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn().unwrap();
+        let mut ready = [0; 5];
+        leftover.stdout.as_mut().unwrap().read_exact(&mut ready).unwrap();
+        let respawn = prepare_task_slot_for_launch(&root, &successor, task_id);
+        drop(leftover.stdin.take());
+        leftover.wait().unwrap();
+
+        respawn.unwrap();
+        assert_eq!(crate::factory_scratch::worker_target_dir(&successor), target);
+        assert_eq!(fs::read(product).unwrap(), b"warm");
     }
 
     #[test]

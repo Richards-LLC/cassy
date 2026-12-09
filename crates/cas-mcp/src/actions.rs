@@ -237,7 +237,6 @@ pub const SYSTEM_PROXY_ACTIONS: &[&str] =
     &["proxy_add", "proxy_remove", "proxy_list", "proxy_health"];
 
 pub const VERIFICATION_ACTIONS: &[&str] = &[
-    "self_review",
     "batch_receipt",
     "shadow",
     "add",
@@ -246,7 +245,6 @@ pub const VERIFICATION_ACTIONS: &[&str] = &[
     "latest",
     "qa_record",
     "qa_waive",
-    "qa_request",
     "qa_status",
     "qa_reconcile",
 ];

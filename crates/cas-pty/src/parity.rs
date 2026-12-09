@@ -233,7 +233,7 @@ pub const FEATURES: &[Feature] = &[
     },
     Feature {
         id: "delivery_loop",
-        what: "commit, push, self-review and park run from a worker",
+        what: "commit, push and park run from a worker",
         cells: &[
             // Live Claude park+verifier: art-3864251e (cas-d2f3); cas-6582 / cas-bdd1.
             (Claude, by_receipt("delivery_loop_park_and_verifier")),

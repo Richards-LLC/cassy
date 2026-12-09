@@ -139,8 +139,13 @@ impl Report {
     }
     /// The refusal a production candidate's receipt would return for this ledger.
     pub(crate) fn refuse_production_walk(&mut self, refusal: String) {
-        self.error(1, None, "build", "production_walk", refusal,
-            "publish what the walk_ fields name beside this ledger, then rerun the check");
+        // An unresolved candidate names its own cause and fix; it has no walk_ fields to publish.
+        let remedy = if refusal.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED") {
+            "fix the cause the refusal names, then rerun the check"
+        } else {
+            "publish what the walk_ fields name beside this ledger, then rerun the check"
+        };
+        self.error(1, None, "build", "production_walk", refusal, remedy);
         self.ok = false;
     }
     pub fn refusal(&self) -> String {

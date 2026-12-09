@@ -17,6 +17,17 @@ fn set_test_agent_role(cas_dir: &std::path::Path, role: AgentRole) {
     store.update(&agent).unwrap();
 }
 
+fn worker_core(cas_dir: &std::path::Path, name: &str) -> cas::mcp::CasCore {
+    let id = format!("qa-session-{name}-{}", std::process::id());
+    open_agent_store(cas_dir)
+        .unwrap()
+        .register(&Agent::new_with_role(id.clone(), name.to_string(), AgentRole::Worker))
+        .unwrap();
+    let core = cas::mcp::CasCore::with_daemon(cas_dir.to_path_buf(), None, None);
+    core.set_agent_id_for_testing(id);
+    core
+}
+
 async fn execution_note_repair_cas_1b74(stored: &str, replacement: &str, merged: bool) {
     let mut env = TestEnvGuard::temp_home();
     let (temp, core) = setup_cas(&mut env);
@@ -1275,7 +1286,7 @@ async fn cas_4d67_double_retarget_to_fresh_origin_only_epic_still_requires_merge
     let base = git(repo, &["rev-parse", "HEAD"]);
     git(repo, &["branch", "epic/old"]);
     git(repo, &["push", "-q", "origin", "main", "epic/old"]);
-    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='cas-4d67-fixture'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n").unwrap();
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='cas-4d67-fixture'\n[verification]\nenabled=false\n").unwrap();
     cas::store::known_repos::ensure_host_schema().unwrap();
     let store = open_task_store(&root).unwrap();
     let mut epic = cas::types::Task::new("cas-4d00".into(), "Retarget parent".into());
@@ -1308,8 +1319,7 @@ async fn cas_4d67_double_retarget_to_fresh_origin_only_epic_still_requires_merge
         "target_branch":"epic/new-short-name", "reason":"Move parked delivery after release"
     })).await;
     assert!(first_fix.contains("Corrected proof scope"), "{first_fix}");
-    set_test_agent_role(&root, AgentRole::Worker);
-    unified_task(&service, serde_json::json!({"action":"start","id":id})).await;
+    assert_eq!(store.get(&id).unwrap().status, TaskStatus::AwaitingMerge);
     let target = "epic/new-generated-name";
     git(repo, &["push", "-q", "origin", &format!("{base}:refs/heads/{target}")]);
     assert!(!Command::new("git").args(["show-ref", "--verify", &format!("refs/heads/{target}")])
@@ -1322,8 +1332,8 @@ async fn cas_4d67_double_retarget_to_fresh_origin_only_epic_still_requires_merge
         "target_branch":target, "reason":"Correct epic-generated target name"
     })).await;
     assert!(second_fix.contains("Corrected proof scope"), "{second_fix}");
+    assert_eq!(store.get(&id).unwrap().status, TaskStatus::AwaitingMerge);
     set_test_agent_role(&root, AgentRole::Worker);
-    unified_task(&service, serde_json::json!({"action":"start","id":id})).await;
     #[cfg(unix)]
     let notice_socket = {
         use std::io::Write;
@@ -1431,7 +1441,7 @@ async fn phase_outcome_refuses_dependent_start_and_close() {
     // The phase is still below its bar, but its sequential implementation
     // children must be able to ship the work that will satisfy that bar.
     for id in ["reader-prep", "reader-sibling"] {
-        let worker = super::independent_qa::reviewer_core(&root, id);
+        let worker = worker_core(&root, id);
         let worker = CasService::new(worker, None);
         let started = unified_task(&worker, serde_json::json!({"action":"start","id":id})).await;
         assert!(started.contains("Started task"), "own-phase child {id}: {started}");
@@ -1452,7 +1462,7 @@ async fn phase_outcome_refuses_dependent_start_and_close() {
         "notes":serde_json::json!({"measurements":{"stability":100,"p95_seconds":0.1},"receipt":"artifact:forged"}).to_string(),
         "supervisor_override":true,"reason":"worker says go"})).await;
     assert!(forgery.contains("live registered supervisor"), "{forgery}");
-    let independent_worker = CasService::new(super::independent_qa::reviewer_core(&root, "independent-worker"), None);
+    let independent_worker = CasService::new(worker_core(&root, "independent-worker"), None);
     let independent = unified_task(&independent_worker, serde_json::json!({"action":"start","id":"independent"})).await;
     assert!(independent.contains("Started task"), "{independent}");
     set_test_agent_role(&root, AgentRole::Supervisor);

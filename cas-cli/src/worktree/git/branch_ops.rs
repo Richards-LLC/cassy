@@ -1069,7 +1069,7 @@ impl GitOperations {
 
     /// A tracking ref is a cache. Only origin's answer can establish that a
     /// branch is still published, absent, or already at the requested tip.
-    fn origin_branch_tip(&self, branch: &str, timeout: Duration) -> Result<Option<String>> {
+    pub(crate) fn origin_branch_tip(&self, branch: &str, timeout: Duration) -> Result<Option<String>> {
         if timeout.is_zero() {
             return Err(GitError::CommandFailed("no time left to query origin".into()));
         }

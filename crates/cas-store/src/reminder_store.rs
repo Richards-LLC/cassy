@@ -257,6 +257,10 @@ CREATE INDEX IF NOT EXISTS idx_reminders_pending
     ON reminders(supervisor_id, status) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_reminders_trigger_at
     ON reminders(trigger_at) WHERE status = 'pending' AND trigger_type = 'time';
+CREATE INDEX IF NOT EXISTS idx_reminders_suspended
+    ON reminders(created_at) WHERE status = 'suspended';
+CREATE INDEX IF NOT EXISTS idx_reminders_fired_at
+    ON reminders(fired_at) WHERE status = 'fired';
 "#;
 
 /// Migration to add target_id column (separate from supervisor_id/owner)

@@ -130,7 +130,7 @@ impl CasCore {
         .await
     }
 
-    // gate-audit[supervisor_override]: bypass G-129,G-130 Foreign proposal creation preserves accepted create-policy waiver tags.
+    // gate-audit[supervisor_override]: bypass G-130 Foreign proposal creation preserves the accepted missing-demo waiver tag.
     pub(crate) async fn cas_task_proposal_create_with_delivery_mode(
         &self,
         req: TaskCreateRequest,
@@ -159,16 +159,9 @@ impl CasCore {
             .map(ToOwned::to_owned)
             .collect::<Vec<_>>();
         let supervisor_override = req.supervisor_override.unwrap_or(false);
-        let (risk, proof_targets) = crate::mcp::tools::types::validate_task_risk_declaration(
-            task_type,
+        let (risk, proof_targets) = crate::mcp::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
-            supervisor_override,
-            matches!(
-                agent.role,
-                cas_types::AgentRole::Supervisor | cas_types::AgentRole::Director
-            ),
-            req.reason.as_deref(),
         )
         .map_err(|message| Self::error(ErrorCode::INVALID_PARAMS, message))?;
         super::lifecycle::validate_demo_statement_requirement(
@@ -200,8 +193,6 @@ impl CasCore {
 
         let mut bypass_tags=String::new();
         if supervisor_override {
-            if req.risk.as_deref().is_none_or(|risk|risk.trim().is_empty()) && matches!(task_type,TaskType::Task|TaskType::Bug|TaskType::Feature)
-            {bypass_tags=crate::gates::override_tag("G-129",bypass_tags);}
             if super::lifecycle::validate_demo_statement_requirement(task_type,&labels,req.demo_statement.as_deref(),false,true,
                 &self.load_config().qa().user_facing_labels).is_err()
             {bypass_tags=crate::gates::override_tag("G-130",bypass_tags);}

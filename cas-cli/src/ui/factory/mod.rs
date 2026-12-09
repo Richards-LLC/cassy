@@ -75,7 +75,7 @@ pub(crate) mod daemon;
 mod director;
 #[cfg(test)]
 pub(crate) use director::{run_worker_health_probe, WorkerHealthRequest};
-pub(crate) use director::{effective_stall_threshold_secs, latest_note_awaits_decision, SUPERVISOR_STALL_REFIRE_SECS};
+pub(crate) use director::{effective_stall_threshold_secs, notes_await_decision, SUPERVISOR_STALL_REFIRE_SECS};
 pub(crate) use director::DirectorData;
 #[cfg(test)]
 pub(crate) use director::delivery_marked_ready;

@@ -989,12 +989,27 @@ fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     let page = 1900 + SUPERVISOR_IDLE_OPERATOR_PAGE_SECS;
     assert!(woke(&["cas-new", "cas-ready"], 1900, page), "the operator page");
     assert!(!woke(&["cas-new", "cas-ready"], 1900, page + 600));
+
+    // A wake dropped before delivery (a full machine, a held project) keeps no
+    // key: the same set is retried one interval later, then dedupes once sent.
+    let observe = |tracker: &mut SupervisorStallTracker, at: i64| {
+        let silent_since = Some(now - Duration::seconds(3600));
+        tracker.observe(Some(idle(&["cas-ready"])), silent_since, false, now + Duration::seconds(at), 600).wake.is_some()
+    };
+    let mut dropped = SupervisorStallTracker::default();
+    assert!(!observe(&mut dropped, 0));
+    assert!(observe(&mut dropped, 600));
+    assert!(dropped.release_undelivered_idle_wake());
+    assert!(!observe(&mut dropped, 700), "the retry waits one interval");
+    assert!(observe(&mut dropped, 1200), "the dropped wake is retried");
+    assert!(!observe(&mut dropped, 1800), "a delivered wake is not repeated");
 }
 
 /// cas-979c: pulse-card's supervisor was told it had stalled 18 times in three
 /// hours while every ready task waited on the operator or a client. A task
-/// waits when its own latest typed note is a decision or a blocker, or its
-/// container is blocked or labelled backlog. Never its title.
+/// waits when its notes hold a blocker or a hold decision nobody has lifted
+/// (progress notes do not answer it), or its container is blocked or labelled
+/// backlog. Never its title.
 #[test]
 fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
     let _env = crate::test_support::TestEnvGuard::temp_home();
@@ -1018,6 +1033,11 @@ fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
     };
     add("cas-decided", "Sign the SOW", "[2026-12-09 15:27] ✅ DECISION Held until the client answers");
     add("cas-blocked", "Pick the vendor", "[2026-12-09 15:30] 🚫 BLOCKER Needs the operator's call");
+    add(
+        "cas-followed",
+        "Chase the answer",
+        "[2026-12-09 15:30] 🚫 BLOCKER Needs the operator's call\n[2026-12-09 16:00] 📝 PROGRESS Sent a follow-up; still waiting",
+    );
     add("cas-parked", "Staff the lane", "");
     container("cas-backlog", "backlog");
     child_of("cas-parked", "cas-backlog");
@@ -1029,17 +1049,19 @@ fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
     };
     assert_eq!(state(), None, "every ready task waits on a decision");
 
-    // Plain work, even titled like a wait, and work picked up after a decision, wake it.
+    // Plain work, even titled like a wait, wakes it. So does work whose
+    // decision only ruled ("go") and work whose hold was lifted.
     add("cas-plain", "AWAITING BEN: confirm scope", "");
+    add("cas-ruled", "Ship the fix", "[2026-12-09 15:30] ✅ DECISION Go with the narrow fix");
     add(
-        "cas-resumed",
-        "Ship the fix",
-        "[2026-12-09 15:30] ✅ DECISION Go\n[2026-12-09 16:00] 📝 PROGRESS Scoped the fix",
+        "cas-lifted",
+        "Resume the vendor work",
+        "[2026-12-09 15:30] 🚫 BLOCKER Needs the client\n[2026-12-09 16:00] ✅ DECISION Hold lifted, the client answered",
     );
     assert_eq!(
         state(),
         Some(SupervisorActionableState::IdleFactoryReadyWork {
-            tasks: vec!["cas-plain".into(), "cas-resumed".into()],
+            tasks: vec!["cas-lifted".into(), "cas-plain".into(), "cas-ruled".into()],
         })
     );
 }

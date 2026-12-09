@@ -22,6 +22,9 @@ pub(crate) const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
 /// idled 11–12 h overnight while the page re-fired into a pane nobody read.
 pub(crate) const SUPERVISOR_IDLE_OPERATOR_PAGE_SECS: i64 = 2 * 60 * 60;
 
+/// cas-979c: prefix of the wake-once key an idle factory's ready-task set gets.
+const IDLE_READY_WORK_KEY_PREFIX: &str = "idle-ready-work:";
+
 /// Concrete next action the supervisor owns while a focused epic is stalled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisorActionableState {
@@ -166,7 +169,7 @@ impl SupervisorActionableState {
         match self {
             Self::MergeCloseBlocked { .. } => self.merged_close_blocked_relay_key(),
             // cas-979c: ready work wakes again only when the set of tasks changes.
-            Self::IdleFactoryReadyWork { tasks } => Some(format!("idle-ready-work:{}", tasks.join(","))),
+            Self::IdleFactoryReadyWork { tasks } => Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(","))),
             _ => None,
         }
     }
@@ -322,6 +325,22 @@ impl SupervisorStallTracker {
             actionable_idle_secs: current_secs,
             operator_page_episode,
         }
+    }
+
+    /// cas-979c: the idle-factory wake [`Self::observe`] just recorded was
+    /// dropped before it reached the supervisor (a held project, no free
+    /// worker slot, a supervisor that acted first). Only a delivered wake
+    /// keeps its ready-set key, so forget it: the same set wakes again one
+    /// refire interval after the dropped wake. Returns whether a key was held.
+    pub(crate) fn release_undelivered_idle_wake(&mut self) -> bool {
+        let idle_key = self
+            .last_merged_close_blocked_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with(IDLE_READY_WORK_KEY_PREFIX));
+        if idle_key {
+            self.last_merged_close_blocked_key = None;
+        }
+        idle_key
     }
 
     pub fn actionable_idle_minutes_at(&self, now: DateTime<Utc>) -> u64 {
@@ -578,21 +597,41 @@ pub(crate) fn hold_decision_after_park(notes: &str) -> bool {
     held
 }
 
-/// cas-979c: whether the latest typed note on a task is a decision or a
-/// blocker, so the next move is someone's decision and not a worker's. Entries
-/// the notes tool did not type (gate snapshots, adoption lines) never speak;
-/// a later progress, discovery, question or proof note does.
-pub(crate) fn latest_note_awaits_decision(notes: &str) -> bool {
-    const OTHER_TYPED_NOTE_MARKERS: [&str; 5] =
-        ["📝 PROGRESS", "💡 DISCOVERY", "❓ QUESTION", "🧪 PLATFORM_PROOF", "🧪 LOADED_PROOF"];
+/// cas-979c: whether a task's notes leave it waiting on someone's decision.
+/// A blocker note starts the wait, and so does a decision that holds the work
+/// ([`decision_holds_merge`], the hold test parked deliveries use). Only a
+/// decision that lifts the hold ends it ([`decision_lifts_hold`]). Every other
+/// entry (progress, discovery, question and proof notes, gate snapshots, a
+/// ruling-style decision) neither starts nor ends it: bookkeeping around an
+/// unanswered question does not answer it.
+pub(crate) fn notes_await_decision(notes: &str) -> bool {
     let mut awaiting = false;
-    for line in notes.lines().filter(|line| opens_note_entry(line)) {
-        let body = line[18..].trim_start();
-        if body.starts_with(DECISION_NOTE_MARKER) || body.starts_with(BLOCKER_NOTE_MARKER) {
-            awaiting = true;
-        } else if OTHER_TYPED_NOTE_MARKERS.iter().any(|marker| body.starts_with(marker)) {
-            awaiting = false;
+    let mut settle = |entry: &str| {
+        if !entry.lines().next().is_some_and(opens_note_entry) {
+            return;
         }
+        let Some(body) = entry.get(18..).map(str::trim_start) else { return };
+        if body.starts_with(BLOCKER_NOTE_MARKER) {
+            awaiting = true;
+        } else if body.starts_with(DECISION_NOTE_MARKER) {
+            if decision_lifts_hold(entry) {
+                awaiting = false;
+            } else if decision_holds_merge(entry) {
+                awaiting = true;
+            }
+        }
+    };
+    let mut entry = String::new();
+    for line in notes.lines() {
+        if opens_note_entry(line) && !entry.is_empty() {
+            settle(&entry);
+            entry.clear();
+        }
+        entry.push_str(line);
+        entry.push('\n');
+    }
+    if !entry.is_empty() {
+        settle(&entry);
     }
     awaiting
 }

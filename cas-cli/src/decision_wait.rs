@@ -1,10 +1,10 @@
 //! cas-979c: ready tasks that wait on a decision, not on a worker.
 //!
 //! The idle-factory wake asks the supervisor to staff ready work. A task whose
-//! next move is someone's decision (a decision or blocker as its latest typed
-//! note), or whose container is parked (blocked or labelled backlog), is not
-//! work a worker can start, so it is gated like the other tasks staffing
-//! refuses. Structured fields only: a title never decides.
+//! notes leave an unresolved blocker or hold decision
+//! ([`notes_await_decision`]), or whose container is parked (blocked or
+//! labelled backlog), is not work a worker can start, so it is gated like the
+//! other tasks staffing refuses. Structured fields only: a title never decides.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,11 +12,11 @@ use std::path::Path;
 use cas_factory::DirectorData;
 use cas_types::{Task, TaskStatus, TaskType};
 
-use crate::ui::factory::latest_note_awaits_decision;
+use crate::ui::factory::notes_await_decision;
 
 /// `container` is the task's parent epic, when it has one.
 fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {
-    latest_note_awaits_decision(&task.notes)
+    notes_await_decision(&task.notes)
         || container.is_some_and(|epic| {
             epic.status == TaskStatus::Blocked || epic.labels.iter().any(|label| label == "backlog")
         })

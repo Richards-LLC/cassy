@@ -368,6 +368,13 @@ fn worker_slot_free(cas_dir: &std::path::Path) -> bool {
         .map_or(true, |live| live.remaining(&config) > 0)
 }
 
+/// cas-979c: whether the relay below would drop an idle-factory wake now, for
+/// a held project or a full machine. The delivery read asks first, so a wake
+/// that cannot land is dropped before its ready-set key is spent.
+pub(crate) fn idle_wake_blocked(cas_dir: &std::path::Path) -> bool {
+    cas_store::project_hold::is_held(cas_dir) || !worker_slot_free(cas_dir)
+}
+
 fn enqueue_worker_attention_relay_for_episode(
     cas_dir: &std::path::Path,
     event: &crate::ui::factory::director::DirectorEvent,

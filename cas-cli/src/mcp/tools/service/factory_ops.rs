@@ -11614,17 +11614,19 @@ fn format_assigned_unstarted_status(
 /// cas-e728 (GH #105): does this harness publish an authoritative turn-start
 /// artifact Cassy can read?
 ///
-/// All supported harnesses now publish a readable turn-start artifact:
-/// Codex and Grok use rollout/signals records, while Claude uses top-level
-/// textual `user` records in its transcript (tool-result user records are
-/// excluded by the parser). This keeps stall classification artifact-backed
-/// instead of inferring wake state from inbox persistence.
+/// Every harness with a transcript publishes a readable turn-start artifact:
+/// Codex and Grok use rollout/signals records, Claude uses top-level textual
+/// `user` records (tool-result user records are excluded by the parser), and
+/// agy uses `USER_INPUT`/`SYSTEM_MESSAGE` steps in its brain transcript. This
+/// keeps stall classification artifact-backed instead of inferring wake state
+/// from inbox persistence.
 fn harness_publishes_turn_start(cli: cas_mux::SupervisorCli) -> bool {
     matches!(
         cli,
         cas_mux::SupervisorCli::Claude
             | cas_mux::SupervisorCli::Codex
             | cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::Agy
     )
 }
 
@@ -19573,7 +19575,11 @@ effort = "high"
     /// verbatim — this change narrows the flag, it does not remove it.
     #[test]
     fn turn_observable_harnesses_keep_the_stalled_verdict() {
-        for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok] {
+        for cli in [
+            cas_mux::SupervisorCli::Codex,
+            cas_mux::SupervisorCli::Grok,
+            cas_mux::SupervisorCli::Agy,
+        ] {
             assert!(
                 harness_publishes_turn_start(cli),
                 "{cli:?} publishes a turn-start artifact"

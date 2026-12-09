@@ -3289,15 +3289,18 @@ async fn push_to_parked_branch_rebinds_candidate_and_wakes_supervisor_cas_30c2()
 
 /// cas-30c2 (pulse-card, Dec 8): a fix sat green for 37 minutes with no merge
 /// attempt. A parked tip whose lane CI has been green for over five minutes and
-/// has no merge attempt wakes the supervisor once.
+/// has no merge attempt wakes the supervisor once. cas-30c2-improvements: the
+/// published tip counts even when the anchor never followed it, as when the
+/// follower refuses a push that names another task.
 #[tokio::test]
 async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30c2() {
     let mut env = TestEnvGuard::temp_home();
-    let (f, _supervisor, _tasks) = parked_for(&mut env, "main").await;
-    let root = f.dir.path().join(".cas");
-    let sweep = |green_for_minutes: i64| {
+    let (f, _supervisor, tasks) = parked_for(&mut env, "main").await;
+    let repo = f.dir.path();
+    let root = repo.join(".cas");
+    let sweep = |tip: &str, green_for_minutes: i64| {
         let run: crate::ui::factory::daemon::runtime::ci_watch::CiRun = serde_json::from_value(serde_json::json!({
-            "id": 1, "name": "CI", "head_branch": BRANCH, "head_sha": f.final_tip,
+            "id": 1, "name": "CI", "head_branch": BRANCH, "head_sha": tip,
             "html_url": "https://github.test/runs/1", "status": "completed",
             "conclusion": "success", "event": "push",
             "updated_at": (chrono::Utc::now() - chrono::Duration::minutes(green_for_minutes)).to_rfc3339(),
@@ -3306,7 +3309,13 @@ async fn green_unmerged_delivery_wakes_supervisor_once_after_five_minutes_cas_30
         crate::store::open_prompt_queue_store(&root).unwrap().peek_all(50).unwrap()
             .into_iter().filter(|row| row.prompt.contains("kind=\"green_unmerged_delivery\"")).count()
     };
-    assert_eq!(sweep(1), 0, "green for a minute is not yet stale");
-    assert_eq!(sweep(10), 1);
-    assert_eq!(sweep(11), 1, "one wake per task and tip");
+    assert_eq!(sweep(&f.final_tip, 1), 0, "green for a minute is not yet stale");
+    assert_eq!(sweep(&f.final_tip, 10), 1);
+    assert_eq!(sweep(&f.final_tip, 11), 1, "one wake per task and tip");
+
+    let refused = commit_file(&f.worker_path, "other.py", "fix(cas-other): unrelated work");
+    git(repo, &["update-ref", &format!("refs/remotes/origin/{BRANCH}"), &refused]);
+    crate::factory_delivery_wake::follow_parked_pushes(&root, "reconcile-fixture").unwrap();
+    assert_eq!(tasks.get(TASK).unwrap().deliverables.factory_branch_anchor.as_deref(), Some(f.final_tip.as_str()));
+    assert_eq!(sweep(&refused, 10), 2, "a published tip the anchor did not follow wakes too");
 }

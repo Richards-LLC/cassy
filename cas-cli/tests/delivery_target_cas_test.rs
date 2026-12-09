@@ -471,7 +471,7 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     // cas-bebc scopes worktree_merge to the caller's CAS_FACTORY_SESSION; the
     // test must not inherit the session of the shell that runs it (cas-31a3).
     let mut env = TestEnvGuard::temp_home();
-    for shape in ["ahead", "equal", "behind", "diverged", "tracked", "untracked", "ignored"] {
+    for shape in ["ahead", "equal", "behind", "diverged", "tracked", "disjoint", "untracked", "ignored"] {
     let repo = GitRepo::new();
     let codemap = ".claude/CODEMAP.md";
     if shape == "behind" {
@@ -552,6 +552,10 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
         run_git(&["switch", "-c", "remote-progress", "origin/integration"], &repo.root);
         std::fs::write(repo.root.join(incoming), "published target progress\n").unwrap();
         run_git(&["add", incoming], &repo.root);
+        if shape == "tracked" {
+            std::fs::write(repo.root.join("README.md"), "published edit\n").unwrap();
+            run_git(&["add", "README.md"], &repo.root);
+        }
         run_git(&["commit", "-m", "published target progress"], &repo.root);
         if shape == "behind" {
             std::fs::write(repo.root.join(codemap), "new navigation\n").unwrap();
@@ -568,7 +572,8 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
         if shape == "ignored" {
             std::fs::write(repo.root.join(".git/info/exclude"), format!("{incoming}\n")).unwrap();
         }
-        if let Some(path) = blocked_path {
+        // GH #2866: an edit the incoming range never touches must not block.
+        if let Some(path) = blocked_path.or((shape == "disjoint").then_some("README.md")) {
             std::fs::write(repo.root.join(path), operator_contents).unwrap();
         }
     }
@@ -603,6 +608,9 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     assert!(cas_git_is_ancestor(&repo.root, &remote_before, "integration"), "{output}");
     assert_eq!(git_stdout(&repo.root, &["rev-parse", "integration"]),
         git_stdout(remote.path(), &["rev-parse", "refs/heads/integration"]), "{output}");
+    if shape == "disjoint" {
+        assert_eq!(std::fs::read_to_string(repo.root.join("README.md")).unwrap(), operator_contents);
+    }
     if shape == "behind" {
         assert_eq!(
             git_stdout(&repo.root, &["hash-object", codemap]),

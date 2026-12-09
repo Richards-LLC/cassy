@@ -418,6 +418,20 @@ for notes in identical differing; do
     fi
 done
 
+# cas-7cb0c: a PR handoff that fails after the branch is pushed must leave the
+# untracked --notes draft in the checkout, so rerunning the same command works.
+fixture "$tmp/handoff-retry"
+draft="docs/release-notes/2026-10-15-v9.99.7-slack.md"
+mkdir -p "$tmp/handoff-retry/docs/release-notes"
+write_valid_draft "$tmp/handoff-retry/$draft"
+sed -i 's/{{VERSION}}/9.99.7/g' "$tmp/handoff-retry/$draft"
+status=0
+FAKE_MERGE_EXIT=1 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry.log" 2>&1 || status=$?
+check '[[ "$status" != 0 ]] && git -C "$tmp/handoff-retry" ls-remote --exit-code origin refs/heads/release/v9.99.7 >/dev/null && [[ -f "$tmp/handoff-retry/$draft" ]]' 'a failed PR handoff leaves the untracked notes draft in the checkout'
+status=0
+run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry2.log" 2>&1 || status=$?
+check '[[ "$status" == 0 && ! -e "$tmp/handoff-retry/$draft" ]]' 'rerunning the same --notes command after a failed handoff finishes and then settles the draft'
+
 git -C "$tmp/release" checkout --quiet main
 git -C "$tmp/release" merge --quiet --no-ff -m 'queue landing' release/v9.99.1
 git -C "$tmp/release" push --quiet origin main

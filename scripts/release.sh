@@ -653,7 +653,7 @@ remove_release_worktree() {
     git worktree prune >/dev/null 2>&1 || :
 }
 
-# Once the release branch is pushed, a carried file the release commit holds
+# Once the PR handoff succeeds, a carried file the release commit holds
 # unchanged no longer needs to sit in the invoking checkout, where it would
 # block the fast-forward onto the merged release. The notes draft settles the
 # same way: --notes hands it over from the invoking checkout, which keeps an
@@ -722,8 +722,10 @@ base_sha="$(git rev-parse "$remote/$base")"
 admit_production "$candidate_sha" "$base_sha" \
     || die "production candidate $candidate_sha was not admitted; no release branch or PR was published"
 publish_branch
-settle_carried_files
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
 dispatch_linux_prebuild "$candidate_sha"
 open_or_update_pr "$version"
+# Only now: a failed handoff dies above and leaves the --notes draft where the
+# rerun reads it, instead of "--notes file not found".
+settle_carried_files
 say "v$version is prepared; PR handoff complete"

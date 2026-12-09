@@ -124,7 +124,7 @@ impl WorktreeManager {
     }
 
     fn repo_root_for_worktree(path: &std::path::Path) -> Option<PathBuf> {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["-C", path.to_str()?, "rev-parse", "--git-common-dir"])
             .output()
             .ok()

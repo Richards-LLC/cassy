@@ -223,7 +223,7 @@ mod tests {
     }
 
     fn git(repo: &std::path::Path, args: &[&str]) {
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .output()

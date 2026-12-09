@@ -1,6 +1,6 @@
 use super::*;
 use cas_store::TaskStore;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let out = Command::new("git")

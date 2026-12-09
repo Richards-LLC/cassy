@@ -4,7 +4,8 @@
 use super::{WorkerSpawnContext, WorkerSpawnResult, WorktreePrep};
 use anyhow::Context;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use crate::bounded_process::Command;
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -631,7 +632,6 @@ pub(crate) fn run_command(
     }
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
     let executable = command.get_program().to_string_lossy().into_owned();

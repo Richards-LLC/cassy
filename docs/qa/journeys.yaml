@@ -3654,6 +3654,17 @@ bug_families:
     tasks: [cas-da95]
     invariants: [FACTORY-BOOT-DIAGNOSTICS]
     journeys: [FACTORY-SPAWN]
+  process-spawn-accounting:
+    title: Process launches bypass footprint accounting
+    tasks: [cas-0009]
+    journeys: [HUB-J13, HUB-J14, HUB-J26, HUB-J27, HUB-J28, HUB-J29]
+    statement: >-
+      Direct native builders bypassed the bounded probe's counter. Count successful
+      launches through owned builders and deny native constructors with Clippy.
+      The regression every_counted_launch_records_one_spawn_not_construction_or_failure
+      covers eight std/Tokio launches plus a PTY launch, construction, failure,
+      stdio and Tokio timing. Worker/supervisor PTYs count at the shared cas-pty
+      process seam, including relaunches from the mux.
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

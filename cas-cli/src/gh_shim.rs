@@ -11,9 +11,10 @@
 //! answer.
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Command, ExitCode, Output};
+use crate::bounded_process::Command;
+use std::process::{ExitCode, Output};
 use std::time::Duration;
 
 use crate::bounded_process::{BoundedCommandError, Deadline, run_command};

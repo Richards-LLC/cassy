@@ -383,7 +383,7 @@ impl NeonCli {
                 ));
             }
         }
-        let mut command = tokio::process::Command::new(&self.program);
+        let mut command = crate::bounded_process::AsyncCommand::new(&self.program);
         command
             .args(args)
             .args(["--output", "json", "--no-color", "--no-analytics"])
@@ -473,7 +473,7 @@ impl NeonBranchApi for NeonCli {
     /// variables, so neither the SQL nor the connection string is in argv.
     async fn run_sql(&self, connection: &str, sql: &str) -> Result<(), String> {
         use tokio::io::AsyncWriteExt;
-        let mut command = tokio::process::Command::new("psql");
+        let mut command = crate::bounded_process::AsyncCommand::new("psql");
         command
             .args(["--no-psqlrc", "--quiet", "--single-transaction", "--file=-", "-v", "ON_ERROR_STOP=1"])
             .env_remove("NEON_API_KEY")
@@ -632,7 +632,7 @@ pub fn resolve_parent(
 // ---------------------------------------------------------------------------
 
 fn git_exclude_path(worktree: &Path) -> Option<PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--git-path", "info/exclude"])
         .current_dir(worktree)
         .output()

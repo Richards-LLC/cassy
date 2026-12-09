@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! CAS Search Infrastructure
 //!
 //! This crate provides search capabilities for CAS:

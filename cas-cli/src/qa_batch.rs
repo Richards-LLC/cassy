@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 /// Immutable release identity and declared membership, shared by all adapters.
 /// Proof references identify bytes, not approval; the proof consumer validates

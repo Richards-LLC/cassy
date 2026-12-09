@@ -147,7 +147,7 @@ fn get_doc_last_updated(project_root: &Path, doc_path: &Path) -> String {
     // matches pathspecs relative to the working tree, and an absolute path
     // outside the repo boundary can silently return empty output, forcing a
     // permanent mtime fallback.
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .current_dir(project_root)
         .args(["log", "-1", "--format=%ci", "--", DOC_PATH])
         .output();

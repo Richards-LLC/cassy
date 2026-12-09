@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};

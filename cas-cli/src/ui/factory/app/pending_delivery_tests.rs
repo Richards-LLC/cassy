@@ -18,7 +18,7 @@ fn task_ready_omits_contained_delivery_cas_cc6b() {
     let _env = crate::test_support::TestEnvGuard::temp_home();
     let project = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git").current_dir(project.path()).args(args).output().unwrap();
+        let output = crate::bounded_process::Command::new("git").current_dir(project.path()).args(args).output().unwrap();
         assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap().trim().to_string()
     };
@@ -77,7 +77,7 @@ fn pending_delivery_fixture(env: &mut crate::test_support::TestEnvGuard) -> temp
     let repo = project.path();
     let bare = repo.join("origin.git");
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git").current_dir(repo).args(args).output().unwrap();
+        let output = crate::bounded_process::Command::new("git").current_dir(repo).args(args).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     };

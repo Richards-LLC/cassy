@@ -15,7 +15,7 @@
 //! before it serves. The failing write then returns `EPIPE`, the server drops
 //! that one peer, and it keeps running. Short-lived commands never call it and
 //! keep `main`'s `SIG_DFL`. An ignored signal survives `exec`, but children
-//! spawned through `std::process::Command` (and so tokio's `Command` and
+//! spawned through `crate::bounded_process::Command` (and so tokio's `Command` and
 //! portable-pty's worker PTYs) still start with SIGPIPE at `SIG_DFL`: std
 //! resets it in the child before exec (`POSIX_SPAWN_SETSIGDEF` on the
 //! posix_spawn path). Worker shells and their pipelines are unaffected.

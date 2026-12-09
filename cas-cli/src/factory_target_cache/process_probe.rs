@@ -343,7 +343,7 @@ mod tests {
         let (_temp, root, process, cache) = fixture();
         let stat = process.join("stat");
         fs::remove_file(&stat).unwrap();
-        assert!(std::process::Command::new("mkfifo").arg(&stat).status().unwrap().success());
+        assert!(crate::bounded_process::Command::new("mkfifo").arg(&stat).status().unwrap().success());
         let exited = process.clone();
         let writer = std::thread::spawn(move || {
             // Opening the FIFO waits until the probe opens stat. Remove the

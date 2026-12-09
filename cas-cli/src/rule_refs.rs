@@ -1,5 +1,6 @@
 //! Rule attribution and legacy tracked source markers.
-use std::{collections::BTreeSet, path::Path, process::Command};
+use crate::bounded_process::Command;
+use std::{collections::BTreeSet, path::Path};
 
 use anyhow::{Context, bail};
 use serde::Serialize;

@@ -567,7 +567,7 @@ fn immutable_qa_assignment_note(
     );
     if let Some(clone_path) = worker.metadata.get("clone_path") {
         let path = std::path::Path::new(clone_path);
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["status", "--porcelain", "--untracked-files=no"])
             .current_dir(path).output()
             .map_err(|_| format!("Cannot assign QA task {}: cannot inspect reviewer checkout", task.id))?;
@@ -672,7 +672,7 @@ fn clean_idle_assignment_note(
     {
         return None;
     }
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .args(["status", "--porcelain", "--untracked-files=no"])
         .current_dir(path)
         .output()
@@ -3405,7 +3405,7 @@ mod status_transition_tests {
     use tempfile::TempDir;
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .output()
@@ -4330,7 +4330,7 @@ mod epic_move_work_target_tests {
     }
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["-c", "user.name=test", "-c", "user.email=test@example.invalid"])
             .args(args)
             .current_dir(repo)
@@ -4650,7 +4650,7 @@ mod epic_move_work_target_tests {
     async fn dep_add_parent_moves_a_trunk_fallback_onto_a_lane_targeted_epic_cas_6fb6() {
         let repo = TempDir::new().unwrap();
         let git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
+            let status = crate::bounded_process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .current_dir(repo.path())

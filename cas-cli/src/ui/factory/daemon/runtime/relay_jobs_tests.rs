@@ -282,7 +282,7 @@ async fn disconnected_worker_mcp_relays_once_per_lost_channel_cas_3c8a1() {
         }
         settle_relays(daemon).await;
     }
-    let spawn_front = || tokio::process::Command::new("/bin/cat")
+    let spawn_front = || crate::bounded_process::AsyncCommand::new("/bin/cat")
         .stdin(Stdio::piped()).stdout(Stdio::null()).kill_on_drop(true).spawn().unwrap();
     scan(&mut daemon).await;
     assert_eq!(count_notices(), 0, "startup is still awaiting its first catalog");
@@ -598,7 +598,7 @@ async fn cas_e37f_progress_watchdog_reads_without_the_store_writer() {
     });
     crate::store::open_task_store(&cas_dir).unwrap().add(&held).unwrap();
     // Git traces every command it runs in the project to this file.
-    assert!(std::process::Command::new("git").args(["init", "--quiet"]).current_dir(cas_dir.parent().unwrap())
+    assert!(crate::bounded_process::Command::new("git").args(["init", "--quiet"]).current_dir(cas_dir.parent().unwrap())
         .status().unwrap().success());
     let trace = tempfile::tempdir().unwrap();
     let log = trace.path().join("git.log");
@@ -1681,7 +1681,7 @@ fn worktree_fixture(worker: &str) -> (tempfile::TempDir, crate::worktree::Worktr
     let repo = dir.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
+        let output = crate::bounded_process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
         assert!(output.status.success(), "fixture git failed: {}", String::from_utf8_lossy(&output.stderr));
     };
     git(&["init"]);
@@ -1732,7 +1732,6 @@ async fn cas_58a3_inline_crash_cleanup_trips_the_enforced_step() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step() {
-    use std::os::unix::process::CommandExt;
     let (_dir, cas_dir) = project_with_worker();
     let mut daemon = daemon_on_lanes(&cas_dir);
     daemon.queue_jobs.store(&cas_dir).unwrap();
@@ -1740,7 +1739,7 @@ async fn cas_58a3_exit_reaps_the_group_and_worktree_off_the_enforced_step() {
     let worktree = manager.worker_removal_plan(relay_worker()).unwrap().worktree.path;
     daemon.app.set_worktree_manager_for_test(manager);
     daemon.app.add_worker_name_for_test(relay_worker());
-    let mut command = std::process::Command::new("sh");
+    let mut command = crate::bounded_process::Command::new("sh");
     command.args(["-c", "sleep 300 & wait"]);
     // SAFETY: setsid is async-signal-safe and runs in the child between fork
     // and exec, isolating the synthetic worker from the test's group.
@@ -1949,7 +1948,7 @@ esac
     }
     let exact = format!("{}::verifier_launch_survives_its_requester_exiting_cas_5f88",
         module_path!().split_once("::").unwrap().1);
-    let mut requester = Requester(std::process::Command::new(std::env::current_exe().unwrap())
+    let mut requester = Requester(crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &exact, "--nocapture", "--test-threads=1"])
         .env("CAS_5F88_REQUESTER_ROOT", &cas_dir)
         .spawn().unwrap());

@@ -199,6 +199,25 @@ CREATE TABLE IF NOT EXISTS task_proposal_request_keys (
 );
 "#;
 
+/// Directory under a project's `.cas` holding the durable CI merge retries,
+/// one `<task>.json` per parked delivery.
+pub const MERGE_CI_RETRY_DIR: &str = "merge-ci-retries";
+
+/// A merge retry authorizes one parked delivery. Whatever ends that park
+/// (a close, a cancel, a reopen) retires it here, where every one of them
+/// persists, so no caller has to remember to. Absent is the normal case.
+pub fn retire_merge_ci_retry(root: &Path, task_id: &str) {
+    if task_id.is_empty() || !task_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return;
+    }
+    let path = root.join(MERGE_CI_RETRY_DIR).join(format!("{task_id}.json"));
+    if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %path.display(), %error, "cannot retire CI merge retry");
+    }
+}
+
 /// SQLite-based task store
 pub struct SqliteTaskStore {
     conn: Arc<Mutex<Connection>>,
@@ -401,6 +420,9 @@ impl SqliteTaskStore {
                     |row| row.get(0),
                 )
                 .optional()?;
+            let retires_merge_retry = prev_status.as_deref().is_some_and(|previous| {
+                task.is_terminal() || matches!(previous, "awaiting_merge" | "closed" | "cancelled")
+            });
             let mut persisted_deliverables = task.deliverables.clone();
             let mut stored_anchor = None;
             // cas-faa9: every retarget keeps the target it left, whichever
@@ -647,6 +669,11 @@ impl SqliteTaskStore {
                 Self::record_mutation_receipt_with_conn(&tx, receipt_id, &task.id)?;
             }
             tx.commit()?;
+            if retires_merge_retry
+                && let Some(root) = conn.path().and_then(|db| Path::new(db).parent())
+            {
+                retire_merge_ci_retry(root, &task.id);
+            }
             Ok(Some(now))
         }) // with_write_retry
     }

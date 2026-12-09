@@ -43,7 +43,7 @@ pub fn changed_files(repo: &Path, target: &str, branch: &str) -> Option<Vec<Stri
     if git_ok(repo, &["merge-base", "--is-ancestor", &branch_ref, &target_ref]) {
         return None;
     }
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["diff", "--name-only", "--no-renames", &format!("{target_ref}...{branch_ref}")])
         .current_dir(repo)
         .output()
@@ -63,7 +63,7 @@ pub fn changed_files(repo: &Path, target: &str, branch: &str) -> Option<Vec<Stri
 }
 
 fn git_ok(repo: &Path, args: &[&str]) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(args)
         .current_dir(repo)
         .stdout(std::process::Stdio::null())

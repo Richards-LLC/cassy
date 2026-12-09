@@ -599,7 +599,7 @@ mod tests {
     fn open_output_handle_preserves_parked_cache_cas_29b0() {
         let (_temp, root) = fixture();
         let worker = worker(&root, "open-output");
-        let mut child = std::process::Command::new("sh")
+        let mut child = crate::bounded_process::Command::new("sh")
             .arg("-c")
             .arg("exec 3<\"$1\"; printf ready; exec sleep 30")
             .arg("open-output-fixture")

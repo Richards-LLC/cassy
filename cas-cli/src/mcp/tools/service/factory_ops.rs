@@ -89,7 +89,7 @@ fn requester_secure_storage_dir(cli: cas_mux::SupervisorCli) -> Option<String> {
 fn preflight_claude_config_dir(raw: &str) -> Result<(), String> {
     preflight_claude_config_dir_with(raw, cfg!(target_os = "macos"), |service| {
         let budget = std::time::Duration::from_secs(2);
-        let mut command = std::process::Command::new("/usr/bin/security");
+        let mut command = crate::bounded_process::Command::new("/usr/bin/security");
         // Metadata only: never request, expose or copy the stored password.
         command.args(["find-generic-password", "-s", service]);
         crate::bounded_process::run_command(
@@ -9710,7 +9710,7 @@ mod gc_report_render_tests {
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         for args in [vec!["init", "-q", "-b", "main"], vec!["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "--allow-empty", "-m", "fixture"]] {
-            assert!(std::process::Command::new("git").args(args).current_dir(dir.path()).status().unwrap().success());
+            assert!(crate::bounded_process::Command::new("git").args(args).current_dir(dir.path()).status().unwrap().success());
         }
         let core = CasCore::with_daemon(root.clone(), None, None);
         core.register_agent("size-caller".into(), "size-caller".into(), None).unwrap();
@@ -9910,7 +9910,7 @@ fn serve_rss_bytes(pid: u32) -> Option<u64> {
 
 #[cfg(target_os = "macos")]
 fn serve_rss_bytes(pid: u32) -> Option<u64> {
-    let output = std::process::Command::new("ps")
+    let output = crate::bounded_process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "rss="])
         .output()
         .ok()?;
@@ -10742,7 +10742,7 @@ pub(crate) fn worker_transcript_path_for_agent(
 }
 
 fn run_git(path: &std::path::Path, args: &[&str]) -> std::result::Result<String, String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(args)
         .current_dir(path)
         .output()
@@ -10792,7 +10792,7 @@ pub(crate) fn worker_scope_paths(
     // `run_git` intentionally trims its text result for scalar Git replies.
     // Porcelain's leading space is itself a status column, so retain raw stdout
     // here rather than shifting an unstaged path one byte left.
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(path)
         .output()
@@ -11614,17 +11614,19 @@ fn format_assigned_unstarted_status(
 /// cas-e728 (GH #105): does this harness publish an authoritative turn-start
 /// artifact Cassy can read?
 ///
-/// All supported harnesses now publish a readable turn-start artifact:
-/// Codex and Grok use rollout/signals records, while Claude uses top-level
-/// textual `user` records in its transcript (tool-result user records are
-/// excluded by the parser). This keeps stall classification artifact-backed
-/// instead of inferring wake state from inbox persistence.
+/// Every harness with a transcript publishes a readable turn-start artifact:
+/// Codex and Grok use rollout/signals records, Claude uses top-level textual
+/// `user` records (tool-result user records are excluded by the parser), and
+/// agy uses `USER_INPUT`/`SYSTEM_MESSAGE` steps in its brain transcript. This
+/// keeps stall classification artifact-backed instead of inferring wake state
+/// from inbox persistence.
 fn harness_publishes_turn_start(cli: cas_mux::SupervisorCli) -> bool {
     matches!(
         cli,
         cas_mux::SupervisorCli::Claude
             | cas_mux::SupervisorCli::Codex
             | cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::Agy
     )
 }
 
@@ -14268,7 +14270,7 @@ fn collect_worker_pr_url(
     }
 
     let output = match crate::gh_budget::output(
-        std::process::Command::new(gh_program)
+        crate::bounded_process::Command::new(gh_program)
             .args(["pr", "list", "--head", branch, "--json", "url", "--jq", ".[0].url"])
             .current_dir(worktree_path),
         std::time::Duration::from_secs(10),
@@ -14514,7 +14516,7 @@ mod spawn_lifecycle_tests {
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         git(&["init", "-b", "main"]);
@@ -14607,7 +14609,7 @@ mod spawn_lifecycle_tests {
         let test_name = "mcp::tools::service::factory_ops::spawn_lifecycle_tests::standard_lane_account_admission_cas_8f40";
         if std::env::var_os("CODEX_LANE_ADMISSION_CHILD").is_none() {
             let paths = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test_name, "--nocapture"])
                 .env("PATH", paths).env("CODEX_LANE_FIXTURE_BIN", &bin).env("CODEX_LANE_ADMISSION_CHILD", "1")
                 .output().unwrap();
@@ -14619,7 +14621,7 @@ mod spawn_lifecycle_tests {
         env.remove("CODEX_HOME");
         let project = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(project.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(project.path()).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         };
         git(&["init", "-b", "main"]);
@@ -14782,7 +14784,7 @@ mod spawn_lifecycle_tests {
         std::fs::write(&codex, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.163.0'; exit 0; fi\nif [ -f \"$CODEX_HOME/auth.json\" ]; then echo 'Logged in'; else echo 'Not logged in'; exit 1; fi\n").unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
         if std::env::var_os("CODEX_SPAWN_FIXTURE_CHILD").is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "mcp::tools::service::factory_ops::spawn_lifecycle_tests::codex_spawn_requires_selected_account_cas_cba9", "--nocapture"])
                 .env("PATH", &bin)
                 .env("CODEX_SPAWN_FIXTURE_CHILD", "1")
@@ -14860,7 +14862,7 @@ mod spawn_lifecycle_tests {
             if [ -f \"$CODEX_HOME/auth.json\" ]; then echo 'Logged in'; else echo 'Not logged in'; exit 1; fi\n").unwrap();
         std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
         if std::env::var_os("CODEX_SPAWN_FIXTURE_CHILD").is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "mcp::tools::service::factory_ops::spawn_lifecycle_tests::parallel_codex_spawns_resolve_the_single_spawn_account_cas_9ab7", "--nocapture"])
                 // `sleep` for the contended probe; the fake codex stays first.
                 .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
@@ -15615,7 +15617,7 @@ mod tests {
         let repo = root.join("worktrees/active-codex");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(&repo)
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(&repo)
                 .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
                 .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z").output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -15862,7 +15864,7 @@ mod tests {
     #[test]
     fn shutdown_preview_keeps_nonisolated_main_checkout_gh_1468() {
         let repo = tempfile::tempdir().unwrap();
-        assert!(std::process::Command::new("git").args(["init", "-q"])
+        assert!(crate::bounded_process::Command::new("git").args(["init", "-q"])
             .current_dir(repo.path()).status().unwrap().success());
         let mut worker = worker_named("shared-worker", "shared-worker-id");
         worker.metadata.insert("clone_path".into(), repo.path().display().to_string());
@@ -15876,7 +15878,7 @@ mod tests {
     fn shutdown_snapshot_renders_worker_specific_cleanup_verdict_gh_1035() {
         let repo = tempfile::tempdir().expect("test repo");
         let cas_root = repo.path().join(".cas");
-        assert!(std::process::Command::new("git")
+        assert!(crate::bounded_process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(repo.path())
             .status()
@@ -16163,13 +16165,12 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn adopter_shutdown_stops_original_worker_process_gh1362() {
-        use std::os::unix::process::CommandExt;
         let (_env, service, worker) = adopted_fleet_gh1362("adopter");
         use tokio::io::AsyncBufReadExt;
-        let mut command = std::process::Command::new("python3");
+        let mut command = crate::bounded_process::Command::new("python3");
         command.args(["-c", "import subprocess; p = subprocess.Popen(['sleep', '300'], start_new_session=True); print(p.pid, flush=True); p.wait()"])
             .stdout(std::process::Stdio::piped()).process_group(0);
-        let mut command = tokio::process::Command::from(command);
+        let mut command = crate::bounded_process::AsyncCommand::from(command);
         command.kill_on_drop(true);
         let mut child = command.spawn().unwrap();
         let pid = child.id().unwrap();
@@ -16250,7 +16251,7 @@ mod tests {
             .expect("Shutdown status must not skip the live recorded process")
             .unwrap();
         assert!(!status.success());
-        let state = std::process::Command::new("ps")
+        let state = crate::bounded_process::Command::new("ps")
             .args(["-p", &escaped.0.to_string(), "-o", "stat="])
             .output().unwrap();
         assert!(
@@ -17060,7 +17061,7 @@ mod tests {
             .split_once("::")
             .unwrap()
             .1;
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test_name, "--nocapture"])
                 .env(CHILD_FLAG, "1")
                 .env("PATH", path)
@@ -17472,10 +17473,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn orphan_gc_skips_stale_heartbeat_worker_with_live_registered_process() {
-        use std::os::unix::process::CommandExt;
 
         let temp = tempfile::tempdir().unwrap();
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::bounded_process::Command::new("sh");
         command.args(["-c", "sleep 300 & wait"]);
         // SAFETY: isolate this synthetic lane from cargo's process group.
         unsafe {
@@ -17544,7 +17544,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn orphan_process_scan_separates_live_worker_groups_from_real_orphans() {
-        use std::os::unix::process::CommandExt;
 
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().to_path_buf();
@@ -17552,7 +17551,7 @@ mod tests {
         std::fs::create_dir_all(&worktree).unwrap();
 
         // A live worker: its own session/process group, tracked, still running.
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::bounded_process::Command::new("sh");
         command.args(["-c", "sleep 120 & wait"]);
         command.current_dir(&worktree);
         // SAFETY: isolate this synthetic lane from cargo's process group.
@@ -17578,7 +17577,7 @@ mod tests {
             .unwrap();
 
         // A genuine orphan in the same worktree: launcher exits, child adopted.
-        let planted = std::process::Command::new("sh")
+        let planted = crate::bounded_process::Command::new("sh")
             .arg("-c")
             .arg("sleep 120 >/dev/null 2>&1 </dev/null & echo $!")
             .current_dir(&worktree)
@@ -19080,7 +19079,7 @@ effort = "high"
         let empty_path = home.path().join("empty-path");
         std::fs::create_dir(&empty_path).expect("empty PATH directory");
 
-        let output = std::process::Command::new(
+        let output = crate::bounded_process::Command::new(
             std::env::current_exe().expect("current lib-test executable"),
         )
         .args(["--exact", CHILD_TEST, "--ignored", "--nocapture"])
@@ -19576,7 +19575,11 @@ effort = "high"
     /// verbatim — this change narrows the flag, it does not remove it.
     #[test]
     fn turn_observable_harnesses_keep_the_stalled_verdict() {
-        for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok] {
+        for cli in [
+            cas_mux::SupervisorCli::Codex,
+            cas_mux::SupervisorCli::Grok,
+            cas_mux::SupervisorCli::Agy,
+        ] {
             assert!(
                 harness_publishes_turn_start(cli),
                 "{cli:?} publishes a turn-start artifact"
@@ -20763,7 +20766,7 @@ effort = "high"
                 let _ = self.0.wait();
             }
         }
-        let daemon = Child(std::process::Command::new("sleep").arg("30").spawn().unwrap());
+        let daemon = Child(crate::bounded_process::Command::new("sleep").arg("30").spawn().unwrap());
         let mut epoch = crate::history::epochs::current_daemon_epoch(&chrono::Utc::now().to_rfc3339());
         epoch.pid = Some(daemon.0.id().into());
         epoch.version = Some("9.99.1".into());
@@ -22485,7 +22488,7 @@ effort = "high"
     /// Initialises `main`, adds an initial commit, then creates and checks out
     /// `factory/<worker>` with one additional commit.
     fn setup_git_repo_with_factory_branch(worker: &str) -> (tempfile::TempDir, String) {
-        use std::process::Command;
+        use crate::bounded_process::Command;
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let dir = tmp.path();
 
@@ -22566,7 +22569,7 @@ effort = "high"
     fn setup_factory_project_with_worker_worktrees(
         workers: &[&str],
     ) -> (tempfile::TempDir, std::path::PathBuf) {
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let tmp = tempfile::TempDir::new().expect("tempdir");
         let project = tmp.path().join("project");
@@ -22744,7 +22747,7 @@ effort = "high"
         run_git_ok(path, &["commit", "-m", "m2 contribution"]);
 
         run_git_ok(path, &["checkout", "factory/m1"]);
-        let merge = std::process::Command::new("git")
+        let merge = crate::bounded_process::Command::new("git")
             .args(["merge", "main"])
             .current_dir(path)
             .output()
@@ -23058,7 +23061,7 @@ effort = "high"
     }
 
     fn run_git_ok(dir: &std::path::Path, args: &[&str]) {
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(dir)
             .output()
@@ -23533,7 +23536,7 @@ mod sync_safety_tests {
     //! it silently when the pop failed, and leaving worktrees mid-rebase.
 
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
         let out = Command::new("git")
@@ -24052,7 +24055,7 @@ mod artifact_project_scope_tests {
         assert_eq!(report.selected_bytes, 0);
         assert!(target.join("artifact").is_file());
 
-        let git = std::process::Command::new("git")
+        let git = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .arg(temp.path())
             .output()

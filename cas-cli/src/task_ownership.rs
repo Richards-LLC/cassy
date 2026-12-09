@@ -344,7 +344,7 @@ fn isolated_probe(
 ) -> Result<ProbeSnapshot, ReadError> {
     let response = tempfile::NamedTempFile::new().map_err(|error| error.to_string())?;
     let mut command =
-        std::process::Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
+        crate::bounded_process::Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
     #[cfg(not(test))]
     command
         .arg("--internal-task-ownership-probe")
@@ -675,7 +675,7 @@ mod tests {
             )
             .unwrap();
         let observe = || {
-            let output = std::process::Command::new("python3")
+            let output = crate::bounded_process::Command::new("python3")
                 .args([
                     "-I",
                     "-S",
@@ -760,7 +760,7 @@ print(json.dumps(held))
                 .open(&path)
                 .unwrap();
             let mut child = if cross_process {
-                let mut child = std::process::Command::new("python3")
+                let mut child = crate::bounded_process::Command::new("python3")
                     .args(["-I", "-S", "-c", r#"
 import fcntl, sys
 with open(sys.argv[1], 'r+b') as shm:

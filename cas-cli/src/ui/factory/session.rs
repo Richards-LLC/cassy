@@ -1230,7 +1230,7 @@ mod tests {
     #[test]
     fn kill_waits_for_exit_and_removes_both_sockets_cas_c636() {
         let _env = crate::test_support::TestEnvGuard::temp_home();
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::bounded_process::Command::new("sleep")
             .arg("30")
             .spawn()
             .unwrap();

@@ -1251,7 +1251,7 @@ fn missing_gitdir_checkout(cas_root: &Path, checkout: &Path) -> Option<PathBuf> 
 }
 
 fn git_common_dir(repo_root: &Path) -> Option<PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--git-common-dir"])
         .current_dir(repo_root)
         .output()
@@ -1854,7 +1854,7 @@ fn macos_deep_process_uses(worktree: &Path, cache: &Path, own_lock_fds: &[i32]) 
     // Unknown/inaccessible evidence must preserve the cache. Include fd fields
     // to exempt precisely the eviction lock, while keeping this process's
     // executable, mappings and every other output handle visible.
-    let Ok(output) = std::process::Command::new("/usr/sbin/lsof")
+    let Ok(output) = crate::bounded_process::Command::new("/usr/sbin/lsof")
         .args(["-nP", "-F0pfn"])
         .output()
     else {
@@ -1881,7 +1881,7 @@ fn run_test_in_lsof_denied_child() -> bool {
         return false;
     }
     let test = std::thread::current();
-    let output = std::process::Command::new("/usr/bin/sandbox-exec")
+    let output = crate::bounded_process::Command::new("/usr/bin/sandbox-exec")
         .args(["-p", "(version 1)(allow default)(deny process-exec (literal \"/usr/sbin/lsof\"))"])
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", test.name().unwrap(), "--nocapture"])
@@ -2147,7 +2147,7 @@ mod tests {
     }
 
     pub(super) fn git(repo: &Path, args: &[&str]) {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .output()
@@ -3051,7 +3051,7 @@ mod tests {
         let worker = cas_root.join("worktrees/process-worker");
         fs::create_dir_all(worker.join("target")).unwrap();
         fs::write(worker.join("target/artifact"), b"artifact").unwrap();
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::bounded_process::Command::new("sleep")
             .arg("30")
             .current_dir(&worker)
             .spawn()
@@ -3224,7 +3224,8 @@ mod tests {
     impl NativeHandleChild {
         fn holding(path: &Path) -> Self {
             use std::io::BufRead;
-            use std::process::{Command, Stdio};
+            use crate::bounded_process::Command;
+            use std::process::Stdio;
             // FD 2 holds the artifact without putting its path in argv. The
             // readiness pipe proves the shell is running; stdin keeps it live.
             let child = Command::new("/bin/sh")
@@ -3261,7 +3262,7 @@ mod tests {
         if std::env::var_os("CAS_C334_DENY_LSOF").is_some() {
             // Real OS denial, scoped to this disposable subprocess. Neither
             // parser bytes nor the production command paths are substituted.
-            let error = std::process::Command::new("/usr/sbin/lsof")
+            let error = crate::bounded_process::Command::new("/usr/sbin/lsof")
                 .args(["-nP", "-F0pfn"])
                 .output()
                 .unwrap_err();
@@ -3352,7 +3353,7 @@ mod tests {
             if scenario == "opaque" {
                 // This case depends on deprecated macOS sandbox-exec; the
                 // required command below fails loudly if the tool disappears.
-                let output = std::process::Command::new("/usr/bin/sandbox-exec")
+                let output = crate::bounded_process::Command::new("/usr/bin/sandbox-exec")
                     .args(["-p", "(version 1)(allow default)(deny process-exec (literal \"/usr/sbin/lsof\"))"])
                     .arg(std::env::current_exe().unwrap())
                     .args(["--exact", "factory_target_cache::tests::cas_49b9_unknown_target_refuses_without_exact_opt_in_or_with_live_handle", "--nocapture"])

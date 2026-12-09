@@ -163,7 +163,7 @@ fn exec_ssh(args: &[String]) -> Result<()> {
 
     #[cfg(not(unix))]
     {
-        let status = std::process::Command::new(&args[0])
+        let status = crate::bounded_process::Command::new(&args[0])
             .args(&args[1..])
             .status()
             .map_err(|e| {

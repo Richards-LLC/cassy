@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Factory orchestration for CAS multi-agent coordination.
 //!
 //! This crate provides the core orchestration logic for managing multiple

@@ -1,7 +1,8 @@
 use crate::mcp::tools::service::imports::*;
 
 use std::path::Path;
-use std::process::{Command, Output};
+use crate::bounded_process::Command;
+use std::process::Output;
 
 use crate::issue_intake::RefusalFingerprint;
 

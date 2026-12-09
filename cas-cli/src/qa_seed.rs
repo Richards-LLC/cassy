@@ -6,7 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use serde::Serialize;
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use crate::bounded_process::Command;
+use std::{collections::BTreeSet, fs, path::Path};
 
 #[derive(Debug, Serialize)]
 pub struct Status {
@@ -564,7 +565,8 @@ pub fn seed(root: &Path, qa: &QaConfig, merge: bool) -> Result<Status> {
 #[cfg(test)]
 mod tests {
     use crate::{qa_registry, test_support::TestEnvGuard};
-    use std::{fs, path::Path, process::Command};
+    use crate::bounded_process::Command;
+    use std::{fs, path::Path};
 
     #[test]
     fn status_lists_planned_specs_not_yet_written() {

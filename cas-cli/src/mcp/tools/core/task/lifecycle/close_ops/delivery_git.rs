@@ -3,7 +3,8 @@ use super::epic_measurement::CommandExt as _;
 use std::collections::HashMap;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::sync::{Mutex, OnceLock};
 
 const LIMIT: usize = 4096;

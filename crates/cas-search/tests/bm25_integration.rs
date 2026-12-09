@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Integration tests for BM25 full-text search
 //!
 //! Tests cover:

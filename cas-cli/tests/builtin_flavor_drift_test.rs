@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Catalog drift guard (cas-703a, redesigned for audit D1 in cas-a638).
 //!
 //! Builtin skill and agent text is prefix-neutral: it names Cassy tools by bare

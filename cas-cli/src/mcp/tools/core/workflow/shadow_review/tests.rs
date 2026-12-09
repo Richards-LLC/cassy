@@ -2,7 +2,7 @@ use super::*;
 use crate::store::{init_cas_dir, open_agent_store, open_task_store, open_verification_store};
 use cas_types::{Task, VerificationProofBoundary};
 use serde_json::{Value, json};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 struct Fixture {
     _temp: tempfile::TempDir,

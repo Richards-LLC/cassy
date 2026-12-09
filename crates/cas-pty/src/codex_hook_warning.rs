@@ -183,6 +183,7 @@ fn probe(executable: &Path, budget: Duration) -> Option<String> {
     )
 }
 
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 fn probe_in(
     executable: &Path,
     config: &PtyConfig,

@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{Arc, Mutex},
-};
+    sync::{Arc, Mutex}};
 
 const MARKS: [&str; 3] = ["eyes", "pick", "white_check_mark"];
 const REFRESH_SECONDS: i64 = 60;
@@ -97,7 +96,7 @@ fn staged(
     };
     let contains = |ancestor: &str, descendant: &str| {
         crate::bounded_process::run_command(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .arg("-C")
                 .arg(&repo.repo_root)
                 .args(["merge-base", "--is-ancestor", ancestor, descendant]),

@@ -172,6 +172,7 @@ fn bwrap_args(stores: &[PathBuf], command: &str, args: &[String]) -> Vec<String>
 }
 
 /// Whether this host can create the worker mount namespace; probed once.
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 pub(crate) fn isolation_available() -> Result<(), String> {
     static PROBE: OnceLock<Result<(), String>> = OnceLock::new();
     PROBE

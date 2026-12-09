@@ -185,7 +185,7 @@ fn listed_park_refusals(
     // Judge the immutable delivery delta as well as caller paths: an earlier
     // push can introduce a retained checkpoint absent from a later path list.
     // A project-owned file already present at the base remains inherited.
-    let git = |args: &[&str]| std::process::Command::new("git").args(args)
+    let git = |args: &[&str]| crate::bounded_process::Command::new("git").args(args)
         .current_dir(proof_repo).output().ok().filter(|output| output.status.success());
     let handoff_changed = changed_paths.iter().any(|path| path == "HANDOFF.md") || {
         let ranges = delivery_ranges.map(<[_]>::to_vec).unwrap_or_else(|| {
@@ -197,7 +197,7 @@ fn listed_park_refusals(
             .is_some_and(|output| !output.stdout.is_empty()))
     };
     if handoff_changed
-        && std::process::Command::new("git")
+        && crate::bounded_process::Command::new("git")
         .args(["ls-tree", "--name-only", head, "--", "HANDOFF.md"])
         .current_dir(proof_repo)
         .output()
@@ -234,7 +234,7 @@ fn listed_park_refusals(
             }
         };
         // GH #2355: a deleted file owes nothing and is no package input.
-        let present: Vec<String> = changed_paths.iter().filter(|path| std::process::Command::new("git")
+        let present: Vec<String> = changed_paths.iter().filter(|path| crate::bounded_process::Command::new("git")
             .args(["cat-file", "-e", &format!("{head}:{path}")]).current_dir(proof_repo)
             .output().is_ok_and(|output| output.status.success())).cloned().collect();
         let mut missing = stability::missing(&passing, &tests);
@@ -431,7 +431,7 @@ pub(super) fn has_changelog_fragments_at(repo: &Path, commit: &str) -> bool {
 
 /// Whether `dir` holds any tracked file at `commit`.
 pub(super) fn has_fragment_dir_at(repo: &Path, commit: &str, dir: &str) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["ls-tree", "--name-only", commit, "--", &format!("{dir}/")])
         .current_dir(repo)
         .output()
@@ -465,7 +465,7 @@ pub(super) fn has_reasoned_decision(notes: &str, prefix: &str) -> bool {
 
 pub(super) fn has_unreleased_section_at_head(repo: &Path, head: &str) -> bool {
     let reference = format!("{head}:CHANGELOG.md");
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["show", &reference])
         .current_dir(repo)
         .output()
@@ -496,7 +496,7 @@ fn has_titled_unreleased_delta(
     task_id: &str,
 ) -> bool {
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .output()
@@ -840,7 +840,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let repo = temp.path();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").current_dir(repo)
+            let output = crate::bounded_process::Command::new("git").current_dir(repo)
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"])
                 .args(args).output().unwrap();
             assert!(output.status.success(), "{output:?}");
@@ -1152,7 +1152,7 @@ mod tests {
         // harness gets that harness's command, which --lib cannot run.
         let git_repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").current_dir(git_repo.path())
+            let output = crate::bounded_process::Command::new("git").current_dir(git_repo.path())
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args).output().unwrap();
             assert!(output.status.success(), "{output:?}");
@@ -1205,7 +1205,7 @@ mod tests {
                 else if each { "test.each([1, 2])('owned %s', () => {});\n" } else { "test('owned', () => {});\n" };
             std::fs::write(repo.path().join(path), old).unwrap();
             let base = commit_changelog_fixture(repo.path(), "base test");
-            assert!(std::process::Command::new("git").args(["update-ref", "refs/heads/main", &base])
+            assert!(crate::bounded_process::Command::new("git").args(["update-ref", "refs/heads/main", &base])
                 .current_dir(repo.path()).status().unwrap().success());
             let identity = if each { Identity { path: path.into(), name: "owned %s".into(), parameterized: true, environment_gated: false } }
                 else { Identity::exact(path, if rust { "child::owned" } else { "owned" }) };
@@ -1245,7 +1245,7 @@ mod tests {
             assert!(widened::missing(&carried, std::slice::from_ref(&scope), &Default::default()).is_empty(), "{runner}: widened run carries");
             // The product work is now on the target. A test-only correction
             // still owes stability, including when the test name is unchanged.
-            assert!(std::process::Command::new("git").args(["update-ref", "refs/heads/main", &moved])
+            assert!(crate::bounded_process::Command::new("git").args(["update-ref", "refs/heads/main", &moved])
                 .current_dir(repo.path()).status().unwrap().success());
             let edited = if rust { "#[test]\nfn owned() { assert_eq!(1, 1); }\n" }
                 else if each { "test.each([1, 2])('owned %s', (row) => { expect(row).toBe(row); });\n" }
@@ -1335,7 +1335,7 @@ test('renders an example', async ({ page }) => {
             PARK_HOST_OS.set(host);
             let repo = changelog_fixture();
             let root = tempfile::tempdir().unwrap();
-            let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args)
+            let git = |args: &[&str]| assert!(crate::bounded_process::Command::new("git").args(args)
                 .current_dir(repo.path()).status().unwrap().success(), "git {args:?}");
             std::fs::create_dir_all(repo.path().join("src")).unwrap();
             std::fs::write(repo.path().join("Cargo.toml"), "[package]\nname='fixture'\nversion='0.1.0'\n").unwrap();
@@ -1402,7 +1402,7 @@ test('renders an example', async ({ page }) => {
         use crate::factory_worker_check::{PassingTests, diff_base, javascript, stability::{self, Identity, Proof}};
         let repo = changelog_fixture();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         let path = "owned.test.js";
@@ -1465,7 +1465,7 @@ test('renders an example', async ({ page }) => {
         use crate::factory_worker_check::stability::{self, Identity};
         let repo = changelog_fixture();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         std::fs::create_dir_all(repo.path().join("src")).unwrap();
@@ -1491,7 +1491,7 @@ test('renders an example', async ({ page }) => {
             Some(&[(base, delivered)])).unwrap();
         let owned = Identity::exact("src/child.rs", "child::owned");
         assert_eq!(required, vec![owned]);
-        let merge_base = std::process::Command::new("git").args(["merge-base", "main", &head])
+        let merge_base = crate::bounded_process::Command::new("git").args(["merge-base", "main", &head])
             .current_dir(repo.path()).output().unwrap();
         let runner = stability::rust::net_changed(repo.path(),
             String::from_utf8_lossy(&merge_base.stdout).trim(), &head).unwrap();
@@ -1523,7 +1523,7 @@ test('renders an example', async ({ page }) => {
             let repo = root.path().join("worktrees/worker");
             std::fs::create_dir_all(&repo).unwrap();
             let git = |args: &[&str]| {
-                let output = std::process::Command::new("git").current_dir(&repo)
+                let output = crate::bounded_process::Command::new("git").current_dir(&repo)
                     .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                     .args(args).output().unwrap();
                 assert!(output.status.success(), "{row}: {output:?}");
@@ -1572,7 +1572,7 @@ test('renders an example', async ({ page }) => {
             let repo = root.path().join("worktrees/worker");
             std::fs::create_dir_all(&repo).unwrap();
             let git = |args: &[&str]| {
-                let output = std::process::Command::new("git").current_dir(&repo)
+                let output = crate::bounded_process::Command::new("git").current_dir(&repo)
                     .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                     .args(args).output().unwrap();
                 assert!(output.status.success(), "{output:?}");
@@ -1626,7 +1626,7 @@ test('renders an example', async ({ page }) => {
             let repo = root.path().join("worktrees/web");
             std::fs::create_dir_all(repo.join("node_modules/.bin")).unwrap();
             let git = |args: &[&str]| {
-                let output = std::process::Command::new("git").current_dir(&repo)
+                let output = crate::bounded_process::Command::new("git").current_dir(&repo)
                     .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                     .args(args).output().unwrap();
                 assert!(output.status.success(), "{output:?}");
@@ -1724,7 +1724,7 @@ raise SystemExit(1 if failed else 0)
                 std::fs::write(repo.path().join(path).parent().unwrap().join("fixtures/a.rs"), "#[test]\nfn opaque() {}\n").unwrap();
             }
             let base = commit_changelog_fixture(repo.path(), "base");
-            assert!(std::process::Command::new("git").current_dir(repo.path())
+            assert!(crate::bounded_process::Command::new("git").current_dir(repo.path())
                 .args(["update-ref", "refs/heads/main", &base]).status().unwrap().success());
             if let Some(path) = known { std::fs::write(repo.path().join(path), format!("{prelude}#[test]\nfn known() {{}}\n")).unwrap(); }
             if let Some(path) = unknown { std::fs::write(repo.path().join(path), "#[path = \"fixtures/\\u{0061}.rs\"] mod nested;\n").unwrap(); }
@@ -1776,7 +1776,7 @@ raise SystemExit(1 if failed else 0)
             std::fs::write(file, body).unwrap();
         };
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").current_dir(&repo)
+            let output = crate::bounded_process::Command::new("git").current_dir(&repo)
                 .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args).output().unwrap();
@@ -1935,7 +1935,7 @@ sys.exit(0 if ok else 1)
             std::fs::write(file, body).unwrap();
         };
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").current_dir(&repo)
+            let output = crate::bounded_process::Command::new("git").current_dir(&repo)
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args).output().unwrap();
             assert!(output.status.success(), "{output:?}");
@@ -2028,7 +2028,7 @@ sys.exit(0 if ok else 1)
             std::fs::write(file, body).unwrap();
         };
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").current_dir(&repo)
+            let output = crate::bounded_process::Command::new("git").current_dir(&repo)
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args).output().unwrap();
             assert!(output.status.success(), "{output:?}");
@@ -2078,7 +2078,7 @@ sys.exit(0 if ok else 1)
     fn changelog_fixture() -> tempfile::TempDir {
         let repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(repo.path())
                 .output()
@@ -2099,7 +2099,7 @@ sys.exit(0 if ok else 1)
 
     fn commit_changelog_fixture(repo: &Path, subject: &str) -> String {
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(repo)
                 .output()
@@ -2213,7 +2213,7 @@ sys.exit(0 if ok else 1)
         let task = Task::new("cas-c568".into(), "returned delivery".into());
         let fragment = "changelog.d/cas-c568.md";
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         std::fs::create_dir_all(repo.path().join("changelog.d")).unwrap();
@@ -2275,7 +2275,7 @@ sys.exit(0 if ok else 1)
         let cas_root = tempfile::tempdir().unwrap();
         let task = Task::new("cas-28f8".into(), "integration delivery".into());
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         std::fs::create_dir_all(repo.path().join("changelog.d")).unwrap();
@@ -2330,7 +2330,7 @@ sys.exit(0 if ok else 1)
             identity: TaskCommitIdentity { superseded_commits: Vec::new(), approved_merge_parents: Vec::new(), start_base: None, task_id: Some(task.id.clone()), known_commits: vec![] },
         };
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         let changelog = |bullets: &str| std::fs::write(
@@ -2380,7 +2380,7 @@ sys.exit(0 if ok else 1)
         let repo = changelog_fixture();
         let task = Task::new("cas-a1b2".into(), "adopted delivery".into());
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };

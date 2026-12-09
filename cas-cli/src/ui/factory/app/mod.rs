@@ -107,7 +107,7 @@ pub use sidecar_and_selection::{
 };
 
 fn git_is_ancestor(repo_root: &Path, ancestor: &str, descendant: &str) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["merge-base", "--is-ancestor", ancestor, descendant])
         .current_dir(repo_root)
         .status()
@@ -330,7 +330,7 @@ fn read_target_seed_metadata(source: &Path) -> anyhow::Result<TargetSeedMetadata
 }
 
 fn git_head(path: &Path) -> anyhow::Result<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(path)
         .output()?;
@@ -345,7 +345,7 @@ fn git_head(path: &Path) -> anyhow::Result<String> {
 }
 
 fn git_common_dir(repo: &Path) -> anyhow::Result<PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .current_dir(repo).output()?;
     anyhow::ensure!(output.status.success(), "cannot resolve seed repository");
@@ -353,7 +353,7 @@ fn git_common_dir(repo: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn git_changed_paths(repo: &Path, from: &str, to: &str) -> anyhow::Result<Vec<String>> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["diff", "--name-only", from, to, "--"])
         .current_dir(repo)
         .output()?;
@@ -616,7 +616,7 @@ pub(crate) fn seed_review_target_from_worker(
     if cargo_lock.try_lock_exclusive().is_err() {
         return Ok(None);
     }
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .args(["status", "--porcelain", "--untracked-files=all"])
         .current_dir(&worker).output()?;
     anyhow::ensure!(status.status.success() && status.stdout.is_empty(), "worker seed source changed");
@@ -800,7 +800,7 @@ fn ensure_task_lane_reusable(
     lane: &str,
 ) -> anyhow::Result<()> {
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(worktree_path)
             .output()
@@ -7684,7 +7684,7 @@ mod spawn_isolation_tests {
     use super::*;
     use crate::test_support::TestEnvGuard;
     use crate::worktree::WorktreeConfig;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     /// Spawn admission reads the fixture's own config: lift the free-disk floor so

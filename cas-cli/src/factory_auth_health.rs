@@ -330,11 +330,11 @@ pub(crate) fn codex_model_for_account(
 /// bounded by the preflight's own deadline (cas-c8de) so a hung binary
 /// cannot stall a spawn; `None` when it cannot be read in time.
 pub(crate) fn installed_codex_version(deadline: crate::bounded_process::Deadline) -> Option<String> {
-    codex_version(std::process::Command::new("codex"), deadline)
+    codex_version(crate::bounded_process::Command::new("codex"), deadline)
 }
 
 pub(crate) fn codex_version(
-    mut command: std::process::Command,
+    mut command: crate::bounded_process::Command,
     deadline: crate::bounded_process::Deadline,
 ) -> Option<String> {
     let output = crate::bounded_process::run_command(

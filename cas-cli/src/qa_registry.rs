@@ -527,7 +527,7 @@ pub fn load(path: &Path) -> Result<Registry> {
 
 pub fn check(project_root: &Path, registry_path: &Path) -> Result<ValidationReport> {
     let registry = load(&project_root.join(registry_path))?;
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["ls-files", "-z", "--cached", "--full-name"])
         .current_dir(project_root)
         .output()
@@ -1244,7 +1244,7 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     const GABBER: &str = r#"
 version: 1

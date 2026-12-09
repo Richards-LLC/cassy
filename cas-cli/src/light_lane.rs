@@ -4,7 +4,8 @@ use std::fs::OpenOptions;
 use std::io;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
 use cas_mux::SupervisorCli;
@@ -134,7 +135,6 @@ pub(crate) fn spawn(prompt: &str, cwd: &Path, log: &Path) -> io::Result<Child> {
     bounded.env("CAS_MAINTENANCE_JOB", "1");
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         // The Stop hook exits immediately; detach the bounded job from the
         // hook process group so harness cleanup cannot cancel it.
         unsafe {
@@ -183,7 +183,6 @@ pub fn run_detached_worker(lock: &Path, cwd: &Path, prompt: &str) -> io::Result<
     let mut harness = command(prompt, cwd)?;
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         unsafe {
             harness.pre_exec(|| {
                 if libc::setpgid(0, 0) < 0 {

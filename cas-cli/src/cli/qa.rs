@@ -1,10 +1,10 @@
 //! Project QA commands; registry checking uses the shared in-process validator.
 
+use crate::bounded_process::Command;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
+    process::Stdio};
 
 use anyhow::{Context, Result, ensure};
 use clap::{ArgGroup, Args, Subcommand};
@@ -326,7 +326,7 @@ pub fn execute(command: &QaCommand, cli: &Cli, cas_root: Option<&Path>) -> Resul
             days,
             write,
         } => {
-            let git = std::process::Command::new("git")
+            let git = crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "--show-toplevel"])
                 .output()
                 .context("locate project for journey registry")?;

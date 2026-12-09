@@ -8,7 +8,8 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
@@ -3218,7 +3219,7 @@ exit 0
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::os::unix::fs::PermissionsExt;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let fixture = tempfile::tempdir().unwrap();

@@ -1260,7 +1260,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     let host = Machine::new();
     let owner = Machine::new();
     let git = |repo: &std::path::Path, args: &[&str]| -> String {
-        let output = std::process::Command::new("git").args(args).current_dir(repo).output().unwrap();
+        let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap().trim().into()
     };
@@ -1283,7 +1283,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
     git(repo, &["fetch", "-q", "origin"]);
     git(repo, &["checkout", "-q", "-B", "main", "origin/main"]);
-    assert!(std::process::Command::new("git").args(["show-ref", "--verify", "refs/heads/factory/w"]).current_dir(repo).output().unwrap().status.code() != Some(0));
+    assert!(crate::bounded_process::Command::new("git").args(["show-ref", "--verify", "refs/heads/factory/w"]).current_dir(repo).output().unwrap().status.code() != Some(0));
     owner.register("owner", "owner", AgentRole::Supervisor, "owner-session");
     host.register("worker", "w", AgentRole::Worker, "owner-session");
     let agents = open_agent_store(&owner.cas).unwrap();

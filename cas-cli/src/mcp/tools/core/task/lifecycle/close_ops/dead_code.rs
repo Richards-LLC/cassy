@@ -16,7 +16,8 @@ use regex::Regex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::sync::LazyLock;
 
 /// Generated bundles and vendored code are not callers. `lang` picks the

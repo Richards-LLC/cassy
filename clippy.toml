@@ -1,0 +1,9 @@
+# Native builders remain private to bounded_process::command. Unit/integration
+# tests are exempt through cfg(test); workspace production code denies this lint.
+# Staged supporting-crate exceptions are capped by the CI allowlist guard.
+disallowed-methods = [
+    { path = "portable_pty::CommandBuilder::new", reason = "use cas-pty process construction so PTY spawns reach the footprint watchdog" },
+    { path = "portable_pty::SlavePty::spawn_command", reason = "use the counted cas-pty process seam" },
+    { path = "std::process::Command::new", reason = "use bounded_process::Command so successful spawns reach the footprint watchdog" },
+    { path = "tokio::process::Command::new", reason = "use bounded_process::AsyncCommand so successful spawns reach the footprint watchdog" },
+]

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Real E2E tests against a ratatui-based TUI application
 //!
 //! These tests demonstrate the cas-tui-test framework's ability to:

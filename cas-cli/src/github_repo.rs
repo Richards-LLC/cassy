@@ -2,7 +2,7 @@
 //! A second remote or `gh repo set-default` must never select the CI repository.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use crate::bounded_process::{BoundedCommandError, Deadline, run_command};

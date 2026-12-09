@@ -24,7 +24,8 @@
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -224,7 +225,7 @@ fn configure_profile_command(command: &mut Command, profile: &str, profile_dir: 
             .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", profile_dir);
     }
     scrub_claude_credentials(command);
-    cas_pty::violet_env::configure_command(command, "claude");
+    command.configure_violet("claude");
 }
 
 /// Explicit and inherited-account launches must not accidentally authenticate
@@ -419,7 +420,7 @@ pub(crate) fn build_claude_command(
 pub(crate) fn build_inherited_claude_command(args: &[OsString]) -> Command {
     let mut command = Command::new("claude");
     scrub_claude_credentials(&mut command);
-    cas_pty::violet_env::configure_command(&mut command, "claude");
+    command.configure_violet("claude");
     command.args(args);
     enable_chrome_if_supported(&mut command);
     command
@@ -677,7 +678,6 @@ fn execute_command(command: &ClaudeCommand) -> Result<()> {
 
 #[cfg(unix)]
 fn exec_claude(command: &mut Command) -> Result<()> {
-    use std::os::unix::process::CommandExt;
 
     let error = command.exec();
     if error.kind() == io::ErrorKind::NotFound {

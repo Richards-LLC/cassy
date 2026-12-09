@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Integration tests for DirectorData loading from CAS stores.
 //!
 //! These tests verify:

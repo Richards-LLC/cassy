@@ -1,7 +1,7 @@
 use crate::mcp::tools::service::imports::*;
 
-fn build_git_blame_command(file_spec: &str) -> std::process::Command {
-    let mut command = std::process::Command::new("git");
+fn build_git_blame_command(file_spec: &str) -> crate::bounded_process::Command {
+    let mut command = crate::bounded_process::Command::new("git");
     // Use `--` so a path like `--help` is treated as a file path, not a git flag.
     command.args(["blame", "--porcelain", "--", file_spec]);
     command

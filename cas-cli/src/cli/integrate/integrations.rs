@@ -454,7 +454,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path();
         // Initialize a real git repo with a non-github origin.
-        let git_init = std::process::Command::new("git")
+        let git_init = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(repo)
             .status();
@@ -462,7 +462,7 @@ mod tests {
             // git not installed; skip on platforms without it.
             return;
         }
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args([
                 "remote",
                 "add",
@@ -484,14 +484,14 @@ mod tests {
     fn build_plan_includes_github_when_remote_is_github() {
         let tmp = TempDir::new().unwrap();
         let repo = tmp.path();
-        let git_init = std::process::Command::new("git")
+        let git_init = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(repo)
             .status();
         if git_init.map(|s| !s.success()).unwrap_or(true) {
             return;
         }
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args([
                 "remote",
                 "add",

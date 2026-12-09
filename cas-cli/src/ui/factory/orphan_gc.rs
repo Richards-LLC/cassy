@@ -741,7 +741,7 @@ fn kill_process_group_fingerprinted(pgid: u32, expected_starttime: Option<u64>) 
 mod tests {
     use super::*;
     use chrono::Utc;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use std::time::{Duration, Instant};
 
     fn server_record(pid: u32, shared: bool, session: Option<&str>) -> RegisteredServer {
@@ -1155,7 +1155,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn deregistered_worker_pane_in_its_worktree_is_reported_and_group_reaped() {
-        use std::os::unix::process::CommandExt;
         let temp = tempfile::tempdir().unwrap();
         let cas_root = temp.path().join(".cas");
         let worktree = cas_root.join("worktrees/worker-a");

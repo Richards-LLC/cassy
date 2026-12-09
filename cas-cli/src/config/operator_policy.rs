@@ -1072,7 +1072,7 @@ fn process_ancestors() -> Vec<String> {
     {
         let mut pid = std::process::id();
         for _ in 0..64 {
-            let Ok(output) = std::process::Command::new("ps")
+            let Ok(output) = crate::bounded_process::Command::new("ps")
                 .args(["-o", "ppid=", "-p", &pid.to_string()])
                 .output()
             else {
@@ -1084,7 +1084,7 @@ fn process_ancestors() -> Vec<String> {
             if parent <= 1 {
                 break;
             }
-            let command_line = std::process::Command::new("ps")
+            let command_line = crate::bounded_process::Command::new("ps")
                 .args(["-o", "command=", "-p", &parent.to_string()])
                 .output()
                 .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())

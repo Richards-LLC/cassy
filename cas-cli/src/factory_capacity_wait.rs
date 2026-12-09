@@ -727,7 +727,7 @@ mod tests {
         let root = project.join(".cas");
         std::fs::create_dir_all(&root).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(&project).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(&project).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };

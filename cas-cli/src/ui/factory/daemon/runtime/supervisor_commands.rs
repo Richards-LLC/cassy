@@ -1174,7 +1174,7 @@ mod tests {
 
     struct Child(std::process::Child);
     impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
-    fn process() -> Child { Child(std::process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
+    fn process() -> Child { Child(crate::bounded_process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
     /// Register `pid` as the supervisor's live Cassy MCP, running `version`.
     fn record(daemon: &FactoryDaemon, pid: u32, version: Option<&str>) {
         use cas_store::HistoryStore;

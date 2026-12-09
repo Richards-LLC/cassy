@@ -1077,7 +1077,7 @@ fn index_code_files_records_head_commit_hash() {
     std::fs::create_dir_all(repo.join("src")).expect("src dir");
 
     let git = |args: &[&str]| {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(&repo)
             .args(args)

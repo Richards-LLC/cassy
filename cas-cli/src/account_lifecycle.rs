@@ -1,6 +1,7 @@
 //! Account mutations and the transaction around a newly authenticated profile.
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use crate::bounded_process::Command;
+use std::process::Output;
 
 use crate::accounts::{self, Provider};
 use anyhow::{Context, Result, bail};

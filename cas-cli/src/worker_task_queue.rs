@@ -137,7 +137,7 @@ pub(crate) fn ensure_owned_queue_checkout(root: &Path, worker: &Agent, task_id: 
     if crate::factory_isolation::branch_at(checkout).as_deref() != Some(branch.as_str()) {
         admit_checkout_switch(root, worker, task_id)?;
     }
-    let git = |args: &[&str]| std::process::Command::new("git").current_dir(checkout)
+    let git = |args: &[&str]| crate::bounded_process::Command::new("git").current_dir(checkout)
         .args(args).output().map_err(|_| refused());
     let status = git(&["status", "--porcelain"])?;
     if !status.status.success() || !status.stdout.is_empty() { return Err(refused()); }
@@ -179,7 +179,7 @@ fn queue_checkout_busy(root: &Path, worker: &Agent) -> Option<&'static str> {
         return Some("a detached run is still using the worker's checkout");
     }
     let checkout = worker.metadata.get("clone_path")?;
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .current_dir(checkout)
         .args(["status", "--porcelain"])
         .output()

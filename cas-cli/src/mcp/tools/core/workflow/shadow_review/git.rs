@@ -1,7 +1,7 @@
 use super::{Axis, AxisRecord, AxisReport, ReviewResult, Round};
 use cas_types::RepositoryProofBoundary;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 fn output(root: &Path, args: &[&str]) -> ReviewResult<Vec<u8>> {
     let result = Command::new("git")

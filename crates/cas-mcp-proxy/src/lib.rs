@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 pub mod config;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -2467,6 +2468,7 @@ fn safe_executable(executable: &str) -> String {
 }
 
 /// Connect to a single upstream MCP server and discover its tools.
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 async fn connect_server(name: &str, config: &ServerConfig) -> Result<ConnectedServer> {
     use rmcp::service::ServiceExt;
 

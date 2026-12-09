@@ -34,7 +34,8 @@ use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -362,7 +363,6 @@ impl ProcessSyncRunner {
         command.env("CAS_ROOT", cas_root).stdin(Stdio::null());
         #[cfg(unix)]
         {
-            use std::os::unix::process::CommandExt;
             // Own process group, so a timeout kills any helper it started.
             command.process_group(0);
         }

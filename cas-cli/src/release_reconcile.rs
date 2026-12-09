@@ -421,7 +421,7 @@ pub(crate) fn preview_release(
 }
 
 pub(crate) fn final_tree(repo: &Path, sha: &str) -> Result<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--verify", &format!("{sha}^{{tree}}")])
         .current_dir(repo).output().map_err(|e| e.to_string())?;
     if !output.status.success() { return Err("RELEASE_TREE_UNRESOLVED".into()); }

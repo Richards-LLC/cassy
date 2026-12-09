@@ -34,7 +34,6 @@ pub(super) fn spawn_daemon_process(
     mut cmd: Command,
     log_file: std::fs::File,
 ) -> std::io::Result<std::process::Child> {
-    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     // The re-exec path must have the same terminal isolation as the fork
     // paths: a detached factory must not receive its former client's HUP.

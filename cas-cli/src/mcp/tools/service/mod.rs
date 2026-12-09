@@ -2047,12 +2047,12 @@ mod tests {
     async fn active_system_preflight_is_live_mcp_evidence_without_project_registration() {
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let dir = TempDir::new().unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(dir.path())
             .status()
             .unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args([
                 "remote",
                 "add",

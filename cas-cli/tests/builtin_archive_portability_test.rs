@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Archive portability guard for the builtin inspection tests.
 //!
 //! The tests in this list run from nextest archives, where the checkout is not

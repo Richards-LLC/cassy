@@ -2146,7 +2146,7 @@ exit 0
         let dir_str = dir.to_string_lossy();
         let mut full_args: Vec<&str> = vec!["-C", &dir_str];
         full_args.extend_from_slice(args);
-        let output = std::process::Command::new("git").args(&full_args).output()?;
+        let output = crate::bounded_process::Command::new("git").args(&full_args).output()?;
         if !output.status.success() {
             anyhow::bail!(
                 "git {:?} failed in {:?}: {}",
@@ -2170,7 +2170,7 @@ exit 0
         let dir_str = dir.to_string_lossy();
         let mut full_args: Vec<&str> = vec!["-C", &dir_str];
         full_args.extend_from_slice(args);
-        let output = std::process::Command::new("git").args(&full_args).output()?;
+        let output = crate::bounded_process::Command::new("git").args(&full_args).output()?;
         if !output.status.success() {
             anyhow::bail!(
                 "git {:?} failed in {:?}: {}",
@@ -4467,7 +4467,7 @@ mod tests {
             vec!["config", "user.email", "t@t.com"],
             vec!["config", "user.name", "T"],
         ] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -4475,7 +4475,7 @@ mod tests {
         }
         std::fs::write(p.join("f.txt"), "x").unwrap();
         for args in [vec!["add", "."], vec!["commit", "-m", "init"]] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -4498,7 +4498,7 @@ mod tests {
         let remote = remote_tmp.path().join("origin.git");
         let cas_root = tempfile::tempdir().expect("isolated CAS root");
         let git = |dir: &std::path::Path, args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -4510,7 +4510,7 @@ mod tests {
         };
         git(remote_tmp.path(), &["init", "--bare", "-q", remote.to_str().unwrap()]);
         git(repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
-        let initial_main = std::process::Command::new("git")
+        let initial_main = crate::bounded_process::Command::new("git")
             .args(["push", "-q", "-u", "origin", "main"])
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -4522,7 +4522,7 @@ mod tests {
         std::fs::write(worker.join("delivery.txt"), "parked delivery\n").unwrap();
         git(&worker, &["add", "delivery.txt"]);
         git(&worker, &["commit", "-q", "-m", "feat(cas-a0a0): parked delivery"]);
-        let initial = std::process::Command::new("git")
+        let initial = crate::bounded_process::Command::new("git")
             .args(["push", "-q", "-u", "origin", "factory/w"])
             .env("CAS_AGENT_NAME", "w")
             .env("CAS_ROOT", cas_root.path())
@@ -4583,7 +4583,7 @@ mod tests {
 
         // git rev-parse --git-path hooks may return a relative path (.git/hooks)
         // for plain repos; resolve against p to get the absolute location.
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["-C", &p.to_string_lossy(), "rev-parse", "--git-path", "hooks"])
             .output()
             .unwrap();
@@ -4618,7 +4618,7 @@ mod tests {
             ["checkout", "--detach", "HEAD"],
         ] {
             TeamsManager::run_git_ok(p, &checkout).unwrap();
-            let result = std::process::Command::new("git")
+            let result = crate::bounded_process::Command::new("git")
                 .args(["commit", "-m", "fixture commit"])
                 .env("CAS_AGENT_ROLE", "worker")
                 .env("CAS_AGENT_NAME", "test-worker")
@@ -4638,7 +4638,7 @@ mod tests {
         let p = tmp.path();
 
         // Create and switch to factory/test-worker
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "factory/test-worker"])
             .current_dir(p)
             .output()
@@ -4648,13 +4648,13 @@ mod tests {
             .expect("install should succeed");
 
         std::fs::write(p.join("wip.txt"), "work").unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["add", "."])
             .current_dir(p)
             .output()
             .unwrap();
 
-        let result = std::process::Command::new("git")
+        let result = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "wip on worker branch"])
             .env("CAS_AGENT_NAME", "test-worker")
             .current_dir(p)
@@ -4676,7 +4676,7 @@ mod tests {
         let p = tmp.path();
 
         // Switch to an epic branch before installing hook
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "epic/cas-073f"])
             .current_dir(p)
             .output()
@@ -4686,13 +4686,13 @@ mod tests {
             .expect("install should succeed");
 
         std::fs::write(p.join("epic.txt"), "leak").unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["add", "."])
             .current_dir(p)
             .output()
             .unwrap();
 
-        let result = std::process::Command::new("git")
+        let result = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "should be blocked on epic branch"])
             .current_dir(p)
             .output()
@@ -4716,7 +4716,7 @@ mod tests {
         TeamsManager::install_worker_pre_commit_hook(p).expect("second install must not fail");
 
         // Should still have exactly one copy of the guard marker
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["-C", &p.to_string_lossy(), "rev-parse", "--git-path", "hooks"])
             .output()
             .unwrap();
@@ -4750,7 +4750,7 @@ mod tests {
 
         // Pre-install a custom hook at the location that's effective before
         // our install call scopes core.hooksPath elsewhere.
-        let pre_output = std::process::Command::new("git")
+        let pre_output = crate::bounded_process::Command::new("git")
             .args(["-C", &p.to_string_lossy(), "rev-parse", "--git-path", "hooks"])
             .output()
             .unwrap();
@@ -4769,7 +4769,7 @@ mod tests {
         // Re-resolve --git-path hooks now that core.hooksPath is scoped to
         // our private dir; that's where the merged (original + guard) hook
         // must have landed.
-        let post_output = std::process::Command::new("git")
+        let post_output = crate::bounded_process::Command::new("git")
             .args(["-C", &p.to_string_lossy(), "rev-parse", "--git-path", "hooks"])
             .output()
             .unwrap();
@@ -4827,7 +4827,7 @@ mod tests {
             .parent()
             .unwrap()
             .join(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
-        let add_out = std::process::Command::new("git")
+        let add_out = crate::bounded_process::Command::new("git")
             .args([
                 "worktree",
                 "add",
@@ -4852,12 +4852,12 @@ mod tests {
         // exit that skips cleanup and an abrupt `kill -9`). The owner's
         // commit on `main` in the PRIMARY checkout must still succeed.
         std::fs::write(repo.join("owner-change.txt"), "owner commit").unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["add", "."])
             .current_dir(repo)
             .output()
             .unwrap();
-        let main_commit = std::process::Command::new("git")
+        let main_commit = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "owner commit on main"])
             .current_dir(repo)
             .output()
@@ -4871,18 +4871,18 @@ mod tests {
 
         // AC2 — the guard must still block a worker committing off its
         // factory/<name> branch inside the worker worktree itself.
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "not-a-factory-branch"])
             .current_dir(&wt_path)
             .output()
             .unwrap();
         std::fs::write(wt_path.join("wip.txt"), "off-branch change").unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["add", "."])
             .current_dir(&wt_path)
             .output()
             .unwrap();
-        let wt_commit = std::process::Command::new("git")
+        let wt_commit = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "should be blocked off factory branch"])
             .current_dir(&wt_path)
             .output()
@@ -4894,7 +4894,7 @@ mod tests {
         let stderr = String::from_utf8_lossy(&wt_commit.stderr);
 
         // Best-effort cleanup so temp dirs don't linger as registered worktrees.
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
             .current_dir(repo)
             .output();
@@ -4910,7 +4910,7 @@ mod tests {
         let repo = tmp.path();
         let hook_cas_root = tempfile::tempdir().unwrap();
         let git = |dir: &std::path::Path, args: &[&str]| {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(args)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -4942,7 +4942,7 @@ mod tests {
         TeamsManager::install_worker_pre_commit_hook(&wt).unwrap();
         assert_eq!(std::fs::read_to_string(&pre_push).unwrap(), TeamsManager::WORKER_PRE_PUSH_HOOK);
 
-        let push = std::process::Command::new("git")
+        let push = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "factory/w"])
             .env("CAS_AGENT_NAME", "w")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -4970,7 +4970,7 @@ mod tests {
         let repo = tmp.path();
         let hook_cas_root = tempfile::tempdir().unwrap();
         let git = |dir: &std::path::Path, args: &[&str]| {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(args)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -5000,7 +5000,7 @@ mod tests {
         let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
 
         let push = |gate: &str| {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["push", "origin", "factory/w"])
                 .env("PATH", &path)
                 .env("LOCAL_GATE_CMD", gate)
@@ -5039,12 +5039,12 @@ mod tests {
         // project, attributed to the supervisor. Pushes use a throwaway root.
         let hook_cas_root = tempfile::tempdir().unwrap();
         let remote = repo.join("remote.git");
-        let init_remote = std::process::Command::new("git")
+        let init_remote = crate::bounded_process::Command::new("git")
             .args(["init", "--bare", &remote.to_string_lossy()])
             .output()
             .unwrap();
         assert!(init_remote.status.success());
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["remote", "add", "origin", &remote.to_string_lossy()])
             .current_dir(repo)
             .output()
@@ -5054,7 +5054,7 @@ mod tests {
             "{}-push-wt",
             repo.file_name().unwrap().to_string_lossy()
         ));
-        let add_out = std::process::Command::new("git")
+        let add_out = crate::bounded_process::Command::new("git")
             .args([
                 "worktree",
                 "add",
@@ -5070,7 +5070,7 @@ mod tests {
         TeamsManager::install_worker_pre_commit_hook(&wt_path).unwrap();
 
         // Establish the legitimate remote worker branch first.
-        let initial_push = std::process::Command::new("git")
+        let initial_push = crate::bounded_process::Command::new("git")
             .args(["push", "-u", "origin", "factory/credit-repairs"])
             .env("CAS_AGENT_NAME", "credit-repairs")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -5087,13 +5087,13 @@ mod tests {
 
         // Release tags remain a supervisor/operator duty even when the
         // worker owns the source branch and created an annotated tag locally.
-        let tag = std::process::Command::new("git")
+        let tag = crate::bounded_process::Command::new("git")
             .args(["tag", "-a", "v9.99.9", "-m", "release v9.99.9"])
             .current_dir(&wt_path)
             .output()
             .unwrap();
         assert!(tag.status.success());
-        let tag_push = std::process::Command::new("git")
+        let tag_push = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "v9.99.9"])
             .env("CAS_AGENT_NAME", "credit-repairs")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -5105,7 +5105,7 @@ mod tests {
         assert!(!tag_push.status.success());
         let stderr = String::from_utf8_lossy(&tag_push.stderr);
         assert!(stderr.contains("refs/tags/v9.99.9"), "{stderr}");
-        let remote_tag = std::process::Command::new("git")
+        let remote_tag = crate::bounded_process::Command::new("git")
             .args(["ls-remote", "--tags", "--refs", "origin", "refs/tags/v9.99.9"])
             .current_dir(&wt_path)
             .output()
@@ -5116,7 +5116,7 @@ mod tests {
         // A worker may push only its exact factory destination. Both the
         // ordinary HEAD:staging spelling and an explicit foreign source ref
         // must be refused even while HEAD remains correctly bound.
-        let wrong_destination = std::process::Command::new("git")
+        let wrong_destination = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "HEAD:refs/heads/staging"])
             .env("CAS_AGENT_NAME", "credit-repairs")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -5130,12 +5130,12 @@ mod tests {
 
         assert!(stderr.contains("refs/heads/staging"), "{stderr}");
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["branch", "factory/support-triage"])
             .current_dir(&wt_path)
             .output()
             .unwrap();
-        let foreign_source = std::process::Command::new("git")
+        let foreign_source = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "factory/support-triage:refs/heads/staging"])
             .env("CAS_AGENT_NAME", "credit-repairs")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -5149,12 +5149,12 @@ mod tests {
 
         // Finally, switch HEAD away from the worker's own branch and ensure
         // even an otherwise valid destination is refused.
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["switch", "factory/support-triage"])
             .current_dir(&wt_path)
             .output()
             .unwrap();
-        let wrong_head = std::process::Command::new("git")
+        let wrong_head = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "HEAD:refs/heads/factory/credit-repairs"])
             .env("CAS_AGENT_NAME", "credit-repairs")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -5167,19 +5167,19 @@ mod tests {
         let stderr = String::from_utf8_lossy(&wrong_head.stderr);
 
         std::fs::write(wt_path.join("foreign.txt"), "foreign worker commit\n").unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["add", "foreign.txt"])
             .current_dir(&wt_path)
             .output()
             .unwrap();
-        let foreign_commit = std::process::Command::new("git")
+        let foreign_commit = crate::bounded_process::Command::new("git")
             .args(["commit", "--no-verify", "-m", "foreign task commit"])
             .current_dir(&wt_path)
             .output()
             .unwrap();
         assert!(foreign_commit.status.success());
 
-        let rejected = std::process::Command::new("git")
+        let rejected = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "HEAD:refs/heads/factory/credit-repairs"])
             .env("CAS_AGENT_NAME", "credit-repairs")
             .env("CAS_ROOT", hook_cas_root.path())
@@ -5197,12 +5197,12 @@ mod tests {
         assert!(stderr.contains("support-triage"), "{stderr}");
         assert!(stderr.contains("credit-repairs"), "{stderr}");
 
-        let remote_tip = std::process::Command::new("git")
+        let remote_tip = crate::bounded_process::Command::new("git")
             .args(["rev-parse", "refs/heads/factory/credit-repairs"])
             .current_dir(&remote)
             .output()
             .unwrap();
-        let local_parent = std::process::Command::new("git")
+        let local_parent = crate::bounded_process::Command::new("git")
             .args(["rev-parse", "HEAD^"])
             .current_dir(&wt_path)
             .output()
@@ -5213,7 +5213,7 @@ mod tests {
             "rejected push must leave the remote worker branch unchanged"
         );
 
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
             .current_dir(repo)
             .output();
@@ -5260,7 +5260,7 @@ mod tests {
         )
         .unwrap();
         let git = |dir: &std::path::Path, args: &[&str]| {
-            let mut command = std::process::Command::new("git");
+            let mut command = crate::bounded_process::Command::new("git");
             command
                 .args(args)
                 .current_dir(dir)
@@ -5334,7 +5334,7 @@ mod tests {
             let repo = worker_tmp.path().join("worker");
             let remote = remote_tmp.path().join("origin.git");
             let git = |dir: &std::path::Path, args: &[&str]| {
-                let output = std::process::Command::new("git").args(args)
+                let output = crate::bounded_process::Command::new("git").args(args)
                     .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null")
                     .current_dir(dir).output().unwrap();
                 assert!(output.status.success(), "{case}: git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
@@ -5389,7 +5389,7 @@ mod tests {
                 "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerCheckpointPush\" ]; then\nCAS_TEST_CHECKPOINT_HOOK_CHILD=1 exec '{exe}' --exact ui::factory::daemon::runtime::teams::tests::worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde --nocapture\nfi\nexit 0\n"
             ));
             let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap();
-            let push = |args: &[&str]| std::process::Command::new("git").args(args)
+            let push = |args: &[&str]| crate::bounded_process::Command::new("git").args(args)
                 .env("CAS_AGENT_NAME", "w").env("CAS_ROOT", cas_root.path()).env("PATH", &path)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null")
                 .env_remove("CAS_SESSION_ID").env_remove("CAS_FACTORY_SESSION")
@@ -5449,7 +5449,7 @@ mod tests {
             "#!/bin/sh\nif [ \"$1 $2\" = \"hook WorkerReleaseCut\" ]; then\nCAS_TEST_RELEASE_CUT_HOOK_CHILD=1 exec '{exe}' --exact ui::factory::daemon::runtime::teams::tests::worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d --nocapture\nfi\nexit 0\n"
         ));
         let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()))).unwrap();
-        let git = |worker: &str, args: &[&str]| std::process::Command::new("git").args(args)
+        let git = |worker: &str, args: &[&str]| crate::bounded_process::Command::new("git").args(args)
             .env("CAS_AGENT_NAME", worker).env("CAS_ROOT", cas_root.path()).env("PATH", &path)
             .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env_remove("CAS_SESSION_ID").env_remove("CAS_FACTORY_SESSION")
@@ -5496,7 +5496,7 @@ mod tests {
             assert_eq!(commit.status.success(), allow, "{case}: {}", String::from_utf8_lossy(&commit.stderr));
             let push = git(worker, &["push", "-q", "origin", &format!("HEAD:refs/heads/{branch}")]);
             assert_eq!(push.status.success(), allow, "{case}: {}", String::from_utf8_lossy(&push.stderr));
-            let published = std::process::Command::new("git").args(["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")])
+            let published = crate::bounded_process::Command::new("git").args(["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")])
                 .current_dir(&remote).output().unwrap();
             assert_eq!(published.status.success(), allow, "{case}");
         }
@@ -5510,7 +5510,7 @@ mod tests {
         let (_repo_tmp, worker_tmp, remote_tmp, cas_root) = make_parked_delivery_push_fixture();
         let repo = worker_tmp.path().join("worker");
         let remote = remote_tmp.path().join("origin.git");
-        let merge = std::process::Command::new("git")
+        let merge = crate::bounded_process::Command::new("git")
             .args(["merge", "--no-ff", "-q", "origin/main", "-m", "merge target into delivery"])
             .env("CAS_AGENT_NAME", "w")
             .env("CAS_ROOT", cas_root.path())
@@ -5522,7 +5522,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(merge.status.success(), "merge target: {}", String::from_utf8_lossy(&merge.stderr));
-        let push = std::process::Command::new("git")
+        let push = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "factory/w"])
             .env("CAS_AGENT_NAME", "w")
             .env("CAS_ROOT", cas_root.path())
@@ -5535,10 +5535,10 @@ mod tests {
             .unwrap();
         assert!(push.status.success(), "merge-in push: {}", String::from_utf8_lossy(&push.stderr));
         let local_tip = String::from_utf8_lossy(
-            &std::process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&repo).output().unwrap().stdout,
+            &crate::bounded_process::Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&repo).output().unwrap().stdout,
         ).trim().to_string();
         let remote_tip = String::from_utf8_lossy(
-            &std::process::Command::new("git").args(["rev-parse", "refs/heads/factory/w"]).current_dir(&remote).output().unwrap().stdout,
+            &crate::bounded_process::Command::new("git").args(["rev-parse", "refs/heads/factory/w"]).current_dir(&remote).output().unwrap().stdout,
         ).trim().to_string();
         assert_eq!(remote_tip, local_tip, "the preserved delivery merge should publish normally");
     }
@@ -5559,14 +5559,14 @@ mod tests {
         let hook_cas_root = tempfile::tempdir().unwrap();
         let remote = repo.join("remote.git");
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["init", "--bare", &remote.to_string_lossy()])
                 .output()
                 .unwrap()
                 .status
                 .success()
         );
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["remote", "add", "origin", &remote.to_string_lossy()])
             .current_dir(repo)
             .output()
@@ -5576,7 +5576,7 @@ mod tests {
             repo.file_name().unwrap().to_string_lossy()
         ));
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args([
                     "worktree",
                     "add",
@@ -5593,7 +5593,7 @@ mod tests {
         );
         TeamsManager::install_worker_pre_commit_hook(&wt_path).unwrap();
         let git = |args: &[&str]| {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(args)
                 .env("CAS_AGENT_NAME", "credit-repairs")
                 .env("CAS_ROOT", hook_cas_root.path())
@@ -5644,7 +5644,7 @@ mod tests {
             let stderr = String::from_utf8_lossy(&refused.stderr);
         }
 
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
             .current_dir(repo)
             .output();
@@ -5682,8 +5682,8 @@ mod tests {
         // Sanity check: before cleanup, main is indeed blocked by the legacy
         // artifact (guards against a fixture bug making this test vacuous).
         std::fs::write(repo.join("pre-fix-change.txt"), "x").unwrap();
-        std::process::Command::new("git").args(["add", "."]).current_dir(repo).output().unwrap();
-        let blocked = std::process::Command::new("git")
+        crate::bounded_process::Command::new("git").args(["add", "."]).current_dir(repo).output().unwrap();
+        let blocked = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "should still be blocked before cleanup runs"])
             .current_dir(repo)
             .output()
@@ -5699,7 +5699,7 @@ mod tests {
             .parent()
             .unwrap()
             .join(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
-        let add_out = std::process::Command::new("git")
+        let add_out = crate::bounded_process::Command::new("git")
             .args([
                 "worktree",
                 "add",
@@ -5723,8 +5723,8 @@ mod tests {
 
         // The owner's commit on main in the primary checkout must now succeed.
         std::fs::write(repo.join("post-fix-change.txt"), "y").unwrap();
-        std::process::Command::new("git").args(["add", "."]).current_dir(repo).output().unwrap();
-        let main_commit = std::process::Command::new("git")
+        crate::bounded_process::Command::new("git").args(["add", "."]).current_dir(repo).output().unwrap();
+        let main_commit = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "owner commit after legacy guard cleanup"])
             .current_dir(repo)
             .output()
@@ -5735,7 +5735,7 @@ mod tests {
             String::from_utf8_lossy(&main_commit.stderr)
         );
 
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
             .current_dir(repo)
             .output();
@@ -5777,7 +5777,7 @@ mod tests {
             .parent()
             .unwrap()
             .join(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
-        let add_out = std::process::Command::new("git")
+        let add_out = crate::bounded_process::Command::new("git")
             .args([
                 "worktree",
                 "add",
@@ -5811,8 +5811,8 @@ mod tests {
         // The owner's commit on main must succeed (the remaining project
         // hook here is a no-op `echo`, so nothing else blocks it).
         std::fs::write(repo.join("post-fix-change.txt"), "z").unwrap();
-        std::process::Command::new("git").args(["add", "."]).current_dir(repo).output().unwrap();
-        let main_commit = std::process::Command::new("git")
+        crate::bounded_process::Command::new("git").args(["add", "."]).current_dir(repo).output().unwrap();
+        let main_commit = crate::bounded_process::Command::new("git")
             .args(["commit", "-m", "owner commit after chained legacy guard cleanup"])
             .current_dir(repo)
             .output()
@@ -5823,7 +5823,7 @@ mod tests {
             String::from_utf8_lossy(&main_commit.stderr)
         );
 
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["worktree", "remove", "--force", &wt_path.to_string_lossy()])
             .current_dir(repo)
             .output();

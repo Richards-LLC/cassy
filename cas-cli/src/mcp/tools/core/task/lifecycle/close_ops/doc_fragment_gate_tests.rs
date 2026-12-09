@@ -26,7 +26,7 @@ fn park_names_every_missing_doc_fragment_cas_3cf7() {
         let repo = tempfile::tempdir().unwrap();
         let cas_root = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };

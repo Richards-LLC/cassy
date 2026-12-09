@@ -1,0 +1,78 @@
+# Shrink-only staged migration debt for cas-0009. Do not add paths or increase
+# counts. Each count covers production native Command::new sites, excluding
+# cfg(test), test harnesses and build-time tool invocations. cas-cli has zero.
+# These lower-level crates cannot import cas-cli's counted builder; moving the
+# shared construction seam down the dependency graph is the next stage.
+version = 1
+
+[[site]]
+path = "crates/cas-claude/src/lib.rs"
+functions = ["spawn"]
+remaining = 1
+reason = "Independent Claude SDK launcher; lower-level dependency."
+
+[[site]]
+path = "crates/cas-factory/src/director.rs"
+functions = ["get_git_changes"]
+remaining = 2
+reason = "Independent director Git probes; lower-level dependency."
+
+[[site]]
+path = "crates/cas-factory/src/probe.rs"
+functions = ["codex_binary_present"]
+remaining = 1
+reason = "Independent Codex capability probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-mcp-proxy/src/lib.rs"
+functions = ["connect_server"]
+remaining = 1
+reason = "rmcp owns the upstream transport's native process builder."
+
+[[site]]
+path = "crates/cas-mux/src/backend/skill_catalog.rs"
+functions = ["git_lines"]
+remaining = 1
+reason = "Mux skill catalog Git probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-mux/src/worker_sandbox.rs"
+functions = ["git_paths"]
+remaining = 1
+reason = "Mux sandbox Git probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-pty/src/claude_binary.rs"
+functions = ["probe_version"]
+remaining = 1
+reason = "PTY Claude version probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-pty/src/codex_hook_warning.rs"
+functions = ["probe_in"]
+remaining = 1
+reason = "PTY hook compatibility probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-pty/src/codex_trust.rs"
+functions = ["main_hooks_at"]
+remaining = 1
+reason = "PTY trust Git probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-pty/src/pty.rs"
+functions = ["materialize_worker_startup_brief", "claude_supports_flag"]
+remaining = 2
+reason = "PTY Git exclusion and harness help probes; lower-level dependency."
+
+[[site]]
+path = "crates/cas-pty/src/store_isolation.rs"
+functions = ["isolation_available"]
+remaining = 1
+reason = "PTY bubblewrap capability probe; lower-level dependency."
+
+[[site]]
+path = "crates/cas-types/src/skill.rs"
+functions = ["validate"]
+remaining = 1
+reason = "Skill validation shell command; lower-level dependency."

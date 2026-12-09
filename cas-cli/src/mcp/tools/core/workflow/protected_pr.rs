@@ -1,7 +1,7 @@
 //! Route a confirmed default-branch merge queue through an exact-source PR.
 use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use cas_types::Task;

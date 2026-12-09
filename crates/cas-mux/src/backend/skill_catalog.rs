@@ -223,6 +223,7 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 fn git_lines(cwd: &Path, args: &[&str]) -> Vec<String> {
     Command::new("git")
         .arg("-C")

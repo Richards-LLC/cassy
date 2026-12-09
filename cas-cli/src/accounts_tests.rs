@@ -384,7 +384,7 @@ fn cas_e1f4_qa_f02_restore_is_byte_for_byte_on_every_path() {
     let h = home.path();
     let before = snapshot(h);
     let applied = apply(&plan(Provider::Claude, h).unwrap(), h, "20261016T170001Z").unwrap();
-    assert!(std::process::Command::new("bash").arg(&applied.restore).status().unwrap().success());
+    assert!(crate::bounded_process::Command::new("bash").arg(&applied.restore).status().unwrap().success());
     assert_eq!(snapshot(h), before);
 
     // ... and the rename path: ~/.claude holds a unique login, and its own
@@ -416,7 +416,7 @@ fn cas_e1f4_qa_f02_restore_is_byte_for_byte_on_every_path() {
     );
     // pin: the renamed account keeps its own credentials.
     assert_eq!(std::fs::read_to_string(renamed.join(".credentials.json")).unwrap(), "CRED-default");
-    assert!(std::process::Command::new("bash").arg(&applied.restore).status().unwrap().success());
+    assert!(crate::bounded_process::Command::new("bash").arg(&applied.restore).status().unwrap().success());
     assert_eq!(snapshot(h), before, "every login file comes back byte for byte");
 }
 

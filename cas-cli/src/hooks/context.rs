@@ -12,7 +12,7 @@
 //!
 //! The core logic lives in `cas-core::hooks::context`.
 
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::{Arc, Mutex};
 
 use cas_code::{CodeSymbol, SymbolKind};

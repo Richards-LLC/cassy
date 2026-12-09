@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -2722,7 +2722,6 @@ fn detached_log_path() -> Option<PathBuf> { None }
 #[cfg(unix)]
 fn spawn_detached(mut command: Command) -> std::io::Result<std::process::Child> {
     use std::os::fd::AsFd;
-    use std::os::unix::process::CommandExt;
     let log = std::io::stdout().as_fd().try_clone_to_owned()?;
     command
         .stdin(std::process::Stdio::null())
@@ -3206,7 +3205,6 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
     #[cfg(unix)]
@@ -6166,7 +6164,7 @@ PY"#);
         let launch = |name: &str| {
             let log = root.join(format!("{name}.log"));
             let output = std::fs::File::create(&log).unwrap();
-            let status = std::process::Command::new(&exe)
+            let status = crate::bounded_process::Command::new(&exe)
                 .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
                 .current_dir(root.join("worktrees").join(name))
                 .env("CAS_FA0F_CHILD", "launch").env("CAS_FA0F_ROOT", &root).env("CAS_FA0F_SHIM", &shim)

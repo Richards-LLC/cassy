@@ -1,6 +1,6 @@
 //! cas-cfa5: a worker whose only commit merges main into the epic.
 use super::*;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let status = Command::new("git")

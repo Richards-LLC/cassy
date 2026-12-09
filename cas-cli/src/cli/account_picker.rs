@@ -23,7 +23,7 @@ pub(crate) use crate::account_registry::LoginState;
 /// Bound provider status subprocesses and reap a wedged child. Probes capture
 /// both streams so provider diagnostics cannot pollute `accounts list --json`.
 pub(crate) fn probe_output(
-    mut command: std::process::Command,
+    mut command: crate::bounded_process::Command,
     timeout: std::time::Duration,
 ) -> Option<std::process::Output> {
     use std::process::Stdio;

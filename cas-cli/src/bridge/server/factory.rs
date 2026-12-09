@@ -7,7 +7,8 @@ pub(crate) fn handle_factory_start(
     start: StartFactoryRequest,
     cors_allow_origin: Option<&str>,
 ) -> Result<tiny_http::Response<std::io::Cursor<Vec<u8>>>> {
-    use std::process::{Command, Stdio};
+    use crate::bounded_process::Command;
+    use std::process::Stdio;
 
     let project_dir = std::path::PathBuf::from(start.project_dir.clone());
     if !project_dir.exists() || !project_dir.is_dir() {

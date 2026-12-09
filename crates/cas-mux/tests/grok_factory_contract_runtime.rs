@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Live conformance probe for the Grok Build factory launch contract.
 //!
 //! This uses the real `PtyConfig::grok` production path, a real Grok CLI, a

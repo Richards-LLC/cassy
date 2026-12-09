@@ -2867,7 +2867,7 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     let repo = temp.path().join("checkout");
     std::fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"])
             .args(args).current_dir(&repo).output().unwrap();
         assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));

@@ -2,7 +2,8 @@
 //! checks live here, at the request, so a refusal reaches the worker at once;
 //! [`crate::factory_candidate_queue`] builds what passes.
 
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 
 use super::factory_ops::{WorkerClonePathResolve, resolve_worker_clone_path};
 use crate::factory_candidate_queue::{self as queue, CandidateRequest, Enqueued};

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use cas_store::{NotificationPriority, PromptQueueStore};
@@ -4502,7 +4502,7 @@ Etag: %s
 
     fn git(repo: &std::path::Path, args: &[&str]) {
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(repo)
                 .status()
@@ -4514,7 +4514,7 @@ Etag: %s
     }
 
     fn git_output(repo: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .output()

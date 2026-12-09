@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! cas-28a49 (GH #97): a Codex pane must pre-trust its working directory
 //! *before* the process is launched.
 //!

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Simple test TUI for e2e testing
 //!
 //! A minimal ratatui-based TUI application that responds to keyboard input,

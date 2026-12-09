@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Safe Rust wrapper for libghostty-vt terminal emulation
 //!
 //! This crate provides a safe, ergonomic API for Ghostty's terminal emulation

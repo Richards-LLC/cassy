@@ -5,6 +5,9 @@
 //! This crate provides unified task tracking, memory management, rules, and skills
 //! for AI coding agents.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 // Build-time enforcement of the panic=unwind invariant the MCP tool
 // dispatch panic catcher depends on. The `not(test)` exemption exists
 // because Rust forces panic=unwind when compiling the lib under
@@ -19,6 +22,12 @@ compile_error!(
      crash on the first handler panic with no server-side trace. Remove \
      `panic = \"abort\"` from the build profile."
 );
+
+/// Wire the library's PTY launches into the CLI process's footprint counter.
+#[doc(hidden)]
+pub fn init_process_accounting() {
+    cas_pty::register_spawn_observer(footprint_watchdog::note_spawn);
+}
 
 // Core modules
 pub(crate) mod account_lifecycle;
@@ -277,7 +286,8 @@ pub(crate) mod test_support {
 
     #[test]
     fn nested_test_env_guard_panics_instead_of_deadlocking() {
-        use std::process::{Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::Stdio;
         use std::time::{Duration, Instant};
 
         let mut child = Command::new(std::env::current_exe().expect("current test binary"))
@@ -469,7 +479,7 @@ pub(crate) mod test_support {
         );
         let gh = std::env::var_os("CAS_GH_BIN").expect("guard must pin gh away from the host");
         assert!(
-            std::process::Command::new(gh)
+            crate::bounded_process::Command::new(gh)
                 .arg("--version")
                 .output()
                 .is_err(),

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};

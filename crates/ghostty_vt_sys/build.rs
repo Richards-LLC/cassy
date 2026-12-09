@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "build-time tool invocation, outside the Cassy runtime")]
 //! Build script for ghostty_vt_sys
 //!
 //! This script:

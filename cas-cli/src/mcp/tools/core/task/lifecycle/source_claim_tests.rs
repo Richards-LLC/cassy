@@ -28,7 +28,7 @@ async fn source_claim_fixture() -> (
     CasCore,
     crate::types::Agent,
 ) {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use wiremock::matchers::{method, path_regex};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

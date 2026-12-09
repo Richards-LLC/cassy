@@ -35,7 +35,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 
 mod docker;
 use docker::DockerRun;
@@ -508,7 +509,6 @@ fn start_inner(
     // wrappers and nested watchers without signalling the worker.
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         // SAFETY: `setsid` between fork and exec. The freshly forked child has
         // a distinct pid and is not a process-group leader, so this is safe
         // and async-signal-safe on Linux and macOS.

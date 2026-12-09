@@ -1556,7 +1556,7 @@ mod tests {
             #[cfg(feature = "mcp-proxy")] None);
         let ready = || tools_listed(&root, "factory-test", "worker-test", pid_alive);
         let spawn_front = || {
-            tokio::process::Command::new("/bin/cat").stdin(Stdio::piped())
+            crate::bounded_process::AsyncCommand::new("/bin/cat").stdin(Stdio::piped())
                 .stdout(Stdio::null()).kill_on_drop(true).spawn().unwrap()
         };
         let connect = async || {
@@ -1993,7 +1993,7 @@ mod tests {
         env.set("CAS_FACTORY_BUILD_GUARD", "off");
         let temp = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args)
+            let output = crate::bounded_process::Command::new("git").args(args)
                 .current_dir(temp.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
@@ -2556,7 +2556,7 @@ mod tests {
         std::fs::write(root.join("config.toml"),
             "[project]\ncanonical_id='batch-response'\n[qa]\nmode='batch'\n").unwrap();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").args(args).current_dir(repo)
+            let out = crate::bounded_process::Command::new("git").args(args).current_dir(repo)
                 .env("GIT_AUTHOR_NAME", "implementer").env("GIT_AUTHOR_EMAIL", "impl@example.test")
                 .env("GIT_COMMITTER_NAME", "implementer").env("GIT_COMMITTER_EMAIL", "impl@example.test")
                 .env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -2922,7 +2922,7 @@ mod tests {
 
         tasks.add(&crate::types::Task::new("cas-crash".into(), "backend exit".into())).unwrap();
         let crash_root = root.clone();
-        let child = tokio::task::spawn_blocking(move || std::process::Command::new(std::env::current_exe().unwrap())
+        let child = tokio::task::spawn_blocking(move || crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "mcp::tools::service::server_handler::tests::late_close_continuation_loss_cas_eeda", "--nocapture"])
             .env("CAS_EEDA_CRASH_ROOT", crash_root).output().unwrap()).await.unwrap();
         assert!(child.status.success(), "{child:?}");

@@ -154,7 +154,7 @@ async fn retained_worker_work_is_visible_after_session_shutdown_cas_7772d() {
     env.set("CAS_ROOT", &root);
     env.set("CAS_FACTORY_SESSION", "new-session");
     let git = |path: &std::path::Path, args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(path)
             .env("GIT_AUTHOR_NAME", "CAS Test")
@@ -740,7 +740,7 @@ async fn recovery_guidance_pending_close_uses_registered_supervisor_verification
 async fn recover_dead_worker_branch_uses_successor_authority_cas_790e() {
     use crate::types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     fn git(root: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .arg("-C")
@@ -991,7 +991,7 @@ async fn tool_defaults_bound_output_and_full_flags_recover_detail_cas_06b1() {
     env.remove("CAS_FACTORY_SESSION");
     let (dir, service) = service("codex", AgentRole::Supervisor);
     for args in [vec!["init", "-q", "-b", "main"], vec!["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "--allow-empty", "-m", "fixture"]] {
-        assert!(std::process::Command::new("git").args(args).current_dir(dir.path()).status().unwrap().success());
+        assert!(crate::bounded_process::Command::new("git").args(args).current_dir(dir.path()).status().unwrap().success());
     }
     let tasks = service.inner.open_task_store().unwrap();
     let agents = service.inner.open_agent_store().unwrap();

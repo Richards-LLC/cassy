@@ -1,7 +1,7 @@
 //! Final minified delivery snapshots and their preceding history (cas-5f0b).
 use super::*;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 const DIST: &str = "hub-web/dist/app.js";
 

@@ -471,7 +471,7 @@ mod tests {
         stub("factory/daring-kestrel-83");
         env.set(crate::qa_pass::github_gate::GH_BIN_ENV, &gh);
         let git = |args: &[&str]| assert!(
-            std::process::Command::new("git").args(args).current_dir(temp.path()).status().unwrap().success());
+            crate::bounded_process::Command::new("git").args(args).current_dir(temp.path()).status().unwrap().success());
         git(&["init", "-q"]);
         git(&["remote", "add", "origin", "https://github.com/acme/cassy.git"]);
         let merge = |command: &str, owner: &dyn Fn(&str) -> Option<String>| github_merge_refusal_with_owner(

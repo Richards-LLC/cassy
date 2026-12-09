@@ -1288,7 +1288,7 @@ mod tests {
         let worker = temp.path().join("worker");
         std::fs::create_dir(&main).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")
                 .arg("-C")
@@ -1344,7 +1344,7 @@ mod tests {
     fn git_toplevel_wins_over_nested_cas_directory() {
         let _env = TestEnvGuard::with_optional_vars(&[("CAS_ROOT", None)]);
         let temp = TempDir::new().unwrap();
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(temp.path())
             .output()
@@ -1367,7 +1367,7 @@ mod tests {
         let parent_store = init_cas_dir(temp.path()).unwrap();
         let repo = temp.path().join("child");
         std::fs::create_dir_all(repo.join("src")).unwrap();
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(&repo)
             .output()
@@ -1405,7 +1405,7 @@ mod tests {
         let cas_dir = init_cas_dir(temp.path()).unwrap();
         let nested_repo = cas_dir.join("worktrees/worker/nested");
         std::fs::create_dir_all(&nested_repo).unwrap();
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(&nested_repo)
             .output()
@@ -1424,7 +1424,7 @@ mod tests {
         init_cas_dir(temp.path()).unwrap();
         let parent = temp.path().join("parent");
         std::fs::create_dir_all(&parent).unwrap();
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(&parent)
             .output()

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Integration smoke test: Claude supervisor spawns Codex workers.
 //!
 //! Covers two spawn paths end-to-end (no real PTYs, config-only):

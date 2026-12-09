@@ -732,7 +732,7 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn stale_worker_with_exited_tracked_pid_is_reaped() {
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::bounded_process::Command::new("sleep")
             .arg("0")
             .spawn()
             .expect("spawn short-lived process");
@@ -752,7 +752,7 @@ mod tests {
     #[test]
     fn maintenance_keeps_named_account_codex_worker_with_live_env_identity() {
         use crate::store::{init_cas_dir, open_agent_store};
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let temp = tempfile::tempdir().expect("temp CAS root");
         let cas_root = init_cas_dir(temp.path()).expect("initialize CAS root");

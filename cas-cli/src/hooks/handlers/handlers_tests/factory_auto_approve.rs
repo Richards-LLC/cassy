@@ -556,12 +556,12 @@ fn worker_cd_primary_checkout_git_add_commit_is_denied_with_resolved_cas_root() 
     let worktree = tempfile::tempdir().expect("worker worktree");
     let primary = tempfile::tempdir().expect("primary checkout");
     std::fs::create_dir_all(primary.path().join("scripts")).expect("primary scripts");
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(primary.path())
         .output()
         .expect("initialize primary checkout");
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["switch", "-c", "factory/registered-git-worker"])
         .current_dir(primary.path())
         .output()
@@ -604,7 +604,7 @@ fn resolved_primary_checkout_git_fixture()
     let primary = tempfile::tempdir().expect("primary checkout");
     std::fs::create_dir_all(primary.path().join("scripts")).expect("primary scripts");
 
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["init", "-b", "main"])
         .current_dir(primary.path())
         .output()
@@ -614,7 +614,7 @@ fn resolved_primary_checkout_git_fixture()
         "git init failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["switch", "-c", "factory/registered-git-worker"])
         .current_dir(primary.path())
         .output()

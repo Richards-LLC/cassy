@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::OnceLock;
 
 /// Factory supervisor guide - embedded at compile time (source of truth)
@@ -5560,7 +5560,7 @@ fn role_guidance(guide: &str) -> String {
 mod tests {
     use crate::builtins::*;
     use cas_factory::{embedded_registry, render_route_table, render_spawn_recipes};
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
 
     /// cas-3199: personal dirs outrank project skills everywhere, so syncing

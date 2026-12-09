@@ -116,7 +116,7 @@ pub fn detect_codemap_structural_changes(cas_root: &Path, input: &HookInput) {
 /// Returns None on git command failure.
 fn get_structural_changes(commit_hash: &str) -> Option<Vec<CodemapChange>> {
     // Use the specific commit to diff against its parent
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args([
             "diff-tree",
             "--name-status",
@@ -130,7 +130,7 @@ fn get_structural_changes(commit_hash: &str) -> Option<Vec<CodemapChange>> {
 
     if !output.status.success() {
         // Fallback for initial commit (no parent)
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args([
                 "diff-tree",
                 "--name-status",
@@ -411,7 +411,7 @@ fn staleness_from_changes(changes: Vec<CodemapChange>) -> CodemapStaleness {
 ///
 /// Returns None if CODEMAP.md has never been committed or git fails.
 fn get_codemap_last_commit(project_root: &Path, evaluation_ref: &str) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args([
             "log",
             "-1",
@@ -482,7 +482,7 @@ fn query_structural_history(
     project_root: &Path,
     revision_selector: &str,
 ) -> Option<Vec<CodemapChange>> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args([
             "log",
             revision_selector,
@@ -837,7 +837,7 @@ mod tests {
     #[test]
     fn test_codemap_freshness_ignores_files_added_in_codemap_commit() {
         use std::fs;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let dir = tempfile::tempdir().unwrap();
         let project_root = dir.path();
@@ -875,7 +875,7 @@ mod tests {
     #[test]
     fn test_codemap_freshness_detects_file_added_after_codemap_commit() {
         use std::fs;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let dir = tempfile::tempdir().unwrap();
         let project_root = dir.path();
@@ -933,7 +933,7 @@ mod tests {
         }
         use crate::store::{SqliteTaskStore, TaskStore};
         use crate::types::{Task, TaskStatus, WorkTarget};
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let fixture = tempfile::tempdir().unwrap();
@@ -1047,7 +1047,7 @@ mod tests {
     #[test]
     fn test_codemap_freshness_prefers_fresh_origin_default_over_stale_checkout() {
         use std::fs;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let dir = tempfile::tempdir().unwrap();
         let project_root = dir.path();

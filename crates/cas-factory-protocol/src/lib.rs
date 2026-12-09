@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Protocol types for CAS Factory client-server communication.
 //!
 //! This crate defines the message types and codec for WebSocket communication

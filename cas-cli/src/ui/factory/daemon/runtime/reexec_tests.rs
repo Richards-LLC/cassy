@@ -74,7 +74,7 @@ async fn reexec_names_timed_out_cleanup_without_releasing_name_cas_624d2() {
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     let repo = root.parent().unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args).current_dir(repo).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     };
@@ -334,7 +334,7 @@ fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
             if fail_adopt { "export CAS_REEXEC_TEST_PANIC=1" } else { ":" }, quote(executable.to_str().unwrap()))).unwrap();
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
         let log = std::fs::File::create(project.join("child.log")).unwrap();
-        let mut child = std::process::Command::new(&executable)
+        let mut child = crate::bounded_process::Command::new(&executable)
             .args(["--exact", EXEC_TEST, "--nocapture"])
             .env("CAS_REEXEC_TEST_ROOT", &root)
             .env("CAS_REEXEC_TEST_BINARY", &wrapper)

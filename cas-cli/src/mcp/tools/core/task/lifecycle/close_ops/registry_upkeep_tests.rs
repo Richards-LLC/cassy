@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::RegistryEnforcement;
 use cas_store::TaskStore;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 struct Fixture {
     repo: tempfile::TempDir,

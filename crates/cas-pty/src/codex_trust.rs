@@ -774,6 +774,7 @@ fn ensure_main_hooks_current(
     ))
 }
 
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 fn main_hooks_at(main: &Path, rev: &str) -> Option<String> {
     let output = std::process::Command::new("git")
         .arg("-C")

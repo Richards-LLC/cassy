@@ -930,7 +930,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         git(&["init", "-b", "main"]);

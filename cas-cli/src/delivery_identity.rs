@@ -13,7 +13,8 @@ use crate::mcp::tools::core::task::lifecycle::close_ops::freshest_target_ref;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use crate::bounded_process::Command;
+use std::process::Output;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 pub(crate) enum ContentBoundary {

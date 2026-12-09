@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "test-driver tooling, outside the Cassy runtime")]
 //! PTY Runner - Spawns terminal applications in a pseudo-terminal
 //!
 //! Provides deterministic terminal execution with configurable:

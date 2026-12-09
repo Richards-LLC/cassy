@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Live conformance probe for the Antigravity (`agy`) factory launch contract
 //! (cas-82ca, EPIC cas-1314).
 //!

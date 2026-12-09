@@ -23340,6 +23340,30 @@ mod gh_1153_idle_pty_delivery_tests {
 
         // cas-badb: every nudge lands only as echo until they run out.
         drain_for(&mut daemon, Duration::from_millis(800)).await;
+
+        // cas-765e: a repeat with nothing changed since that nudge types
+        // nothing; it is one inbox-only state row, not a second wake.
+        let nudged_at = report.wake_attempt_at;
+        daemon.normal_delivery_probes.get_mut(&row).unwrap().next_check_at =
+            Instant::now().checked_sub(Duration::from_secs(1));
+        daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
+        let report = queue.message_delivery_report(row).unwrap().unwrap();
+        assert_eq!(report.wake_attempt_at, nudged_at, "an unchanged repeat types no second nudge");
+        let unchanged: Vec<_> = queue
+            .peek_all(30)
+            .unwrap()
+            .into_iter()
+            .filter(|queued| queued.source == "delivery-watchdog-unchanged")
+            .collect();
+        assert_eq!(unchanged.len(), 1, "the repeat is recorded as state");
+        assert_eq!(unchanged[0].target, WORKER);
+        assert_eq!(
+            queue.queued_prompt(unchanged[0].id).unwrap().unwrap().kind.as_deref(),
+            Some("state"),
+            "inbox-only: it must not wake the recipient"
+        );
+        assert_eq!(daemon.normal_delivery_probes.get(&row).unwrap().nudges, 2);
+
         let probe = daemon.normal_delivery_probes.get_mut(&row).unwrap();
         probe.nudges = super::NORMAL_DELIVERY_MAX_NUDGES;
         probe.next_check_at = Instant::now().checked_sub(Duration::from_secs(1));

@@ -1,3 +1,0 @@
-### Changed — Verification
-
-- **The pre-merge verifier checks only whether the work is done, correct and safe** — Was: every verifier run also reviewed style, design, simplicity, plan fit and ruling fit, and its reject rules contradicted each other, so most rejections were later overturned. Now: it checks each acceptance criterion and rejects only for a correctness or safety defect it can reproduce. Evidence that only a release can produce is deferred to the owner the task names, with no supervisor question. Quality review runs once per release batch, as advice that never blocks. `cas config set verification.criteria_only false` (operator only) restores the full review.

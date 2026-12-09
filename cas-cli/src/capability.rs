@@ -28,6 +28,7 @@ const CLAUDE_AUTH_PROBE_INTERVAL_MS: u64 = 60_000;
 const CLAUDE_ENDPOINT: &str = "https://api.anthropic.com";
 const CODEX_ENDPOINT: &str = "https://api.openai.com";
 const GROK_ENDPOINT: &str = "https://api.x.ai";
+const ANTIGRAVITY_ENDPOINT: &str = "https://cloudcode-pa.googleapis.com";
 
 /// The binary observation already collected by doctor/preflight. Keeping it
 /// separate from auth evidence lets a timeout remain Unknown rather than
@@ -76,6 +77,7 @@ pub fn harness_route_identity(
         Harness::ClaudeCode => ("anthropic", CLAUDE_ENDPOINT),
         Harness::CodexCli => ("openai", CODEX_ENDPOINT),
         Harness::GrokBuild => ("xai", GROK_ENDPOINT),
+        Harness::AntigravityCli => ("google", ANTIGRAVITY_ENDPOINT),
         Harness::OpenCode => (
             crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_PROVIDER,
             crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_ENDPOINT,
@@ -128,6 +130,7 @@ pub(crate) fn probe_harness(
             Harness::GrokBuild => {
                 probe_grok_auth_and_pin(account_dir, receipt, binary, now_ms, deadline)
             }
+            Harness::AntigravityCli => probe_agy_auth(now_ms, deadline),
             Harness::OpenCode => {
                 let (_, evidence) = probe_key_presence(
                     identity.clone(),
@@ -757,6 +760,49 @@ fn probe_grok_auth_and_pin(
     }
 }
 
+/// Antigravity has no `auth status` command; `agy usage --json` is the
+/// read-only call that refuses a signed-out CLI with "Please sign in".
+fn probe_agy_auth(now_ms: u64, deadline: Deadline) -> CapabilityEvidence {
+    let mut command = Command::new("agy");
+    command.args(["usage", "--json"]);
+    match run_command(&mut command, deadline, AUTH_PROBE_TIMEOUT) {
+        Ok(output) if output.status.success() => {
+            available(now_ms, "Antigravity reports account usage, so it is signed in")
+        }
+        Ok(output) => {
+            let text = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .to_ascii_lowercase();
+            if text.contains("sign in") {
+                unavailable(
+                    now_ms,
+                    "Antigravity is not signed in",
+                    "Launch `agy` once and sign in, then rerun doctor.",
+                )
+            } else {
+                unknown(
+                    now_ms,
+                    "Antigravity usage returned an unrecognized failure",
+                    "Retry doctor; a transient provider failure is not an unavailable account.",
+                )
+            }
+        }
+        Err(BoundedCommandError::Io) => unknown(
+            now_ms,
+            "Antigravity usage could not be read",
+            "Retry doctor after confirming the Antigravity CLI is healthy.",
+        ),
+        Err(BoundedCommandError::TimedOut) => unknown(
+            now_ms,
+            "Antigravity usage probe timed out",
+            "Retry doctor; a transient provider failure is not an unavailable account.",
+        ),
+    }
+}
+
 fn available(now_ms: u64, reason: impl Into<String>) -> CapabilityEvidence {
     CapabilityEvidence::new(CapabilityAvailability::Available, now_ms).with_reason(reason)
 }
@@ -786,6 +832,9 @@ fn enable_path(harness: Harness) -> String {
         Harness::ClaudeCode => "Run `claude login`, then rerun doctor.".to_string(),
         Harness::CodexCli => "Run `codex login`, then rerun doctor.".to_string(),
         Harness::GrokBuild => "Sign in to Grok Build, then rerun doctor.".to_string(),
+        Harness::AntigravityCli => {
+            "Launch `agy` once and sign in, then rerun doctor.".to_string()
+        }
         Harness::OpenCode => format!(
             "Set {}, then rerun doctor.",
             crate::opencode_preflight::QWENCLOUD_TOKEN_PLAN_API_KEY_ENV
@@ -798,6 +847,7 @@ fn harness_name(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "claude",
         Harness::CodexCli => "codex",
         Harness::GrokBuild => "grok",
+        Harness::AntigravityCli => "agy",
         Harness::OpenCode => "opencode",
     }
 }

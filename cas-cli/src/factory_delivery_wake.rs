@@ -479,9 +479,9 @@ pub(crate) fn wake_green_unmerged(root: &Path, session: &str, runs: &[ci_watch::
             continue;
         }
         let Ok((project, _)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
-        let Some((branch, tip)) = close_ops::parked_push::published_tip(&project, &task)
-            .filter(|(_, tip)| task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()))
-        else { continue };
+        // The published tip, not the anchor: a push `follow_parked_pushes` refuses
+        // to adopt leaves the anchor behind, and its green tip still wants a merge.
+        let Some((branch, tip)) = close_ops::parked_push::published_tip(&project, &task) else { continue };
         let Some(green_at) = runs.iter()
             .filter(|run| run.name == "CI" && run.event == "push" && run.head_branch == branch && run.head_sha == tip)
             .max_by_key(|run| (run.id, run.run_attempt))

@@ -21,7 +21,8 @@ pub fn handle_post_tool_use(
     // the mail, so they are reserved inside Claude Code's hook cap.
     let reserved = lessons.as_deref().map_or(0, |lessons| lessons.chars().count() + 1)
         + post_tool_context(&output).map_or(0, |warning| warning.chars().count() + 1);
-    let fallback = cas_root.and_then(|root| {
+    // agy renders no PostToolUse context, so its mail waits for the turn-start hook.
+    let fallback = cas_root.filter(|_| !crate::hooks::is_agy_hook()).and_then(|root| {
         crate::hooks::turn_context::fallback_context_within(root, input, reserved)
     });
     let context = match (lessons, fallback) {

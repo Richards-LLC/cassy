@@ -785,7 +785,11 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
 /// (cas-2c0b8). A `gh` an agent's shell runs directly is not Cassy's and is
 /// not counted.
 pub(crate) fn by_agent(usage: &Usage) -> String {
-    let shown: Vec<String> = usage.agents.iter().take(8).map(|(agent, n)| format!("{agent} {n}")).collect();
+    const SHOWN: usize = 8;
+    let mut shown: Vec<String> = usage.agents.iter().take(SHOWN).map(|(agent, n)| format!("{agent} {n}")).collect();
+    if usage.agents.len() > SHOWN {
+        shown.push(format!("+{} more", usage.agents.len() - SHOWN));
+    }
     format!("by agent: {}", if shown.is_empty() { "none".to_string() } else { shown.join(", ") })
 }
 

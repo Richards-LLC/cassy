@@ -1768,8 +1768,16 @@ fn target_correction_note(task: &Task) -> Option<(DateTime<Utc>, &str)> {
     cas_store::task_note_markers::note_blocks(&task.notes).into_iter().rev().find_map(|block| {
         let (at, event) = lifecycle_audit_note(block)?;
         let decision = event.strip_prefix(audit::PROOF_SCOPE_FIX)?;
-        decision.ends_with(&ending).then_some((at, block.trim()))
+        decision.ends_with(&ending).then_some((exact_correction_time(decision).unwrap_or(at), block.trim()))
     })
+}
+
+/// A note's own stamp has minute precision; new corrections also record their
+/// exact instant. Older notes have no marker and keep the minute stamp.
+fn exact_correction_time(decision: &str) -> Option<DateTime<Utc>> {
+    let (_, reason) = decision.split_once("): ")?;
+    let (stamp, _) = reason.strip_prefix(audit::PROOF_SCOPE_FIX_AT)?.split_once(']')?;
+    Some(DateTime::parse_from_rfc3339(stamp).ok()?.with_timezone(&Utc))
 }
 
 pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Task> {
@@ -1857,6 +1865,11 @@ pub(crate) struct TaskLifecycleConflict {
     pub(crate) reason: String,
 }
 
+/// The peer park a lifecycle conflict can restore on an Open local row.
+pub(crate) fn peer_park_projection(local: &Task, peer: &Task) -> Option<Task> {
+    parked_retarget_projection(local, peer).or_else(|| receipted_park_projection(local, peer))
+}
+
 /// A receiver's later bookkeeping clock cannot hide a completed peer park
 /// for the exact execution already recorded here. This imports no approval
 /// or publication authority; merge admission still checks the pushed tip.
@@ -1881,11 +1894,16 @@ fn receipted_park_projection(local: &Task, remote: &Task) -> Option<Task> {
     { return None; }
     // A recorded start names the exact execution this park must belong to.
     // A task with no declared target never records one, so there is nothing
-    // further to compare for it.
+    // further to compare for it. A park may name the start's target or the
+    // receiver's current one: after a proof-scope retarget the start still
+    // names the target the worker began on.
     if let Some(start) = local.deliverables.factory_branch_start.as_ref()
         && (local.assignee.as_deref() != Some(start.assignee.as_str())
-            || remote.deliverables.work_target.as_ref() != Some(&start.work_target)
-            || branch != start.branch)
+            || branch != start.branch
+            || remote.deliverables.work_target.as_ref().is_none_or(|target| {
+                *target != start.work_target
+                    && local.deliverables.work_target.as_ref() != Some(target)
+            }))
     { return None; }
     // Open is still a review decision. A builder which acknowledged this
     // owner's exact request_changes and then parked that cycle can supersede

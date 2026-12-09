@@ -54,6 +54,10 @@ fn write_config(cas_root: &Path, gateway: &str) {
 
 /// A loopback hub that answers its model listing 200 only for `KEY`.
 fn hub() -> String {
+    hub_serving(r#"{"data":[{"id":"gpt-6.1-sol","object":"model"}]}"#)
+}
+
+fn hub_serving(body: &'static str) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -70,7 +74,6 @@ fn hub() -> String {
             let ok = request.starts_with("get /v1/models ")
                 && request.contains(&format!("authorization: bearer {}", KEY.to_ascii_lowercase()));
             let status = if ok { "200 OK" } else { "401 Unauthorized" };
-            let body = r#"{"data":[{"id":"gpt-6.1-sol","object":"model"}]}"#;
             let _ = stream.write_all(
                 format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
             );
@@ -192,6 +195,43 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
             assert_eq!(without_transport(&fallback), direct, "{cli:?}: fallback must keep the native launch");
         }
     }
+}
+
+/// agy has no Google sign-in under the hub, and its catalogue there is the hub's whole
+/// listing, so an unpinned launch must land on a Gemini model; a hub with none is not
+/// an agy route.
+#[test]
+fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_has_none() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let key = key_file(temp.path(), "client.key", KEY, 0o600);
+    let route = |hub: String, model: Option<&str>| {
+        write_config(&cas_root, &format!("enabled = true\nendpoint = \"{hub}\"\nkey_file = \"{}\"\n", key.display()));
+        let mut config = PtyConfig::agy(
+            "gw-probe", "worker", temp.path().to_path_buf(), Some(&cas_root), Some("sup"), None, model, None, None,
+        );
+        apply(&mut config, Some(&cas_root), "gw-probe");
+        config
+    };
+    let model_args = |config: &PtyConfig| -> Vec<String> {
+        config.args.windows(2).filter(|pair| pair[0] == "--model").map(|pair| pair[1].clone()).collect()
+    };
+    let gemini = r#"{"data":[{"id":"gpt-6.1-sol"},{"id":"gemini-3.1-flash-image"},{"id":"gemini-3-flash"}]}"#;
+
+    let endpoint = hub_serving(gemini);
+    let routed = route(endpoint.clone(), None);
+    let env = |key: &str| routed.env.iter().rev().find_map(|(k, v)| (k == key).then_some(v.as_str()));
+    assert_eq!(transport(&routed), Some("gateway"));
+    assert_eq!(env("AGY_LLM_GATEWAY_URL"), Some(endpoint.as_str()));
+    assert_eq!(env(GATEWAY_KEY_FILE_ENV), Some(key.to_str().unwrap()));
+    assert_eq!(model_args(&routed), ["gemini-3-flash"], "not the image model, not gpt");
+    assert!(!routed.env.iter().any(|(_, v)| v.contains(KEY)) && !routed.args.iter().any(|a| a.contains(KEY)));
+    assert_eq!(model_args(&route(hub_serving(gemini), Some("gemini-3.8-flash-tiered"))), ["gemini-3.8-flash-tiered"]);
+
+    let direct = route(hub(), None);
+    assert!(transport(&direct).unwrap().starts_with("direct"), "{:?}", transport(&direct));
+    assert!(!direct.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL") && model_args(&direct).is_empty());
 }
 
 #[test]

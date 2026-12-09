@@ -1245,7 +1245,8 @@ fn handle_pre_tool_use_checked(
                         " Use `{assignment}` and write under `\"$ARTIFACT_DIR\"`."
                     ));
                 }
-                let reason = crate::gates::tag("H-29", reason);
+                // cas-6eef: the refusal stays two lines, so the code rides the second.
+                let reason = crate::gates::tag("H-29", reason).replacen("\n\n[H-29]", " [H-29]", 1);
                 if !shadowed_by_sandbox(input, tool_name, Some(cas_root), &reason) {
                     return Ok(HookOutput::with_pre_tool_permission("deny", &reason));
                 }
@@ -7986,7 +7987,7 @@ fn log_write_root_uses(cas_root: &Path, input: &HookInput, uses: &[WriteRootUse]
 
 /// The workspace contract refusal: two lines, what was refused and the write
 /// roots this agent may use (operator roots and task grants included). The
-/// gate code rides the caller's `gates::tag`.
+/// caller's `gates::tag` puts the gate code inline on the second line.
 fn factory_workspace_contract_denial_with_roots(
     input: &HookInput,
     violation: &FactoryWriteViolation,
@@ -11605,9 +11606,10 @@ EOF
         assert_eq!(unresolved["permissionDecision"], "deny");
         let reason = unresolved["permissionDecisionReason"].as_str().unwrap();
         assert_eq!(crate::gates::codes_in(reason), ["H-29"]);
-        // cas-6eef: the code, the allowed roots and a short body.
+        // cas-6eef: the code, the allowed roots and a two-line body.
         assert!(
-            reason.contains(worktree.to_str().unwrap()) && reason.contains(artifacts.to_str().unwrap()) && reason.len() <= 1000,
+            reason.contains(worktree.to_str().unwrap()) && reason.contains(artifacts.to_str().unwrap())
+                && reason.lines().count() <= 2 && reason.len() <= 1000,
             "{reason}"
         );
         let assignment = reason.split('`').find(|part| part.starts_with("ARTIFACT_DIR=")).unwrap();

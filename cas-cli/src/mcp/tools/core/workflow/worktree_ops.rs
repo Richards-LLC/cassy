@@ -2221,6 +2221,18 @@ fn parked_recovery_allowed(
 }
 
 /// Return the worktree owner and source ref for a System-B merge id.
+fn delivery_merge_in_progress(holder: &crate::worktree::target_lock::LockHolder, path: &Path) -> McpError {
+    McpError {
+        code: ErrorCode::INVALID_REQUEST,
+        message: Cow::from(format!(
+            "MERGE IN PROGRESS: another merge of this delivery already holds the target lock {}: {}. \
+             It reports its own outcome; this request attempted nothing. Read the task notes for that outcome before retrying.",
+            path.display(), holder.describe(),
+        )),
+        data: Some(serde_json::json!({"reason": "delivery_merge_in_progress", "lock_path": path, "holder": holder})),
+    }
+}
+
 fn system_b_merge_source(id: &str, task_id: Option<&str>) -> (String, String) {
     let token = id.strip_prefix("factory/").unwrap_or(id);
     let branch = format!("factory/{token}");
@@ -2563,11 +2575,18 @@ impl CasCore {
                     Some(path) => {
                         run_git(path, &["switch", "-c", &side])?;
                         if dirty {
-                            run_git(path, &["add", "-A"])?;
-                            run_git(path, &[
+                            let commit = |what: &str| run_git(path, &[
                                 "-c", "user.name=Cassy", "-c", "user.email=cassy@localhost",
-                                "commit", "-q", "--no-verify", "-m", &format!("Uncommitted work preserved from {branch}"),
-                            ])?;
+                                "commit", "-q", "--no-verify", "-m", &format!("{what} work preserved from {branch}"),
+                            ]);
+                            let has_staged = || run_git(path, &["diff", "--cached", "--quiet"]).is_err();
+                            if has_staged() {
+                                commit("Staged")?;
+                            }
+                            run_git(path, &["add", "-A"])?;
+                            if has_staged() {
+                                commit("Uncommitted")?;
+                            }
                         }
                         Ok(())
                     }
@@ -4594,11 +4613,13 @@ impl CasCore {
             ))));
         }
         let local_ref = format!("refs/heads/{branch}");
+        let mut worker_moved_on = false;
         match git.resolve_commit(&local_ref) {
             Some(local) if local != anchor && git.is_ancestor(&local, &anchor) => {
                 git.advance_local_branch(branch, &local, &anchor)
                     .map_err(|error| refuse(format!("cannot update local {branch}: {error}")))?;
             }
+            Some(local) if local != anchor && source_worktree_live => worker_moved_on = true,
             Some(local) if local != anchor => {
                 return Err(refuse(format!(
                     "local {branch} disagrees with origin and the recorded anchor; reconcile the refs explicitly"
@@ -4613,7 +4634,7 @@ impl CasCore {
             }
             _ => {}
         }
-        if git.resolve_commit(&local_ref).as_deref() != Some(anchor.as_str()) {
+        if !worker_moved_on && git.resolve_commit(&local_ref).as_deref() != Some(anchor.as_str()) {
             return Err(refuse(format!(
                 "local {branch} moved while resolving the pushed delivery"
             )));
@@ -5323,6 +5344,20 @@ impl CasCore {
             } else { worktree.parent_branch.as_str() };
             !bound && manager.git().is_ancestor(&worktree.branch, target)
         } else { false };
+        let canonical_repo = manager.git().canonical_repo_key().map_err(|error| McpError {
+            code: ErrorCode::INTERNAL_ERROR,
+            message: Cow::from(format!("Cannot resolve merge target repository identity: {error}")),
+            data: None,
+        })?;
+        // Answer before candidate preparation, which can regenerate artifacts
+        // for minutes, when this delivery's own merge already holds the lock.
+        if let Some(task_id) = task_id
+            && let Some((holder, path)) = crate::worktree::target_lock::same_delivery_holder(
+                &cas_root, &canonical_repo, &worktree.parent_branch, task_id,
+            ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+        {
+            return Err(delivery_merge_in_progress(&holder, &path));
+        }
         let premerge_approval = if deferred_contained_review {
             None
         } else if let Some(task) = scoped_task.as_deref() {
@@ -5334,16 +5369,32 @@ impl CasCore {
         // All Cassy merges of this target serialize from the first origin
         // refresh through publication and durable delivery state. Waiting for
         // another merge must not block the async executor's worker thread.
-        let canonical_repo = manager.git().canonical_repo_key().map_err(|error| McpError {
-            code: ErrorCode::INTERNAL_ERROR,
-            message: Cow::from(format!("Cannot resolve merge target repository identity: {error}")),
-            data: None,
-        })?;
         let lock_root = cas_root.clone();
         let lock_target = worktree.parent_branch.clone();
+        let holder = crate::worktree::target_lock::LockHolder {
+            pid: std::process::id(),
+            task_id: task_id.map(str::to_string),
+            source: format!("{} @ {}", worktree.branch,
+                manager.git().resolve_commit(&worktree.branch).as_deref().unwrap_or("<unresolved>")),
+            candidate: premerge_approval.as_ref().map(|approval| approval.candidate.proof.head_commit.clone()),
+            acquired_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let wait_receipt = crate::mcp::tools::service::mutation_receipt::current();
         let target_lock_phase = crate::mcp::tools::service::mutation_receipt::phase("target_lock");
-        let _delivery_target_lock = tokio::task::spawn_blocking(move || {
-            crate::worktree::target_lock::lock_delivery_target(&lock_root, &canonical_repo, &lock_target)
+        let wait = crate::worktree::target_lock::DELIVERY_LOCK_WAIT;
+        let acquired = tokio::task::spawn_blocking(move || {
+            let waited = std::cell::Cell::new(false);
+            let acquired = crate::worktree::target_lock::lock_delivery_target_for(
+                &lock_root, &canonical_repo, &lock_target, &holder, wait, |path, _| {
+                    waited.set(true);
+                    let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
+                    crate::mcp::tools::service::mutation_receipt::merge_target_lock_wait(
+                        wait_receipt.as_deref(), Some((path, deadline)));
+                });
+            if waited.get() {
+                crate::mcp::tools::service::mutation_receipt::merge_target_lock_wait(wait_receipt.as_deref(), None);
+            }
+            acquired
         }).await.map_err(|error| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Merge target lock job failed: {error}")), data: None,
@@ -5352,6 +5403,27 @@ impl CasCore {
             message: Cow::from(format!("Could not acquire merge target lock: {error}")), data: None,
         })?;
         drop(target_lock_phase);
+        let delivery_target_lock = match acquired {
+            crate::worktree::target_lock::TargetLockWait::Acquired(lock) => lock,
+            crate::worktree::target_lock::TargetLockWait::SameDelivery { holder, path } => {
+                return Err(delivery_merge_in_progress(&holder, &path));
+            }
+            crate::worktree::target_lock::TargetLockWait::Expired { holder, path, waited } => {
+                let holder_text = holder.as_ref().map_or_else(
+                    || "an unrecorded holder (release assembly or an older Cassy)".to_string(),
+                    |holder| holder.describe());
+                return Err(McpError {
+                    code: ErrorCode::INVALID_REQUEST,
+                    message: Cow::from(format!(
+                        "TARGET LOCK BUSY: {holder_text} held the target lock {} for the whole {}s wait. \
+                         This request attempted nothing. Retry after that merge reports its outcome.",
+                        path.display(), waited.as_secs(),
+                    )),
+                    data: Some(serde_json::json!({"reason": "target_lock_wait_expired",
+                        "lock_path": path, "holder": holder})),
+                });
+            }
+        };
 
         let pending_observation_recovery = {
             has_pending_delivery_observation_recovery(
@@ -5806,8 +5878,12 @@ impl CasCore {
             if let Some(approval) = premerge_approval.as_ref() {
                 let current = self.open_task_store()?.get(&approval.candidate.task_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                approval.validate_for_merge(&cas_root, &current)
-                    .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                let catch_up = std::time::Instant::now();
+                let validated = approval.validate_for_merge(&cas_root, &current);
+                tracing::info!(task_id = %approval.candidate.task_id, lap = delivery_target_lock.lap(),
+                    catch_up_ms = catch_up.elapsed().as_millis() as u64, ok = validated.is_ok(),
+                    "approved candidate catch-up lap");
+                validated.map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
             }
             // qa.visual_gate=release: one delivery's merge owes no walk; the release walk does.
             let release_walk_owns = scoped_task.as_deref().is_some_and(|task| task.task_type != cas_types::TaskType::Epic)
@@ -9645,5 +9721,85 @@ mod cas_6b42_peer_delivery_tests {
             crate::worktree::GitOperations::new(path.to_path_buf()).is_ancestor(&tip, lane),
             "delivery reaches the epic lane: {refusal:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_exact_sha_merge_ignores_a_checkout_that_kept_working_cas_a13b() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        for key in ["CAS_ROOT", "CAS_CLONE_PATH", "CAS_AGENT_ROLE", "CAS_AGENT_NAME", "CAS_FACTORY_SESSION", "CAS_SESSION_ID"] {
+            env.remove(key);
+        }
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path();
+        git(path, &["init", "-qb", "staging"]);
+        git(path, &["config", "user.name", "Cassy Test"]);
+        git(path, &["config", "user.email", "cas-test@example.invalid"]);
+        std::fs::write(path.join(".gitignore"), ".cas/\n").unwrap();
+        git(path, &["add", "."]);
+        git(path, &["commit", "-qm", "seed"]);
+        let lane = "epic/rebuild-cas-a13b";
+        git(path, &["branch", lane]);
+        let root = crate::store::init_cas_dir(path).unwrap();
+        std::fs::write(
+            root.join("config.toml"),
+            "[project]\ncanonical_id = \"cas-src\"\n[verification]\nenabled=false\n[qa]\nmode='batch'\n",
+        ).unwrap();
+        let origin = root.join("origin.git");
+        git(path, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        git(path, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(path, &["push", "-q", "origin", "staging", lane]);
+        let worker = "cosmic-newt-37";
+        let branch = format!("factory/{worker}");
+        let checkout = root.join("worktrees").join(worker);
+        git(path, &["worktree", "add", "-qb", &branch, checkout.to_str().unwrap(), lane]);
+        std::fs::write(checkout.join("delivery.md"), "delivered\n").unwrap();
+        git(&checkout, &["add", "delivery.md"]);
+        git(&checkout, &["commit", "-qm", "fix(cas-a13b): deliver"]);
+        git(&checkout, &["push", "-q", "origin", &branch]);
+        let tip = git(&checkout, &["rev-parse", "HEAD"]);
+        std::fs::write(checkout.join("later.md"), "later\n").unwrap();
+        git(&checkout, &["add", "later.md"]);
+        git(&checkout, &["commit", "-qm", "later"]);
+        let local = git(&checkout, &["rev-parse", "HEAD"]);
+        std::fs::write(checkout.join("wip.md"), "staged\n").unwrap();
+        git(&checkout, &["add", "wip.md"]);
+        std::fs::write(checkout.join("wip.md"), "edited\n").unwrap();
+
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing("supervisor".into());
+        let agents = core.open_agent_store().unwrap();
+        let mut supervisor = Agent::new("supervisor".into(), "supervisor".into());
+        supervisor.role = AgentRole::Supervisor;
+        agents.register(&supervisor).unwrap();
+        let mut agent = Agent::new(worker.into(), worker.into());
+        agent.role = AgentRole::Worker;
+        agent.metadata.insert("clone_path".into(), checkout.to_string_lossy().into_owned());
+        agents.register(&agent).unwrap();
+
+        let target = WorkTarget { repo_selector: "project:cas-src".into(), target_branch: "staging".into() };
+        let tasks = core.open_task_store().unwrap();
+        let mut epic = Task::new("cas-0a13".into(), "rebuild".into());
+        epic.task_type = TaskType::Epic;
+        epic.branch = Some(lane.into());
+        epic.deliverables.work_target = Some(target.clone());
+        tasks.add(&epic).unwrap();
+        let mut task = Task::new("cas-a13b".into(), "child".into());
+        task.depth = cas_types::TaskDepth::Light;
+        task.status = TaskStatus::AwaitingMerge;
+        task.assignee = Some(worker.into());
+        task.deliverables.work_target = Some(target);
+        task.deliverables.factory_branch_anchor = Some(tip.clone());
+        task.deliverables.parked_branch = Some(branch.clone());
+        tasks.create_atomic(&task, &[], Some(&epic.id), None).unwrap();
+
+        let merged = core.worktree_merge(&tip, false, Some("cas-a13b"), false, None, false, None).await;
+        let refusal = merged.as_ref().err().map(|error| error.message.to_string());
+        let git_ops = crate::worktree::GitOperations::new(path.to_path_buf());
+        assert!(git_ops.is_ancestor(&tip, lane), "the approved SHA reaches the lane: {refusal:?}");
+        assert!(!git_ops.is_ancestor(&local, lane), "work past the approved SHA stays out");
+        let side = format!("preserved/{branch}-{}", &local[..8]);
+        assert_eq!(git(path, &["rev-parse", &format!("{side}~2")]), local);
+        assert_eq!(git(path, &["show", &format!("{side}~1:wip.md")]), "staged");
+        assert_eq!(git(path, &["show", &format!("{side}:wip.md")]), "edited");
     }
 }

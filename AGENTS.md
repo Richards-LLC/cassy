@@ -2,7 +2,7 @@
 ## Cassy: tasks, memory and context
 
 Track work and knowledge in Cassy; tasks and memories persist across sessions.
-Cassy's MCP tools are `task`, `memory` and `search`, named with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode. Call them directly.
+Cassy's MCP tools are `task`, `memory` and `search`, named with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity. Call them directly.
 
 - `task`: action=create, start, close, ready.
 - `memory`: action=remember.

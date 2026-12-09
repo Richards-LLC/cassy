@@ -19,14 +19,15 @@ const cells = [
   { id: "M06", name: "phone reduced motion", scheme: "dark", width: 390, reducedMotion: "reduce" },
   { id: "M07", name: "phone increased contrast", scheme: "light", width: 390, contrast: "more" },
   { id: "M08", name: "long machine keyboard revisit", scheme: "dark", width: 390, long: true },
+  { id: "M09", name: "narrowest phone", scheme: "light", width: 320 },
 ] as const;
 
 for (const cell of cells) {
   test.describe(cell.name, () => {
     test.use({
-      viewport: { width: cell.width, height: cell.width === 390 ? 844 : 800 },
-      hasTouch: cell.width === 390,
-      isMobile: cell.width === 390,
+      viewport: { width: cell.width, height: cell.width === 390 ? 844 : cell.width === 320 ? 568 : 800 },
+      hasTouch: cell.width <= 390,
+      isMobile: cell.width <= 390,
       colorScheme: cell.scheme,
     });
 
@@ -42,7 +43,7 @@ for (const cell of cells) {
       await journey.stage("Choose cas-src and read its machine", async () => {
         await journey.open();
         const row = page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
-        if (cell.width === 390) await row.tap(); else await row.click();
+        if (cell.width <= 390) await row.tap(); else await row.click();
         await expect(conversationHeading(page).getByRole("heading", { level: 1 })).toMatchAriaSnapshot('- heading "cas-src" [level=1]');
         await expect(hostMachine(page)).toBeVisible();
       });
@@ -115,8 +116,11 @@ for (const cell of cells) {
         writeFileSync(geometry, JSON.stringify({ cell: cell.id, label, ...bounds }, null, 2) + "\n");
         await testInfo.attach("host bounds", { path: geometry, contentType: "application/json" });
         expect(bounds.pageFits, "the machine does not widen the phone or desktop").toBe(true);
+        // At 320 the state word shared the name's column and left "c…"; the supervisor's name stays whole at every width.
+        const name = conversationHeading(page).getByRole("heading", { level: 1 }).locator("b");
+        expect(await name.evaluate(el => el.scrollWidth <= el.clientWidth), "the supervisor's name is not cut").toBe(true);
         expect(bounds.media).toEqual({ forcedColors: "forcedColors" in cell, reducedMotion: "reducedMotion" in cell, contrast: "contrast" in cell });
-        if (cell.width === 390) {
+        if (cell.width <= 390) {
           expect(bounds.clips.length, "measure the real clipping ancestors").toBeGreaterThan(0);
           for (const clip of bounds.clips) {
             expect(bounds.text.top, `${clip.selector} must not clip the glyph tops`).toBeGreaterThanOrEqual(clip.top - 0.05);

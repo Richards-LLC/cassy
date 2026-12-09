@@ -6,6 +6,8 @@
 pub const GATEWAY_KEY_FILE_ENV: &str = "CAS_FACTORY_GATEWAY_KEY_FILE";
 /// Variable a gateway Codex worker reads through its provider `env_key`.
 pub const CODEX_GATEWAY_KEY_ENV: &str = "CAS_GATEWAY_API_KEY";
+/// Variable a gateway agy worker reads for its enterprise-gateway key.
+pub const AGY_GATEWAY_KEY_ENV: &str = "AGY_LLM_GATEWAY_API_KEY";
 
 /// Read the client key. Refuses a file readable by group or others, and a
 /// key that could not travel as one header value. Errors never echo the key.

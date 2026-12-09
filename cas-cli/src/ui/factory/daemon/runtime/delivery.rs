@@ -213,6 +213,8 @@ pub(crate) fn choose_channel(harness: SupervisorCli, teams_active: bool) -> Deli
         SupervisorCli::Codex | SupervisorCli::Grok => DeliveryChannel::Pty,
         // cas-a5da owns OpenCode factory delivery; it has no Teams transport.
         SupervisorCli::OpenCode => DeliveryChannel::Pty,
+        // agy has no Claude Teams inbox either: PTY injection only.
+        SupervisorCli::Agy => DeliveryChannel::Pty,
         SupervisorCli::Claude => {
             if teams_active {
                 DeliveryChannel::TeamsInbox

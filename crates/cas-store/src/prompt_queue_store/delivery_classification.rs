@@ -35,7 +35,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         // pending CI with its retry armed lands on green; neither has a supervisor action.
         | "task_started" | "premerge_retry_armed"
         | "peer_message:status" | "peer_message:receipt" | "peer_message:quiet" | "agent_msg:status"
-        | "supervisor-wake-cap"
+        | "supervisor-wake-cap" | "delivery-watchdog-unchanged"
         | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
         // cas-5a84: one rule for every CAS supervisor notice: it wakes. A
         // per-kind list here stored merge_outcome as state, so an idle
@@ -259,6 +259,7 @@ mod tests {
             ("director", "batch receipt".into(), Some(("batch_receipt_offer", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "merge refused".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge"}))), DeliveryClass::Wake),
             ("director", "merge held".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge","no_action":true}))), DeliveryClass::State),
+            ("delivery-watchdog-unchanged", "message 7 is still unread; no second nudge is typed".into(), None, DeliveryClass::State),
             ("director", "sync".into(), Some(("train_main_sync", serde_json::json!({"rebase_required":true}))), DeliveryClass::Wake),
             // cas-f5dc: the task start is the acceptance, so its relay is state.
             ("director", format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"), None, DeliveryClass::State),
@@ -349,6 +350,7 @@ mod tests {
         }
         let mut wakes = Vec::new();
         let mut state = Vec::new();
+        let mut worker_state = Vec::new();
         for (index, (source, mut body, notice, class)) in cases.into_iter().enumerate() {
             if let Some((kind, context)) = notice {
                 let n = notices.notify("supervisor", "supervisor_notice", &serde_json::json!({"kind":kind,"context":context}).to_string(), NotificationPriority::Normal).unwrap();
@@ -372,6 +374,7 @@ mod tests {
                 assert_eq!(count, 1);
             }
             match class { DeliveryClass::Wake => wakes.push(id), _ => state.push(id) }
+            if source == "worker" && class == DeliveryClass::State { worker_state.push(id); }
         }
         for (index, status) in ["rejected", "supervisor_call", "approved", "decision"].iter().enumerate() {
             let n = notices.notify("supervisor", "supervisor_notice", &serde_json::json!({"kind":"premerge_verification","context":{"delivery_status":status,"task_id":"cas-x","branch_tip":"a".repeat(40)}}).to_string(), NotificationPriority::Normal).unwrap();
@@ -401,7 +404,9 @@ mod tests {
         assert_eq!(queue.count_unseen_for_recipient("supervisor", Some("session")).unwrap(), wakes.len());
         let rows = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::Unseen, 100, 100_000).unwrap().rows;
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), wakes);
-        assert!(queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows.is_empty());
+        // cas-c2d5c: of the state rows only a worker's status note digests; daemon records stay out.
+        let digest = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows;
+        assert_eq!(digest.iter().map(|row| row.id).collect::<Vec<_>>(), worker_state);
         assert_eq!(queue.poll_named_for_recipient("supervisor", Some("session"), &state).unwrap().len(), state.len());
         assert_eq!(delivery_class("unknown-future-kind"), DeliveryClass::Wake);
 

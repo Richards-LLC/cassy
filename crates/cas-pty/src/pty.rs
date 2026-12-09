@@ -106,12 +106,25 @@ fn grok_supervisor_instructions() -> String {
     supervisor_contract("cas__", None, SupervisorContractHarness::Grok)
 }
 
+/// The Antigravity supervisor contract (EPIC cas-1314). `agy` has no
+/// `--rules` or developer-instructions launch flag, so this rides the launch
+/// prompt (`-i`) the factory composes for the supervisor. Antigravity names MCP
+/// tools `mcp_<server>_<tool>`, so the `cas` server is `mcp_cas_<tool>`.
+pub fn agy_supervisor_contract(worker_list: &str) -> String {
+    supervisor_contract(
+        "mcp_cas_",
+        Some(worker_list),
+        SupervisorContractHarness::Agy,
+    )
+}
+
 /// Harness a supervisor contract is rendered for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SupervisorContractHarness {
     Claude,
     Codex,
     Grok,
+    Agy,
 }
 
 /// The one supervisor-contract renderer (cas-d9db). Claude, Codex and Grok get
@@ -126,17 +139,18 @@ fn supervisor_contract(
     worker_list: Option<&str>,
     harness: SupervisorContractHarness,
 ) -> String {
-    use SupervisorContractHarness::{Claude, Codex, Grok};
+    use SupervisorContractHarness::{Agy, Claude, Codex, Grok};
     let identity = match harness {
         Grok => "You are the Cassy Factory Supervisor, running on Grok Build.",
+        Agy => "You are the Cassy Factory Supervisor, running on Antigravity.",
         Claude | Codex => "You are the Cassy Factory Supervisor.",
     };
     let checklist = match harness {
         Codex => "cas-codex-supervisor-checklist",
-        Claude | Grok => "cas-supervisor-checklist",
+        Claude | Grok | Agy => "cas-supervisor-checklist",
     };
     let namespace_note = match harness {
-        Grok => ", not mcp__cas__ or mcp__cs__",
+        Grok | Agy => ", not mcp__cas__ or mcp__cs__",
         Claude | Codex => "",
     };
     let (core_head, no_poll, codex_tail) = match harness {
@@ -145,14 +159,14 @@ fn supervisor_contract(
             " Never sleep, wait or loop on inbox_poll inside a turn.",
             " After a compaction, continue from this core; do not re-read skills.",
         ),
-        Claude | Grok => ("Supervisor core:", "", ""),
+        Claude | Grok | Agy => ("Supervisor core:", "", ""),
     };
     let commentary = match harness {
         Codex => {
             " Commentary channel: stay silent on triage turns; never announce which skill you \
              are using; answer a status question with a final answer, not commentary."
         }
-        Claude | Grok => "",
+        Claude | Grok | Agy => "",
     };
     let workers = worker_list
         .map(|list| format!(" Current workers: {list}."))
@@ -218,12 +232,19 @@ pub fn grok_worker_instructions() -> String {
     worker_contract("cas__", None, WorkerContractHarness::Grok)
 }
 
+/// The Antigravity worker contract. `agy` has no `--rules` surface, so the
+/// factory composes it into the worker's launch prompt like Claude's.
+pub fn agy_worker_contract(worker_name: &str) -> String {
+    worker_contract("mcp_cas_", Some(worker_name), WorkerContractHarness::Agy)
+}
+
 /// Harness a worker contract is rendered for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerContractHarness {
     Claude,
     Codex,
     Grok,
+    Agy,
 }
 
 /// The one worker-contract renderer (cas-8563b, audit M72). The Claude, Codex
@@ -258,12 +279,17 @@ pub fn worker_contract(
         WorkerContractHarness::Grok => {
             format!("You are a Cassy Factory Worker{named}, running on Grok Build.")
         }
+        WorkerContractHarness::Agy => {
+            format!("You are a Cassy Factory Worker{named}, running on Antigravity.")
+        }
         WorkerContractHarness::Claude | WorkerContractHarness::Codex => {
             format!("You are a Cassy Factory Worker{named}.")
         }
     };
     let namespace_note = match harness {
-        WorkerContractHarness::Grok => ", not mcp__cas__ or mcp__cs__",
+        WorkerContractHarness::Grok | WorkerContractHarness::Agy => {
+            ", not mcp__cas__ or mcp__cs__"
+        }
         WorkerContractHarness::Claude | WorkerContractHarness::Codex => "",
     };
     let harness_hazards = match harness {
@@ -272,7 +298,9 @@ pub fn worker_contract(
              answer an idle worker prompt. Ask the supervisor through CAS when input is \
              required. "
         }
-        WorkerContractHarness::Claude | WorkerContractHarness::Grok => "",
+        WorkerContractHarness::Claude
+        | WorkerContractHarness::Grok
+        | WorkerContractHarness::Agy => "",
     };
     format!(
         "{identity} Always use CAS MCP tools ({prefix}<tool>{namespace_note}); never call session_start. First: `{prefix}coordination action=whoami` and \
@@ -316,6 +344,8 @@ pub fn rendered_contract_surface(harness: &str, role: ContractRole) -> String {
         ("codex", ContractRole::Worker) => codex_worker_instructions(),
         ("grok", ContractRole::Supervisor) => grok_supervisor_instructions(),
         ("grok", ContractRole::Worker) => grok_worker_instructions(),
+        ("agy", ContractRole::Supervisor) => agy_supervisor_contract("worker-a, worker-b"),
+        ("agy", ContractRole::Worker) => agy_worker_contract("worker-a"),
         ("claude", ContractRole::Supervisor) => claude_supervisor_contract("worker-a, worker-b"),
         ("claude", ContractRole::Worker) => claude_worker_contract("worker-a"),
         ("opencode", ContractRole::Worker) => OPENCODE_WORKER_INSTRUCTIONS.to_string(),
@@ -1220,6 +1250,10 @@ impl PtyConfig {
             // as a flag. Claude's canonical worker contract is included by the
             // CAS message composer.
             "claude" | "grok" => self.args.extend(["--".to_owned(), prompt.to_owned()]),
+            // `agy` has no positional prompt: `-i` runs the prompt, then keeps
+            // the session interactive. The factory composes the worker contract
+            // into this prompt, since agy has no rules/system-prompt flag.
+            "agy" => self.args.extend(["-i".to_owned(), prompt.to_owned()]),
             _ => unreachable!("unsupported worker harness"),
         }
     }
@@ -1980,6 +2014,89 @@ impl PtyConfig {
             cols: 80,
         }
     }
+
+    /// Create config for an Antigravity CLI (`agy`) instance (EPIC cas-1314).
+    ///
+    /// # Measured against agy 1.5.26 (isolated HOME probes, 2026-12-08)
+    /// - Launch flags: `--model` (omitted for the `default` sentinel so agy
+    ///   picks the account default), `--effort low|medium|high|xhigh|max`,
+    ///   `--dangerously-skip-permissions` (workers have no human at the pane).
+    ///   There is NO `--session-id`, NO rules/system-prompt flag and NO
+    ///   per-launch MCP flag.
+    /// - Session identity: agy mints its own conversation id, so the Cassy
+    ///   session id is synthetic (`agy-<name>-<uuid>`, like Codex) and travels
+    ///   as plain env. Identity-by-env reaches `cas serve` through the `cas`
+    ///   entry in `~/.gemini/config/mcp_config.json` only if agy hands its env
+    ///   to MCP stdio children. UNVERIFIED: a signed-out agy never starts MCP
+    ///   servers (an env-dump probe server wrote nothing), so this needs the
+    ///   live signed-in proof.
+    /// - The role contract is carried by the launch prompt (`-i`); see
+    ///   `set_worker_startup_prompt`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agy(
+        name: &str,
+        role: &str,
+        cwd: PathBuf,
+        cas_root: Option<&PathBuf>,
+        supervisor_name: Option<&str>,
+        factory_worker_cli: Option<&str>,
+        model: Option<&str>,
+        effort: Option<&str>,
+        _teams: Option<&TeamsSpawnConfig>,
+    ) -> Self {
+        let session_id = format!("agy-{name}-{}", uuid::Uuid::new_v4());
+
+        let mut env = vec![
+            ("CAS_AGENT_NAME".to_string(), name.to_string()),
+            ("CAS_AGENT_ROLE".to_string(), role.to_string()),
+            ("CAS_FACTORY_MODE".to_string(), "1".to_string()),
+            ("CAS_SESSION_ID".to_string(), session_id),
+            (
+                "CAS_CLONE_PATH".to_string(),
+                cwd.to_string_lossy().to_string(),
+            ),
+            ("IS_DEMO".to_string(), "true".to_string()),
+            // See `grok()`: the worker spawn path leaves `factory_worker_cli`
+            // `None`, and `worker_cli_from_agent` would default this worker to
+            // Claude and look for its transcript in the wrong place.
+            ("CAS_FACTORY_WORKER_CLI".to_string(), "agy".to_string()),
+            // A factory pane never updates its harness mid-session (cf. cas-6c4e).
+            // agy only honours the literal `true`.
+            ("AGY_CLI_DISABLE_AUTO_UPDATE".to_string(), "true".to_string()),
+        ];
+        if let Some(root) = cas_root {
+            env.push(("CAS_ROOT".to_string(), root.to_string_lossy().to_string()));
+        }
+        if let Some(sup) = supervisor_name {
+            env.push(("CAS_SUPERVISOR_NAME".to_string(), sup.to_string()));
+        }
+        push_factory_worker_metadata_env(&mut env, role, factory_worker_cli, model, effort);
+        push_worker_cargo_env(&mut env, role);
+        push_local_bin_path_env(&mut env);
+        push_worker_build_cache_env(&mut env, role);
+
+        let mut args = vec!["--dangerously-skip-permissions".to_string()];
+        if let Some(m) = model.filter(|m| !matches!(m.trim(), "" | "default")) {
+            args.push("--model".to_string());
+            args.push(m.to_string());
+        }
+        if let Some(e) = effort {
+            args.push("--effort".to_string());
+            args.push(e.to_string());
+        }
+
+        let (command, args) = maybe_wrap_with_nice("agy", args, role);
+
+        Self {
+            command,
+            args,
+            cwd: Some(cwd),
+            env,
+            env_remove: vec![],
+            rows: 24,
+            cols: 80,
+        }
+    }
 }
 
 /// Expected number of concurrent factory workers the CPU is being
@@ -2711,6 +2828,18 @@ impl Pty {
         }
         cmd.env_remove(WORKER_CREDENTIAL_WARNING_ENV);
 
+        // cas-0cd56: an agent's `gh` reads go through Cassy's conditional cache.
+        #[cfg(unix)]
+        if config.env.iter().any(|(key, _)| key == "CAS_AGENT_NAME")
+            && let Some(shim) = crate::gh_shim::install()
+        {
+            let inherited: Vec<PathBuf> =
+                cmd.get_env("PATH").map(|path| std::env::split_paths(path).collect()).unwrap_or_default();
+            if let Ok(path) = std::env::join_paths(std::iter::once(shim).chain(inherited)) {
+                cmd.env("PATH", path);
+            }
+        }
+
         // Strip CLAUDECODE to prevent nested-session detection in spawned Claude CLI
         cmd.env_remove("CLAUDECODE");
 
@@ -2753,10 +2882,10 @@ impl Pty {
         }) {
             let key = crate::gateway_key::read_gateway_key(std::path::Path::new(path))
                 .map_err(|error| Error::pty(format!("gateway worker cannot start: {error}")))?;
-            let name = if is_codex {
-                crate::gateway_key::CODEX_GATEWAY_KEY_ENV
-            } else {
-                "ANTHROPIC_AUTH_TOKEN"
+            let name = match config.effective_command() {
+                "codex" => crate::gateway_key::CODEX_GATEWAY_KEY_ENV,
+                "agy" => crate::gateway_key::AGY_GATEWAY_KEY_ENV,
+                _ => "ANTHROPIC_AUTH_TOKEN",
             };
             cmd.env(name, key);
         }
@@ -5085,6 +5214,53 @@ echo SMOKE_DONE
             assert_eq!(environment, expected);
             assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
         }
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn gateway_key_reaches_an_agy_worker_as_its_enterprise_gateway_key() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mut env = TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let seen = temp.path().join("seen");
+        let agy = temp.path().join("agy");
+        std::fs::write(
+            &agy,
+            format!(
+                "#!/bin/sh\n{{ printf 'key=%s file=%s\\n' \"${{AGY_LLM_GATEWAY_API_KEY-unset}}\" \"${{CAS_FACTORY_GATEWAY_KEY_FILE-unset}}\"; printf '%s\\n' \"$@\"; }} > {}\n",
+                shell_quote(&seen.to_string_lossy())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        env.set("PATH", temp.path());
+        let key = temp.path().join("client.key");
+        std::fs::write(&key, "fixture-gateway-key\n").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let mut config = PtyConfig::agy(
+            "gateway-probe", "worker", temp.path().to_path_buf(), None, None, None, None, None, None,
+        );
+        config.env.push((
+            crate::gateway_key::GATEWAY_KEY_FILE_ENV.into(),
+            key.to_string_lossy().into_owned(),
+        ));
+        let mut pty = Pty::spawn("gateway-probe", config).unwrap();
+        let deadline = tokio::time::Instant::now() + PTY_CONTROL_EVENT_TIMEOUT;
+        loop {
+            match next_pty_event_until(&mut pty, deadline).await {
+                Some(PtyEvent::Exited(code)) => {
+                    assert_eq!(code, Some(0));
+                    break;
+                }
+                Some(PtyEvent::Output(_)) => {}
+                event => panic!("gateway launch did not complete: {event:?}"),
+            }
+        }
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        let (environment, argv) = seen.split_once('\n').unwrap();
+        assert_eq!(environment, "key=fixture-gateway-key file=unset");
+        assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
     }
 
     #[tokio::test]

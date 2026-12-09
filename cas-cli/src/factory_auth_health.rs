@@ -571,6 +571,7 @@ fn harness_label(cli: cas_mux::SupervisorCli) -> &'static str {
         cas_mux::SupervisorCli::Codex => "codex",
         cas_mux::SupervisorCli::Grok => "grok",
         cas_mux::SupervisorCli::OpenCode => "opencode",
+        cas_mux::SupervisorCli::Agy => "agy",
     }
 }
 

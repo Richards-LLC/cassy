@@ -266,7 +266,7 @@ fn copy_qa_key(local: &mut toml::Value, current: &toml::Value, path: &[&str]) {
     if rest.is_empty() {
         if let Some(value) = current.get(*key) {
             table.insert((*key).into(), value.clone());
-        } else if matches!(*key, "telemetry_sweep" | "preflight_hook") {
+        } else if matches!(*key, "telemetry_sweep" | "preflight_hook" | "asset_root") {
             // TOML has no null; an explicit empty command disables a user default.
             table.insert((*key).into(), toml::Value::String(String::new()));
         } else {

@@ -7,7 +7,7 @@ metadata:
 
 # Factory Worker
 
-Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode.
+Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity.
 
 The launch contract carries the lifecycle. Green lane CI on the exact tip plus named tests is the proof; missing local receipts and upkeep warn at park.
 
@@ -34,6 +34,7 @@ post-close summary; after a merge request, wait for the supervisor's response.
 - The supervisor writes release notes; workers never draft them.
 - `kind=status` requests an action wake; FYIs use `kind=receipt` or `wake=false`.
 - Never block the pane: run long commands in the background with a log.
+- Wait on CI with one `ci_completed` reminder (`coordination action=remind remind_event=ci_completed cross_session=true remind_message="CI done" remind_filter='{"sha":"<40-hex sha>"}'`), then end the turn; never loop `gh run list/view/watch`, which spends the shared GitHub quota.
 - Checkpoint: `kind=respawn` queues your recycle with the same recipe and task bindings
   ([Interrupted assignment or checkout](references/recovery.md#interrupted-assignment-or-checkout)).
 

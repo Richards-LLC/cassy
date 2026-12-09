@@ -37,6 +37,10 @@ fn main() -> ExitCode {
         println!("{}", option_env!("CAS_GIT_HASH").unwrap_or("unknown"));
         return ExitCode::SUCCESS;
     }
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-gh-shim")) {
+        return cas::run_gh_shim(std::env::args_os().skip(2).collect());
+    }
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--internal-factory-provisioner"))
     {

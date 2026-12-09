@@ -8643,6 +8643,18 @@ impl CasService {
             &self.inner.cas_root,
             &subtasks,
         ));
+        // cas-da4b: measured ETA from queued CI rounds and reviews, rendered once for
+        // whichever view is returned. Local reads only.
+        let default_view = req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none();
+        let eta = crate::epic_eta::render_epic_eta(
+            &self.inner.cas_root,
+            &subtasks,
+            chrono::Utc::now(),
+            if default_view { 3 } else { usize::MAX },
+        );
+        if !default_view {
+            report.push_str(&eta);
+        }
 
         let project_tasks = task_store.list(None).map_err(|error| {
             Self::error(
@@ -8653,7 +8665,7 @@ impl CasService {
         let encode_chores = crate::mcp::tools::core::rules::render_pending_encode_chores(&project_tasks);
         report.push_str(&encode_chores);
 
-        if req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none() {
+        if default_view {
             let count = |state| subtasks.iter().filter(|task| task.status == state).count();
             let unknown = collection.statuses.iter().filter(|row| row.refs_unresolved).count();
             let unmerged = collection.statuses.iter().filter(|row| row.unmerged_count > 0).count();
@@ -8667,6 +8679,7 @@ impl CasService {
                 retained_tasks.len(), retained.is_partial(),
                 shipping,
             );
+            summary.push_str(&eta);
             summary.push_str(&stale_base);
             summary.push_str(&encode_chores);
             if !stacked_on.is_empty() {
@@ -12148,6 +12161,15 @@ pub(crate) fn resolve_transcript(
         }
         // cas-7296 owns CAS↔OpenCode transcript mapping; invent no real path.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
+        // agy mints its own conversation id, so the Cassy session id names no
+        // transcript file: `base_dir` is agy's state directory and the session
+        // resolves through the conversation its hooks recorded.
+        cas_mux::SupervisorCli::Agy => base_dir
+            .and_then(|state| cas_pty::agy_transcript_in(state, session_id))
+            .map_or_else(
+                || TranscriptResolution::Synthesized(String::new()),
+                TranscriptResolution::Resolved,
+            ),
     }
 }
 
@@ -12255,6 +12277,7 @@ fn default_transcript_roots(cli: cas_mux::SupervisorCli) -> Vec<std::path::PathB
         cas_mux::SupervisorCli::Grok => default_grok_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Codex => default_codex_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Claude => default_claude_projects_dirs(),
+        cas_mux::SupervisorCli::Agy => cas_pty::agy_state_dir().into_iter().collect(),
         // cas-7296 owns OpenCode transcript roots; shared SQLite is not a transcript.
         cas_mux::SupervisorCli::OpenCode => Vec::new(),
     }
@@ -13172,7 +13195,9 @@ fn worker_status_transcript_path_for_account(
     account_dir: Option<&str>,
 ) -> Option<std::path::PathBuf> {
     match cli {
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok => {
+        cas_mux::SupervisorCli::Codex
+        | cas_mux::SupervisorCli::Grok
+        | cas_mux::SupervisorCli::Agy => {
             let cached = worker_status_cached_transcript_resolution_for_account(
                 clone_path,
                 session_id,
@@ -13201,7 +13226,7 @@ fn worker_status_transcript_path_for_account(
 fn worker_status_uses_scanned_transcript(cli: cas_mux::SupervisorCli) -> bool {
     matches!(
         cli,
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok
+        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy
     )
 }
 
@@ -13514,7 +13539,9 @@ fn worker_status_path_from_resolution(
         cas_mux::SupervisorCli::Codex => worker_status_codex_path_from_resolution(resolution),
         // Keep Grok aligned with is-wedged's historical ambiguity selection.
         cas_mux::SupervisorCli::Grok => transcript_path_from_resolution(resolution),
-        cas_mux::SupervisorCli::Claude => transcript_path_from_resolution(resolution),
+        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Agy => {
+            transcript_path_from_resolution(resolution)
+        }
         // cas-7296 owns OpenCode transcript evidence.
         cas_mux::SupervisorCli::OpenCode => None,
     }
@@ -17400,6 +17427,31 @@ mod tests {
         assert!(worker_status_uses_scanned_transcript(
             cas_mux::SupervisorCli::Grok
         ));
+        assert!(worker_status_uses_scanned_transcript(
+            cas_mux::SupervisorCli::Agy
+        ));
+    }
+
+    /// agy mints its own conversation id: the Cassy session names no file until
+    /// the hooks record which conversation it runs, and then every consumer of
+    /// the shared resolver (worker_status, the wake gate, is-wedged) gets the
+    /// real log (cas-d200).
+    #[test]
+    fn agy_transcript_resolves_through_the_recorded_conversation() {
+        let agy = cas_mux::SupervisorCli::Agy;
+        let state = tempfile::tempdir().unwrap();
+        let resolve =
+            || resolve_worker_transcript_path_in(Some(state.path()), None, "cas-session", agy);
+        assert_eq!(resolve(), None);
+
+        let logs = state.path().join("brain/conv-1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), "{}\n").unwrap();
+        cas_pty::record_agy_conversation_in(state.path(), "cas-session", "conv-1").unwrap();
+        assert_eq!(
+            resolve(),
+            Some(std::fs::canonicalize(logs.join("transcript.jsonl")).unwrap())
+        );
     }
 
     #[cfg(target_os = "linux")]

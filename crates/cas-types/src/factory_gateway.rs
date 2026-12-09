@@ -13,7 +13,7 @@ pub struct FactoryGatewayConfig {
     /// Private client key file (mode 0600). Only the path is configured.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_file: Option<String>,
-    /// Worker harnesses routed through the hub. Unset means claude and codex.
+    /// Worker harnesses routed through the hub. Unset means claude, codex and agy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clients: Option<Vec<String>>,
     /// User-level only: the hub's existing usage dashboard (CPA Manager Plus),

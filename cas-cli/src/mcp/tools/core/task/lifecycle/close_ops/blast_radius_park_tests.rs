@@ -1020,3 +1020,45 @@ async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
     git(f._origin.path(), &["rev-parse", "--verify", &format!("refs/heads/fast-lane-revert/{ID}")]);
     }
 }
+
+/// cas-7178: a park opens no QA round, so a fresh delivery has no QA row to
+/// publish a status from. With `qa.github_status` on, the park itself must put
+/// success on the pushed tip, or the required `cassy/independent-qa` check is
+/// never met and the PR cannot merge. With it off, nothing is published.
+#[cfg(unix)]
+#[tokio::test]
+async fn park_publishes_the_qa_not_required_status_only_when_enabled_cas_7178() {
+    let mut env = TestEnvGuard::temp_home();
+    let (gh, log) = (env.home().join("gh-stub"), env.home().join("gh.log"));
+    crate::test_paths::warm_stub(&gh, &format!(
+        "#!/bin/sh\nif [ \"$1 $2\" = 'repo view' ]; then echo '{{\"nameWithOwner\":\"acme/app\"}}'; exit 0; fi\necho \"$@\" >> '{}'\n",
+        log.display(),
+    ));
+    env.set("CAS_QA_GH", &gh);
+
+    let mut tip = String::new();
+    for enabled in [false, true] {
+        let f = fixture(&mut env);
+        // Origin is a GitHub URL; the local bare repository is only its transport.
+        let url = "https://github.com/acme/app.git";
+        git(f.dir.path(), &["remote", "set-url", "origin", url]);
+        git(f.dir.path(), &["config", &format!("url.{}.insteadOf", f._origin.path().display()), url]);
+        let config = f.cas_dir().join("config.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, format!("{text}[qa]\ngithub_status = {enabled}\n")).unwrap();
+
+        let reply = call(&f.worker, serde_json::json!({"action": "close", "id": ID, "reason": "Gear turns"})).await;
+        assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{reply}");
+        tip = git(&f.worker_path, &["rev-parse", "HEAD"]);
+    }
+
+    let posts = || std::fs::read_to_string(&log).unwrap_or_default()
+        .lines().filter(|line| line.contains("statuses/")).map(str::to_owned).collect::<Vec<_>>();
+    for _ in 0..100 {
+        if !posts().is_empty() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(posts(), [format!(
+        "api --method POST repos/acme/app/statuses/{tip} -f state=success -f context=cassy/independent-qa -f description=Independent QA not required for this delivery"
+    )], "one status, from the enabled park only");
+}

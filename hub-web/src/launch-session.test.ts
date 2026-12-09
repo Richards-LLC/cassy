@@ -40,7 +40,7 @@ describe("launch model", () => {
 
   it("offers only the supervisors the hub launches", () => {
     document.body.innerHTML = launchSheetMarkup();
-    expect([...document.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")].map((input) => input.value)).toEqual(["claude", "codex", "grok"]);
+    expect([...document.querySelectorAll<HTMLInputElement>("input[name=launch-cli]")].map((input) => input.value)).toEqual(["claude", "codex", "grok", "agy"]);
   });
 
   it("defaults the supervisor to the machine's own CLI, else Claude", () => {
@@ -191,6 +191,7 @@ const ACCOUNTS: LaunchProfiles = {
   ] },
   codex: { installed: true, profiles: [], error: "cli_probe_failed" },
   grok: { installed: true, profiles: [] },
+  agy: { installed: true, profiles: [] },
 };
 
 describe("LaunchSheet", () => {
@@ -581,6 +582,25 @@ describe("accounts (cas-9666)", () => {
     expect(rail(dialog())[1]!.hasAttribute("data-warn")).toBe(false);
     submit(dialog());
     await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "grok" }));
+  });
+
+  it("offers Antigravity only on a machine that has it, with no account step, and launches it as agy", async () => {
+    const strip = (dialog: HTMLDialogElement) => q<HTMLInputElement>(dialog, 'input[name="launch-cli"][value="agy"]').parentElement!;
+    const missing = sheet({ machines: [ATLAS], profiles: { ...ACCOUNTS, agy: { installed: false, profiles: [] } }, catalog: CATALOG });
+    missing.sheet.open();
+    await flush();
+    expect(strip(missing.dialog()).hidden).toBe(true);
+    document.body.innerHTML = "";
+    const { sheet: s, calls, dialog } = sheet({ machines: [ATLAS], profiles: ACCOUNTS, catalog: CATALOG });
+    s.open();
+    await flush();
+    pick(dialog(), 'input[name="launch-project"]');
+    await flush();
+    expect(strip(dialog()).hidden).toBe(false);
+    pick(dialog(), 'input[name="launch-cli"][value="agy"]');
+    expect(q(dialog(), "[data-launch-accounts]").dataset.state).toBe("hidden");
+    submit(dialog());
+    await vi.waitFor(() => expect(calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "agy" }));
   });
 
   it("refreshes the chosen project's recommendation and ignores an older project's late answer", async () => {

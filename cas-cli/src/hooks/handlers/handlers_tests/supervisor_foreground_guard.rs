@@ -132,6 +132,7 @@ fn cas_2c0b8_gh_ci_poll_warns_and_one_off_reads_do_not() {
         "until gh run view 20012345678 --json status -q .status | grep -q completed; do sleep 30; done",
         "for i in $(seq 40); do gh api repos/o/r/commits/abc/check-runs -q '.check_runs[].status'; sleep 20; done",
         "watch -n 30 gh run list --branch factory/x",
+        "watch -n 30 'gh pr checks 812'",
     ] {
         assert!(flagged(command), "{command}");
     }

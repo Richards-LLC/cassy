@@ -12,21 +12,24 @@ What stays:
   production batch walk accept.
 - Raw GitHub merges still refuse red or pending PR checks, and a merge into
   the production branch still needs the exact-candidate batch receipt.
-- The opt-in commit status below, for a round recorded on a head.
+- The opt-in commit status below: a park publishes `success` ("not required")
+  on the delivered head, and a round recorded on a head publishes its own state.
 
 ## GitHub required check
 
 With `qa.github_status = true`, Cassy publishes the commit status
-`cassy/independent-qa` on each delivered head through `gh api` from the
-delivery's checkout. The status is:
+`cassy/independent-qa` through `gh api` from the delivery's checkout. A park
+opens no round, so the park itself publishes `success` ("not required") on the
+pushed tip; a delivery that has no round row still gets its status. A round
+that exists publishes its own state on its head, after that:
 
-| Round | Status |
+| On | Status |
 | --- | --- |
-| open (pending or claimed) | `pending` |
-| passed | `success` |
-| waived by the supervisor | `success`, with the waiver reason as the description |
-| rejected, or timed out | `failure` |
-| delivery needs no independent QA | `success` ("not required") |
+| park of a pushed delivery (no per-task QA owed) | `success` ("not required") |
+| round open (pending or claimed) | `pending` |
+| round passed | `success` |
+| round waived by the supervisor | `success`, with the waiver reason as the description |
+| round rejected, or timed out | `failure` |
 
 Publishing runs in the background with a time limit, so it never delays a
 park, verdict or waiver. A publication that fails leaves the check missing

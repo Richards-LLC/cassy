@@ -66,8 +66,8 @@ pub use opencode::{
 pub use pane::TerminalSnapshot;
 pub use pane::{Pane, PaneBackend, PaneId, PaneKind, UserInputKind};
 pub use pty::{
-    ContractRole, claude_supervisor_contract, claude_worker_contract,
-    rendered_contract_surface,
+    ContractRole, agy_supervisor_contract, agy_worker_contract, claude_supervisor_contract,
+    claude_worker_contract, rendered_contract_surface,
 };
 pub use pty::{Pty, PtyConfig, PtyEvent, TeamsSpawnConfig};
 pub use render::{LayoutDirection, Renderer};

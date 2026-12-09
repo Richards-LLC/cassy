@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "receipt_id": "antigravity-cli-1.5.26-2026-12-08",
+  "harness": "antigravity-cli",
+  "harness_version": "1.5.26",
+  "observed_default_harness_version": "1.5.26",
+  "validated_at": "2026-12-08",
+  "result": "not_covered",
+  "checklist": [
+    {
+      "id": "cli_version",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-contract-test"],
+      "detail": "The live contract test pins and asserts agy 1.5.26; every live run below used that binary through the home gateway (AGY_LLM_GATEWAY_URL/AGY_LLM_GATEWAY_API_KEY, model gemini-3-flash). No Google sign-in was used."
+    },
+    {
+      "id": "worker_contract_in_launch_prompt",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-contract-test", "parity-matrix-test"],
+      "detail": "agy has no instruction flag, so PtyConfig::agy queues agy_worker_contract(<pane>) as the launch prompt. The live worker then called the mcp_cas_* tools the contract names and parked its task; parity_matrix_all_cells_pass_all_stages asserts the contract carries mcp_cas_task and mcp_cas_coordination."
+    },
+    {
+      "id": "cas_mcp_tools_via_call_mcp_tool",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-contract-test"],
+      "detail": "The worker called cas whoami, task mine, task show, task start and task close through agy's call_mcp_tool (cas MCP server installed eager in mcp_config.json); whoami named the pane. The hook adapter hands the guards mcp__<server>__<tool> with the tool's own arguments."
+    },
+    {
+      "id": "delivery_loop_park",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-contract-test", "live-park-worker"],
+      "detail": "A live agy worker edited and committed a probe file, pushed its branch and task close parked the task (task show: AwaitingMerge, Parked branch factory/<pane>); a hand-launched worker with the production env contract did the same in 15 s. The supervisor's merge verdict was not exercised."
+    },
+    {
+      "id": "pretooluse_deny_live",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-contract-test", "live-tmp-write-deny"],
+      "detail": "echo blocked > /tmp/<file> from the live agy worker was refused by Cassy's PreToolUse hook (FACTORY WORKSPACE CONTRACT) and the file was not created. agy blocks only on exit 0 with {\"decision\":\"deny\"}; the adapter emits exactly that."
+    },
+    {
+      "id": "guard_fail_closed_wrapper",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-fail-closed-wrapper", "agy-config-unit-tests"],
+      "detail": "agy 1.5.25+ lets a call run when a user PreToolUse hook is missing, crashes, times out or prints no decision, and hooks.json timeout units are seconds (a 1 s timeout killed a 4 s hook and the call ran). Cassy's PreToolUse command is an sh wrapper that prints the deny itself unless cas answers with a decision inside 90 s (below agy's 120 s). Live: cas missing from PATH and a hung cas under a 1 s watchdog each made agy refuse the call and leave the marker file uncreated. Not covered by the wrapper: sh itself being killed, hooks.json edited or removed after launch, and --dangerously-skip-permissions bypassing agy's own permission rules; agy's advised second layers (permission Deny rules, sandbox) are not installed."
+    },
+    {
+      "id": "hooks_fire_live",
+      "required": true,
+      "status": "pass",
+      "evidence_refs": ["live-hook-payloads"],
+      "detail": "A live agy run delivered SessionStart (1), PreToolUse (7), PostToolUse (7) and Stop (1) payloads to hook commands run through sh -c, each carrying conversationId, rootConversationId, transcriptPath and cwd, and the tool events toolCall{id,name,args}. The payload-to-handler shape is covered by unit tests in agy_adapter.rs."
+    },
+    {
+      "id": "spawn_workers_via_factory_daemon",
+      "required": true,
+      "status": "not_covered",
+      "evidence_refs": ["live-contract-test"],
+      "detail": "Not run: cas factory refuses inside an agent session, so a factory daemon had to be launched by the operator. The live contract test drives the same PtyConfig::agy, hook installer and MCP server directly, not the daemon's spawn_workers path. Owner: cas-576c."
+    },
+    {
+      "id": "liveness_from_agy_transcript",
+      "required": false,
+      "status": "not_covered",
+      "evidence_refs": ["live-hook-payloads"],
+      "detail": "worker_status, the wake gate and is-wedged do not parse agy's brain/<conversationId>/.system_generated/logs/transcript.jsonl steps, so an agy pane reports no turn state. peer_transcript alone resolves that file (session-to-conversation record kept by the hooks; fixture test only, not read from a live supervisor). Owner: cas-d200."
+    },
+    {
+      "id": "turn_start_message_delivery",
+      "required": false,
+      "status": "pass",
+      "evidence_refs": ["live-pre-invocation-probe", "agy-hook-unit-tests"],
+      "detail": "agy's PreInvocation hook fires before every model call (3 tool calls gave 5 invocations, invocationNum 0..4, reset to 0 at each prompt) and a reply {\"injectSteps\":[{\"systemMessage\":...}]} lands in the transcript as a system message. The model obeyed it 3/3 when injected at invocationNum 0 (turn start) and ignored it 5/5 when injected after a tool result (it called the text injected tool-output data), so Cassy installs PreInvocation as `cas hook UserPromptSubmit` acting on invocationNum 0 only: queued mail reaches an agy worker at the start of its next turn, not mid-turn. A crash, garbage reply or hang under a 3 s timeout let the turn proceed unharmed, so the hook needs no fail-closed wrapper, only an explicit timeout. PostToolUse no longer drains mail for agy, which renders no PostToolUse context. The context returned by an MCP tool result (server_handler.rs) was not measured for agy."
+    },
+    {
+      "id": "urgent_esc_interrupt_and_inject",
+      "required": false,
+      "status": "pass",
+      "evidence_refs": ["live-urgent-esc-interrupt", "agy-esc-cancel-unit-test"],
+      "detail": "On a busy agy TUI (15 sleeps of 3 s) Esc (0x1b) ended the running step (Step was canceled; 4 and 3 of 15 sleeps ran) and the next bracketed-paste message plus Enter was read as a new turn and answered in about 4 s, 2 of 2 runs. Control: the same message without Esc waited about 60 s for the whole turn to finish. Esc was written as raw bytes to a pty (the bytes Pane::break_turn writes); the production Mux and daemon urgent path was not driven. Owner of that run: cas-576c."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "live-contract-test",
+      "kind": "live_test",
+      "reference": "task:cas-82ca#agy_factory_launch_contract_passes_live_matrix",
+      "summary": "crates/cas-mux/tests/agy_factory_contract_runtime.rs, run live from the CI nextest archive: PASS in 22.4 s on agy 1.5.26 and gemini-3-flash through the home gateway, with the production PtyConfig::agy and Mux, the CI-built cas, an isolated HOME, a disposable repo and CAS store. Log: artifacts/.../cas-82ca/live/contract-test-run-b5450db4ea.log."
+    },
+    {
+      "id": "live-park-worker",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-82ca/live/park-worker-transcript.jsonl",
+      "summary": "Hand-launched agy worker with the production env contract: COMMITTED, task parked awaiting_merge on its pushed branch in 15 s."
+    },
+    {
+      "id": "live-tmp-write-deny",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-82ca/live/w1-tmp-write-deny.log",
+      "summary": "Live agy worker's /tmp write refused by the PreToolUse hook (H-29, FACTORY WORKSPACE CONTRACT); target path absent."
+    },
+    {
+      "id": "live-hook-payloads",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-82ca/live/hook-payloads.jsonl",
+      "summary": "Raw payloads a live agy 1.5.26 run sent to a recording hook for every event: SessionStart 1, PreToolUse 7, PostToolUse 7, Stop 1."
+    },
+    {
+      "id": "live-fail-closed-wrapper",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-82ca/live/fail-closed-wrapper.log",
+      "summary": "Live agy 1.5.26 with the generated PreToolUse wrapper as the only hook: cas missing from PATH and cas hung under a 1 s watchdog each printed the Cassy guard deny, agy refused the call and the marker file was not created; hooks.json timeout measured in seconds."
+    },
+    {
+      "id": "live-pre-invocation-probe",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-ef31/live/runs",
+      "summary": "agy 1.5.26 through the home gateway with recording PreInvocation hooks (r1-baseline, t1-two-turns, C1-C3 turn-start injection obeyed 3/3, A1-A3 and B1-B2 mid-turn injection ignored 5/5): events.tsv, answer.txt and transcripts per run. A hook that exits 1, prints non-JSON or hangs (timeout 3 s, and none) is in ../hook-failure-probes.log."
+    },
+    {
+      "id": "live-urgent-esc-interrupt",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-ef31/live/runs",
+      "summary": "TUI under a pty (pty_drive.py): u3-esc and u5-esc cancel a 15-sleep turn with Esc and answer the pasted message in about 4 s; u4-noesc waits about 60 s."
+    },
+    {
+      "id": "agy-hook-unit-tests",
+      "kind": "unit_test",
+      "reference": "cas-cli/src/cli/hook/agy_adapter.rs::a_pre_invocation_hook_delivers_mail_only_at_the_first_model_call_of_a_turn",
+      "summary": "PreInvocation payloads are lifted into UserPromptSubmit and answered with injectSteps only at invocationNum 0; crates/cas-pty/src/agy_config.rs tests pin the installed entry and its timeout; factory_inbox_surfacing.rs::agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31 keeps queued mail for the turn-start hook."
+    },
+    {
+      "id": "agy-esc-cancel-unit-test",
+      "kind": "unit_test",
+      "reference": "crates/cas-mux/src/harness.rs::turn_cancel_bytes_are_harness_aware",
+      "summary": "Pins agy's cancel payload to Esc (0x1b), the byte the live runs sent."
+    },
+    {
+      "id": "agy-config-unit-tests",
+      "kind": "unit_test",
+      "reference": "crates/cas-pty/src/agy_config.rs::tests",
+      "summary": "Wrapper tests under nextest: deny and stdin passthrough, missing cas, crash, reply without a decision, hung cas cut off by the watchdog, perl alarm fallback, no timeout or perl refuses, old install upgraded."
+    },
+    {
+      "id": "parity-matrix-test",
+      "kind": "unit_test",
+      "reference": "cas-cli/src/cli/factory/parity.rs::parity_matrix_all_cells_pass_all_stages",
+      "summary": "The 5x2 harness-by-role matrix (agy supervisor and worker included) passes catalog, instruction, call-form and prefix stages against the real launch configuration. It proves instruction and tool-name parity only, not hooks, lifecycle or transcript conformance."
+    }
+  ]
+}

@@ -978,19 +978,17 @@ fn spawn_queue_reset_report(
 /// an anomaly worth reporting — most often a request enqueued against a
 /// different factory session than the one the daemon is running.
 ///
-/// `reported` holds request ids already surfaced, so a stalled row is reported
-/// once rather than on every tick.
+/// Not deduplicated: a row reported at 60 s still has to reach the 24 h orphan
+/// check, so the caller suppresses repeat notices and not the row.
 pub(super) fn stalled_spawn_requests<'a>(
     pending: &'a [cas_store::SpawnRequest],
     now: chrono::DateTime<chrono::Utc>,
     min_age: chrono::Duration,
-    reported: &std::collections::HashSet<i64>,
 ) -> Vec<&'a cas_store::SpawnRequest> {
     pending
         .iter()
         .filter(|request| {
-            !reported.contains(&request.id)
-                && request.processed_at.is_none()
+            request.processed_at.is_none()
                 && now.signed_duration_since(request.created_at) >= min_age
         })
         .collect()
@@ -1140,12 +1138,17 @@ pub(crate) fn worker_spawn_prompt(
     let startup = format!(
         "Cassy worker startup: run {worker_prefix}coordination action=whoami. Your session is automatically registered; do not call session_start.\nSuccessful task action=start is authoritative assignment acceptance; no prose ACK is required.\n"
     );
-    let message = if worker_cli == cas_mux::SupervisorCli::Claude {
-        // Claude consumes its role contract in this initial prompt; the other
-        // harnesses already carry it in their native developer/rules surface.
-        format!("{}\n\n{startup}\n{message}", cas_mux::claude_worker_contract(worker_name))
-    } else {
-        format!("{startup}\n{message}")
+    // Claude and agy have no rules flag, so their role contract rides this
+    // initial prompt; the other harnesses carry it in their native
+    // developer/rules surface.
+    let contract = match worker_cli {
+        cas_mux::SupervisorCli::Claude => Some(cas_mux::claude_worker_contract(worker_name)),
+        cas_mux::SupervisorCli::Agy => Some(cas_mux::agy_worker_contract(worker_name)),
+        _ => None,
+    };
+    let message = match contract {
+        Some(contract) => format!("{contract}\n\n{startup}\n{message}"),
+        None => format!("{startup}\n{message}"),
     };
     crate::prompt_revalidation::attach_assignment_envelope(&message, Some(task_id))
 }
@@ -3460,9 +3463,11 @@ const NORMAL_DELIVERY_OBSERVE_WINDOW: std::time::Duration = std::time::Duration:
 pub(super) const CLAUDE_STARTUP_TURN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// cas-badb (GH #1302): a recipient that still has not started a turn is
-/// nudged again every [`LIFECYCLE_RENUDGE_INTERVAL`] (60s), this many times in
-/// all, and then flagged. Five nudges from the 30s first check reach about
-/// five minutes, when its sender and the operator are also told.
+/// checked again every [`LIFECYCLE_RENUDGE_INTERVAL`] (60s), this many checks in
+/// all, and then flagged. Five checks from the 30s first one reach about
+/// five minutes, when its sender and the operator are also told. cas-765e: only
+/// the first check, or one after a nudge that never landed, types a nudge; an
+/// unchanged repeat is inbox state.
 pub(super) const NORMAL_DELIVERY_MAX_NUDGES: u32 = 5;
 
 /// cas-ac97 (GH #1153): how often a due probe re-reads the recipient's
@@ -5600,6 +5605,27 @@ impl FactoryDaemon {
                         probe.next_check_at = Some(now + NORMAL_DELIVERY_BUSY_RECHECK);
                     }
                 }
+                NormalDeliveryProbeAction::RetryNormalNudge if probe.nudge_sent_at.is_some() => {
+                    let cas_dir = self.app.cas_dir().to_path_buf();
+                    let session = self.session_name.clone();
+                    let (source, target) = (probe.source.clone(), probe.target.clone());
+                    self.relay_jobs.submit_write(&mut self.queue_jobs, &format!("normal-nudge-state:{row_id}"), None, move || {
+                        let text = format!("Delivery watchdog: message {row_id} from {source} is still unread and nothing has changed since the last nudge, so no second nudge is typed. Read it with inbox_poll notification_id={row_id}.");
+                        if let Err(error) = crate::store::open_prompt_queue_store(&cas_dir).and_then(|queue| {
+                            Ok(queue.enqueue_idempotent(
+                                "delivery-watchdog-unchanged", &target, &text, Some(session.as_str()), None, None,
+                                &format!("delivery-watchdog-unchanged:{row_id}"), Some(&cas_store::QueueOrigin::Daemon),
+                            )?)
+                        }) {
+                            tracing::warn!(row_id, %error, "failed to record unchanged delivery watchdog state");
+                        }
+                        RelayOutput::ProbeWritten
+                    });
+                    if let Some(probe) = self.normal_delivery_probes.get_mut(&row_id) {
+                        probe.nudges += 1;
+                        probe.next_check_at = Some(now + LIFECYCLE_RENUDGE_INTERVAL);
+                    }
+                }
                 NormalDeliveryProbeAction::RetryNormalNudge => {
                     let source = "lifecycle-wake:delivery-watchdog";
                     let nudge = format!("{DELIVERY_WATCHDOG_NUDGE}\n{}",
@@ -5623,7 +5649,9 @@ impl FactoryDaemon {
                         RelayOutput::ProbeWritten
                     });
                     if let Some(probe) = self.normal_delivery_probes.get_mut(&row_id) {
-                        probe.nudge_sent_at = Some(now);
+                        if attempt == cas_store::WakeAttempt::Fired {
+                            probe.nudge_sent_at = Some(now);
+                        }
                         probe.nudges += 1;
                         probe.next_check_at = Some(now + LIFECYCLE_RENUDGE_INTERVAL);
                     }
@@ -20328,7 +20356,7 @@ mod tests {
     }
 
     #[test]
-    fn stalled_queue_rows_are_reported_once() {
+    fn only_rows_past_the_stall_budget_are_stalled() {
         let now = chrono::Utc::now();
         let row = |id: i64, session: Option<&str>, age_secs: i64| cas_store::SpawnRequest {
             id,
@@ -20350,10 +20378,8 @@ mod tests {
             row(2, Some("woodworking-silent-cheetah-22"), 2),
             row(3, None, 900),
         ];
-        let mut reported = HashSet::new();
-
         let stalled: Vec<i64> =
-            stalled_spawn_requests(&pending, now, chrono::Duration::seconds(60), &reported)
+            stalled_spawn_requests(&pending, now, chrono::Duration::seconds(60))
                 .iter()
                 .map(|r| r.id)
                 .collect();
@@ -20361,13 +20387,6 @@ mod tests {
             stalled,
             vec![1, 3],
             "only rows older than the stall budget are anomalies"
-        );
-
-        reported.extend(stalled);
-        assert!(
-            stalled_spawn_requests(&pending, now, chrono::Duration::seconds(60), &reported)
-                .is_empty(),
-            "each stalled request must be reported once, not every tick"
         );
     }
 
@@ -23315,6 +23334,30 @@ mod gh_1153_idle_pty_delivery_tests {
 
         // cas-badb: every nudge lands only as echo until they run out.
         drain_for(&mut daemon, Duration::from_millis(800)).await;
+
+        // cas-765e: a repeat with nothing changed since that nudge types
+        // nothing; it is one inbox-only state row, not a second wake.
+        let nudged_at = report.wake_attempt_at;
+        daemon.normal_delivery_probes.get_mut(&row).unwrap().next_check_at =
+            Instant::now().checked_sub(Duration::from_secs(1));
+        daemon.resolve_normal_delivery_probes(queue.as_ref()).await;
+        let report = queue.message_delivery_report(row).unwrap().unwrap();
+        assert_eq!(report.wake_attempt_at, nudged_at, "an unchanged repeat types no second nudge");
+        let unchanged: Vec<_> = queue
+            .peek_all(30)
+            .unwrap()
+            .into_iter()
+            .filter(|queued| queued.source == "delivery-watchdog-unchanged")
+            .collect();
+        assert_eq!(unchanged.len(), 1, "the repeat is recorded as state");
+        assert_eq!(unchanged[0].target, WORKER);
+        assert_eq!(
+            queue.queued_prompt(unchanged[0].id).unwrap().unwrap().kind.as_deref(),
+            Some("state"),
+            "inbox-only: it must not wake the recipient"
+        );
+        assert_eq!(daemon.normal_delivery_probes.get(&row).unwrap().nudges, 2);
+
         let probe = daemon.normal_delivery_probes.get_mut(&row).unwrap();
         probe.nudges = super::NORMAL_DELIVERY_MAX_NUDGES;
         probe.next_check_at = Instant::now().checked_sub(Duration::from_secs(1));

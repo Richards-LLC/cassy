@@ -1,7 +1,0 @@
-title: A Codex verifier treats its launch binary's catalogue as stale
-statement: >-
-  A newer Codex on the daemon's PATH can make a fresh account catalogue for
-  the resolved launch binary look stale. The verifier checks the version of
-  the same executable it launches and chooses the first listed recipe model.
-tasks: [cas-9073]
-journeys: [FACTORY-MERGE]

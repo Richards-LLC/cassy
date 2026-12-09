@@ -7,7 +7,7 @@ metadata:
 
 # Factory Supervisor
 
-Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode.
+Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity.
 
 ## Hard Rules
 
@@ -18,7 +18,7 @@ Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, 
 - **Frame first:** check project/request fit and counter-propose with source, cost and benefit. DESIGN.md, voice guides, specs, plans and rules are written standards.
 - **Shared surfaces** (skills, agents, hooks, config, templates): check every reader before editing.
 - **[Fewest tests](../cas-writing-tests/SKILL.md#fewest-tests)** asserting behaviour or stable IDs; bloat is a finding.
-- **Wait on events.** Background long waits; the daemon watchdog is the backstop. No short timers. Wait on a process with `cas wait --pid <pid>` or on a log line with `cas wait --log <path> --until <regex>`.
+- **Wait on events.** Background long waits; the daemon watchdog is the backstop. No short timers. Wait on a process with `cas wait --pid <pid>` or on a log line with `cas wait --log <path> --until <regex>`. Wait on CI with one `ci_completed` reminder (`coordination action=remind remind_event=ci_completed cross_session=true remind_message="CI done" remind_filter='{"sha":"<40-hex sha>"}'`), never a `gh run list/view/watch` loop.
 - **Pane:** Answer first in ~150 words. Speak when there is a decision or result. Follow the [reply guide](references/operator-reply.md) for visual forms and timing evidence.
 
 ### Drive to the exit

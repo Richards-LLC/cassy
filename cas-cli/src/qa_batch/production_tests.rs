@@ -560,6 +560,122 @@ fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
     assert!(fields(&error).contains(&"drifted_paths=apps/site/dist".to_owned()), "{error}");
 }
 
+/// cas-9b3a, `qa.visual_gate=release` (the default): a rendered delivery already merged into
+/// production owes the release walk before the repository's first tag as after its last one, and
+/// only a walk that validated a production candidate discharges it.
+#[test]
+fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names_it() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let directory = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    std::fs::create_dir_all(repo.join("hub-web/dist")).unwrap();
+    std::fs::write(repo.join("hub-web/dist/app.js"), "export const theme = 'rose';\n").unwrap();
+    git(repo, &["add", ".gitignore", "hub-web/dist/app.js"]);
+    git(repo, &["commit", "-qm", "base"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "factory/worker"]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/index.html"), "<h1>Ranking</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/index.html"]);
+    git(repo, &["commit", "-qm", "feat(cas-rendered): ranking"]);
+    let anchor = git(repo, &["rev-parse", "HEAD"]);
+    // The delivery merged with no walk of its own; the release candidate extends production.
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land the ranking panel", "factory/worker"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    let landed = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "release"]);
+    git(repo, &["commit", "--allow-empty", "-qm", "release candidate"]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n").unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let recorder = Agent::new_with_role("supervisor".into(), "supervisor".into(), AgentRole::Supervisor);
+    agents.register(&recorder).unwrap();
+    agents.register(&Agent::new_with_role("worker".into(), "worker".into(), AgentRole::Worker)).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut task = Task::new("cas-rendered".into(), "Ranking panel".into());
+    task.status = TaskStatus::AwaitingMerge;
+    task.assignee = Some("worker".into());
+    task.origin_project = Some("candidate-fixture".into());
+    task.deliverables.record_park(Some("factory/worker"), Some(&anchor), Some("worker"));
+    tasks.add(&task).unwrap();
+    let mut owner = Task::new("cas-batch".into(), "Browser walk".into());
+    owner.origin_project = task.origin_project.clone();
+    owner.execution_note = Some("no-code".into());
+    tasks.add(&owner).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &task.id, &anchor).unwrap();
+    let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
+    let admit = || production::admit_tip(&root, repo, "main", &landed, &source, None);
+    let code = |error: String| error.split_ascii_whitespace().next().unwrap().to_owned();
+
+    // No tag yet: the first release owes the walk.
+    assert_eq!(code(admit().unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
+    // The delivery landed after the last tag: the same.
+    git(repo, &["tag", "v1", &base]);
+    assert_eq!(code(admit().unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
+    // A walk whose ledger leaves the delivery's row unexercised is refused, not recorded.
+    let walked = write_sweep(repo, &source);
+    let receive = |cited: Option<&str>| {
+        let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &owner, &owner.id, &source, &[(task.id.as_str(), cited)]);
+        prepare_receipt(
+            &root, &recorder, "external-reviewer", &[owner.id.clone()], &source,
+            &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
+        )
+    };
+    let error = receive(None).unwrap_err();
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
+    assert_eq!(code(admit().unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
+    // An explicit receipt naming it with a still-pending rendered delivery owes it the same walk:
+    // the pending delivery's candidate does not discharge it while its row stays unexercised.
+    git(repo, &["checkout", "-qb", "factory/pending", &base]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/pending.html"), "<h1>Pending</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/pending.html"]);
+    git(repo, &["commit", "-qm", "feat(cas-pending): pending panel"]);
+    let pending_anchor = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "mixed", &source]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "mix in the pending panel", "factory/pending"]);
+    let mixed = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "release"]);
+    let mut pending = Task::new("cas-pending".into(), "Pending panel".into());
+    pending.status = TaskStatus::AwaitingMerge;
+    pending.assignee = Some("worker".into());
+    pending.origin_project = task.origin_project.clone();
+    pending.deliverables.record_park(Some("factory/pending"), Some(&pending_anchor), Some("worker"));
+    tasks.add(&pending).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &pending.id, &pending_anchor).unwrap();
+    let mixed_dir = repo.join("mixed-walk");
+    std::fs::create_dir_all(&mixed_dir).unwrap();
+    let cited = write_sweep(&mixed_dir, &mixed);
+    let (ledger, artifact) = publish_walk(
+        &artifacts, &root, &mixed_dir, &owner, &format!("{}, {}", task.id, pending.id), &mixed,
+        &[(pending.id.as_str(), Some(cited.as_str())), (task.id.as_str(), None)],
+    );
+    let error = prepare_receipt(
+        &root, &recorder, "external-reviewer", &[task.id.clone(), pending.id.clone()], &mixed,
+        &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
+    ).unwrap_err();
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
+    // The walk that cites a capture of the delivery is recorded with its candidate and clears the scope.
+    let receipt = receive(Some(walked.as_str())).unwrap();
+    assert!(receipt.production_candidate.is_some());
+    cas_store::record_qa_batch_receipt(&root, &receipt).unwrap();
+    admit().unwrap();
+}
+
 /// cas-6647 (replay of cas-36af): a waiver logged on the parked tip also admits the merge once
 /// production moved on, while the delivery is the same tip with the same diff. One more delivery
 /// commit after the waiver needs a walk or a new waiver.
@@ -696,7 +812,7 @@ fn validate_walk(
             journeys: std::collections::BTreeMap::from([("journey-a".to_owned(), 2)]),
             fallbacks: std::collections::BTreeSet::from(["cas-bare".to_owned()]),
         },
-        template_journeys: Default::default(),
+        ..Default::default()
     }.validate(&repo.join(".cas"), head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
 }
 
@@ -756,7 +872,7 @@ fn walk_fallback_row_is_bound_by_its_cited_capture_and_refusals_name_the_failing
             candidate: Some((candidate, repo.to_path_buf())),
             carry: None,
             owed: production::Owed { journeys: Default::default(), fallbacks: std::collections::BTreeSet::from(["cas-f7ba".to_owned()]) },
-            template_journeys: Default::default(),
+            ..Default::default()
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&format!("visual-qa/{}", frame_name(None, 1440, 900, "light"))).unwrap();
@@ -812,7 +928,7 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
         production::Walk {
             candidate: Some((cas_store::ProductionCandidate { base_sha: head.clone(), source_sha: head.clone(), tree: head.clone() }, repo.to_path_buf())),
             carry: None, owed: production::Owed { journeys: BTreeMap::from([("journey-a".into(), 2)]), ..Default::default() },
-            template_journeys: Default::default(),
+            ..Default::default()
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).unwrap();

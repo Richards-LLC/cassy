@@ -49,8 +49,10 @@ pub(crate) fn harnesses(root: &Path) -> Vec<SupervisorCli> {
         (SupervisorCli::Codex, ".codex"),
         (SupervisorCli::Grok, ".grok"),
         (SupervisorCli::OpenCode, ".opencode"),
+        (SupervisorCli::Agy, ".agents"),
     ] {
-        if root.join(dir).is_dir()
+        // `.agents` is also created for Codex and Grok, so agy needs its own install.
+        if root.join(dir).is_dir() && h != SupervisorCli::Agy
             || h != SupervisorCli::Codex && builtins::harness_installed_for_user(h)
         {
             out.push(h);
@@ -332,7 +334,7 @@ fn ignored(path: &str, paths: &[String]) -> bool {
 }
 
 fn harness_path(path: &str) -> bool {
-    [".claude/", ".codex/", ".grok/", ".opencode/"]
+    [".claude/", ".codex/", ".grok/", ".opencode/", ".agents/"]
         .iter()
         .any(|p| path.starts_with(p))
 }

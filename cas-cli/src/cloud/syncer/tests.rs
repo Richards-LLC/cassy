@@ -2706,9 +2706,12 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
     };
     let tip = "a".repeat(40);
 
-    for (peer_clock, lead_clock) in [
-        ("2026-12-07T10:33:20Z", "2026-12-07T10:33:52Z"),
-        ("2026-12-07T10:33:52Z", "2026-12-07T10:33:20Z"),
+    // The last case replays cas-7702: both rows record the start on the old
+    // target, and the lead's later write lands 52 s after the park.
+    for (peer_clock, lead_clock, started_elsewhere) in [
+        ("2026-12-07T10:33:20Z", "2026-12-07T10:33:52Z", false),
+        ("2026-12-07T10:33:52Z", "2026-12-07T10:33:20Z", false),
+        ("2026-12-07T10:33:20Z", "2026-12-07T10:34:12Z", true),
     ] {
         let mut peer = Task::new("cas-b3f4-delivery".into(), "parked on the peer".into());
         peer.origin_project = Some(project.into());
@@ -2725,8 +2728,25 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
         lead.updated_at = at(lead_clock);
         lead.deliverables.work_target = Some(target.clone());
         lead.deliverables.work_target_pinned = true;
+        if started_elsewhere {
+            let start = cas_types::FactoryBranchStart {
+                work_target: cas_types::WorkTarget {
+                    repo_selector: target.repo_selector.clone(),
+                    target_branch: "epic/retired".into(),
+                },
+                assignee: "quiet-finch".into(),
+                branch: "factory/quiet-finch".into(),
+                base_sha: "b".repeat(40),
+            };
+            peer.deliverables.factory_branch_start = Some(start.clone());
+            peer.deliverables.work_target = Some(target.clone());
+            peer.deliverables.work_target_pinned = true;
+            lead.deliverables.factory_branch_start = Some(start);
+        }
+        // The cas-7702 lead corrected the target hours before the park and
+        // wrote no note afterwards.
         lead.notes = proof_scope_fix_note(
-            lead.updated_at,
+            if started_elsewhere { at("2026-12-07T06:00:00Z") } else { lead.updated_at },
             &cas_types::Agent::new("lead-id".into(), "lead".into()),
             "Setting target to main before it parks.",
             "Target is main.",
@@ -2764,12 +2784,79 @@ async fn team_pull_peer_park_beats_concurrent_scope_fix_and_keeps_target_cas_b3f
             assert_eq!(converged.deliverables.work_target.as_ref(), Some(&target));
             assert_eq!(converged.deliverables.parked_branch.as_deref(), Some("factory/quiet-finch"));
         }
+
+        if started_elsewhere {
+            // `cas cloud conflicts --accept-peer` restores the park from the
+            // lead's Open row through this projection.
+            let restored = crate::cloud::syncer::pull::peer_park_projection(&lead, &peer).unwrap();
+            assert_eq!(restored.status, TaskStatus::AwaitingMerge);
+            assert_eq!(restored.deliverables.work_target.as_ref(), Some(&target));
+            assert_eq!(restored.deliverables.factory_branch_anchor.as_deref(), Some(tip.as_str()));
+
+            // A park on a target that is neither the recorded start's nor the
+            // lead's own stays refused.
+            let mut stray = peer.clone();
+            stray.deliverables.work_target = Some(cas_types::WorkTarget {
+                repo_selector: target.repo_selector.clone(),
+                target_branch: "epic/stray".into(),
+            });
+            let (_lead_temp, result, lead_store, _queue) =
+                pull_team_task_fixtures(project, vec![wire(&stray)], Some(lead.clone())).await;
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(lead_store.get(&lead.id).unwrap().status, TaskStatus::Open);
+        }
+    }
+}
+
+/// cas-095a: two stores hold the same parked source and both saw retarget B.
+/// One retargets to C in the same minute while the other appends an unrelated
+/// note afterward. The later row clock must not pick B over C on either store.
+#[test]
+fn parked_retarget_in_one_minute_survives_a_later_unrelated_note_cas_095a() {
+    use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note};
+    use cas_types::{Agent, WorkTarget};
+    let at = |value: &str| {
+        chrono::DateTime::parse_from_rfc3339(value).unwrap().with_timezone(&chrono::Utc)
+    };
+    let target = |branch: &str| WorkTarget {
+        repo_selector: "project:replay".into(),
+        target_branch: branch.into(),
+    };
+    let lead = Agent::new("lead-id".into(), "lead".into());
+    let correction = |stamp: &str, branch: &str| {
+        proof_scope_fix_note(
+            at(stamp),
+            &lead,
+            "Retarget.",
+            &format!("Work target is now project:replay @ {branch}."),
+        )
+    };
+    let mut base = Task::new("cas-095a-replay".into(), "parked".into());
+    base.assignee = Some("worker".into());
+    base.status = TaskStatus::AwaitingMerge;
+    base.deliverables.record_park(Some("factory/worker"), Some("a".repeat(40).as_str()), None);
+    base.updated_at = at("2026-12-09T10:00:00Z");
+    base.notes = parked_note(base.updated_at, "MERGE REQUIRED");
+    base.notes.push_str(&format!("\n\n{}", correction("2026-12-09T10:05:10Z", "epic/b")));
+    base.deliverables.work_target = Some(target("epic/b"));
+
+    let mut retargeted = base.clone();
+    retargeted.updated_at = at("2026-12-09T10:05:20Z");
+    retargeted.deliverables.work_target = Some(target("epic/c"));
+    retargeted.notes.push_str(&format!("\n\n{}", correction("2026-12-09T10:05:20Z", "epic/c")));
+    let mut noted = base.clone();
+    noted.updated_at = at("2026-12-09T10:05:50Z");
+    noted.notes.push_str("\n\n[2026-12-09 10:05] 📝 PROGRESS unrelated bookkeeping");
+
+    for (local, peer) in [(&noted, &retargeted), (&retargeted, &noted)] {
+        let projected = crate::cloud::syncer::pull::parked_retarget_projection(local, peer).unwrap();
+        assert_eq!(projected.deliverables.work_target, Some(target("epic/c")));
     }
 }
 
 #[tokio::test]
 async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
-    use crate::mcp::tools::core::task::audit::{parked_note, reopen_note};
+    use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note, reopen_note};
     use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local};
     use cas_store::AgentStore;
     use cas_types::{Agent, AgentRole, FactoryBranchStart, PortablePremergeApproval, WorkTarget, WorkerCompletionReceiptInput, WorkerDeliveryState};
@@ -2905,6 +2992,54 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     assert_eq!(store.get(&peer.id).unwrap().status, TaskStatus::Open);
     assert!(queue.list_conflicts(10).unwrap().iter().any(|row|
         row.strategy == "task_lifecycle_guard" && row.discarded_row_json.contains("lifecycle_timestamp")));
+
+    // cas-7702: the scope fix retargeted a started task, and a later no-op write
+    // kept the receiver's row newer than the park. The refused park is restored.
+    let replay_target = |branch: &str| WorkTarget {
+        repo_selector: format!("project:{project}"), target_branch: branch.into(),
+    };
+    let replay_start = FactoryBranchStart {
+        work_target: replay_target("epic/train"), assignee: "worker".into(), branch: branch.into(),
+        base_sha: peer.deliverables.factory_branch_start.clone().unwrap().base_sha,
+    };
+    let replay_tip = peer.deliverables.factory_branch_anchor.clone().unwrap();
+    let parked_at = chrono::Utc::now() - chrono::Duration::minutes(30);
+    let scope_fix = proof_scope_fix_note(
+        parked_at - chrono::Duration::hours(1), &supervisor, "The train retired.", "Work target is now main.",
+    );
+    let mut replay_peer = Task::new("cas-7702-replay".into(), "Park refused as a lifecycle loss".into());
+    replay_peer.origin_project = Some(project.into());
+    replay_peer.assignee = Some("worker".into());
+    replay_peer.status = TaskStatus::AwaitingMerge;
+    replay_peer.pending_worktree_merge = true;
+    replay_peer.updated_at = parked_at;
+    replay_peer.deliverables.work_target = Some(replay_target("main"));
+    replay_peer.deliverables.work_target_pinned = true;
+    replay_peer.deliverables.factory_branch_start = Some(replay_start.clone());
+    replay_peer.deliverables.record_park(Some(branch), Some(&replay_tip), None);
+    replay_peer.notes = format!("{scope_fix}\n\n{}", parked_note(parked_at, "MERGE REQUIRED"));
+    let mut replay_local = Task::new(replay_peer.id.clone(), replay_peer.title.clone());
+    replay_local.origin_project = Some(project.into());
+    replay_local.assignee = Some("worker".into());
+    replay_local.updated_at = parked_at + chrono::Duration::seconds(52);
+    replay_local.deliverables.work_target = Some(replay_target("main"));
+    replay_local.deliverables.work_target_pinned = true;
+    replay_local.deliverables.factory_branch_start = Some(replay_start);
+    replay_local.notes = scope_fix;
+    store.add(&replay_local).unwrap();
+    let replay_local = store.get(&replay_peer.id).unwrap();
+    queue.record_conflict(
+        "task", &replay_peer.id,
+        &serde_json::json!({"local": replay_local, "rejected_remote": replay_peer, "reason": "lifecycle_timestamp"}).to_string(),
+        "local", "task_lifecycle_guard", None, None,
+    ).unwrap();
+    let conflict = queue.list_conflicts(20).unwrap().into_iter()
+        .find(|row| row.entity_id == replay_peer.id).unwrap();
+    crate::cli::cloud::resolve_parked_retarget_conflict(&root, &queue, conflict.id, true).unwrap();
+    let restored = store.get(&replay_peer.id).unwrap();
+    assert_eq!(restored.status, TaskStatus::AwaitingMerge);
+    assert_eq!(restored.deliverables.factory_branch_anchor.as_deref(), Some(replay_tip.as_str()));
+    assert_eq!(restored.deliverables.work_target, Some(replay_target("main")));
 }
 
 #[tokio::test]

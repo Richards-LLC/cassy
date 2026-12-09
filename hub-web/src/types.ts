@@ -68,7 +68,7 @@ export interface HubSession {
   /** The project's Cassy Cloud identity (cas-eaa3), so the app switcher opens Explorer on it. */
   cloud_project_id?: string;
   /** Additive session-read metadata; omitted by older hubs. */
-  harness?: "claude" | "codex" | "grok" | "opencode";
+  harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
   /** The supervisor's model and effort (cas-2dcc); older hubs omit them. */
   model?: string;
   effort?: string;

@@ -3619,6 +3619,41 @@ bug_families:
       render the same elements whatever the wall clock reads.
     tasks: [cas-b8cc]
     journeys: [HUB-J10]
+  codex-verifier-catalogue-version:
+    title: A Codex verifier treats its launch binary's catalogue as stale
+    statement: >-
+      A newer Codex on the daemon's PATH can make a fresh account catalogue for
+      the resolved launch binary look stale. The verifier checks the version of
+      the same executable it launches and chooses the first listed recipe model.
+    tasks: [cas-9073]
+    journeys: [FACTORY-MERGE]
+  factory-ci-cancellation:
+    title: Candidate validation survives an overlapping push to its worker branch
+    statement: A standalone factory candidate run survives pushes to the worker branch, where the newest push still supersedes older tips. A cancelled workflow leaves merge admission pending even when its rollup check concluded failure.
+    tasks: [cas-b23f]
+    journeys: [FACTORY-MERGE]
+  parked-retarget-sync:
+    title: A target correction preserves the same parked source across machines
+    statement: A target-only correction preserves the parked branch and commit. Cloud can restore an older split after confirming the parked source, while a later explicit reopen still governs the delivery.
+    tasks: [cas-095a]
+    journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]
+  theme-specimen-empty-image:
+    title: Built theme specimen marks an empty image ready
+    statement: >-
+      Replacing test media in the shipped theme specimen must provide a decodable
+      image. A ready preview with an empty image URL can never satisfy the
+      themeability probe's complete and naturalWidth checks, exhausting its preview
+      waits and timing out on macOS. Keep the media permission flags enabled and
+      preserve the journey's assertions and timeouts.
+    tasks: [cas-f705]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  worker-slot-handoff-relaunch:
+    title: Failed predecessor build-slot handoff repeatedly relaunched its successor
+    statement: A failed handoff must survive harness registration, retain both slots, alert the supervisor once, and let the successor continue without retrying retirement on every start.
+    tasks: [cas-da95]
+    invariants: [FACTORY-BOOT-DIAGNOSTICS]
+    journeys: [FACTORY-SPAWN]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -4761,7 +4796,7 @@ journeys:
     is open and the reply box has focus'
   - An empty thread's card also leads with the project, with machine and codename beneath it
   - A 40-character machine name ellipsises in its row and never runs under the time stamp, on desktop and at 390px
-  - Jump to a supervisor by name — the command palette ("Type a command or conversation"; grouped Conversations
+  - Jump to a supervisor by name — the command palette ("Command or conversation"; grouped Conversations
     / Machines / Appearance / Advanced, the same groups with a conversation open, Advanced collapsed and holding
     only the dormant-session switch; "Dismiss all info" only when something is outstanding) filters by supervisor
     or project and opens the conversation; each "Jump to" row leads with the project, the codename first in its

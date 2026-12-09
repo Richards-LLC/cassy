@@ -255,8 +255,13 @@ pub const FEATURES: &[Feature] = &[
             ),
             (Codex, Cell::Gap("cas-2290")),
             (Grok, by_receipt("transcript_and_liveness")),
-            // Nothing parses agy's transcript steps yet; its path resolves only for peer_transcript.
-            (Agy, Cell::Gap("cas-d200")),
+            (
+                Agy,
+                by_test(
+                    "cas-cli/src/mcp/tools/service/harness_observation.rs",
+                    "agy_live_transcript_records_turn_boundaries_and_reaction",
+                ),
+            ),
         ],
     },
     Feature {
@@ -297,7 +302,6 @@ pub const FEATURES: &[Feature] = &[
                     "resolve_grok_transcript_returns_resolved_on_unique_match",
                 ),
             ),
-            // peer_transcript only: worker_status and is-wedged do not resolve agy (liveness gap).
             (
                 Agy,
                 by_test(

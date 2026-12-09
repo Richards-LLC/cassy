@@ -1033,6 +1033,53 @@ mod tests {
         assert!(active.completion.is_none(), "a genuine later user turn remains busy");
     }
 
+    /// Recorded agy transcripts (headless live runs, agy 1.5.26), read as they
+    /// grew: a prefix of the file is what the daemon sees mid-turn.
+    #[test]
+    fn agy_live_transcript_records_turn_boundaries_and_reaction() {
+        let temp = tempfile::tempdir().unwrap();
+        let transcript = temp.path().join("transcript.jsonl");
+        let observe = |text: &str, lines: usize| {
+            let prefix: String = text
+                .lines()
+                .take(lines)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            std::fs::write(&transcript, prefix).unwrap();
+            let got = latest_turn_observations(&transcript, cas_mux::SupervisorCli::Agy);
+            (
+                got.wake.map(|at| at.at),
+                got.reaction.map(|at| at.at),
+                got.completion.map(|at| at.at),
+            )
+        };
+        let parallel =
+            include_str!("../../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+        let start = ts("2026-12-09T03:20:16Z");
+        assert_eq!(observe(parallel, 1), (Some(start), None, None));
+        assert_eq!(observe(parallel, 3), (Some(start), Some(start), None));
+        assert_eq!(
+            observe(parallel, 5),
+            (
+                Some(start),
+                Some(ts("2026-12-09T03:20:25Z")),
+                Some(ts("2026-12-09T03:20:25Z"))
+            )
+        );
+
+        // A background task finishing re-invokes the model: the new turn start
+        // drops the previous turn's completion until its own end.
+        let background =
+            include_str!("../../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+        let resumed = ts("2026-12-09T03:17:23Z");
+        assert_eq!(observe(background, 6).2, Some(ts("2026-12-09T03:17:11Z")));
+        assert_eq!(observe(background, 7), (Some(resumed), None, None));
+        assert_eq!(
+            observe(background, 8),
+            (Some(resumed), Some(resumed), Some(resumed))
+        );
+    }
+
     #[test]
     fn grok_turn_end_is_completion_not_invented_wake() {
         let temp = tempfile::tempdir().unwrap();

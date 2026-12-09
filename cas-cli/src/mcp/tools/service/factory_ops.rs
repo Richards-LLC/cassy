@@ -13213,9 +13213,7 @@ fn worker_status_transcript_path_for_account(
 fn worker_status_uses_scanned_transcript(cli: cas_mux::SupervisorCli) -> bool {
     matches!(
         cli,
-        cas_mux::SupervisorCli::Codex
-            | cas_mux::SupervisorCli::Grok
-            | cas_mux::SupervisorCli::Agy
+        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy
     )
 }
 
@@ -17416,6 +17414,31 @@ mod tests {
         assert!(worker_status_uses_scanned_transcript(
             cas_mux::SupervisorCli::Grok
         ));
+        assert!(worker_status_uses_scanned_transcript(
+            cas_mux::SupervisorCli::Agy
+        ));
+    }
+
+    /// agy mints its own conversation id: the Cassy session names no file until
+    /// the hooks record which conversation it runs, and then every consumer of
+    /// the shared resolver (worker_status, the wake gate, is-wedged) gets the
+    /// real log (cas-d200).
+    #[test]
+    fn agy_transcript_resolves_through_the_recorded_conversation() {
+        let agy = cas_mux::SupervisorCli::Agy;
+        let state = tempfile::tempdir().unwrap();
+        let resolve =
+            || resolve_worker_transcript_path_in(Some(state.path()), None, "cas-session", agy);
+        assert_eq!(resolve(), None);
+
+        let logs = state.path().join("brain/conv-1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), "{}\n").unwrap();
+        cas_pty::record_agy_conversation_in(state.path(), "cas-session", "conv-1").unwrap();
+        assert_eq!(
+            resolve(),
+            Some(std::fs::canonicalize(logs.join("transcript.jsonl")).unwrap())
+        );
     }
 
     #[cfg(target_os = "linux")]

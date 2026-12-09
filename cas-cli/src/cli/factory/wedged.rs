@@ -696,6 +696,7 @@ pub(crate) const IN_FLIGHT_TAIL_LINES: usize = 200;
 ///   the one wedged.rs's own comments actually flag as structurally
 ///   different — see the module doc). Always returns `false`, deferring
 ///   entirely to the existing `signals.json`/mtime-based freshness check.
+/// - **agy**: counted from recorded transcripts ([`agy_has_pending_tool_call`]).
 pub(crate) fn has_in_flight_tool_call<R: Read>(
     reader: R,
     cli: cas_mux::SupervisorCli,
@@ -4024,6 +4025,40 @@ mod tests {
             cas_mux::SupervisorCli::Claude,
             IN_FLIGHT_TAIL_LINES,
         ));
+    }
+
+    /// Recorded agy transcripts (headless live runs, agy 1.5.26). Two parallel
+    /// calls are in flight until both `GENERIC` results land; a background
+    /// task's launch result closes its call, so a finished-turn transcript with a
+    /// task still running reports none (the process scan covers the task).
+    #[test]
+    fn agy_in_flight_tool_call_follows_the_recorded_calls() {
+        let parallel =
+            include_str!("../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+        let background =
+            include_str!("../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+        let in_flight = |text: &str, lines: usize| {
+            let prefix: String = text
+                .lines()
+                .take(lines)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            has_in_flight_tool_call(
+                Cursor::new(prefix),
+                cas_mux::SupervisorCli::Agy,
+                IN_FLIGHT_TAIL_LINES,
+            )
+        };
+        // user prompt; both calls listed; one result back; both back; turn end.
+        assert_eq!(
+            [1, 2, 3, 4, 5].map(|lines| in_flight(parallel, lines)),
+            [false, true, true, false, false]
+        );
+        // launch results of two background tasks, then the turn ended with them running.
+        assert_eq!(
+            [2, 3, 4, 5, 6].map(|lines| in_flight(background, lines)),
+            [true, false, true, false, false]
+        );
     }
 
     /// Codex rollout shape (best-effort schema, see `has_in_flight_tool_call`

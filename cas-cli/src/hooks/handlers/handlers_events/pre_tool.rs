@@ -4074,8 +4074,13 @@ fn factory_shell_lex(command: &str, projection: ShellProjection, depth: usize) -
 /// assignment or a wrapper such as `env` or `timeout`), a group or subshell,
 /// and an unmatched `)` (a `case` pattern) still end the statement as before.
 pub(super) fn shell_statement_words(command: &str) -> Vec<Vec<String>> {
+    shell_statement_words_with_pipes(command).0
+}
+
+/// `shell_statement_words` plus, per statement, whether a pipe feeds it.
+pub(super) fn shell_statement_words_with_pipes(command: &str) -> (Vec<Vec<String>>, Vec<bool>) {
     let shell_command = shell_command_without_heredoc_bodies(command);
-    shell_statements_from_tokens(factory_shell_tokens(&shell_command))
+    shell_statements_with_pipes(factory_shell_tokens(&shell_command))
 }
 
 /// Command arguments for browser selection, without shell redirections. Keep
@@ -4112,10 +4117,6 @@ pub(super) fn shell_statement_arguments_with_pipes(command: &str) -> (Vec<Vec<St
         arguments.push(token);
     }
     shell_statements_with_pipes(arguments)
-}
-
-fn shell_statements_from_tokens(tokens: Vec<ShellToken>) -> Vec<Vec<String>> {
-    shell_statements_with_pipes(tokens).0
 }
 
 /// Statements plus, for each, whether a single `|` (not `||`) feeds it.

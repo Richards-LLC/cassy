@@ -2113,6 +2113,42 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
     assert!(!again.contains("[digest]"), "{again}");
 }
 
+/// cas-757f, the Dec 8 replay: a worker's quiet note to the supervisor
+/// (message 4313543) surfaced at no turn and was quarantined after 24 h. It
+/// now reaches the supervisor's next turn start in the digest, once.
+#[test]
+fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
+    let mut env = TestEnvGuard::temp_home();
+    supervisor_env(&mut env);
+    let temp = TempDir::new().unwrap();
+    let store = store_at(&temp);
+    let id = match store
+        .enqueue_idempotent(
+            WORKER,
+            "loyal-bear-96",
+            "<cas-message-quiet/>\ncas-cce1 adds one additive test to cas-cli/tests/worker_status_test.rs",
+            Some(SESSION),
+            Some("Shared test file note"),
+            None,
+            "quiet-note",
+            Some(&cas_store::QueueOrigin::RegisteredAgent { agent_id: "worker-id".into() }),
+        )
+        .unwrap()
+    {
+        cas_store::EnqueueIdempotentResult::Created(id) => id,
+        cas_store::EnqueueIdempotentResult::AlreadyExists(_) => unreachable!(),
+    };
+
+    let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
+    assert!(context.contains(&format!("[digest] 1 inbox update: #{id} Shared test file note")), "{context}");
+    let again = handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap();
+    let again = match &again.hook_specific_output {
+        Some(HookSpecificOutput::UserPromptSubmit { additional_context }) => additional_context.clone(),
+        _ => String::new(),
+    };
+    assert!(!again.contains(&format!("#{id}")), "{again}");
+}
+
 /// cas-bf890: an operator message is top-priority traffic too, rendered first
 /// and in full ahead of ordinary rows.
 #[test]

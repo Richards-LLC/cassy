@@ -296,6 +296,11 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     }
     // GH #2831 (pulse-card): the walk is its own no-code task and its ledger covers only that
     // task; naming it records the receipt for every delivery the merge carries.
+    // An epic that owns the delivery may carry the walk itself.
+    let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &epic, &epic.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
+    let epic_walk = prepare_receipt(&root, &recorder, "external-reviewer", &[epic.id.clone()], &source,
+        &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA).unwrap();
+    assert_eq!(epic_walk.task_heads.keys().collect::<Vec<_>>(), [&task.id]);
     let walk_receipt = receive_for(&owner.id, &source, &source, &[(task.id.as_str(), Some(walked.as_str()))]).unwrap();
     // The receipt names the walked deliveries, yet the verifier reads the walk owner's receipts to learn it was recorded.
     assert!(production::task_receipts(&root, &owner.id).iter().any(|receipt| receipt["id"] == walk_receipt.id.as_str()));
@@ -415,6 +420,35 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=restyle.html"), "{error}");
     assert_eq!(code(error), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
     assert_eq!(raw_merge("supervisor", "main", &restyled, &pinned).as_deref(), Some("PRODUCTION_BATCH_QA_REQUIRED"));
+    // cas-078c: a release branch cut before main's merge commit landed holds main's tree without
+    // that commit. It records as walked; a main that adds a tree the walk never saw still refuses.
+    // Its own directory: every receipt recorded so far names `LEDGER.md` beside the repo, and a
+    // changed byte there is `LEDGER_CHANGED` for each of them.
+    let walk_dir = repo.join("walk-cas-078c");
+    std::fs::create_dir_all(&walk_dir).unwrap();
+    let walked_source = write_sweep(&walk_dir, &source);
+    let (ledger, artifact) = publish_walk(&artifacts, &root, &walk_dir, &owner, &task.id, &source, &[(task.id.as_str(), Some(walked_source.as_str()))]);
+    let receipt_at = |main: &str| {
+        set_main(main);
+        prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], &source, &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA)
+    };
+    git(repo, &["checkout", "-q", "--detach", &base]);
+    git(repo, &["commit", "--allow-empty", "-qm", "merge commit the release branch never saw"]);
+    let same_tree = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    let resolved = receipt_at(&same_tree).unwrap();
+    assert_eq!(resolved.production_candidate, Some(cas_store::ProductionCandidate {
+        base_sha: same_tree.clone(), source_sha: source.clone(), tree: git(repo, &["rev-parse", &format!("{source}^{{tree}}")]),
+    }));
+    assert_eq!(resolved.production_carry, None);
+    assert!(crate::cli::qa_ledger::check_task(&root, &ledger, &owner).diagnostics.iter().all(|d| d.code != "production_walk"));
+    let error = receipt_at(&restyled).unwrap_err();
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
+    assert!(error.contains(&restyled), "{error}");
+    let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
+    let walk = local.diagnostics.iter().find(|d| d.code == "production_walk").unwrap();
+    assert_eq!(code(walk.message.clone()), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
+    assert!(!walk.remedy.contains("walk_"), "{walk:?}");
     set_main(&base);
     git(repo, &["checkout", "-q", "main"]);
     git(repo, &["merge", "--no-ff", "-m", "land the checked tree", "factory/worker"]);
@@ -552,6 +586,13 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     git(repo, &["add", "hub-web/src/index.html"]);
     git(repo, &["commit", "-qm", "fix(cas-rendered): close button"]);
     let source = git(repo, &["rev-parse", "HEAD"]);
+    // The epic head a raw production merge carries: the delivery plus later epic work.
+    git(repo, &["checkout", "-qb", "epic/release"]);
+    std::fs::write(repo.join("epic.txt"), "epic\n").unwrap();
+    git(repo, &["add", "epic.txt"]);
+    git(repo, &["commit", "-qm", "epic work"]);
+    let epic_head = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "factory/worker"]);
     let root = crate::store::init_cas_dir(repo).unwrap();
     env.set("CAS_ROOT", &root);
     env.set("CAS_CLONE_PATH", repo);
@@ -568,6 +609,8 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     tasks.add(&task).unwrap();
     cas_store::defer_qa_batch_evidence(&root, &task.id, &source).unwrap();
     let admit = |base: &str, tip: &str| production::admit_tip(&root, repo, "main", base, tip, Some(&task.id));
+    // A raw production PR merge names no task (G-173).
+    let raw = |base: &str| production::admit_tip(&root, repo, "main", base, &epic_head, None);
     let code = |error: String| error.split_ascii_whitespace().next().unwrap().to_owned();
 
     // No waiver: refused, and the refusal names the waiver that would carry.
@@ -576,11 +619,19 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     for field in ["action=qa_waive".to_owned(), format!("task_id={}", task.id), format!("head_sha={source}")] {
         assert!(fields.contains(&field.as_str()), "{field}: {error}");
     }
+    // The raw merge's refusal names the delivery's own waiver, never one at the epic head that qa_waive refuses.
+    let error = raw(&base).unwrap_err();
+    let fields: Vec<_> = error.split_ascii_whitespace().collect();
+    assert_eq!((fields.contains(&format!("task_id={}", task.id).as_str()), fields.contains(&format!("delivery_tip={source}").as_str()),
+        fields.contains(&format!("head_sha={epic_head}").as_str())), (true, true, false), "{error}");
+    // A waiver into the epic branch is still bound to the production candidate.
+    assert!(production::candidate_for_waiver(&root, repo, &task, "epic/release", &source).unwrap().is_some());
     let pass = cas_store::waive_qa_pass(&root, &task.id, "supervisor", "worker", "factory/worker", &source,
         "reviewed in person", chrono::Utc::now()).unwrap();
     let waived = production::merge_tree_candidate(repo, &base, &source).unwrap();
     crate::qa_pass::sync::record_production_waiver(&root, &pass, waived).unwrap();
     admit(&base, &source).unwrap();
+    raw(&base).unwrap();
 
     // Production moves; the candidate is main plus the same tip.
     git(repo, &["checkout", "-q", "--detach", &base]);

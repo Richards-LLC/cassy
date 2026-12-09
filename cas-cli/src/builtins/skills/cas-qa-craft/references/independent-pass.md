@@ -3,7 +3,7 @@
 ## Batch default
 
 The supervisor walks one combined matrix per release; an explicit
-`qa_request` review follows the procedure below.
+review task the supervisor assigns follows the procedure below.
 
 ## 1. Build the exact tip
 

@@ -793,9 +793,6 @@ impl CasCore {
                     data: None,
                 },
             )?;
-        if super::premerge_verification::self_review::is_dispatch(&self.cas_root, &proof_dispatch.id)
-            .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?
-        { return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-170", "worker_self_review_not_merge_authority"))); }
         let proof_receipt = proof_dispatch.receipt()
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         // cas-5c33: the boundary that matters is the delivered commit

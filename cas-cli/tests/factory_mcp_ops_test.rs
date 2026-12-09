@@ -11747,9 +11747,7 @@ async fn rebind_branch_recovers_rewritten_delivery_cas_88c1() {
         "target-foreign",
     ] {
         let retargeted = shape.starts_with("target-");
-        // qa_request is supervisor-only by harness role as well as registry.
-        let role = (shape == "redelivery-suffix").then_some("supervisor");
-        let _guard = EnvGuard::set_optional(&[("CAS_FACTORY_SESSION", Some("session-88c1")), ("CAS_AGENT_ROLE", role)]);
+        let _guard = EnvGuard::set_optional(&[("CAS_FACTORY_SESSION", Some("session-88c1")), ("CAS_AGENT_ROLE", None)]);
         let env = FactoryTestEnv::with_server_supervisor();
         // cas-b403: a logged-in project, so the rebind writes through the
         // production SyncingTaskStore rather than the bare SQLite store.
@@ -12036,21 +12034,6 @@ async fn rebind_branch_recovers_rewritten_delivery_cas_88c1() {
             assert!(!restarted.is_error.unwrap_or(false), "{}", get_text(&restarted));
             assert_eq!(env.task_store().get(&task.id).unwrap().status, TaskStatus::InProgress);
             assert_eq!(git(&["rev-parse", "HEAD"]), tip, "restart keeps the replacement commits");
-        }
-        if shape == "redelivery-suffix" {
-            // The rebound lane's live origin tip is the task's recorded delivery.
-            let response = env.service.verification(Parameters(serde_json::from_value(serde_json::json!({
-                "action": "qa_request", "task_id": task.id, "head_sha": tip,
-                "summary": "Review the re-delivery on its rebound branch",
-            })).unwrap())).await;
-            let text = match response {
-                Ok(result) => get_text(&result),
-                Err(error) => error.message.to_string(),
-            };
-            let rounds = cas_store::list_qa_passes(&env.cas_root, &task.id).unwrap();
-            if rounds.len() != 1 || rounds[0].bound_head != tip {
-                failures.push(format!("{shape}: qa_request must open one round at the rebound tip: {text}"));
-            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

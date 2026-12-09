@@ -85,7 +85,49 @@ impl References {
         Ok(())
     }
     fn cites(&self, key: &str) -> bool { !key.is_empty() && self.0.contains(key) }
+}
 
+/// Matches many key sets against references in one pass. A key-by-key
+/// `contains` rescans every byte per key, which pinned a core for minutes.
+struct Citations { matcher: aho_corasick::AhoCorasick, owners: Vec<usize>, overlap: usize }
+impl Citations {
+    fn new<'a>(sets: impl IntoIterator<Item = &'a Vec<String>>) -> Result<Self> {
+        let (owners, keys): (Vec<_>, Vec<_>) = sets.into_iter().enumerate()
+            .flat_map(|(index, keys)| keys.iter().filter(|key| !key.is_empty()).map(move |key| (index, key.as_str())))
+            .unzip();
+        let overlap = keys.iter().map(|key| key.len()).max().unwrap_or(1) - 1;
+        Ok(Self { matcher: aho_corasick::AhoCorasick::new(keys)?, owners, overlap })
+    }
+
+    /// Sets cited at or after byte `from`, including a key that straddles it.
+    fn scan(&self, refs: &References, from: usize) -> BTreeSet<usize> {
+        self.matcher.find_overlapping_iter(&refs.0.as_bytes()[from.saturating_sub(self.overlap)..])
+            .map(|hit| self.owners[hit.pattern().as_usize()]).collect()
+    }
+}
+
+/// Close citations transitively: each newly cited entry is added to `refs`,
+/// and only the bytes it added are scanned again.
+fn close_citations<T: Serialize>(refs: &mut References, evidence: &[(Vec<String>, T)], deadline: Instant) -> Result<BTreeSet<usize>> {
+    let citations = Citations::new(evidence.iter().map(|(keys, _)| keys))?;
+    let mut protected = BTreeSet::new();
+    let mut scanned = 0;
+    loop {
+        ensure!(Instant::now() < deadline, "reference closure budget exhausted; nothing deleted");
+        let fresh: Vec<_> = citations.scan(refs, scanned).into_iter().filter(|index| protected.insert(*index)).collect();
+        scanned = refs.0.len();
+        if fresh.is_empty() { return Ok(protected); }
+        for index in fresh { refs.add(&evidence[index].1)?; }
+    }
+}
+
+fn evidence_keys(store: &cas_store::SqliteArtifactStore, task: &cas_types::Task) -> Result<Vec<String>> {
+    let mut keys = vec![task.id.clone()];
+    for artifact in store.list_for_task(&task.id)? {
+        keys.push(artifact.id);
+        keys.extend([artifact.cloud_artifact_id, artifact.cloud_url, artifact.slack_permalink].into_iter().flatten());
+    }
+    Ok(keys)
 }
 
 fn state_dir() -> PathBuf { crate::store::known_repos::host_cas_dir().join("retention") }
@@ -202,27 +244,9 @@ fn load_projects(cas: &Path, deadline: Instant, include_recent: bool) -> Result<
     let mut evidence: Vec<_> = global_tasks.iter().map(|task| (vec![task.id.clone()], task)).collect();
     for project in &projects {
         let store = cas_store::SqliteArtifactStore::open(&project.root)?;
-        for task in &project.tasks {
-            let mut keys = vec![task.id.clone()];
-            for artifact in store.list_for_task(&task.id)? {
-                keys.push(artifact.id);
-                keys.extend([artifact.cloud_artifact_id, artifact.cloud_url, artifact.slack_permalink].into_iter().flatten());
-            }
-            evidence.push((keys, task));
-        }
+        for task in &project.tasks { evidence.push((evidence_keys(&store, task)?, task)); }
     }
-    let mut protected = BTreeSet::new();
-    loop {
-        ensure!(Instant::now() < deadline, "reference closure budget exhausted; nothing deleted");
-        let before = protected.len();
-        for (index, (keys, task)) in evidence.iter().enumerate() {
-            if !protected.contains(&index) && keys.iter().any(|key| refs.cites(key)) {
-                refs.add(task)?;
-                protected.insert(index);
-            }
-        }
-        if before == protected.len() { break; }
-    }
+    close_citations(&mut refs, &evidence, deadline)?;
     Ok((projects, refs, missing))
 }
 
@@ -233,11 +257,8 @@ pub(crate) fn protected_tasks(cas: &Path) -> Result<BTreeSet<String>> {
     let mut protected = BTreeSet::new();
     for project in projects {
         let store = cas_store::SqliteArtifactStore::open(&project.root)?;
-        for task in project.tasks {
-            if refs.cites(&task.id) || store.list_for_task(&task.id)?.iter().any(|artifact|
-                std::iter::once(Some(artifact.id.as_str())).chain([artifact.cloud_artifact_id.as_deref(), artifact.cloud_url.as_deref(), artifact.slack_permalink.as_deref()])
-                    .flatten().any(|key| refs.cites(key))) { protected.insert(task.id); }
-        }
+        let keys = project.tasks.iter().map(|task| evidence_keys(&store, task)).collect::<Result<Vec<_>>>()?;
+        protected.extend(Citations::new(&keys)?.scan(&refs, 0).into_iter().map(|index| project.tasks[index].id.clone()));
     }
     Ok(protected)
 }
@@ -683,6 +704,18 @@ mod tests {
         assert!(broken.exists());
         let registered = crate::store::known_repos::open_host_known_repo_store().unwrap().list().unwrap();
         assert!(registered.iter().any(|repo| repo.path.ends_with("a-gone")), "skipping a store never deregisters it: {registered:?}");
+    }
+
+    /// An idle backend's sweep once matched ~40k keys one `contains` at a time
+    /// over ~100 MB of references and held a core for minutes past its budget.
+    #[test]
+    fn citation_closure_scans_references_once_not_once_per_key() {
+        let mut refs = References("x".repeat(32 << 20) + "ev00000");
+        let evidence: Vec<_> = (0..20_000)
+            .map(|i| (vec![format!("ev{i:05}")], if i < 10 { format!("ev{:05}", i + 1) } else { String::new() }))
+            .collect();
+        let protected = close_citations(&mut refs, &evidence, Instant::now() + BUDGET).unwrap();
+        assert_eq!(protected, (0..=10).collect::<BTreeSet<usize>>());
     }
 
     #[test]

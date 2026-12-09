@@ -568,7 +568,7 @@ async fn no_code_scoped_close_fixture(
     let cas_dir = repo.join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = 'cas-2d27-fixture'\n[verification]\nenabled = false\n[qa]\nevidence_gate = false\nindependent_pass = false\n",
+        "[project]\ncanonical_id = 'cas-2d27-fixture'\n[verification]\nenabled = false\n[qa]\nevidence_gate = false\n",
     )
     .unwrap();
     proof_boundary_git(repo, &["init", "-q", "-b", "main"]);
@@ -1141,7 +1141,7 @@ async fn sibling_merge_into_the_epic_keeps_the_merged_delivery_verdict_cas_a32c(
     let repo = temp.path();
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = 'a32c-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\nevidence_gate = false\nindependent_pass = false\n",
+        "[project]\ncanonical_id = 'a32c-fixture'\n[verification]\nenabled = true\n[code_review]\nowner = \"worker\"\n[qa]\nmode = \"per_task\"\nevidence_gate = false\n",
     )
     .unwrap();
     let commit_on = |path: &std::path::Path, file: &str, message: &str| {
@@ -11879,7 +11879,7 @@ async fn snapshot_hash_note_close_cas_1f28(correct_hash: bool) {
     let repo = temp.path();
     let cas_dir = repo.join(".cas");
     std::fs::write(cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = 'cas-1f28-fixture'\n[verification]\nenabled = false\n[qa]\nevidence_gate = false\nindependent_pass = false\n").unwrap();
+        "[project]\ncanonical_id = 'cas-1f28-fixture'\n[verification]\nenabled = false\n[qa]\nevidence_gate = false\n").unwrap();
     proof_boundary_git(repo, &["init", "-q", "-b", "main"]);
     std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
     let path = "crates/cas-mux/src/opencode_projection.snapshot.json";
@@ -12145,7 +12145,7 @@ async fn verification_wait_close_fixture(no_delivery: bool, wait: &str) {
     let cas_dir = repo.join(".cas");
     std::fs::write(
         cas_dir.join("config.toml"),
-        "[project]\ncanonical_id = 'cas-7fc3-fixture'\n[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nevidence_gate = false\nindependent_pass = false\n",
+        "[project]\ncanonical_id = 'cas-7fc3-fixture'\n[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nevidence_gate = false\n",
     )
     .unwrap();
     proof_boundary_git(repo, &["init", "-q", "-b", "main"]);

@@ -1,4 +1,4 @@
-//! Administrative retargeting can carry an approval, never rewrite its verdict.
+//! Rebind an approval to a proven equivalent delivery.
 use super::*;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -14,6 +14,8 @@ struct Authorization {
 struct Mapping {
     authorization: Authorization,
     candidate_key: String,
+    #[serde(default)]
+    target_catch_up: bool,
 }
 
 /// Routing through a release train is not a new feature plan. Keep individual
@@ -74,26 +76,50 @@ impl CasCore {
     }
 }
 
-/// Every first-parent commit after the approved anchor must be an automatic
-/// two-parent merge from this target's history, with no resolution/new content.
-fn equivalent(original: &Candidate, current: &Candidate) -> Result<bool,String> {
+/// Replay the first-parent tail. A matching patch alone can hide a conflict
+/// resolved in favour of the target, or a merge that introduced extra edits.
+fn clean_target_history(original: &Candidate, current: &Candidate) -> Result<Option<bool>, String> {
     let repo = &current.repository;
     if original.repository != *repo || original.task_id != current.task_id
-        || original.source_branch != current.source_branch { return Ok(false); }
-    if regenerated_merge_tree(repo, &current.target_sha, &current.source_sha)? != current.tree { return Ok(false); }
-    if git(repo, &["merge-base", "--is-ancestor", &original.source_sha, &current.source_sha]).is_err() { return Ok(false); }
+        || original.source_branch != current.source_branch { return Ok(None); }
+    if git(repo, &["merge-base", "--is-ancestor", &original.source_sha, &current.source_sha]).is_err() { return Ok(None); }
     let tail = git(repo, &["rev-list", "--first-parent", "--parents", &format!("{}..{}", original.source_sha, current.source_sha)])?;
     let mut expected = current.source_sha.as_str();
+    let mut merged_target = false;
     for line in tail.lines() {
         let parents = line.split_whitespace().collect::<Vec<_>>();
-        if parents.len() != 3 || parents[0] != expected
-            || git(repo, &["merge-base", "--is-ancestor", parents[2], &current.target_sha]).is_err()
-        { return Ok(false); }
-        let Ok(tree) = git(repo, &["merge-tree", "--write-tree", parents[1], parents[2]]) else { return Ok(false) };
-        if tree.lines().next() != Some(git(repo, &["rev-parse", &format!("{}^{{tree}}", parents[0])])?.as_str()) { return Ok(false); }
-        expected = parents[1];
+        match parents.as_slice() {
+            &[commit, source, target] if commit == expected => {
+                if git(repo, &["merge-base", "--is-ancestor", target, &current.target_sha]).is_err() {
+                    return Ok(None);
+                }
+                let Ok(tree) = git(repo, &["merge-tree", "--write-tree", source, target]) else { return Ok(None) };
+                if tree.lines().next() != Some(git(repo, &["rev-parse", &format!("{commit}^{{tree}}")])?.as_str()) {
+                    return Ok(None);
+                }
+                merged_target = true;
+                expected = source;
+            }
+            &[commit, parent] if original.target_branch == current.target_branch && commit == expected => {
+                let paths = git_bytes(repo, &["diff", "--name-only", "--no-renames", "-z", parent, commit, "--"])?;
+                if paths.split(|byte| *byte == 0).filter(|path| !path.is_empty())
+                    .any(|path| !crate::qa_pass::is_generated_artifact(&String::from_utf8_lossy(path)))
+                {
+                    return Ok(None);
+                }
+                expected = parent;
+            }
+            _ => return Ok(None),
+        }
     }
-    if expected != original.source_sha { return Ok(false); }
+    Ok((expected == original.source_sha).then_some(merged_target))
+}
+
+fn equivalent(original: &Candidate, current: &Candidate) -> Result<bool,String> {
+    let repo = &current.repository;
+    if clean_target_history(original, current)?.is_none()
+        || regenerated_merge_tree(repo, &current.target_sha, &current.source_sha)? != current.tree
+    { return Ok(false); }
     let base = git(repo, &["merge-base", &original.source_sha, &original.target_sha])?;
     if !repository_proof::delivery_paths_changed(repo, &base, &original.source_sha, &original.target_sha, &current.target_sha)?.is_empty() { return Ok(false); }
     Ok(delivered_patch_id(repo, &original.target_sha, &original.tree).ok()
@@ -101,25 +127,25 @@ fn equivalent(original: &Candidate, current: &Candidate) -> Result<bool,String> 
         .is_some_and(|(old,new)| old == new))
 }
 
-/// A re-park on the same target: the tip only gained commits that leave the
-/// delivery's own patch unchanged outside generated output (a target merge, a
-/// regenerated hub-web/dist). The patch is read against the current target, so
-/// a target edit beside a delivered hunk, or any new delivery commit, differs.
-fn merge_only(original: &Candidate, current: &Candidate) -> bool {
+fn same_source_patch(original: &Candidate, current: &Candidate, reviewed_target: &str) -> bool {
     let repo = &current.repository;
     original.repository == *repo && original.task_id == current.task_id
         && original.source_branch == current.source_branch
         && original.target_branch == current.target_branch
         && git(repo, &["merge-base", "--is-ancestor", &original.source_sha, &current.source_sha]).is_ok()
         && git(repo, &["merge-base", "--is-ancestor", &original.target_sha, &current.target_sha]).is_ok()
-        && crate::qa_pass::source_patch_id(repo, &original.source_sha, &current.target_sha)
+        && crate::qa_pass::source_patch_id(repo, &original.source_sha, reviewed_target)
             .zip(crate::qa_pass::source_patch_id(repo, &current.source_sha, &current.target_sha))
             .is_some_and(|(reviewed, carried)| reviewed == carried)
 }
 
-/// Same target: merge-only. A retarget keeps its stricter automatic-merge proof.
-fn carries(original: &Candidate, current: &Candidate) -> Result<bool,String> {
-    if original.target_branch == current.target_branch { Ok(merge_only(original, current)) } else { equivalent(original, current) }
+/// `Some(true)` marks an inherited verdict on a same-target catch-up.
+fn carries(original: &Candidate, current: &Candidate) -> Result<Option<bool>, String> {
+    if original.target_branch != current.target_branch {
+        return Ok(equivalent(original, current)?.then_some(false));
+    }
+    if !same_source_patch(original, current, &original.target_sha) { return Ok(None); }
+    clean_target_history(original, current)
 }
 
 const PLAN_SCOPE_FILE: &str = "plan-scope.json";
@@ -156,6 +182,7 @@ pub(crate) fn merges_target_only(core: &CasCore, task: &Task, running: &Verifica
         let conn = crate::qa_batch::release_close::read_connection(root)?;
         let Some(running_cycle) = cycle::receipt_cycle(&conn, running)? else { return Ok(false) };
         let plan = scope(root, task)?;
+        let enabled = crate::config::Config::load(root).map_err(|e| e.to_string())?.verification().carry_target_catch_up;
         let verdicts = core.open_verification_store().map_err(|e| e.message.to_string())?
             .get_for_task(&task.id).map_err(|e| e.to_string())?;
         let earlier_ids: std::collections::BTreeSet<&str> = verdicts.iter()
@@ -167,7 +194,9 @@ pub(crate) fn merges_target_only(core: &CasCore, task: &Task, running: &Verifica
             let Ok(Some(reviewed)) = original_candidate_for_dispatch(root, &earlier) else { continue };
             if cycle::receipt_cycle(&conn, &earlier)?.as_deref() == Some(running_cycle.as_str())
                 && read_scope(&reviewed).as_deref() == Some(plan.as_str())
-                && merge_only(&reviewed, &current) { return Ok(true); }
+                && same_source_patch(&reviewed, &current, &reviewed.target_sha)
+                && clean_target_history(&reviewed, &current)?.is_some_and(|merged| !merged || enabled)
+            { return Ok(true); }
         }
         Ok(false)
     };
@@ -188,7 +217,7 @@ fn read_mapping(original: &Candidate) -> Result<Option<Mapping>,String> {
 
 /// Preserve the original dispatch proof; consumers resolve its derived mapping.
 /// No old context, source change or explicit new delivery cycle can consume it.
-pub(super) fn mapped(root: &Path, dispatch: &VerificationDispatch, original: &Candidate) -> Result<Option<Candidate>,String> {
+pub(super) fn mapped(root: &Path, dispatch: &VerificationDispatch, original: &Candidate) -> Result<Option<(Candidate, bool)>,String> {
     let Some(mapping) = read_mapping(original)? else { return Ok(None) };
     let current = cas_store::get_latest_verification_dispatch(root, &dispatch.task_id).map_err(|e| e.to_string())?;
     if current.as_ref().is_none_or(|d| d.id != dispatch.id || d.state != cas_types::VerificationDispatchState::Resolved) { return Ok(None); }
@@ -211,8 +240,17 @@ pub(super) fn mapped(root: &Path, dispatch: &VerificationDispatch, original: &Ca
         return Err("carry candidate does not match its immutable repository proof".into());
     }
     repository_proof::verify_repository_proof(&candidate.proof).map_err(|e|e.to_string())?;
-    if !carries(original,&candidate)? { return Err("carried candidate changed reviewed content".into()); }
-    Ok(Some(candidate))
+    let promoted = candidate.directory()?.join("promotion.json").is_file();
+    let catch_up = if promoted && !mapping.target_catch_up && original.target_branch == candidate.target_branch {
+        same_source_patch(original, &candidate, &candidate.target_sha).then_some(false)
+    } else {
+        carries(original, &candidate)?
+    };
+    let Some(target_catch_up) = catch_up else { return Ok(None) };
+    if target_catch_up && !promoted
+        && !crate::config::Config::load(root).map_err(|e| e.to_string())?.verification().carry_target_catch_up
+    { return Ok(None); }
+    Ok(Some((candidate, target_catch_up)))
 }
 
 pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, target: &str, digest: &str, dispatch: Option<&VerificationDispatch>) -> Result<Option<Approval>,McpError> {
@@ -252,16 +290,21 @@ pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, targ
     if !same_target {
         preview.tree = regenerated_merge_tree(repo,&preview.target_sha,&preview.source_sha).map_err(fail)?;
     }
-    if !carries(&original,&preview).map_err(fail)? { return Ok(None); }
-    // Persist the minted intent before the mapping that `mapped` re-reads it from.
-    if minted { write_once(&path,&auth).map_err(fail)?; }
+    let Some(target_catch_up) = carries(&original, &preview).map_err(fail)? else { return Ok(None) };
+    if target_catch_up
+        && !crate::config::Config::load(&core.cas_root).map_err(fail)?.verification().carry_target_catch_up
+    { return Ok(None); }
     let candidate = core.build_verification_candidate(task,repo,source,target,digest.into(),None)?;
     candidate.validate(&core.cas_root,task).map_err(fail)?;
+    if candidate.source_sha != preview.source_sha || candidate.target_sha != preview.target_sha {
+        return Ok(None);
+    }
     let current = core.open_task_store()?.get(&task.id).map_err(fail)?;
     if current.deliverables.factory_branch_anchor.as_deref() != Some(candidate.source_sha.as_str())
         || current.deliverables.work_target.as_ref() != Some(&auth.target)
         || current.deliverables.delivery_cycle != auth.cycle || scope(&core.cas_root,&current).map_err(fail)? != auth.scope { return Err(fail("retarget carry raced a task change")); }
-    let mapping = Mapping { authorization:auth, candidate_key:candidate_manifest_key(&candidate).map_err(fail)? };
+    if minted { write_once(&path,&auth).map_err(fail)?; }
+    let mapping = Mapping { authorization:auth, candidate_key:candidate_manifest_key(&candidate).map_err(fail)?, target_catch_up };
     crate::cli::integrate::fs::atomic_write(&original.directory().map_err(fail)?.join("carryover.json"), &serde_json::to_string(&mapping).map_err(fail)?).map_err(fail)?;
     cas_store::carry_forward_approved_verification(&core.cas_root,&current,&dispatch.id,&verdict.id).map_err(fail)?;
     let mut carried = current.clone();
@@ -269,17 +312,20 @@ pub(super) fn reuse(core: &CasCore, task: &Task, repo: &Path, source: &str, targ
         verdict_id:verdict.id.clone(), dispatch_id:dispatch.id.clone(), approved_anchor:candidate.source_sha.clone(), delivery_cycle:carried.deliverables.delivery_cycle,
     });
     core.open_task_store()?.update_if_current(&carried,&current).map_err(fail)?;
-    Ok(Some(Approval { candidate, dispatch_id:dispatch.id.clone(), verdict_id:verdict.id, target_advance:TargetAdvancePolicy::RequireDisjoint }))
+    if target_catch_up {
+        crate::quality_ledger::inherited_verdict(&core.cas_root, &task.id, &verdict.id, &candidate.proof.head_commit);
+    }
+    Ok(Some(Approval { candidate, dispatch_id:dispatch.id.clone(), verdict_id:verdict.id, target_advance:TargetAdvancePolicy::RequireDisjoint, target_catch_up }))
 }
 
 /// Release/close consumes the same mapping, with a positively checked landing.
 pub(super) fn published(root:&Path, task:&Task, anchor:&str, published:&str) -> Result<Option<String>,String> {
     let Some(dispatch)=cas_store::get_latest_verification_dispatch(root,&task.id).map_err(|e|e.to_string())? else { return Ok(None) };
     let Some(original)=original_candidate_for_dispatch(root,&dispatch)? else { return Ok(None) };
-    let Some(candidate)=mapped(root,&dispatch,&original)? else { return Ok(None) };
+    let Some((candidate, target_catch_up))=mapped(root,&dispatch,&original)? else { return Ok(None) };
     if candidate.source_sha != anchor { return Ok(None); }
     let Some(verdict)=verdict(root,&dispatch)? else { return Ok(None) };
-    let approval=Approval {candidate,dispatch_id:dispatch.id,verdict_id:verdict.id.clone(),target_advance:TargetAdvancePolicy::ExistingProof};
+    let approval=Approval {candidate,dispatch_id:dispatch.id,verdict_id:verdict.id.clone(),target_advance:TargetAdvancePolicy::ExistingProof,target_catch_up};
     if approval.promotion()?.is_some_and(|record|git(&approval.candidate.repository,&["merge-base","--is-ancestor",&record.landed_sha,published]).is_ok()) { return Ok(Some(verdict.id)); }
     Ok(None)
 }

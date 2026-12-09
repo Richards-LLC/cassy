@@ -1,0 +1,3 @@
+### Changed — Factory merge
+
+- **A merge held on a pending review is queued, not refused** — Was: a `worktree_merge` made while a review of the delivery was still pending came back as a G-104 refusal, so the supervisor retried it (2,560 refusals on 966 tasks in 30 days, up to 24 on one task). Now: the call answers a `queued_on_verdict` receipt naming the review. Approval, from the automatic verifier or a recorded manual verdict, lands the merge through the normal merge path and wakes the supervisor once; a rejection, a changed candidate, a retired review or a replaced review drops the queued merge and wakes once, saying nothing landed. A repeat call returns the same queue entry.

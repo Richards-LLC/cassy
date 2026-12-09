@@ -69,10 +69,8 @@ pub(crate) struct ParkedFacts {
     task: TaskSummary,
     worker: String,
     target: Option<String>,
-    /// A blocker note, hold decision or open QA pass (GH #896, cas-58d3).
+    /// A blocker note or hold decision (GH #896, cas-58d3).
     store_hold: Option<DeliveryHold>,
-    /// The QA pass read failed: as before cas-223f, no hold and no CI check.
-    qa_unreadable: bool,
     parked_branch: Option<String>,
     anchor: Option<String>,
     close_rejection: String,
@@ -130,10 +128,9 @@ impl ParkedFacts {
         )
     }
 
-    /// Whether the git half is needed at all: a store hold or an unreadable
-    /// QA read already decides.
+    /// Whether the git half is needed at all: a store hold already decides.
     fn needs_git(&self) -> bool {
-        self.store_hold.is_none() && !self.qa_unreadable
+        self.store_hold.is_none()
     }
 }
 
@@ -285,27 +282,11 @@ impl StallEvidenceRequest {
                 store_hold = Some(DeliveryHold::SupervisorDecision);
             }
         }
-        let mut qa_unreadable = false;
-        if store_hold.is_none() {
-            let now = Utc::now();
-            match cas_store::list_qa_passes(&self.cas_dir, &parked.task.id) {
-                Ok(passes) => {
-                    if passes
-                        .into_iter()
-                        .any(|pass| pass.state.is_active() && pass.deadline_at > now)
-                    {
-                        store_hold = Some(DeliveryHold::QaPassOpen);
-                    }
-                }
-                Err(_) => qa_unreadable = true,
-            }
-        }
         let deliverables = record.as_ref().map(|record| &record.deliverables);
         ParkedFacts {
             worker: parked.worker,
             target: parked.target,
             store_hold,
-            qa_unreadable,
             parked_branch: deliverables.and_then(|d| d.parked_branch.clone()),
             anchor: deliverables
                 .and_then(|d| d.factory_branch_anchor.as_deref())
@@ -484,19 +465,6 @@ pub(crate) fn combine(facts: &ParkedFactsMap, git: &GitEvidenceMap) -> DeliveryE
                     worker: facts.worker.clone(),
                     delivery: pending_delivery(),
                     hold: Some(hold),
-                    merged_close_blocked: None,
-                }
-            } else if facts.qa_unreadable {
-                // As before cas-223f: an unreadable QA read is no hold, and
-                // CI is not consulted.
-                DeliveryEvidence {
-                    worker: facts.worker.clone(),
-                    delivery: git
-                        .get(task_id)
-                        .filter(|found| found.inputs == facts.inputs())
-                        .map(|found| found.delivery.clone())
-                        .unwrap_or_else(pending_delivery),
-                    hold: None,
                     merged_close_blocked: None,
                 }
             } else {
@@ -691,7 +659,6 @@ mod tests {
             worker: worker.into(),
             target: Some("epic/x".into()),
             store_hold,
-            qa_unreadable: false,
             parked_branch: Some(format!("factory/{worker}-{task_id}")),
             anchor: Some("abc123".into()),
             close_rejection: "MERGE REQUIRED".into(),

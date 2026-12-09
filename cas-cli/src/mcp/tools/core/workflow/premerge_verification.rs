@@ -1563,6 +1563,7 @@ impl CasCore {
         result
     }
 
+    // gate-audit[queued]: selector Records that this call's claim consumed the queued-merge marker; it picks the continuation path and never waives a refusal.
     async fn continue_premerge_verdict(
         &self,
         dispatch: &VerificationDispatch,

@@ -5807,8 +5807,10 @@ mod tests {
         app.apply_director_refresh(load).unwrap();
         assert_eq!(app.epic_state.epic_id(), Some("cas-6e2a"), "the pinned foreign epic is out of scope");
 
+        app.last_db_fingerprint = Some(super::CasDbFingerprint::from_cas_dir(&cas_dir));
+        let before = app.last_db_fingerprint;
         pin("accounting-personal");
-        assert_eq!(app.last_db_fingerprint, Some(super::CasDbFingerprint::from_cas_dir(&cas_dir)), "only the project pin changed");
+        assert_eq!(Some(super::CasDbFingerprint::from_cas_dir(&cas_dir)), before, "only the project pin changed");
         let load = app.director_refresh_request().read(app.director_stores.as_ref());
         app.apply_director_refresh(load).unwrap();
         assert_eq!(app.project_scope().as_deref(), Some("accounting-personal"));

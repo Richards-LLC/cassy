@@ -381,9 +381,6 @@ pub(crate) struct CiRun {
     pub workflow_id: Option<u64>,
     #[serde(default)]
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
-    /// When the run last changed; for a completed run, when it finished.
-    #[serde(default)]
-    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]

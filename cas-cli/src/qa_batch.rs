@@ -1054,7 +1054,7 @@ pub(crate) fn prepare_receipt(
             ));
         }
         if batch_report.is_some() {
-            walk.cover(root, &repo, &task, &anchor, &staging)?;
+            walk.cover(root, &repo, &task, &anchor, &staging, walked.is_some())?;
             template_observations.push((task, repo, anchor.clone(), target));
         }
         heads.insert(id.clone(), anchor);

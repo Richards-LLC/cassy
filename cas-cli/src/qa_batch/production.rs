@@ -74,11 +74,13 @@ pub(super) fn delivery_paths(
 }
 
 /// The production branch a delivery's QA is still deferred to: it has a deferral and has not landed
-/// there, or has landed and still owes the release walk (`qa.visual_gate=release`).
-fn deferred_branch(root: &Path, repo: &Path, task: &Task, anchor: &str) -> Result<Option<String>, String> {
+/// there. A release walk (`release_walk`, `qa.visual_gate=release`) also owes one that landed
+/// without a walk of a production candidate.
+fn deferred_branch(root: &Path, repo: &Path, task: &Task, anchor: &str, release_walk: bool) -> Result<Option<String>, String> {
     let Some(branch) = branch(root, repo) else { return Ok(None) };
     let deferred = cas_store::has_qa_batch_deferral(root, &task.id).map_err(|error| error.to_string())?
-        && (super::integration_state(repo, anchor, &branch) != Some(true) || landed_owes_release(root, repo, &task.id, anchor, &branch)?);
+        && (super::integration_state(repo, anchor, &branch) != Some(true)
+            || (release_walk && landed_owes_release(root, repo, &task.id, anchor, &branch)?));
     Ok(deferred.then_some(branch))
 }
 
@@ -92,9 +94,9 @@ fn landed_owes_release(root: &Path, repo: &Path, id: &str, anchor: &str, branch:
 }
 
 fn recording_candidate(
-    root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str,
+    root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool,
 ) -> Result<Option<(ProductionCandidate, Vec<(String, usize)>, Option<ProductionCarry>)>, String> {
-    let Some(branch) = deferred_branch(root, repo, task, anchor)? else { return Ok(None) };
+    let Some(branch) = deferred_branch(root, repo, task, anchor, release_walk)? else { return Ok(None) };
     let unresolved = || format!("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED candidate_sha={head}");
     let base = commit(repo, &format!("refs/remotes/origin/{branch}"))
         .or_else(|| commit(repo, &format!("refs/heads/{branch}")))
@@ -233,8 +235,9 @@ pub(super) struct ValidatedWalk {
 }
 
 impl Walk {
-    pub(super) fn cover(&mut self, root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str) -> Result<(), String> {
-        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head)? else { return Ok(()) };
+    /// `release_walk`: the receipt is a release walk's, which stands for the deliveries landed on production that it owes.
+    pub(super) fn cover(&mut self, root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool) -> Result<(), String> {
+        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head, release_walk)? else { return Ok(()) };
         if self.candidate.as_ref().is_some_and(|(existing, _)| existing != &candidate) {
             return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head}"));
         }
@@ -361,7 +364,7 @@ pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Re
         let Some(anchor) = super::resolved_delivery_anchor(&repo, &task, &target) else { continue };
         let Some(head) = head else {
             // Without `build:` no candidate can be named, so the walk a rendered deferred delivery owes cannot be attested.
-            if let Some(branch) = deferred_branch(root, &repo, &task, &anchor)?
+            if let Some(branch) = deferred_branch(root, &repo, &task, &anchor, false)?
                 && rendered_paths(root, &repo, &task, &anchor, &branch)?.is_some()
             {
                 return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha=none — the ledger has no `build:` naming the \
@@ -371,7 +374,7 @@ pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Re
         };
         let Some(staging) = commit(&repo, head) else { continue };
         if ancestor(&repo, &anchor, &staging) == Some(true) {
-            walk.cover(root, &repo, &task, &anchor, &staging)?;
+            walk.cover(root, &repo, &task, &anchor, &staging, walked.is_some())?;
         }
     }
     match head {

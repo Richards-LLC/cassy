@@ -11,13 +11,14 @@ use crate::bounded_process::{Deadline, run_command};
 
 const PROBE: Duration = Duration::from_secs(10);
 const WRITE: Duration = Duration::from_secs(30);
-const FIELDS: &str = "number,url,state,headRefOid,headRefName,baseRefName";
+const FIELDS: &str = "number,url,state,isDraft,headRefOid,headRefName,baseRefName";
 
 pub(super) struct PullRequest {
     pub number: u64,
     pub url: String,
     pub repo: String,
     pub head: String,
+    pub draft: bool,
 }
 
 #[track_caller]
@@ -66,6 +67,7 @@ fn checked_pr(
         url: expected_url,
         repo: slug.into(),
         head: head.into(),
+        draft: value["isDraft"] == true,
     })
 }
 
@@ -135,6 +137,10 @@ pub(super) fn prepare(
         return Err("source publication failed; default branch was not merged".into());
     }
     if let Some(pr) = find_pr(repo, slug, source, target, head)? {
+        // cas-0b77: park opened this PR as a draft, and auto-merge cannot arm on one.
+        if pr.draft {
+            gh(repo, &["pr", "ready", &pr.url, "--repo", slug])?;
+        }
         return Ok(Some(pr));
     }
     let mut file = tempfile::NamedTempFile::new().map_err(|_| "cannot create PR body file")?;

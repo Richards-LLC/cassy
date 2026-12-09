@@ -216,13 +216,14 @@ fn quota_wait(program: &Path, limit: Limit) -> Duration {
 
 /// One of GitHub's hourly quotas for this user, as its free `rate_limit`
 /// endpoint reports it.
-struct Quota {
-    remaining: u64,
-    limit: u64,
-    reset: u64,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CoreBudget {
+    pub remaining: u64,
+    pub limit: u64,
+    pub reset: u64,
 }
 
-fn quota(program: &Path, resource: &str) -> Option<Quota> {
+fn quota(program: &Path, resource: &str) -> Option<CoreBudget> {
     #[cfg(test)]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
@@ -236,7 +237,9 @@ fn quota(program: &Path, resource: &str) -> Option<Quota> {
             .filter(|output| output.status.success())?;
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
     let field = |name: &str| answer["resources"][resource][name].as_u64();
-    Some(Quota { remaining: field("remaining")?, limit: field("limit")?, reset: field("reset")? })
+    let budget = CoreBudget { remaining: field("remaining")?, limit: field("limit")?, reset: field("reset")? };
+    remember(RATE_LIMIT_KEY, &output.stdout);
+    Some(budget)
 }
 
 fn refusal(remaining: Duration) -> String {
@@ -285,14 +288,6 @@ pub(crate) fn eastern_time(unix_secs: u64) -> String {
 
 const RATE_LIMIT_KEY: &str = "rate_limit";
 
-/// GitHub's core REST budget as `/rate_limit` reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CoreBudget {
-    pub limit: u64,
-    pub remaining: u64,
-    pub reset: u64,
-}
-
 fn parse_core_budget(bytes: &[u8]) -> Option<CoreBudget> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let core = &value["resources"]["core"];
@@ -306,15 +301,7 @@ fn parse_core_budget(bytes: &[u8]) -> Option<CoreBudget> {
 /// Read the core budget from `/rate_limit`, which costs no request, and keep
 /// it for every `gh` caller on the machine to name in its refusals.
 pub(crate) fn read_core_budget() -> Option<CoreBudget> {
-    let mut command = Command::new(crate::github_repo::gh_binary());
-    command.args(["api", "rate_limit"]);
-    let output = output(&mut command, Duration::from_secs(10)).ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let budget = parse_core_budget(&output.stdout)?;
-    remember(RATE_LIMIT_KEY, &output.stdout);
-    Some(budget)
+    quota(&crate::github_repo::gh_binary(), "core")
 }
 
 fn remembered_core_budget() -> Option<CoreBudget> {
@@ -869,16 +856,13 @@ pub(crate) fn doctor_summary() -> (bool, String) {
         usage.not_modified,
         usage.refused,
     );
-    if let Some(core) = remembered_core_budget() {
-        message.push_str(&format!("; core {} of {} left", core.remaining, core.limit));
-    }
+    let core = remembered_core_budget().or_else(read_core_budget);
     let limited = backoff.map(|remaining| now_secs() + remaining.as_secs()).map(rate_limited_until).or_else(|| {
-        remembered_core_budget().filter(|core| core.remaining == 0 && core.reset > now_secs()).map(|core| core.reset)
+        core.filter(|core| core.remaining == 0 && core.reset > now_secs()).map(|core| core.reset)
     });
     if let Some(until) = limited {
         message.push_str(&format!("; rate limited until {}", eastern_time(until)));
     }
-    let core = quota(&crate::github_repo::gh_binary(), "core");
     let low = core.as_ref().is_some_and(|core| core.remaining * 5 < core.limit);
     if let Some(core) = core {
         let reset = chrono::DateTime::from_timestamp(core.reset as i64, 0).unwrap_or_default();

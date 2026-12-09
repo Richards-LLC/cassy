@@ -83,6 +83,21 @@ fn cas_1cc5c_stdin_script_with_worker_processes_is_refused_over_ssh() {
             false,
         ),
         (
+            "python3 -c 'import multiprocessing; print(1)'; ssh prowl python3 - <<'EOF'\nprint('ok')\nEOF"
+                .into(),
+            false,
+        ),
+        (
+            "python3 - <<'LOCAL'; ssh prowl python3 - <<'REMOTE'\nimport multiprocessing\nLOCAL\nprint('ok')\nREMOTE"
+                .into(),
+            false,
+        ),
+        (
+            "printf 'from multiprocessing import Pool\\nPool(8)\\n' | bash -c 'ssh prowl python3 -'"
+                .into(),
+            true,
+        ),
+        (
             format!(
                 "cd {dir}; scp extract.py prowl:/tmp/extract.py && ssh prowl 'timeout 300 python3 /tmp/extract.py'"
             ),
@@ -119,7 +134,19 @@ fn cas_1cc5c_long_remote_run_needs_a_remote_timeout() {
             true,
         ),
         (
+            json!({"command": "ssh prowl 'timeout 1 true; python3 /tmp/extract.py'", "run_in_background": true}),
+            true,
+        ),
+        (
+            json!({"command": "ssh prowl \"bash -lc 'python3 /tmp/extract.py'\"", "run_in_background": true}),
+            true,
+        ),
+        (
             json!({"command": "ssh prowl 'timeout 300 python3 /tmp/extract.py'", "run_in_background": true}),
+            false,
+        ),
+        (
+            json!({"command": "ssh prowl 'timeout 300 bash -lc \"python3 /tmp/extract.py\"'", "run_in_background": true}),
             false,
         ),
         (

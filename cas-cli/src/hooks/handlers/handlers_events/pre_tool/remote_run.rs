@@ -70,31 +70,111 @@ fn runs_stdin_python(remote: &str) -> bool {
         })
 }
 
-/// The command's own text covers a heredoc or a script it writes first. Every
-/// `.py` file it names (`< file.py`, `cat file.py |`, or the source a
-/// generator command reads) is read from the current directory or a `cd`
-/// target; a file that does not exist yet or cannot be read is not judged.
+/// What the remote interpreter reads from stdin: the ssh statements (also
+/// inside `bash -c '...'`, which hands its own stdin to the ssh), the pipeline
+/// stages and heredocs that feed them, and any other statement or heredoc that
+/// names a `.py` file they read (the generator that writes it). Local code the
+/// remote never reads is not judged. Every `.py` file that text names is read
+/// from the current directory or a `cd` target; a file that does not exist yet
+/// or cannot be read is not judged.
 fn stdin_script_spawns_workers(command: &str, cwd: &Path) -> bool {
-    if spawns_workers(command) {
-        return true;
+    let (statements, piped) = shell_statement_words_with_pipes(command);
+    let feeding = feeding_statements(&statements, &piped);
+    let texts: Vec<String> = statements.iter().map(|words| words.join(" ")).collect();
+    let read: Vec<&str> = texts
+        .iter()
+        .zip(&feeding)
+        .filter(|(_, feeding)| **feeding)
+        .flat_map(|(text, _)| script_names(text))
+        .collect();
+    let linked = |text: &str| read.iter().any(|name| text.contains(*name));
+    let mut units: Vec<&str> = texts
+        .iter()
+        .zip(&feeding)
+        .filter(|(text, feeding)| **feeding || linked(text.as_str()))
+        .map(|(text, _)| text.as_str())
+        .collect();
+    // A heredoc belongs to the statement its `<<` is in, not to its line.
+    for heredoc in shell_heredocs(command) {
+        let at = heredoc.delimiter.operator_start;
+        let marked = format!(
+            "{} {CONSUMER} {}",
+            &heredoc.header[..at],
+            &heredoc.header[at..]
+        );
+        let (line, line_piped) = shell_statement_words_with_pipes(&marked);
+        let line_feeding = feeding_statements(&line, &line_piped);
+        let consumer = line
+            .iter()
+            .position(|words| words.iter().any(|word| word == CONSUMER));
+        if consumer
+            .is_none_or(|index| line_feeding[index] || linked(line[index].join(" ").as_str()))
+            || linked(heredoc.text)
+        {
+            units.push(heredoc.text);
+        }
     }
     let mut directories = vec![cwd.to_path_buf()];
-    for words in shell_statement_words(command) {
+    for words in &statements {
         if words.first().is_some_and(|word| word == "cd")
             && let Some(directory) = words.get(1)
         {
             directories.push(cwd.join(directory));
         }
     }
-    static SCRIPT_NAME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let script_name = SCRIPT_NAME.get_or_init(|| {
-        regex::Regex::new(r#"[^\s'"=;|&<>()]+\.py\b"#).expect("valid script name pattern")
-    });
-    script_name.find_iter(command).any(|name| {
-        directories.iter().any(|directory| {
-            read_script(&directory.join(name.as_str())).is_some_and(|text| spawns_workers(&text))
-        })
+    units.iter().any(|text| {
+        spawns_workers(text)
+            || script_names(text).any(|name| {
+                directories.iter().any(|directory| {
+                    read_script(&directory.join(name)).is_some_and(|source| spawns_workers(&source))
+                })
+            })
     })
+}
+
+/// A word put in front of a heredoc's `<<` to find the statement that reads it.
+const CONSUMER: &str = "__heredoc_consumer__";
+
+/// The statements that run ssh, and the pipeline stages feeding them.
+fn feeding_statements(statements: &[Vec<String>], piped: &[bool]) -> Vec<bool> {
+    let mut feeding = vec![false; statements.len()];
+    for (index, words) in statements.iter().enumerate() {
+        if runs_ssh(words, 0) {
+            let mut stage = index;
+            feeding[stage] = true;
+            while stage > 0 && piped[stage] {
+                stage -= 1;
+                feeding[stage] = true;
+            }
+        }
+    }
+    feeding
+}
+
+/// `ssh ...`, or a shell whose `-c` payload runs one: it passes its own stdin on.
+fn runs_ssh(words: &[String], depth: usize) -> bool {
+    let Some(index) = unwrapped_command_index(words) else {
+        return false;
+    };
+    let name = shell_word_basename(&words[index]);
+    name == "ssh"
+        || (depth < 3
+            && matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh")
+            && shell_command_payload(&words[index + 1..]).is_some_and(|payload| {
+                shell_statement_words(payload)
+                    .iter()
+                    .any(|words| runs_ssh(words, depth + 1))
+            }))
+}
+
+fn script_names(text: &str) -> impl Iterator<Item = &str> {
+    static SCRIPT_NAME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    SCRIPT_NAME
+        .get_or_init(|| {
+            regex::Regex::new(r#"[^\s'"=;|&<>()]+\.py\b"#).expect("valid script name pattern")
+        })
+        .find_iter(text)
+        .map(|name| name.as_str())
 }
 
 fn read_script(path: &Path) -> Option<String> {
@@ -120,21 +200,41 @@ fn spawns_workers(text: &str) -> bool {
         || text.contains("ProcessPoolExecutor")
 }
 
-/// A remote command that starts an interpreter or a long job and has no
-/// `timeout` or `gtimeout` in front of any statement.
+/// A remote command that starts an interpreter or a long job with no `timeout`
+/// or `gtimeout` in front of it. Each interpreter statement is judged on its
+/// own: a `timeout` on one statement does not bound the next.
 fn unbounded(remote: &str, cwd: &Path) -> bool {
-    let statements = shell_statement_words(remote);
-    let bounded = statements.iter().any(|words| {
-        let end = unwrapped_command_index(words).map_or(words.len(), |index| index + 1);
-        words[..end]
-            .iter()
-            .any(|word| matches!(shell_word_basename(word), "timeout" | "gtimeout"))
-    });
-    let starts_interpreter = statements.iter().any(|words| {
-        unwrapped_command_index(words).is_some_and(|index| {
-            let name = shell_word_basename(&words[index]);
-            name.starts_with("python") || matches!(name, "node" | "nodejs" | "ruby" | "perl")
-        })
-    });
-    !bounded && (starts_interpreter || long_command(remote, cwd, 0).is_some())
+    let mut statements = Vec::new();
+    remote_statements(remote, false, 0, &mut statements);
+    statements
+        .iter()
+        .any(|&(interpreter, bounded)| interpreter && !bounded)
+        || (!statements.iter().any(|&(_, bounded)| bounded)
+            && long_command(remote, cwd, 0).is_some())
+}
+
+/// Per statement of `remote`, including those in a `bash -lc '...'` payload:
+/// (starts an interpreter, a `timeout` bounds it). A payload inherits the
+/// bound of the `timeout bash -c '...'` that runs it.
+fn remote_statements(remote: &str, bounded: bool, depth: usize, found: &mut Vec<(bool, bool)>) {
+    for words in shell_statement_words(remote) {
+        let Some(index) = unwrapped_command_index(&words) else {
+            continue;
+        };
+        let bounded = bounded
+            || words[..=index]
+                .iter()
+                .any(|word| matches!(shell_word_basename(word), "timeout" | "gtimeout"));
+        let name = shell_word_basename(&words[index]);
+        found.push((
+            name.starts_with("python") || matches!(name, "node" | "nodejs" | "ruby" | "perl"),
+            bounded,
+        ));
+        if depth < 3
+            && matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh")
+            && let Some(payload) = shell_command_payload(&words[index + 1..])
+        {
+            remote_statements(payload, bounded, depth + 1, found);
+        }
+    }
 }

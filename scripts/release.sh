@@ -595,7 +595,7 @@ dispatch_linux_prebuild() {
     fi
 }
 
-# cas-ed41: main can move between the cut and the merge (v4.88.0: 13 s after the
+# cas-ed41: main can move between the cut and the merge (the Dec 9 cut: 13 s after the
 # dispatch). The merge commit then holds the PR head merged into main's new tip, a
 # tree no prebuild built, and find-release-prebuild.sh adopts only the tree being
 # tagged, so Linux compiled after the merge. A re-cut would wait on the new main's

@@ -27,7 +27,7 @@ case "$1 $2" in
   "release create") ;;
   "workflow run")
     # FAKE_MOVE_MAIN_ON_DISPATCH: another delivery lands on main (a changed tree)
-    # right after the cut's own dispatch, as cas-0ba7 did for v4.88.0.
+    # right after the cut's own dispatch, as cas-0ba7 did on Dec 9.
     if [[ -n "${FAKE_MOVE_MAIN_ON_DISPATCH:-}" && ! -f "$state/moved-on-dispatch" ]]; then
         touch "$state/moved-on-dispatch"
         blob="$(printf 'main moved while the release waited\n' | git -C "$FAKE_MOVE_MAIN_ON_DISPATCH" hash-object -w --stdin)"
@@ -467,7 +467,7 @@ FAKE_QUEUE_ENABLED=false FAKE_AUTO_MERGE=true FAKE_UPDATE_RESTRICTED=1 run "$tmp
 auto_head="$(git -C "$tmp/auto-merge-no-queue" rev-parse release/v9.99.5)"
 check '[[ "$status" == 0 ]] && grep -Fq "api repos/example/repo/commits/$auto_head/" "$FAKE_GH_LOG" && [[ "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $auto_head" ]] && [[ "$(grep -c "^workflow run " "$FAKE_GH_LOG")" == 1 ]]' 'an auto-merge request without a merge queue is not admission: the required head is checked and merged as admin, with the cut'"'"'s one prebuild dispatch'
 
-# cas-ed41 (v4.88.0): main moved after the cut dispatched its prebuild, so the merge
+# cas-ed41 (the Dec 9 cut): main moved after the cut dispatched its prebuild, so the merge
 # commit's tree was one no prebuild had built and Linux compiled cold after the merge.
 # The tree the merge will produce is built before the merge, on a branch the release
 # run adopts it from by tree. The common path above dispatches exactly once.

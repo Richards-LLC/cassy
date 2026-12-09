@@ -19,11 +19,11 @@ effort = "high"
 model = "qwencloud/qwen3.8-max"
 effort = "medium"
 
-# Antigravity serves whatever models the signed-in account lists, so the default
-# is the sentinel "default": the launch omits `--model` and agy picks its own.
+# Antigravity is pinned to Gemini 4 Neon at xhigh (operator, 2026-12-09), so a spawn
+# never depends on the signed-in account's default model.
 [defaults.agy]
-model = "default"
-effort = "high"
+model = "gemini-4-neon-xhigh"
+effort = "xhigh"
 
 # Model ids: `gpt-6.2-sol` is the slug the OpenAI Responses API accepted (HTTP 200,
 # artifact cas-ae4e judging/gpt-01-response-1.json, 2026-11-19); the Codex 0.169.0
@@ -218,11 +218,11 @@ required_capability = "qwencloud-token-plan-key"
 [recipes.agy_default]
 harness = "agy"
 provider = "google"
-model = "default"
-default_effort = "high"
+model = "gemini-4-neon-xhigh"
+default_effort = "xhigh"
 allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
-reason = "Antigravity account default model (--model omitted); explicit recipe/model only"
+reason = "Gemini 4 Neon, spawned on demand only (operator, 2026-12-09); explicit recipe/model only"
 required_capability = "agy-account"
 
 [lanes.light]

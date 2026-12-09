@@ -230,7 +230,10 @@ pub(crate) fn update_config_in_place<T>(
 
     let serialized_after = toml::to_string(&after)?;
     let after_document = toml_edit::Document::parse(serialized_after)?;
-    let replacement = config_document_item(after_document.as_item(), serialized_path).cloned();
+    // The serializer omits an empty asset root, but an explicit one overrides the user's.
+    let replacement = config_document_item(after_document.as_item(), serialized_path)
+        .cloned()
+        .or_else(|| (key == "qa.asset_root").then(|| toml_edit::value("")));
     set_config_document_item(&mut document, stored_path, replacement)?;
     if let Some(alternate_path) = alternate_path {
         set_config_document_item(&mut document, alternate_path, None)?;
@@ -1233,22 +1236,42 @@ mod tests {
         assert_eq!(resolved(&project), ("20".into(), "user"));
     }
 
-    /// cas-9a64: `cas config set qa.asset_root ''` keeps an explicit empty project
-    /// root, so it overrides the user's root instead of falling back to it.
+    /// cas-9a64: an explicit empty project asset root overrides the user's root, through
+    /// `cas config set` and through the editor's set+save; touching another QA key never
+    /// writes the root.
     #[test]
     fn empty_project_asset_root_overrides_user_root_cas_9a64() {
         let env = crate::test_support::TestEnvGuard::temp_home();
-        let user = env.home().join(".cas");
-        let project = env.home().join("project/.cas");
-        std::fs::create_dir_all(&user).unwrap();
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(user.join("config.toml"), "[qa]\nasset_root = 'user/dist'\n").unwrap();
-        std::fs::write(project.join("config.toml"), "[qa]\nasset_root = 'apps/site/dist'\n").unwrap();
+        let dir = |name: &str, config: &str| {
+            let root = env.home().join(name).join(".cas");
+            std::fs::create_dir_all(&root).unwrap();
+            if !config.is_empty() {
+                std::fs::write(root.join("config.toml"), config).unwrap();
+            }
+            root
+        };
+        dir("", "[qa]\nasset_root = 'user/dist'\n");
+        let cli_root = dir("cli", "[qa]\nasset_root = 'apps/site/dist'\n");
+        let editor_root = dir("editor", "[qa]\nasset_root = 'apps/site/dist'\n");
+        let untouched = dir("untouched", "");
 
-        let mut config = Config::load(&project).unwrap();
-        set_config_value(&mut config, "qa.asset_root", "", &project, InvocationContext::from_process).unwrap();
+        let mut config = Config::load(&cli_root).unwrap();
+        set_config_value(&mut config, "qa.asset_root", "", &cli_root, InvocationContext::from_process).unwrap();
+        assert_eq!(Config::load(&cli_root).unwrap().qa().asset_root, "");
 
-        assert_eq!(Config::load(&project).unwrap().qa().asset_root, "");
+        let mut config = Config::load(&editor_root).unwrap();
+        config.set("qa.asset_root", "").unwrap();
+        config.save(&editor_root).unwrap();
+        assert_eq!(Config::load(&editor_root).unwrap().qa().asset_root, "");
+
+        let mut config = Config::load(&untouched).unwrap();
+        set_config_value(&mut config, "qa.max_rounds", "5", &untouched, InvocationContext::from_process).unwrap();
+        let mut config = Config::load(&untouched).unwrap();
+        config.set("qa.max_rounds", "6").unwrap();
+        config.save(&untouched).unwrap();
+        let saved = std::fs::read_to_string(untouched.join("config.toml")).unwrap();
+        assert!(!saved.contains("asset_root"), "{saved}");
+        assert_eq!(Config::load(&untouched).unwrap().qa().asset_root, "user/dist");
     }
 
     #[test]

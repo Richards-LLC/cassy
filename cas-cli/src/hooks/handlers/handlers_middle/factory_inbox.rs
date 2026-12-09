@@ -108,7 +108,7 @@ const SURFACE_LIMIT: usize = 10;
 /// anything past it folds into the next turn's row.
 const DIGEST_LIMIT: usize = 50;
 
-/// cas-bf890: notices the digest row names one by one before `+N more`.
+/// cas-bf890: daemon notices the digest row names one by one before `+N more`.
 const DIGEST_NAMED: usize = 6;
 
 /// cas-bf890: the lane a surfaced row renders in. Peer-supervisor and
@@ -190,14 +190,20 @@ fn supervisor_senders(
 
 /// cas-bf890: the one digest row that stands for `notices`. It names a few by
 /// id and summary and says how to read any of them whole.
+/// cas-c2d5c: every row a registered agent wrote (a worker's status or quiet
+/// note, a peer message) is named, ahead of daemon notices. Surfacing receipts
+/// the whole drain, so a row folded into `+N more` was lost, not deferred.
 // gate[N-83 notice]: Inbox digest notices
 fn digest_row(notices: &[QueuedPrompt]) -> Option<String> {
     if notices.is_empty() {
         return None;
     }
-    let named: Vec<String> = notices
+    let (agent, daemon): (Vec<&QueuedPrompt>, Vec<&QueuedPrompt>) = notices
         .iter()
-        .take(DIGEST_NAMED)
+        .partition(|row| matches!(row.origin, Some(cas_store::QueueOrigin::RegisteredAgent { .. })));
+    let named: Vec<String> = agent
+        .into_iter()
+        .chain(daemon.iter().copied().take(DIGEST_NAMED))
         .map(|row| {
             let summary = row
                 .summary
@@ -208,7 +214,7 @@ fn digest_row(notices: &[QueuedPrompt]) -> Option<String> {
             format!("#{} {summary}", row.id)
         })
         .collect();
-    let more = notices.len().saturating_sub(DIGEST_NAMED);
+    let more = daemon.len().saturating_sub(DIGEST_NAMED);
     Some(format!(
         "[digest] {} inbox update{}: {}{}. Read one whole with \
          inbox_poll notification_id=<id>.",

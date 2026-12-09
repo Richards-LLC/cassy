@@ -2117,13 +2117,18 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
 /// (message 4313543) surfaced at no turn and was quarantined after 24 h. It
 /// now reaches the supervisor's next turn start in the digest, once.
 /// cas-c2d5c: so does a non-quiet `kind=status` message (4313895, 4316973),
-/// which stores as state and also aged to quarantine unseen.
+/// which stores as state and also aged to quarantine unseen. Both arrive
+/// behind six older daemon notices, which once folded them into `+N more`
+/// while the drain still receipted them.
 #[test]
 fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
+    for n in 0..6 {
+        insert_digest_notice(&temp, n);
+    }
     let id = match store
         .enqueue_idempotent(
             WORKER,
@@ -2162,7 +2167,7 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
 
     let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
     assert!(
-        context.contains(&format!("[digest] 2 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes")),
+        context.contains(&format!("[digest] 8 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes; #")),
         "{context}"
     );
     let again = handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap();

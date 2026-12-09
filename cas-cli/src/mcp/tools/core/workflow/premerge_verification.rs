@@ -578,9 +578,19 @@ fn queued_merge_marker(root: &Path, dispatch_id: &str) -> PathBuf {
     root.join("verification-queued-merges").join(dispatch_id)
 }
 
-pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
+const QUEUED_ALLOW_TRUNK: &str = "allow_trunk";
+
+/// The marker keeps the held call's `allow_trunk`: the approval's merge runs
+/// inside no supervisor call, so it cannot be asked again.
+// gate-audit[allow_trunk]: input Persisted for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
+pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str, allow_trunk: bool) -> bool {
     let marker = queued_merge_marker(root, dispatch_id);
-    marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
+    marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+        && std::fs::write(marker, if allow_trunk { QUEUED_ALLOW_TRUNK } else { "" }).is_ok()
+}
+
+fn queued_merge_allows_trunk(root: &Path, dispatch_id: &str) -> bool {
+    std::fs::read_to_string(queued_merge_marker(root, dispatch_id)).is_ok_and(|text| text == QUEUED_ALLOW_TRUNK)
 }
 
 fn candidate_key(
@@ -4377,7 +4387,7 @@ pub(crate) mod tests {
             "merge-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
         )).unwrap();
         let service = CasService::new(core.clone(), #[cfg(feature = "mcp-proxy")] None);
-        let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de"});
+        let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de", "allow_trunk":true});
         let mut answers = Vec::new();
         for reason in ["automatic_verifier_scheduled", "manual_verifier_pending"] {
             let hold = async move {
@@ -4400,6 +4410,7 @@ pub(crate) mod tests {
             assert_eq!(stored["state"], "queued_on_verdict");
         }
         assert!(queued_merge_marker(&root, "vd-queued").exists(), "the queued request is recorded so an approval lands it");
+        assert!(queued_merge_allows_trunk(&root, "vd-queued"), "cas-5459: the approval's merge replays the held call's allow_trunk");
         let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap();
         assert!(rows.iter().all(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] != "merge_outcome"),
             "the verdict, not the queueing, wakes the owner: {rows:?}");

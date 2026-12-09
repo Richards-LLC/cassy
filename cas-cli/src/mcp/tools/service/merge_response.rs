@@ -41,6 +41,8 @@ pub(super) struct MutationResponseReceipt {
     task: Option<String>,
     source: Option<String>,
     kind: Kind,
+    /// The held call's own `allow_trunk`, replayed when its approval continues the merge.
+    allow_trunk: bool,
     _merge_owner: Option<Arc<File>>,
 }
 
@@ -60,7 +62,8 @@ impl MutationResponseReceipt {
         });
         let directory = if spawn { "spawn-receipts" } else { "merge-receipts" };
         let receipt = Self { path: root.join(directory).join(format!("{id}.json")), id,
-            task, source: get("id"), kind, _merge_owner: None };
+            task, source: get("id"), kind, _merge_owner: None,
+            allow_trunk: arguments.and_then(|args| args.get("allow_trunk")).and_then(Value::as_bool).unwrap_or(false) };
         if kind == Kind::Merge && receipt.task.is_some() {
             return receipt.begin_tracked_merge(arguments);
         }
@@ -178,7 +181,7 @@ impl MutationResponseReceipt {
     fn begin_record(root: &Path, task: Option<String>, payload: Option<String>) -> io::Result<Admission> {
         let id = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&task, &payload))?));
         let receipt = Self { path: root.join("test-receipt-records").join(format!("{id}.json")),
-            id, task, source: None, kind: Kind::Record, _merge_owner: None };
+            id, task, source: None, kind: Kind::Record, allow_trunk: false, _merge_owner: None };
         if let Some(previous) = std::fs::read(&receipt.path).ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         {
@@ -396,6 +399,7 @@ impl MutationResponseReceipt {
         result.try_recv().unwrap_or_else(|_| Ok(self.answer(&receipt)))
     }
 
+    // gate-audit[allow_trunk]: input Forwarded to the queued-merge marker for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
     fn finish_merge(
         &self,
         service: &CasService,
@@ -421,7 +425,7 @@ impl MutationResponseReceipt {
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
         } else if let Some((dispatch, batch)) = &queued
-            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch)
+            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch, self.allow_trunk)
         {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
         }

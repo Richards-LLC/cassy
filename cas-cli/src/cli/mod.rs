@@ -1007,15 +1007,21 @@ fn command_store_guard(command: &Option<Commands>) -> StoreGuard {
     }
 }
 
-/// Hook commands run once per harness event and exit, so they remember git's
-/// answers about one directory instead of re-asking dozens of times. Must run
-/// before the first store lookup.
-pub fn memoize_git_probes_for_hook(command: &Option<Commands>) {
+/// Hooks remember git answers until exit; long-lived services refresh them
+/// after one minute. Must run before the first store lookup.
+pub fn memoize_git_probes_for_command(command: &Option<Commands>) {
     let hook = matches!(command, Some(Commands::Hook(_)))
         || matches!(command, Some(Commands::Factory(args))
             if matches!(args.command, Some(factory::FactoryCommands::CheckStaleness { .. })));
     if hook {
         crate::git_memo::enable_for_process();
+    } else if matches!(command, Some(Commands::Serve(_)))
+        || matches!(command, Some(Commands::Hub(args))
+            if matches!(args.command, Some(hub::HubCommands::Serve(_))))
+        || matches!(command, Some(Commands::Factory(args))
+            if args.command.is_none() || matches!(args.command, Some(factory::FactoryCommands::Daemon { .. })))
+    {
+        crate::git_memo::enable_bounded_for_process();
     }
 }
 

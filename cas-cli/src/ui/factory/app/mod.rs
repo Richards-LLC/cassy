@@ -1338,6 +1338,9 @@ pub struct FactoryApp {
     last_git_refresh: Instant,
     /// Interval for expensive git refresh operations
     git_refresh_interval: Duration,
+    /// Whether any client renders this factory. Git status and branch labels
+    /// feed only rendered panels, so a headless daemon spawns no git for them.
+    pub(crate) viewers_attached: bool,
     /// Cached branch labels and epic ahead/behind status for render paths.
     branch_visibility: BranchVisibilityCache,
     /// Theme for rendering
@@ -1383,6 +1386,9 @@ pub struct FactoryApp {
     /// Target retirement and worktree removal run independently of control and delivery.
     /// Names remain reserved until these results have been applied.
     worktree_cleanup_jobs: Vec<render_and_ops::epic_workers::WorkerCleanupJob>,
+    /// Modification time of the cleanup queue as of the last pass that left
+    /// nothing to retry. An unchanged queue is not reopened on the next tick.
+    worker_cleanup_queue_settled: Option<std::time::SystemTime>,
     /// Index of the currently selected worker tab (0-based, used in tabbed mode)
     pub selected_worker_tab: usize,
     /// Use tabbed worker view instead of side-by-side (config preference)
@@ -2649,6 +2655,9 @@ impl FactoryApp {
     }
 
     fn refresh_branch_visibility_cache(&mut self) {
+        if !self.viewers_attached {
+            return;
+        }
         let worker_paths: Vec<(String, PathBuf)> = self
             .worktree_manager
             .as_ref()
@@ -3388,6 +3397,9 @@ Current workers: {worker_list}",
         // intro prompt (the surface a Claude supervisor consumes). Previously
         // Claude got nothing here, leaving it without any launch role contract.
         cas_mux::SupervisorCli::Claude => cas_mux::claude_supervisor_contract(&worker_list),
+        // agy has no rules flag either; like Claude its role contract is the
+        // launch intro prompt, with its own `mcp_cas_` prefix.
+        cas_mux::SupervisorCli::Agy => cas_mux::agy_supervisor_contract(&worker_list),
         // EPIC cas-8888 (cas-9a31, Phase 1): Grok's SessionStart hook fires
         // but its stdout is ignored, so the SessionStart-additionalContext
         // bundle injection Claude relies on does NOT reach a Grok
@@ -3462,7 +3474,9 @@ fn queue_supervisor_startup_prompt(
     // Grok discards SessionStart stdout; OpenCode also needs queued context.
     if matches!(
         supervisor_cli,
-        cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::OpenCode
+        cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::OpenCode
+            | cas_mux::SupervisorCli::Agy
     ) {
         if let Some(context) = queued_supervisor_session_start_context(
             cas_dir,
@@ -3597,6 +3611,13 @@ pub(crate) fn queue_codex_worker_intro_prompt(
                  See the cas-worker skill for detailed workflow guidance. \
                  Tools are namespaced cas__<tool>, not mcp__cas__/mcp__cs__."
             );
+            if let Ok(queue) = open_prompt_queue_store(cas_dir) {
+                let _ = queue.enqueue("cas", worker_name, &prompt);
+            }
+        }
+        // agy has no rules flag: queue the full worker contract, like Claude.
+        cas_mux::SupervisorCli::Agy => {
+            let prompt = cas_mux::agy_worker_contract(worker_name);
             if let Ok(queue) = open_prompt_queue_store(cas_dir) {
                 let _ = queue.enqueue("cas", worker_name, &prompt);
             }

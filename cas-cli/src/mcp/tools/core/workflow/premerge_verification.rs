@@ -137,31 +137,35 @@ fn approved_delivery(
 /// A hold that reports on its own (a live review of this tip, or a preparation
 /// that notifies when it ends) is success; anything else is a failure to report.
 fn continue_delivery(core: &CasCore, task: &Task, source: &str, candidate: &Candidate) -> Result<(), String> {
-    if let Some(dispatch) = approved_delivery(&core.cas_root, &task.id,
+    let dispatch = if let Some(dispatch) = approved_delivery(&core.cas_root, &task.id,
         &candidate.source_branch, &candidate.source_sha, &candidate.target_branch)
     {
-        return tokio::runtime::Builder::new_current_thread().enable_all().build()
-            .map_err(|e| e.to_string())
-            .and_then(|runtime| runtime.block_on(crate::async_runtime::heap_future(||
-                automatic::approved(core, &dispatch))).map_err(|e| e.message.to_string()))
-            .map(drop);
-    }
-    match core.prepare_premerge_verification(task, &candidate.repository, source, &candidate.target_branch) {
-        Err(error) => {
-            let reviewing = cas_store::get_latest_verification_dispatch(&core.cas_root, &task.id).ok().flatten()
-                .filter(|dispatch| matches!(dispatch.state,
-                    cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed))
-                .and_then(|dispatch| candidate_for_dispatch(&core.cas_root, &dispatch).ok().flatten())
-                .is_some_and(|reviewed| reviewed.source_sha == candidate.source_sha);
-            let preparing = error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending");
-            if !(reviewing || preparing) { return Err(error.message.to_string()); }
-            if let Err(failure) = walk_forecast_notice(core, task, &error) {
-                tracing::warn!(task_id = %task.id, error = %failure, "Production walk forecast notice failed");
+        dispatch
+    } else {
+        match core.prepare_premerge_verification(task, &candidate.repository, source, &candidate.target_branch) {
+            Err(error) => {
+                let reviewing = cas_store::get_latest_verification_dispatch(&core.cas_root, &task.id).ok().flatten()
+                    .filter(|dispatch| matches!(dispatch.state,
+                        cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed))
+                    .and_then(|dispatch| candidate_for_dispatch(&core.cas_root, &dispatch).ok().flatten())
+                    .is_some_and(|reviewed| reviewed.source_sha == candidate.source_sha);
+                let preparing = error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending");
+                if !(reviewing || preparing) { return Err(error.message.to_string()); }
+                if let Err(failure) = walk_forecast_notice(core, task, &error) {
+                    tracing::warn!(task_id = %task.id, error = %failure, "Production walk forecast notice failed");
+                }
+                return Ok(());
             }
-            Ok(())
+            Ok(Some(approval)) => cas_store::get_verification_dispatch(&core.cas_root, &approval.dispatch_id)
+                .map_err(|error| error.to_string())?,
+            Ok(None) => return Err("no pre-merge review was dispatched".into()),
         }
-        Ok(_) => Err("no pre-merge review was dispatched".into()),
-    }
+    };
+    tokio::runtime::Builder::new_current_thread().enable_all().build()
+        .map_err(|e| e.to_string())
+        .and_then(|runtime| runtime.block_on(crate::async_runtime::heap_future(||
+            automatic::approved(core, &dispatch))).map_err(|e| e.message.to_string()))
+        .map(drop)
 }
 
 fn walk_forecast_notice(core: &CasCore, task: &Task, held: &McpError) -> Result<(), String> {
@@ -300,6 +304,7 @@ pub(crate) struct Approval {
     pub candidate: Candidate,
     pub dispatch_id: String,
     pub verdict_id: String,
+    pub target_catch_up: bool,
     target_advance: TargetAdvancePolicy,
 }
 
@@ -331,7 +336,6 @@ mod peer;
 mod carryover;
 mod automatic;
 pub(crate) use automatic::{direct_verdict, waiting_on_exhausted_accounts};
-pub(crate) mod self_review;
 mod review_scope;
 #[cfg(test)]
 pub(crate) use automatic::{launch_with_preparation as launch_verifier_with, prompt as verifier_prompt};
@@ -554,6 +558,153 @@ fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
             format!("PRE-MERGE VERIFICATION: {message}. Publication or close is held."),
         ),
     )
+}
+
+pub(crate) fn queued_dispatch(error: &McpError) -> Option<&str> {
+    let data = error.data.as_ref()?;
+    matches!(
+        data["reason"].as_str(),
+        Some(
+            "automatic_verifier_scheduled"
+                | "verifier_replacement_scheduled"
+                | "automatic_verifier_running"
+                | "manual_verifier_pending"
+        )
+    )
+    .then(|| data["dispatch_id"].as_str())?
+}
+
+fn queued_merge_marker(root: &Path, dispatch_id: &str) -> PathBuf {
+    root.join("verification-queued-merges").join(dispatch_id)
+}
+
+pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
+    let marker = queued_merge_marker(root, dispatch_id);
+    marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
+}
+
+fn held_allow_trunk_marker(root: &Path, task_id: &str) -> PathBuf {
+    root.join("verification-held-allow-trunk").join(task_id)
+}
+
+// gate-audit[allow_trunk]: input Persisted for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
+pub(crate) fn record_held_allow_trunk(root: &Path, task_id: &str, allow_trunk: bool) -> std::io::Result<()> {
+    if !task_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "task id is not a file name"));
+    }
+    let marker = held_allow_trunk_marker(root, task_id);
+    if allow_trunk {
+        std::fs::create_dir_all(root.join("verification-held-allow-trunk"))?;
+        return std::fs::write(marker, b"");
+    }
+    match std::fs::remove_file(marker) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn held_allows_trunk(root: &Path, task_id: &str) -> bool {
+    held_allow_trunk_marker(root, task_id).exists()
+}
+
+pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
+    let dispatch = cas_store::get_verification_dispatch(root, dispatch_id).ok()?;
+    (dispatch.state == cas_types::VerificationDispatchState::Resolved
+        && cas_store::get_verification_for_dispatch(root, dispatch_id).ok().flatten()
+            .is_some_and(|verdict| verdict.status == VerificationStatus::Approved))
+        .then_some(dispatch)
+}
+
+/// A queued merge has one outcome, decided by one compare-and-set: creating
+/// its claim file. Exactly one caller wins, whether or not the merge's marker
+/// exists yet, so an approval that begins before the marker is recorded still
+/// excludes the continuation the marker later schedules. A published outcome
+/// deletes both files (cas-0c94); an unpublished one puts the marker back so a
+/// retried verdict still lands the merge.
+struct QueuedMergeClaim {
+    marker: PathBuf,
+    claimed: PathBuf,
+    /// The claim consumed the queued merge's marker.
+    queued: bool,
+    published: bool,
+}
+
+impl QueuedMergeClaim {
+    fn settle(mut self, published: bool) {
+        self.published = published;
+    }
+}
+
+impl Drop for QueuedMergeClaim {
+    fn drop(&mut self) {
+        if self.published {
+            let _ = std::fs::remove_file(&self.marker);
+        } else if self.queued {
+            let _ = std::fs::write(&self.marker, b"");
+        }
+        let _ = std::fs::remove_file(&self.claimed);
+    }
+}
+
+enum MergeClaim {
+    Won(QueuedMergeClaim),
+    /// A rival holds the claim: this caller publishes nothing.
+    Lost,
+    /// No queued merge and no daemon-owned approval: nothing to decide.
+    Idle,
+}
+
+fn claimed_queued_merge(root: &Path, dispatch_id: &str) -> PathBuf {
+    root.join("verification-queued-merges").join(format!("{dispatch_id}.claimed"))
+}
+
+/// `approving` is a daemon-owned approval, which merges without any marker.
+fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> MergeClaim {
+    let (marker, claimed) = (queued_merge_marker(root, dispatch_id), claimed_queued_merge(root, dispatch_id));
+    if !approving && !marker.exists() {
+        return if claimed.exists() { MergeClaim::Lost } else { MergeClaim::Idle };
+    }
+    if let Some(dir) = claimed.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&claimed) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return MergeClaim::Lost,
+        Err(_) => return MergeClaim::Idle,
+    }
+    let queued = std::fs::remove_file(&marker).is_ok();
+    let claim = QueuedMergeClaim { marker, claimed, queued, published: false };
+    if queued || approving { MergeClaim::Won(claim) } else { MergeClaim::Idle }
+}
+
+fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
+    if let MergeClaim::Won(claim) = claim_queued_merge(&core.cas_root, &dispatch.id, false) {
+        automatic::notify_retired(core, dispatch);
+        claim.settle(true);
+    }
+}
+
+/// A review retired before its queue marker existed found no marker to tell
+/// the owner; the merge that has just queued on it tells them now.
+pub(crate) fn notify_if_retired(core: &CasCore, dispatch_id: &str) {
+    if let Ok(dispatch) = cas_store::get_verification_dispatch(&core.cas_root, dispatch_id)
+        && dispatch.state == cas_types::VerificationDispatchState::Invalidated
+    {
+        drop_queued_merge(core, &dispatch);
+    }
+}
+
+struct RetiredQueuedMerge<'a> {
+    core: &'a CasCore,
+    replaced: Option<VerificationDispatch>,
+}
+
+impl Drop for RetiredQueuedMerge<'_> {
+    fn drop(&mut self) {
+        if let Some(old) = self.replaced.take() {
+            drop_queued_merge(self.core, &old);
+        }
+    }
 }
 
 fn candidate_key(
@@ -840,8 +991,12 @@ fn approved_candidate_occurrence(candidate: &Candidate) -> String {
 }
 
 pub(crate) fn candidate_for_dispatch(root: &Path, dispatch: &VerificationDispatch) -> Result<Option<Candidate>, String> {
+    Ok(bound_candidate(root, dispatch)?.map(|(candidate, _)| candidate))
+}
+
+fn bound_candidate(root: &Path, dispatch: &VerificationDispatch) -> Result<Option<(Candidate, bool)>, String> {
     let Some(original) = original_candidate_for_dispatch(root, dispatch)? else { return Ok(None) };
-    Ok(carryover::mapped(root, dispatch, &original)?.or(Some(original)))
+    Ok(carryover::mapped(root, dispatch, &original)?.or(Some((original, false))))
 }
 
 impl Candidate {
@@ -1243,7 +1398,13 @@ impl Approval {
             candidate_tree: candidate.tree.clone(),
             landed_sha: landed.into(),
         };
-        write_once(&candidate.directory()?.join("promotion.json"), &record)
+        write_once(&candidate.directory()?.join("promotion.json"), &record)?;
+        if self.target_catch_up {
+            crate::quality_ledger::inherited_verdict_landed(
+                &candidate.cas_root, &candidate.task_id, &self.verdict_id, landed,
+            );
+        }
+        Ok(())
     }
     /// Persist only a confirmed landing. An unconfirmed first publication
     /// restores our own target ref, so another lane cannot ship a held source.
@@ -1324,7 +1485,7 @@ impl CasCore {
         if dispatch.repository.as_ref().is_some_and(|proof| proof.peer_premerge.is_some()) {
             return Err(fail("Legacy peer approval cannot close this delivery; the train owner must issue its own verification cycle."));
         }
-        let Some(candidate) = candidate_for_dispatch(&self.cas_root, dispatch).map_err(fail)?
+        let Some((candidate, target_catch_up)) = bound_candidate(&self.cas_root, dispatch).map_err(fail)?
         else {
             return Ok(());
         };
@@ -1342,6 +1503,7 @@ impl CasCore {
             candidate,
             dispatch_id: dispatch.id.clone(),
             verdict_id: verdict_id.into(),
+            target_catch_up,
             target_advance: TargetAdvancePolicy::ExistingProof,
         };
         if !approval.reconcile_promotion().map_err(fail)? {
@@ -1359,7 +1521,7 @@ impl CasCore {
         dispatch: &VerificationDispatch,
     ) -> Result<Option<std::thread::JoinHandle<()>>, McpError> {
         let _phase = crate::mcp::tools::service::mutation_receipt::phase("dispatch");
-        if self.daemon.is_some() || self_review::is_dispatch(&self.cas_root, &dispatch.id).map_err(fail)? {
+        if self.daemon.is_some() {
             return match automatic::launch(self, task, dispatch) {
                 Ok(handle) => Ok(handle),
                 Err(error) => {
@@ -1387,11 +1549,32 @@ impl CasCore {
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
     ) -> Result<String, McpError> {
+        let approving = status == VerificationStatus::Approved && automatic::owns(&self.cas_root, dispatch);
+        let claim = match claim_queued_merge(&self.cas_root, &dispatch.id, approving) {
+            MergeClaim::Lost => return Ok("\nThis verdict's queued merge is already being continued.".into()),
+            MergeClaim::Won(claim) => Some(claim),
+            MergeClaim::Idle => None,
+        };
+        let queued = claim.as_ref().is_some_and(|claim| claim.queued);
+        let result = self.continue_premerge_verdict(dispatch, status, queued).await;
+        if let Some(claim) = claim {
+            claim.settle(result.is_ok());
+        }
+        result
+    }
+
+    // gate-audit[queued]: selector Records that this call's claim consumed the queued-merge marker; it picks the continuation path and never waives a refusal.
+    async fn continue_premerge_verdict(
+        &self,
+        dispatch: &VerificationDispatch,
+        status: VerificationStatus,
+        queued: bool,
+    ) -> Result<String, McpError> {
         let task = self.open_task_store()?.get(&dispatch.task_id).map_err(fail)?;
         if task.is_terminal() {
             return Ok("\nThe delivery is already complete; its original approval is retained.".into());
         }
-        if status == VerificationStatus::Approved && automatic::owns(&self.cas_root, dispatch) {
+        if status == VerificationStatus::Approved && (queued || automatic::owns(&self.cas_root, dispatch)) {
             return automatic::approved(self, dispatch).await;
         }
         let agents = self.open_agent_store()?;
@@ -1419,8 +1602,8 @@ impl CasCore {
         let class_gap = rejection.and_then(|_|
             crate::mcp::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id));
         let action = match (rejection, class_gap) {
-            (Some(_), Some(gap)) => format!("Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
-            (Some(_), None) => "Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),
+            (Some(_), Some(gap)) => format!("Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
+            (Some(_), None) => "Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),
             (None, _) if status == VerificationStatus::Approved => "The existing task verifier approved the candidate. Retry this delivery's worktree_merge; an unchanged candidate reuses this verdict. Changed delivery code or review context requires a new review. No worker close retry is needed.".into(),
             _ => "This delivery remains unpublished. Resolve this verdict or return only this delivery for repair; unrelated deliveries may continue.".into(),
         };
@@ -1652,8 +1835,8 @@ impl CasCore {
         let mut drifted_dispatch = None;
         let mut refreshed_target = false;
         if let Some(dispatch) = latest.as_ref()
-            && let Some(candidate) =
-                candidate_for_dispatch(&self.cas_root, dispatch).map_err(fail)?
+            && let Some((candidate, target_catch_up)) =
+                bound_candidate(&self.cas_root, dispatch).map_err(fail)?
         {
             let receipt = dispatch.receipt().map_err(fail)?;
             let verdict = cas_store::get_verification_for_dispatch(&self.cas_root, &dispatch.id)
@@ -1684,6 +1867,7 @@ impl CasCore {
                     candidate: candidate.clone(),
                     dispatch_id: dispatch.id.clone(),
                     verdict_id: verdict.id.clone(),
+                    target_catch_up,
                     target_advance,
                 };
                 if approval.reconcile_promotion().map_err(fail)? {
@@ -1715,6 +1899,7 @@ impl CasCore {
                         candidate,
                         dispatch_id: dispatch.id.clone(),
                         verdict_id: verdict.id,
+                        target_catch_up,
                         target_advance,
                     }));
                 }
@@ -1755,11 +1940,32 @@ impl CasCore {
                 }
                 // GH #2405: an expired hold names the supervisor's route; the
                 // retry already tried to reclaim it.
-                let route = if dispatch.deadline_at <= chrono::Utc::now() {
-                    format!(" {}", automatic::direct_verdict(dispatch))
-                } else {
+                let live = dispatch.deadline_at > chrono::Utc::now();
+                let route = if live {
                     String::new()
+                } else {
+                    format!(" {}", automatic::direct_verdict(dispatch))
                 };
+                if matches!(
+                    dispatch.state,
+                    cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed
+                ) {
+                    let automatic_hold = dispatch.state == cas_types::VerificationDispatchState::Claimed
+                        && automatic::owns(&self.cas_root, dispatch);
+                    let (reason, holder) = if automatic_hold {
+                        ("automatic_verifier_running", "The automatic verifier is reviewing")
+                    } else {
+                        ("manual_verifier_pending", "A verifier holds")
+                    };
+                    let mut error = premerge_verification_refusal(format!(
+                        "task {}: merge held on verification dispatch {} ({:?}). {holder} this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier{}{route}",
+                        task.id, dispatch.id, dispatch.state, if route.is_empty() { "" } else { "." }
+                    ));
+                    error.data = Some(serde_json::json!({
+                        "reason": reason, "dispatch_id": dispatch.id,
+                    }));
+                    return Err(error);
+                }
                 return Err(premerge_verification_refusal(format!(
                     "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route}",
                     task.id, dispatch.id, dispatch.state
@@ -1805,10 +2011,13 @@ impl CasCore {
         {
             return Err(error.clone());
         }
-        if let Some(id) = drifted_dispatch {
-            cas_store::invalidate_verification_dispatch_for_repository_drift(&self.cas_root, id)
-                .map_err(fail)?;
-        }
+        let _retired = RetiredQueuedMerge {
+            core: self,
+            replaced: drifted_dispatch
+                .map(|id| cas_store::invalidate_verification_dispatch_for_repository_drift(&self.cas_root, id))
+                .transpose()
+                .map_err(fail)?,
+        };
         let candidate = candidate?;
         candidate.validate(&self.cas_root, task).map_err(fail)?;
         if let Some(inherited) = &candidate.inherited_supervisor_call {
@@ -1852,10 +2061,12 @@ impl CasCore {
         // GH #2837: the merge after approval runs the production batch-QA gate
         // on this candidate. Name it now so the browser walk is staffed while
         // the review runs, not after the approved merge is refused.
-        let batch_qa = crate::qa_batch::production::admit(&self.cas_root, repo, target,
+        let release_walk_owns = task.task_type != cas_types::TaskType::Epic
+            && crate::qa_batch::production::release_owns_visual(&self.cas_root);
+        let batch_qa = (!release_walk_owns).then(|| crate::qa_batch::production::admit(&self.cas_root, repo, target,
             &cas_store::ProductionCandidate { source_sha: candidate.source_sha.clone(),
                 base_sha: candidate.target_sha.clone(), tree: candidate.tree.clone() },
-            Some(&candidate.proof.head_commit), Some(&task.id)).err();
+            Some(&candidate.proof.head_commit), Some(&task.id)).err()).flatten();
         let batch_note = batch_qa.as_deref().map_or_else(String::new, |refusal|
             format!(" The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
         if self.emit_premerge_review_handoff(task, &dispatch)?.is_some() || automatic::owns(&self.cas_root, &cas_store::get_verification_dispatch(&self.cas_root, &dispatch.id).map_err(fail)?) {
@@ -1870,13 +2081,15 @@ impl CasCore {
             return Err(error);
         }
         let mut error = fail(format!(
-            "task {}: merge held on verification dispatch {}.{batch_note} {}",
+            "task {}: merge held on verification dispatch {}.{batch_note} Approval continues the merge automatically; a rejection drops it and wakes you. {}",
             task.id, dispatch.id, automatic::direct_verdict(&dispatch)
         ));
-        error.data = batch_qa.map(|refusal| serde_json::json!({"production_batch_qa": refusal}));
+        error.data = Some(serde_json::json!({
+            "reason": "manual_verifier_pending", "dispatch_id": dispatch.id,
+            "production_batch_qa": batch_qa,
+        }));
         Err(error)
     }
-
 
     pub(crate) fn build_completion_candidate(
         &self,
@@ -2584,7 +2797,8 @@ pub(crate) mod tests {
         env.set("CAS_ROOT", &root);
         env.set("CAS_CLONE_PATH", repo);
         env.set("CAS_AGENT_ROLE", "supervisor");
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n").unwrap();
+        // The per-delivery walk under test; `qa.visual_gate=release` (the default) moves it to the release walk.
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n[qa]\nvisual_gate='delivery'\n").unwrap();
         let branch = "factory/worker";
         let checkout = root.join("worktrees/worker");
         run(repo, &["worktree", "add", "-qb", branch, checkout.to_str().unwrap(), "main"]);
@@ -2670,6 +2884,11 @@ pub(crate) mod tests {
         automatic::approved(&core, &dispatch).await.unwrap();
         let reported = refusals();
         assert!(reported.iter().any(|refusal| crate::gates::codes_in(refusal).contains(&"G-92")), "{reported:?}");
+        // qa.visual_gate=release: the same approved rendered delivery merges with no walk.
+        std::fs::remove_file(root.join("operator/project-hold.json")).unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='carry-production'\n[verification]\nenabled=true\n").unwrap();
+        let merged = core.worktree_merge(branch, false, Some(&task.id), true, Some(false), false, None).await;
+        assert!(matches!(&merged, Ok(result) if result.is_error != Some(true)), "{merged:?}");
     }
 
     #[test]
@@ -2763,6 +2982,9 @@ pub(crate) mod tests {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let response = runtime.block_on(core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(request))).unwrap();
             assert_ne!(response.is_error, Some(true), "{response:?}");
+            assert!(record_queued_merge(&root, &dispatch.id));
+            assert_eq!(approved_queued_dispatch(&root, &dispatch.id).map(|approved| approved.id), Some(dispatch.id.clone()),
+                "an approval recorded before the merge queued is found, so that merge lands it at once");
             let approval = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap().unwrap();
             assert_eq!(approval.dispatch_id, dispatch.id);
             assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id);
@@ -2837,6 +3059,10 @@ pub(crate) mod tests {
             assert!(changed_review.is_err());
             let replacement = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
             assert_ne!(replacement.id, dispatch.id, "{changed_review:?}");
+            let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+                "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0 AND instr(prompt, 'queued merge was dropped') > 0 AND instr(prompt, 'kind=\"merge_outcome\"') > 0",
+                [&dispatch.id, &replacement.id], |row| row.get(0)).unwrap();
+            assert_eq!(told, 1, "a replaced queued review drops its merge with one merge_outcome wake naming its successor");
             let approve_changed = serde_json::from_value(serde_json::json!({
                 "task_id":task.id, "dispatch_id":replacement.id, "status":"approved",
                 "summary":"Reviewed the changed source", "issues":"[]",
@@ -2861,16 +3087,24 @@ pub(crate) mod tests {
         }
     }
 
-    /// cas-36af: the verifier approved a tip, then the worker merged the target and
-    /// rebuilt hub-web/dist. That merge-only tip keeps the approval; a new delivery
-    /// commit does not.
     #[test]
-    fn cas_d8cd5_merge_only_repark_keeps_its_approval_and_a_changed_patch_does_not() {
+    fn clean_main_catch_up_keeps_approval() {
+        check_main_catch_up("clean");
+    }
+
+    #[test]
+    fn changed_or_conflicted_main_catch_up_requires_fresh_review() {
+        for change in ["changed", "conflict", "disabled"] {
+            check_main_catch_up(change);
+        }
+    }
+
+    fn check_main_catch_up(change: &str) {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
-        run(repo, &["init", "-q", "-b", "epic/train"]);
+        run(repo, &["init", "-q", "-b", "main"]);
         run(repo, &["config", "user.useConfigOnly", "true"]);
         run(repo, &["config", "user.name", "Fixture"]);
         run(repo, &["config", "user.email", "fixture@example.invalid"]);
@@ -2881,9 +3115,11 @@ pub(crate) mod tests {
         std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
         std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='reuse-fixture'\n[qa]\nmode = 'batch'\n[verification]\nenabled = true\n").unwrap();
         commit_file(repo, "src/lib.rs", "first\nsecond\nthird\nfourth\nfifth\nlast\n", "base");
+        commit_file(repo, "hub-web/dist/app.js", "base output\n", "base output");
         run(repo, &["checkout", "-q", "-b", "factory/worker"]);
-        let source = commit_file(repo, "src/lib.rs", "delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "delivery");
-        run(repo, &["checkout", "-q", "epic/train"]);
+        commit_file(repo, "src/lib.rs", "delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "delivery");
+        let source = commit_file(repo, "hub-web/dist/app.js", "worker output\n", "worker output");
+        run(repo, &["checkout", "-q", "main"]);
         let core = CasCore::with_daemon(root.clone(), None, None);
         let owner = cas_types::Agent::new_with_role(
             "owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
@@ -2897,9 +3133,9 @@ pub(crate) mod tests {
         task.deliverables.parked_branch = Some("factory/worker".into());
         task.status = cas_types::TaskStatus::AwaitingMerge;
         task.deliverables.work_target = Some(cas_types::WorkTarget {
-            repo_selector: "project:reuse-fixture".into(), target_branch: "epic/train".into(),
+            repo_selector: "project:reuse-fixture".into(), target_branch: "main".into(),
         });
-        task.deliverables.factory_branch_anchor = Some(source);
+        task.deliverables.factory_branch_anchor = Some(source.clone());
         let store = core.open_task_store().unwrap();
         store.add(&task).unwrap();
         let task_id = task.id.clone();
@@ -2915,7 +3151,8 @@ pub(crate) mod tests {
             assert_ne!(response.is_error, Some(true), "{response:?}");
         };
 
-        let held = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap_err();
+        let prepare = |task: &Task| core.prepare_premerge_verification(task, repo, "factory/worker", "main");
+        let held = prepare(&task).unwrap_err();
         let dispatch = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap()
             .unwrap_or_else(|| panic!("candidate never reached dispatch creation: {held:?}"));
         rusqlite::Connection::open(root.join("cas.db")).unwrap().execute(
@@ -2924,50 +3161,93 @@ pub(crate) mod tests {
         ).unwrap();
         cas_store::timeout_verification_dispatch(&root, &task.id, chrono::Utc::now()).unwrap().unwrap();
         approve(&dispatch.id, "Supervisor reviewed the exact candidate");
-        let approval = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap().unwrap();
+        let approval = prepare(&task).unwrap().unwrap();
         assert_eq!(approval.dispatch_id, dispatch.id);
 
-        // The target moves; the worker merges it, then rebuilds generated output.
         commit_file(repo, "src/sibling.rs", "target work\n", "target moves");
+        if change == "conflict" {
+            commit_file(repo, "hub-web/dist/app.js", "main output\n", "main output");
+        }
         run(repo, &["checkout", "-q", "factory/worker"]);
-        run(repo, &["merge", "-q", "--no-ff", "epic/train", "-m", "merge target"]);
-        let tip = commit_file(repo, "hub-web/dist/app.js", "rebuilt\n", "build(hub-web): regenerate dist");
+        if change == "conflict" {
+            let merge = Command::new("git").current_dir(repo)
+                .args(["merge", "--no-ff", "main", "-m", "merge main"]).output().unwrap();
+            assert_eq!(merge.status.code(), Some(1));
+            run(repo, &["checkout", "--theirs", "--", "hub-web/dist/app.js"]);
+            run(repo, &["add", "hub-web/dist/app.js"]);
+            run(repo, &["commit", "-qm", "resolve generated output conflict"]);
+        } else {
+            run(repo, &["merge", "-q", "--no-ff", "main", "-m", "merge main"]);
+        }
+        let tip = if change == "changed" {
+            commit_file(repo, "src/lib.rs", "new delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "change reviewed source")
+        } else {
+            commit_file(repo, "hub-web/dist/app.js", "rebuilt\n", "build(hub-web): regenerate dist")
+        };
+        let quality_rows = |check: &str| {
+            cas_store::quality_events_for_task(&root, &task_id).unwrap().into_iter()
+                .filter(|row| matches!(&row.payload, cas_store::QualityPayload::CheckRun { check_id, .. } if check_id == check))
+                .collect::<Vec<_>>()
+        };
+        if change != "changed" {
+            let reviewed = crate::qa_pass::source_patch_id(repo, &source, "main").unwrap();
+            assert_eq!(crate::qa_pass::source_patch_id(repo, &tip, "main").as_deref(), Some(reviewed.as_str()));
+        }
+        if change == "disabled" {
+            let path = root.join("config.toml");
+            let config = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(path, format!("{config}carry_target_catch_up = false\n")).unwrap();
+        }
         task = store.get(&task.id).unwrap();
         task.deliverables.factory_branch_anchor = Some(tip.clone());
         store.update(&task).unwrap();
-        run(repo, &["checkout", "-q", "epic/train"]);
+        run(repo, &["checkout", "-q", "main"]);
         let before = dispatch_count();
-        let carried = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train");
-        assert_eq!(dispatch_count(), before, "a merge-only re-park must not dispatch a verifier: {carried:?}");
-        let carried = carried.unwrap().unwrap();
-        assert_eq!((carried.dispatch_id.as_str(), carried.verdict_id.as_str()), (dispatch.id.as_str(), approval.verdict_id.as_str()));
-        assert_eq!(carried.candidate.source_sha, tip);
-        carried.validate_for_merge(&root, &task).unwrap();
-        assert_eq!(candidate_for_dispatch(&root, &dispatch).unwrap().unwrap().source_sha, tip);
+        let reviewed = prepare(&task);
+        if change == "clean" {
+            assert_eq!(dispatch_count(), before, "{reviewed:?}");
+            let carried = reviewed.unwrap().unwrap();
+            assert_eq!((carried.dispatch_id.as_str(), carried.verdict_id.as_str()), (dispatch.id.as_str(), approval.verdict_id.as_str()));
+            assert_eq!(carried.candidate.source_sha, tip);
+            carried.validate_for_merge(&root, &task).unwrap();
+            assert_eq!(candidate_for_dispatch(&root, &dispatch).unwrap().unwrap().source_sha, tip);
+            assert_eq!(prepare(&task).unwrap().unwrap().verdict_id, carried.verdict_id);
+            assert_eq!(quality_rows("verifier_approval_inherited").len(), 1);
 
-        // One more delivery commit is new reviewed content: its own verifier.
-        run(repo, &["checkout", "-q", "factory/worker"]);
-        let changed = commit_file(repo, "src/lib.rs", "new delivery\nsecond\nthird\nfourth\nfifth\nlast\n", "change reviewed source");
-        task = store.get(&task.id).unwrap();
-        task.deliverables.factory_branch_anchor = Some(changed);
-        store.update(&task).unwrap();
-        run(repo, &["checkout", "-q", "epic/train"]);
-        let changed_review = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train");
-        assert!(changed_review.is_err());
-        assert_eq!(dispatch_count(), before + 1, "{changed_review:?}");
+            run(repo, &["merge", "-q", "--no-ff", "factory/worker", "-m", "publish carried delivery"]);
+            carried.promote(&run(repo, &["rev-parse", "HEAD"])).unwrap();
+            let landed = quality_rows("inherited_approval_merge").pop().unwrap();
+            let red = commit_file(repo, "src/red.rs", "regression\n", "main regression");
+            let record_failure = |id, hours| crate::quality_ledger::main_breakage_after_inheritance(
+                &root, repo, &red, id, "https://github.test/runs/failure", landed.occurred_at + chrono::Duration::hours(hours),
+            );
+            record_failure(1, 1);
+            record_failure(1, 1);
+            record_failure(2, 25);
+            assert_eq!(quality_rows("main_breakage_after_inherited_approval").len(), 1);
+            return;
+        }
+        assert!(reviewed.is_err(), "{change}");
+        assert_eq!(dispatch_count(), before + 1, "{change}: {reviewed:?}");
+        assert_eq!(
+            cas_store::get_verification_dispatch(&root, &dispatch.id).unwrap().state,
+            cas_types::VerificationDispatchState::Invalidated,
+        );
+        assert!(quality_rows("verifier_approval_inherited").is_empty());
         let replacement = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
         assert_ne!(replacement.id, dispatch.id);
         // A supervisor verdict may end a running verifier only on a merge-only tip.
         assert!(!carryover::merges_target_only(&core, &task, &replacement));
+        if change != "changed" { return; }
         approve(&replacement.id, "Reviewed the changed source");
         commit_file(repo, "src/other.rs", "more target work\n", "target moves again");
         run(repo, &["checkout", "-q", "factory/worker"]);
-        run(repo, &["merge", "-q", "--no-ff", "epic/train", "-m", "merge target again"]);
+        run(repo, &["merge", "-q", "--no-ff", "main", "-m", "merge target again"]);
         task = store.get(&task.id).unwrap();
         task.deliverables.factory_branch_anchor = Some(run(repo, &["rev-parse", "HEAD"]));
         store.update(&task).unwrap();
-        run(repo, &["checkout", "-q", "epic/train"]);
-        let merged = core.build_verification_candidate_for_batch(&task, repo, "factory/worker", "epic/train").unwrap();
+        run(repo, &["checkout", "-q", "main"]);
+        let merged = core.build_verification_candidate_for_batch(&task, repo, "factory/worker", "main").unwrap();
         let running = cas_store::create_verification_dispatch_reviewing_with_conn(
             &rusqlite::Connection::open(root.join("cas.db")).unwrap(), &task.id, "owner", "owner",
             &cycle::boundary(&root, &task, merged.proof.clone()).unwrap(), None,
@@ -3322,7 +3602,7 @@ pub(crate) mod tests {
         let base = commit_file(repo, ".gitignore", ".cas/\n", "base");
         run(repo, &["checkout", "-q", "-b", "factory/w"]);
         let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n[qa]\nevidence_gate=false\nindependent_pass=false\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[verification]\nenabled=true\n[qa]\nevidence_gate=false\n").unwrap();
         let core = CasCore::with_daemon(root.clone(), None, None);
         let worker = Agent::new_with_role("worker-id".into(), "w".into(), AgentRole::Worker);
         let owner = Agent::new_with_role("owner-id".into(), "owner".into(), AgentRole::Supervisor);
@@ -3618,7 +3898,7 @@ pub(crate) mod tests {
         let source = commit_file(repo, "work.txt", "delivery\n", "delivery");
         run(repo, &["checkout", "-q", "main"]);
         let root = crate::store::init_cas_dir(repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\n[verification]\nenabled=true\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='fixture'\n[qa]\nmode='batch'\nvisual_gate='delivery'\n[verification]\nenabled=true\n").unwrap();
         env.set("CAS_ROOT", &root);
         let core = CasCore::with_daemon(root.clone(), None, None);
         core.set_agent_id_for_testing("candidate-owner".into());
@@ -4085,7 +4365,8 @@ pub(crate) mod tests {
     /// the owner of the visual evidence; a branch without it still owes the bundle or a waiver.
     #[test]
     fn verifier_leaves_visual_evidence_to_the_production_walk_its_gate_demands_cas_a70e() {
-        for (name, extra_config, owned) in [("gated", "", true), ("ungated", "[factory]\nepic_base_branch='staging'\n", false)] {
+        // qa.visual_gate=release (the default): the release walk owns the surface, so none is measured.
+        for (name, extra_config, owned) in [("gated", "", Some(true)), ("ungated", "[factory]\nepic_base_branch='staging'\n", Some(false)), ("release", "", None)] {
             let BatchDelivery { _env, dir, root, core, task, .. } = batch_delivery("cas-a70e");
             let repo = dir.path();
             run(repo, &["checkout", "-q", "factory/w"]);
@@ -4096,7 +4377,8 @@ pub(crate) mod tests {
             parked.deliverables.factory_branch_anchor = Some(anchor.clone());
             tasks.update(&parked).unwrap();
             cas_store::defer_qa_batch_evidence(&root, &parked.id, &anchor).unwrap();
-            let config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+            let mut config = std::fs::read_to_string(root.join("config.toml")).unwrap();
+            if owned.is_none() { config = config.replace("visual_gate='delivery'\n", ""); }
             std::fs::write(root.join("config.toml"), format!("{config}{extra_config}")).unwrap();
             let candidate = core.build_verification_candidate_sync(&parked, repo, "factory/w", "main",
                 context_digest(&root, &parked).unwrap(), None).unwrap();
@@ -4107,9 +4389,9 @@ pub(crate) mod tests {
             let context = input.lines()
                 .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
                 .find(|value| value.get("qa").is_some()).unwrap();
-            assert_eq!(context["qa"]["rendered_surface"], true, "{name}");
+            assert_eq!(context["qa"]["rendered_surface"], owned.map_or(serde_json::Value::Null, |_| true.into()), "{name}");
             assert_eq!(context["qa"]["visual_evidence_present"], false, "{name}");
-            assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned, "{name}");
+            assert_eq!(context["qa"]["production_walk_owns_visual_evidence"], owned.unwrap_or(false), "{name}");
         }
     }
 
@@ -4222,16 +4504,112 @@ pub(crate) mod tests {
         assert_eq!(pending["receipt_id"], data["receipt_id"]);
         let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(
             data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
-        assert_eq!(stored["state"], "held");
+        assert_eq!(stored["state"], "queued_on_verdict");
         assert_eq!(stored["mutation_outcome"], "NOT_COMMITTED");
         let hold = stored["result"]["error"]["message"].as_str().unwrap();
         assert!(crate::gates::codes_in(hold).contains(&"G-104"));
         let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap();
         let notices: Vec<serde_json::Value> = rows.iter().map(|row| serde_json::from_str(&row.payload).unwrap()).collect();
-        assert!(notices.iter().any(|notice| notice["kind"] == "merge_outcome"
-            && notice["context"]["receipt_id"] == data["receipt_id"]));
+        assert!(notices.iter().all(|notice| notice["kind"] != "merge_outcome"),
+            "a slow queued merge is woken by its verdict, not by the queueing: {notices:?}");
         assert!(directory.join("candidate.json").exists());
         assert_eq!(run(repo, &["rev-parse", "main"]), target);
+
+        // cas-cf53: a queued merge has one outcome, decided by one claim, whichever approval starts first.
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, "cas-f39e").unwrap().unwrap();
+        let marker = queued_merge_marker(&root, &dispatch.id);
+        let claimed = claimed_queued_merge(&root, &dispatch.id);
+        let merge_outcomes = || crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap().iter()
+            .filter(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] == "merge_outcome").count();
+        assert!(marker.exists(), "the queued merge was recorded");
+        // An automatic approval that begins before the marker exists claims without it, so the
+        // continuation the marker then schedules stands down instead of publishing a second outcome.
+        std::fs::remove_file(&marker).unwrap();
+        let MergeClaim::Won(early) = claim_queued_merge(&root, &dispatch.id, true) else { panic!("an approval with no marker still claims") };
+        assert!(!early.queued);
+        assert!(record_queued_merge(&root, &dispatch.id), "the merge queues while that approval runs");
+        let standing_down = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved).await.unwrap();
+        assert!(standing_down.contains("already being continued"), "{standing_down}");
+        assert_eq!(merge_outcomes(), 0, "the continuation that lost published nothing");
+        early.settle(true);
+        assert!(!marker.exists() && !claimed.exists(), "the one published outcome consumes the queued merge");
+        // The other order: the marker is claimed first, and an automatic approval stands down.
+        assert!(record_queued_merge(&root, &dispatch.id));
+        let MergeClaim::Won(claim) = claim_queued_merge(&root, &dispatch.id, false) else { panic!("the first continuation claims the marker") };
+        assert!(claim.queued);
+        assert!(matches!(claim_queued_merge(&root, &dispatch.id, true), MergeClaim::Lost), "a racing automatic approval loses");
+        let standing_down = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved).await.unwrap();
+        assert!(standing_down.contains("already being continued"), "{standing_down}");
+        assert_eq!(merge_outcomes(), 0, "the continuation that lost published nothing");
+        claim.settle(false);
+        assert!(marker.exists() && !claimed.exists(), "an unpublished outcome puts the marker back for a retried verdict");
+        let MergeClaim::Won(retry) = claim_queued_merge(&root, &dispatch.id, false) else { panic!("the retried verdict claims it again") };
+        retry.settle(true);
+        assert!(!marker.exists() && !claimed.exists(), "a published outcome deletes its marker");
+        // A review retired before its marker existed is reported once, as the merge queues.
+        cas_store::invalidate_verification_dispatch_for_proof_drift(&root, &dispatch.id).unwrap();
+        assert!(record_queued_merge(&root, &dispatch.id));
+        notify_if_retired(&core, &dispatch.id);
+        notify_if_retired(&core, &dispatch.id);
+        let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+            "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, 'queued merge was dropped') > 0",
+            [&dispatch.id], |row| row.get(0)).unwrap();
+        assert_eq!(told, 1, "a review retired before its marker existed still tells the owner once");
+        assert!(!marker.exists(), "the reported outcome deletes its marker");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
+        use crate::mcp::tools::service::CasService;
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        env.set("CAS_ROOT", &root);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing("merge-owner".into());
+        core.open_agent_store().unwrap().register(&cas_types::Agent::new_with_role(
+            "merge-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        )).unwrap();
+        let service = CasService::new(core.clone(), #[cfg(feature = "mcp-proxy")] None);
+        let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de", "allow_trunk":true});
+        let mut answers = Vec::new();
+        for reason in ["automatic_verifier_scheduled", "manual_verifier_pending"] {
+            let hold = async move {
+                let mut error = premerge_verification_refusal("task cas-e5de: merge held on verification dispatch vd-queued. Automatic verifier startup is scheduled.");
+                error.data = Some(serde_json::json!({"reason":reason, "dispatch_id":"vd-queued"}));
+                Err::<rmcp::model::CallToolResult, McpError>(error)
+            };
+            let answer = service.call_with_deadline_and_grace("factory", arguments.as_object(),
+                std::time::Duration::from_secs(5), std::time::Duration::ZERO, hold).await
+                .expect("a queued merge answers with a receipt, not a G-104 refusal");
+            service.tool_work.wait_idle().await;
+            answers.push(answer.structured_content.unwrap());
+        }
+        for data in &answers {
+            assert_eq!(data["state"], "queued_on_verdict", "{data}");
+            assert_eq!(data["mutation_outcome"], "NOT_COMMITTED");
+            assert_eq!(data["dispatch_id"], "vd-queued");
+            let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(
+                data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
+            assert_eq!(stored["state"], "queued_on_verdict");
+        }
+        assert!(queued_merge_marker(&root, "vd-queued").exists(), "the queued request is recorded so an approval lands it");
+        assert!(held_allows_trunk(&root, "cas-e5de"));
+        let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap();
+        assert!(rows.iter().all(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] != "merge_outcome"),
+            "the verdict, not the queueing, wakes the owner: {rows:?}");
+        for allow_trunk in [false, true] {
+            let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de", "allow_trunk":allow_trunk});
+            let preparing = async {
+                let mut error = premerge_verification_refusal("task cas-e5de: candidate preparation continues in the background; merge held");
+                error.data = Some(serde_json::json!({"reason":"candidate_preparation_pending"}));
+                Err::<rmcp::model::CallToolResult, McpError>(error)
+            };
+            let _ = service.call_with_deadline_and_grace("factory", arguments.as_object(),
+                std::time::Duration::from_secs(5), std::time::Duration::ZERO, preparing).await;
+            service.tool_work.wait_idle().await;
+            assert_eq!(held_allows_trunk(&root, "cas-e5de"), allow_trunk, "a hold before any dispatch exists keeps the latest call's allow_trunk");
+        }
     }
 
     #[test]

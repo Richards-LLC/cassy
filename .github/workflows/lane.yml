@@ -18,8 +18,8 @@ on:
     branches:
       - "factory/**"
 
-# A newer push to the same branch cancels the run it supersedes. Distinct from
-# ci.yml's group so the called workflow never waits on its own caller.
+# A newer worker push supersedes its branch's older run. Standalone candidate
+# CI uses a separate factory/candidate/<worker>/<sha> ref.
 concurrency:
   group: lane-${{ github.ref }}
   cancel-in-progress: true
@@ -31,6 +31,7 @@ permissions:
 jobs:
   full:
     name: Full lane
+    if: github.event.deleted != true
     permissions:
       # Reusable-workflow ceiling: GitHub validates even skipped queue jobs.
       # ci.yml defaults to read-only; its hosted rollup requests write access

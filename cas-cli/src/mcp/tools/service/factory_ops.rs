@@ -5357,6 +5357,8 @@ impl CasService {
             Ok(live) => format!("\nWorker capacity: {}", live.render(&config)),
             Err(error) => format!("\nWorker capacity unavailable: {error}"),
         });
+        // cas-2c0b8: who spends the shared GitHub quota.
+        binary_versions.push_str(&format!("\n{}", crate::gh_budget::worker_status_line()));
         match cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&self.inner.cas_root) {
             Ok(queues) => for worker in &scoped_workers {
                 if let Some(session) = worker.factory_session.as_deref() {
@@ -8641,6 +8643,18 @@ impl CasService {
             &self.inner.cas_root,
             &subtasks,
         ));
+        // cas-da4b: measured ETA from queued CI rounds and reviews, rendered once for
+        // whichever view is returned. Local reads only.
+        let default_view = req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none();
+        let eta = crate::epic_eta::render_epic_eta(
+            &self.inner.cas_root,
+            &subtasks,
+            chrono::Utc::now(),
+            if default_view { 3 } else { usize::MAX },
+        );
+        if !default_view {
+            report.push_str(&eta);
+        }
 
         let project_tasks = task_store.list(None).map_err(|error| {
             Self::error(
@@ -8651,7 +8665,7 @@ impl CasService {
         let encode_chores = crate::mcp::tools::core::rules::render_pending_encode_chores(&project_tasks);
         report.push_str(&encode_chores);
 
-        if req.full != Some(true) && req.limit.is_none() && req.offset.is_none() && req.summary.is_none() {
+        if default_view {
             let count = |state| subtasks.iter().filter(|task| task.status == state).count();
             let unknown = collection.statuses.iter().filter(|row| row.refs_unresolved).count();
             let unmerged = collection.statuses.iter().filter(|row| row.unmerged_count > 0).count();
@@ -8665,6 +8679,7 @@ impl CasService {
                 retained_tasks.len(), retained.is_partial(),
                 shipping,
             );
+            summary.push_str(&eta);
             summary.push_str(&stale_base);
             summary.push_str(&encode_chores);
             if !stacked_on.is_empty() {
@@ -12146,6 +12161,15 @@ pub(crate) fn resolve_transcript(
         }
         // cas-7296 owns CAS↔OpenCode transcript mapping; invent no real path.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
+        // agy mints its own conversation id, so the Cassy session id names no
+        // transcript file: `base_dir` is agy's state directory and the session
+        // resolves through the conversation its hooks recorded.
+        cas_mux::SupervisorCli::Agy => base_dir
+            .and_then(|state| cas_pty::agy_transcript_in(state, session_id))
+            .map_or_else(
+                || TranscriptResolution::Synthesized(String::new()),
+                TranscriptResolution::Resolved,
+            ),
     }
 }
 
@@ -12253,6 +12277,7 @@ fn default_transcript_roots(cli: cas_mux::SupervisorCli) -> Vec<std::path::PathB
         cas_mux::SupervisorCli::Grok => default_grok_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Codex => default_codex_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Claude => default_claude_projects_dirs(),
+        cas_mux::SupervisorCli::Agy => cas_pty::agy_state_dir().into_iter().collect(),
         // cas-7296 owns OpenCode transcript roots; shared SQLite is not a transcript.
         cas_mux::SupervisorCli::OpenCode => Vec::new(),
     }
@@ -12768,7 +12793,7 @@ fn synthesized_unknown_codex_clone_path(session_id: &str) -> String {
     )
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct CodexRolloutMetadata {
     cwd: Option<String>,
     originator: Option<String>,
@@ -12813,7 +12838,16 @@ impl CodexRolloutMetadata {
 /// Read the first Codex JSONL line's session metadata. Returns defaults on
 /// parse/IO failure so callers can conservatively treat it as an unknown
 /// rollout rather than an exec child.
+///
+/// Codex writes that line once, so a complete line is remembered per path and
+/// the transcript resolvers never reopen a known rollout.
 fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMetadata {
+    static KNOWN: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CodexRolloutMetadata>>,
+    > = std::sync::LazyLock::new(Default::default);
+    if let Some(known) = KNOWN.lock().ok().and_then(|known| known.get(path).cloned()) {
+        return known;
+    }
     let Ok(file) = std::fs::File::open(path) else {
         return CodexRolloutMetadata::default();
     };
@@ -12827,7 +12861,7 @@ fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMetadata {
     };
     // Be tolerant of missing/mismatched type — still try payload.cwd.
     let payload = value.get("payload");
-    CodexRolloutMetadata {
+    let metadata = CodexRolloutMetadata {
         cwd: payload
             .and_then(|p| p.get("cwd"))
             .and_then(|value| value.as_str())
@@ -12840,8 +12874,17 @@ fn codex_rollout_metadata(path: &std::path::Path) -> CodexRolloutMetadata {
             .and_then(|p| p.get("source"))
             .and_then(|value| value.as_str())
             .map(str::to_owned),
+    };
+    if line.ends_with('\n') && let Ok(mut known) = KNOWN.lock() {
+        if known.len() >= MAX_KNOWN_CODEX_ROLLOUTS {
+            known.clear();
+        }
+        known.insert(path.to_path_buf(), metadata.clone());
     }
+    metadata
 }
+
+const MAX_KNOWN_CODEX_ROLLOUTS: usize = 4_096;
 
 /// Scan budget for `**/rollout-*.jsonl` under the sessions root. Codex hosts
 /// accumulate hundreds of historical rollouts; matching by cwd only needs
@@ -12889,38 +12932,83 @@ pub(crate) fn expire_worker_transcript_resolution(session_id: &str) {
     }
 }
 
-/// Collect recent rollout paths under `sessions_dir`, newest mtime first.
-fn collect_codex_rollouts(sessions_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-    let pattern = format!("{}/**/rollout-*.jsonl", sessions_dir.to_string_lossy());
-    let iter = match glob::glob(&pattern) {
-        Ok(it) => it,
-        Err(_) => return Vec::new(),
-    };
-    // Keep only the newest bounded working set while walking. The previous
-    // collect-all-then-truncate shape capped the returned vector but still
-    // allocated every historical rollout on each worker_status poll.
-    let mut newest = std::collections::BinaryHeap::with_capacity(MAX_CODEX_ROLLOUT_SCAN);
-    for path in iter.flatten() {
-        let modified = std::fs::metadata(&path)
-            .and_then(|metadata| metadata.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        if newest.len() < MAX_CODEX_ROLLOUT_SCAN {
-            newest.push(std::cmp::Reverse((modified, path)));
-            continue;
-        }
-        if newest
-            .peek()
-            .is_some_and(|std::cmp::Reverse((oldest, _))| modified > *oldest)
+/// A sessions tree as of its last listing: each settled directory's
+/// modification time and subdirectories, and the newest rollouts found.
+#[derive(Default)]
+struct CodexRolloutIndex {
+    listed_at: Option<std::time::Instant>,
+    dirs: std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, Vec<std::path::PathBuf>)>,
+    newest: Vec<std::path::PathBuf>,
+}
+
+/// The whole tree is listed again this often, so an old rollout that Codex
+/// appends to again rejoins the newest set.
+const CODEX_ROLLOUT_RELIST: std::time::Duration = std::time::Duration::from_secs(60);
+/// A directory time younger than this may still absorb a later write on a
+/// filesystem with coarse timestamps, so such a directory is listed again.
+const CODEX_ROLLOUT_DIR_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl CodexRolloutIndex {
+    /// List only directories whose time moved; new rollouts land in a new
+    /// file or directory, which moves the parent's time.
+    fn visit(&mut self, dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        let Ok(modified) = std::fs::metadata(dir).and_then(|metadata| metadata.modified()) else {
+            self.dirs.remove(dir);
+            return;
+        };
+        if let Some((listed, subdirs)) = self.dirs.get(dir)
+            && *listed == modified
         {
-            newest.pop();
-            newest.push(std::cmp::Reverse((modified, path)));
+            for subdir in subdirs.clone() {
+                self.visit(&subdir, found);
+            }
+            return;
+        }
+        let mut subdirs = Vec::new();
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                self.visit(&path, found);
+                subdirs.push(path);
+            } else if path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+                name.starts_with("rollout-") && name.ends_with(".jsonl")
+            }) {
+                found.push(path);
+            }
+        }
+        if modified.elapsed().is_ok_and(|age| age >= CODEX_ROLLOUT_DIR_SETTLE) {
+            self.dirs.insert(dir.to_path_buf(), (modified, subdirs));
+        } else {
+            self.dirs.remove(dir);
         }
     }
-    newest
-        .into_sorted_vec()
+}
+
+/// Collect recent rollout paths under `sessions_dir`, newest mtime first.
+///
+/// Callers poll this for every worker. Between full listings only changed
+/// directories are read and only the retained rollouts are stat'ed again.
+fn collect_codex_rollouts(sessions_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    static INDEXES: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, CodexRolloutIndex>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut indexes = INDEXES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let index = indexes.entry(sessions_dir.to_path_buf()).or_default();
+    if index.listed_at.is_none_or(|at| at.elapsed() >= CODEX_ROLLOUT_RELIST) {
+        *index = CodexRolloutIndex { listed_at: Some(std::time::Instant::now()), ..Default::default() };
+    }
+    let mut candidates = std::mem::take(&mut index.newest);
+    index.visit(sessions_dir, &mut candidates);
+    candidates.sort_unstable();
+    candidates.dedup();
+    let mut dated: Vec<_> = candidates
         .into_iter()
-        .map(|std::cmp::Reverse((_, path))| path)
-        .collect()
+        .filter_map(|path| Some((std::fs::metadata(&path).ok()?.modified().ok()?, path)))
+        .collect();
+    dated.sort_unstable_by(|left, right| right.cmp(left));
+    dated.truncate(MAX_CODEX_ROLLOUT_SCAN);
+    index.newest = dated.into_iter().map(|(_, path)| path).collect();
+    index.newest.clone()
 }
 
 /// Whether `path`'s filename contains `session_id` (rollout UUID match).
@@ -13107,7 +13195,9 @@ fn worker_status_transcript_path_for_account(
     account_dir: Option<&str>,
 ) -> Option<std::path::PathBuf> {
     match cli {
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok => {
+        cas_mux::SupervisorCli::Codex
+        | cas_mux::SupervisorCli::Grok
+        | cas_mux::SupervisorCli::Agy => {
             let cached = worker_status_cached_transcript_resolution_for_account(
                 clone_path,
                 session_id,
@@ -13136,7 +13226,7 @@ fn worker_status_transcript_path_for_account(
 fn worker_status_uses_scanned_transcript(cli: cas_mux::SupervisorCli) -> bool {
     matches!(
         cli,
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok
+        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy
     )
 }
 
@@ -13449,7 +13539,9 @@ fn worker_status_path_from_resolution(
         cas_mux::SupervisorCli::Codex => worker_status_codex_path_from_resolution(resolution),
         // Keep Grok aligned with is-wedged's historical ambiguity selection.
         cas_mux::SupervisorCli::Grok => transcript_path_from_resolution(resolution),
-        cas_mux::SupervisorCli::Claude => transcript_path_from_resolution(resolution),
+        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Agy => {
+            transcript_path_from_resolution(resolution)
+        }
         // cas-7296 owns OpenCode transcript evidence.
         cas_mux::SupervisorCli::OpenCode => None,
     }
@@ -17335,6 +17427,31 @@ mod tests {
         assert!(worker_status_uses_scanned_transcript(
             cas_mux::SupervisorCli::Grok
         ));
+        assert!(worker_status_uses_scanned_transcript(
+            cas_mux::SupervisorCli::Agy
+        ));
+    }
+
+    /// agy mints its own conversation id: the Cassy session names no file until
+    /// the hooks record which conversation it runs, and then every consumer of
+    /// the shared resolver (worker_status, the wake gate, is-wedged) gets the
+    /// real log (cas-d200).
+    #[test]
+    fn agy_transcript_resolves_through_the_recorded_conversation() {
+        let agy = cas_mux::SupervisorCli::Agy;
+        let state = tempfile::tempdir().unwrap();
+        let resolve =
+            || resolve_worker_transcript_path_in(Some(state.path()), None, "cas-session", agy);
+        assert_eq!(resolve(), None);
+
+        let logs = state.path().join("brain/conv-1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("transcript.jsonl"), "{}\n").unwrap();
+        cas_pty::record_agy_conversation_in(state.path(), "cas-session", "conv-1").unwrap();
+        assert_eq!(
+            resolve(),
+            Some(std::fs::canonicalize(logs.join("transcript.jsonl")).unwrap())
+        );
     }
 
     #[cfg(target_os = "linux")]
@@ -21219,6 +21336,45 @@ effort = "high"
             elapsed.as_micros()
         );
         assert_eq!(candidates.len(), MAX_CODEX_ROLLOUT_SCAN);
+    }
+
+    #[test]
+    fn idle_codex_session_tree_is_not_relisted_or_reopened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sessions = tmp.path().join("sessions");
+        let day = sessions.join("2026/07/28");
+        std::fs::create_dir_all(&day).unwrap();
+        let meta = |cwd: &str| format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":\"{cwd}\",\"source\":\"cli\"}}}}\n"
+        );
+        let live = day.join("rollout-live.jsonl");
+        std::fs::write(&live, meta("/tmp/idle-worker")).unwrap();
+        let settle = |dir: &std::path::Path| {
+            let past = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+            std::fs::File::open(dir).unwrap().set_modified(past).unwrap();
+            past
+        };
+        let mut settled = Vec::new();
+        for dir in [&day, &sessions.join("2026/07"), &sessions.join("2026"), &sessions] {
+            settled.push(settle(dir));
+        }
+        let resolve = || resolve_codex_transcript(Some(&sessions), Some("/tmp/idle-worker"), "unknown");
+        assert!(matches!(resolve(), TranscriptResolution::Resolved(path) if path == live));
+
+        // Codex never rewrites a session's first line, and a new session
+        // always moves its directory's time. Neither change below is
+        // visible until it does, so idle polls neither reopen nor relist.
+        std::fs::write(&live, meta("/tmp/other-worker")).unwrap();
+        let hidden = day.join("rollout-hidden.jsonl");
+        std::fs::write(&hidden, meta("/tmp/hidden-worker")).unwrap();
+        std::fs::File::open(&day).unwrap().set_modified(settled[0]).unwrap();
+        // A minute of one-second polls.
+        for _ in 0..60 {
+            assert!(matches!(resolve(), TranscriptResolution::Resolved(ref path) if *path == live));
+            assert!(!collect_codex_rollouts(&sessions).contains(&hidden));
+        }
+        std::fs::File::open(&day).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+        assert!(collect_codex_rollouts(&sessions).contains(&hidden), "a moved directory is listed again");
     }
 
     #[test]

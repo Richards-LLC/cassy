@@ -116,3 +116,32 @@ fn cas_5495_pid_waits_and_one_off_process_searches_are_allowed() {
         assert!(!refusal_codes(tool_input).unwrap_or_default().contains(&"H-51"), "{command}");
     }
 }
+
+// cas-2c0b8: agents' own `gh` CI polls helped spend the shared quota to 0 on
+// Dec 8. A poll warns and points at the watcher; a one-off read does not.
+#[test]
+fn cas_2c0b8_gh_ci_poll_warns_and_one_off_reads_do_not() {
+    let _env = TestEnvGuard::temp_home();
+    let flagged = |command: &str| {
+        let tool_input = serde_json::json!({"command": command, "run_in_background": true});
+        refusal_codes(tool_input).unwrap_or_default().contains(&"H-58")
+    };
+    for command in [
+        "gh run watch 20012345678 --exit-status",
+        "gh pr checks 812 --watch --required",
+        "until gh run view 20012345678 --json status -q .status | grep -q completed; do sleep 30; done",
+        "for i in $(seq 40); do gh api repos/o/r/commits/abc/check-runs -q '.check_runs[].status'; sleep 20; done",
+        "watch -n 30 gh run list --branch factory/x",
+        "watch -n 30 'gh pr checks 812'",
+    ] {
+        assert!(flagged(command), "{command}");
+    }
+    for command in [
+        "gh run view 20012345678 --log-failed",
+        "gh pr checks 812",
+        "for f in a b; do gh issue view $f; done",
+        "git commit -m 'drop the gh run watch loop'",
+    ] {
+        assert!(!flagged(command), "{command}");
+    }
+}

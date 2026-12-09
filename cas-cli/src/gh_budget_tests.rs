@@ -37,20 +37,29 @@ fn a_rate_limit_backs_off_every_gh_call_and_calls_are_counted_by_caller_cas_c24e
     let held = gh(&stub, &["pr", "list", "--head", "factory/x"]);
     assert!(local_refusal(&held).is_some());
 
-    assert_eq!(sent(), 3, "a call during backoff never reaches GitHub");
+    assert_eq!(sent(), 4, "a call during backoff never reaches GitHub, only the reset read");
     assert!(gh(&stub, &["api", "rate_limit"]).status.success(), "the free rate-limit read still runs");
 
     set_backoff(Duration::ZERO);
     assert!(gh(&stub, &["pr", "list", "--head", "factory/x"]).status.success());
-    assert_eq!(sent(), 5);
+    assert_eq!(sent(), 6);
 
     let usage = usage(Duration::from_secs(3600), 10);
-    assert_eq!((usage.total, usage.graphql, usage.refused), (5, 3, 1));
+    assert_eq!((usage.total, usage.graphql, usage.refused), (6, 3, 1));
+    // cas-2c0b8: the by-agent line counts the agents it leaves out.
+    let agents = (0..10).map(|n| (format!("agent-{n}"), 10 - n)).collect();
+    let busy = Usage { total: 55, graphql: 0, refused: 0, not_modified: 0, top: Vec::new(), agents };
+    assert_eq!(by_agent(&busy), "by agent: agent-0 10, agent-1 9, agent-2 8, agent-3 7, agent-4 6, agent-5 5, agent-6 4, agent-7 3, +2 more");
     let classes: Vec<&str> = usage.top.iter().map(|(_, class, _)| class.as_str()).collect();
     for class in ["api repos/:repo/commits/:id/check-runs", "api graphql repository.pullRequests", "pr list", "api rate_limit"] {
         assert!(classes.contains(&class), "{class} in {classes:?}");
     }
-    assert!(usage.top.iter().all(|(caller, _, _)| caller.starts_with("gh_budget_tests.rs:")), "{:?}", usage.top);
+    assert!(
+        usage.top.iter().all(|(caller, class, _)| caller.starts_with("gh_budget_tests.rs:")
+            || (class == "api rate_limit" && caller.starts_with("gh_budget.rs:"))),
+        "{:?}",
+        usage.top
+    );
 }
 
 #[cfg(unix)]
@@ -58,13 +67,16 @@ fn a_rate_limit_backs_off_every_gh_call_and_calls_are_counted_by_caller_cas_c24e
 fn a_held_call_never_extends_the_backoff_and_a_real_limit_names_its_cause_cas_86d6() {
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_TEST_GH_BUDGET", "1");
+    // cas-852b replay: core spent at 4:01 PM ET Dec 8, GitHub resets it at 4:08.
+    let (spent_at, reset) = (1_796_763_660_u64, 1_796_764_138_u64);
+    env.set("CAS_TEST_GH_BUDGET_NOW", spent_at.to_string());
     let dir = tempfile::tempdir().unwrap();
     let stub = dir.path().join("gh");
     let calls = dir.path().join("calls");
     crate::test_paths::warm_stub(
         &stub,
         &format!(
-            "#!/bin/sh\necho \"$1\" >> '{}'\ncase \"$1\" in issue) echo 'You have exceeded a secondary rate limit.' >&2; exit 1 ;; api) echo 'API rate limit exceeded for user ID 1.' >&2; exit 1 ;; esac\necho '{{}}'\n",
+            "#!/bin/sh\necho \"$1\" >> '{}'\ncase \"$1 $2\" in issue*) echo 'You have exceeded a secondary rate limit.' >&2; exit 1 ;; 'api rate_limit') echo '{{\"resources\":{{\"core\":{{\"limit\":5000,\"remaining\":0,\"reset\":{reset}}}}}}}'; exit 0 ;; api*) echo 'API rate limit exceeded for user ID 1.' >&2; exit 1 ;; esac\necho '{{}}'\n",
             calls.display()
         ),
     );
@@ -85,10 +97,16 @@ fn a_held_call_never_extends_the_backoff_and_a_real_limit_names_its_cause_cas_86
     assert_eq!(backoff_cause().as_ref(), Some(&first));
 
     set_backoff(Duration::ZERO);
-    assert!(!gh(&stub, &["api", "repos/o/r/commits/0123456789abcdef/check-runs"]).status.success());
+    let triggered = local_refusal(&gh(&stub, &["api", "repos/o/r/commits/0123456789abcdef/check-runs"]))
+        .expect("the limit response itself names the reset");
+    assert!(triggered.starts_with("GitHub API quota exhausted until 4:08 PM ET"), "{triggered}");
+    assert!(names_rate_limit(&triggered));
     let second = backoff_cause().expect("a later limit response is named in its own right");
     assert_eq!((second.limit, second.class.as_str()), (Limit::Core, "api repos/:repo/commits/:id/check-runs"));
-    assert_eq!(sent(), 2);
+    assert_eq!(sent(), 3, "the limit's reset is read from the free rate_limit endpoint");
+    assert_eq!(backoff_remaining(), Some(Duration::from_secs(reset - spent_at)), "a spent quota holds until GitHub's reset");
+    assert!(gh(&stub, &["repo", "view", "o/r", "--json", "nameWithOwner"]).status.success(), "a spent core quota leaves GraphQL reads");
+    assert_eq!(sent(), 4);
 
     set_backoff(Duration::from_secs(100));
     assert!(backoff_cause().is_none(), "a stamp written without a cause is not blamed on the last one");
@@ -142,7 +160,7 @@ echo '{{}}'
     assert_eq!(sent() as u64, provider_budget);
 
     env.set("CAS_TEST_GH_BUDGET_NOW", (now + BACKGROUND_CALL_INTERVAL_SECS).to_string());
-    assert_eq!(poll().status.code(), Some(1));
+    assert_eq!(poll().status.code(), Some(TEMPFAIL_EXIT));
     assert!(backoff_cause().is_some_and(|cause| cause.limit == Limit::Secondary));
     env.set("CAS_TEST_GH_BUDGET_NOW", (now + 2 * BACKGROUND_CALL_INTERVAL_SECS).to_string());
     assert_eq!(poll().status.code(), Some(TEMPFAIL_EXIT));

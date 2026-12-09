@@ -52,6 +52,7 @@ pub fn resolve_for_project(
         SupervisorCli::Codex => "codex",
         SupervisorCli::Grok => "grok",
         SupervisorCli::OpenCode => "opencode",
+        SupervisorCli::Agy => "agy",
     };
     let home = dirs::home_dir().ok_or_else(|| LaunchError::ProbeFailed {
         cli: name,
@@ -366,6 +367,7 @@ fn cli_name(cli: SupervisorCli) -> &'static str {
         SupervisorCli::Codex => "codex",
         SupervisorCli::Grok => "grok",
         SupervisorCli::OpenCode => "opencode",
+        SupervisorCli::Agy => "agy",
     }
 }
 
@@ -761,7 +763,7 @@ fn provider_path(executable: &Path, candidates: &[PathBuf]) -> Vec<PathBuf> {
     if let Some(parent) = executable.parent() {
         path.push(parent.to_path_buf());
     }
-    for provider in ["claude", "codex", "grok", "opencode"] {
+    for provider in ["claude", "codex", "grok", "opencode", "agy"] {
         if let Some(binary) = find_executable(provider, candidates) {
             if let Some(parent) = binary.parent() {
                 if !path.iter().any(|existing| existing == parent) {

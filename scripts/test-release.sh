@@ -261,15 +261,28 @@ check '! git -C "$tmp/release" cat-file -e release/v9.99.1:docs/release-reports/
 prepared="$(git -C "$tmp/release" rev-parse release/v9.99.1)"
 run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/retry.log" 2>&1 || { cat "$tmp/retry.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" ]] && [[ "$(grep -c "^pr merge " "$FAKE_GH_LOG")" == 1 && "$(grep -c "^workflow run " "$FAKE_GH_LOG")" == 1 ]]' 'prepared retry neither commits, enqueues nor dispatches the prebuild twice'
-# cas-3211 (PR #2835): main moves on during the cut; a rerun keeps the release on
-# the main commit it was cut from unless asked to merge.
 printf 'merged after the cut\n' >"$tmp/release/app.txt"
 git -C "$tmp/release" commit --quiet -am 'main moves on'
 git -C "$tmp/release" push --quiet origin main
-run "$tmp/release" --hotfix --notes "$tmp/notes.md" >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
-check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1)" == "$prepared" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.1)" == "$prepared" ]]' 'prepared retry after main moves keeps the cut'
 run "$tmp/release" --hotfix --merge-main --notes "$tmp/notes.md" >"$tmp/merge-main.log" 2>&1 || { cat "$tmp/merge-main.log"; exit 1; }
 check '[[ "$(git -C "$tmp/release" rev-parse release/v9.99.1^1)" == "$prepared" && "$(git -C "$tmp/release" rev-parse release/v9.99.1^2)" == "$(git -C "$tmp/release" rev-parse main)" ]]' '--merge-main merges the newer main'
+git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves again'):refs/heads/main"
+git -C "$tmp/release" pull --quiet --ff-only origin main
+run "$tmp/release" --hotfix >"$tmp/moved.log" 2>&1 || { cat "$tmp/moved.log"; exit 1; }
+rebuilt="release/v9.99.1"
+check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" && "$(git -C "$tmp/release" rev-parse $rebuilt)" != "$prepared" ]] && [[ "$(grep -c "^release: $rebuilt was cut from main " "$tmp/moved.log")" == 1 && "$(grep -c "^pr create " "$FAKE_GH_LOG")" == 1 ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/moved.log"' 'prepared retry after main moves rebuilds the release on the new main, publishes it, says so once and updates the same PR'
+check '[[ "$(git -C "$tmp/release" show $rebuilt:docs/release-reports/v9.99.1.md)" == "carried report" && "$(git -C "$tmp/release" show $rebuilt:.claude/CODEMAP.md)" == "refreshed map" ]] && git -C "$tmp/release" show $rebuilt:docs/release-notes/2026-10-15-v9.99.1-slack.md | grep -q 9.99.1 && ! git -C "$tmp/release" cat-file -e $rebuilt:docs/release-reports/v9.99.0.md 2>/dev/null' 'the rebuilt release keeps its draft, carried report and codemap without --notes'
+git -C "$tmp/release" push --quiet origin "$(git -C "$tmp/release" commit-tree 'main^{tree}' -p main -m 'main moves a third time'):refs/heads/main"
+git -C "$tmp/release" pull --quiet --ff-only origin main
+run "$tmp/release" --hotfix --dry-run >"$tmp/dry-rebuild.log" 2>&1 || { cat "$tmp/dry-rebuild.log"; exit 1; }
+run "$tmp/release" --hotfix >"$tmp/dry-publish.log" 2>&1 || { cat "$tmp/dry-publish.log"; exit 1; }
+check '[[ "$(git -C "$tmp/release" rev-parse $rebuilt^)" == "$(git -C "$tmp/release" rev-parse main)" && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$(git -C "$tmp/release" rev-parse $rebuilt)" ]] && grep -q "^release: updated PR #77 to v9.99.1" "$tmp/dry-publish.log"' 'a dry-run rebuild followed by a normal run still updates the published branch and PR'
+
+remote_only="$(git -C "$tmp/origin.git" commit-tree "$rebuilt^{tree}" -p "$(git -C "$tmp/origin.git" rev-parse main~1)" -m 'remote only')"
+git -C "$tmp/origin.git" update-ref "refs/heads/$rebuilt" "$remote_only"
+status=0
+run "$tmp/release" --hotfix >"$tmp/remote-only.log" 2>&1 || status=$?
+check '[[ "$status" != 0 && "$(git -C "$tmp/origin.git" rev-parse refs/heads/$rebuilt)" == "$remote_only" ]] && grep -q "^error: origin/$rebuilt is at $remote_only " "$tmp/remote-only.log"' 'a push with no rebuild refuses a divergent remote release branch, names its tip and keeps its commit'
 
 for surface in backend commander; do
     fixture "$tmp/$surface"
@@ -404,6 +417,20 @@ for notes in identical differing; do
         check '[[ "$status" != 0 ]] && grep -Fq "$draft" "$tmp/differing-draft-pull.log" && cmp -s "$tmp/differing-draft.local" "$tmp/differing-draft/$draft"' 'a notes draft that differs from the committed copy is kept, and the fast-forward refuses naming it'
     fi
 done
+
+# cas-7cb0c: a PR handoff that fails after the branch is pushed must leave the
+# untracked --notes draft in the checkout, so rerunning the same command works.
+fixture "$tmp/handoff-retry"
+draft="docs/release-notes/2026-10-15-v9.99.7-slack.md"
+mkdir -p "$tmp/handoff-retry/docs/release-notes"
+write_valid_draft "$tmp/handoff-retry/$draft"
+sed -i 's/{{VERSION}}/9.99.7/g' "$tmp/handoff-retry/$draft"
+status=0
+FAKE_MERGE_EXIT=1 run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry.log" 2>&1 || status=$?
+check '[[ "$status" != 0 ]] && git -C "$tmp/handoff-retry" ls-remote --exit-code origin refs/heads/release/v9.99.7 >/dev/null && [[ -f "$tmp/handoff-retry/$draft" ]]' 'a failed PR handoff leaves the untracked notes draft in the checkout'
+status=0
+run "$tmp/handoff-retry" --version 9.99.7 --notes "$draft" >"$tmp/handoff-retry2.log" 2>&1 || status=$?
+check '[[ "$status" == 0 && ! -e "$tmp/handoff-retry/$draft" ]]' 'rerunning the same --notes command after a failed handoff finishes and then settles the draft'
 
 git -C "$tmp/release" checkout --quiet main
 git -C "$tmp/release" merge --quiet --no-ff -m 'queue landing' release/v9.99.1

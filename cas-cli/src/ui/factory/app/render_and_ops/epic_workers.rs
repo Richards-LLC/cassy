@@ -1706,6 +1706,7 @@ impl WorkerCleanupJob {
 }
 
 const WORKER_CLEANUP_STAGED: &str = "shutdown_target_cleanup_staged";
+const WORKER_CLEANUP_QUEUE_SETTLE_AGE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Staging and adoption share one short metadata transition, never target I/O.
 fn worker_cleanup_staging_lock(root: &std::path::Path) -> std::io::Result<std::fs::File> {
@@ -1745,6 +1746,8 @@ struct DeferredWorkerCleanup {
     additional_agents: Vec<cas_types::Agent>,
     tasks: Vec<cas_types::Task>,
     worktree: Option<(cas_types::Worktree, PathBuf)>,
+    #[serde(default)]
+    sweep_candidate_refs: bool,
     /// None identifies an older incoming intent that still needs one registry
     /// check. New intents record readiness here, away from the control loop DB.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1793,10 +1796,14 @@ impl DeferredWorkerCleanup {
     }
 
     fn run(&self, root: &std::path::Path) -> anyhow::Result<CrashCleanupOutcome> {
-        let Some(clone_path) = self.agent.metadata.get("clone_path") else {
-            return Ok(CrashCleanupOutcome { worktree: None });
-        };
-        let path = std::path::Path::new(clone_path);
+        let checkout = self.agent.metadata.get("clone_path").map(std::path::Path::new);
+        if self.sweep_candidate_refs
+            && let Some(repo) = self.worktree.as_ref().map(|(_, repo)| repo.as_path())
+                .or(checkout).or_else(|| root.parent())
+        {
+            crate::factory_ci_retry::sweep_candidate_ci(repo, &self.agent.name, |_| true);
+        }
+        let Some(path) = checkout else { return Ok(CrashCleanupOutcome { worktree: None }); };
         if !path.exists() && !crate::factory_scratch::worker_target_dir(path).exists() {
             return Ok(CrashCleanupOutcome { worktree: None });
         }
@@ -3246,19 +3253,21 @@ impl FactoryApp {
         let tasks = if pending.is_empty() { Vec::new() } else {
             crate::factory_target_cache::retirement::snapshot_workers_tasks(root, agents)?
         };
-        for (path, group) in pending {
-            if let Some(path) = path {
+        for (checkout, group) in pending {
+            let checkout = checkout.as_deref();
+            if let Some(path) = checkout.or_else(|| root.parent()?.to_str()) {
                 let exists = intents.iter().any(|(_, request)| {
-                    request.agent.metadata.get("clone_path") == Some(&path)
+                    request.agent.metadata.get("clone_path").map(String::as_str) == checkout
                         && group.iter().all(|(agent, _)| request.registrations().any(|owner| owner.id == agent.id))
                 });
                 if !exists {
                     let agent = group[0].0;
                     let request = DeferredWorkerCleanup {
-                        occurrence: worker_cleanup_occurrence(agent, &path), agent: agent.clone(),
+                        occurrence: worker_cleanup_occurrence(agent, path), agent: agent.clone(),
                         additional_agents: agents.iter().filter(|other| other.id != agent.id
-                            && other.metadata.get("clone_path") == Some(&path)).cloned().collect(),
+                            && other.metadata.get("clone_path").map(String::as_str) == checkout).cloned().collect(),
                         tasks: tasks.clone(), worktree: None, staging_complete: Some(false),
+                        sweep_candidate_refs: true,
                     };
                     let file = incoming.join(format!("{}.json", request.occurrence));
                     if file.try_exists()? || request.path(root).try_exists()? {
@@ -3962,7 +3971,7 @@ impl FactoryApp {
                         tracing::warn!(worker = name, "{detail}");
                         self.set_error(detail);
                     }
-                    self.queue_workers_cleanup(&agent_store, group, tasks, false);
+                    self.queue_workers_cleanup(&agent_store, group, tasks, false, false);
                     self.last_db_fingerprint = None;
                     return Ok(Vec::new());
                 }
@@ -4158,7 +4167,8 @@ impl FactoryApp {
         // salvage later, and we flag the agent record + warn the supervisor so
         // nothing is silently abandoned.
         self.queue_worker_cleanup(&agent_store, agent.clone(), retirement_tasks,
-            crate::worktree::should_finalize_worker_worktree(preserve_worktree, has_open_tasks));
+            crate::worktree::should_finalize_worker_worktree(preserve_worktree, has_open_tasks),
+            release_claims);
 
         // Sync pane sizes to adjust layout
         let _ = self.sync_pane_sizes();
@@ -4176,8 +4186,9 @@ impl FactoryApp {
         agent: cas_types::Agent,
         tasks: std::io::Result<Vec<cas_types::Task>>,
         remove_worktree: bool,
+        sweep_candidate_refs: bool,
     ) {
-        self.queue_workers_cleanup(_agent_store, vec![agent], tasks, remove_worktree);
+        self.queue_workers_cleanup(_agent_store, vec![agent], tasks, remove_worktree, sweep_candidate_refs);
     }
 
     fn queue_workers_cleanup(
@@ -4186,8 +4197,11 @@ impl FactoryApp {
         mut agents: Vec<cas_types::Agent>,
         tasks: std::io::Result<Vec<cas_types::Task>>,
         remove_worktree: bool,
+        sweep_candidate_refs: bool,
     ) {
-        let Some(index) = agents.iter().position(|agent| agent.metadata.contains_key("clone_path")) else { return; };
+        let Some(index) = agents.iter().position(|agent| agent.metadata.contains_key("clone_path"))
+            .or_else(|| (sweep_candidate_refs && !agents.is_empty()).then_some(0))
+        else { return; };
         let agent = agents.remove(index);
         let tasks = match tasks {
             Ok(tasks) => tasks,
@@ -4203,6 +4217,7 @@ impl FactoryApp {
             occurrence: uuid::Uuid::new_v4().to_string(), agent, additional_agents: agents, tasks,
             worktree: plan.map(|plan| (plan.worktree, plan.repo_root)),
             staging_complete: None,
+            sweep_candidate_refs,
         });
     }
 
@@ -4257,12 +4272,24 @@ impl FactoryApp {
         let mut directory = self.cas_dir().join("worker-cleanups");
         if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_dir()) { return; }
         if incoming { directory.push("incoming"); }
-        if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.file_type().is_dir()) { return; }
+        let Ok(metadata) = std::fs::symlink_metadata(&directory) else { return; };
+        if !metadata.file_type().is_dir() { return; }
+        // The control loop polls the queue every tick. Every write into it
+        // renames a file, which moves this time, so an unchanged queue whose
+        // last pass left nothing to retry is not locked or listed again.
+        // A time younger than the filesystem's timestamp granularity may
+        // still absorb a later write, so only an older one settles the queue.
+        let modified = if incoming { metadata.modified().ok() } else { None };
+        if modified.is_some() && modified == self.worker_cleanup_queue_settled { return; }
+        let settles = modified.filter(|time| time.elapsed().is_ok_and(|age| age >= WORKER_CLEANUP_QUEUE_SETTLE_AGE));
         let _staging_lock = if incoming {
             let Ok(lock) = worker_cleanup_staging_lock(self.cas_dir()) else { return; };
             if fs2::FileExt::try_lock_exclusive(&lock).is_err() { return; }
             Some(lock)
         } else { None };
+        // Entries skipped for a reason outside the queue (a name fence or an
+        // I/O error) need another pass even when the queue does not change.
+        let mut retry = false;
         for entry in std::fs::read_dir(&directory).into_iter().flatten().flatten() {
             if !entry.file_type().is_ok_and(|kind| kind.is_file())
                 || entry.path().extension().is_none_or(|extension| extension != "json")
@@ -4275,41 +4302,43 @@ impl FactoryApp {
             };
             if uuid::Uuid::parse_str(&request.occurrence).is_err()
                 || directory.join(format!("{}.json", request.occurrence)) != entry.path()
-                // Different registrations/checkouts with one display name
-                // serialize through the same existing worker-name reservation.
-                || self.crash_cleanup_pending(&request.agent.name)
             { continue; }
+            // Different registrations/checkouts with one display name
+            // serialize through the same existing worker-name reservation.
+            if self.crash_cleanup_pending(&request.agent.name) { retry = true; continue; }
             if incoming {
                 if request.staging_complete.is_none() {
                     // Upgrade an old intent once. Persist a negative result as
                     // well, so abandoned unmarked files never reopen the DB
                     // on every control tick. Staging retries commit this file.
-                    let Ok(store) = open_agent_store(self.cas_dir()) else { continue; };
+                    let Ok(store) = open_agent_store(self.cas_dir()) else { retry = true; continue; };
                     let ready = match request.staging_committed(store.as_ref()) {
                         Ok(ready) => ready,
                         Err(error) => {
                             tracing::warn!(%error, "could not confirm staged cleanup ownership");
+                            retry = true;
                             continue;
                         }
                     };
                     request.staging_complete = Some(ready);
                     if let Err(error) = request.persist_at(&entry.path()) {
                         tracing::warn!(%error, "could not record staged cleanup readiness");
+                        retry = true;
                         continue;
                     }
                 }
                 if request.staging_complete != Some(true) { continue; }
-            }
-            if incoming {
                 // Move the queue entry before launch. A crash still leaves a
                 // normal recovery record; retained errors never requeue per tick.
                 if let Err(error) = std::fs::rename(entry.path(), request.path(self.cas_dir())) {
                     tracing::warn!(%error, "could not adopt queued worker cleanup");
+                    retry = true;
                     continue;
                 }
             }
             self.start_worker_cleanup(request);
         }
+        if incoming { self.worker_cleanup_queue_settled = if retry { None } else { settles }; }
     }
 
     /// Called only after the exit budget. Keep the name fenced for this daemon's
@@ -7697,6 +7726,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn idle_cleanup_queue_is_not_reopened_every_tick() {
+        let env = crate::test_support::TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
+        let incoming = root.join("worker-cleanups/incoming");
+        std::fs::create_dir_all(&incoming).unwrap();
+        let settled = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::open(&incoming).unwrap().set_modified(settled).unwrap();
+        let lock = root.join("worker-cleanups/.staging.lock");
+        let mut app = FactoryApp::for_test_at(root.clone());
+        app.poll_worker_worktree_cleanups();
+        std::fs::remove_file(&lock).unwrap();
+        // A minute of 10 ms control ticks on an idle queue.
+        for _ in 0..6_000 { app.poll_worker_worktree_cleanups(); }
+        assert!(!lock.exists(), "an unchanged idle queue must not be locked or written each tick");
+
+        let request = DeferredWorkerCleanup {
+            occurrence: uuid::Uuid::new_v4().to_string(),
+            agent: cas_types::Agent::new("queued-id".into(), "queued-worker".into()),
+            additional_agents: Vec::new(), tasks: Vec::new(), worktree: None, staging_complete: Some(true),
+            sweep_candidate_refs: false,
+        };
+        request.persist_at(&incoming.join(format!("{}.json", request.occurrence))).unwrap();
+        app.poll_worker_worktree_cleanups();
+        assert!(app.worker_worktree_cleanups_pending(), "a new queue entry is still adopted on the next tick");
+        app.join_worker_worktree_cleanups();
+    }
+
+    #[tokio::test]
     async fn restart_replays_deferred_cleanup_intent_cas_af63() {
         use std::process::Command;
         let env = crate::test_support::TestEnvGuard::temp_home();
@@ -7842,6 +7899,7 @@ mod tests {
             let request = DeferredWorkerCleanup {
                 occurrence: uuid::Uuid::new_v4().to_string(), agent, additional_agents: Vec::new(), tasks,
                 staging_complete: None,
+                sweep_candidate_refs: false,
                 worktree: Some((plan.worktree, if disposition == "error" {
                     // A missing repository makes worktree removal return an I/O error.
                     repo.join("missing-repository")
@@ -9769,7 +9827,7 @@ mod tests {
             concat!(
                 "[project]\ncanonical_id = 'takeover-fixture'\n",
                 "[verification]\nenabled = false\n",
-                "[qa]\nmode = 'batch'\nindependent_pass = false\nevidence_gate = false\n",
+                "[qa]\nmode = 'batch'\nevidence_gate = false\n",
             ),
         )
         .unwrap();

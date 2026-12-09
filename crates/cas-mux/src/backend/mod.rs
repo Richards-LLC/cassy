@@ -1,5 +1,6 @@
 //! Interactive CLI backend adapters.
 
+mod agy;
 mod claude;
 mod codex;
 mod grok;
@@ -13,6 +14,7 @@ use crate::harness::{HarnessCapabilities, SupervisorCli};
 use crate::pty::{PROTECTED_OPERATOR_ENV, PtyConfig, TeamsSpawnConfig};
 use crate::{Effort, Result};
 
+pub(crate) use agy::AGY;
 pub(crate) use claude::CLAUDE;
 pub(crate) use codex::CODEX;
 pub(crate) use grok::GROK;
@@ -104,6 +106,7 @@ impl SupervisorCli {
             Self::Codex => &CODEX,
             Self::Grok => &GROK,
             Self::OpenCode => &OPENCODE,
+            Self::Agy => &AGY,
         }
     }
 }

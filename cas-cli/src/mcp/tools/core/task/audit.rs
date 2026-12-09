@@ -6,6 +6,9 @@ pub(crate) const REOPENED: &str = "Reopened:";
 pub(crate) const REVIEW_SCOPE_RESET: &str = "Review scope reset:";
 pub(crate) const UNBLOCKED: &str = "Unblocked:";
 pub(crate) const PROOF_SCOPE_FIX: &str = "DECISION: proof scope corrected by supervisor ";
+/// The note's own stamp has minute precision. This marker, right after the
+/// actor, carries the exact instant so same-minute corrections stay ordered.
+pub(crate) const PROOF_SCOPE_FIX_AT: &str = "[CAS_SCOPE_FIX at=";
 pub(crate) const MERGE_RECOVERY: &str = "Decision: resume from awaiting_merge for merge recovery. ";
 pub(crate) const CANCELLED: &str = "CANCELLED: supervisor ";
 pub(crate) const RESET: &str = "reset: force-transitioned ";
@@ -42,10 +45,11 @@ pub(crate) fn proof_scope_fix_note(
     target: &str,
 ) -> String {
     format!(
-        "[{}] {PROOF_SCOPE_FIX}{} ({}): {} {} Ordinary delivery and close proofs still apply; no failed-review verdict was recorded.",
+        "[{}] {PROOF_SCOPE_FIX}{} ({}): {PROOF_SCOPE_FIX_AT}{}] {} {} Ordinary delivery and close proofs still apply; no failed-review verdict was recorded.",
         at.format("%Y-%m-%d %H:%M"),
         actor.name,
         actor.id,
+        at.to_rfc3339(),
         reason,
         target
     )

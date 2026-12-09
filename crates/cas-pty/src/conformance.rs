@@ -12,6 +12,8 @@ pub enum Harness {
     CodexCli,
     GrokBuild,
     OpenCode,
+    /// Google Antigravity CLI (`agy`). EPIC cas-1314.
+    AntigravityCli,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -166,6 +168,8 @@ const GROK_0105_RECEIPT: &str = include_str!("../conformance/grok-build-1.0.5-20
 const GROK_0140_RECEIPT: &str = include_str!("../conformance/grok-build-1.0.40-2026-09-23.json");
 const GROK_01106_RECEIPT: &str =
     include_str!("../conformance/grok-build-1.0.106-2026-12-07.json");
+const AGY_1526_RECEIPT: &str =
+    include_str!("../conformance/antigravity-cli-1.5.26-2026-12-08.json");
 const OPENCODE_11823_TOKEN_PLAN_RECEIPT: &str =
     include_str!("../conformance/opencode-1.18.23-hosted-token-plan-2026-08-27.json");
 
@@ -198,6 +202,12 @@ pub fn grok_01106_conformance_receipt() -> Result<HarnessConformanceReceipt, ser
     serde_json::from_str(GROK_01106_RECEIPT)
 }
 
+/// Embedded Antigravity CLI 1.5.26 worker conformance receipt. Its result is
+/// `not_covered` until `spawn_workers` has run through a real factory daemon.
+pub fn agy_1526_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
+    serde_json::from_str(AGY_1526_RECEIPT)
+}
+
 pub fn opencode_11823_token_plan_conformance_receipt()
 -> Result<HarnessConformanceReceipt, serde_json::Error> {
     serde_json::from_str(OPENCODE_11823_TOKEN_PLAN_RECEIPT)
@@ -210,6 +220,7 @@ pub fn harness_conformance_receipts() -> Result<Vec<HarnessConformanceReceipt>, 
         claude_21337_conformance_receipt()?,
         serde_json::from_str(CODEX_0174_RECEIPT)?,
         grok_0140_conformance_receipt()?,
+        agy_1526_conformance_receipt()?,
         opencode_11823_token_plan_conformance_receipt()?,
     ])
 }
@@ -670,5 +681,72 @@ mod tests {
                     .iter()
                     .all(|id| evidence_ids.contains(id.as_str()))
         }));
+    }
+
+    #[test]
+    fn agy_1526_receipt_is_typed_cites_evidence_and_names_what_it_did_not_cover() {
+        let receipt = agy_1526_conformance_receipt().expect("embedded receipt must parse");
+        assert_eq!(receipt.schema_version, 1);
+        assert_eq!(receipt.harness, Harness::AntigravityCli);
+        assert_eq!(receipt.harness_version, "1.5.26");
+        assert_eq!(receipt.observed_default_matches_validated(), Some(true));
+
+        let evidence_ids: HashSet<&str> = receipt
+            .evidence
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        for check in &receipt.checklist {
+            assert!(
+                !check.evidence_refs.is_empty(),
+                "{} cites nothing",
+                check.id
+            );
+            assert!(
+                check
+                    .evidence_refs
+                    .iter()
+                    .all(|id| evidence_ids.contains(id.as_str())),
+                "{} cites unknown evidence",
+                check.id
+            );
+            assert!(!check.detail.is_empty(), "{}", check.id);
+        }
+        let status = |id: &str| {
+            receipt
+                .checklist
+                .iter()
+                .find(|check| check.id == id)
+                .unwrap_or_else(|| panic!("no check {id}"))
+        };
+        for id in [
+            "cli_version",
+            "worker_contract_in_launch_prompt",
+            "cas_mcp_tools_via_call_mcp_tool",
+            "delivery_loop_park",
+            "pretooluse_deny_live",
+            "guard_fail_closed_wrapper",
+            "hooks_fire_live",
+        ] {
+            assert!(status(id).required, "{id}");
+            assert_eq!(status(id).status, ConformanceStatus::Pass, "{id}");
+        }
+        // A factory daemon has not spawned an agy worker, and the receipt must
+        // not claim a pin it has not earned.
+        let spawn = status("spawn_workers_via_factory_daemon");
+        assert!(spawn.required);
+        assert_eq!(spawn.status, ConformanceStatus::NotCovered);
+        assert_eq!(receipt.result, ConformanceStatus::NotCovered);
+        assert!(!receipt.validates_pin());
+        assert!(!status("liveness_from_agy_transcript").required);
+        assert_eq!(
+            status("liveness_from_agy_transcript").status,
+            ConformanceStatus::NotCovered
+        );
+        // cas-ef31: measured live, but only a turn-start delivery, not mid-turn.
+        for id in ["turn_start_message_delivery", "urgent_esc_interrupt_and_inject"] {
+            assert!(!status(id).required, "{id}");
+            assert_eq!(status(id).status, ConformanceStatus::Pass, "{id}");
+        }
     }
 }

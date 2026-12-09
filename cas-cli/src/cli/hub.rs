@@ -1386,6 +1386,7 @@ fn reap_factory_daemon(args: &HubReapDaemonArgs) -> Result<()> {
             cas_mux::SupervisorCli::Claude
                 | cas_mux::SupervisorCli::Codex
                 | cas_mux::SupervisorCli::Grok
+                | cas_mux::SupervisorCli::Agy
         ),
         "unsupported supervisor CLI"
     );
@@ -2337,15 +2338,23 @@ fn serve_foreground_logged(
         let _theme_watch = crate::hub::watch_theme(paths.root(), events.clone())
             .map_err(|error| tracing::warn!(%error, "theme state watch is off"))
             .ok();
-        let event_catalog = catalog.clone();
+        // Session add/remove events need names only; an idle second rereads nothing.
         let event_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut seen = None;
             loop {
                 interval.tick().await;
-                if let Ok(sessions) = event_catalog.list().await {
-                    events
-                        .reconcile_sessions(sessions.into_iter().map(|session| session.name))
-                        .await;
+                let Ok((stamp, names)) = tokio::task::spawn_blocking(move || {
+                    let names = crate::ui::factory::SessionManager::new().names_if_changed(&mut seen);
+                    (seen, names)
+                })
+                .await
+                else {
+                    continue;
+                };
+                seen = stamp;
+                if let Ok(Some(names)) = names {
+                    events.reconcile_sessions(names).await;
                 }
             }
         });

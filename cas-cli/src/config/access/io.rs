@@ -205,7 +205,7 @@ fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>), MemError
     let toml_path = dir.join("config.toml");
     let yaml_path = dir.join("config.yaml");
     let document: toml::Value = if toml_path.exists() {
-        toml::from_str(&fs::read_to_string(toml_path)?)
+        toml::from_str(&crate::config::read_config_text(&toml_path)?)
             .map_err(|error| MemError::Parse(format!("Invalid user/project QA config at {}: {error}", dir.display())))?
     } else if yaml_path.exists() {
         serde_yaml::from_str(&fs::read_to_string(yaml_path)?)?
@@ -266,7 +266,7 @@ fn copy_qa_key(local: &mut toml::Value, current: &toml::Value, path: &[&str]) {
     if rest.is_empty() {
         if let Some(value) = current.get(*key) {
             table.insert((*key).into(), value.clone());
-        } else if matches!(*key, "telemetry_sweep" | "preflight_hook") {
+        } else if matches!(*key, "telemetry_sweep" | "preflight_hook" | "asset_root") {
             // TOML has no null; an explicit empty command disables a user default.
             table.insert((*key).into(), toml::Value::String(String::new()));
         } else {
@@ -376,7 +376,7 @@ impl Config {
 
         // Try TOML first (preferred format)
         if toml_path.exists() {
-            let content = std::fs::read_to_string(&toml_path)?;
+            let content = crate::config::read_config_text(&toml_path)?;
             let mut config: Self = toml::from_str(&content).map_err(|e| {
                 let line = e
                     .span()

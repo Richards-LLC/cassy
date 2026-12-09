@@ -9,7 +9,7 @@ import { menuButton, menuButtonAttributes, menuList, watchMenu } from "./menu";
 import { accountTime, type AccountChange, type AccountOperation, type AccountRow, type AccountsCatalog, type GatewayInventory, type HubAccount } from "./accounts-model";
 import { html, trustedHtml, type SafeHtml } from "./html";
 import { FACTORY_MANAGE_SCOPE, scopeGrantCommand } from "./pairing-scopes";
-import { HARNESS_NAME, providerAvatarMarkup } from "./provider-mark";
+import { HARNESS_NAME, harnessOfProvider, providerAvatarMarkup } from "./provider-mark";
 import { dismissModal, openModal } from "./modal";
 import type { Scope } from "./types";
 
@@ -31,7 +31,7 @@ function recommended(rows: readonly AccountRow[]): AccountRow | undefined {
   return rows.find(row => row.recommendation && row.login_state === "logged_in" && !row.disabled);
 }
 const PROVIDERS = [["claude", "Claude"], ["codex", "Codex"], ["grok", "Grok"], ["antigravity", "Antigravity"]] as const;
-const PROVIDER_NAME: Record<AccountRow["provider"], string> = { claude: HARNESS_NAME.claude, codex: HARNESS_NAME.codex, grok: HARNESS_NAME.grok, antigravity: "Antigravity" };
+const PROVIDER_NAME: Record<AccountRow["provider"], string> = { claude: HARNESS_NAME.claude, codex: HARNESS_NAME.codex, grok: HARNESS_NAME.grok, antigravity: HARNESS_NAME.agy };
 const oneAccount = (row: AccountRow) => row.provider === "grok" || row.provider === "antigravity";
 /** Removable stale logins and duplicates sort into one cleanup group per machine; protected accounts stay in their provider group. */
 const needsCleanup = (row: AccountRow) => !oneAccount(row) && row.capabilities.remove === null && (row.duplicate_of !== null || row.login_state === "stale_login");
@@ -76,8 +76,8 @@ export function gatewaySection(machine: AccountsMachine, gateway: GatewayInvento
   const recent = minutes ? ` · last ${minutes >= 120 ? `${Math.round(minutes / 60)} h` : `${minutes} min`}` : "";
   const hubRow = (account: HubAccount) => {
     const [label, tone] = HUB_STATE[account.state] ?? ["State unknown", "open"];
-    const provider = HARNESS_NAME[account.provider as keyof typeof HARNESS_NAME] ?? account.provider;
-    return html`<li class="accounts-row accounts-hub-row" data-testid="gateway-row" data-hub-state="${account.state}"><div class="accounts-who">${trustedHtml(providerAvatarMarkup({ harness: account.provider, fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" }))}<div class="accounts-name"><strong title="${account.label}">${account.label}</strong><span class="accounts-sub">${provider}</span></div></div><div class="accounts-cell"><span class="status-chip status-chip--${tone}">${label}</span></div><div class="accounts-cell accounts-num"><span>${account.recent_requests} request${account.recent_requests === 1 ? "" : "s"}</span>${account.recent_failed ? html`<span class="accounts-flag"> · ${account.recent_failed} failed</span>` : ""}</div></li>`;
+    const provider = HARNESS_NAME[harnessOfProvider(account.provider) as keyof typeof HARNESS_NAME] ?? account.provider;
+    return html`<li class="accounts-row accounts-hub-row" data-testid="gateway-row" data-hub-state="${account.state}"><div class="accounts-who">${trustedHtml(providerAvatarMarkup({ harness: harnessOfProvider(account.provider), fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" }))}<div class="accounts-name"><strong title="${account.label}">${account.label}</strong><span class="accounts-sub">${provider}</span></div></div><div class="accounts-cell"><span class="status-chip status-chip--${tone}">${label}</span></div><div class="accounts-cell accounts-num"><span>${account.recent_requests} request${account.recent_requests === 1 ? "" : "s"}</span>${account.recent_failed ? html`<span class="accounts-flag"> · ${account.recent_failed} failed</span>` : ""}</div></li>`;
   };
   const rows = gateway.inventory === "off" ? html`<p class="accounts-quiet">Hub accounts aren't listed: set <code>factory.gateway.dashboard</code> and <code>factory.gateway.dashboard_key_file</code> on ${name}.</p>`
     : gateway.inventory === "unavailable" ? html`<p class="accounts-flag" role="status">Couldn't read the hub's accounts${gateway.inventory_reason ? `: ${gateway.inventory_reason}` : ""}.</p>`
@@ -336,7 +336,7 @@ export class AccountsSheet {
       : shown.every(reading => reading.kind === "off_hub") ? `<div class="accounts-cell accounts-span" data-testid="account-not-on-hub"><p class="accounts-quiet">${NOT_ON_HUB}</p></div>`
       : checked && shown.every(reading => reading.kind === "unreachable") ? `<div class="accounts-cell accounts-span" data-testid="account-hub-unreachable"><p class="accounts-quiet accounts-flag">${escapeHtml(unreachableLine(shown))}</p></div>`
       : shown.map(reading => `<div class="accounts-cell" data-col="${reading.slot}">${meterMarkup(reading, { labelled: true })}</div>`).join("");
-    return `<li class="accounts-row${needsCleanup(account) ? " needs-cleanup" : ""}" data-testid="account-row" data-account-key="${escapeHtml(account.key)}" data-login-state="${escapeHtml(account.login_state)}"><div class="accounts-who">${providerAvatarMarkup({ harness: account.provider, fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" })}<div class="accounts-name"><strong title="${escapeHtml(account.location ? `${account.location} on ${machine.label}` : account.key)}">${escapeHtml(account.display_name)}</strong><span class="sr-only"> (${escapeHtml(account.key)})${lookalike}</span><span class="accounts-subline">${sub}</span></div>${actions}</div>${cells}</li>`;
+    return `<li class="accounts-row${needsCleanup(account) ? " needs-cleanup" : ""}" data-testid="account-row" data-account-key="${escapeHtml(account.key)}" data-login-state="${escapeHtml(account.login_state)}"><div class="accounts-who">${providerAvatarMarkup({ harness: harnessOfProvider(account.provider), fallback: account.provider.slice(0, 2).toUpperCase(), size: "row" })}<div class="accounts-name"><strong title="${escapeHtml(account.location ? `${account.location} on ${machine.label}` : account.key)}">${escapeHtml(account.display_name)}</strong><span class="sr-only"> (${escapeHtml(account.key)})${lookalike}</span><span class="accounts-subline">${sub}</span></div>${actions}</div>${cells}</li>`;
   }
 
   private begin(machine: AccountsMachine, account: AccountRow, operation: AccountOperation): void {

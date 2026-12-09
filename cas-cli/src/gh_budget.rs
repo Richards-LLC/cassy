@@ -17,6 +17,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// How long every caller stays off GitHub after a rate-limit response.
 /// GitHub asks secondary-limit clients to wait at least a minute.
 pub(crate) const BACKOFF: Duration = Duration::from_secs(120);
+/// The longest a spent hourly quota holds callers off: its reset is at most
+/// an hour away.
+const QUOTA_WINDOW: Duration = Duration::from_secs(3600);
+const QUOTA_REFUSAL: &str = "GitHub API quota exhausted";
+const BACKOFF_REFUSAL: &str = "GitHub rate-limit backoff";
 const STAMP: &str = "gh-backoff";
 /// Beside the stamp, so an older binary still reads the stamp as one number.
 const CAUSE: &str = "gh-backoff.cause";
@@ -27,6 +32,8 @@ const BACKGROUND_BURST: u64 = 30;
 const BACKGROUND_NEXT: &str = "gh-background.next";
 const BACKGROUND_REFUSAL: &str = "GitHub background polling budget";
 const TEMPFAIL_EXIT: i32 = 75;
+/// The ledger outcome of a conditional read GitHub answered 304.
+const NOT_MODIFIED: &str = "304";
 
 /// The machine's `~/.cas`: the token, and so the limit, is per user.
 fn cas_home() -> Option<PathBuf> {
@@ -92,6 +99,18 @@ pub(crate) struct GhCall {
     class: String,
     started: Instant,
     background: bool,
+    agent: String,
+    program: PathBuf,
+}
+
+/// Who spends a call (cas-2c0b8): the agent this process serves, else the
+/// daemon's standing polls, else a CLI run.
+fn agent(background: bool) -> String {
+    match std::env::var("CAS_AGENT_NAME").ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()) {
+        Some(name) => name,
+        None if background => "daemon".into(),
+        None => "cli".into(),
+    }
 }
 
 impl GhCall {
@@ -109,11 +128,14 @@ impl GhCall {
             return None;
         }
         let file = caller.file().rsplit_once("src/").map_or(caller.file(), |(_, file)| file);
+        let background = BACKGROUND.with(std::cell::Cell::get);
         Some(Self {
             caller: format!("{file}:{}", caller.line()),
             class: endpoint_class(&command.get_args().collect::<Vec<_>>()),
             started: Instant::now(),
-            background: BACKGROUND.with(std::cell::Cell::get),
+            background,
+            agent: agent(background),
+            program: program.to_path_buf(),
         })
     }
 
@@ -121,7 +143,9 @@ impl GhCall {
         if self.class == "api rate_limit" || self.class.starts_with("auth ") {
             return None;
         }
-        let (outcome, message) = if let Some(remaining) = backoff_remaining() {
+        let (outcome, message) = if let Some(remaining) = backoff_remaining()
+            && backoff_cause().is_none_or(|cause| cause.limit.holds(&self.class))
+        {
             ("backoff", refusal(remaining))
         } else if self.background {
             let reason = match reserve_background_call() {
@@ -136,25 +160,31 @@ impl GhCall {
         } else {
             return None;
         };
-        record_line(&self.caller, &self.class, 0, outcome);
+        record_line(&self.agent, &self.caller, &self.class, 0, outcome);
         Some(failed_output(message))
     }
 
-    pub(crate) fn finish<E>(self, result: &Result<Output, E>) {
+    /// Records the call; a rate-limit response arms the hold and comes back
+    /// as the same reset-bearing refusal every held call gets.
+    pub(crate) fn finish<E>(self, result: Result<Output, E>) -> Result<Output, E> {
         let ms = self.started.elapsed().as_millis();
-        let outcome = match result {
-            Ok(output) if output.status.success() => "ok".to_string(),
-            Ok(output) => {
-                if let Some(limit) = rate_limit_kind(output) {
-                    arm(BACKOFF, Some((limit, &self.class, &self.caller)));
-                    "rate-limited".to_string()
-                } else {
-                    format!("exit {}", output.status.code().unwrap_or(-1))
-                }
+        let limit = result.as_ref().ok().filter(|output| !output.status.success()).and_then(rate_limit_kind);
+        let outcome = match (&result, limit) {
+            (_, Some(limit)) => {
+                arm(quota_wait(&self.program, limit), Some((limit, &self.class, &self.caller)));
+                "rate-limited".to_string()
             }
-            Err(_) => "error".to_string(),
+            (Ok(output), None) if output.status.success() => "ok".to_string(),
+            // GitHub does not count a 304 against the quota (cas-2c0b8).
+            (Ok(output), None) if String::from_utf8_lossy(&output.stderr).trim() == "gh: HTTP 304" => NOT_MODIFIED.to_string(),
+            (Ok(output), None) => format!("exit {}", output.status.code().unwrap_or(-1)),
+            (Err(_), None) => "error".to_string(),
         };
-        record_line(&self.caller, &self.class, ms, &outcome);
+        record_line(&self.agent, &self.caller, &self.class, ms, &outcome);
+        match limit {
+            Some(_) => Ok(failed_output(refusal(backoff_remaining().unwrap_or(BACKOFF)))),
+            None => result,
+        }
     }
 }
 
@@ -169,8 +199,59 @@ pub(crate) fn output(command: &mut Command, timeout: Duration) -> std::io::Resul
     })
 }
 
+/// A spent core or GraphQL quota stays spent until GitHub's reset,
+/// read from the free `rate_limit` endpoint, so callers wait for it instead
+/// of probing every two minutes into a refusal. A secondary limit, or an
+/// unreadable reset, keeps [`BACKOFF`].
+fn quota_wait(program: &Path, limit: Limit) -> Duration {
+    let resource = match limit {
+        Limit::Core => "core",
+        Limit::GraphQl => "graphql",
+        Limit::Secondary => return BACKOFF,
+    };
+    quota(program, resource).map_or(BACKOFF, |quota| {
+        Duration::from_secs(quota.reset.saturating_sub(now_secs())).clamp(BACKOFF, QUOTA_WINDOW)
+    })
+}
+
+/// One of GitHub's hourly quotas for this user, as its free `rate_limit`
+/// endpoint reports it.
+struct Quota {
+    remaining: u64,
+    limit: u64,
+    reset: u64,
+}
+
+fn quota(program: &Path, resource: &str) -> Option<Quota> {
+    #[cfg(test)]
+    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        return None;
+    }
+    let timeout = Duration::from_secs(5);
+    let mut command = Command::new(program);
+    command.args(["api", "rate_limit"]);
+    let output =
+        crate::bounded_process::run_command(&mut command, crate::bounded_process::Deadline::after(timeout), timeout)
+            .ok()
+            .filter(|output| output.status.success())?;
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let field = |name: &str| answer["resources"][resource][name].as_u64();
+    Some(Quota { remaining: field("remaining")?, limit: field("limit")?, reset: field("reset")? })
+}
+
 fn refusal(remaining: Duration) -> String {
-    let origin = backoff_cause().map_or_else(
+    let cause = backoff_cause();
+    if let Some(cause) = cause.as_ref().filter(|cause| cause.limit != Limit::Secondary) {
+        let until = chrono::DateTime::from_timestamp((now_secs() + remaining.as_secs()) as i64, 0).unwrap_or_default();
+        return format!(
+            "{QUOTA_REFUSAL} until {} ({} quota, spent at `{}` from {}): not sent; Cassy retries after the reset",
+            crate::cli::release_report::eastern_time(until),
+            cause.limit.name(),
+            cause.class,
+            cause.caller
+        );
+    }
+    let origin = cause.map_or_else(
         || "after a rate-limit response on this machine".to_string(),
         |cause| {
             format!(
@@ -183,7 +264,7 @@ fn refusal(remaining: Duration) -> String {
         },
     );
     format!(
-        "GitHub rate-limit backoff: not sent; rate limited until {}; Cassy retries GitHub in {}s ({origin})",
+        "{BACKOFF_REFUSAL}: not sent; rate limited until {}; Cassy retries GitHub in {}s ({origin})",
         eastern_time(rate_limited_until(now_secs() + remaining.as_secs())),
         remaining.as_secs().max(1)
     )
@@ -249,6 +330,17 @@ pub(crate) enum Limit {
 }
 
 impl Limit {
+    /// Whether a call of `class` spends what this limit ran out of: the core
+    /// quota holds REST calls, the GraphQL quota GraphQL ones, and a secondary
+    /// limit every call.
+    fn holds(self, class: &str) -> bool {
+        match self {
+            Self::Core => !graphql_class(class),
+            Self::GraphQl => graphql_class(class),
+            Self::Secondary => true,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Core => "core",
@@ -270,7 +362,9 @@ pub(crate) struct Cause {
 pub(crate) fn local_refusal(output: &Output) -> Option<String> {
     (output.status.code() == Some(TEMPFAIL_EXIT))
         .then(|| String::from_utf8_lossy(&output.stderr).trim().to_string())
-        .filter(|text| text.starts_with("GitHub rate-limit backoff") || text.starts_with(BACKGROUND_REFUSAL))
+        .filter(|text| {
+            [BACKOFF_REFUSAL, QUOTA_REFUSAL, BACKGROUND_REFUSAL].iter().any(|prefix| text.starts_with(prefix))
+        })
 }
 
 #[cfg(unix)]
@@ -308,7 +402,7 @@ fn rate_limit_kind(output: &Output) -> Option<Limit> {
 /// machine's backoff refusal, as opposed to an auth or transport failure.
 pub(crate) fn names_rate_limit(message: &str) -> bool {
     let text = message.to_ascii_lowercase();
-    ["github rate-limit backoff", "api rate limit exceeded", "api rate limit already exceeded", "secondary rate limit", "rate_limited"]
+    ["github rate-limit backoff", "github api quota exhausted", "api rate limit exceeded", "api rate limit already exceeded", "secondary rate limit", "rate_limited"]
         .iter()
         .any(|phrase| text.contains(phrase))
 }
@@ -363,6 +457,80 @@ pub(crate) fn shared_read_by<E>(
     Ok(bytes)
 }
 
+/// A conditional GitHub read's answer (cas-2c0b8).
+pub(crate) enum Conditional {
+    Modified { body: Vec<u8>, etag: Option<String> },
+    /// 304: the stored answer is still current, at no quota cost.
+    NotModified,
+}
+
+/// [`shared_read_by`] whose refresh sends the stored answer's ETag as
+/// `If-None-Match` (cas-2c0b8). GitHub answers an unchanged resource 304 and
+/// does not count it against the quota; the stored answer is then shared for
+/// another lifetime. `fetch` gets the ETag only when its answer is stored.
+pub(crate) fn conditional_read_by<E>(
+    key: &str,
+    ttl_for: impl Fn(&[u8]) -> Duration,
+    fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
+) -> Result<Vec<u8>, E> {
+    shared_read_by(key, ttl_for, || {
+        let stored = stored_with_etag(key);
+        match fetch(stored.as_ref().map(|(_, etag)| etag.as_str()))? {
+            Conditional::NotModified => Ok(stored.map(|(body, _)| body).unwrap_or_default()),
+            Conditional::Modified { body, etag } => {
+                // Under the read's lock, before the body lands: the tag names
+                // its body by hash, so a torn write is never sent.
+                if let Some(path) = etag_path(key) {
+                    let _ = match etag {
+                        Some(etag) => std::fs::write(path, format!("{:016x}\t{etag}", fnv(&body))),
+                        None => std::fs::remove_file(path),
+                    };
+                }
+                Ok(body)
+            }
+        }
+    })
+}
+
+fn etag_path(key: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        return None;
+    }
+    Some(cas_home()?.join("gh-cache").join(format!("{}.etag", cache_name(key))))
+}
+
+/// The stored answer and its ETag, when the tag names this body.
+fn stored_with_etag(key: &str) -> Option<(Vec<u8>, String)> {
+    let path = etag_path(key)?;
+    let tag = std::fs::read_to_string(&path).ok()?;
+    let (hash, etag) = tag.split_once('\t')?;
+    let body = std::fs::read(path.with_extension("json")).ok()?;
+    (hash == format!("{:016x}", fnv(&body))).then(|| (body, etag.to_string()))
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// `gh api --include` output split into its status, ETag and body. Output
+/// without a status line is all body.
+pub(crate) fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
+    if !stdout.starts_with(b"HTTP/") {
+        return (None, None, stdout);
+    }
+    let split = stdout.windows(4).position(|window| window == b"\r\n\r\n").map(|at| (at, at + 4))
+        .or_else(|| stdout.windows(2).position(|window| window == b"\n\n").map(|at| (at, at + 2)));
+    let (head, body) = split.map_or((stdout, &[][..]), |(end, start)| (&stdout[..end], &stdout[start..]));
+    let head = String::from_utf8_lossy(head);
+    let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok());
+    let etag = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("etag").then(|| value.trim().to_string())
+    });
+    (status, etag, body)
+}
+
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
 pub(crate) fn remember(key: &str, bytes: &[u8]) {
@@ -390,8 +558,10 @@ pub(crate) fn remembered(key: &str, ttl: Duration) -> Option<Vec<u8>> {
     if age < ttl { std::fs::read(path).ok() } else { None }
 }
 
+/// A fixed-length file name per key: distinct keys never share a file, and a
+/// long key never exceeds the file system's name limit.
 fn cache_name(key: &str) -> String {
-    key.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+    format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(key.as_bytes()))
 }
 
 /// Drop one shared answer so the next reader fetches (cas-0bc1).
@@ -466,6 +636,12 @@ pub(crate) fn endpoint_class(args: &[&OsStr]) -> String {
         [group] => (*group).to_string(),
         [] => "gh".to_string(),
     }
+}
+
+/// Whether a call of `class` spends the GraphQL quota: `gh api graphql`, and
+/// `gh pr`, `gh repo` and `gh issue`, which read through GraphQL.
+fn graphql_class(class: &str) -> bool {
+    class.starts_with("api graphql") || ["pr ", "repo ", "issue "].iter().any(|group| class.starts_with(group))
 }
 
 /// The first two top-level field names of a query, e.g. `repository.pullRequests`.
@@ -568,7 +744,7 @@ fn log_path(date: chrono::NaiveDate) -> Option<PathBuf> {
     Some(cas_home()?.join("logs").join(format!("{LOG_PREFIX}{date}.tsv")))
 }
 
-fn record_line(caller: &str, class: &str, ms: u128, outcome: &str) {
+fn record_line(agent: &str, caller: &str, class: &str, ms: u128, outcome: &str) {
     crate::footprint_watchdog::note_write();
     let now = chrono::Utc::now();
     let Some(path) = log_path(now.date_naive()) else { return };
@@ -580,7 +756,8 @@ fn record_line(caller: &str, class: &str, ms: u128, outcome: &str) {
         }
     }
     // One short O_APPEND write per call keeps concurrent writers' lines whole.
-    let line = format!("{}\t{caller}\t{class}\t{ms}\t{outcome}\n", now.timestamp());
+    // The agent is the last field, so an older binary's lines still parse.
+    let line = format!("{}\t{caller}\t{class}\t{ms}\t{outcome}\t{agent}\n", now.timestamp());
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = file.write_all(line.as_bytes());
     }
@@ -606,21 +783,30 @@ pub(crate) struct Usage {
     pub total: usize,
     pub graphql: usize,
     pub refused: usize,
+    /// 304 answers to conditional reads, which cost no quota (cas-2c0b8).
+    pub not_modified: usize,
     pub top: Vec<(String, String, usize)>,
+    /// Calls by agent, most first (cas-2c0b8).
+    pub agents: Vec<(String, usize)>,
 }
 
 pub(crate) fn usage(window: Duration, top: usize) -> Usage {
     let now = chrono::Utc::now();
     let since = now.timestamp() - window.as_secs() as i64;
     let mut counts = std::collections::BTreeMap::<(String, String), usize>::new();
-    let (mut total, mut graphql, mut refused) = (0, 0, 0);
+    let mut agents = std::collections::BTreeMap::<String, usize>::new();
+    let (mut total, mut graphql, mut refused, mut not_modified) = (0, 0, 0, 0);
     for date in [now.date_naive() - chrono::Duration::days(1), now.date_naive()] {
         let Some(text) = log_path(date).and_then(|path| std::fs::read_to_string(path).ok()) else {
             continue;
         };
         for line in text.lines() {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [at, caller, class, _, outcome] = fields.as_slice() else { continue };
+            let (at, caller, class, outcome, agent) = match fields.as_slice() {
+                [at, caller, class, _, outcome] => (at, caller, class, outcome, "unknown"),
+                [at, caller, class, _, outcome, agent] => (at, caller, class, outcome, *agent),
+                _ => continue,
+            };
             if at.parse::<i64>().map_or(true, |at| at < since) {
                 continue;
             }
@@ -628,11 +814,13 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
                 refused += 1;
                 continue;
             }
+            if *outcome == NOT_MODIFIED {
+                not_modified += 1;
+                continue;
+            }
+            *agents.entry(agent.to_string()).or_default() += 1;
             total += 1;
-            // `gh pr`, `gh repo`, `gh issue` and `gh release` read through GraphQL too.
-            if class.starts_with("api graphql")
-                || ["pr ", "repo ", "issue ", "release "].iter().any(|g| class.starts_with(g))
-            {
+            if graphql_class(class) {
                 graphql += 1;
             }
             *counts.entry((caller.to_string(), class.to_string())).or_default() += 1;
@@ -641,16 +829,45 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
     let mut ranked: Vec<_> = counts.into_iter().map(|((caller, class), n)| (caller, class, n)).collect();
     ranked.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     ranked.truncate(top);
-    Usage { total, graphql, refused, top: ranked }
+    let mut agents: Vec<_> = agents.into_iter().collect();
+    agents.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Usage { total, graphql, refused, not_modified, top: ranked, agents }
 }
 
-/// `cas doctor`'s line: last hour's calls, GraphQL share and top callers.
+/// Calls by agent, most first, for `worker_status` and `cas doctor`
+/// (cas-2c0b8). A `gh` an agent's shell runs directly is not Cassy's and is
+/// not counted.
+pub(crate) fn by_agent(usage: &Usage) -> String {
+    const SHOWN: usize = 8;
+    let mut shown: Vec<String> = usage.agents.iter().take(SHOWN).map(|(agent, n)| format!("{agent} {n}")).collect();
+    if usage.agents.len() > SHOWN {
+        shown.push(format!("+{} more", usage.agents.len() - SHOWN));
+    }
+    format!("by agent: {}", if shown.is_empty() { "none".to_string() } else { shown.join(", ") })
+}
+
+/// `worker_status`'s line: the last hour's Cassy GitHub calls by agent.
+pub(crate) fn worker_status_line() -> String {
+    let usage = usage(Duration::from_secs(3600), 0);
+    format!(
+        "GitHub API, last hour on this machine: {} calls, {} free 304s; {}",
+        usage.total,
+        usage.not_modified,
+        by_agent(&usage)
+    )
+}
+
+/// `cas doctor`'s line: last hour's calls, GraphQL share and top callers,
+/// and the shared core quota, which warns under a fifth left.
 pub(crate) fn doctor_summary() -> (bool, String) {
     let usage = usage(Duration::from_secs(3600), 5);
     let backoff = backoff_remaining();
     let mut message = format!(
-        "last hour on this machine: {} gh calls ({} GraphQL), {} deferred locally",
-        usage.total, usage.graphql, usage.refused
+        "last hour on this machine: {} gh calls ({} GraphQL), {} free 304s, {} deferred locally",
+        usage.total,
+        usage.graphql,
+        usage.not_modified,
+        usage.refused,
     );
     if let Some(core) = remembered_core_budget() {
         message.push_str(&format!("; core {} of {} left", core.remaining, core.limit));
@@ -661,10 +878,23 @@ pub(crate) fn doctor_summary() -> (bool, String) {
     if let Some(until) = limited {
         message.push_str(&format!("; rate limited until {}", eastern_time(until)));
     }
+    let core = quota(&crate::github_repo::gh_binary(), "core");
+    let low = core.as_ref().is_some_and(|core| core.remaining * 5 < core.limit);
+    if let Some(core) = core {
+        let reset = chrono::DateTime::from_timestamp(core.reset as i64, 0).unwrap_or_default();
+        let state = if core.remaining == 0 { "exhausted" } else if low { "low" } else { "ok" };
+        message.push_str(&format!(
+            "; GitHub API quota {state}: {} of {} left, resets {}",
+            core.remaining,
+            core.limit,
+            crate::cli::release_report::eastern_time(reset)
+        ));
+    }
+    message.push_str(&format!("\n  {}", by_agent(&usage)));
     for (caller, class, n) in &usage.top {
         message.push_str(&format!("\n  {n:>5}  {class}  ({caller})"));
     }
-    (limited.is_some(), message)
+    (limited.is_some() || low, message)
 }
 
 /// `cas factory ci-watch-dry-run`: the daemon poll's GitHub reads at the
@@ -706,13 +936,14 @@ pub(crate) fn ci_watch_dry_run(cas_dir: &Path, session: &str, minutes: u64) -> a
     let usage = usage(started.elapsed() + Duration::from_secs(1), 10);
     let hours = started.elapsed().as_secs_f64() / 3600.0;
     let mut report = format!(
-        "{polls} polls over {:.1} min, {} branches watched: {} gh calls ({:.0}/h), {} GraphQL ({:.0}/h), {} deferred locally",
+        "{polls} polls over {:.1} min, {} branches watched: {} gh calls ({:.0}/h), {} GraphQL ({:.0}/h), {} free 304s, {} deferred locally",
         started.elapsed().as_secs_f64() / 60.0,
         watched.len(),
         usage.total,
         usage.total as f64 / hours,
         usage.graphql,
         usage.graphql as f64 / hours,
+        usage.not_modified,
         usage.refused
     );
     for (caller, class, n) in &usage.top {

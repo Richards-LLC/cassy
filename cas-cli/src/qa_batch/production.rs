@@ -34,6 +34,12 @@ fn rendered_paths(
     Ok(Some((qa, rendered)))
 }
 
+/// Whether `task`'s delivery onto `target` changed a rendered surface; unresolvable reads false.
+pub(crate) fn is_rendered_delivery(root: &Path, repo: &Path, task: &Task, target: &str) -> bool {
+    super::resolved_delivery_anchor(repo, task, target)
+        .is_some_and(|anchor| rendered_paths(root, repo, task, &anchor, target).is_ok_and(|paths| paths.is_some()))
+}
+
 /// The journeys the batch walk sweeps for the rendered `paths` at `assembled`, each with its
 /// step count: the candidate registry's live `main_journeys` that have a rendered entry.
 /// A journey the legacy selector selects keeps its place without matching an owner glob.
@@ -67,23 +73,36 @@ pub(super) fn delivery_paths(
     })
 }
 
-/// The production branch a delivery's QA is still deferred to: it has a deferral and has not landed there.
-fn deferred_branch(root: &Path, repo: &Path, task: &Task, anchor: &str) -> Result<Option<String>, String> {
+/// The production branch a delivery's QA is still deferred to: it has a deferral and has not landed
+/// there. A release walk (`release_walk`, `qa.visual_gate=release`) also owes one that landed
+/// without a walk of a production candidate.
+fn deferred_branch(root: &Path, repo: &Path, task: &Task, anchor: &str, release_walk: bool) -> Result<Option<String>, String> {
     let Some(branch) = branch(root, repo) else { return Ok(None) };
     let deferred = cas_store::has_qa_batch_deferral(root, &task.id).map_err(|error| error.to_string())?
-        && super::integration_state(repo, anchor, &branch) != Some(true);
+        && (super::integration_state(repo, anchor, &branch) != Some(true)
+            || (release_walk && landed_owes_release(root, repo, &task.id, anchor, &branch)?));
     Ok(deferred.then_some(branch))
 }
 
+/// Whether the delivery at `anchor`, already on production `branch`, still owes the release walk.
+fn landed_owes_release(root: &Path, repo: &Path, id: &str, anchor: &str, branch: &str) -> Result<bool, String> {
+    let Some(project) = crate::cloud::resolve_canonical_id(root).filter(|_| release_owns_visual(root)) else { return Ok(false) };
+    let Some(tip) = commit(repo, &format!("refs/remotes/origin/{branch}")).or_else(|| commit(repo, &format!("refs/heads/{branch}"))) else {
+        return Ok(false);
+    };
+    release_owes(root, repo, &project, id, anchor, last_tag(repo, &tip).as_deref())
+}
+
 fn recording_candidate(
-    root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str,
+    root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool,
 ) -> Result<Option<(ProductionCandidate, Vec<(String, usize)>, Option<ProductionCarry>)>, String> {
-    let Some(branch) = deferred_branch(root, repo, task, anchor)? else { return Ok(None) };
+    let Some(branch) = deferred_branch(root, repo, task, anchor, release_walk)? else { return Ok(None) };
     let unresolved = || format!("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED candidate_sha={head}");
     let base = commit(repo, &format!("refs/remotes/origin/{branch}"))
         .or_else(|| commit(repo, &format!("refs/heads/{branch}")))
         .ok_or_else(unresolved)?;
     let Some(journeys) = rendered_journeys(root, repo, task, anchor, &branch, head)? else { return Ok(None) };
+    let tree = git_text(repo, &["rev-parse", &format!("{head}^{{tree}}")]).ok_or_else(unresolved)?;
     let parents = git_text(repo, &["show", "-s", "--format=%P", head]).ok_or_else(unresolved)?;
     let parents: Vec<_> = parents.split_ascii_whitespace().collect();
     let prepared = git_text(repo, &["show", "-s", "--format=%s", head])
@@ -91,10 +110,12 @@ fn recording_candidate(
     let (walked, source) = match parents.as_slice() {
         // Production moved after this candidate was prepared: its first parent is the base it walked.
         [first, second] if prepared && (*first == base || ancestor(repo, first, &base) == Some(true)) => (*first, *second),
-        _ if !prepared && ancestor(repo, &base, head) == Some(true) => (base.as_str(), head),
-        _ => return Err(unresolved()),
+        _ if !prepared && (ancestor(repo, &base, head) == Some(true) || merging_changes_no_tree(repo, &base, head, &tree)) => {
+            (base.as_str(), head)
+        }
+        _ => return Err(format!(
+            "{} — candidate {head} does not contain origin/{branch} {base}; merge it into the source branch and re-walk", unresolved())),
     };
-    let tree = git_text(repo, &["rev-parse", &format!("{head}^{{tree}}")]).ok_or_else(unresolved)?;
     let carry = if walked == base { None } else {
         let qa = Config::load(root).map_err(|_| unresolved())?.qa();
         let rebuilt = crate::mcp::tools::core::workflow::premerge_verification::prepared_merge_tree(repo, &base, source);
@@ -113,6 +134,12 @@ fn recording_candidate(
         Some(ProductionCarry { base_sha: base.clone(), changed_paths: moved })
     };
     Ok(Some((ProductionCandidate { base_sha: walked.into(), source_sha: source.into(), tree }, journeys, carry)))
+}
+
+/// A release branch cut before main's merge commit landed holds main's tree without that commit:
+/// merging main changes nothing, so the walked tree is exactly what lands.
+fn merging_changes_no_tree(repo: &Path, base: &str, head: &str, tree: &str) -> bool {
+    merge_tree_candidate(repo, base, head).is_ok_and(|merged| merged.tree == tree)
 }
 
 const COMMANDER_DIST: &str = "hub-web/dist";
@@ -199,6 +226,8 @@ pub(crate) struct Walk {
     pub(super) carry: Option<ProductionCarry>,
     pub(super) owed: Owed,
     pub(super) template_journeys: BTreeSet<String>,
+    /// Deliveries `cover` found no candidate for in an ordinary receipt: `validate` walks the landed ones that still owe the release walk once the receipt bears a candidate.
+    pub(super) uncovered: Vec<(Task, PathBuf, String, String)>,
 }
 
 pub(super) struct ValidatedWalk {
@@ -208,8 +237,14 @@ pub(super) struct ValidatedWalk {
 }
 
 impl Walk {
-    pub(super) fn cover(&mut self, root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str) -> Result<(), String> {
-        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head)? else { return Ok(()) };
+    /// `release_walk`: the receipt is a release walk's, which stands for the deliveries landed on production that it owes.
+    pub(super) fn cover(&mut self, root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool) -> Result<(), String> {
+        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head, release_walk)? else {
+            if !release_walk {
+                self.uncovered.push((task.clone(), repo.to_path_buf(), anchor.to_owned(), head.to_owned()));
+            }
+            return Ok(());
+        };
         if self.candidate.as_ref().is_some_and(|(existing, _)| existing != &candidate) {
             return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head}"));
         }
@@ -232,8 +267,15 @@ impl Walk {
     /// instead, bound to the same candidate and observed entry assets. Every route sweep came
     /// from one served candidate.
     pub(super) fn validate(
-        self, root: &Path, head: &str, body: &str, ledger: &Path, report: &Report,
+        mut self, root: &Path, head: &str, body: &str, ledger: &Path, report: &Report,
     ) -> Result<Option<ValidatedWalk>, String> {
+        // A receipt bearing a candidate stands for every delivery it lists: a landed one that still
+        // owes the release walk is held to the same rules, so listing it cannot discharge it unwalked.
+        if self.candidate.is_some() {
+            for (task, repo, anchor, built) in std::mem::take(&mut self.uncovered) {
+                self.cover(root, &repo, &task, &anchor, &built, true)?;
+            }
+        }
         let Some((candidate, repo)) = self.candidate else { return Ok(None) };
         // The receipt's own refusal, so the ledger check cannot approve a ledger the receipt refuses.
         if let Some(refusal) = report.fail_cells_refusal() {
@@ -336,7 +378,7 @@ pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Re
         let Some(anchor) = super::resolved_delivery_anchor(&repo, &task, &target) else { continue };
         let Some(head) = head else {
             // Without `build:` no candidate can be named, so the walk a rendered deferred delivery owes cannot be attested.
-            if let Some(branch) = deferred_branch(root, &repo, &task, &anchor)?
+            if let Some(branch) = deferred_branch(root, &repo, &task, &anchor, false)?
                 && rendered_paths(root, &repo, &task, &anchor, &branch)?.is_some()
             {
                 return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha=none — the ledger has no `build:` naming the \
@@ -346,7 +388,7 @@ pub(crate) fn check_ledger(root: &Path, owner: &Task, ledger: &Path, report: &Re
         };
         let Some(staging) = commit(&repo, head) else { continue };
         if ancestor(&repo, &anchor, &staging) == Some(true) {
-            walk.cover(root, &repo, &task, &anchor, &staging)?;
+            walk.cover(root, &repo, &task, &anchor, &staging, walked.is_some())?;
         }
     }
     match head {
@@ -380,8 +422,48 @@ pub(crate) fn affected(
     affected_deliveries(root, repo, target, base, source)
 }
 
+/// `qa.visual_gate=release`: the release walk, not each delivery's merge, checks rendered changes.
+pub(crate) fn release_owns_visual(root: &Path) -> bool {
+    Config::load(root).is_ok_and(|config| config.qa().visual_gate == crate::config::QaVisualGate::Release)
+}
+
+/// The commit of the last tag `base` descends from; `None` before the repository's first release.
+fn last_tag(repo: &Path, base: &str) -> Option<String> {
+    git_text(repo, &["describe", "--tags", "--abbrev=0", base]).and_then(|tag| commit(repo, tag.trim()))
+}
+
+/// Whether the delivery at `anchor`, landed on production, still owes the release walk its visual
+/// check: it landed after the release tag `since` (every landed delivery, before the first
+/// release) and no walk of a production candidate names it. A receipt that validated no candidate
+/// saw no sweep, so it discharges nothing.
+fn release_owes(root: &Path, repo: &Path, project: &str, id: &str, anchor: &str, since: Option<&str>) -> Result<bool, String> {
+    if let Some(tag) = since
+        && ancestor(repo, anchor, tag).ok_or_else(|| format!("cannot resolve delivery {id} at {tag}"))?
+    {
+        return Ok(false);
+    }
+    Ok(!cas_store::qa_batch_receipts_for_task(root, project, id)
+        .map_err(|error| error.to_string())?
+        .iter().any(|receipt| receipt.production_candidate.is_some() && receipt.task_heads.get(id).map(String::as_str) == Some(anchor)))
+}
+
+/// The deliveries a release candidate's walk covers. Under `qa.visual_gate=release` this adds
+/// each rendered delivery that landed since the base's last tag, or ever before the first
+/// release, without a walk of its own, since its merge owed none.
+pub(crate) fn release_deliveries(
+    root: &Path, repo: &Path, target: &str, base: &str, source: &str,
+) -> Result<Vec<(String, String)>, String> {
+    scoped_deliveries(root, repo, target, base, source, release_owns_visual(root))
+}
+
 pub(crate) fn affected_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
+) -> Result<Vec<(String, String)>, String> {
+    scoped_deliveries(root, repo, target, base, source, false)
+}
+
+fn scoped_deliveries(
+    root: &Path, repo: &Path, target: &str, base: &str, source: &str, release: bool,
 ) -> Result<Vec<(String, String)>, String> {
     let deferred = cas_store::production_qa_batch_deferrals(root).map_err(|error| error.to_string())?;
     if deferred.is_empty() {
@@ -389,6 +471,7 @@ pub(crate) fn affected_deliveries(
     }
     let project = crate::cloud::resolve_canonical_id(root).ok_or("project identity unavailable")?;
     let store = open_task_store(root).map_err(|error| error.to_string())?;
+    let since = release.then(|| last_tag(repo, base)).flatten();
     let mut deliveries = Vec::new();
     for id in deferred {
         let task = store.get(&id).map_err(|error| error.to_string())?;
@@ -398,7 +481,11 @@ pub(crate) fn affected_deliveries(
         let Some(anchor) = super::resolved_delivery_anchor(repo, &task, target) else { continue };
         let reachability = |head| ancestor(repo, &anchor, head)
             .ok_or_else(|| format!("cannot resolve delivery {} at {head}", task.id));
-        if reachability(source)? && !reachability(base)? && rendered_paths(root, repo, &task, &anchor, target)?.is_some() {
+        if !reachability(source)? {
+            continue;
+        }
+        let owed = !reachability(base)? || (release && release_owes(root, repo, &project, &id, &anchor, since.as_deref())?);
+        if owed && rendered_paths(root, repo, &task, &anchor, target)?.is_some() {
             deliveries.push((id, anchor));
         }
     }
@@ -441,7 +528,7 @@ fn receipt_drift(repo: &Path, qa: &QaConfig, receipt: &cas_store::QaBatchReceipt
     Some(crate::qa_pass::rendered_surface_paths(qa, &paths))
 }
 
-// gate-audit[has_production_waiver]: selector Revalidates the G-94 waiver already issued and logged for this exact source, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
+// gate-audit[has_production_waiver]: selector Revalidates the production waiver already issued and logged for this exact source, or for each carried delivery at its own tip, carried across a target that only moved forward under an unchanged delivery diff; does not issue a new waiver.
 pub(crate) fn admit_scoped(
     root: &Path, repo: &Path, candidate: &ProductionCandidate, candidate_sha: Option<&str>, waiver_task: Option<&str>,
     scope: &[(String, String)],
@@ -449,9 +536,13 @@ pub(crate) fn admit_scoped(
     if scope.is_empty() {
         return Ok(());
     }
-    if let Some(id) = waiver_task
-        && crate::qa_pass::sync::has_production_waiver(root, repo, id, candidate)?
-    {
+    // A raw merge names no task: each delivery it carries is waived at its own tip.
+    let waived = match waiver_task {
+        Some(id) => crate::qa_pass::sync::has_production_waiver(root, repo, id, candidate, None)?,
+        None => scope.iter().all(|(id, tip)|
+            crate::qa_pass::sync::has_production_waiver(root, repo, id, candidate, Some(tip.as_str())) == Ok(true)),
+    };
+    if waived {
         return Ok(());
     }
     let project = crate::cloud::resolve_canonical_id(root).ok_or("project identity unavailable")?;
@@ -478,20 +569,24 @@ pub(crate) fn admit_scoped(
     let named = candidate_sha.unwrap_or(&candidate.source_sha);
     let assets = asset_hash(repo, &qa, &candidate.tree);
     let required = requirements(named, &qa, assets.as_deref(), scope_owed(root, repo, scope, named).ok().as_ref());
-    let waiver = waiver_task.or(scope.first().map(|(id, _)| id.as_str())).unwrap_or("<the delivery task>");
+    let waiver = match waiver_task {
+        Some(id) => format!("log one waiver instead: `verification action=qa_waive task_id={id} head_sha={} summary=<why>`",
+            candidate.source_sha),
+        None => format!("log one waiver per delivery, each bound to its own delivery tip: {}",
+            scope.iter().map(|(id, tip)| format!("`verification action=qa_waive task_id={id} summary=<why>` for delivery_tip={tip}"))
+                .collect::<Vec<_>>().join(" and ")),
+    };
     Err(format!("PRODUCTION_BATCH_QA_REQUIRED candidate_sha={named} source_sha={} base_sha={} tree={}{} {required} — \
-        staff the browser walk of this candidate as its own no-code QA task. Its ledger carries `build: {named}`; \
+        staff the browser walk of this candidate as its own no-code QA task, or under the epic that owns these deliveries. Its ledger carries `build: {named}`; \
         the report of a sweep run with the walk_sweep flags against this build sits beside the ledger at walk_bundle, \
         holds a frame at every walk_matrix viewport in each scheme, and at least one row is a PASS row citing a capture from it. \
         {} \
         `cas qa ledger check <ledger path> --task <the walk task>` applies these rules before publishing. Then record it: \
-        `verification action=batch_receipt task_ids=<the walk's no-code QA task> staging_sha={named} \
+        `verification action=batch_receipt task_ids=<the walk task> staging_sha={named} \
         ledger_artifact_id=<ledger artifact> ledger_path=<ledger path> ledger_author=<who walked it>`. \
-        Or, when the supervisor accepts the delivery without a walk, log one waiver instead: \
-        `verification action=qa_waive task_id={waiver} head_sha={} summary=<why>`; it carries to this merge while the \
+        Or, when the supervisor accepts the delivery without a walk, {waiver} — it carries to this merge while the \
         tip and its diff stay unchanged and the target only moves forward",
-        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule(),
-        candidate.source_sha))
+        candidate.source_sha, candidate.base_sha, candidate.tree, drift.unwrap_or_default(), journey_evidence_rule()))
 }
 
 /// Whether a published strict batch walk saw the rendered surface `source` has on `target`: a
@@ -547,7 +642,8 @@ pub(super) fn walked_scope(root: &Path, walk: &Task, head: &str) -> Result<Optio
 }
 
 fn walked_deliveries(root: &Path, walk: &Task, head: &str) -> Result<Option<(PathBuf, Vec<(String, String)>)>, String> {
-    if !crate::qa_pass::is_no_code(walk) {
+    let epic = walk.task_type == cas_types::TaskType::Epic;
+    if !epic && !crate::qa_pass::is_no_code(walk) {
         return Ok(None);
     }
     let (repo, _) = super::task_context(root, walk)?;
@@ -555,7 +651,15 @@ fn walked_deliveries(root: &Path, walk: &Task, head: &str) -> Result<Option<(Pat
     let base = commit(&repo, &format!("refs/remotes/origin/{branch}"))
         .or_else(|| commit(&repo, &format!("refs/heads/{branch}")));
     let (Some(base), Some(head)) = (base, commit(&repo, head)) else { return Ok(None) };
-    let scope = affected_deliveries(root, &repo, &branch, &base, &head)?;
+    let scope = release_deliveries(root, &repo, &branch, &base, &head)?;
+    // An epic walks only for the deliveries it owns.
+    if epic {
+        let store = open_task_store(root).map_err(|error| error.to_string())?;
+        let children = store.get_subtasks(&walk.id).map_err(|error| error.to_string())?;
+        if !scope.iter().all(|(id, _)| children.iter().any(|child| &child.id == id)) {
+            return Ok(None);
+        }
+    }
     Ok((!scope.is_empty()).then_some((repo, scope)))
 }
 
@@ -571,7 +675,12 @@ pub(crate) fn walk_requirements(root: &Path, walk: &Task, head: &str) -> Option<
 pub(crate) fn admit_tip(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str, waiver_task: Option<&str>,
 ) -> Result<(), String> {
-    let scope = affected(root, repo, target, base, source)
+    let target = target.strip_prefix("refs/heads/").unwrap_or(target);
+    let target = target.strip_prefix("origin/").unwrap_or(target);
+    if branch(root, repo).as_deref() != Some(target) {
+        return Ok(());
+    }
+    let scope = release_deliveries(root, repo, target, base, source)
         .map_err(|error| format!("PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED candidate_sha={source}: {error}"))?;
     if scope.is_empty() { return Ok(()); }
     let candidate = merge_tree_candidate(repo, base, source)?;
@@ -589,7 +698,6 @@ pub(crate) fn candidate_for_waiver(
     root: &Path, repo: &Path, task: &Task, target: &str, source: &str,
 ) -> Result<Option<ProductionCandidate>, String> {
     let Some(production) = branch(root, repo) else { return Ok(None) };
-    if target != production && task.task_type != cas_types::TaskType::Epic { return Ok(None); }
     let has_deferral = if task.task_type == cas_types::TaskType::Epic {
         cas_store::production_qa_batch_deferrals(root).map(|tasks| !tasks.is_empty())
     } else {
@@ -601,7 +709,8 @@ pub(crate) fn candidate_for_waiver(
         .or_else(|| commit(repo, &format!("refs/heads/{production}")))
         .ok_or_else(|| format!("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED candidate_sha={source}"))?;
     if affected_deliveries(root, repo, &production, &base, source)?.is_empty() { return Ok(None); }
-    if task.task_type == cas_types::TaskType::Epic {
+    // A delivery into an epic or other branch reaches production inside a larger head.
+    if task.task_type == cas_types::TaskType::Epic || target != production {
         return merge_tree_candidate(repo, &base, source).map(Some);
     }
     use crate::mcp::tools::core::workflow::premerge_verification::{prepared_merge_tree, regenerated_merge_tree};

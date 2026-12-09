@@ -898,7 +898,8 @@ fn cas_b355_spawn_poll_reads_while_the_writer_is_held() {
 
 /// prowl, Dec 8: shutdown request 165, queued Oct 4 for the long-ended
 /// session cas-src-agile-jaguar-54, was reported as stalled by every daemon
-/// start. A row whose session has ended is dropped once, not re-reported.
+/// start. A row whose session has ended is dropped once, not re-reported, even
+/// when it was already reported at 60 s, long before it turned orphan at 24 h.
 #[test]
 fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     let _home = crate::test_support::TestEnvGuard::temp_home();
@@ -907,6 +908,8 @@ fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
     let mut daemon = super::super::provisioning_tests::daemon(&root);
     let queue = crate::store::open_spawn_queue_store(&root).unwrap();
     let ended = queue.enqueue_shutdown(None, &[], false, Some("cas-src-agile-jaguar-54")).unwrap();
+    let reported = queue.enqueue_shutdown(None, &[], false, Some("cas-src-ended-reported")).unwrap();
+    daemon.reported_stalled_spawn_requests.insert(reported);
     let live = queue.enqueue_shutdown(None, &[], false, Some("live-session")).unwrap();
     std::fs::create_dir_all(crate::ui::factory::sessions_dir()).unwrap();
     std::fs::write(crate::ui::factory::metadata_path("live-session"), "{}").unwrap();
@@ -918,7 +921,7 @@ fn spawn_request_for_an_ended_session_is_dropped_not_rereported() {
         daemon.reported_stalled_spawn_requests.contains(&ended)
     });
     let pending: Vec<i64> = queue.peek(10).unwrap().iter().map(|row| row.id).collect();
-    assert_eq!(pending, [live], "the ended session's row is processed; a live session's row stays");
+    assert_eq!(pending, [live], "ended sessions' rows, reported or not, are processed; a live session's row stays");
 }
 
 #[test]

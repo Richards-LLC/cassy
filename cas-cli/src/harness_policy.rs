@@ -233,7 +233,10 @@ pub fn mirror_receipts_across_aliases_with_source(
 /// the caller, as before.
 pub fn verification_policy(supervisor: SupervisorCli, worker: SupervisorCli) -> VerificationPolicy {
     let mode = |harness| match harness {
-        SupervisorCli::Claude | SupervisorCli::Codex | SupervisorCli::Grok => VerificationMode::Required,
+        SupervisorCli::Claude
+        | SupervisorCli::Codex
+        | SupervisorCli::Grok
+        | SupervisorCli::Agy => VerificationMode::Required,
         SupervisorCli::OpenCode => VerificationMode::Bypassed,
     };
     VerificationPolicy {
@@ -254,7 +257,10 @@ pub fn verification_required_for_task_type(task_type: TaskType) -> bool {
 /// Until that protocol is supported, Codex keeps its supervisor review route.
 pub fn worker_needs_supervisor_verification_from_env() -> bool {
     is_worker_from_env()
-        && matches!(worker_harness_from_env(), SupervisorCli::Codex | SupervisorCli::OpenCode)
+        && matches!(
+            worker_harness_from_env(),
+            SupervisorCli::Codex | SupervisorCli::OpenCode | SupervisorCli::Agy
+        )
 }
 
 /// Returns the MCP coordination tool name appropriate for the current factory
@@ -280,6 +286,7 @@ pub fn worker_coordination_tool() -> &'static str {
         SupervisorCli::Codex => "mcp__cs__coordination",
         SupervisorCli::Grok => "cas__coordination",
         SupervisorCli::OpenCode => "cas_coordination",
+        SupervisorCli::Agy => "mcp_cas_coordination",
         SupervisorCli::Claude => "mcp__cas__coordination",
     }
 }
@@ -299,6 +306,7 @@ pub fn supervisor_verification_tool() -> &'static str {
         SupervisorCli::Codex => "mcp__cs__verification",
         SupervisorCli::Grok => "cas__verification",
         SupervisorCli::OpenCode => "cas_verification",
+        SupervisorCli::Agy => "mcp_cas_verification",
         SupervisorCli::Claude => "mcp__cas__verification",
     }
 }

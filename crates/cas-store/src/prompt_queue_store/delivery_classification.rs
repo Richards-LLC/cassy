@@ -24,7 +24,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         | "task_assignment" | "lifecycle:reopened" | "worker_stall_nudge"
         | "supervisor_mail" | "supervisor-handoff" | "delivery_stalled_operator" => Wake,
         "auto_clear_skipped_digest" | "lifecycle:closed" | "context_reset_notice" | "delete" => Delete,
-        "merge_outcome" | "task_ready" | "train_merge"
+        "merge_outcome_held" | "task_ready" | "train_merge"
         | "director_liveness" | "worker_status:in_progress" | "worker_status:partial"
         | "worker_idle" | "worker_stalled" | "ack_receipt" | "batch_receipt_offer"
         | "release_closeout" | "progress_close_refused" | "supervisor_digest:quiet"
@@ -35,7 +35,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         // pending CI with its retry armed lands on green; neither has a supervisor action.
         | "task_started" | "premerge_retry_armed"
         | "peer_message:status" | "peer_message:receipt" | "peer_message:quiet" | "agent_msg:status"
-        | "supervisor-wake-cap"
+        | "supervisor-wake-cap" | "delivery-watchdog-unchanged"
         | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
         // cas-5a84: one rule for every CAS supervisor notice: it wakes. A
         // per-kind list here stored merge_outcome as state, so an idle
@@ -105,7 +105,7 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
     } else if daemon && prompt.starts_with("<cas-supervisor-notice ") {
         let tag = prompt.lines().next().unwrap_or_default();
         let notice = attribute(tag, "kind").unwrap_or_default();
-        if !matches!(notice, "premerge_candidate_ready" | "premerge_verification") {
+        if !matches!(notice, "premerge_candidate_ready" | "premerge_verification" | "merge_outcome") {
             return Ok(Event { kind: format!("notice:{notice}"), boundary });
         }
         let id = attribute(tag, "notification_id").and_then(|id| id.parse::<i64>().ok());
@@ -118,6 +118,10 @@ pub(super) fn event(conn: &Connection, source: &str, prompt: &str, daemon: bool)
         if notice == "premerge_verification" {
             let armed = context["reason"].as_str() == Some(cas_types::CI_PENDING_RETRY_ARMED);
             let kind = if armed { "premerge_retry_armed".to_string() } else { format!("notice:{notice}") };
+            return Ok(Event { kind, boundary });
+        }
+        if notice == "merge_outcome" {
+            let kind = if context["no_action"] == true { "merge_outcome_held".to_string() } else { format!("notice:{notice}") };
             return Ok(Event { kind, boundary });
         }
         // The merge-ready boundary folds a repeat candidate into the one wake.
@@ -185,12 +189,7 @@ pub(super) fn automatic_merge_pending(conn: &Connection, task: &str, head: &str)
             AND CASE WHEN json_valid(d.repository_proof) THEN
               EXISTS(SELECT 1 FROM json_each(d.repository_proof,'$.anchor_commits') WHERE value=?2) ELSE 0 END",
     )?;
-    for id in statement.query_map(params![task, head], |row| row.get::<_, String>(0))? {
-        if !crate::verification_store::self_review_with_conn(conn, &id?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(statement.exists(params![task, head])?)
 }
 
 #[cfg(test)]
@@ -259,6 +258,8 @@ mod tests {
             ("director", "batch hold".into(), Some(("batch_close_hold", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "batch receipt".into(), Some(("batch_receipt_offer", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "merge refused".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge"}))), DeliveryClass::Wake),
+            ("director", "merge held".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge","no_action":true}))), DeliveryClass::State),
+            ("delivery-watchdog-unchanged", "message 7 is still unread; no second nudge is typed".into(), None, DeliveryClass::State),
             ("director", "sync".into(), Some(("train_main_sync", serde_json::json!({"rebase_required":true}))), DeliveryClass::Wake),
             // cas-f5dc: the task start is the acceptance, so its relay is state.
             ("director", format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"), None, DeliveryClass::State),
@@ -293,7 +294,6 @@ mod tests {
             ("supervisor", "Task cas-x requires automatic premerge repair.".into(), "supervisor"),
             ("supervisor", "Task cas-x changes requested: resume the task.".into(), "supervisor"),
             ("supervisor", "The obsolete request is superseded; continue cas-x.".into(), "supervisor"),
-            ("qa-dispatch:pass-x", format!("<cas-qa-dispatch pass_id=\"pass-x\" task_id=\"cas-x\" qa_task_id=\"cas-qa\" round=\"1\" bound_head=\"{}\" deadline=\"{at}\">Review this delivery.</cas-qa-dispatch>", "a".repeat(40)), "qa-dispatch:pass-x"),
             ("qa-dispatch:superseded:pass-x", "Stop the superseded QA round.".into(), "qa-dispatch:superseded:pass-x"),
             ("qa-verdict:pass-x", "QA passed; merge the reviewed delivery.".into(), "qa-verdict:pass-x"),
             ("qa-verdict:pass-x", "QA rejected; coordinate repair.".into(), "qa-verdict:pass-x"),
@@ -350,6 +350,7 @@ mod tests {
         }
         let mut wakes = Vec::new();
         let mut state = Vec::new();
+        let mut worker_state = Vec::new();
         for (index, (source, mut body, notice, class)) in cases.into_iter().enumerate() {
             if let Some((kind, context)) = notice {
                 let n = notices.notify("supervisor", "supervisor_notice", &serde_json::json!({"kind":kind,"context":context}).to_string(), NotificationPriority::Normal).unwrap();
@@ -373,6 +374,7 @@ mod tests {
                 assert_eq!(count, 1);
             }
             match class { DeliveryClass::Wake => wakes.push(id), _ => state.push(id) }
+            if source == "worker" && class == DeliveryClass::State { worker_state.push(id); }
         }
         for (index, status) in ["rejected", "supervisor_call", "approved", "decision"].iter().enumerate() {
             let n = notices.notify("supervisor", "supervisor_notice", &serde_json::json!({"kind":"premerge_verification","context":{"delivery_status":status,"task_id":"cas-x","branch_tip":"a".repeat(40)}}).to_string(), NotificationPriority::Normal).unwrap();
@@ -402,7 +404,9 @@ mod tests {
         assert_eq!(queue.count_unseen_for_recipient("supervisor", Some("session")).unwrap(), wakes.len());
         let rows = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::Unseen, 100, 100_000).unwrap().rows;
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), wakes);
-        assert!(queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows.is_empty());
+        // cas-c2d5c: of the state rows only a worker's status note digests; daemon records stay out.
+        let digest = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows;
+        assert_eq!(digest.iter().map(|row| row.id).collect::<Vec<_>>(), worker_state);
         assert_eq!(queue.poll_named_for_recipient("supervisor", Some("session"), &state).unwrap().len(), state.len());
         assert_eq!(delivery_class("unknown-future-kind"), DeliveryClass::Wake);
 

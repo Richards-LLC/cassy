@@ -37,6 +37,10 @@ fn main() -> ExitCode {
         println!("{}", option_env!("CAS_GIT_HASH").unwrap_or("unknown"));
         return ExitCode::SUCCESS;
     }
+    #[cfg(unix)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-gh-shim")) {
+        return cas::run_gh_shim(std::env::args_os().skip(2).collect());
+    }
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new("--internal-factory-provisioner"))
     {
@@ -179,7 +183,7 @@ fn main() -> ExitCode {
         };
     }
 
-    cli::memoize_git_probes_for_hook(&cli.command);
+    cli::memoize_git_probes_for_command(&cli.command);
 
     // cas-008b: an explicit --store choice settles the store, so the
     // CAS_ROOT-default notice must be silenced before the first store lookup

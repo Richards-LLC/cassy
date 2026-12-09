@@ -348,6 +348,8 @@ impl Config {
 }
 
 mod access;
+mod cached_read;
+pub use cached_read::read_config_text;
 pub(crate) use access::{ConfigRetirement, retire_config};
 pub(crate) use access::validate_notification_webhook_url;
 pub(crate) use access::{RetiredConfigNotice, RetiredNoticeScope, represented_retired_config};

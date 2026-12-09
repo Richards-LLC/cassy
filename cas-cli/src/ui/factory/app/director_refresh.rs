@@ -708,8 +708,9 @@ impl FactoryApp {
         DirectorRefreshRequest {
             cas_dir: self.cas_dir.clone(),
             worktree_root: self.worktree_manager.as_ref().map(|m| m.worktree_root()),
-            git_due: !self.director_data.git_loaded
-                || self.last_git_refresh.elapsed() >= self.git_refresh_interval,
+            git_due: self.viewers_attached
+                && (!self.director_data.git_loaded
+                    || self.last_git_refresh.elapsed() >= self.git_refresh_interval),
             previous_fingerprint: self.last_db_fingerprint,
             agent_id_to_name: self.director_data.agent_id_to_name.clone(),
             project_id: self.project_scope(),

@@ -1,8 +1,8 @@
 //! Launched-agent skill + instruction parity conformance gate (cas-bd9d).
 //!
 //! This is the integration proof for the catalog-parity (cas-cc8c/cas-20f2) and
-//! role-instruction-injection (cas-0263) tasks. It builds a deterministic 4×2
-//! matrix — Claude / Codex / Grok / OpenCode × supervisor / worker — and, for each cell,
+//! role-instruction-injection (cas-0263) tasks. It builds a deterministic 5×2
+//! matrix — Claude / Codex / Grok / OpenCode / agy × supervisor / worker — and, for each cell,
 //! evaluates staged evidence drawn from the REAL launch configuration:
 //!
 //!   1. `catalog`             — every canonical required + general skill twin and
@@ -46,6 +46,7 @@ fn harness_name(h: SupervisorCli) -> &'static str {
         SupervisorCli::Grok => "grok",
         // cas-d139 owns OpenCode parity registration.
         SupervisorCli::OpenCode => "opencode",
+        SupervisorCli::Agy => "agy",
     }
 }
 
@@ -94,7 +95,7 @@ pub struct ParityCell {
     pub passed: bool,
 }
 
-/// The full 4×2 machine-readable parity report.
+/// The full 5×2 machine-readable parity report.
 #[derive(Debug, Clone, Serialize)]
 pub struct ParityReport {
     pub cells: Vec<ParityCell>,
@@ -169,6 +170,13 @@ fn launch_instruction_text(harness: SupervisorCli, role: ContractRole) -> Result
                 ContractRole::Worker => cas_mux::claude_worker_contract("probe-worker"),
             })
         }
+        // agy has no launch instruction flag either: like Claude, its contract
+        // is the intro prompt Cassy queues, and the queue write is only the
+        // delivery step.
+        SupervisorCli::Agy => Ok(match role {
+            ContractRole::Supervisor => cas_mux::agy_supervisor_contract("probe-worker"),
+            ContractRole::Worker => cas_mux::agy_worker_contract("probe-worker"),
+        }),
         // cas-d139 owns the retained OpenCode instruction-parity proof.
         SupervisorCli::OpenCode => {
             let selected_role = match role {
@@ -220,6 +228,14 @@ fn foreign_call_forms(harness: SupervisorCli) -> &'static [&'static str] {
             "cas__task",
             "cas__coordination",
         ],
+        SupervisorCli::Agy => &[
+            "mcp__cas__task",
+            "mcp__cas__coordination",
+            "mcp__cs__task",
+            "mcp__cs__coordination",
+            "cas__task",
+            "cas__coordination",
+        ],
     }
 }
 
@@ -230,6 +246,7 @@ fn own_call_forms(harness: SupervisorCli) -> [&'static str; 2] {
         SupervisorCli::Grok => ["cas__task", "cas__coordination"],
         // cas-d139 owns the full parity catalog; the namespace itself is fixed.
         SupervisorCli::OpenCode => ["cas_task", "cas_coordination"],
+        SupervisorCli::Agy => ["mcp_cas_task", "mcp_cas_coordination"],
     }
 }
 
@@ -286,6 +303,7 @@ pub fn evaluate_cell(harness: SupervisorCli, role: ContractRole) -> ParityCell {
         SupervisorCli::Claude => "queued launch intro prompt",
         // cas-d139 owns the retained OpenCode parity proof.
         SupervisorCli::OpenCode => "OPENCODE_CONFIG_CONTENT agent.prompt",
+        SupervisorCli::Agy => "queued launch intro prompt",
     };
     stages.push(match &launch {
         Ok(_) => StageResult::pass(
@@ -369,14 +387,15 @@ fn rendered_surface_or_launch(
     }
 }
 
-/// Build the full 4×2 parity matrix report.
+/// Build the full 5×2 parity matrix report.
 pub fn run_parity_matrix() -> ParityReport {
-    let mut cells = Vec::with_capacity(8);
+    let mut cells = Vec::with_capacity(10);
     for harness in [
         SupervisorCli::Claude,
         SupervisorCli::Codex,
         SupervisorCli::Grok,
         SupervisorCli::OpenCode,
+        SupervisorCli::Agy,
     ] {
         for role in [ContractRole::Supervisor, ContractRole::Worker] {
             cells.push(evaluate_cell(harness, role));
@@ -474,6 +493,16 @@ mod tests {
                 ],
                 context_delivery: SessionContextDelivery::QueuedSupervisorIntro,
             },
+            // agy receives the Claude supervisor skills through its queued
+            // launch intro, until native SessionStart injection is proven.
+            SupervisorCli::Agy => SupervisorHarnessRequirement {
+                supervisor_skills: [
+                    "cas-supervisor",
+                    "cas-supervisor-checklist",
+                    "cas-codebase-design",
+                ],
+                context_delivery: SessionContextDelivery::QueuedSupervisorIntro,
+            },
             // OpenCode receives the same generated supervisor skill projection
             // and queued session-context delivery as Grok.
             SupervisorCli::OpenCode => SupervisorHarnessRequirement {
@@ -497,7 +526,8 @@ mod tests {
             SupervisorCli::Claude
             | SupervisorCli::Codex
             | SupervisorCli::Grok
-            | SupervisorCli::OpenCode => {
+            | SupervisorCli::OpenCode
+            | SupervisorCli::Agy => {
                 use crate::store::detect::open_prompt_queue_store;
                 use crate::ui::factory::queue_supervisor_intro_prompt;
 
@@ -651,15 +681,15 @@ mod tests {
         }
     }
 
-    /// AC-1/AC-2/AC-3: every one of the eight cells passes every stage against the
+    /// AC-1/AC-2/AC-3: every one of the ten cells passes every stage against the
     /// real launch configuration.
     #[test]
     fn parity_matrix_all_cells_pass_all_stages() {
         let report = run_parity_matrix();
         assert_eq!(
             report.cells.len(),
-            8,
-            "matrix must be 4 harnesses × 2 roles"
+            10,
+            "matrix must be 5 harnesses × 2 roles"
         );
         assert!(
             report.all_passed,

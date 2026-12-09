@@ -402,10 +402,6 @@ impl Config {
                 "factory.ai_enrichment.effort".to_string(),
                 factory.ai_enrichment.effort.clone(),
             ),
-            (
-                "qa.independent_pass".to_string(),
-                qa.independent_pass.to_string(),
-            ),
             ("upkeep.codemap".into(), self.upkeep().codemap().to_string()),
             ("upkeep.product_overview".into(), self.upkeep().product_overview().to_string()),
             ("qa.registry.enforce".into(), qa.registry.enforce.to_string()),
@@ -432,6 +428,7 @@ impl Config {
             ("qa.post_release.release_branches".into(), self.get("qa.post_release.release_branches").unwrap()),
             ("qa.post_release.env".into(), self.get("qa.post_release.env").unwrap()),
             ("qa.mode".to_string(), qa.mode.to_string()),
+            ("qa.visual_gate".to_string(), qa.visual_gate.to_string()),
             ("qa.evidence_gate".to_string(), qa.evidence_gate.to_string()),
             ("qa.api_paths".to_string(), qa.api_paths.join(",")),
             ("qa.asset_root".to_string(), qa.asset_root.clone()),
@@ -692,11 +689,23 @@ impl Config {
                 self.verification.clone().unwrap_or_default().model,
             ),
             (
+                "verification.carry_target_catch_up".to_string(),
+                self.verification().carry_target_catch_up.to_string(),
+            ),
+            (
                 "verification.force_bypass_allowed".to_string(),
                 self.verification
                     .clone()
                     .unwrap_or_default()
                     .force_bypass_allowed
+                    .to_string(),
+            ),
+            (
+                "verification.criteria_only".to_string(),
+                self.verification
+                    .clone()
+                    .unwrap_or_default()
+                    .criteria_only
                     .to_string(),
             ),
             (

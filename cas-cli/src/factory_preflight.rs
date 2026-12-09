@@ -879,6 +879,7 @@ fn registered_harnesses() -> Vec<Harness> {
             cas_mux::SupervisorCli::Codex => Harness::CodexCli,
             cas_mux::SupervisorCli::Grok => Harness::GrokBuild,
             cas_mux::SupervisorCli::OpenCode => Harness::OpenCode,
+            cas_mux::SupervisorCli::Agy => Harness::AntigravityCli,
         })
         .collect()
 }
@@ -889,6 +890,7 @@ fn supervisor_harness(harness: Harness) -> cas_mux::SupervisorCli {
         Harness::CodexCli => cas_mux::SupervisorCli::Codex,
         Harness::GrokBuild => cas_mux::SupervisorCli::Grok,
         Harness::OpenCode => cas_mux::SupervisorCli::OpenCode,
+        Harness::AntigravityCli => cas_mux::SupervisorCli::Agy,
     }
 }
 
@@ -897,7 +899,8 @@ fn account_dir_for_harness(harness: Harness) -> Option<String> {
         Harness::ClaudeCode => "CLAUDE_CONFIG_DIR",
         Harness::CodexCli => "CODEX_HOME",
         Harness::GrokBuild => "GROK_HOME",
-        Harness::OpenCode => return None,
+        // agy keeps one signed-in account under ~/.gemini; no selector variable.
+        Harness::OpenCode | Harness::AntigravityCli => return None,
     };
     std::env::var(variable)
         .ok()
@@ -1309,6 +1312,7 @@ fn harness_name(harness: Harness) -> &'static str {
         Harness::CodexCli => "codex",
         Harness::GrokBuild => "grok",
         Harness::OpenCode => "opencode",
+        Harness::AntigravityCli => "agy",
     }
 }
 
@@ -1620,6 +1624,7 @@ fn harness_from_config(value: &str) -> Option<Harness> {
         "codex" | "codex-cli" => Some(Harness::CodexCli),
         "grok" | "grok-build" => Some(Harness::GrokBuild),
         "opencode" => Some(Harness::OpenCode),
+        "agy" | "antigravity" => Some(Harness::AntigravityCli),
         _ => None,
     }
 }
@@ -1648,6 +1653,7 @@ fn harness_program(harness: Harness) -> &'static str {
         Harness::CodexCli => "codex",
         Harness::GrokBuild => "grok",
         Harness::OpenCode => "opencode",
+        Harness::AntigravityCli => "agy",
     }
 }
 
@@ -2020,12 +2026,7 @@ mod tests {
                 .collect(),
             capability_snapshot: {
                 let mut snapshot = cas_factory::CapabilitySnapshot::default();
-                for harness in [
-                    Harness::ClaudeCode,
-                    Harness::CodexCli,
-                    Harness::GrokBuild,
-                    Harness::OpenCode,
-                ] {
+                for harness in registered_harnesses() {
                     let model =
                         cas_factory::default_worker_model_for_cli(supervisor_harness(harness));
                     let account_profile =

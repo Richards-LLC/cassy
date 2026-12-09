@@ -208,6 +208,7 @@ async fn arm_delivery(slug: &str, repo_host: &str, env: &mut TestEnvGuard) -> De
         env,
         &format!("project:github.com/org/{repo_host}"),
         false,
+        false,
     )
     .await
 }
@@ -218,8 +219,16 @@ async fn arm_delivery_with_selector(
     env: &mut TestEnvGuard,
     repo_selector: &str,
     fast_lane: bool,
+    candidate_ci: bool,
 ) -> DeliveryFixture {
     let (repo, cas_root, supervisor_id) = delivery_repo(slug, repo_host, env, repo_selector, fast_lane);
+    if candidate_ci {
+        let workflow = ".github/workflows/lane.yml";
+        std::fs::create_dir_all(repo.root.join(".github/workflows")).unwrap();
+        std::fs::write(repo.root.join(workflow), include_str!("../../.github/workflows/lane.yml")).unwrap();
+        run_git(&["add", workflow], &repo.root);
+        run_git(&["commit", "-m", "install factory CI"], &repo.root);
+    }
     let (task_id, receipt) = park_delivery(
         &repo, &cas_root, &supervisor_id, slug, repo_selector, "main", "delivered.txt", fast_lane,
     ).await;
@@ -462,7 +471,7 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     // cas-bebc scopes worktree_merge to the caller's CAS_FACTORY_SESSION; the
     // test must not inherit the session of the shell that runs it (cas-31a3).
     let mut env = TestEnvGuard::temp_home();
-    for shape in ["ahead", "equal", "behind", "diverged", "tracked", "untracked", "ignored"] {
+    for shape in ["ahead", "equal", "behind", "diverged", "tracked", "disjoint", "untracked", "ignored"] {
     let repo = GitRepo::new();
     let codemap = ".claude/CODEMAP.md";
     if shape == "behind" {
@@ -543,6 +552,10 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
         run_git(&["switch", "-c", "remote-progress", "origin/integration"], &repo.root);
         std::fs::write(repo.root.join(incoming), "published target progress\n").unwrap();
         run_git(&["add", incoming], &repo.root);
+        if shape == "tracked" {
+            std::fs::write(repo.root.join("README.md"), "published edit\n").unwrap();
+            run_git(&["add", "README.md"], &repo.root);
+        }
         run_git(&["commit", "-m", "published target progress"], &repo.root);
         if shape == "behind" {
             std::fs::write(repo.root.join(codemap), "new navigation\n").unwrap();
@@ -559,7 +572,8 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
         if shape == "ignored" {
             std::fs::write(repo.root.join(".git/info/exclude"), format!("{incoming}\n")).unwrap();
         }
-        if let Some(path) = blocked_path {
+        // GH #2866: an edit the incoming range never touches must not block.
+        if let Some(path) = blocked_path.or((shape == "disjoint").then_some("README.md")) {
             std::fs::write(repo.root.join(path), operator_contents).unwrap();
         }
     }
@@ -594,6 +608,9 @@ async fn cas8d38_worktree_merge_records_observed_work_target_delivery() {
     assert!(cas_git_is_ancestor(&repo.root, &remote_before, "integration"), "{output}");
     assert_eq!(git_stdout(&repo.root, &["rev-parse", "integration"]),
         git_stdout(remote.path(), &["rev-parse", "refs/heads/integration"]), "{output}");
+    if shape == "disjoint" {
+        assert_eq!(std::fs::read_to_string(repo.root.join("README.md")).unwrap(), operator_contents);
+    }
     if shape == "behind" {
         assert_eq!(
             git_stdout(&repo.root, &["hash-object", codemap]),
@@ -1345,6 +1362,61 @@ exit 1
     assert_eq!(receipts, 1);
 }
 
+/// While the daemon's merge of a delivery holds the target lock, a retry of
+/// that delivery on an advanced target answers at once, naming the holder,
+/// without regenerating its candidate first.
+#[tokio::test]
+async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lock() {
+    use cas::worktree::target_lock::{LockHolder, TargetLockWait, lock_delivery_target_for};
+    use std::time::{Duration, Instant};
+
+    let mut env = TestEnvGuard::temp_home();
+    let fixture = arm_delivery("lockheld", "lock-held", &mut env).await;
+    let repo = &fixture.repo.root;
+    let _dir = env.enter_dir(repo);
+    let remote = repo.join(".git/test-origin.git");
+    let regenerated = repo.join(".git/regeneration-ran");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("scripts/regenerate-generated-artifacts.sh"),
+        format!("touch '{}'\nsleep 30\n", regenerated.display())).unwrap();
+    run_git(&["add", "scripts"], repo);
+    run_git(&["commit", "-m", "target advances with a slow regeneration"], repo);
+    run_git(&["push", "origin", "main"], repo);
+    let before = git_stdout(&remote, &["rev-parse", "main"]);
+    let canonical = cas::worktree::GitOperations::new(repo.clone()).canonical_repo_key().unwrap();
+    let daemon = LockHolder {
+        pid: std::process::id(),
+        task_id: Some(fixture.task_id.clone()),
+        source: "daemon post-approval merge".into(),
+        candidate: Some("ec4ae4d3ed".into()),
+        acquired_at: "2026-12-08T20:44:00-05:00".into(),
+    };
+    let TargetLockWait::Acquired(held) = lock_delivery_target_for(
+        &fixture.cas_root, &canonical, "main", &daemon, Duration::ZERO, |_, _| {},
+    ).unwrap() else { panic!("the daemon's merge must take the free target lock") };
+    let lock_file = format!("{}.lock", held.key());
+
+    let mut merge = coord_req("worktree_merge");
+    merge.id = Some(fixture.receipt.source_branch.clone());
+    merge.task_id = Some(fixture.task_id.clone());
+    merge.allow_trunk = Some(true);
+    merge.cleanup = Some(false);
+    let started = Instant::now();
+    let answer = delivery_service(&fixture.cas_root, &fixture.supervisor_id)
+        .factory_with_budget_for_testing(merge, Duration::from_secs(60), Duration::ZERO).await;
+    let elapsed = started.elapsed();
+    drop(held);
+
+    let refusal = answer.expect_err("a merge already owned by the daemon is refused, not replayed");
+    let data = refusal.data.as_ref().unwrap();
+    assert_eq!(data["reason"], "delivery_merge_in_progress", "{refusal:?}");
+    assert_eq!(data["holder"]["candidate"], "ec4ae4d3ed");
+    assert!(data["lock_path"].as_str().unwrap().ends_with(&lock_file), "{refusal:?}");
+    assert!(elapsed < Duration::from_secs(20), "the retry waited {elapsed:?} behind the lock");
+    assert!(!regenerated.exists(), "the retry regenerated its candidate before answering");
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), before, "the refused retry merged nothing");
+}
+
 /// cas-5a7e: the transactional path records its published merge before its
 /// internal close. Stretch that close on the real MCP response path: the
 /// caller must receive the merge receipt promptly, then find the close's
@@ -1357,6 +1429,7 @@ async fn transactional_delivery_slow_close_reports_commit_and_close_outcome() {
         "slow-close",
         &mut env,
         "project:github.com/org/slow-close",
+        false,
         false,
     )
     .await;
@@ -1805,8 +1878,9 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         env.set("CAS_CI_RETRY_TEST_RESPONSE", &response);
         let slug = format!("pendingretry{outcome}");
         let fast_lane = outcome == "fast-lane-green";
+        let candidate_ci = matches!(outcome, "green-after-cancelled-rerun" | "moved");
         let fixture = arm_delivery_with_selector(&slug, &slug, &mut env,
-            &format!("project:github.com/org/{slug}"), fast_lane).await;
+            &format!("project:github.com/org/{slug}"), fast_lane, candidate_ci).await;
         run_git(&["push", "origin", "--all"], &fixture.repo.root);
         let refusal = run_merge(&fixture).await;
         assert_eq!(delivery_state(&fixture), TaskStatus::AwaitingMerge);
@@ -1907,23 +1981,32 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 "a gh lookup failure must not stop the retry or page the supervisor");
             std::fs::write(&response, green).unwrap();
         }
-        if outcome.contains("cancelled") {
-            // cas-fef6: a lane job past its timeout reports cancelled and no
-            // replacement run starts. The armed retry re-runs it exactly once
-            // and keeps waiting while the original cancellation is still the
-            // latest result; only a cancelled rerun stops it.
+        let origin = fixture.repo.root.join(".git/test-origin.git");
+        let candidate = format!("refs/heads/factory/candidate/{slug}/{}", fixture.receipt.commit_sha);
+        if outcome.contains("cancelled") || candidate_ci {
+            // A cancelled worker run waits for isolated replacement CI.
             let green = std::fs::read(&response).unwrap();
-            let cancelled = |check: u32| format!(r#"{{"id":{check},"name":"Fast Validation","status":"completed","conclusion":"cancelled","html_url":"https://github.com/org/repo/actions/runs/77/job/{check}"}}"#);
-            std::fs::write(&response, format!(r#"{{"check_runs":[{}]}}"#, cancelled(11))).unwrap();
-            for poll in ["rerun requested", "original cancellation still the latest"] {
+            let cancelled = |run: u32, check: u32| format!(r#"{{"id":{check},"name":"Fast Validation","status":"completed","conclusion":"cancelled","html_url":"https://github.com/org/repo/actions/runs/{run}/job/{check}"}}"#);
+            std::fs::write(&response, format!(r#"{{"check_runs":[{}]}}"#, cancelled(77, 11))).unwrap();
+            for poll in ["replacement requested", "original cancellation still the latest"] {
                 retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
                 assert!(request.exists(), "{poll}: the armed retry survives");
+                if candidate_ci {
+                    assert_eq!(git_stdout(&origin, &["rev-parse", &candidate]), fixture.receipt.commit_sha);
+                    assert_eq!(git_stdout(&origin, &["rev-parse", &format!("refs/heads/{}", fixture.receipt.source_branch)]), fixture.receipt.commit_sha);
+                }
             }
+            let reruns = std::fs::read_to_string(response.with_extension("json.reruns")).unwrap_or_default();
+            assert_eq!(reruns.lines().count(), usize::from(!candidate_ci));
             if outcome == "cancelled" {
-                std::fs::write(&response, format!(r#"{{"check_runs":[{},{}]}}"#, cancelled(12), cancelled(11))).unwrap();
-            } else {
+                std::fs::write(&response, format!(r#"{{"check_runs":[{},{}]}}"#, cancelled(78, 12), cancelled(77, 11))).unwrap();
+            } else if outcome != "moved" {
                 std::fs::write(&response, green).unwrap();
             }
+        }
+        let per_task = format!("refs/heads/factory/candidate/{slug}-task/{}", fixture.receipt.commit_sha);
+        if candidate_ci && outcome != "moved" {
+            run_git(&["push", "origin", &format!("{}:{per_task}", fixture.receipt.commit_sha)], &fixture.repo.root);
         }
         if outcome == "expired" {
             std::fs::write(&response, r#"{"check_runs":[{"name":"Fast Validation","status":"in_progress","conclusion":null}]}"#).unwrap();
@@ -1934,13 +2017,14 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
             run_git(&["add", "new-work.txt"], &worker);
             run_git(&["commit", "-m", "new worker tip"], &worker);
             run_git(&["push", "origin", &fixture.receipt.source_branch], &worker);
+            assert_eq!(git_stdout(&origin, &["rev-parse", &candidate]), fixture.receipt.commit_sha);
         }
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
         retry_pending_on_fresh_ci(home.path(), &fixture.cas_root, &session).await;
         assert!(!request.exists(), "{outcome}: settled intent is consumed once");
-        if outcome.contains("cancelled") {
-            let reruns = std::fs::read_to_string(response.with_extension("json.reruns")).unwrap();
-            assert_eq!(reruns.lines().filter(|line| line.ends_with("/actions/runs/77/rerun")).count(), 1, "{outcome}: {reruns}");
+        if candidate_ci && outcome != "moved" {
+            assert_eq!(git_stdout(&origin, &["for-each-ref", &candidate]), "");
+            assert_eq!(git_stdout(&origin, &["for-each-ref", &per_task]), "");
         }
         // pin: retry notices share the CI watcher's durable lifecycle wake namespace.
         let notices: Vec<_> = cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap()

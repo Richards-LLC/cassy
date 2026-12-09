@@ -23,6 +23,13 @@ pub enum SupervisorCli {
     /// are pinned by the OpenCode 1.18.23 hosted-token-plan receipt. Subagent
     /// support remains disabled because it was not part of the retained run.
     OpenCode,
+    /// Google Antigravity CLI (`agy` 1.5.x). Namespaces MCP tools as
+    /// `mcp_<server>_<tool>` (for the `cas` server: `mcp_cas_task`). Carries the
+    /// worker contract in its `-i` initial prompt (no `--rules` flag), takes
+    /// Esc to cancel a turn, and gates tools through the `cas` group in
+    /// `~/.gemini/config/hooks.json`.
+    /// See EPIC cas-1314.
+    Agy,
 }
 
 impl FromStr for SupervisorCli {
@@ -34,6 +41,7 @@ impl FromStr for SupervisorCli {
             "codex" => Ok(Self::Codex),
             "grok" => Ok(Self::Grok),
             "opencode" => Ok(Self::OpenCode),
+            "agy" => Ok(Self::Agy),
             _ => Err(format!("unsupported harness: {s}")),
         }
     }
@@ -289,11 +297,13 @@ mod tests {
         assert_eq!(injection_payload_bytes(SupervisorCli::Claude, ""), codex);
     }
 
-    /// cas-7f6f: Grok cancels with Ctrl+C; Claude/Codex keep Esc.
+    /// cas-7f6f: Grok cancels with Ctrl+C; Claude/Codex keep Esc. cas-ef31:
+    /// agy 1.5.26 cancels a running turn on Esc (measured live).
     #[test]
     fn turn_cancel_bytes_are_harness_aware() {
         assert_eq!(SupervisorCli::Claude.backend().turn_cancel_bytes(), &[0x1b]);
         assert_eq!(SupervisorCli::Codex.backend().turn_cancel_bytes(), &[0x1b]);
+        assert_eq!(SupervisorCli::Agy.backend().turn_cancel_bytes(), &[0x1b]);
         assert_eq!(SupervisorCli::Grok.backend().turn_cancel_bytes(), &[0x03]);
         assert_eq!(
             SupervisorCli::OpenCode.backend().turn_cancel_bytes(),

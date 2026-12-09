@@ -983,6 +983,11 @@ pub(crate) fn prepare_receipt(
             return Err(format!("ledger fails `cas qa ledger check`:\n{}", report.refusal()));
         }
         if let Some(refusal) = report.fail_cells_refusal() {
+            let walked = match task_ids {
+                [walk] if *walk == artifact.task_id => production::walked_scope(root, &owner, staging).ok().flatten(),
+                _ => None,
+            };
+            crate::quality_ledger::release_walk_failed(root, &artifact.id, staging, walked.as_deref().unwrap_or(task_ids));
             return Err(refusal);
         }
         Some(report)
@@ -1049,7 +1054,7 @@ pub(crate) fn prepare_receipt(
             ));
         }
         if batch_report.is_some() {
-            walk.cover(root, &repo, &task, &anchor, &staging)?;
+            walk.cover(root, &repo, &task, &anchor, &staging, walked.is_some())?;
             template_observations.push((task, repo, anchor.clone(), target));
         }
         heads.insert(id.clone(), anchor);

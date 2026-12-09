@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use fs2::FileExt;
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
 use crate::hooks::HookInput;
@@ -111,6 +111,21 @@ fn ci_resolved(
     )?)
 }
 
+
+fn merge_held_automatically(db: &Connection, task: &str) -> anyhow::Result<bool> {
+    Ok(db
+        .query_row(
+            "SELECT COALESCE(json_extract(payload,'$.context.no_action'),0) FROM supervisor_queue
+             WHERE event_type='supervisor_notice' AND json_valid(payload)
+               AND json_extract(payload,'$.kind')='merge_outcome'
+               AND json_extract(payload,'$.context.task_id')=?1
+             ORDER BY id DESC LIMIT 1",
+            [task],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
+}
 
 fn restated_stall(prompt: &str, age: chrono::Duration) -> bool {
     use crate::ui::factory::{SUPERVISOR_STALL_REFIRE_SECS, daemon::runtime::progress_watchdog::QUIET_SECS};
@@ -251,6 +266,7 @@ pub(crate) fn render(
         }
     }
 
+    let has_notices: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='supervisor_queue')", [], |row| row.get(0))?;
     let mut merge = Vec::new();
     let mut merge_error = None;
     for task in all_tasks.iter().filter(|task| {
@@ -268,6 +284,7 @@ pub(crate) fn render(
             }
         };
         let held = state.get("merge_hold").filter(|hold| !hold.is_null());
+        let held_automatically = has_notices && task.status == TaskStatus::AwaitingMerge && merge_held_automatically(&db, &task.id)?;
         let reason = if task.deliverables.merge_conflicted {
             Some("conflict")
         } else if changes_requested(task) {
@@ -280,6 +297,7 @@ pub(crate) fn render(
                     .is_none_or(|at| at > chrono::Utc::now())
             })
             .and_then(|hold| hold["reason"].as_str())
+            .or_else(|| held_automatically.then_some("held, continues automatically"))
         };
         if let Some(reason) = reason {
             merge.push((
@@ -349,8 +367,27 @@ pub(crate) fn render(
         })
         .into_iter()
         .collect();
+    let (unread, oldest): (i64, Option<i64>) = db.query_row(
+        "SELECT COUNT(*), MIN(o.id) FROM prompt_queue q
+         JOIN prompt_queue o
+           ON o.id = CAST(substr(q.dedupe_key, length('delivery-watchdog-unchanged:') + 1) AS INTEGER)
+         WHERE q.source='delivery-watchdog-unchanged' AND q.processed_at IS NULL
+           AND q.factory_session=?1 AND q.target IN (?2,'supervisor')
+           AND (o.highest_stage IS NULL OR o.highest_stage NOT IN ('dropped','suppressed','abandoned'))
+           AND (o.acked_at IS NULL OR o.acked_via IS NULL OR o.acked_via <> 'explicit_ack')
+           AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_seen s
+                           WHERE s.prompt_id=o.id AND s.recipient IN (?2,'supervisor')
+                             AND s.source IS NOT 'transport_delivered')
+           AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_ack a
+                           WHERE a.prompt_id=o.id AND a.recipient IN (?2,'supervisor'))",
+        params![session, recipient],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let watchdog = oldest
+        .map(|oldest| format!("\nwatchdog: {unread} unread, unchanged · oldest msg {oldest}"))
+        .unwrap_or_default();
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}\n</cas-state>",
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{watchdog}\n</cas-state>",
         line("asks", &asks, 240),
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))
@@ -1233,6 +1270,112 @@ mod tests {
         hook.user_prompt = Some(wake_line(&row));
         let surfaced = surface_factory_inbox(Some(&root), &hook).unwrap_or_default();
         assert!(surfaced.contains(body), "{surfaced}");
+    }
+
+    #[test]
+    fn an_automatic_merge_hold_stays_in_state_and_the_inbox_while_a_refusal_wakes() {
+        let temp = tempfile::tempdir().unwrap();
+        let _env = env(temp.path());
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let mut supervisor = crate::types::Agent::new_with_role(
+            "snapshot-supervisor-id".into(),
+            "snapshot-supervisor".into(),
+            AgentRole::Supervisor,
+        );
+        supervisor.factory_session = Some("snapshot-factory".into());
+        crate::store::open_agent_store(&root).unwrap().register(&supervisor).unwrap();
+        let mut task = crate::types::Task::new("cas-held-merge".into(), "held merge fixture".into());
+        task.status = TaskStatus::AwaitingMerge;
+        crate::store::open_task_store_local(&root).unwrap().add(&task).unwrap();
+        let kinds = || -> Vec<Option<String>> {
+            let db = Connection::open(root.join("cas.db")).unwrap();
+            let mut statement = db
+                .prepare("SELECT kind FROM prompt_queue WHERE source LIKE 'supervisor-notice:%' ORDER BY id")
+                .unwrap();
+            let rows: Vec<Option<String>> = statement
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            rows
+        };
+        let publish = |detail: &str, no_action: bool| {
+            crate::supervisor_notices::publish_merge_outcome(
+                &root,
+                Some("snapshot-supervisor"),
+                detail,
+                "cas-held-merge:tip:awaiting_merge",
+                serde_json::json!({"task_id":"cas-held-merge","task_status":"awaiting_merge","no_action":no_action}),
+            )
+            .unwrap();
+        };
+        let hook = input("UserPromptSubmit");
+        assert!(!snapshot_part(&surface_factory_inbox(Some(&root), &hook).unwrap()).contains(&task.id));
+
+        publish("Merge held for factory/held; the merge continues automatically.", true);
+        assert_eq!(kinds(), vec![Some("state".to_string())]);
+        let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
+        assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
+        let held = surface_factory_inbox(Some(&root), &hook).unwrap();
+        assert!(snapshot_part(&held).contains("cas-held-merge held, continues automatically"), "{held}");
+
+        publish("Merge refused for factory/held; resolve the refusal.", false);
+        assert_eq!(kinds(), vec![Some("state".to_string()), None]);
+        let refused = surface_factory_inbox(Some(&root), &hook).unwrap();
+        assert!(!snapshot_part(&refused).contains("held, continues automatically"), "{refused}");
+    }
+
+    #[test]
+    fn an_unchanged_watchdog_repeat_shows_in_state_until_its_message_is_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let _env = env(temp.path());
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let send = |target: &str, session: &str, text: &str| {
+            queue.enqueue_with_session("worker", target, text, session).unwrap()
+        };
+        for n in 0..1001 {
+            send("snapshot-supervisor", "snapshot-factory", &format!("earlier unread {n}"));
+        }
+        let older = send("snapshot-supervisor", "snapshot-factory", "please read");
+        let newer = send("snapshot-supervisor", "snapshot-factory", "please read");
+        let other_recipient = send("snapshot-worker", "snapshot-factory", "please read");
+        let other_session = send("snapshot-supervisor", "other-factory", "please read");
+        for (id, target, session) in [
+            (older, "snapshot-supervisor", "snapshot-factory"),
+            (newer, "snapshot-supervisor", "snapshot-factory"),
+            (other_recipient, "snapshot-worker", "snapshot-factory"),
+            (other_session, "snapshot-supervisor", "other-factory"),
+        ] {
+            queue
+                .enqueue_idempotent(
+                    "delivery-watchdog-unchanged",
+                    target,
+                    &format!("Delivery watchdog: message {id} is still unread."),
+                    Some(session),
+                    None,
+                    None,
+                    &format!("delivery-watchdog-unchanged:{id}"),
+                    Some(&QueueOrigin::Daemon),
+                )
+                .unwrap();
+        }
+        let state = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
+        let both = format!("watchdog: 2 unread, unchanged · oldest msg {older}");
+        assert!(state().contains(&both), "{}", state());
+
+        let read = |id: i64| {
+            queue
+                .poll_named_for_recipient("snapshot-supervisor", Some("snapshot-factory"), &[id])
+                .unwrap()
+        };
+        assert_eq!(read(older).len(), 1);
+        let one = format!("watchdog: 1 unread, unchanged · oldest msg {newer}");
+        assert!(state().contains(&one), "{}", state());
+
+        assert_eq!(read(newer).len(), 1);
+        assert!(!state().contains("watchdog:"), "{}", state());
     }
 
     #[test]

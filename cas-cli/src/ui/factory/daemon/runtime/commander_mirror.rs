@@ -300,7 +300,8 @@ fn terminal_inputs(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<Termina
                 let Some(key) = value.pointer("/params/_meta/eventId").and_then(Value::as_str) else { continue };
                 (key.to_owned(), prompt)
             }
-            cas_mux::SupervisorCli::OpenCode => continue,
+            // No Commander mirror reader for these transcripts yet.
+            cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => continue,
         };
         let prompt = prompt.trim().to_owned();
         if prompt.is_empty() || !human_provenance(value)
@@ -595,7 +596,7 @@ fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<Complet
                     _ => {}
                 }
             }
-            cas_mux::SupervisorCli::OpenCode => {}
+            cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => {}
         }
     }
     turns

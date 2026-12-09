@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{CasService, mutation_receipt::Receipt};
+use crate::mcp::tools::core::workflow::premerge_verification as premerge;
 
 type ToolResult = Result<CallToolResult, rmcp::ErrorData>;
 type Joined = Result<ToolResult, tokio::task::JoinError>;
@@ -41,6 +42,7 @@ pub(super) struct MutationResponseReceipt {
     task: Option<String>,
     source: Option<String>,
     kind: Kind,
+    allow_trunk: bool,
     _merge_owner: Option<Arc<File>>,
 }
 
@@ -60,7 +62,8 @@ impl MutationResponseReceipt {
         });
         let directory = if spawn { "spawn-receipts" } else { "merge-receipts" };
         let receipt = Self { path: root.join(directory).join(format!("{id}.json")), id,
-            task, source: get("id"), kind, _merge_owner: None };
+            task, source: get("id"), kind, _merge_owner: None,
+            allow_trunk: arguments.and_then(|args| args.get("allow_trunk")).and_then(Value::as_bool).unwrap_or(false) };
         if kind == Kind::Merge && receipt.task.is_some() {
             return receipt.begin_tracked_merge(arguments);
         }
@@ -137,6 +140,14 @@ impl MutationResponseReceipt {
                 let path = self.path.with_file_name(format!("{id}.json"));
                 let mut status: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
                 let interrupted = !running && matches!(status["state"].as_str(), Some("preparing" | "merged"));
+                if running && status["state"] == "preparing"
+                    && status["target_lock_wait"]["deadline"].as_str()
+                        .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())
+                        .is_some_and(|deadline| deadline < chrono::Utc::now())
+                {
+                    status["state"] = "wedged".into();
+                    status["mutation_outcome"] = "UNKNOWN".into();
+                }
                 if interrupted {
                     status["state"] = "interrupted".into();
                     if status["mutation_outcome"] != "COMMITTED" {
@@ -170,7 +181,7 @@ impl MutationResponseReceipt {
     fn begin_record(root: &Path, task: Option<String>, payload: Option<String>) -> io::Result<Admission> {
         let id = format!("{:x}", Sha256::digest(serde_json::to_vec(&(&task, &payload))?));
         let receipt = Self { path: root.join("test-receipt-records").join(format!("{id}.json")),
-            id, task, source: None, kind: Kind::Record, _merge_owner: None };
+            id, task, source: None, kind: Kind::Record, allow_trunk: false, _merge_owner: None };
         if let Some(previous) = std::fs::read(&receipt.path).ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         {
@@ -229,6 +240,7 @@ impl MutationResponseReceipt {
             Some(_) => ("completed", "COMMITTED"),
             None if self.kind == Kind::Record => ("completed", "NOT_COMMITTED"),
             None if joined.is_err() || receipt.merge_unconfirmed.load(std::sync::atomic::Ordering::Relaxed) => ("interrupted", "UNKNOWN"),
+            None if queued_dispatch(joined).is_some() => ("queued_on_verdict", "NOT_COMMITTED"),
             None if merge_is_held(joined) => ("held", "NOT_COMMITTED"),
             None => ("refused", "NOT_COMMITTED"),
         };
@@ -259,6 +271,16 @@ impl MutationResponseReceipt {
         self.merge_answer(state, outcome, committed.map(|commit| commit.description.as_str()), Some(&receipt.timings()))
     }
 
+    pub(super) fn target_lock_wait(&self, wait: Option<(&Path, chrono::DateTime<chrono::Utc>)>) {
+        let mut value = json!({"state":"preparing", "mutation_outcome":"IN_PROGRESS"});
+        if let Some((lock, deadline)) = wait {
+            value["target_lock_wait"] = json!({"lock": lock, "deadline": deadline.to_rfc3339()});
+        }
+        if let Err(error) = self.save(value) {
+            tracing::warn!(%error, receipt_id = %self.id, "Merge receipt lock wait could not be recorded");
+        }
+    }
+
     pub(super) fn merge_published(&self, receipt: &Receipt, commit: &str) {
         if let Err(error) = self.save(json!({"state":"merged", "mutation_outcome":"COMMITTED",
             "commit":commit, "timings":receipt.timings()}))
@@ -271,6 +293,7 @@ impl MutationResponseReceipt {
         let detail = match state {
             "preparing" | "merged" => "Work continues in the background. Read the receipt for the outcome before retrying.",
             "interrupted" => "The handler stopped. Check the receipt and current target before retrying.",
+            "wedged" => "The handler is still waiting on the merge target lock past its bound and is wedged; nothing was merged. The receipt names the lock: check its holder before retrying.",
             _ => "The request has finished. Read the receipt for the outcome.",
         };
         let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(
@@ -279,6 +302,18 @@ impl MutationResponseReceipt {
         answer.structured_content = Some(json!({"mutation_outcome":outcome, "state":state,
             "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
             "commit":commit, "timings":timings}));
+        answer
+    }
+
+    fn queued_answer(&self, dispatch: &str, batch_qa: Option<&str>) -> CallToolResult {
+        let batch = batch_qa.map_or_else(String::new, |refusal| format!(
+            " The approved merge also needs production batch QA; staff its browser walk now: {refusal}."));
+        let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(
+            "NOT_COMMITTED: merge queued_on_verdict. Verification dispatch {dispatch} is reviewing this exact candidate. Its approval lands this merge through the normal merge path and wakes you once; a rejection or a changed candidate drops the request and wakes you once, naming why. Do not retry the merge or spawn another verifier.{batch} Receipt: {}.",
+            self.path.display()))]);
+        answer.structured_content = Some(json!({"mutation_outcome":"NOT_COMMITTED", "state":"queued_on_verdict",
+            "receipt_id":self.id, "receipt_path":self.path, "task_id":self.task, "dispatch_id":dispatch,
+            "production_batch_qa":batch_qa}));
         answer
     }
 
@@ -364,6 +399,7 @@ impl MutationResponseReceipt {
         result.try_recv().unwrap_or_else(|_| Ok(self.answer(&receipt)))
     }
 
+    // gate-audit[allow_trunk]: input Forwarded to the held-merge record for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
     fn finish_merge(
         &self,
         service: &CasService,
@@ -381,11 +417,36 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
+        let queued = queued_dispatch(&joined).map(|(dispatch, batch)| (dispatch.to_owned(), batch.map(str::to_owned)));
+        let held_on_verdict = queued.is_some() || matches!(&joined, Ok(Err(error))
+            if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
+        let automatic_hold = hold_needs_no_action(&joined);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
+        if held_on_verdict
+            && let Some(task) = &self.task
+            && let Err(error) = crate::mcp::tools::core::workflow::premerge_verification::record_held_allow_trunk(
+                &service.inner.cas_root, task, self.allow_trunk)
+        {
+            tracing::warn!(%task, %error, "held merge's allow_trunk not recorded; its approval cannot replay it");
+        }
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
+        } else if let Some((dispatch, batch)) = &queued
+            && premerge::record_queued_merge(&service.inner.cas_root, dispatch)
+        {
+            result = Ok(self.queued_answer(dispatch, batch.as_deref()));
+            premerge::notify_if_retired(&service.inner, dispatch);
+            if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
+                let (core, work) = (service.inner.clone(), service.tool_work.permit());
+                tokio::runtime::Handle::current().spawn(async move {
+                    let _work = work;
+                    if let Err(error) = core.continue_premerge_after_verdict(&approved, cas_types::VerificationStatus::Approved).await {
+                        tracing::warn!(dispatch_id = %approved.id, error = %error.message, "approval given before the merge queued was not landed");
+                    }
+                });
+            }
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();
@@ -417,17 +478,39 @@ impl MutationResponseReceipt {
                         tracing::warn!(%task, %error, "Merge receipt saved; task note unavailable");
                     }
                 }
+                if state == "queued_on_verdict" {
+                    return Ok(());
+                }
                 let owner = service.inner.get_registered_agent_id_read_only().ok();
                 let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
                     .unwrap_or_else(|| self.id.clone());
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
-                    &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path,
-                        "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone())}))
+                    &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
+                        "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),
+                        "no_action":state == "held" && automatic_hold && self.task.is_some()}))
         })();
         if let Err(error) = recorded {
             tracing::warn!(%error, "MCP merge outcome notice could not be recorded");
         }
     }
+}
+
+fn queued_dispatch(joined: &Joined) -> Option<(&str, Option<&str>)> {
+    let Ok(Err(error)) = joined else { return None };
+    let dispatch = crate::mcp::tools::core::workflow::premerge_verification::queued_dispatch(error)?;
+    Some((dispatch, error.data.as_ref().and_then(|data| data["production_batch_qa"].as_str())))
+}
+
+fn hold_needs_no_action(joined: &Joined) -> bool {
+    let data = match joined {
+        Ok(Err(error)) => error.data.as_ref(),
+        Ok(Ok(result)) => result.structured_content.as_ref(),
+        Err(_) => None,
+    };
+    data.is_some_and(|data| {
+        data["production_batch_qa"].is_null()
+            && data["reason"].as_str().is_some_and(crate::supervisor_notices::hold_continues_automatically)
+    })
 }
 
 fn merge_is_held(joined: &Joined) -> bool {
@@ -438,7 +521,7 @@ fn merge_is_held(joined: &Joined) -> bool {
             matches!(error.data.as_ref().and_then(|data| data["reason"].as_str()),
                 Some(CI_PENDING | CI_PENDING_RETRY_ARMED))
                 || crate::gates::codes_in(&error.message).into_iter().any(|code|
-                    matches!(code, "G-92" | "G-94" | "G-95" | "G-104" | "G-172" | "G-178"))
+                    matches!(code, "G-92" | "G-95" | "G-104" | "G-172" | "G-178"))
         }
         Ok(Ok(result)) => result.structured_content.as_ref().is_some_and(|data|
             data["reason"] == PR_MERGE_QUEUED),
@@ -466,4 +549,33 @@ fn persist_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(data: Value) -> Joined {
+        Ok(Err(rmcp::ErrorData::invalid_params("task cas-x: merge held", Some(data))))
+    }
+
+    #[test]
+    fn only_a_hold_with_no_outstanding_action_is_quiet() {
+        let queued = {
+            let mut result = CallToolResult::success(vec![]);
+            result.structured_content = Some(json!({"reason": crate::factory_ci_retry::PR_MERGE_QUEUED}));
+            Ok(Ok(result))
+        };
+        let cases = [
+            (held(json!({"reason":"automatic_verifier_scheduled","dispatch_id":"d","production_batch_qa":null})), true),
+            (held(json!({"reason":"candidate_preparation_pending"})), true),
+            (queued, true),
+            (held(json!({"reason":"automatic_verifier_scheduled","production_batch_qa":"staff its browser walk"})), false),
+            (held(json!({"reason":crate::factory_ci_retry::CI_PENDING})), false),
+            (Ok(Err(rmcp::ErrorData::invalid_params("G-104: supervisor must recover", None))), false),
+        ];
+        for (index, (joined, quiet)) in cases.iter().enumerate() {
+            assert_eq!(hold_needs_no_action(joined), *quiet, "case {index}");
+        }
+    }
 }

@@ -775,6 +775,90 @@ fn shared_bases_receive_the_full_builtin_catalog_cas_3199() {
     }
 }
 
+/// cas-f9c9: `cas update --user` wires agy (`~/.gemini/config`) like Codex and
+/// Grok, and never touches the operator's own agy instruction files.
+#[test]
+fn user_update_installs_agy_skills_mcp_and_hooks_cas_f9c9() {
+    use cas_mux::SupervisorCli;
+    let env = crate::test_support::TestEnvGuard::temp_home();
+    let home = env.home();
+    let update = || {
+        let (result, output) = capture_phase(true, || sync_user_builtins_with_violet(&update_test_cli(true), || Ok(())));
+        result.unwrap();
+        serde_json::from_str::<serde_json::Value>(output.trim()).unwrap()
+    };
+    assert_eq!(update()["agy_present"], false);
+    assert!(!home.join(".gemini").exists(), "agy absent: nothing is created");
+
+    let gemini = home.join(".gemini");
+    let config = gemini.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(home.join("operator-agents.md"), "operator rules\n").unwrap();
+    std::os::unix::fs::symlink(home.join("operator-agents.md"), gemini.join("AGENTS.md")).unwrap();
+    std::fs::write(gemini.join("GEMINI.md"), "operator gemini\n").unwrap();
+    let operator_files = [home.join("operator-agents.md"), gemini.join("GEMINI.md")];
+    let operator_bytes = operator_files.clone().map(|path| std::fs::read(path).unwrap());
+    std::fs::write(config.join("mcp_config.json"), r#"{"mcpServers":{"other":{"command":"other"}}}"#).unwrap();
+
+    let receipt = update();
+    assert_eq!(receipt["agy_present"], true);
+    assert!(receipt["agy_builtins_updated"].as_u64().unwrap() > 0, "{receipt}");
+    assert_eq!(receipt["agy_config_updated"], true);
+    let parity = crate::builtins::install_parity_for_harness(SupervisorCli::Agy, &config);
+    assert!(parity.checked > 0 && parity.is_current(), "{parity:?}");
+    let json = |name: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(config.join(name)).unwrap()).unwrap();
+    let mcp = json("mcp_config.json");
+    assert_eq!(mcp["mcpServers"]["cas"], serde_json::json!({"command": "cas", "args": ["serve"], "eager": true}));
+    assert_eq!(mcp["mcpServers"]["other"]["command"], "other", "the operator's own MCP server stays");
+    assert_eq!(json("hooks.json")["cas"]["SessionStart"][0]["command"], "CAS_HOOK_HARNESS=agy cas hook SessionStart");
+
+    let files = ["hooks.json", "mcp_config.json"].map(|name| std::fs::read(config.join(name)).unwrap());
+    let receipt = update();
+    assert_eq!((receipt["agy_builtins_updated"].as_u64(), receipt["agy_config_updated"].as_bool()), (Some(0), Some(false)), "{receipt}");
+    assert_eq!(["hooks.json", "mcp_config.json"].map(|name| std::fs::read(config.join(name)).unwrap()), files);
+    // pin: Cassy instruction content never replaces the operator's own files.
+    assert_eq!(std::fs::read_link(gemini.join("AGENTS.md")).unwrap(), home.join("operator-agents.md"));
+    assert_eq!(operator_files.map(|path| std::fs::read(path).unwrap()), operator_bytes);
+
+    // A hooks file Cassy must not rewrite is a warning, not a failed update.
+    std::fs::write(config.join("hooks.json"), "[]").unwrap();
+    let warnings = update()["builtin_warnings"].as_array().unwrap().clone();
+    assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().contains("hooks.json"), "{warnings:?}");
+    assert_eq!(std::fs::read_to_string(config.join("hooks.json")).unwrap(), "[]");
+}
+
+/// cas-f9c9: project sync writes `.agents/skills` and its ignore entries only
+/// for an installed agy; a bare `.agents` directory is not agy.
+#[test]
+fn project_update_installs_agy_skills_and_ignore_entries_cas_f9c9() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    env.remove("CAS_AGENT_ROLE");
+    env.set("CAS_SKIP_FACTORY_TOOLING", "1");
+    let project = env.home().join("project");
+    crate::store::init_cas_dir(&project).unwrap();
+    let root = project.join(".cas");
+    env.set("CAS_ROOT", &root);
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
+    let skill = project.join(".agents/skills/cas-worker/SKILL.md");
+    let update = || {
+        let (result, output) = capture_phase(true, || sync_claude_files_into(&update_test_cli(true), Some(&root), Some(&project)));
+        result.unwrap();
+        let receipt = output.lines().rev().find(|line| line.starts_with('{')).unwrap_or_default().to_string();
+        serde_json::from_str::<serde_json::Value>(&receipt).unwrap_or_else(|error| panic!("{error}: {output}"))
+    };
+    assert_eq!(update()["agy_builtins_updated"], 0);
+    assert!(!skill.exists());
+
+    std::fs::create_dir_all(env.home().join(".gemini")).unwrap();
+    assert!(update()["agy_builtins_updated"].as_u64().unwrap() > 0);
+    assert!(skill.is_file());
+    let ignore = std::fs::read_to_string(project.join(".gitignore")).unwrap();
+    assert!(ignore.contains("/.agents/skills/cas-worker/SKILL.md"), "{ignore}");
+    // agy reads the project's AGENTS.md natively, so that block is its instruction file.
+    assert!(std::fs::read_to_string(project.join("AGENTS.md")).unwrap().contains("CAS:BEGIN"));
+    assert_eq!(update()["agy_builtins_updated"], 0, "a second run changes nothing");
+}
+
 #[test]
 fn cas_678d_round1_dry_run_without_user_store_does_not_write() {
     let mut env = crate::test_support::TestEnvGuard::temp_home();
@@ -1546,6 +1630,17 @@ fn post_swap_command_targets_install_destination_path() {
     assert_eq!(command.get_program(), "/usr/local/bin/cas");
     let args: Vec<_> = command.get_args().collect();
     assert_eq!(args, ["update", "--post-swap", "--from", "3.7.7", "--json"]);
+
+    // The installed child must inherit the caller's --verbose (cas-c738).
+    let command = build_post_swap_command_with_receipt(
+        install_destination,
+        "3.7.7",
+        false,
+        true,
+        Some(Path::new("/tmp/receipt")),
+    );
+    let args: Vec<_> = command.get_args().collect();
+    assert!(args.contains(&std::ffi::OsStr::new("--verbose")));
 }
 
 #[test]
@@ -1652,7 +1747,7 @@ fn post_swap_refresh_runs_on_the_installed_binary_and_reports_its_version() {
         let cli = crate::cli::try_parse_from_with_wordmark(["cas", "update", "--yes"]).unwrap();
         let _parent_notices = crate::cli::startup_config_notices(&cli);
         crate::config::Config::load(&root).unwrap();
-        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true)
+        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true, false)
             .expect("the post-swap refresh must run the installed binary")
     });
     assert!(
@@ -1679,7 +1774,7 @@ fn post_swap_refresh_runs_on_the_installed_binary_and_reports_its_version() {
          printf '%s\\n' '{\"store\":\"/x/.cas\",\"schema_status\":\"current\"}'\n\
          printf '%s\\n' '{\"refresh_binary_version\":\"9.9.8-old\",\"projects\":[],\"skipped_unregistered\":[]}'\n",
     );
-    let receipt = run_post_swap_refresh(&old_child, "3.15.1", "9.9.8-old", true)
+    let receipt = run_post_swap_refresh(&old_child, "3.15.1", "9.9.8-old", true, false)
         .expect("a multi-document child still yields its refresh receipt");
     assert_eq!(receipt["refresh_binary_version"], "9.9.8-old", "{receipt}");
 }
@@ -1690,7 +1785,7 @@ fn post_swap_refresh_failure_tells_the_operator_to_run_update_again() {
     let temp_dir = tempfile::tempdir().expect("create post-swap test directory");
     let missing = temp_dir.path().join("cas-not-installed");
 
-    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true)
+    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true, false)
         .expect_err("an unusable installed binary must not read as a successful refresh");
     let message = format!("{error:#}");
     assert!(
@@ -1705,7 +1800,7 @@ fn post_swap_refresh_spawn_failure_has_a_distinct_receipt_status() {
     let temp_dir = tempfile::tempdir().expect("create post-swap test directory");
     let missing = temp_dir.path().join("cas-not-installed");
 
-    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true)
+    let error = run_post_swap_refresh(&missing, "3.15.1", "3.15.2", true, false)
         .expect_err("an unusable installed binary must remain an error");
     let failure = error
         .downcast_ref::<PostSwapRefreshFailure>()
@@ -1753,7 +1848,7 @@ fn post_swap_refresh_failure_preserves_the_child_receipt_and_failed_project() {
         let cli = crate::cli::try_parse_from_with_wordmark(["cas", "update"]).unwrap();
         let _scope = crate::cli::startup_config_notices(&cli);
         crate::config::Config::load(&root).unwrap();
-        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true)
+        run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true, false)
     });
     assert!(
         !output.contains("remain ignored"),
@@ -1806,7 +1901,7 @@ exit 1
 ",
     );
 
-    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", false)
+    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", false, false)
         .expect_err("a failed plain child refresh must preserve its receipt");
     let failure = error
         .downcast_ref::<PostSwapRefreshFailure>()
@@ -1837,7 +1932,7 @@ fn post_swap_refresh_failure_without_a_receipt_is_not_reported_as_skipped() {
         "#!/bin/sh\nprintf '%s' 'refresh child failed before producing a receipt' >&2\nexit 1\n",
     );
 
-    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true)
+    let error = run_post_swap_refresh(&installed_binary, "3.15.1", "9.9.9-stub", true, false)
         .expect_err("a child failure without a receipt must remain an error");
     let failure = error
         .downcast_ref::<PostSwapRefreshFailure>()
@@ -2106,7 +2201,7 @@ fn post_swap_refresh_rejects_a_child_reporting_a_different_version() {
         "#!/bin/sh\nprintf '%s' '{\"refresh_binary_version\":\"3.15.1\",\"projects\":[]}'\n",
     );
 
-    let error = run_post_swap_refresh(&installed_binary, "3.15.0", "3.15.2", true)
+    let error = run_post_swap_refresh(&installed_binary, "3.15.0", "3.15.2", true, false)
         .expect_err("a refresh performed by the wrong version must not read as converged");
     let message = format!("{error:#}");
     assert!(message.contains("3.15.1") && message.contains("3.15.2"), "{message}");
@@ -2161,7 +2256,7 @@ fn post_swap_refresh_accepts_the_real_version_line_and_still_rejects_a_stale_bin
         "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then \
          printf 'cas 3.15.5 (a94b6ac 2026-09-04)\\n'; fi\nexit 0\n",
     );
-    run_post_swap_refresh(&installed_binary, "3.15.4", "3.15.5", false)
+    run_post_swap_refresh(&installed_binary, "3.15.4", "3.15.5", false, false)
         .expect("a correct refresh under the installed binary must read as converged");
 
     let stale_binary = temp_dir.path().join("cas-stale");
@@ -2170,7 +2265,7 @@ fn post_swap_refresh_accepts_the_real_version_line_and_still_rejects_a_stale_bin
         "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then \
          printf 'cas 3.15.4 (0000000 2026-09-03)\\n'; fi\nexit 0\n",
     );
-    let error = run_post_swap_refresh(&stale_binary, "3.15.4", "3.15.5", false)
+    let error = run_post_swap_refresh(&stale_binary, "3.15.4", "3.15.5", false, false)
         .expect_err("a refresh performed by the wrong version must not read as converged");
     let message = format!("{error:#}");
     assert!(message.contains("3.15.4") && message.contains("3.15.5"), "{message}");

@@ -265,6 +265,7 @@ impl CasCore {
                 let mut followup = Task::new(id.clone(), format!("Review improvements: {}", source.title));
                 followup.description = description;
                 followup.origin_project = source.origin_project.clone();
+                followup.deliverables.work_target = source.deliverables.work_target.clone();
                 followup.priority = cas_types::Priority(4);
                 followup.labels = vec!["from-finding".into()];
                 crate::finding_triage::finding_labels(&mut followup.labels, &lead.triage);
@@ -793,9 +794,6 @@ impl CasCore {
                     data: None,
                 },
             )?;
-        if super::premerge_verification::self_review::is_dispatch(&self.cas_root, &proof_dispatch.id)
-            .map_err(|e| Self::error(ErrorCode::INVALID_PARAMS, e))?
-        { return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-170", "worker_self_review_not_merge_authority"))); }
         let proof_receipt = proof_dispatch.receipt()
             .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
         // cas-5c33: the boundary that matters is the delivered commit
@@ -2005,6 +2003,13 @@ mod lifecycle_friction_tests {
         assert!(followups[0].labels.iter().any(|label| label == "reach:theoretical"));
         let deps = store.get_dependencies(&followups[0].id).unwrap();
         assert!(deps.iter().any(|dep| dep.to_id == task.id && dep.dep_type == cas_types::DependencyType::DiscoveredFrom));
+        store.delete(&followups[0].id).unwrap();
+        let mut targeted = task.clone();
+        targeted.deliverables.work_target = Some(cas_types::WorkTarget {
+            repo_selector: "project:cas-src".into(), target_branch: "main".into(),
+        });
+        core.record_review_improvements(&targeted).unwrap();
+        assert_eq!(store.get(&followups[0].id).unwrap().deliverables.work_target, targeted.deliverables.work_target);
     }
 
     #[test]

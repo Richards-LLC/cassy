@@ -35,8 +35,8 @@ Options:
   --next-version      print the version and draft path, change nothing
   --no-watch          compatible alias; reminders are armed automatically
   --dry-run           prepare and commit locally; no push, no PR
-  --merge-main        merge a newer main into a prepared release branch; by
-                      default it keeps its cut and merges only on a conflict
+  --merge-main        merge a newer main into a prepared release branch; from
+                      main the default rebuilds the release on the newer main
 EOF
 }
 
@@ -533,8 +533,22 @@ query($owner: String!, $name: String!, $number: Int!) {
     else null end)}'
 }
 
+replaced_tip_record() { printf '%s/cas/release-replaced-tip\n' "$(git rev-parse --path-format=absolute --git-common-dir)"; }
+
 publish_branch() {
-    git push --quiet "$remote" "HEAD:refs/heads/$branch"
+    local record rec_branch="" rec_tip="" lease=()
+    record="$(replaced_tip_record)"
+    [[ ! -f "$record" ]] || read -r rec_branch rec_tip <"$record" || true
+    if [[ "$rec_branch" == "$branch" && -n "$rec_tip" \
+        && "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" == "$rec_tip" ]]; then
+        lease=(--force-with-lease="refs/heads/$branch:$rec_tip")
+    fi
+    if ((${#lease[@]} == 0)) && git fetch --quiet "$remote" "refs/heads/$branch" 2>/dev/null \
+        && ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+        die "$remote/$branch is at $(git rev-parse FETCH_HEAD) and is not an ancestor of this release; it may hold commits that exist nowhere else, so nothing was pushed. Merge or remove it, then rerun"
+    fi
+    git push --quiet "${lease[@]}" "$remote" "HEAD:refs/heads/$branch"
+    rm -f "$record"
 }
 
 dispatch_linux_prebuild() {
@@ -571,22 +585,55 @@ say_left_in_place() {
     (( ${#left[@]} == 0 )) || say "leaving ${#left[@]} file(s) that are not release files for v$version in place: ${left[*]}"
 }
 
+recover_prepared_inputs() {
+    local base="$1" tip="$2" file drafts=()
+    [[ -n "$base" ]] || return 0
+    while IFS= read -r -d '' file; do
+        case "$file" in docs/release-notes/* | hub-web/dist/* | changelog.d/*) continue ;; esac
+        release_file_for_version "$file" "$version" || continue
+        ! git cat-file -e "$main_sha:$file" 2>/dev/null || continue
+        mkdir -p "$(dirname "$file")"
+        git show "$tip:$file" >"$file"
+    done < <(git diff --no-renames --name-only -z --diff-filter=A "$base" "$tip")
+    if ! git diff --quiet "$base" "$tip" -- .claude/CODEMAP.md && git cat-file -e "$tip:.claude/CODEMAP.md" 2>/dev/null; then
+        git show "$tip:.claude/CODEMAP.md" >.claude/CODEMAP.md
+    fi
+    if [[ -z "$notes_file" ]]; then
+        mapfile -t drafts < <(git diff --no-renames --name-only --diff-filter=A "$base" "$tip" -- 'docs/release-notes/*-v*-slack.md')
+        if ((${#drafts[@]} == 1)); then
+            mkdir -p "$(dirname "${drafts[0]}")"
+            git show "$tip:${drafts[0]}" >"${drafts[0]}"
+            notes_file="$PWD/${drafts[0]}"
+        fi
+    fi
+}
+
 # The cut from main runs in its own worktree so the invoking checkout keeps its
 # branch. Untracked release docs and a pending CODEMAP refresh in the invoking
 # checkout ride the release commit, exactly as they did when it switched branch.
 enter_release_worktree() {
-    local parent file
+    local parent file old_base old_tip=""
     parent="$(git rev-parse --path-format=absolute --git-common-dir)/release-worktrees"
     mkdir -p "$parent"
     release_worktree="$(mktemp -d "$parent/XXXXXX")"
     if git show-ref --verify --quiet "refs/heads/$branch"; then
-        git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
+        if [[ "$merge_main" != true ]] && ! git merge-base --is-ancestor "$main_sha" "refs/heads/$branch"; then
+            old_tip="$(git rev-parse "refs/heads/$branch")"
+            old_base="$(git merge-base "$old_tip" "$main_sha" || true)"
+            say "$branch was cut from main ${old_base:0:10}, not $remote/main ${main_sha:0:10}; rebuilding it on $remote/main and updating its PR"
+            mkdir -p "$(dirname "$(replaced_tip_record)")"
+            printf '%s %s\n' "$branch" "$(git ls-remote "$remote" "refs/heads/$branch" | cut -f1)" >"$(replaced_tip_record)"
+            git -c core.hooksPath=/dev/null worktree add --quiet -B "$branch" "$release_worktree" "$main_sha"
+        else
+            git -c core.hooksPath=/dev/null worktree add --quiet "$release_worktree" "$branch"
+        fi
     else
         git -c core.hooksPath=/dev/null worktree add --quiet -b "$branch" "$release_worktree" "$main_sha"
     fi
     cd "$release_worktree"
     repo_root="$release_worktree"
     script_dir="$repo_root/scripts"
+    [[ -z "$old_tip" ]] || recover_prepared_inputs "$old_base" "$old_tip"
     while IFS= read -r -d '' file; do
         release_file_for_version "$file" "$version" || continue
         mkdir -p "$(dirname "$file")"
@@ -606,7 +653,7 @@ remove_release_worktree() {
     git worktree prune >/dev/null 2>&1 || :
 }
 
-# Once the release branch is pushed, a carried file the release commit holds
+# Once the PR handoff succeeds, a carried file the release commit holds
 # unchanged no longer needs to sit in the invoking checkout, where it would
 # block the fast-forward onto the merged release. The notes draft settles the
 # same way: --notes hands it over from the invoking checkout, which keeps an
@@ -675,8 +722,10 @@ base_sha="$(git rev-parse "$remote/$base")"
 admit_production "$candidate_sha" "$base_sha" \
     || die "production candidate $candidate_sha was not admitted; no release branch or PR was published"
 publish_branch
-settle_carried_files
 repo_slug="$("$gh_bin" repo view --json nameWithOwner -q .nameWithOwner)"
 dispatch_linux_prebuild "$candidate_sha"
 open_or_update_pr "$version"
+# Only now: a failed handoff dies above and leaves the --notes draft where the
+# rerun reads it, instead of "--notes file not found".
+settle_carried_files
 say "v$version is prepared; PR handoff complete"

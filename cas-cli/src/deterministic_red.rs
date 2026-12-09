@@ -316,7 +316,7 @@ pub(crate) fn active_hold(cas_dir: &Path, branch: &str) -> Option<Hold> {
     let hold = read_state(cas_dir).entries.into_iter().filter_map(|entry| entry.hold).find(|hold| hold.branch == branch)?;
     let task = crate::store::open_task_store(cas_dir).ok()?.get(&hold.diagnose_task).ok()?;
     let overridden = || {
-        crate::mcp::tools::core::task::lifecycle::close_ops::ac_checklist::supervisor_decisions(cas_dir, &task.id)
+        crate::mcp::tools::core::task::supervisor_decisions(cas_dir, &task.id)
             .iter()
             .flat_map(|note| note.lines())
             .any(|line| line.split_once(OVERRIDE_MARKER).is_some_and(|(_, reason)| !reason.trim().is_empty()))

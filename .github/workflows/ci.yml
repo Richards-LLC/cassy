@@ -934,7 +934,7 @@ jobs:
         if: "${{ steps.job-receipt.outputs.reused != 'true' && env.WEB_NEEDED == 'true' && (!cancelled() && steps.build.outcome == 'success') }}"
         working-directory: hub-web
         env:
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/../playwright-browsers
           # The default report dir is tracked docs; the queue step needs a clean tree.
           VISUAL_QA_ARTIFACT_DIR: ${{ runner.temp }}/visual-qa
         run: |
@@ -1047,7 +1047,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           GH_TOKEN: ${{ github.token }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/../playwright-browsers
         run: |
           export CAS_HOST_MEMORY_DEADLINE=$(( $(date +%s) + 15 * 60 ))
           npm ci

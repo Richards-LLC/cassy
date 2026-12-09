@@ -1759,6 +1759,117 @@ fn closes_before_local_park(local: &Task, remote: &Task) -> bool {
             .is_some_and(|(closed, parked)| minute(closed) < minute(parked))
 }
 
+fn target_correction_note(task: &Task) -> Option<(DateTime<Utc>, &str)> {
+    let target = task.deliverables.work_target.as_ref()?;
+    let ending = format!(
+        " Work target is now {} @ {}. Ordinary delivery and close proofs still apply; no failed-review verdict was recorded.",
+        target.repo_selector, target.target_branch,
+    );
+    cas_store::task_note_markers::note_blocks(&task.notes).into_iter().rev().find_map(|block| {
+        let (at, event) = lifecycle_audit_note(block)?;
+        let decision = event.strip_prefix(audit::PROOF_SCOPE_FIX)?;
+        decision.ends_with(&ending).then_some((exact_correction_time(decision).unwrap_or(at), block.trim()))
+    })
+}
+
+/// A note's own stamp has minute precision; new corrections also record their
+/// exact instant. Older notes have no marker and keep the minute stamp.
+fn exact_correction_time(decision: &str) -> Option<DateTime<Utc>> {
+    let (_, reason) = decision.split_once("): ")?;
+    let (stamp, _) = reason.strip_prefix(audit::PROOF_SCOPE_FIX_AT)?.split_once(']')?;
+    Some(DateTime::parse_from_rfc3339(stamp).ok()?.with_timezone(&Utc))
+}
+
+pub(crate) fn parked_retarget_projection(local: &Task, peer: &Task) -> Option<Task> {
+    let (parked, other) = match (local.status, peer.status) {
+        (TaskStatus::AwaitingMerge, TaskStatus::Open | TaskStatus::AwaitingMerge) => (local, peer),
+        (TaskStatus::Open, TaskStatus::AwaitingMerge) => (peer, local),
+        _ => return None,
+    };
+    let parked_target = parked.deliverables.work_target.as_ref()?;
+    let other_target = other.deliverables.work_target.as_ref()?;
+    let anchor = parked.deliverables.factory_branch_anchor.as_deref()?;
+    if !parked.same_parked_source(other)
+        || parked_target.repo_selector != other_target.repo_selector
+        || [parked, other].iter().any(|task| task.deliverables.declined_factory_anchors()
+            .iter().any(|tip| tip.eq_ignore_ascii_case(anchor)))
+        || !parked.notes.split("\n\n").filter_map(lifecycle_audit_note).any(|(_, event)|
+            event.starts_with(audit::PARKED) && event.contains(audit::PARKED_STATE))
+        || (other.status == TaskStatus::AwaitingMerge && parked_target == other_target
+            && parked.deliverables.work_target_pinned == other.deliverables.work_target_pinned)
+    {
+        return None;
+    }
+    if other.status == TaskStatus::Open {
+        let (_, correction) = target_correction_note(other)?;
+        if has_explicit_remote_reopen_except(parked, other, Some(correction)) {
+            return None;
+        }
+    }
+    let retargeted = [local, peer].into_iter().filter_map(|task| {
+        let (at, note) = target_correction_note(task)?;
+        Some(((at, task.updated_at, note), task))
+    }).max_by_key(|(key, _)| *key)?.1;
+
+    let mut projected = if peer.updated_at > local.updated_at { peer.clone() } else { local.clone() };
+    projected.status = TaskStatus::AwaitingMerge;
+    projected.pending_verification = retargeted.pending_verification && other.status != TaskStatus::Open;
+    projected.pending_worktree_merge = if other.status == TaskStatus::Open {
+        parked.pending_worktree_merge
+    } else {
+        retargeted.pending_worktree_merge
+    };
+    projected.deliverables = if other.status == TaskStatus::Open {
+        parked.deliverables.clone()
+    } else {
+        retargeted.deliverables.clone()
+    };
+    projected.deliverables.work_target = retargeted.deliverables.work_target.clone();
+    projected.deliverables.work_target_pinned = retargeted.deliverables.work_target_pinned;
+    projected.deliverables.prior_work_targets = retargeted.deliverables.prior_work_targets.clone();
+    projected.deliverables.record_prior_work_target(parked.deliverables.work_target.as_ref());
+    projected.deliverables.record_prior_work_target(other.deliverables.work_target.as_ref());
+    if other.status == TaskStatus::Open {
+        projected.deliverables.clear_target_proof();
+        for receipt in &other.deliverables.test_receipts {
+            if !projected.deliverables.test_receipts.contains(receipt) {
+                projected.deliverables.test_receipts.push(receipt.clone());
+            }
+        }
+    }
+    projected.notes = merge_task_notes(&local.notes, &peer.notes);
+    Some(projected)
+}
+
+pub(crate) fn verify_live_parked_source(cas_root: &std::path::Path, task: &Task) -> anyhow::Result<()> {
+    let target = task.deliverables.work_target.as_ref().ok_or_else(|| anyhow::anyhow!("No work target"))?;
+    let branch = task.deliverables.parked_branch.as_deref().ok_or_else(|| anyhow::anyhow!("No parked branch"))?;
+    let anchor = task.deliverables.factory_branch_anchor.as_deref().ok_or_else(|| anyhow::anyhow!("No parked commit"))?;
+    let context = crate::mcp::tools::core::task::repo_context::resolve_repo_context(cas_root, target)
+        .map_err(anyhow::Error::msg)?;
+    let git = crate::worktree::GitOperations::new(context.repo_root);
+    let live_tip = if task.delivery_mode == cas_types::DeliveryMode::LocalMerge {
+        git.resolve_commit(&format!("refs/heads/{branch}"))
+    } else {
+        git.origin_branch_tip(branch, std::time::Duration::from_secs(10))?
+    };
+    anyhow::ensure!(live_tip.as_deref() == Some(anchor),
+        "The live tip of {branch} does not match parked commit {anchor}");
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct TaskLifecycleConflict {
+    pub(crate) local: Task,
+    pub(crate) rejected_remote: Task,
+    pub(crate) reason: String,
+}
+
+/// The peer park a lifecycle conflict can restore on an Open local row.
+pub(crate) fn peer_park_projection(local: &Task, peer: &Task) -> Option<Task> {
+    parked_retarget_projection(local, peer).or_else(|| receipted_park_projection(local, peer))
+}
+
 /// A receiver's later bookkeeping clock cannot hide a completed peer park
 /// for the exact execution already recorded here. This imports no approval
 /// or publication authority; merge admission still checks the pushed tip.
@@ -1783,11 +1894,16 @@ fn receipted_park_projection(local: &Task, remote: &Task) -> Option<Task> {
     { return None; }
     // A recorded start names the exact execution this park must belong to.
     // A task with no declared target never records one, so there is nothing
-    // further to compare for it.
+    // further to compare for it. A park may name the start's target or the
+    // receiver's current one: after a proof-scope retarget the start still
+    // names the target the worker began on.
     if let Some(start) = local.deliverables.factory_branch_start.as_ref()
         && (local.assignee.as_deref() != Some(start.assignee.as_str())
-            || remote.deliverables.work_target.as_ref() != Some(&start.work_target)
-            || branch != start.branch)
+            || branch != start.branch
+            || remote.deliverables.work_target.as_ref().is_none_or(|target| {
+                *target != start.work_target
+                    && local.deliverables.work_target.as_ref() != Some(target)
+            }))
     { return None; }
     // Open is still a review decision. A builder which acknowledged this
     // owner's exact request_changes and then parked that cycle can supersede
@@ -1881,6 +1997,10 @@ pub(crate) fn lifecycle_audit_note(note: &str) -> Option<(chrono::DateTime<chron
 /// replaces. Previously observed actions cannot undo a later park, even if a
 /// replica uploads them under a newer row clock.
 fn has_explicit_remote_reopen(local: &Task, remote: &Task) -> bool {
+    has_explicit_remote_reopen_except(local, remote, None)
+}
+
+fn has_explicit_remote_reopen_except(local: &Task, remote: &Task, correction: Option<&str>) -> bool {
     let local_boundary = local
         .notes
         .split("\n\n")
@@ -1900,7 +2020,10 @@ fn has_explicit_remote_reopen(local: &Task, remote: &Task) -> bool {
     let boundary = (local.is_terminal().then_some(local.closed_at).flatten())
         .or(local_boundary.map(|(at, _)| at))
         .unwrap_or(local.updated_at);
-    remote.notes.split("\n\n").any(|block| {
+    cas_store::task_note_markers::note_blocks(&remote.notes).into_iter().any(|block| {
+        if correction == Some(block.trim()) {
+            return false;
+        }
         let Some((at, event)) = lifecycle_audit_note(block) else {
             return false;
         };
@@ -2233,6 +2356,34 @@ impl CloudSyncer {
                 (None, None) => false,
                 _ => true,
             };
+            if incoming_is_owner && !origins_differ
+                && let Some(mut projected) = parked_retarget_projection(&local, &task)
+            {
+                if let Some(row) = self.queue.kept_parked_retarget(&local.id)? {
+                    let kept: TaskLifecycleConflict = serde_json::from_str(&row)?;
+                    if local.lifecycle_matches(&kept.local)
+                        && task.lifecycle_matches(&kept.rejected_remote)
+                    {
+                        return Ok(UpsertResult::Skipped("parked_retarget_kept_local"));
+                    }
+                }
+                if strategy == Some(ConflictResolution::LocalWins) {
+                    self.record_task_lifecycle_conflict(&local, &task, "parked_retarget_local_wins")?;
+                    return Ok(UpsertResult::Skipped("parked_retarget_local_wins"));
+                }
+                if local.status == TaskStatus::Open
+                    && let Err(error) = verify_live_parked_source(self.queue.cas_dir(), &projected)
+                {
+                    tracing::warn!(task_id = %local.id, %error, "Peer park source could not be confirmed");
+                    self.record_task_lifecycle_conflict(&local, &task, "parked_retarget_source_unconfirmed")?;
+                    return Ok(UpsertResult::Skipped("parked_retarget_source_unconfirmed"));
+                }
+                append_sync_status_provenance(&mut projected, &local, sync_id, source);
+                if local.status == TaskStatus::AwaitingMerge {
+                    return self.apply_correction_to_local_park(store, &local, &task, projected);
+                }
+                return self.apply_task_from_sync(store, &projected, &local, "merged", "parked_retarget");
+            }
             if local.status == TaskStatus::AwaitingMerge
                 && incoming_is_owner && !origins_differ
                 && self.queue.task_has_revision_conflict(&task.id)?
@@ -2431,6 +2582,46 @@ impl CloudSyncer {
         Ok(())
     }
 
+    fn apply_correction_to_local_park(
+        &self,
+        store: &dyn TaskStore,
+        local: &Task,
+        remote: &Task,
+        projected: Task,
+    ) -> Result<UpsertResult, CasError> {
+        let mut corrected = local.clone();
+        corrected.notes = projected.notes;
+        corrected.updated_at = projected.updated_at.max(local.updated_at);
+        if local.deliverables.work_target == projected.deliverables.work_target
+            && local.deliverables.work_target_pinned == projected.deliverables.work_target_pinned
+        {
+            return self.apply_task_from_sync(store, &corrected, local, "merged", "parked_retarget");
+        }
+        corrected.deliverables.work_target = projected.deliverables.work_target;
+        corrected.deliverables.work_target_pinned = projected.deliverables.work_target_pinned;
+        let actor = target_correction_note(&corrected)
+            .and_then(|(_, note)| note.split_once("): "))
+            .and_then(|(actor, _)| actor.rsplit_once(" ("))
+            .map(|(_, id)| id);
+        if let Some(actor) = actor {
+            match cas_store::correct_parked_delivery_proof_scope(
+                self.queue.cas_dir(), &corrected, local.updated_at, actor,
+                "Apply the peer's target correction to the same parked delivery",
+            ) {
+                Ok(_) => {
+                    self.journal_local_overwrite(
+                        EntityType::Task, &local.id, local, "merged", "parked_retarget",
+                    )?;
+                    return Ok(UpsertResult::Updated);
+                }
+                Err(error) => tracing::warn!(task_id = %local.id, %error, "Peer target correction could not be applied"),
+            }
+        }
+        let current = store.get(&local.id)?;
+        self.record_task_lifecycle_conflict(&current, remote, "parked_retarget_correction_refused")?;
+        Ok(UpsertResult::Skipped("parked_retarget_correction_refused"))
+    }
+
     fn apply_task_from_sync(
         &self,
         store: &dyn TaskStore,
@@ -2509,15 +2700,8 @@ impl CloudSyncer {
         task_store: &dyn TaskStore,
         result: &mut SyncResult,
     ) -> Result<(), CasError> {
-        #[derive(Deserialize)]
-        struct GuardedTask {
-            local: Task,
-            rejected_remote: Task,
-            reason: String,
-        }
-
         for (id, row) in self.queue.latest_task_lifecycle_conflicts()? {
-            let guard: GuardedTask = match serde_json::from_str(&row) {
+            let guard: TaskLifecycleConflict = match serde_json::from_str(&row) {
                 Ok(guard) => guard,
                 Err(error) => {
                     result
@@ -5328,9 +5512,6 @@ mod web_close_tests {
         let decision = "[2026-11-10 12:02] ✅ DECISION  retain α exactly  \n\nThe second paragraph matters.";
         let blocker = "[2026-11-10 12:03] 🚧 BLOCKER Keep the physical proof on hold.";
         let operator = "[2026-11-10 12:04] operator:  Do not retry.\n\nKeep both lines.";
-        let advisory = |stamp: &str, item: &str| format!(
-            "[{stamp}] ⚠️ AC CHECKLIST ADVISORY: task cas-legacy-gates has incomplete coverage:\n- {item}\n\n[G-166]"
-        );
         let prediction = |value: &str| format!(
             "Predicted QA impact (paths named in title, description, design and proof targets; not a delivery diff):\n\n| Journey | Status | Share | Invariants and evidence required |\n| --- | --- | --- | --- |\n| FIXTURE | live | unknown | {value} |\n\nRecord one ledger row per live journey: PASS, FAIL, NOT A ROUTE, or NOT EXERCISED: <reason>."
         );
@@ -5340,24 +5521,22 @@ mod web_close_tests {
         let current_prediction = prediction("second prediction");
         let standalone_prediction = format!("[2026-11-10 11:59] {current_prediction}");
         let current_impact = impact("2026-11-10 12:05", &latest_head);
-        let current_advisory = advisory("2026-11-10 12:06", "AC2");
         task.notes = [
             artifact, &prediction("first prediction"), start, &current_prediction, start_tail,
             impact("2026-11-10 12:00", &first_head).as_str(),
-            advisory("2026-11-10 12:01", "AC1").as_str(),
-            decision, blocker, operator, &current_impact, &current_advisory,
+            decision, blocker, operator, &current_impact,
         ].join("\n\n");
         store.add(&task).unwrap();
         let next = "[2026-11-10 12:07] 📝 PROGRESS updated receipt";
         store.append_note(&task.id, next).unwrap();
         let compacted = store.get(&task.id).unwrap().notes;
         let snapshots = |notes: &str| note_blocks(notes).into_iter().filter(|block| is_gate_snapshot(block)).count();
-        assert_eq!(snapshots(&compacted), 3);
+        assert_eq!(snapshots(&compacted), 2);
         assert_eq!(compacted, [artifact, start, start_tail, decision, blocker, operator,
-            &current_impact, &current_advisory, next, &standalone_prediction].join("\n\n"));
+            &current_impact, next, &standalone_prediction].join("\n\n"));
         for merged in [merge_task_notes(&compacted, &task.notes), merge_task_notes(&task.notes, &compacted)] {
-            assert_eq!(snapshots(&merged), 3);
-            for note in [artifact, decision, blocker, operator, &current_impact, &current_advisory, next, &standalone_prediction] {
+            assert_eq!(snapshots(&merged), 2);
+            for note in [artifact, decision, blocker, operator, &current_impact, next, &standalone_prediction] {
                 assert!(merged.contains(note));
             }
         }

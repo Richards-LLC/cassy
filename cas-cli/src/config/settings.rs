@@ -512,6 +512,23 @@ impl std::fmt::Display for QaMode {
     }
 }
 
+/// Where a rendered delivery's visual check runs. `release` (default): once, in the
+/// release batch walk; a delivery is held only when its own sweep fails. `delivery`:
+/// at park, verify and merge, as before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QaVisualGate {
+    #[default]
+    Release,
+    Delivery,
+}
+
+impl std::fmt::Display for QaVisualGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self { Self::Release => "release", Self::Delivery => "delivery" })
+    }
+}
+
 /// Registry upkeep rollout; strict only expands G2 to modified files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -582,6 +599,9 @@ pub struct QaConfig {
     /// Batch mode defers evidence until one staging ledger covers the deliveries.
     #[serde(default)]
     pub mode: QaMode,
+    /// Where a rendered delivery's visual check runs; see [`QaVisualGate`].
+    #[serde(default)]
+    pub visual_gate: QaVisualGate,
     /// Labels that opt a task into the non-empty `demo_statement` creation gate.
     #[serde(default = "default_user_facing_labels")]
     pub user_facing_labels: Vec<String>,
@@ -590,11 +610,6 @@ pub struct QaConfig {
     /// the `cas-qa-craft` skill before it exercises a task's demo statement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry_sweep: Option<String>,
-
-    /// cas-619f: dispatch an independent QA + polish pass (a different agent
-    /// than the implementer) before a user-facing factory delivery merges.
-    #[serde(default = "default_independent_pass")]
-    pub independent_pass: bool,
 
     /// cas-0cd5: refuse the implementer's close of a user-facing delivery
     /// until its cas-qa-craft evidence bundle (or, for demo-only non-web
@@ -681,10 +696,6 @@ pub fn default_preflight_hook_timeout_secs() -> u32 {
     120
 }
 
-pub fn default_independent_pass() -> bool {
-    true
-}
-
 pub fn default_evidence_gate() -> bool {
     true
 }
@@ -763,10 +774,10 @@ impl Default for QaConfig {
             capture: None,
             post_release: None,
             mode: QaMode::default(),
+            visual_gate: QaVisualGate::default(),
             registry: QaRegistryConfig::default(),
             user_facing_labels: default_user_facing_labels(),
             telemetry_sweep: None,
-            independent_pass: default_independent_pass(),
             evidence_gate: default_evidence_gate(),
             terminal_render_paths: default_terminal_render_paths(),
             terminal_interaction_paths: default_terminal_interaction_paths(),

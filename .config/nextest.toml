@@ -61,3 +61,13 @@ hub-process = { max-threads = 4 }
 filter = 'test(hub_clean_home_test::)'
 platform = 'cfg(target_os = "macos")'
 test-group = 'hub-process'
+
+# The quiet-factory soak prints its measured footprint on success too, so CI
+# logs are where its idle budgets are calibrated.
+[[profile.default.overrides]]
+filter = 'test(quiet_factory_soak_test::)'
+success-output = "immediate"
+
+[[profile.ci.overrides]]
+filter = 'test(quiet_factory_soak_test::)'
+success-output = "immediate"

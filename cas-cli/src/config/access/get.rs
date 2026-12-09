@@ -250,7 +250,6 @@ impl Config {
             "qa.registry.path" => Some(qa.registry.path.clone()),
             "qa.mode" => Some(qa.mode.to_string()),
             "qa.visual_gate" => Some(qa.visual_gate.to_string()),
-            "qa.independent_pass" => Some(qa.independent_pass.to_string()),
             "qa.evidence_gate" => Some(qa.evidence_gate.to_string()),
             "qa.terminal_render_paths" => Some(qa.terminal_render_paths.join(",")),
             "qa.terminal_interaction_paths" => Some(qa.terminal_interaction_paths.join(",")),
@@ -441,6 +440,9 @@ impl Config {
                     .to_string(),
             ),
             "verification.model" => Some(self.verification.clone().unwrap_or_default().model),
+            "verification.carry_target_catch_up" => {
+                Some(self.verification().carry_target_catch_up.to_string())
+            }
             "verification.force_bypass_allowed" => Some(
                 self.verification
                     .clone()

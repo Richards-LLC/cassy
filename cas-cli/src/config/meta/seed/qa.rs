@@ -137,23 +137,6 @@ pub(super) fn register_qa(registry: &mut ConfigRegistry) {
     });
 
     registry.register(ConfigMeta {
-        key: "qa.independent_pass",
-        section: "qa",
-        name: "Independent QA Pass",
-        description: "Before a user-facing factory delivery merges, dispatch an independent QA and polish pass run by a taste-lane worker who is not the implementer. Merge and close wait for its verdict.",
-        value_type: ConfigType::Bool,
-        default: "true",
-        constraint: Constraint::None,
-        advanced: false,
-        requires_feature: None,
-        keywords: &["qa", "independent", "polish", "review", "merge", "taste"],
-        use_cases: &[
-            "Disable for a project with no user-facing surface",
-            "Keep enabled so easy-to-spot bugs are caught before merge",
-        ],
-    });
-
-    registry.register(ConfigMeta {
         key: "qa.deployed_origins",
         section: "qa",
         name: "QA Deployed Origins",

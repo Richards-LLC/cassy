@@ -9,7 +9,8 @@ use rmcp::handler::server::wrapper::Parameters;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-async fn squash_deferred_delivery_cas_5129a(receipt: bool) {
+#[tokio::test]
+async fn squash_close_with_batch_receipt_cas_5129a() {
     let mut env = TestEnvGuard::temp_home();
     let fx = fixture_with(&mut env, &["cas-bq01"], &[]);
     fx.unmerge();
@@ -21,50 +22,21 @@ async fn squash_deferred_delivery_cas_5129a(receipt: bool) {
         TaskStatus::AwaitingMerge,
         "{parked}"
     );
-    if receipt {
-        // The pre-squash integrated staging remains on origin/main, while
-        // local main is subsequently squash-merged. Both are authoritative.
-        git(
-            &fx.repo,
-            &["update-ref", "refs/remotes/origin/main", &fx.staging],
-        );
-        // Pause automatic completion while this fixture studies the later
-        // squash receipt's binding to the original QA delivery anchor.
-        let mut paused = tasks.get("cas-bq01").unwrap();
-        paused.status = TaskStatus::Blocked;
-        tasks.update(&paused).unwrap();
-        fx.record().await;
-        let mut resumed = tasks.get("cas-bq01").unwrap();
-        resumed.status = TaskStatus::AwaitingMerge;
-        tasks.update(&resumed).unwrap();
-    } else {
-        let request = serde_json::from_value(serde_json::json!({
-            "action":"qa_request", "task_id":"cas-bq01", "summary":"Review before squash"
-        }))
-        .unwrap();
-        fx.supervisor
-            .verification(Parameters(request))
-            .await
-            .unwrap();
-        cas_store::claim_qa_pass(
-            &root,
-            "cas-bq01",
-            "independent-reviewer",
-            chrono::Utc::now(),
-        )
-        .unwrap();
-        cas_store::resolve_qa_pass(
-            &root,
-            "cas-bq01",
-            "independent-reviewer",
-            cas::types::QaVerdict::Approved,
-            "Reviewed delivery before squash",
-            None,
-            fx.ledger.to_str().unwrap(),
-            chrono::Utc::now(),
-        )
-        .unwrap();
-    }
+    // The pre-squash integrated staging remains on origin/main, while
+    // local main is subsequently squash-merged. Both are authoritative.
+    git(
+        &fx.repo,
+        &["update-ref", "refs/remotes/origin/main", &fx.staging],
+    );
+    // Pause automatic completion while this fixture studies the later
+    // squash receipt's binding to the original QA delivery anchor.
+    let mut paused = tasks.get("cas-bq01").unwrap();
+    paused.status = TaskStatus::Blocked;
+    tasks.update(&paused).unwrap();
+    fx.record().await;
+    let mut resumed = tasks.get("cas-bq01").unwrap();
+    resumed.status = TaskStatus::AwaitingMerge;
+    tasks.update(&resumed).unwrap();
     git(&fx.repo, &["checkout", "-q", "main"]);
     git(&fx.repo, &["merge", "--squash", &fx.staging]);
     git(
@@ -108,16 +80,6 @@ async fn squash_deferred_delivery_cas_5129a(receipt: bool) {
             .contains("QA evidence scoped to delivery anchor")
     );
 
-}
-
-#[tokio::test]
-async fn squash_close_with_passed_qa_cas_5129a() {
-    squash_deferred_delivery_cas_5129a(false).await;
-}
-
-#[tokio::test]
-async fn squash_close_with_batch_receipt_cas_5129a() {
-    squash_deferred_delivery_cas_5129a(true).await;
 }
 
 #[tokio::test]
@@ -321,73 +283,11 @@ async fn cas_d697_round2_final_close_backstop_covers_unassigned_path() {
     let mut task = tasks.get("cas-bq01").unwrap();
     task.assignee = None;
     tasks.update(&task).unwrap();
-    fx.reconfigure("mode='per_task'\nevidence_gate=false\nindependent_pass=false");
+    fx.reconfigure("mode='per_task'\nevidence_gate=false");
     let closed = fx.close("cas-bq01").await;
     let task = tasks.get("cas-bq01").unwrap();
     assert_eq!(task.status, TaskStatus::Closed, "{closed}");
     assert!(cas::gates::codes_in(&task.notes).contains(&"G-53"));
-}
-
-#[tokio::test]
-async fn cas_d697_round2_passed_explicit_qa_satisfies_deferred_close() {
-    let mut env = TestEnvGuard::temp_home();
-    let fx = fixture_with(&mut env, &["cas-bq01"], &[]);
-    fx.unmerge();
-    let parked = fx.close("cas-bq01").await;
-    let root = fx.repo.join(".cas");
-    let tasks = open_task_store(&root).unwrap();
-    assert_eq!(
-        tasks.get("cas-bq01").unwrap().status,
-        TaskStatus::AwaitingMerge,
-        "{parked}"
-    );
-    let request = serde_json::from_value(serde_json::json!({
-        "action":"qa_request", "task_id":"cas-bq01", "summary":"Walk this delivery explicitly"
-    }))
-    .unwrap();
-    fx.supervisor
-        .verification(Parameters(request))
-        .await
-        .unwrap();
-    git(&fx.repo, &["branch", "-f", "main", &fx.staging]);
-    let pending = fx.close("cas-bq01").await;
-    assert_ne!(
-        tasks.get("cas-bq01").unwrap().status,
-        TaskStatus::Closed,
-        "{pending}"
-    );
-    // Seed the trusted persisted reviewer verdict at the store seam. Existing
-    // qa_record tests separately cover its full evidence-bundle validation.
-    cas_store::claim_qa_pass(
-        &root,
-        "cas-bq01",
-        "independent-reviewer",
-        chrono::Utc::now(),
-    )
-    .unwrap();
-    cas_store::resolve_qa_pass(
-        &root,
-        "cas-bq01",
-        "independent-reviewer",
-        cas::types::QaVerdict::Approved,
-        "Explicit delivery walk passed",
-        None,
-        fx.ledger.to_str().unwrap(),
-        chrono::Utc::now(),
-    )
-    .unwrap();
-    git(&fx.repo, &["branch", "-f", "main", &fx.staging]);
-    let closed = fx.close("cas-bq01").await;
-    assert_eq!(
-        tasks.get("cas-bq01").unwrap().status,
-        TaskStatus::Closed,
-        "{closed}"
-    );
-    assert!(
-        cas_store::list_qa_batch_receipts(&root, "batch-project")
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[tokio::test]
@@ -673,45 +573,31 @@ impl Fx {
 
 #[tokio::test]
 async fn reviewed_delivery_with_legacy_producer_ledger_closes_cas_dd03() {
-    for batch in [true, false] {
-        let mut env = TestEnvGuard::temp_home();
-        let fx = fixture_with(&mut env, &["cas-bq01"], &[]);
-        fx.unmerge();
-        let root = fx.repo.join(".cas");
-        let tasks = open_task_store(&root).unwrap();
-        let parked = fx.close("cas-bq01").await;
-        assert_eq!(tasks.get("cas-bq01").unwrap().status, TaskStatus::AwaitingMerge, "{parked}");
-        git(&fx.repo, &["branch", "-f", "main", &fx.staging]);
+    let mut env = TestEnvGuard::temp_home();
+    let fx = fixture_with(&mut env, &["cas-bq01"], &[]);
+    fx.unmerge();
+    let root = fx.repo.join(".cas");
+    let tasks = open_task_store(&root).unwrap();
+    let parked = fx.close("cas-bq01").await;
+    assert_eq!(tasks.get("cas-bq01").unwrap().status, TaskStatus::AwaitingMerge, "{parked}");
+    git(&fx.repo, &["branch", "-f", "main", &fx.staging]);
 
-        // Shipped producer evidence predates today's matrix grammar. The
-        // reviewer's canonical ledger is a separate, published artifact.
-        let config = cas::config::Config::load(&root).unwrap();
-        let base = cas::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
-        let producer = cas::config::factory_task_artifact_dirs(&root, &base, "cas-bq01")[0].join("LEDGER.md");
-        std::fs::create_dir_all(producer.parent().unwrap()).unwrap();
-        std::fs::write(&producer, "# QA\n2 PASS, 0 FAIL\nold walkthrough NOT EXERCISED\n").unwrap();
-        let legacy = std::fs::read(&producer).unwrap();
-        let uncovered = fx.close("cas-bq01").await;
-        assert!(uncovered.contains("QA LEDGER REJECTED"), "{uncovered}");
-        assert_ne!(tasks.get("cas-bq01").unwrap().status, TaskStatus::Closed);
+    // Shipped producer evidence predates today's matrix grammar. The
+    // reviewer's canonical ledger is a separate, published artifact.
+    let config = cas::config::Config::load(&root).unwrap();
+    let base = cas::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
+    let producer = cas::config::factory_task_artifact_dirs(&root, &base, "cas-bq01")[0].join("LEDGER.md");
+    std::fs::create_dir_all(producer.parent().unwrap()).unwrap();
+    std::fs::write(&producer, "# QA\n2 PASS, 0 FAIL\nold walkthrough NOT EXERCISED\n").unwrap();
+    let legacy = std::fs::read(&producer).unwrap();
+    let uncovered = fx.close("cas-bq01").await;
+    assert!(uncovered.contains("QA LEDGER REJECTED"), "{uncovered}");
+    assert_ne!(tasks.get("cas-bq01").unwrap().status, TaskStatus::Closed);
 
-        if batch {
-            fx.record().await;
-        } else {
-            let request = serde_json::from_value(serde_json::json!({
-                "action":"qa_request", "task_id":"cas-bq01", "summary":"Review shipped delivery"
-            })).unwrap();
-            fx.supervisor.verification(Parameters(request)).await.unwrap();
-            cas_store::claim_qa_pass(&root, "cas-bq01", "independent-reviewer", chrono::Utc::now()).unwrap();
-            cas_store::resolve_qa_pass(
-                &root, "cas-bq01", "independent-reviewer", cas::types::QaVerdict::Approved,
-                "Reviewed shipped delivery", None, fx.ledger.to_str().unwrap(), chrono::Utc::now(),
-            ).unwrap();
-        }
-        let closed = fx.close("cas-bq01").await;
-        assert_eq!(tasks.get("cas-bq01").unwrap().status, TaskStatus::Closed, "batch={batch}: {closed}");
-        assert_eq!(std::fs::read(&producer).unwrap(), legacy, "close must preserve historical producer evidence");
-    }
+    fx.record().await;
+    let closed = fx.close("cas-bq01").await;
+    assert_eq!(tasks.get("cas-bq01").unwrap().status, TaskStatus::Closed, "{closed}");
+    assert_eq!(std::fs::read(&producer).unwrap(), legacy, "close must preserve historical producer evidence");
 }
 
 #[tokio::test]
@@ -1184,76 +1070,6 @@ async fn batch_qa_changed_ledger_and_advanced_anchor_cannot_reuse_receipt_cas_d6
             .unwrap()
             .is_empty()
     );
-}
-
-#[tokio::test]
-async fn batch_qa_explicit_request_remains_available_cas_d697() {
-    let mut env = TestEnvGuard::temp_home();
-    let fx = fixture_with(&mut env, &["cas-bq01", "cas-bq02", "cas-bq03"], &[]);
-    fx.unmerge();
-    let park = fx.close("cas-bq03").await;
-    assert_eq!(
-        open_task_store(&fx.repo.join(".cas"))
-            .unwrap()
-            .get("cas-bq03")
-            .unwrap()
-            .status,
-        TaskStatus::AwaitingMerge,
-        "{park}"
-    );
-    let req: VerificationRequest = serde_json::from_value(serde_json::json!({
-        "action":"qa_request", "task_id":"cas-bq03", "summary":"Explicitly walk this change before merge"
-    })).unwrap();
-    let requested = fx.supervisor.verification(Parameters(req)).await.unwrap();
-    let passes = cas_store::list_qa_passes(&fx.repo.join(".cas"), "cas-bq03").unwrap();
-    assert_eq!(passes.len(), 1, "{}", extract_text(requested));
-    assert_eq!(passes[0].bound_head, fx.staging);
-    assert!(
-        cas::qa_pass::merge_gate(
-            &open_task_store(&fx.repo.join(".cas"))
-                .unwrap()
-                .get("cas-bq03")
-                .unwrap(),
-            &cas::config::Config::load(&fx.repo.join(".cas"))
-                .unwrap()
-                .qa(),
-            &passes,
-            &fx.staging
-        )
-        .is_err()
-    );
-    let root = fx.repo.join(".cas");
-    let tasks = open_task_store(&root).unwrap();
-    // Moving a pending explicit review, and correcting a rejection, both owe
-    // the next round even though ordinary batch parks open none.
-    for (index, rejected) in [false, true].into_iter().enumerate() {
-        if rejected {
-            cas_store::claim_qa_pass(&root, "cas-bq03", "independent-reviewer", chrono::Utc::now()).unwrap();
-            cas_store::resolve_qa_pass(&root, "cas-bq03", "independent-reviewer",
-                cas::types::QaVerdict::Rejected, "Spacing still needs correction", None,
-                fx.ledger.to_str().unwrap(), chrono::Utc::now()).unwrap();
-        }
-        let mut task = tasks.get("cas-bq03").unwrap();
-        task.status = TaskStatus::InProgress;
-        tasks.update(&task).unwrap();
-        std::fs::write(fx.repo.join(fx.delivery_file("cas-bq03")), format!("body{{gap:{}px}}\n", 9 + index)).unwrap();
-        git(&fx.repo, &["add", &fx.delivery_file("cas-bq03")]);
-        git(&fx.repo, &["commit", "-qm", "fix(cas-bq03): correct spacing"]);
-        let head = git(&fx.repo, &["rev-parse", "HEAD"]);
-        // Fx::close sends the stored delivery anchor as commit_receipt.
-        task.deliverables.factory_branch_anchor = Some(head.clone());
-        tasks.update(&task).unwrap();
-        let parked = fx.close("cas-bq03").await;
-        let passes = cas_store::list_qa_passes(&root, "cas-bq03").unwrap();
-        assert_eq!(passes.len(), index + 2, "rejected={rejected}: {parked}");
-        // A moved pending review keeps its rejection-based round number;
-        // the active pass, not the largest ordinal, identifies the successor.
-        let latest = passes.iter().find(|pass| pass.state == cas_types::QaPassState::Pending)
-            .expect("re-park must leave a pending review");
-        assert_eq!(latest.bound_head, head, "rejected={rejected}: {parked}");
-        assert_eq!(latest.state, cas_types::QaPassState::Pending, "rejected={rejected}: {parked}");
-    }
-
 }
 
 #[tokio::test]

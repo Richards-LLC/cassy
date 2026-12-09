@@ -1074,13 +1074,6 @@ impl Config {
                 };
                 self.qa.get_or_insert_with(QaConfig::default).visual_gate = gate;
             }
-            "qa.independent_pass" => {
-                let qa = self.qa.get_or_insert_with(QaConfig::default);
-                qa.independent_pass = value
-                    .trim()
-                    .parse()
-                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
-            }
             "qa.evidence_gate" => {
                 let qa = self.qa.get_or_insert_with(QaConfig::default);
                 qa.evidence_gate = value
@@ -1545,6 +1538,14 @@ impl Config {
                     .verification
                     .get_or_insert_with(VerificationConfig::default);
                 verification.model = value.to_string();
+            }
+            "verification.carry_target_catch_up" => {
+                let verification = self
+                    .verification
+                    .get_or_insert_with(VerificationConfig::default);
+                verification.carry_target_catch_up = value
+                    .parse()
+                    .map_err(|_| MemError::Parse(format!("Invalid boolean value: {value}")))?;
             }
             "verification.force_bypass_allowed" => {
                 let verification = self

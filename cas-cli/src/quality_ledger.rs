@@ -27,6 +27,77 @@ pub(crate) const RELEASE_WALK_CHECK: &str = "release_walk";
 /// Check id of a delivery PR's merge-queue result.
 pub(crate) const MERGE_QUEUE_CHECK: &str = "merge_queue";
 
+const INHERITED_VERDICT: &str = "verifier_approval_inherited";
+const INHERITED_APPROVAL_MERGE: &str = "inherited_approval_merge";
+const MAIN_BREAKAGE_AFTER_INHERITANCE: &str = "main_breakage_after_inherited_approval";
+
+pub(crate) fn inherited_verdict(root: &Path, task: &str, verdict: &str, candidate: &str) {
+    check_run(root, Check {
+        natural_key: format!("{INHERITED_VERDICT}|{verdict}|{candidate}"),
+        check_id: INHERITED_VERDICT,
+        stage: CheckStage::Verifier,
+        outcome: CheckOutcome::Pass,
+        task_id: Some(task),
+        sha: Some(candidate),
+        minutes: None,
+        link: None,
+        actor: None,
+    });
+}
+
+pub(crate) fn inherited_verdict_landed(root: &Path, task: &str, verdict: &str, landed: &str) {
+    check_run(root, Check {
+        natural_key: format!("{INHERITED_APPROVAL_MERGE}|{verdict}|{landed}"),
+        check_id: INHERITED_APPROVAL_MERGE,
+        stage: CheckStage::Lane,
+        outcome: CheckOutcome::Pass,
+        task_id: Some(task),
+        sha: Some(landed),
+        minutes: None,
+        link: None,
+        actor: None,
+    });
+}
+
+// Time and ancestry correlate the red run with landed deliveries for the audit.
+pub(crate) fn main_breakage_after_inheritance(
+    root: &Path,
+    repo: &Path,
+    failed_sha: &str,
+    run_id: u64,
+    run_url: &str,
+    at: DateTime<Utc>,
+) {
+    let rows = cas_store::quality_checks_between(root, INHERITED_APPROVAL_MERGE, at - Duration::hours(24), at);
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "could not correlate main CI failure with inherited approvals");
+            return;
+        }
+    };
+    let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    for row in rows {
+        let QualityPayload::CheckRun { sha: Some(landed), .. } = row.payload else { continue };
+        if landed != failed_sha && !git.is_ancestor(&landed, failed_sha) { continue; }
+        let mut event = NewQualityEvent::new(
+            format!("{MAIN_BREAKAGE_AFTER_INHERITANCE}|{}|{run_id}", row.id),
+            QualityPayload::CheckRun {
+                check_id: MAIN_BREAKAGE_AFTER_INHERITANCE.into(),
+                review: None,
+                stage: CheckStage::Lane,
+                outcome: CheckOutcome::Fail,
+                sha: Some(failed_sha.into()),
+                minutes: None,
+            },
+        );
+        event.occurred_at = at;
+        event.task_id = row.task_id;
+        event.link = Some(run_url.into());
+        emit(root, &event);
+    }
+}
+
 #[derive(serde::Deserialize)]
 pub(crate) struct QueueEjection {
     pub task_id: String,

@@ -1333,10 +1333,28 @@ fn describe_branch_ci_lookup(branch: &str, lookup: &BranchCiLookup) -> String {
             "gh endpoint queried: GET",
             "gh endpoint not queried: delivery Git inspection failed; intended GET",
         ),
-        None => receipt.replace(
-            "gh endpoint queried: GET",
-            "gh endpoint unavailable: repository unresolved; intended GET",
-        ),
+        None => match rate_limited_lookup(&lookup.state) {
+            Some(reason) => receipt.replace(
+                "gh endpoint queried: GET",
+                &format!("gh endpoint deferred: {reason}; intended GET"),
+            ),
+            None => receipt.replace(
+                "gh endpoint queried: GET",
+                "gh endpoint unavailable: repository unresolved; intended GET",
+            ),
+        },
+    }
+}
+
+/// The rate-limit refusal that stopped the repository lookup, if one did.
+fn rate_limited_lookup(state: &BranchCiState) -> Option<&str> {
+    match state {
+        BranchCiState::Unknown { reason, .. } | BranchCiState::CodeValidationUnconfirmed { reason, .. }
+            if crate::gh_budget::names_rate_limit(reason) =>
+        {
+            Some(reason)
+        }
+        _ => None,
     }
 }
 
@@ -4405,7 +4423,7 @@ impl CasCore {
 
     /// Recover a retired delivery through task and supervisor authority.
     /// Local deliveries use their local ref; pushed branches are materialized
-    /// for the existing CI/QA gates without overwriting divergent local refs.
+    /// for the existing CI gates without overwriting divergent local refs.
     fn prepare_remote_merge_source(
         &self,
         manager: &crate::worktree::WorktreeManager,
@@ -4480,7 +4498,7 @@ impl CasCore {
                 return Err(refuse(format!("local delivery branch {branch} is missing")));
             }
             // The ordinary parked-source guard validates this local ref and
-            // anchor after independent QA; recovery grants no merge verdict.
+            // anchor before the merge; recovery grants no merge verdict.
             return Ok(Some(RemoteMergeSource {
                 assignee,
                 branch: branch.into(),
@@ -4604,7 +4622,7 @@ impl CasCore {
     /// Remote-only deliveries require an explicit task with a parked branch
     /// and exact anchor; a task with no WorkTarget still needs `allow_trunk`
     /// for its trunk destination. A registered supervisor may name that
-    /// pushed branch or its full SHA; the normal QA/CI and receipt path remains
+    /// pushed branch or its full SHA; the normal CI and receipt path remains
     /// in force, without registering the peer worker or cleaning its checkout.
     ///
     /// `cleanup` (cas-369f) is independent of `force`:
@@ -4803,30 +4821,6 @@ impl CasCore {
             })?,
         };
 
-        // A pending QA round is the primary merge refusal, even when a
-        // worker-only request cannot infer a parked task (for example, the
-        // task was reopened while the round is still pending). Resolve that
-        // gate before parked-delivery inference can return AMBIGUOUS.
-        if task_id.is_none() {
-            let branch = system_a
-                .as_ref()
-                .map(|worktree| worktree.branch.clone())
-                .unwrap_or_else(|| system_b_merge_source(id, None).1);
-            if branch.starts_with("factory/") {
-                let cwd = cas_root.parent().unwrap_or(&cas_root);
-                // gate[G-94 merge-admission as-of]: Pending or unreviewed QA round on branch
-                if let Some(refusal) =
-                    crate::qa_pass::worktree_branch_merge_refusal(&cas_root, cwd, &branch)
-                {
-                    return Err(McpError {
-                        code: ErrorCode::INVALID_PARAMS,
-                        message: Cow::from(crate::gates::tag("G-94", refusal)),
-                        data: None,
-                    });
-                }
-            }
-        }
-
         // A worker-only request must bind one parked task before repository,
         // target, source and containment resolution. A stale lane is not a
         // delivery receipt. Tracked System-A epic worktrees remain explicit.
@@ -5007,33 +5001,6 @@ impl CasCore {
             None
         };
 
-        // cas-619f: a user-facing delivery merges only after an independent
-        // QA round (reviewed by someone other than the implementer) passed
-        // or was waived for the exact tip being merged.
-        if let Some(task_id) = task_id
-            && let Some(refusal) = self.independent_qa_merge_refusal(
-                task_id, task_source.as_ref().map(|source| source.branch.as_str()).unwrap_or(id), &cwd,
-            )
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
-        // A factory branch is already unambiguous without task_id. Guard it
-        // before worktree lookup, including when the source was cleaned up.
-        if task_id.is_none()
-            && id.starts_with("factory/")
-            && let Some(refusal) = crate::qa_pass::branch_merge_refusal(&cas_root, &cwd, id)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
-
         let (mut worktree, is_system_b, source_worktree_live, target_reason, trunk_fallback) =
             match system_a.filter(|_| remote_source.is_none()) {
                 Some(mut wt) => {
@@ -5173,19 +5140,6 @@ impl CasCore {
             && let Ok(actor) = self.get_agent_id()
             && let Err(error) = crate::qa_post_release::arm_on_merge(&cas_root,epic,&actor)
         { tracing::warn!(%error,epic=%epic.id,"could not arm post-release fallback at merge request"); }
-
-        // GH #1024: callers commonly omit task_id. Resolve the worktree first,
-        // then bind its actual branch to any open QA round before Git can merge.
-        if task_id.is_none()
-            && let Some(refusal) =
-                crate::qa_pass::branch_merge_refusal(&cas_root, &cwd, &worktree.branch)
-        {
-            return Err(McpError {
-                code: ErrorCode::INVALID_PARAMS,
-                message: Cow::from(crate::gates::tag("G-94", refusal)),
-                data: None,
-            });
-        }
 
         // cas-7ce6: a stacked worker moves its branch on to the next task, so
         // the branch tip is not the parked task's reviewed SHA. Merge the
@@ -5475,7 +5429,18 @@ impl CasCore {
         let branch_ci_state = branch_ci_lookup.state;
         // cas-fd0a: CI state alone admits the merge; the daemon's red-epic
         // integration gate (cas-6f48) is retired with the rolling sweep.
-        if let Err(message) = admit_branch_ci(&branch_ci_state) {
+        let branch_ci_admission = admit_branch_ci(&branch_ci_state).and_then(|()| {
+            if let Some(approval) = premerge_approval.as_ref().filter(|approval| approval.target_catch_up)
+                && !matches!(&branch_ci_state, BranchCiState::Green { sha, .. } if sha == &approval.candidate.source_sha)
+            {
+                return Err(crate::gates::tag("G-108", format!(
+                    "CODE CI REQUIRED: inherited approval needs green lane CI at {}. No merge was attempted.",
+                    approval.candidate.source_sha,
+                )));
+            }
+            Ok(())
+        });
+        if let Err(message) = branch_ci_admission {
             crate::quality_ledger::check_run(&cas_root, crate::quality_ledger::Check {
                 natural_key: format!(
                     "merge_gate|{}|{}|refused",
@@ -5823,8 +5788,9 @@ impl CasCore {
             {
                 tracing::warn!(target = %worktree.parent_branch, "GitHub repository unresolved; merge refused before any local merge");
                 return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-111", format!(
-                    "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} (GitHub repository unresolved); no merge was attempted, retry worktree_merge. Local target and source retained.",
+                    "{ci_prefix}PROTECTED_DEFAULT_BRANCH_REQUIRES_PR: merge queue state unknown for {} ({}); no merge was attempted, retry worktree_merge. Local target and source retained.",
                     worktree.parent_branch,
+                    rate_limited_lookup(&branch_ci_state).unwrap_or("GitHub repository unresolved"),
                 ))));
             }
             if default_target
@@ -7550,6 +7516,13 @@ mod tests {
         assert!(receipt.contains(&format!("CI SHA: {tip}")), "{receipt}");
         assert!(receipt.contains("CI state unknown"), "{receipt}");
         assert!(!receipt.contains("code validation not confirmed"), "{receipt}");
+        let gh = docs.path().join("gh-quota");
+        crate::test_paths::warm_stub(&gh, "#!/bin/sh\necho 'GitHub API quota exhausted until 4:08 PM ET (graphql quota): not sent; Cassy retries after the reset' >&2\nexit 75\n");
+        env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+        let lookup = super::lookup_branch_ci("factory/ci-fixture", "main", docs.path());
+        let receipt = super::describe_branch_ci_lookup("factory/ci-fixture", &lookup);
+        assert!(receipt.contains("gh endpoint deferred: canonical GitHub repository lookup for origin acme/cas: GitHub API quota exhausted until 4:08 PM ET"), "{receipt}");
+        assert!(!receipt.contains("repository unresolved"), "{receipt}");
     }
 
     #[test]
@@ -8759,7 +8732,7 @@ mod cas_6b42_peer_delivery_tests {
         let root = crate::store::init_cas_dir(&repo).unwrap();
         env.set("CAS_ROOT", &root);
         std::fs::write(root.join("config.toml"),
-            "[project]\ncanonical_id='parked-peer-merge'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+            "[project]\ncanonical_id='parked-peer-merge'\n[verification]\nenabled=false\n",
         ).unwrap();
         let server = MockServer::start().await;
         crate::cloud::CloudConfig {
@@ -9269,7 +9242,7 @@ mod cas_6b42_peer_delivery_tests {
         env.set("CAS_ROOT", &cas_dir);
         std::fs::write(
             cas_dir.join("config.toml"),
-            "[project]\ncanonical_id='cas-src'\n[verification]\nenabled=false\n[qa]\nindependent_pass=false\n",
+            "[project]\ncanonical_id='cas-src'\n[verification]\nenabled=false\n",
         ).unwrap();
         let agents = crate::store::open_agent_store(&cas_dir).unwrap();
         agents.register(&cas_types::Agent::new_with_role(

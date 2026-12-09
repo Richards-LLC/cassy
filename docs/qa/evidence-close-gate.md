@@ -138,14 +138,10 @@ another check or requiring a SHA.
 
 ## 1. Eligibility (shared with cas-619f)
 
-The gate uses the same predicate as the independent QA pass, so a delivery
-is either user-facing for both gates or for neither. cas-619f's
-`qa_pass::delivery_eligibility` currently returns early on
-`qa.independent_pass`. I will split that function: a flag-free
-`user_facing_reasons(task, qa, changed_paths, journeys)`, which both gates
-call, and the two thin wrappers `delivery_eligibility` (the independent pass)
-and `evidence_eligibility` (this gate). I'm coordinating this with
-zealous-cheetah-52.
+The gate uses `qa_pass::user_facing_reasons(task, qa, changed_paths, journeys)`,
+a flag-free predicate. The per-task independent QA pass that once shared it is
+retired ([independent-qa-pass.md](independent-qa-pass.md)), so this gate no
+longer shares the predicate with a second gate.
 
 Shared rules, unchanged from cas-619f:
 

@@ -382,6 +382,8 @@ pub(crate) struct CiRun {
     #[serde(default)]
     pub created_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
     pub name: String,
     pub head_branch: String,
     pub head_sha: String,
@@ -1865,6 +1867,17 @@ pub(crate) fn read_github(
         .unwrap_or_default();
     let mut watched = watched_branches.clone();
     watched.extend(lanes.iter().filter_map(|task| task.deliverables.parked_branch.clone()));
+    // Include completed main failures even if a newer run already superseded their wake.
+    for run in transport.completed_runs()? {
+        if run.head_branch == "main" && run.event == "push" && is_branch_ci_verdict(&run)
+            && run.conclusion.as_deref() == Some("failure")
+            && let Some(finished_at) = run.updated_at
+        {
+            crate::quality_ledger::main_breakage_after_inheritance(
+                cas_dir, project, &run.head_sha, run.id, &run.html_url, finished_at,
+            );
+        }
+    }
     let failures = mark_merged_failures(project, collect_failures(&transport, &watched)?);
     for failure in &failures {
         let matching: Vec<_> = lanes.iter().filter(|task|
@@ -2943,6 +2956,7 @@ mod tests {
             run_attempt: 1,
             workflow_id: None,
             created_at: None,
+            updated_at: None,
             name: "CI".to_string(),
             head_branch: branch.to_string(),
             head_sha: head_sha.to_string(),

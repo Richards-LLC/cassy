@@ -1,27 +1,16 @@
-//! cas-2ee2 (GH #1023 finding 3): the independent QA gate on the GitHub side.
+//! GitHub-side merge guards and the opt-in QA commit status.
 //!
-//! `worktree_merge` and a supervisor's raw `git merge factory/<w>` already
-//! wait for a passed or waived round. A pull request merged on GitHub skipped
-//! both: `gh pr merge 2546` names a PR number, not a factory branch, so the
-//! pre-tool guard never recognised it (cas-a6cf merged to staging before its
-//! QA dispatch was read). This module closes that path twice:
-//!
-//! 1. **Agent side (always on).** [`github_merge_refusal`] recognises
-//!    `gh pr merge`, a `PUT …/pulls/<n>/merge` through `gh api` or `curl`,
-//!    and the GraphQL merge mutations. It maps the PR to its delivery through
-//!    the recorded `delivery_pr_number` or a bounded `gh pr view`, then applies
-//!    the same [`merge_gate`] at the PR's head commit. Raw `gh pr merge`
-//!    commands additionally refuse observed pending/failed PR-head checks,
-//!    independently of QA settings and GitHub branch protection. A raw merge
-//!    into the production branch also needs the exact-candidate batch-QA
-//!    receipt for the PR's current base and head, with the head pinned
-//!    (cas-fbe2, code G-173).
+//! 1. **Agent side (always on).** [`github_merge_refusal`] recognises the
+//!    `gh` PR merge command, a `PUT …/pulls/<n>/merge` through `gh api` or
+//!    `curl`, and the GraphQL merge mutations. A raw PR merge refuses observed
+//!    pending/failed PR-head checks, independently of GitHub branch
+//!    protection. A raw merge into the production branch also needs the
+//!    exact-candidate batch-QA receipt for the PR's current base and head,
+//!    with the head pinned (cas-fbe2, code G-173).
 //! 2. **Repository side (opt-in, `qa.github_status`).** Cassy publishes the
-//!    commit status [`QA_STATUS_CONTEXT`] on every delivered head: pending
-//!    while a round is open, success once it passes or is waived (or when the
-//!    delivery needs no independent QA), failure on a rejection or timeout.
-//!    With that context required by branch protection, a merge from the web UI
-//!    or any other client is held to the same verdict. Setup:
+//!    commit status [`QA_STATUS_CONTEXT`] on the head a recorded QA round
+//!    covers: pending while the round is open, success once it passes or is
+//!    waived, failure on a rejection or timeout. Setup:
 //!    `docs/qa/independent-qa-pass.md` ("GitHub required check").
 
 use std::io::Read;
@@ -29,10 +18,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use cas_types::{QaPass, QaPassState, Task, TaskStatus};
+use cas_types::{QaPass, QaPassState, Task};
 
-use super::{branch_binds_task, gate_applies, merge_gate};
-use crate::config::QaConfig;
 use crate::hooks::handlers::handlers_events::{shell_command_invocations, shell_heredocs};
 
 /// Commit status context branch protection requires.
@@ -697,14 +684,9 @@ fn production_candidate_refusal(cas_root: &Path, cwd: &Path, merge: &GithubMerge
     None
 }
 
-/// Pre-tool guard for raw GitHub merges, for every role: the refusal when a
-/// merge would integrate a QA-bound delivery whose PR head has no passed or
-/// waived round. Raw PR merge commands also read current-head CI, even when
-/// independent QA is disabled; API merges retain their existing QA policy.
-/// A production-branch merge also needs its exact-candidate receipt
-/// ([`production_candidate_refusal`]) whatever the QA settings. Unreadable Cassy state
-/// fails open to the close backstop, like the git guard; a PR that cannot be mapped
-/// while a round is open fails closed.
+/// Pre-tool guard for raw GitHub merges, for every role: the refusal when the
+/// PR's current head has no green CI, and, for a production-branch merge, when
+/// the exact-candidate receipt ([`production_candidate_refusal`]) is missing.
 pub fn github_merge_refusal(cas_root: &Path, cwd: &Path, command: &str) -> Option<String> {
     let merges = github_merges_in(command);
     if merges.is_empty() {
@@ -721,185 +703,7 @@ pub fn github_merge_refusal(cas_root: &Path, cwd: &Path, command: &str) -> Optio
             None => production,
         });
     }
-    if let Some(refusal) = ci {
-        return Some(refusal);
-    }
-    let config = crate::config::Config::load(cas_root).ok()?;
-    let qa = config.qa();
-    if !qa.independent_pass {
-        return None;
-    }
-    let tasks = crate::store::open_task_store(cas_root)
-        .ok()?
-        .list(None)
-        .ok()?;
-    let gated: Vec<(Task, Vec<QaPass>)> = tasks
-        .into_iter()
-        .filter(|task| task.status != TaskStatus::Closed)
-        .filter_map(|task| {
-            let passes = cas_store::list_qa_passes(cas_root, &task.id).unwrap_or_default();
-            gate_applies(&task, &qa, &passes).then_some((task, passes))
-        })
-        .collect();
-    if gated.is_empty() {
-        return None;
-    }
-    // cas-0169: a round belongs to the repository its delivery lives in. A
-    // task whose repository has no GitHub origin stays in scope (fail closed).
-    let task_slugs: Vec<Option<String>> = gated
-        .iter()
-        .map(|(task, _)| task_origin_slug(cas_root, task))
-        .collect();
-    merges
-        .iter()
-        .find_map(|merge| {
-            let target = merge_target_slug(cwd, merge);
-            let scoped: Vec<(Task, Vec<QaPass>)> = gated
-                .iter()
-                .zip(&task_slugs)
-                .filter(|(_, slug)| repository_in_scope(target.as_deref(), slug.as_deref()))
-                .map(|(entry, _)| entry.clone())
-                .collect();
-            if scoped.is_empty() {
-                return None;
-            }
-            refusal_for_merge(cas_root, cwd, &qa, &scoped, merge)
-        })
-        .map(|refusal| format!("🚫 {refusal}"))
-}
-
-fn refusal_for_merge(
-    cas_root: &Path,
-    cwd: &Path,
-    qa: &QaConfig,
-    gated: &[(Task, Vec<QaPass>)],
-    merge: &GithubMerge,
-) -> Option<String> {
-    let repo = merge.repo.as_deref();
-    let (pr_number, lookup) = match &merge.selector {
-        MergeSelector::Unresolvable(why) => (None, Err((*why).to_string())),
-        MergeSelector::Number(number) => (
-            Some(*number),
-            gh_pr_head(cwd, repo, Some(&number.to_string())),
-        ),
-        MergeSelector::Branch(branch) => (None, gh_pr_head(cwd, repo, Some(branch))),
-        MergeSelector::CurrentBranch => (None, gh_pr_head(cwd, repo, None)),
-    };
-    let (resolved, lookup_error) = match lookup {
-        Ok(head) => (Some(head), None),
-        Err(error) => (None, Some(error)),
-    };
-    let head_branch = resolved
-        .as_ref()
-        .map(|head| head.branch.clone())
-        .or_else(|| match &merge.selector {
-            MergeSelector::Branch(branch) => Some(branch.clone()),
-            MergeSelector::CurrentBranch => git_output(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]),
-            _ => None,
-        });
-    let head_sha = merge
-        .match_head
-        .clone()
-        .or_else(|| resolved.as_ref().map(|head| head.sha.clone()));
-    let bound: Vec<&(Task, Vec<QaPass>)> = gated
-        .iter()
-        .filter(|(task, passes)| {
-            pr_number.is_some_and(|number| task.deliverables.delivery_pr_number == Some(number))
-                || head_branch.as_deref().is_some_and(|branch| {
-                    branch_binds_task(
-                        task,
-                        qa,
-                        passes,
-                        branch,
-                        &super::delivery_implementer(cas_root, task),
-                    )
-                })
-        })
-        .collect();
-
-    if bound.is_empty() {
-        if head_branch.is_some() {
-            // The PR is known and no recorded QA round binds its branch.
-            return None;
-        }
-        let open: Vec<String> = gated
-            .iter()
-            .filter_map(|(task, passes)| {
-                let latest = passes.iter().find(|pass| !pass.is_withdrawn())?;
-                (!latest.state.satisfies_gate()).then(|| {
-                    format!(
-                        "{} (round {} {}, pass {})",
-                        task.id, latest.round, latest.state, latest.id
-                    )
-                })
-            })
-            .collect();
-        if open.is_empty() {
-            return None;
-        }
-        if let MergeSelector::Unresolvable(why) = &merge.selector {
-            return Some(format!(
-                "INDEPENDENT QA REQUIRED: Cassy cannot tell which delivery `{}` merges ({why}), \
-                 and independent QA is still open for {}. Wait for the verdict, name the PR by number \
-                 or branch, or check with `{prefix}verification action=qa_status task_id=<task>`.",
-                merge.statement,
-                open.join(", "),
-                prefix = crate::mcp::tools::core::guidance::supervisor_prefix(),
-            ));
-        }
-        // cas-0169: the lookup failed, so nothing ties this PR to any open
-        // round. Name the failure; listing the open rounds would blame tasks
-        // the PR may have nothing to do with.
-        let failure = lookup_error
-            .as_deref()
-            .unwrap_or("no head branch was returned");
-        return Some(format!(
-            "INDEPENDENT QA REQUIRED: Cassy could not look up the head of the PR `{}` merges, \
-             so it cannot rule out a delivery whose independent QA is still open \
-             ({} open round(s) in this repository). Lookup failure: {failure}. \
-             Fix the lookup and retry, or name the PR by its head branch. The hook runs `gh` \
-             in its own environment: a login that exists only inside `bash -ic` is invisible \
-             to it, so export GH_TOKEN where the hook can see it.",
-            merge.statement,
-            open.len(),
-        ));
-    }
-
-    for (task, passes) in bound {
-        let head = head_sha
-            .clone()
-            .or_else(|| {
-                head_branch
-                    .as_deref()
-                    .and_then(|branch| {
-                        super::pushed_branch_tip(cwd, branch)
-                            .or_else(|| git_output(cwd, &["rev-parse", "--verify", branch]))
-                    })
-            })
-            .or_else(|| {
-                let implementer = super::delivery_implementer(cas_root, task);
-                let branch = super::delivery_branch(task, passes, &implementer, |candidate| {
-                    super::branch_tip(cwd, candidate).is_some()
-                        || super::pushed_branch_tip(cwd, candidate).is_some()
-                });
-                super::pushed_branch_tip(cwd, &branch)
-                    .or_else(|| git_output(cwd, &["rev-parse", "--verify", &branch]))
-            });
-        let refusal = match head {
-            Some(head) => merge_gate(task, qa, passes, &head).err(),
-            None => Some(format!(
-                "INDEPENDENT QA REQUIRED before {} merges, and the head of `{}` could not be resolved here.",
-                task.id, merge.statement
-            )),
-        };
-        if let Some(refusal) = refusal {
-            return Some(format!(
-                "{refusal} A raw GitHub merge (`gh pr merge`, the REST or GraphQL merge API) \
-                 is held to the same gate as `worktree_merge`."
-            ));
-        }
-    }
-    None
+    ci
 }
 
 /// GitHub commit status states Cassy publishes.
@@ -1018,20 +822,6 @@ pub fn publish_pass_status(cas_root: &Path, pass: &QaPass) {
     spawn_publish(repo, pass.bound_head.clone(), state, description);
 }
 
-/// A delivery that needs no independent QA still needs the required check,
-/// or its PR could never merge.
-pub fn publish_not_required(cas_root: &Path, repo: &Path, head: &str) {
-    if !github_status_enabled(cas_root) {
-        return;
-    }
-    spawn_publish(
-        repo.to_path_buf(),
-        head.to_string(),
-        QaCommitState::Success,
-        "Independent QA not required for this delivery".to_string(),
-    );
-}
-
 /// The `gh api` arguments that publish one status on an explicit repo.
 pub fn status_publish_args(
     repo: &str,
@@ -1101,21 +891,6 @@ fn spawn_publish(repo: PathBuf, sha: String, state: QaCommitState, description: 
     if let Err(error) = spawned {
         tracing::warn!(target: "cas::qa", %error, "cas-2ee2: status publisher thread not started");
     }
-}
-
-/// cas-2ee2: the hold a merge request carries while its tip has no passed or
-/// waived round, placed ahead of the worker's text so the supervisor reads
-/// the QA state before any merge guidance.
-pub fn merge_request_qa_hold(cas_root: &Path, task: &Task, head: &str) -> Option<String> {
-    let config = crate::config::Config::load(cas_root).ok()?;
-    let qa = config.qa();
-    let passes = cas_store::list_qa_passes(cas_root, &task.id).ok()?;
-    let refusal = merge_gate(task, &qa, &passes, head).err()?;
-    Some(format!(
-        "⏸ QA HOLD — not mergeable yet. {refusal} Do not merge this delivery by any path \
-         (`worktree_merge`, `git merge`, `gh pr merge`, the GitHub UI or API) until \
-         qa_status shows the round passed or waived."
-    ))
 }
 
 #[cfg(test)]

@@ -238,11 +238,7 @@ pub(super) fn slot_worktree(cas_root: &Path, path: &Path) -> Option<PathBuf> {
 pub(crate) fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str>) -> io::Result<()> {
     let cas_root = cas_root.canonicalize()?;
     let worktree = worktree.canonicalize()?;
-    let owner_dir = owner_directory(&cas_root, &worktree)?;
-    let allocator = OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(owner_dir.join("slot-allocation.lock"))?;
-    allocator.lock_exclusive()?;
+    let _allocator = lock_allocation(&cas_root, &worktree)?;
 
     let root = slot_directory(&cas_root);
     let mut available = Vec::new();
@@ -283,6 +279,48 @@ pub(crate) fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str
         .ok_or_else(|| io::Error::other("new build slot has no ownership record"))?;
     lease.record.task_id = task_id.map(str::to_owned);
     write_record(&lease.record_path, &lease.record)
+}
+
+fn lock_allocation(cas_root: &Path, worktree: &Path) -> io::Result<fs::File> {
+    let allocator = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(owner_directory(cas_root, worktree)?.join("slot-allocation.lock"))?;
+    allocator.lock_exclusive()?;
+    Ok(allocator)
+}
+
+/// Moves a predecessor's unreleased same-task slot to its successor, output intact.
+/// `Err` names what still holds it.
+pub(super) fn adopt_predecessor_slot(
+    cas_root: &Path,
+    predecessor: &Path,
+    successor: &Path,
+    task_id: &str,
+    in_use: impl Fn(&Path, &[i32]) -> bool,
+) -> io::Result<Result<(), String>> {
+    let _allocator = lock_allocation(cas_root, successor)?;
+    if super::retirement::registered_live_owner(cas_root, predecessor)? {
+        return Ok(Err("predecessor has a live registration or process group".into()));
+    }
+    let Some((slot, _)) = target_slot_records(cas_root).find(|(_, path)| read_record(path).is_ok_and(|record| {
+        !record.released && record.worktree == predecessor && record.task_id.as_deref() == Some(task_id)
+    })) else {
+        return Ok(Err("predecessor slot assignment changed".into()));
+    };
+    let target = slot_directory(cas_root).join(slot);
+    let mut lease = match open_target(cas_root, predecessor, &target, false) {
+        Ok(Some(lease)) => lease,
+        Ok(None) => return Ok(Err("predecessor slot ownership is unverified".into())),
+        Err(error) => return Ok(Err(format!("predecessor slot lease: {error}"))),
+    };
+    if in_use(&target, &[lease.fd()]) {
+        return Ok(Err("a live process uses the slot target or process evidence is unavailable".into()));
+    }
+    let tree = worktree_metadata(successor)?;
+    lease.record.worktree = successor.to_path_buf();
+    lease.record.worktree_dev = tree.dev();
+    lease.record.worktree_ino = tree.ino();
+    write_record(&lease.record_path, &lease.record).map(Ok)
 }
 
 pub(super) fn assigned_predecessor(cas_root: &Path, worktree: &Path, task_id: &str) -> Option<PathBuf> {

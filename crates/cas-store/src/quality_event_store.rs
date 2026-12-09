@@ -884,6 +884,18 @@ pub fn quality_check_samples(cas_dir:&Path,check_id:&str,limit:usize)->Result<Ve
         &[&check_id,&(limit as i64)]))
 }
 
+pub fn quality_checks_between(
+    cas_dir: &Path,
+    check_id: &str,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<QualityEvent>> {
+    with_conn(cas_dir, |conn| collect(conn, &format!(
+        "SELECT {COLUMNS} FROM quality_events WHERE kind='check_run' AND project_id=''
+         AND json_extract(payload,'$.check_id')=?1 AND occurred_at BETWEEN ?2 AND ?3"
+    ), &[&check_id, &format_time(from), &format_time(to)]))
+}
+
 /// Every event in `(from, to]`, across all synced projects, oldest first.
 pub fn quality_events_between(
     cas_dir: &Path,

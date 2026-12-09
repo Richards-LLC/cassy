@@ -92,10 +92,10 @@ pub(crate) fn run_command_at(
         return Ok(output);
     }
     let result = run_bounded(command, deadline, per_command_cap, stdin, cancelled);
-    if let Some(gh) = gh {
-        gh.finish(&result);
+    match gh {
+        Some(gh) => gh.finish(result),
+        None => result,
     }
-    result
 }
 
 fn run_bounded(

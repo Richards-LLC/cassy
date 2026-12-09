@@ -97,8 +97,8 @@ fn runs_on(on: &Value, event: &str, branch: &str) -> bool {
 
 fn branch_allowed(filter: &Value, branch: &str) -> bool {
     let (only, ignored) = (patterns(filter, "branches"), patterns(filter, "branches-ignore"));
-    // A push filtered to tags never runs for a branch.
-    if only.is_empty() && ignored.is_empty() && filter.get("tags").is_some() {
+    // A push filtered only by tags never runs for a branch.
+    if only.is_empty() && ignored.is_empty() && (filter.get("tags").is_some() || filter.get("tags-ignore").is_some()) {
         return false;
     }
     (only.is_empty() || matches_any(&only, branch)) && !matches_any(&ignored, branch)
@@ -166,11 +166,16 @@ mod tests {
     /// A repository that runs CI on a factory push (Cassy's own lane) gets no PR.
     #[test]
     fn park_opens_a_draft_pr_only_where_ci_waits_for_one_cas_0b77() {
-        let (dir, tip, gh, log) = fixture("name: CI\non:\n  pull_request:\n  push:\n    branches: [main]\n");
-        let url = open(dir.path(), &gh, "Card", "factory/w-1", &tip, "epic/cards").unwrap();
-        assert_eq!(url.as_deref(), Some("https://github.com/acme/app/pull/7"));
-        let calls = std::fs::read_to_string(&log).unwrap();
-        assert!(calls.contains("pr create --draft --repo acme/app --base epic/cards --head factory/w-1 --title Card"), "{calls}");
+        for waits_for_a_pr in [
+            "name: CI\non:\n  pull_request:\n  push:\n    branches: [main]\n",
+            "name: CI\non:\n  pull_request:\n  push:\n    tags-ignore: ['v*']\n",
+        ] {
+            let (dir, tip, gh, log) = fixture(waits_for_a_pr);
+            let url = open(dir.path(), &gh, "Card", "factory/w-1", &tip, "epic/cards").unwrap();
+            assert_eq!(url.as_deref(), Some("https://github.com/acme/app/pull/7"), "{waits_for_a_pr}");
+            let calls = std::fs::read_to_string(&log).unwrap();
+            assert!(calls.contains("pr create --draft --repo acme/app --base epic/cards --head factory/w-1 --title Card"), "{calls}");
+        }
 
         for push_triggered in [
             "name: CI\non:\n  push:\n    branches:\n      - \"factory/**\"\n",

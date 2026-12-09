@@ -42,8 +42,7 @@ pub struct DeliveryTargetLock {
     held: Option<HeldLap>,
 }
 
-/// cas-8f71: the delivery merge holding the lock, written into the lock file
-/// so a waiter can name it instead of blocking blind.
+/// The delivery merge holding the lock, recorded in the lock file while held.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LockHolder {
     pub pid: u32,
@@ -82,11 +81,10 @@ pub enum TargetLockWait {
 }
 
 /// How long a delivery merge waits for another merge of the same target
-/// before refusing with the holder's identity (cas-8f71).
+/// before refusing with the holder's identity.
 pub const DELIVERY_LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
 const DELIVERY_LOCK_POLL: Duration = Duration::from_millis(250);
 
-/// Locked passes per delivery in this process: the lap count (cas-8f71).
 fn laps() -> &'static Mutex<HashMap<String, u32>> {
     static LAPS: std::sync::OnceLock<Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
     LAPS.get_or_init(Default::default)
@@ -95,7 +93,6 @@ fn laps() -> &'static Mutex<HashMap<String, u32>> {
 impl Drop for DeliveryTargetLock {
     fn drop(&mut self) {
         if let Some(held) = &self.held {
-            // A waiter must never read this holder after release.
             let _ = self._file.set_len(0);
             tracing::info!(
                 lock_key = %self.key,
@@ -153,7 +150,6 @@ impl DeliveryTargetLock {
     }
 }
 
-/// The live holder recorded in a lock file, if any.
 fn read_holder(path: &Path) -> Option<LockHolder> {
     let mut text = String::new();
     File::open(path).ok()?.read_to_string(&mut text).ok()?;
@@ -190,7 +186,7 @@ pub fn lock_delivery_target(
     Ok(lock)
 }
 
-/// cas-8f71: acquire for one delivery merge, recording `holder` while held.
+/// Acquire for one delivery merge, recording `holder` while held.
 /// A merge of the same task already holding the lock answers at once, and any
 /// other holder is waited for at most `wait`. `on_wait` runs once, when the
 /// first attempt finds the lock held by another delivery.
@@ -229,6 +225,25 @@ pub fn lock_delivery_target_for(
             on_wait(&lock.path, current.as_ref());
         }
         std::thread::sleep(DELIVERY_LOCK_POLL.min(wait - waited));
+    }
+}
+
+/// The live holder of this target's lock when it is a merge of `task_id`.
+/// Never waits and never takes the lock while another merge holds it.
+pub fn same_delivery_holder(
+    cas_root: &Path,
+    canonical_repo: &Path,
+    target_ref: &str,
+    task_id: &str,
+) -> std::io::Result<Option<(LockHolder, PathBuf)>> {
+    let lock = open_delivery_lock(cas_root, canonical_repo, target_ref)?;
+    let Some(holder) = read_holder(&lock.path).filter(|holder| holder.task_id.as_deref() == Some(task_id)) else {
+        return Ok(None);
+    };
+    match lock._file.try_lock_exclusive() {
+        Ok(()) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(Some((holder, lock.path.clone()))),
+        Err(error) => Err(path_error(&lock.path, error)),
     }
 }
 

@@ -137,8 +137,6 @@ impl MutationResponseReceipt {
                 let path = self.path.with_file_name(format!("{id}.json"));
                 let mut status: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
                 let interrupted = !running && matches!(status["state"].as_str(), Some("preparing" | "merged"));
-                // cas-8f71: a live handler still waiting on the target lock past
-                // its bound is wedged, not progressing.
                 if running && status["state"] == "preparing"
                     && status["target_lock_wait"]["deadline"].as_str()
                         .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())

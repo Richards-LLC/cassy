@@ -314,9 +314,7 @@ pub(crate) fn merge_followup(outcome: &str) {
     }
 }
 
-/// cas-8f71: mark this merge's durable receipt as waiting on the target lock
-/// at `path` until `deadline` (`None` clears it), so a replay past the
-/// deadline reports a wedged handler instead of IN_PROGRESS.
+/// Record (or clear) this merge receipt's wait on the target lock at `path`.
 pub(crate) fn merge_target_lock_wait(
     receipt: Option<&Receipt>,
     wait: Option<(&std::path::Path, chrono::DateTime<chrono::Utc>)>,

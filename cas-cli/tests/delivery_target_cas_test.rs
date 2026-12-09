@@ -1354,10 +1354,9 @@ exit 1
     assert_eq!(receipts, 1);
 }
 
-/// cas-8f71: the daemon's post-approval merge of a delivery held the target
-/// lock while it caught up, and the supervisor's retry for that delivery sat
-/// in "preparing" behind the flock for 40+ minutes. A merge of the same
-/// delivery must answer at once, naming the holder's candidate and lock.
+/// While the daemon's merge of a delivery holds the target lock, a retry of
+/// that delivery on an advanced target answers at once, naming the holder,
+/// without regenerating its candidate first.
 #[tokio::test]
 async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lock() {
     use cas::worktree::target_lock::{LockHolder, TargetLockWait, lock_delivery_target_for};
@@ -1368,6 +1367,13 @@ async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lo
     let repo = &fixture.repo.root;
     let _dir = env.enter_dir(repo);
     let remote = repo.join(".git/test-origin.git");
+    let regenerated = repo.join(".git/regeneration-ran");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("scripts/regenerate-generated-artifacts.sh"),
+        format!("touch '{}'\nsleep 30\n", regenerated.display())).unwrap();
+    run_git(&["add", "scripts"], repo);
+    run_git(&["commit", "-m", "target advances with a slow regeneration"], repo);
+    run_git(&["push", "origin", "main"], repo);
     let before = git_stdout(&remote, &["rev-parse", "main"]);
     let canonical = cas::worktree::GitOperations::new(repo.clone()).canonical_repo_key().unwrap();
     let daemon = LockHolder {
@@ -1398,7 +1404,8 @@ async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lo
     assert_eq!(data["reason"], "delivery_merge_in_progress", "{refusal:?}");
     assert_eq!(data["holder"]["candidate"], "ec4ae4d3ed");
     assert!(data["lock_path"].as_str().unwrap().ends_with(&lock_file), "{refusal:?}");
-    assert!(elapsed < Duration::from_secs(30), "the retry waited {elapsed:?} behind the lock");
+    assert!(elapsed < Duration::from_secs(20), "the retry waited {elapsed:?} behind the lock");
+    assert!(!regenerated.exists(), "the retry regenerated its candidate before answering");
     assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), before, "the refused retry merged nothing");
 }
 

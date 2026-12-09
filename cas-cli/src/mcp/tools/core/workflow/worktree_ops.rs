@@ -795,20 +795,21 @@ pub(crate) fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
 #[track_caller]
 fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
     let mut output = fetch_branch_check_runs(sha, cwd, repo, binary);
+    let standing = STANDING_CI_READS.with(std::cell::Cell::get);
     let fetch_cancelled = || {
         let endpoint = format!("repos/{repo}/actions/runs?head_sha={sha}&status=cancelled");
         let fetch = || {
             let response = gh_api_get(&endpoint, cwd, binary);
             response.success.then_some(response.stdout).ok_or(())
         };
-        if STANDING_CI_READS.with(std::cell::Cell::get) {
+        if standing {
             crate::gh_budget::shared_read(&endpoint, crate::gh_budget::UNFINISHED_CHECK_RUNS_TTL, fetch).ok()
         } else {
             fetch().ok()
         }
     };
     if output.success
-        && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, fetch_cancelled)
+        && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, standing, fetch_cancelled)
     {
         output.stdout = checks;
     }
@@ -819,11 +820,26 @@ fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOut
 // cannot supply a verdict once GitHub confirms the workflow was cancelled.
 fn reconcile_cancelled_workflow_checks(
     checks: &[u8],
+    standing: bool,
     fetch_cancelled: impl FnOnce() -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
     let runs = response.get_mut("check_runs")?.as_array_mut()?;
     if !runs.iter().any(|run| check_run_failed(run) && check_run_workflow_id(run).is_some()) {
+        return None;
+    }
+    // A standing read already has a verdict for an ordinary failed job. Probe
+    // the parent only when a failed rollup or cancelled sibling makes it ambiguous.
+    let (latest, _) = select_latest_check_runs(runs);
+    if !latest.into_iter().filter(|run| check_run_failed(run)).any(|run| {
+        let Some(id) = check_run_workflow_id(run) else { return false };
+        !standing
+            || run.get("name").and_then(serde_json::Value::as_str).is_some_and(|name| {
+                name.rsplit_once('/').map_or(name, |(_, job)| job).trim() == "Fast Validation"
+            })
+            || runs.iter().any(|sibling| check_run_workflow_id(sibling) == Some(id)
+                && sibling.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled"))
+    }) {
         return None;
     }
     let cancelled: serde_json::Value = serde_json::from_slice(&fetch_cancelled()?).ok()?;
@@ -7856,6 +7872,9 @@ mod tests {
         assert_eq!(super::ci_refusal_reason(&pending), cas_store::DeliveryReason::CiPending);
         let refusal = admit_branch_ci(&pending).unwrap_err();
         assert!(crate::gates::codes_in(&refusal).contains(&"G-108"));
+
+        let standing = super::standing_ci_reads(|| state(&checks, cancelled));
+        assert_eq!(super::ci_refusal_reason(&standing), cas_store::DeliveryReason::CiPending);
 
         let red = state(&checks, r#"{"workflow_runs":[]}"#);
         assert_eq!(super::ci_refusal_reason(&red), cas_store::DeliveryReason::CiRed);

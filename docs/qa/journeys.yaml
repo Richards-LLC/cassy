@@ -4779,7 +4779,7 @@ journeys:
     is open and the reply box has focus'
   - An empty thread's card also leads with the project, with machine and codename beneath it
   - A 40-character machine name ellipsises in its row and never runs under the time stamp, on desktop and at 390px
-  - Jump to a supervisor by name — the command palette ("Type a command or conversation"; grouped Conversations
+  - Jump to a supervisor by name — the command palette ("Command or conversation"; grouped Conversations
     / Machines / Appearance / Advanced, the same groups with a conversation open, Advanced collapsed and holding
     only the dormant-session switch; "Dismiss all info" only when something is outstanding) filters by supervisor
     or project and opens the conversation; each "Jump to" row leads with the project, the codename first in its

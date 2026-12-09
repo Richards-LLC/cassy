@@ -2696,6 +2696,15 @@ button.chip:disabled { cursor: default; }
   .conversation-identity .conversation-host { display: flex; font-size: var(--fs-xs); white-space: nowrap; }
   .conversation-identity .host-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   #conversation-connection { flex: none; white-space: nowrap; }
+  /* At 22rem and under, 76px of text column cannot hold the name beside its state word ("c…" at 320): the word drops
+     beside the machine line and the name keeps the column to itself. fitConversationHost reads that placement. */
+  @container conversation-thread-heading (max-width: 22rem) {
+    .conversation-identity .id { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-items: center; }
+    .conversation-title-line { display: contents; }
+    .conversation-identity h1 { grid-column: 1 / -1; block-size: var(--space-6); }
+    .conversation-identity .conversation-host { grid-column: 1; }
+    #conversation-connection { grid-column: 2; grid-row: 2; block-size: auto; min-height: 0; padding: 0; font-size: calc(11.5 * var(--type-unit)); line-height: 1.5; }
+  }
   /* Phone composer: the send pill folds to its glyph; the label stays for the reader. */
   .conversation-composer { column-gap: calc(2 * var(--space-unit)); padding: var(--space-3) calc(6 * var(--space-unit)) calc(20 * var(--space-unit)); padding-bottom: max(calc(20 * var(--space-unit)), env(safe-area-inset-bottom)); }
   .conversation-composer textarea { padding: var(--space-3) calc(10 * var(--space-unit)); }

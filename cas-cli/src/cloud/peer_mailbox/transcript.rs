@@ -227,7 +227,7 @@ fn excerpt(
     let cli = crate::mcp::tools::service::factory_ops::supervisor_cli_from_agent(&agent);
     // No cwd: a Codex rollout is matched by cwd when its id does not name the
     // session, and a shared cwd is not authority to disclose that transcript.
-    let path = crate::mcp::tools::service::factory_ops::resolve_peer_transcript_path_for_account(
+    let path = crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
         None,
         session,
         cli,

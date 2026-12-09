@@ -12149,11 +12149,14 @@ pub(crate) fn resolve_transcript(
         // cas-7296 owns CAS↔OpenCode transcript mapping; invent no real path.
         cas_mux::SupervisorCli::OpenCode => TranscriptResolution::Synthesized(String::new()),
         // agy mints its own conversation id, so the Cassy session id names no
-        // transcript file. The wake gate, delivery probe and wedged detector
-        // parse Claude/Codex/Grok records and would misread agy's, so none of
-        // them resolve one; only `peer_transcript` does, through
-        // [`resolve_peer_transcript_path_for_account`].
-        cas_mux::SupervisorCli::Agy => TranscriptResolution::Synthesized(String::new()),
+        // transcript file: `base_dir` is agy's state directory and the session
+        // resolves through the conversation its hooks recorded.
+        cas_mux::SupervisorCli::Agy => base_dir
+            .and_then(|state| cas_pty::agy_transcript_in(state, session_id))
+            .map_or_else(
+                || TranscriptResolution::Synthesized(String::new()),
+                TranscriptResolution::Resolved,
+            ),
     }
 }
 
@@ -12261,8 +12264,9 @@ fn default_transcript_roots(cli: cas_mux::SupervisorCli) -> Vec<std::path::PathB
         cas_mux::SupervisorCli::Grok => default_grok_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Codex => default_codex_sessions_dir().into_iter().collect(),
         cas_mux::SupervisorCli::Claude => default_claude_projects_dirs(),
+        cas_mux::SupervisorCli::Agy => cas_pty::agy_state_dir().into_iter().collect(),
         // cas-7296 owns OpenCode transcript roots; shared SQLite is not a transcript.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => Vec::new(),
+        cas_mux::SupervisorCli::OpenCode => Vec::new(),
     }
 }
 
@@ -13137,25 +13141,6 @@ pub(crate) fn resolve_worker_transcript_path_for_account(
     ))
 }
 
-/// The transcript `peer_transcript` reads for a supervisor session. Every
-/// harness but agy resolves as [`resolve_worker_transcript_path_for_account`].
-/// agy's log is found through the session-to-conversation record its hooks
-/// keep (`cas_pty::agy_transcript_in`); it is read only here, because the
-/// daemon's other transcript consumers parse no agy records. agy has one
-/// account per host, so `account_dir` selects nothing for it.
-pub(crate) fn resolve_peer_transcript_path_for_account(
-    clone_path: Option<&str>,
-    session_id: &str,
-    cli: cas_mux::SupervisorCli,
-    account_dir: Option<&str>,
-) -> Option<std::path::PathBuf> {
-    match cli {
-        cas_mux::SupervisorCli::Agy => cas_pty::agy_state_dir()
-            .and_then(|state| cas_pty::agy_transcript_in(&state, session_id)),
-        _ => resolve_worker_transcript_path_for_account(clone_path, session_id, cli, account_dir),
-    }
-}
-
 /// Find the Codex rollout proven to contain this mirror recipient's input.
 /// A cwd match alone can belong to a different pane or a prior generation.
 /// Keep the ordinary worker/status resolver's fallback policy unchanged.
@@ -13197,7 +13182,9 @@ fn worker_status_transcript_path_for_account(
     account_dir: Option<&str>,
 ) -> Option<std::path::PathBuf> {
     match cli {
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok => {
+        cas_mux::SupervisorCli::Codex
+        | cas_mux::SupervisorCli::Grok
+        | cas_mux::SupervisorCli::Agy => {
             let cached = worker_status_cached_transcript_resolution_for_account(
                 clone_path,
                 session_id,
@@ -13215,7 +13202,7 @@ fn worker_status_transcript_path_for_account(
             None => transcript_path_fast(clone_path, session_id),
         },
         // cas-7296 owns OpenCode worker-status session mapping.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => None,
+        cas_mux::SupervisorCli::OpenCode => None,
     }
 }
 
@@ -13226,7 +13213,9 @@ fn worker_status_transcript_path_for_account(
 fn worker_status_uses_scanned_transcript(cli: cas_mux::SupervisorCli) -> bool {
     matches!(
         cli,
-        cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok
+        cas_mux::SupervisorCli::Codex
+            | cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::Agy
     )
 }
 
@@ -13539,9 +13528,11 @@ fn worker_status_path_from_resolution(
         cas_mux::SupervisorCli::Codex => worker_status_codex_path_from_resolution(resolution),
         // Keep Grok aligned with is-wedged's historical ambiguity selection.
         cas_mux::SupervisorCli::Grok => transcript_path_from_resolution(resolution),
-        cas_mux::SupervisorCli::Claude => transcript_path_from_resolution(resolution),
+        cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Agy => {
+            transcript_path_from_resolution(resolution)
+        }
         // cas-7296 owns OpenCode transcript evidence.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => None,
+        cas_mux::SupervisorCli::OpenCode => None,
     }
 }
 

@@ -19,6 +19,11 @@
 //!   per-message wake and reaction remain unobserved rather than being inferred
 //!   from an unrelated later turn.
 //!
+//! - **agy:** `transcript.jsonl` steps (see [`agy_step`]) give turn starts
+//!   (`USER_INPUT`, `SYSTEM_MESSAGE`), model output (`PLANNER_RESPONSE`) and
+//!   turn ends (a `PLANNER_RESPONSE` with no tool calls). Steps carry no
+//!   message correlation, so per-message wake and reaction stay unobserved.
+//!
 //! Codex urgent and non-urgent injections travel through different delivery
 //! paths (interrupt-then-inject versus direct injection) and have different
 //! failure modes. Observations are therefore correlated per queued prompt and
@@ -66,8 +71,8 @@ pub(crate) fn observations_after_delivery(
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
-        // agy's transcript.jsonl shape is not yet parsed: observations stay
-        // unknown rather than implying delivery or a turn.
+        // agy steps carry no message correlation (cas-ef31 owns delivery), so
+        // a per-message observation stays unknown rather than implying a turn.
         cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
     }
 }
@@ -106,9 +111,7 @@ pub(crate) fn latest_turn_observations(
         // OpenCode has no artifact transcript. Its mapped session observation
         // is resolved by factory_ops/message.rs with the CAS projection.
         cas_mux::SupervisorCli::OpenCode => HarnessObservations::default(),
-        // agy's transcript.jsonl shape is not yet parsed: observations stay
-        // unknown rather than implying delivery or a turn.
-        cas_mux::SupervisorCli::Agy => HarnessObservations::default(),
+        cas_mux::SupervisorCli::Agy => scan_agy_turns(artifact_path),
     }
 }
 
@@ -534,6 +537,83 @@ fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> Harness
         );
     });
     discard_reaction_before_wake(&mut observations);
+    observations
+}
+
+/// What one agy `transcript.jsonl` step does to the turn. A step is one record:
+/// `USER_INPUT` is a prompt, `SYSTEM_MESSAGE` a system notice that re-invokes
+/// the model (a finished background task), `PLANNER_RESPONSE` the model's output
+/// (it lists the tool calls it makes, and ends the turn when it makes none) and
+/// `GENERIC` one finished tool call. Steps carry no call ids, and a timestamp
+/// only as `created_at` in whole seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgyStep {
+    TurnStart,
+    ToolCalls(usize),
+    ToolResult,
+    TurnEnd,
+    Other,
+}
+
+pub(crate) fn agy_step(value: &Value) -> AgyStep {
+    match value.get("type").and_then(Value::as_str) {
+        Some("USER_INPUT" | "SYSTEM_MESSAGE") => AgyStep::TurnStart,
+        Some("GENERIC") => AgyStep::ToolResult,
+        Some("PLANNER_RESPONSE") => {
+            let calls = value
+                .get("tool_calls")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if calls > 0 {
+                AgyStep::ToolCalls(calls)
+            } else if value.get("status").and_then(Value::as_str) == Some("DONE") {
+                AgyStep::TurnEnd
+            } else {
+                AgyStep::Other
+            }
+        }
+        _ => AgyStep::Other,
+    }
+}
+
+pub(crate) fn agy_step_time(value: &Value) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value.get("created_at")?.as_str()?)
+        .ok()
+        .map(|at| at.with_timezone(&Utc))
+}
+
+/// The latest turn of an agy transcript. Steps are read in file order, so a
+/// new turn start drops the previous turn's reaction and completion even when
+/// both fall in the same second.
+fn scan_agy_turns(path: &Path) -> HarnessObservations {
+    let mut observations = HarnessObservations::default();
+    super::worker_liveness::tail_records(path, |value| {
+        let Some(at) = agy_step_time(value) else {
+            return;
+        };
+        let step = agy_step(value);
+        let observed = |what: &str| ArtifactObservation {
+            at,
+            evidence: format!("agy transcript {} contains {what}", path.display()),
+        };
+        match step {
+            AgyStep::TurnStart => {
+                observations = HarnessObservations {
+                    wake: Some(observed("a turn start")),
+                    ..HarnessObservations::default()
+                };
+            }
+            AgyStep::ToolCalls(_) | AgyStep::TurnEnd => {
+                if observations.wake.is_some() {
+                    observations.reaction = Some(observed("model output after the turn start"));
+                }
+                if step == AgyStep::TurnEnd {
+                    observations.completion = Some(observed("a turn end"));
+                }
+            }
+            AgyStep::ToolResult | AgyStep::Other => {}
+        }
+    });
     observations
 }
 

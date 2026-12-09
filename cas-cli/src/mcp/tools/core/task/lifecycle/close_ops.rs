@@ -7572,7 +7572,10 @@ impl CasCore {
             {
                 fetch_parent_branch_best_effort(&close_project_root, target);
             }
-            let source_integrated = is_integrated();
+            let source_integrated = is_integrated()
+                || req.commit_receipt.as_deref().zip(declared_repo_context.as_ref()).is_some_and(
+                    |(receipt, context)| receipt_is_on_target(context, receipt)
+                        && self.resolve_live_supervisor_authority().is_ok());
             if let Some(tip) = tip {
                 if !source_integrated
                     && let Some(local) = local_tip.as_deref()
@@ -7652,9 +7655,7 @@ impl CasCore {
             .zip(declared_repo_context.as_ref())
             .is_some_and(|(receipt, context)| {
                 fetch_parent_branch_best_effort(&context.repo_root, &context.target_branch);
-                resolve_task_commit_receipt_sha(&context.repo_root, receipt).is_ok_and(|sha| {
-                    commit_is_merged_into_parent(&context.repo_root, &sha, &context.target_branch)
-                })
+                receipt_is_on_target(context, receipt)
             });
         // cas-9ffa: after request_changes a retired implementer's checkout
         // can belong to another task. A live supervisor may recover the
@@ -19092,6 +19093,14 @@ fn supervisor_merged_anchor_close(
 ) -> bool {
     supervisor_override
         && anchor.is_some_and(|anchor| commit_is_merged_into_parent(repo, anchor, target_branch))
+}
+
+fn receipt_is_on_target(
+    context: &crate::mcp::tools::core::task::repo_context::RepoContext,
+    receipt: &str,
+) -> bool {
+    resolve_task_commit_receipt_sha(&context.repo_root, receipt)
+        .is_ok_and(|sha| commit_is_merged_into_parent(&context.repo_root, &sha, &context.target_branch))
 }
 
 // gate-audit[input]: Validates requested Git refs and receipt bindings; caller retains gate authority.

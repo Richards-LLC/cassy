@@ -4909,6 +4909,35 @@ async fn pushed_identity_g59_refuses_empty_and_unpushed_work() {
     }
 }
 
+#[tokio::test]
+async fn supervisor_close_on_a_landed_receipt_ignores_a_dropped_unpublished_tip_cas_9778() {
+    let mut env = TestEnvGuard::temp_home();
+    let f = fixture(&mut env, "main");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    let id = "cas-9778";
+    let (checkout, lane) = issue_delivery(&f, id, "main");
+    std::fs::write(checkout.join("feature.rs"), "pub fn feature() {}\n").unwrap();
+    git(&checkout, &["add", "feature.rs"]);
+    git(&checkout, &["commit", "-qm", "fix(cas-9778): landed delivery"]);
+    let landed = git(&checkout, &["rev-parse", "HEAD"]);
+    git(&checkout, &["push", "-q", "origin", &lane]);
+    git(f.dir.path(), &["merge", "-q", "--no-ff", &lane, "-m", "Merge landed delivery"]);
+    git(f.dir.path(), &["push", "-q", "origin", "main"]);
+    std::fs::write(checkout.join("corrective.rs"), "pub fn corrective() {}\n").unwrap();
+    git(&checkout, &["add", "corrective.rs"]);
+    git(&checkout, &["commit", "-qm", "fix(cas-9778): dropped corrective"]);
+    let mut task = f.task(id);
+    task.status = TaskStatus::AwaitingMerge;
+    task.deliverables.parked_branch = Some(lane.clone());
+    task.deliverables.factory_branch_anchor = Some(git(&checkout, &["rev-parse", "HEAD"]));
+    f.put(&task);
+    let response = call(&f.supervisor, serde_json::json!({
+        "action":"close", "id":id, "reason":"Closed on the landed delivery",
+        "commit_receipt":landed, "supervisor_override":true,
+    })).await;
+    assert_eq!(f.task(id).status, TaskStatus::Closed, "{response}");
+}
+
 /// GH #1437: worker A parked, a supervisor transferred the task to worker B
 /// and requested changes, and B redid the work on a fresh branch from the
 /// target. Once B's branch merges, the task closes without an override and

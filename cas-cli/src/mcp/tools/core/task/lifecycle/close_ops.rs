@@ -21445,6 +21445,7 @@ fn reanchored_delivery_content_in_parent(
             &delivery_parent,
             anchor,
             &integration,
+            &[],
         )
         .ok()?
         {
@@ -25721,6 +25722,7 @@ fn reverse_delivery_patch_applies_to_tree(
     delivery_parent: &str,
     delivery_commit: &str,
     target_tree: &str,
+    only_paths: &[&str],
 ) -> Result<bool, String> {
     use std::process::Command;
 
@@ -25750,6 +25752,7 @@ fn reverse_delivery_patch_applies_to_tree(
         delivery_commit,
         "--",
     ]);
+    patch_command.args(only_paths);
     let patch = patch_command
         .current_dir(repo_path)
         .measurement_output()

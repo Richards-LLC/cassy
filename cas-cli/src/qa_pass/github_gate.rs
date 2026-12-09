@@ -8,9 +8,11 @@
 //!    exact-candidate batch-QA receipt for the PR's current base and head,
 //!    with the head pinned (cas-fbe2, code G-173).
 //! 2. **Repository side (opt-in, `qa.github_status`).** Cassy publishes the
-//!    commit status [`QA_STATUS_CONTEXT`] on the head a recorded QA round
-//!    covers: pending while the round is open, success once it passes or is
-//!    waived, failure on a rejection or timeout. Setup:
+//!    commit status [`QA_STATUS_CONTEXT`]. A park owes no per-task QA, so it
+//!    publishes success ("not required") on the delivered head
+//!    ([`publish_not_required`]); a recorded QA round publishes its own state
+//!    on its head: pending while open, success once it passes or is waived,
+//!    failure on a rejection or timeout. Setup:
 //!    `docs/qa/independent-qa-pass.md` ("GitHub required check").
 
 use std::io::Read;
@@ -821,6 +823,20 @@ pub fn publish_pass_status(cas_root: &Path, pass: &QaPass) {
     };
     let repo = delivery_repo(cas_root, &pass.task_id);
     spawn_publish(repo, pass.bound_head.clone(), state, description);
+}
+
+/// Per-task QA is gone, so a parked delivery owes none. With the required
+/// check on, it still needs the status, or its PR could never merge.
+pub fn publish_not_required(cas_root: &Path, repo: &Path, head: &str) {
+    if !github_status_enabled(cas_root) {
+        return;
+    }
+    spawn_publish(
+        repo.to_path_buf(),
+        head.to_string(),
+        QaCommitState::Success,
+        "Independent QA not required for this delivery".to_string(),
+    );
 }
 
 /// The `gh api` arguments that publish one status on an explicit repo.

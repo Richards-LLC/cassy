@@ -485,16 +485,18 @@ mod tests {
 
     #[test]
     fn macos_procargs_preserves_subcommands_without_the_exec_path_or_environment() {
-        let mut raw = 3_i32.to_ne_bytes().to_vec();
-        raw.extend_from_slice(b"/usr/local/bin/cas\0\0\0cas\0hub\0serve\0TOKEN=private\0");
-        let argv = macos_process_argv(&raw).unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(argv).replace('\0', " ").trim_end(),
-            "cas hub serve"
-        );
-        assert!(macos_process_argv(&raw[..4]).is_none());
-        let unterminated = &raw[..raw.len() - b"\0TOKEN=private\0".len()];
-        assert!(macos_process_argv(unterminated).is_none());
+        for path in ["/usr/local/bin/cas", "/Application Support/cas"] {
+            let mut raw = 3_i32.to_ne_bytes().to_vec();
+            raw.extend_from_slice(format!("{path}\0\0\0{path}\0hub\0serve\0TOKEN=private\0").as_bytes());
+            let argv = macos_process_argv(&raw).unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(argv).replace('\0', " ").trim_end(),
+                format!("{path} hub serve")
+            );
+            assert!(macos_process_argv(&raw[..4]).is_none());
+            let unterminated = &raw[..raw.len() - b"\0TOKEN=private\0".len()];
+            assert!(macos_process_argv(unterminated).is_none());
+        }
         assert!(macos_process_argv(&0_i32.to_ne_bytes()).is_none());
     }
 

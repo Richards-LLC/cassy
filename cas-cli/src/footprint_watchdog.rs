@@ -98,34 +98,31 @@ fn publish() {
 struct Process {
     ppid: u32,
     cpu_secs: f64,
-    command: String,
-}
-
-fn executable(command: &str) -> &str {
-    let program = command.split_whitespace().next().unwrap_or_default();
-    program.rsplit('/').next().unwrap_or(program)
+    name: String,
+    label: String,
 }
 
 fn is_cassy(process: &Process) -> bool {
-    executable(&process.command) == "cas"
+    process.name == "cas"
 }
 
 fn label(pid: u32, process: &Process) -> String {
-    let command: String = process.command.chars().take(80).collect();
+    let command: String = process.label.chars().take(80).collect();
     format!("`{command}` (pid {pid})")
 }
 
 #[cfg(target_os = "linux")]
 fn parse_proc_stat(raw: &str, ticks_per_second: f64) -> Option<Process> {
     let end = raw.rfind(')')?;
-    let command = raw.get(raw.find('(')? + 1..end)?.to_string();
+    let name = raw.get(raw.find('(')? + 1..end)?.to_string();
     let fields: Vec<_> = raw.get(end + 1..)?.split_whitespace().collect();
     let user = fields.get(11)?.parse::<u64>().ok()?;
     let system = fields.get(12)?.parse::<u64>().ok()?;
     Some(Process {
         ppid: fields.get(1)?.parse().ok()?,
         cpu_secs: (user as f64 + system as f64) / ticks_per_second,
-        command,
+        label: name.clone(),
+        name,
     })
 }
 
@@ -144,12 +141,12 @@ fn process_table() -> Option<HashMap<u32, Process>> {
                 let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
                 let mut process =
                     parse_proc_stat(&crate::mcp::daemon::read_pid_stat(pid)?, ticks as f64)?;
-                if process.command == "cas"
+                if process.name == "cas"
                     && let Ok(args) = std::fs::read(entry.path().join("cmdline"))
                 {
                     let args = String::from_utf8_lossy(&args).replace('\0', " ");
                     if !args.trim().is_empty() {
-                        process.command = args.trim_end().to_string();
+                        process.label = args.trim_end().to_string();
                     }
                 }
                 Some((pid, process))
@@ -177,13 +174,14 @@ fn process_table() -> Option<HashMap<u32, Process>> {
                     .take_while(|byte| **byte != 0)
                     .map(|byte| *byte as u8)
                     .collect();
-                let mut command = String::from_utf8_lossy(&name).into_owned();
-                if command == "cas"
+                let name = String::from_utf8_lossy(&name).into_owned();
+                let mut label = name.clone();
+                if name == "cas"
                     && let Some(args) = crate::agent_id::process_commandline(pid)
                 {
                     let args = String::from_utf8_lossy(&args).replace('\0', " ");
                     if !args.trim().is_empty() {
-                        command = args.trim_end().to_string();
+                        label = args.trim_end().to_string();
                     }
                 }
                 Some((
@@ -193,7 +191,8 @@ fn process_table() -> Option<HashMap<u32, Process>> {
                         cpu_secs: (info.ptinfo.pti_total_user as f64
                             + info.ptinfo.pti_total_system as f64)
                             / 1_000_000_000.0,
-                        command,
+                        name,
+                        label,
                     },
                 ))
             })
@@ -324,7 +323,7 @@ impl State {
         self.descendants.retain(|pid, descendant| {
             table
                 .get(pid)
-                .is_some_and(|process| executable(&process.command) == descendant.executable)
+                .is_some_and(|process| process.name == descendant.executable)
         });
         for (pid, process) in table {
             if is_cassy(process) || self.descendants.contains_key(pid) {
@@ -339,11 +338,10 @@ impl State {
                     break;
                 };
                 if is_cassy(ancestor) {
-                    let name = executable(&process.command).to_string();
                     self.descendants.insert(
                         *pid,
                         Descendant {
-                            executable: name,
+                            executable: process.name.clone(),
                             cassy_parent: parent,
                         },
                     );

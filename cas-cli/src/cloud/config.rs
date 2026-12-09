@@ -605,44 +605,9 @@ pub fn git_origin_url(cas_root: &Path) -> Option<String> {
     if let Some(known) = git_memo::get(Probe::OriginUrl, project) {
         return known;
     }
-    // Long-lived processes ask this on every tick; reread only when the
-    // repository's `.git` or its config changes.
-    let stamp = origin_stamp(project);
-    if let Some(stamp) = &stamp
-        && let Some((seen, known)) = ORIGIN_URLS.lock().unwrap_or_else(|p| p.into_inner()).get(project)
-        && seen == stamp
-    {
-        return known.clone();
-    }
     let found = read_git_origin_url(cas_root, project);
     git_memo::put(Probe::OriginUrl, project, found.clone());
-    if let Some(stamp) = stamp {
-        ORIGIN_URLS
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(project.to_path_buf(), (stamp, found.clone()));
-    }
     found
-}
-
-type OriginStamp = (Option<std::time::SystemTime>, Option<std::time::SystemTime>, Option<u64>);
-
-static ORIGIN_URLS: std::sync::LazyLock<Mutex<HashMap<PathBuf, (OriginStamp, Option<String>)>>> =
-    std::sync::LazyLock::new(Mutex::default);
-
-/// Only a project whose own `.git` is a directory is stamped: a linked
-/// worktree's origin lives in a config this cannot see change.
-fn origin_stamp(project: &Path) -> Option<OriginStamp> {
-    if !project.is_absolute() {
-        return None;
-    }
-    let git = fs::symlink_metadata(project.join(".git")).ok().filter(|meta| meta.is_dir())?;
-    let config = fs::metadata(project.join(".git/config")).ok();
-    Some((
-        git.modified().ok(),
-        config.as_ref().and_then(|meta| meta.modified().ok()),
-        config.map(|meta| meta.len()),
-    ))
 }
 
 fn read_git_origin_url(cas_root: &Path, project: &Path) -> Option<String> {

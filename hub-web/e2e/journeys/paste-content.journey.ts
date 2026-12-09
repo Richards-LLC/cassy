@@ -209,9 +209,9 @@ for (const [width, height, colorScheme] of [[1440, 800, "light"], [1440, 800, "d
           try {
             await page.route(pattern, forward);
             await cdp.send("Network.enable");
-            // 1 MiB/s keeps the browser walk bounded; the 512 kbit/s + 25%
+            // 4 MiB/s keeps the browser walk bounded and still leaves seconds of mid-upload progress to read; the 512 kbit/s + 25%
             // deadline boundary is covered by the deterministic transport test.
-            await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 1024 * 1024 });
+            await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: 4 * 1024 * 1024 });
             await field.evaluate((element, png) => {
               const bytes = new Uint8Array(10 * 1024 * 1024);
               bytes.set(Uint8Array.from(atob(png), c => c.charCodeAt(0)));

@@ -29,8 +29,20 @@ case "$1 $2" in
     jq -c '. + [{id: 901, conclusion: null}]' <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')" >"$state/prebuild-runs.new"
     mv "$state/prebuild-runs.new" "$state/prebuild-runs"
     echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":null,"steps":[{"name":"Build","conclusion":null},{"name":"Upload artifact","conclusion":null}]}]}' >"$state/jobs-901.json" ;;
+  "api --paginate")
+    # check-release-pr-admission.sh reads the jobs of a main-push run that built.
+    echo '{"name":"Fast Validation — suite archive build","conclusion":"success"}'
+    echo '{"name":"Fast Validation","conclusion":"success","steps":[]}' ;;
   "api repos/"*)
-    if [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
+    if [[ "$2" == repos/example/repo/actions/workflows/ci.yml/runs\?head_sha=* ]]; then
+      # Every main commit built, unless FAKE_BUILT_AT names the only one that did.
+      sha="${2#*head_sha=}"; sha="${sha%%&*}"
+      if [[ -n "${FAKE_MOVE_MAIN_IN:-}" && ! -f "$state/moved" ]]; then
+        touch "$state/moved"
+        git -C "$FAKE_MOVE_MAIN_IN" update-ref refs/heads/main "$(git -C "$FAKE_MOVE_MAIN_IN" commit-tree 'main^{tree}' -p main -m 'main moves after admission')"
+      fi
+      [[ -n "${FAKE_BUILT_AT:-}" && "$sha" != "$FAKE_BUILT_AT" ]] || echo 4242
+    elif [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
       jq -r "${!#}" <<<"{\"workflow_runs\": $(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')}"
     elif [[ "$2" == repos/example/repo/actions/runs/*/jobs ]]; then
       id="${2#*/runs/}"
@@ -146,7 +158,7 @@ write_tree() {
 
 - The base release.
 EOF2
-    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$script_dir/release-files.sh" "$root/scripts/"
+    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$script_dir/release-files.sh" "$script_dir/check-release-pr-admission.sh" "$root/scripts/"
     # Real, dependency-free npm boundary: the fixture build embeds the crate
     # version just as Commander's Vite config does. No npm/Git calls are mocked.
     mkdir -p "$root/hub-web/dist"
@@ -229,6 +241,58 @@ mkdir -p "$(dirname "$tmp/default-draft/$draft")"
 write_valid_draft "$tmp/default-draft/$draft"
 run "$tmp/default-draft" --dry-run --hotfix >"$tmp/default-draft.log" 2>&1 || { cat "$tmp/default-draft.log"; exit 1; }
 check '[[ "$status" == 1 && "$(git -C "$tmp/default-draft" rev-parse HEAD^)" == "$(git -C "$tmp/default-draft" rev-parse origin/main)" ]] && git -C "$tmp/default-draft" cat-file -e "HEAD:$draft"' 'a release branch accepts a newly written draft at the previewed path after refusing a missing draft'
+
+# cas-a199a (the Dec 9 cut): the cut waited out a browser walk and opened a PR before
+# its Fast Validation refused a main nothing had built. The refusal comes first.
+fixture "$tmp/unbuilt"
+built="$(git -C "$tmp/unbuilt" rev-parse HEAD)"
+printf 'merged, never built\n' >"$tmp/unbuilt/app.txt"
+git -C "$tmp/unbuilt" commit --quiet -am 'main moves on'
+git -C "$tmp/unbuilt" push --quiet origin main
+status=0
+FAKE_BUILT_AT="$built" run "$tmp/unbuilt" --hotfix --notes "$tmp/notes.md" >"$tmp/unbuilt.log" 2>&1 || status=$?
+check '[[ "$status" != 0 ]] && grep -Fq "the latest that did is ${built:0:10}" "$tmp/unbuilt.log" && ! git -C "$tmp/unbuilt" show-ref --verify --quiet refs/heads/release/v9.99.1 && ! grep -Eq "^(pr|workflow) " "$FAKE_GH_LOG"' 'a main base with no built Fast Validation run is refused before anything is prepared, naming the latest that built'
+git -C "$tmp/origin.git" update-ref refs/heads/main "$built"
+
+# Main moves between the admission answer and the cut: the release rests on the
+# commit that was admitted, not on a main nobody asked about.
+fixture "$tmp/moves"
+admitted="$(git -C "$tmp/moves" rev-parse HEAD)"
+status=0
+FAKE_MOVE_MAIN_IN="$tmp/origin.git" run "$tmp/moves" --hotfix --notes "$tmp/notes.md" >"$tmp/moves.log" 2>&1 || status=$?
+moved="$(git -C "$tmp/origin.git" rev-parse main)"
+check '[[ "$status" == 0 && "$moved" != "$admitted" && "$(git -C "$tmp/moves" rev-parse release/v9.99.1^)" == "$admitted" ]] && ! git -C "$tmp/moves" merge-base --is-ancestor "$moved" release/v9.99.1' 'main moving after admission does not change what the release rests on'
+git -C "$tmp/origin.git" update-ref refs/heads/main "$admitted"
+git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.1
+
+# A prepared release branch keeps the main it was cut from, and that main alone
+# must have built. With nothing of its own it is merged up to the newest main
+# (sync_with_base), so the newest main must have built before the version bump.
+for own in nothing a-commit; do
+    fixture "$tmp/branch-$own"
+    built="$(git -C "$tmp/branch-$own" rev-parse HEAD)"
+    git -C "$tmp/branch-$own" switch --quiet -c release/v9.99.1
+    if [[ "$own" == a-commit ]]; then
+        printf 'prepared\n' >"$tmp/branch-$own/prepared.txt"
+        git -C "$tmp/branch-$own" add prepared.txt
+        git -C "$tmp/branch-$own" commit --quiet -m 'prepared'
+    fi
+    git -C "$tmp/branch-$own" switch --quiet main
+    printf 'merged, never built\n' >"$tmp/branch-$own/app.txt"
+    git -C "$tmp/branch-$own" commit --quiet -am 'main moves on'
+    git -C "$tmp/branch-$own" push --quiet origin main
+    git -C "$tmp/branch-$own" switch --quiet release/v9.99.1
+    before="$(git -C "$tmp/branch-$own" rev-parse HEAD)"
+    status=0
+    FAKE_BUILT_AT="$built" run "$tmp/branch-$own" --hotfix --notes "$tmp/notes.md" >"$tmp/branch-$own.log" 2>&1 || status=$?
+    if [[ "$own" == nothing ]]; then
+        check '[[ "$status" != 0 && "$(git -C "$tmp/branch-nothing" rev-parse HEAD)" == "$before" ]] && grep -Fq "the latest that did is ${built:0:10}" "$tmp/branch-nothing.log" && ! grep -Eq "^(pr|workflow) " "$FAKE_GH_LOG"' 'a release branch that would merge an unbuilt newer main is refused before the merge and the version bump'
+    else
+        check '[[ "$status" == 0 ]] && grep -q "^pr create " "$FAKE_GH_LOG" && git -C "$tmp/branch-a-commit" merge-base --is-ancestor "$built" release/v9.99.1' 'a prepared release branch keeps its built cut when a newer main has not built'
+    fi
+    git -C "$tmp/origin.git" update-ref refs/heads/main "$built"
+    git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.1
+done
 
 fixture "$tmp/crown"
 status=0

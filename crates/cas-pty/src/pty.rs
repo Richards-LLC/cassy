@@ -2711,6 +2711,18 @@ impl Pty {
         }
         cmd.env_remove(WORKER_CREDENTIAL_WARNING_ENV);
 
+        // cas-0cd56: an agent's `gh` reads go through Cassy's conditional cache.
+        #[cfg(unix)]
+        if config.env.iter().any(|(key, _)| key == "CAS_AGENT_NAME")
+            && let Some(shim) = crate::gh_shim::install()
+        {
+            let inherited: Vec<PathBuf> =
+                cmd.get_env("PATH").map(|path| std::env::split_paths(path).collect()).unwrap_or_default();
+            if let Ok(path) = std::env::join_paths(std::iter::once(shim).chain(inherited)) {
+                cmd.env("PATH", path);
+            }
+        }
+
         // Strip CLAUDECODE to prevent nested-session detection in spawned Claude CLI
         cmd.env_remove("CLAUDECODE");
 

@@ -53,6 +53,8 @@ pub mod conformance;
 mod display;
 mod error;
 pub mod gateway_key;
+#[cfg(unix)]
+pub mod gh_shim;
 pub mod input_queue;
 pub mod opencode;
 pub mod parity;

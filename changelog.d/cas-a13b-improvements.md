@@ -1,0 +1,3 @@
+### Fixed — Merge
+
+- **An exact-SHA merge of an approved parked tip no longer stalls on a worker that kept working** — Was: `worktree_merge` by the pushed SHA refused with `G-59` ("local branch disagrees with origin and the recorded anchor") when the worker's live checkout was ahead of that tip, and a file staged at one version and edited to another kept only the edited version on the preserved branch. Now: the SHA merges like a merge by worker name or branch, and the staged version is committed to the `preserved/factory/<worker>-<sha>` branch before the working copy, so neither version is lost.

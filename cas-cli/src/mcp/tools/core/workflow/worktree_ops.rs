@@ -2580,7 +2580,6 @@ impl CasCore {
                                 "commit", "-q", "--no-verify", "-m", &format!("{what} work preserved from {branch}"),
                             ]);
                             let has_staged = || run_git(path, &["diff", "--cached", "--quiet"]).is_err();
-                            // The staged version goes in first: `add -A` replaces it with the working copy.
                             if has_staged() {
                                 commit("Staged")?;
                             }
@@ -4620,9 +4619,9 @@ impl CasCore {
                 git.advance_local_branch(branch, &local, &anchor)
                     .map_err(|error| refuse(format!("cannot update local {branch}: {error}")))?;
             }
-            // A live worker checkout that kept working past the approved tip is not a ref
-            // disagreement: the parked-source guard moves that work aside and merges the tip.
-            Some(local) if local != anchor && source_worktree_live => worker_moved_on = true,
+            Some(local) if local != anchor && (source_worktree_live || git.is_ancestor(&anchor, &local)) => {
+                worker_moved_on = true;
+            }
             Some(local) if local != anchor => {
                 return Err(refuse(format!(
                     "local {branch} disagrees with origin and the recorded anchor; reconcile the refs explicitly"
@@ -8900,6 +8899,7 @@ mod cas_6b42_peer_delivery_tests {
         move_origin_tip: bool,
         cloud_status: Option<TaskStatus>,
         declared_target: bool,
+        local_ahead: bool,
     ) {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         for key in ["CAS_ROOT", "CAS_CLONE_PATH", "CAS_AGENT_ROLE", "CAS_AGENT_NAME", "CAS_FACTORY_SESSION", "CAS_SESSION_ID"] {
@@ -8926,6 +8926,12 @@ mod cas_6b42_peer_delivery_tests {
         git(&repo, &["commit", "-qm", "fix(cas-8083): deliver from peer"]);
         let anchor = git(&repo, &["rev-parse", "HEAD"]);
         git(&repo, &["push", "-q", "origin", branch]);
+        let kept = local_ahead.then(|| {
+            std::fs::write(repo.join("kept.md"), "local\n").unwrap();
+            git(&repo, &["add", "kept.md"]);
+            git(&repo, &["commit", "-qm", "kept working"]);
+            git(&repo, &["rev-parse", "HEAD"])
+        });
         if move_origin_tip {
             std::fs::write(repo.join("delivery.md"), "new work\n").unwrap();
             git(&repo, &["commit", "-qam", "unparked peer follow-up"]);
@@ -8933,7 +8939,9 @@ mod cas_6b42_peer_delivery_tests {
             git(&repo, &["update-ref", &format!("refs/remotes/origin/{branch}"), &anchor]);
         }
         git(&repo, &["checkout", "-q", "main"]);
-        git(&repo, &["branch", "-D", branch]);
+        if kept.is_none() {
+            git(&repo, &["branch", "-D", branch]);
+        }
         if cloud_status.is_some() {
             git(&repo, &["update-ref", "-d", &format!("refs/remotes/origin/{branch}")]);
         }
@@ -9005,7 +9013,8 @@ mod cas_6b42_peer_delivery_tests {
             assert_eq!(git(&repo, &["rev-parse", branch]), anchor);
             assert_eq!(git(&origin, &["rev-parse", "main"]), base);
         }
-        let result = core.worktree_merge(branch, false, Some(&task.id), !declared_target, None, false, None).await;
+        let id = if kept.is_some() { anchor.as_str() } else { branch };
+        let result = core.worktree_merge(id, false, Some(&task.id), !declared_target, None, false, None).await;
         if move_origin_tip {
             let refusal = result.expect_err("origin no longer points at the parked commit");
             assert_eq!(refusal.code, rmcp::model::ErrorCode::INVALID_PARAMS);
@@ -9030,6 +9039,10 @@ mod cas_6b42_peer_delivery_tests {
             assert_eq!(git(&origin, &["merge-base", "main", &anchor]), anchor);
             assert_eq!(git(&origin, &["show", "main:delivery.md"]), "parked");
             assert_eq!(crate::cloud::crown::snapshot(&root).unwrap().holder.agent_id, supervisor.id);
+            if let Some(kept) = &kept {
+                assert!(!git(&origin, &["ls-tree", "--name-only", "main"]).contains("kept.md"));
+                assert_eq!(git(&repo, &["rev-parse", &format!("preserved/{branch}-{}", &kept[..8])]), *kept);
+            }
         }
         assert!(worktrees.get_by_branch(branch).unwrap().is_none());
         let requests = server.received_requests().await.unwrap();
@@ -9039,24 +9052,29 @@ mod cas_6b42_peer_delivery_tests {
 
     #[tokio::test]
     async fn merges_unassigned_parked_peer_delivery_without_a_worktree_cas_8083() {
-        merge_shut_down_peer_delivery(false, false, None, true).await;
+        merge_shut_down_peer_delivery(false, false, None, true, false).await;
+    }
+
+    #[tokio::test]
+    async fn merges_the_approved_sha_over_a_retained_local_branch_cas_a13b() {
+        merge_shut_down_peer_delivery(false, false, None, true, true).await;
     }
 
     #[tokio::test]
     async fn merges_a_parked_peer_delivery_with_no_declared_target_cas_b2c5a() {
-        merge_shut_down_peer_delivery(true, false, None, false).await;
+        merge_shut_down_peer_delivery(true, false, None, false, false).await;
     }
 
     #[tokio::test]
     async fn refreshes_a_missing_peer_park_once_before_g102_cas_2c30() {
         for status in [TaskStatus::InProgress, TaskStatus::AwaitingMerge] {
-            merge_shut_down_peer_delivery(true, false, Some(status), true).await;
+            merge_shut_down_peer_delivery(true, false, Some(status), true, false).await;
         }
     }
 
     #[tokio::test]
     async fn refuses_a_moved_origin_tip_for_a_parked_peer_delivery_cas_8083() {
-        merge_shut_down_peer_delivery(true, true, None, true).await;
+        merge_shut_down_peer_delivery(true, true, None, true, false).await;
     }
 
     #[tokio::test]
@@ -9726,9 +9744,6 @@ mod cas_6b42_peer_delivery_tests {
         );
     }
 
-    /// cas-a13b: an exact-SHA merge of the approved pushed tip merges that SHA when the
-    /// worker's live checkout kept working (a commit past it, a file staged at one version
-    /// and edited to another), and the preserved side branch keeps both versions.
     #[tokio::test]
     async fn an_exact_sha_merge_ignores_a_checkout_that_kept_working_cas_a13b() {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
@@ -9798,10 +9813,11 @@ mod cas_6b42_peer_delivery_tests {
         task.deliverables.parked_branch = Some(branch.clone());
         tasks.create_atomic(&task, &[], Some(&epic.id), None).unwrap();
 
-        let merged = core.worktree_merge(&tip, false, Some("cas-a13b"), false, None, false, None).await;
-        let refusal = merged.as_ref().err().map(|error| error.message.to_string());
+        let merged = core.worktree_merge(&tip, false, Some("cas-a13b"), false, None, false, None).await
+            .expect("the approved SHA merges");
+        assert_ne!(merged.is_error, Some(true), "{merged:?}");
         let git_ops = crate::worktree::GitOperations::new(path.to_path_buf());
-        assert!(git_ops.is_ancestor(&tip, lane), "the approved SHA reaches the lane: {refusal:?}");
+        assert!(git_ops.is_ancestor(&tip, lane), "the approved SHA reaches the lane");
         assert!(!git_ops.is_ancestor(&local, lane), "work past the approved SHA stays out");
         let side = format!("preserved/{branch}-{}", &local[..8]);
         assert_eq!(git(path, &["rev-parse", &format!("{side}~2")]), local);

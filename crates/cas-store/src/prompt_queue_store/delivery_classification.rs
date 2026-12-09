@@ -349,6 +349,7 @@ mod tests {
         }
         let mut wakes = Vec::new();
         let mut state = Vec::new();
+        let mut worker_state = Vec::new();
         for (index, (source, mut body, notice, class)) in cases.into_iter().enumerate() {
             if let Some((kind, context)) = notice {
                 let n = notices.notify("supervisor", "supervisor_notice", &serde_json::json!({"kind":kind,"context":context}).to_string(), NotificationPriority::Normal).unwrap();
@@ -372,6 +373,7 @@ mod tests {
                 assert_eq!(count, 1);
             }
             match class { DeliveryClass::Wake => wakes.push(id), _ => state.push(id) }
+            if source == "worker" && class == DeliveryClass::State { worker_state.push(id); }
         }
         for (index, status) in ["rejected", "supervisor_call", "approved", "decision"].iter().enumerate() {
             let n = notices.notify("supervisor", "supervisor_notice", &serde_json::json!({"kind":"premerge_verification","context":{"delivery_status":status,"task_id":"cas-x","branch_tip":"a".repeat(40)}}).to_string(), NotificationPriority::Normal).unwrap();
@@ -401,7 +403,9 @@ mod tests {
         assert_eq!(queue.count_unseen_for_recipient("supervisor", Some("session")).unwrap(), wakes.len());
         let rows = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::Unseen, 100, 100_000).unwrap().rows;
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), wakes);
-        assert!(queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows.is_empty());
+        // cas-c2d5c: of the state rows only a worker's status note digests; daemon records stay out.
+        let digest = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000).unwrap().rows;
+        assert_eq!(digest.iter().map(|row| row.id).collect::<Vec<_>>(), worker_state);
         assert_eq!(queue.poll_named_for_recipient("supervisor", Some("session"), &state).unwrap().len(), state.len());
         assert_eq!(delivery_class("unknown-future-kind"), DeliveryClass::Wake);
 

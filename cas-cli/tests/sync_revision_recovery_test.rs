@@ -506,3 +506,31 @@ async fn conflicting_terminal_or_missing_cloud_row_stays_visible_without_blind_r
         }
     }
 }
+
+#[tokio::test]
+async fn peer_close_that_declined_the_local_anchor_ends_the_stuck_park_cas_9778() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    for team in [true, false] {
+        let fixture = Fixture::new(team, true, Some(TaskStatus::Closed)).await;
+        {
+            let mut remote = fixture.remote.lock().unwrap();
+            let closed_at = chrono::Utc::now() + chrono::Duration::minutes(5);
+            let cloud = &mut remote.0;
+            cloud.updated_at = closed_at;
+            cloud.closed_at = Some(closed_at);
+            cloud.close_reason = Some("Closed on the landed delivery".into());
+            cloud.deliverables.factory_branch_anchor = None;
+            cloud.deliverables.declined_factory_branch_anchors = Some(vec!["a".repeat(40)]);
+            cloud.deliverables.delivery_cycle += 2;
+        }
+        let result = fixture.sync();
+        assert!(
+            !result.errors.iter().any(|error| error.contains("revision_reconciliation_required")),
+            "team={team}: {result:?}"
+        );
+        let received = fixture.tasks.get("cas-revision-park").unwrap();
+        assert_eq!(received.status, TaskStatus::Closed, "team={team}: {result:?}");
+        assert!(fixture.queue.list_all(100).unwrap().is_empty(), "team={team}");
+        assert_eq!(fixture.remote.lock().unwrap().0.status, TaskStatus::Closed);
+    }
+}

@@ -4091,10 +4091,28 @@ pub(super) fn shell_statement_arguments(command: &str) -> Vec<Vec<String>> {
 
 /// `shell_statement_arguments` plus, per statement, whether a pipe feeds it.
 pub(super) fn shell_statement_arguments_with_pipes(command: &str) -> (Vec<Vec<String>>, Vec<bool>) {
+    shell_statement_arguments_projection(command, false)
+}
+
+/// `shell_statement_arguments_with_pipes`, with each statement's redirect
+/// operands (files, heredoc delimiters) kept after its arguments: the
+/// executable is still the first word, and the files it reads stay visible.
+pub(super) fn shell_statement_arguments_and_redirects_with_pipes(
+    command: &str,
+) -> (Vec<Vec<String>>, Vec<bool>) {
+    shell_statement_arguments_projection(command, true)
+}
+
+fn shell_statement_arguments_projection(
+    command: &str,
+    keep_redirects: bool,
+) -> (Vec<Vec<String>>, Vec<bool>) {
     let command = shell_command_without_heredoc_bodies(command);
     let (tokens, _) = factory_shell_tokens_for_projection(&command, ShellProjection::Arguments);
     let mut tokens = tokens.into_iter().peekable();
     let mut arguments = Vec::new();
+    // Kept redirect operands wait here for the end of their statement.
+    let mut redirects = Vec::new();
     while let Some(token) = tokens.next() {
         // Bash's combined stdout/stderr redirect starts with `&>`.
         if token == ShellToken::Operator('&') && tokens.peek() == Some(&ShellToken::Operator('>')) {
@@ -4110,12 +4128,19 @@ pub(super) fn shell_statement_arguments_with_pipes(command: &str) -> (Vec<Vec<St
                 tokens.next();
             }
             if matches!(tokens.peek(), Some(ShellToken::Word(_))) {
-                tokens.next();
+                let operand = tokens.next();
+                if keep_redirects {
+                    redirects.extend(operand);
+                }
             }
             continue;
         }
+        if matches!(token, ShellToken::Operator(';' | '|' | '&' | ')')) {
+            arguments.append(&mut redirects);
+        }
         arguments.push(token);
     }
+    arguments.append(&mut redirects);
     shell_statements_with_pipes(arguments)
 }
 

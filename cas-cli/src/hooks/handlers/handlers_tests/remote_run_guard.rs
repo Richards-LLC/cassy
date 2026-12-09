@@ -68,6 +68,10 @@ fn cas_1cc5c_stdin_script_with_worker_processes_is_refused_over_ssh() {
                 .into(),
             true,
         ),
+        (
+            "<<'REMOTE' ssh prowl python3 -\nimport multiprocessing\nREMOTE".into(),
+            true,
+        ),
         (plain_incident, false),
         (
             format!("cd {dir}; ssh prowl 'python3 -I - x' < plain.py"),

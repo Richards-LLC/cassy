@@ -78,7 +78,7 @@ fn runs_stdin_python(remote: &str) -> bool {
 /// from the current directory or a `cd` target; a file that does not exist yet
 /// or cannot be read is not judged.
 fn stdin_script_spawns_workers(command: &str, cwd: &Path) -> bool {
-    let (statements, piped) = shell_statement_words_with_pipes(command);
+    let (statements, piped) = shell_statement_arguments_and_redirects_with_pipes(command);
     let feeding = feeding_statements(&statements, &piped);
     let texts: Vec<String> = statements.iter().map(|words| words.join(" ")).collect();
     let read: Vec<&str> = texts
@@ -98,11 +98,11 @@ fn stdin_script_spawns_workers(command: &str, cwd: &Path) -> bool {
     for heredoc in shell_heredocs(command) {
         let at = heredoc.delimiter.operator_start;
         let marked = format!(
-            "{} {CONSUMER} {}",
+            "{} < {CONSUMER} {}",
             &heredoc.header[..at],
             &heredoc.header[at..]
         );
-        let (line, line_piped) = shell_statement_words_with_pipes(&marked);
+        let (line, line_piped) = shell_statement_arguments_and_redirects_with_pipes(&marked);
         let line_feeding = feeding_statements(&line, &line_piped);
         let consumer = line
             .iter()
@@ -132,7 +132,8 @@ fn stdin_script_spawns_workers(command: &str, cwd: &Path) -> bool {
     })
 }
 
-/// A word put in front of a heredoc's `<<` to find the statement that reads it.
+/// A redirect operand put in front of a heredoc's `<<` to find the statement
+/// that reads it. It is not a command word, so `<<'EOF' ssh ...` stays ssh.
 const CONSUMER: &str = "__heredoc_consumer__";
 
 /// The statements that run ssh, and the pipeline stages feeding them.
@@ -161,7 +162,7 @@ fn runs_ssh(words: &[String], depth: usize) -> bool {
         || (depth < 3
             && matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh")
             && shell_command_payload(&words[index + 1..]).is_some_and(|payload| {
-                shell_statement_words(payload)
+                shell_statement_arguments(payload)
                     .iter()
                     .any(|words| runs_ssh(words, depth + 1))
             }))

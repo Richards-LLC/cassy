@@ -169,13 +169,8 @@ fn worker_self_review_is_advisory_and_never_approves_merge_cas_634f5() {
                 Ok(())
             }
         };
-        let review = core.worker_self_review_with(&task.id, Some(&first), Some(reason), |_, _, _| Ok(()))
+        core.worker_self_review_with(&task.id, Some(&first), Some(reason), |_, _, _| Ok(()))
             .unwrap();
-        let review: serde_json::Value =
-            serde_json::from_str(&review.content[0].as_text().unwrap().text).unwrap();
-        let advisories = review["advisories"].as_array().unwrap();
-        assert_eq!(advisories.len(), 1);
-        assert_eq!(crate::gates::codes_in(advisories[0].as_str().unwrap()), ["G-166"]);
         let current = core.open_task_store().unwrap().get(&task.id).unwrap();
         let park = |task: &Task, tip: &str| {
             let mut parking = task.clone();

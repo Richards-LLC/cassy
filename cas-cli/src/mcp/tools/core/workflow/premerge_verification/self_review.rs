@@ -1,5 +1,4 @@
 use super::*;
-use crate::mcp::tools::core::task::lifecycle::close_ops::ac_checklist;
 use crate::mcp::tools::VerificationAddRequest;
 use cas_types::{AgentRole, TaskStatus, VerificationProofBoundary};
 
@@ -251,15 +250,10 @@ impl CasCore {
                 cas_store::get_verification_dispatch(&self.cas_root, &request.dispatch_id)
                     .map_err(fail)?;
             let candidate = candidate_for_dispatch(&self.cas_root, &dispatch).map_err(fail)?;
-            let advisories: Vec<_> = ac_checklist::coverage(&self.cas_root, &task)
-                .err()
-                .into_iter()
-                .collect();
             return Ok(CallToolResult::success(vec![ContentBlock::text(
                 serde_json::json!({
                     "dispatch_id": request.dispatch_id, "state": dispatch.state,
                     "head_sha": candidate.map(|candidate| candidate.source_sha), "verdict": verdict,
-                    "advisories": advisories,
                 })
                 .to_string(),
             )]));

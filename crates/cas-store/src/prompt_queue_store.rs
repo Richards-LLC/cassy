@@ -355,12 +355,13 @@ const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '')
      AND q.source = 'delivery-watchdog' AND COALESCE(q.kind, '') = 'recovery_reference')";
 
 /// cas-bf890: only [`NOTICE_DIGEST_KIND`] rows, over the `q` alias.
-/// cas-757f: plus `state` rows a registered agent addressed to the recipient
-/// (quiet notes, status). Nothing transports them, so this digest is their
-/// only turn-start path. Daemon state receipts stay out.
+/// cas-757f: plus quiet `state` notes a worker or peer wrote to the
+/// recipient (the marker leads the body). Nothing transports them, so this
+/// digest is their only turn-start path. Daemon receipts and peer copies stay out.
 const ONLY_NOTICE_DIGEST_Q_SQL: &str = "AND (COALESCE(q.kind, '') IN ('worker_peer_copy', 'supervisor_digest')
      OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest')
-     OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'))";
+     OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'
+         AND q.prompt LIKE '<cas-message-quiet/>%'))";
 
 /// cas-1f0c: which rows a budgeted hook drain may take; the hook variants of
 /// [`TransportEligibility`].
@@ -23053,12 +23054,8 @@ mod cas_bf890_notice_digest_tests {
         let mut selected_ids = selected(&store);
         selected_ids.sort_unstable();
         assert_eq!(selected_ids, vec![first, garbage, fresh, blocker, verdict]);
-        // cas-757f: the worker's duplicate state reaches the next turn's
-        // digest line; the Director's state records do not.
-        let digested: Vec<i64> = store.surface_for_recipient_within_budget("lead-sup", Some(SESSION), HookDrain::NoticeDigest, 50, 0)
-            .unwrap().rows.iter().map(|row| row.id).collect();
-        assert!(digested.contains(&ready_id) && digested.contains(&duplicate), "{digested:?}");
-        assert!(!digested.contains(&director_id) && !digested.contains(&candidate), "{digested:?}");
+        let digested = store.surface_for_recipient_within_budget("lead-sup", Some(SESSION), HookDrain::NoticeDigest, 50, 0).unwrap().rows;
+        assert!(digested.is_empty());
         for id in [director_id, candidate, ready_id, duplicate] {
             assert_eq!(kind_of(&store, id).as_deref(), Some("state"));
         }

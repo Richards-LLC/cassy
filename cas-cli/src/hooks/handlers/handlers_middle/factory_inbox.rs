@@ -830,8 +830,12 @@ fn surface_factory_inbox_with_transport_delivery(
             .collect();
         block_notes.extend(operator_sent_first_note(&earlier));
     }
+    let digest_line = digest_row(&digest, *budget);
+    if let Some(line) = &digest_line {
+        *budget = budget.saturating_sub(line.chars().count());
+    }
     Some(SurfacingOutcome {
-        text: render_block(&block_notes, &rows, &lanes, digest_row(&digest, *budget), header, compact),
+        text: render_block(&block_notes, &rows, &lanes, digest_line, header, compact),
         complete,
     })
 }

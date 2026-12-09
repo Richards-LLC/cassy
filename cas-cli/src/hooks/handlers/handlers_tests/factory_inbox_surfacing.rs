@@ -2178,9 +2178,13 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
 }
 
 /// cas-c2d5c: fifty agent notes with long summaries are all named, and the
-/// digest line stays inside the hook body budget the drain does not charge.
+/// digest line spends the hook body budget a later drain in the same hook
+/// shares, so that drain cannot push the output past the allowance.
 #[test]
 fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
+    use crate::hooks::handlers::handlers_middle::factory_inbox::{
+        HOOK_MAIL_NOTES_RESERVE_CHARS, surface_factory_inbox_after_tool_result, surface_turn_prompt_rows,
+    };
     let mut env = TestEnvGuard::temp_home();
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
@@ -2207,12 +2211,26 @@ fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
         })
         .collect();
 
-    let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
-    let digest = context.lines().find(|line| line.starts_with("[digest]")).expect(&context);
-    for id in ids {
+    let hook = input("supervisor");
+    let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(ids[0]));
+    let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
+    let first = surface_turn_prompt_rows(temp.path(), &hook, &wake, true, None, &mut budget)
+        .and_then(|outcome| outcome.text)
+        .expect("the turn-start digest");
+    let digest = first.lines().find(|line| line.starts_with("[digest]")).expect(&first);
+    for id in &ids {
         assert!(digest.contains(&format!("#{id} ")), "{digest}");
     }
     assert!(digest.chars().count() <= cas_store::HOOK_SURFACE_BUDGET_CHARS, "{}", digest.chars().count());
+
+    let big = format!("BIG {}", "x".repeat(3_000));
+    store.enqueue_with_session(WORKER, "loyal-bear-96", &big, SESSION).unwrap();
+    let second = surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget)
+        .and_then(|outcome| outcome.text)
+        .unwrap_or_default();
+    assert!(!second.contains(&big), "{second}");
+    let total = first.chars().count() + second.chars().count();
+    assert!(total <= cas_store::HOOK_SURFACE_BUDGET_CHARS + HOOK_MAIL_NOTES_RESERVE_CHARS, "{total}");
 }
 
 /// cas-bf890: an operator message is top-priority traffic too, rendered first

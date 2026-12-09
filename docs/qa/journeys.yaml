@@ -3619,6 +3619,24 @@ bug_families:
       render the same elements whatever the wall clock reads.
     tasks: [cas-b8cc]
     journeys: [HUB-J10]
+  codex-verifier-catalogue-version:
+    title: A Codex verifier treats its launch binary's catalogue as stale
+    statement: >-
+      A newer Codex on the daemon's PATH can make a fresh account catalogue for
+      the resolved launch binary look stale. The verifier checks the version of
+      the same executable it launches and chooses the first listed recipe model.
+    tasks: [cas-9073]
+    journeys: [FACTORY-MERGE]
+  factory-ci-cancellation:
+    title: Candidate validation survives an overlapping push to its worker branch
+    statement: A standalone factory candidate run survives pushes to the worker branch, where the newest push still supersedes older tips. A cancelled workflow leaves merge admission pending even when its rollup check concluded failure.
+    tasks: [cas-b23f]
+    journeys: [FACTORY-MERGE]
+  parked-retarget-sync:
+    title: A target correction preserves the same parked source across machines
+    statement: A target-only correction preserves the parked branch and commit. Cloud can restore an older split after confirming the parked source, while a later explicit reopen still governs the delivery.
+    tasks: [cas-095a]
+    journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

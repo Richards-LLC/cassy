@@ -7,6 +7,194 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.86.0] - 2026-12-09
+
+### Fixed — Task close
+
+- **A later merge that only extended a delivered file no longer reads as dropped content** — Was: close refused with G-56 "DELIVERY CONTENT DROPPED" when a commit landed on the target after the branch's last sync and added a line beside the delivered hunks, so every such close needed a reviewed-drop override. Now: a path whose delivered patch (the anchor's diff against its delivery base) still reverse-applies on the target is accepted, while a hunk the target reverted, a deleted or reverted path, or a mode change that was lost keeps its refusal naming the file.
+
+### Fixed — Hooks
+
+- **The stdin-script guard judges the whole ssh command again** — Was: a heredoc placed before ssh (`<<'REMOTE' ssh prowl python3 -`) or a redirect inside a `$(...)` hid a `multiprocessing` heredoc body from the guard, so it was allowed. Now: when ssh runs anywhere in the command, including inside `-c` payloads and substitutions, the whole command text, every heredoc body and every `.py` file it names are checked for `multiprocessing`, so those commands are refused (an unrelated local import next to an ssh call is refused too).
+- **Remote ssh runs are bounded per statement** — Was: one `timeout` anywhere in a remote command (`timeout 1 true; python3 x.py`) let a long interpreter run orphaned, and `bash -lc '...'` payloads were not read. Now: each interpreter statement needs its own `timeout`, and a shell payload inherits the `timeout` that wraps it.
+
+### Fixed — Factory
+
+- **A release branch holding main's tree records its production walk** — Was: `batch_receipt` refused a passing walk with `PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED` when the candidate held main's tree but not main's merge commit, and the check told the walker to publish `walk_` fields, so the only way through was merging main and re-walking. Now: the candidate resolves when merging main changes no tree, and a candidate that really lacks main's commits is refused with the cause and the fix: merge main into the source branch and re-walk.
+- **A same-minute retarget no longer loses to a later note on the peer** — Was: two retargets of a parked delivery inside one minute compared equal, so a later unrelated note on the older-target machine made Cloud sync restore the older target over the newer one. Now: new proof-scope corrections also record their exact time, so the newer retarget wins on both machines; older notes keep their minute stamp.
+- **Retargeted deliveries stay parked** — A target-only scope correction keeps the parked branch and commit available for merge and invalidates proof tied to the old target. Supervisors can resolve a retained Cloud conflict from an earlier retarget with `cas cloud conflicts`.
+- **Park starts CI in repositories that only run it on pull requests** — Was: a parked factory branch got no checks when the repository's workflows trigger on `pull_request` alone, so `worktree_merge` refused with "no test check-runs" until someone opened the PR by hand. Now: park opens a draft PR from the branch into the task's target when no workflow runs on a push to that branch, and merge admission readies it for the merge queue. Repositories whose CI runs on a factory push, Cassy's own included, get no PR.
+- **Agent `gh` cache covers workflow-filtered lists and `--exit-status` views** — Was: `gh run list --workflow ci.yml` and `gh run view N --exit-status` skipped the shared conditional cache, so every poll spent GitHub quota. Now: both are answered from it like the other `gh run` reads, an unchanged poll is a free 304, and `--exit-status` keeps the exit code `gh` gave. A workflow named by display name rather than file name or id still runs the real `gh`.
+- **Agent `gh` reads stop spending the shared GitHub quota** — Was: agent shells looping `gh run list`, `gh run view`, `gh run watch` and `gh api` went straight to GitHub, about 1,570 of the 5,000 hourly calls in the Dec 8 exhaustion. Now: the `gh` an agent's shell finds first answers those reads from the shared conditional cache, so an unchanged poll is a free 304 and runs the real `gh` only on a change. Writes, other commands and terminal use still run the real `gh`. Skills point agents at a `ci_completed` reminder to wait on CI.
+- **Raw production merges honour per-delivery waivers** — Was: a raw production PR merge never accepted a logged waiver, yet its refusal told the supervisor to waive the delivery at the PR head, which `qa_waive` refuses because the head is not that delivery's own tip; a browser walk run under the epic was refused too, so the only exit was a fresh walk task. Now: a waiver logged on each deferred delivery at its own tip admits the merge while that tip is contained in the PR head, its diff is unchanged and production only moved forward; the refusal names one such waiver per delivery; a waiver on a delivery into an epic branch is bound to the production candidate; and an epic that owns the deferred deliveries can record the walk receipt itself.
+- **`worker_status` and `cas doctor` say when the by-agent GitHub spend line is cut off** — Was: with more than eight agents active, the "by agent" line silently left the rest out. Now: it ends with "+N more" for the agents it did not list, and the call totals beside it are unchanged.
+- **`watch -n 30 'gh pr checks 812'` gets the H-58 CI poll notice** — Was: a quoted command handed to `watch` was read as one word, so no notice appeared while it spent the shared GitHub quota. Now: the quoted command is read like any other and gets the same notice; the call still runs.
+- **A repair pushed to a parked delivery reaches the supervisor** — Was: a worker's push to the branch of an awaiting_merge task changed nothing until someone retried a close, and the CI wake stayed bound to the old tip, so a green repair sat 13 to 37 minutes unnoticed. Now: the factory daemon moves the delivery to the pushed tip, re-arms its review and CI watches, and wakes the supervisor once naming the task and tip; a parked tip that stays green for over five minutes with no merge attempt wakes the supervisor once too.
+- **Review-improvement tasks merge to their source task's target, and an approved merge keeps `allow_trunk`** — Was: a `<task>-improvements` task carried no merge target, so the supervisor's `worktree_merge` needed `allow_trunk=true`, and after the verifier approved, the automatic continuation merge retried without it and refused G-140, stranding the approval. Now: a new improvement task inherits the WorkTarget of the task it was filed from, a one-time migration gives the open ones the same target, and a merge held on a verdict, including one held while its candidate is still being prepared, replays the original call's `allow_trunk` when the approval lands it.
+- **An idle MCP backend no longer holds a CPU core at 100% during host retention** — Was: each automatic retention sweep checked every task and artifact key against the whole reference text one key at a time (tens of thousands of keys over about 100 MB), so one round ran for minutes past its 20-second budget, failed with "reference closure budget exhausted", and the next sweep started straight away. Now: all keys are matched in one pass, and later rounds scan only newly added references.
+- **macOS releases keep a symbol copy** — `cas-symbols-darwin-arm64.tar.gz` holds the pre-strip binary, so `atos` can name frames from a `sample` of the shipped one.
+- **An idle factory daemon stops rereading its history every tick** — Was: every 2 s refresh reopened the task store (re-checking every task), reloaded the whole task list for worker lifecycle checks, rebuilt the full director snapshot for QA walk progress even with no QA walk running, and scanned the whole prompt queue, reminders and lifecycle outbox, tens of thousands of database pages a tick on a busy project. Now: both checks reuse one task store opened once per process instead of reopening and re-validating it every tick, the lifecycle check reads only the live workers' own tasks, QA walk progress is skipped unless a QA task is in progress, and new indexes make the remaining tick reads touch only live rows.
+- **Quiet threaded replies and every quarantine notice stay out of the wake path** — Was: a quiet reply sent with `in_reply_to` to a supervisor never reached its inbox digest and aged to quarantine unread, and a quarantine sweep for a departed session left its notice wake-eligible, so a later 24-hour abandonment folded into it. Now: the quiet reply appears once in the next turn's digest line, and both quarantine sweeps write inbox-only notices; a live delivery failure folded into such a notice makes it wake again.
+- **Quiet worker notes reach the supervisor** — Was: a worker's quiet or status note to the supervisor surfaced at no turn, aged 24 hours and was quarantined, and each quarantine retried a wake to `director` and then reported "worker wake failed" for the supervisor. Now: those notes appear once in the next turn's inbox digest line, expired Director state records settle with no notice, quarantine notices are inbox-only, and supervisor or Director targets never raise a worker-wake-failed notice.
+- **An unchanged delivery-watchdog nudge no longer wakes the recipient** — Was: a recipient that took no turn after a delivery was typed the same "a message may be waiting" nudge up to five times, one a minute, and most of those turns did nothing. Now: the first check types one nudge; a repeat with nothing changed since the last nudge is an inbox-only state row (`inbox_poll`), and a nudge that never landed, or the final flag to the supervisor after five checks, still wakes.
+- **A merge retry no longer waits blind behind the same delivery's running merge** — When the daemon's post-approval merge already holds the merge target lock for a delivery, a supervisor `worktree_merge` for that delivery answers at once with the holder's candidate and lock instead of staying "preparing". Merges waiting on another delivery give up after ten minutes and name the holder, and a receipt still waiting past that bound replays as wedged. Each locked pass and approved-candidate catch-up is now logged with its duration and lap number.
+- **Codex verifiers use the catalogue for their launch binary** — A fresh account catalogue can now select a listed fallback on the first attempt even if the daemon has a different Codex version on its `PATH`.
+- **Respawning a task after its worker shut down no longer fails "predecessor build slot is still in use" with nothing holding the slot** — Was: if anything still named the old worker's checkout (for example a leftover process), the new worker on the same task was refused indefinitely, and the error did not say why. Now: the new worker takes over the old worker's build output as-is when no live worker, build lease or process holds it, and any remaining refusal names the exact condition that kept the slot.
+- **A merge held on an automatic continuation no longer wakes the supervisor** — Was: every "Merge held … continues automatically; do not retry" notice woke the supervisor, and 338 of 380 such wakes (89%) started a turn that did nothing. Now: the hold is readable state: it stays in the inbox and appears as `held, continues automatically` on the `merge:` line of the next turn's `<cas-state>`. A refusal, a landing, a verifier rejection and any hold without a typed automatic reason or with a production browser walk still to staff still wake once, and a refusal at the same tip is no longer swallowed by the hold's notice.
+- **Keep candidate CI running** — A separate candidate ref lets worker pushes continue to supersede older tips. A cancelled workflow leaves the merge pending even if its Fast Validation check reported failure.
+- **An unread message's unchanged watchdog repeat shows in the supervisor's state** — Was: when the delivery watchdog found nothing changed since its last nudge, it stored the repeat as an inbox-only state row that no hook, digest or state line surfaced, so the repeat was invisible unless the recipient polled. Now: the supervisor's next state block carries one line, `watchdog: N unread, unchanged · oldest msg <id>`, scoped to that recipient and session, and it disappears once the original message is read or answered. It still never wakes the recipient.
+- **A worker's status stays visible behind a notice backlog** — Was: with more than six unread daemon notices, a worker status or quiet note folded into `+N more` in the supervisor's turn-start digest yet was still marked surfaced, so its `need:` line was lost. Now: every row a worker or peer wrote is named by id and summary ahead of the daemon notices, which still fold after six, and the summaries shorten to keep the digest inside the hook body budget, which the rest of that hook's drains then share.
+- **A worker's status message reaches the supervisor** — Was: a worker's non-blocked `kind=status` message to the supervisor, even one asking for a decision, surfaced at no turn, aged 24 hours and was quarantined unread. Now: it appears once in the next turn's inbox digest line, with the quiet notes already listed there.
+- **An idle factory no longer churns its cleanup queue or Codex session folders** — Was: every control tick (about 100 a second per project) recreated `.cas/worker-cleanups`, reopened its lock file and listed the queue, and each Codex transcript lookup walked the whole `~/.codex*/sessions` tree and reopened up to 200 rollouts; on macOS this kept `fseventsd` near 100% CPU. Now: the queue is read again only after it changes, and session lookups list only changed folders and remember each rollout's first line.
+
+### Changed — Factory
+
+- **Keep review approval across a clean catch-up merge** — Cassy keeps the original verifier approval when the worker merges the delivery target and the reviewed source patch stays identical. The new tip needs green lane CI. Conflicts and source edits still require a fresh review.
+- **One CI read per repo per poll, and an unchanged one is free** — Was: every daemon read its repo's newest Actions runs on every poll, the top Cassy spender on Dec 8 (203 core calls in the 3:08–4:08 PM ET hour, when the shared quota ran out), and an unchanged run list, check-run list or branch tip cost a call each time. Now: every daemon on a machine shares one run list per repo for 25 s, and these reads send the stored answer's ETag, so GitHub answers an unchanged one 304, which it does not count against the quota.
+- **GitHub API spend by agent** — Was: the GitHub call ledger named the call site only, so no one could see which agent spent the quota. Now: each call records its agent (`daemon` for standing polls, `cli` otherwise), and `worker_status` and `cas doctor` show the last hour's calls by agent and the free 304s.
+- **A `gh` CI poll warns** — Was: `gh run watch`, `gh pr checks --watch` and shell loops around `gh run`/`gh api` CI reads ran unflagged, and the worker contract allowed them in the background. Now: they get an H-58 notice pointing at a `ci_completed` reminder, which the daemon's watcher answers for every subscriber; the call still runs. The worker contract and supervisor reminder guide say the same.
+
+### Fixed — Factory delivery
+
+- **A parked delivery's green tip now reaches the supervisor even when its push was not adopted** — Was: the five-minute "green and unmerged" notice only read a branch tip equal to the task's recorded anchor, so a push the follow-up refused (a sibling lease or a commit naming another task) left the anchor behind and its green tip sat unmerged with no notice. Now: the notice reads the branch's published tip; branch ownership and the one-notice-per-task-and-tip rule are unchanged, and the anchor still advances only behind its attribution guards.
+
+### Fixed — Release
+
+- **Mac release build no longer waits behind Commander journeys** — Was: the release's Mac prebuild shared one queue group with the Commander journey shards, so it sat pending 23 minutes with the release runner idle. Now: it has its own group and starts at once; a newer main push cancels the superseded main seed build.
+
+### Fixed — Releases
+
+- **A release rerun after main moves rebuilds on the new main** — Was: rerunning `scripts/release.sh` from `main` reused the prepared `release/v…` branch and printed "already prepared", so its PR kept the old base; when that main commit's CI never finished (v4.84.0 and v4.85.0), admission refused it forever until someone deleted the branch and closed the PR by hand. Now: a prepared branch whose base is behind `origin/main` is rebuilt on `origin/main`, force-updated on the remote and its existing PR updated, with one line saying so; a rerun with main unchanged still reuses the branch, and `--merge-main` still merges the newer main instead.
+- **A release publishes the Linux archive it built before the merge** — Was: the Linux release prebuild only ran on merge-queue entries, which releases no longer pass through, so every release found no Linux archive after the merge and rebuilt Linux for about 20 minutes. Now: `scripts/release.sh` dispatches the Linux prebuild on the release branch tip once it pushes, so it builds in parallel with the PR's checks, and the release adopts it by the merge commit's tree. The Release Prebuild workflow no longer runs on the merge queue.
+<!-- ci-jobs-removed: release-prebuild.yml:pending-release -->
+
+- **Release retry keeps the notes draft** — Was: a failed PR handoff had already deleted the untracked `--notes` draft, so rerunning the same command died with "--notes file not found". Now: the draft is settled only after the PR handoff succeeds, so the same command reruns.
+- **Release notes draft no longer blocks the next merge** — Was: the notes draft written in the main checkout stayed there, untracked, after the release committed it, so the next merge into main refused until someone moved the file aside. Now: the cut removes the local draft once the committed copy is identical; a draft that differs is kept.
+
+### Fixed — Timings
+
+- **`cas timings` dialog total is the browser's own wait** — Was: a slow launch response shifted the recorded click earlier, so the dialog showed a total longer than the browser measured (8.1 s for a 6.2 s wait). Now: the click is placed no earlier than the hub's answer and listing allow, so the dialog total is the browser's reported click-to-close time.
+
+### Fixed — Agent guards
+
+- **Workspace-contract refusal stays two lines** — Was: the H-29 refusal was two lines plus a blank line and a separate `[H-29]` line. Now: the gate code sits at the end of the second line.
+
+### Fixed — Factory guards
+
+- **Workspace-contract refusal is two lines** — Was: a refused write returned about 3,500 characters of boundary prose, and builds before the gate registry sent it with no code. Now: two lines name the refused path and the write roots the agent may use, and both emitting sites carry the code; what is allowed or denied is unchanged.
+
+### Fixed — Independent QA status
+
+- **A parked delivery gets its `cassy/independent-qa` status again** — Was: with `qa.github_status` on and the context required, a fresh delivery never got the status, because only a recorded QA round or a waiver published one and parking no longer opens a round, so its PR could not merge. Now: parking a pushed delivery publishes `success` ("not required") on its tip.
+
+### Removed — Factory
+
+- **Merge and close no longer wait on a per-task QA round or its waiver** — Was:
+  parking a user-facing delivery opened an independent QA round and a QA task;
+  `worktree_merge`, a raw `git merge factory/<w>`, a raw GitHub merge and the
+  close backstop refused the tip until a reviewer passed it or a supervisor
+  waived it, and a waiver was refused again once the target moved. Now: a
+  delivery merges on green CI plus verifier approval and closes with no QA row;
+  the release batch walk owns journeys. `verification action=qa_request` and the
+  `qa.independent_pass` setting are gone. `qa_waive` stays only for the visual
+  evidence gate and the production batch walk, and `qa_record`, `qa_status` and
+  `qa_reconcile` still read and finish rounds that already exist.
+
+### Fixed — GitHub budget
+
+- **A spent GitHub quota waits for its reset and says when** — Was: once the
+  shared hourly quota ran out, Cassy probed GitHub every two minutes, blocked
+  repository lookups that use a different quota, and merges failed as
+  "repository unresolved". Now: Cassy holds only the spent quota's calls until
+  GitHub's reset and says "GitHub API quota exhausted until 4:08 PM ET";
+  `cas doctor` shows how much quota is left and warns under a fifth.
+- **CI audits leave quota for merges** — Was: `cas ci audit` called GitHub
+  outside Cassy's budget, unlogged, and five audits in 35 minutes spent the
+  whole hourly quota. Now: its calls are logged and honour the hold, a repeat of
+  the same repository and window within an hour reuses the first read, and an
+  audit stops before it would leave under 1,000 calls for merges.
+
+### Fixed — Supervisor wake
+
+- **A re-park after request_changes wakes the supervisor** — Was: parking again at the same tip after request_changes was stored as a quiet state row, so the merge sat unstarted until a stall alarm fired. Now: each park after a request_changes is its own merge-ready wake, and a repeat of one park still produces one wake.
+
+### Changed — Factory merge
+
+- **A merge queued on a manual review lands the approval that beat it, and says so once** — Was: a manual approval recorded before the queued-merge request was written left the merge to a manual retry; a replaced manual review dropped its queued merge silently; a slow call woke the supervisor once when it queued and again when the verdict landed it. Now: an approval that already exists when the merge queues lands it at once; a replaced review tells the owner once that its queued merge was dropped and names its successor; a slow queued call wakes only on the verdict.
+- **A merge held on a pending review is queued, not refused** — Was: a `worktree_merge` made while a review of the delivery was still pending came back as a G-104 refusal, so the supervisor retried it (2,560 refusals on 966 tasks in 30 days, up to 24 on one task). Now: the call answers a `queued_on_verdict` receipt naming the review. Approval, from the automatic verifier or a recorded manual verdict, lands the merge through the normal merge path and wakes the supervisor once; a rejection, a changed candidate, a retired review or a replaced review drops the queued merge and wakes once, saying nothing landed. A repeat call returns the same queue entry.
+
+### Fixed — Factory merge
+
+- **Local edits no longer block a merge target's fast-forward** — Was: `worktree_merge` refused with G-110 whenever the target's main checkout had any tracked-file edit, even in files the incoming commits never touch (for example operator-local `.claude/settings.json`). Now: git's own fast-forward check decides, so unrelated edits are kept and the merge proceeds, and an overlapping edit is refused with the exact files git names.
+- **An approval that begins before its merge queues no longer races the queued continuation** — Was: a daemon-owned approval that started before the queued-merge marker was recorded claimed nothing, so the continuation the marker then scheduled could run the same merge and report a refusal beside the landing. Now: every continuation claims the merge with one exclusive claim file whether or not the marker exists yet, the loser publishes nothing, and the marker is deleted with the one published outcome.
+- **A queued merge reports exactly one outcome** — Was: a review retired just before its merge queued sent no outcome, and two approvals for one queued merge could report both a refusal and a landing; the queued-merge marker file was never removed. Now: the marker is claimed once, so a retirement noticed as the merge queues is reported, a second approval stands down, and the marker is deleted once the outcome is published.
+
+### Fixed — Configuration
+
+- **An empty project QA asset root now overrides the user's** — Was: `cas config set qa.asset_root ''` in a project reported success but deleted the key, so the user-level `qa.asset_root` kept binding production QA walks to the wrong bundle. Now: the empty value is saved in the project config and selects the default `hub-web/dist`.
+
+### Fixed — QA
+
+- **The release walk checks every rendered delivery already on production** — Was: under `qa.visual_gate = "release"`, a walk receipt for a delivery already merged into production cleared it from the release scope without validating any sweep, and a repository with no release tag owed nothing, so a first release passed with no visual check. Now: such a receipt discharges a delivery only when it validated a production candidate, and before the first tag every rendered delivery on production still owes the walk.
+
+### Changed — QA
+
+- **Rendered changes are checked visually once per release** — Was: a rendered
+  delivery needed visual evidence, a walk or a waiver at park, at review and
+  again at merge into the production branch. Now: under the new default
+  `qa.visual_gate = "release"`, the release batch walk is the only visual check.
+  It covers every rendered delivery merged since the last tag that has no walk,
+  and it still holds the release when it fails. A delivery whose own sweep fails
+  is still held at park. `qa.visual_gate = "delivery"` restores the old checks.
+  Park-to-merge minutes for rendered deliveries, release-walk failures and bugs
+  that name a merged rendered delivery are recorded in the quality ledger.
+
+### Fixed — Merge
+
+- **An exact-SHA merge of an approved parked tip no longer stalls on a worker that kept working** — Was: `worktree_merge` by the pushed SHA refused with `G-59` ("local branch disagrees with origin and the recorded anchor") when the worker's live checkout was ahead of that tip, and a file staged at one version and edited to another kept only the edited version on the preserved branch. Now: the SHA merges like a merge by worker name or branch, and the staged version is committed to the `preserved/factory/<worker>-<sha>` branch before the working copy, so neither version is lost.
+
+### Changed — Task start and park
+
+- **Task start fits one response** — Was: close checks plus the test principle often overflowed the start response, so the worker got only "Start advisories exceed the response budget" and had to read the saved notes. Now: the start response keeps every check that can refuse a park and cuts the lowest-value lines first (test principle, Proof, Dead code, Close reason, then each remaining close check from the last up), names what it cut, and leaves the full list in the saved start context. Only when the warnings ahead of the close checks (blockers, unanchored task, worktree) overflow on their own does it still defer to the saved notes.
+
+### Removed — Task start and park
+
+- **Acceptance-criteria checklist advisory** — Was: every park without an `AC-CHECKLIST.md` returned a warning, and the start context asked for the file. Now: neither exists; check the criteria against the code and name any narrowing in the close note.
+- **Missing-risk advisory** — Was: every task created without a `risk` carried a note saying risk was optional. Now: no note; `risk` and `proof_targets` stay optional declarations. `supervisor_override` on create no longer demands a reason for the risk check it no longer makes (it still waives the demo-statement rule).
+- **Call-shape lint no longer demands `risk`** — Was: `scripts/check-call-shapes.py` flagged any documented `task action=create` without `risk`. Now: `risk` is optional there too.
+
+### Changed — Verification
+
+- **The pre-merge verifier checks only whether the work is done, correct and safe** — Was: every verifier run also reviewed style, design, simplicity, plan fit and ruling fit, and its reject rules contradicted each other, so most rejections were later overturned. Now: it checks each acceptance criterion and rejects only for a correctness or safety defect it can reproduce. Evidence that only a release can produce is deferred to the owner the task names, with no supervisor question. Quality review runs once per release batch, as advice that never blocks. `cas config set verification.criteria_only false` (operator only) restores the full review.
+
+### Fixed — CI
+
+- **Journeys wait for host memory up to the job deadline** — Was: a
+  Commander journeys shard gave up after 600 s of memory admission and failed
+  with a missing `report.json`. Now: the shard waits up to 15 minutes (the job
+  allows 30), logs how long it waited, and an expired wait reports
+  `NOT STARTED: host_memory admission` with the memory figures and exit 75.
+
+### Fixed — Update
+
+- **`cas update --verbose` keeps its timings when it installs a release** — Was: the installed binary's post-install refresh was started without `--verbose`, so the per-project table and phase timings were dropped on any update that downloaded a release. Now: the flag is passed to the installed binary, so the summary and timings print the same as on an update with nothing to download.
+
+### Fixed — Commander
+
+- **The automatic Reload Cassy never types into a turn that reopened or a busy screen** — Was: a "supervisor is idle" reading taken before an operator command or restart took the prompt stayed in memory, so when that block lifted after the turn had reopened, the reconnect was typed into the busy pane; the screen's busy markers were not checked. Now: the reading is dropped when an operator command or restart takes the prompt, and a spinner or "esc to interrupt" on the screen refuses the reconnect until the turn really ends.
+
+### Added — Factory
+
+- **`epic_status` prints a measured ETA** — Was: supervisors quoted a finish time by guessing, and missed it when a verifier hold or a 15-minute CI round went uncounted. Now: `epic_status` prices each open child's queued CI rounds and open reviews at the median of every recorded run in the last 7 days and prints a per-child and epic-level time in Eastern 12-hour time, with the inputs labelled (for example "1 CI round at 14 min median, 1 review at 9 min median"). With fewer than five samples it prints "unknown" instead of a guess, and it reads only local records.
+
+### Fixed — Factory daemon
+
+- **Spawn-queue rows for ended sessions are cleaned up after they are reported** — Was: a queued row was reported at 60 s but only became an orphan at 24 h, and the report deduplication hid it from the orphan check, so the row leaked until the daemon restarted and a failed cleanup could not retry. Now: only the repeat notice is suppressed; reported rows still reach the orphan check, and a failed cleanup retries on the next scan.
+
+### Removed — Verification
+
+- **Workers no longer run a pre-park self-review** — Was: the worker skill offered `verification action=self_review`, and every park of a worker's code delivery recorded a `SELF_REVIEW_ADVISORY` note because the review was almost never run; 623 of 625 notices let the park through. Now: the action, the notice and the skill step are gone. The pre-merge verifier still reviews the delivery once, at park.
+
 ## [4.85.1] - 2026-12-08
 
 ### Fixed — QA

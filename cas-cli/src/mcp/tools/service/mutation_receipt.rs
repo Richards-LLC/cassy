@@ -314,6 +314,20 @@ pub(crate) fn merge_followup(outcome: &str) {
     }
 }
 
+/// cas-8f71: mark this merge's durable receipt as waiting on the target lock
+/// at `path` until `deadline` (`None` clears it), so a replay past the
+/// deadline reports a wedged handler instead of IN_PROGRESS.
+pub(crate) fn merge_target_lock_wait(
+    receipt: Option<&Receipt>,
+    wait: Option<(&std::path::Path, chrono::DateTime<chrono::Utc>)>,
+) {
+    if let Some(response) = receipt.and_then(|receipt| receipt.merge_response.get())
+        && receipt.is_some_and(|receipt| receipt.commit.get().is_none())
+    {
+        response.target_lock_wait(wait);
+    }
+}
+
 pub(crate) fn merge_outcome_unconfirmed() {
     if let Some(receipt) = current()
         && receipt.tool == "factory"

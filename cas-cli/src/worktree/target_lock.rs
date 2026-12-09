@@ -18,10 +18,15 @@
 //! directly; that case is caught by the compare-and-swap of `receipt.target_sha`
 //! and by the post-merge first-parent check in the caller.
 
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use fs2::FileExt;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Domain separator so this hash can never collide with another Cassy digest
@@ -34,10 +39,72 @@ pub struct DeliveryTargetLock {
     _file: File,
     key: String,
     path: PathBuf,
+    held: Option<HeldLap>,
+}
+
+/// cas-8f71: the delivery merge holding the lock, written into the lock file
+/// so a waiter can name it instead of blocking blind.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LockHolder {
+    pub pid: u32,
+    pub task_id: Option<String>,
+    pub source: String,
+    pub candidate: Option<String>,
+    pub acquired_at: String,
+}
+
+impl LockHolder {
+    pub fn describe(&self) -> String {
+        format!(
+            "task {} (pid {}, source {}, candidate {}, since {})",
+            self.task_id.as_deref().unwrap_or("<none>"),
+            self.pid,
+            self.source,
+            self.candidate.as_deref().unwrap_or("<none>"),
+            self.acquired_at,
+        )
+    }
+}
+
+struct HeldLap {
+    task_id: Option<String>,
+    lap: u32,
+    acquired: Instant,
+}
+
+/// Outcome of a bounded delivery-lock acquisition.
+pub enum TargetLockWait {
+    Acquired(DeliveryTargetLock),
+    /// A merge of this same delivery already holds the lock.
+    SameDelivery { holder: LockHolder, path: PathBuf },
+    /// The lock stayed held for the whole wait bound.
+    Expired { holder: Option<LockHolder>, path: PathBuf, waited: Duration },
+}
+
+/// How long a delivery merge waits for another merge of the same target
+/// before refusing with the holder's identity (cas-8f71).
+pub const DELIVERY_LOCK_WAIT: Duration = Duration::from_secs(10 * 60);
+const DELIVERY_LOCK_POLL: Duration = Duration::from_millis(250);
+
+/// Locked passes per delivery in this process: the lap count (cas-8f71).
+fn laps() -> &'static Mutex<HashMap<String, u32>> {
+    static LAPS: std::sync::OnceLock<Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
+    LAPS.get_or_init(Default::default)
 }
 
 impl Drop for DeliveryTargetLock {
     fn drop(&mut self) {
+        if let Some(held) = &self.held {
+            // A waiter must never read this holder after release.
+            let _ = self._file.set_len(0);
+            tracing::info!(
+                lock_key = %self.key,
+                task_id = held.task_id.as_deref().unwrap_or(""),
+                lap = held.lap,
+                held_ms = held.acquired.elapsed().as_millis() as u64,
+                "delivery-target lock lap released"
+            );
+        }
         // `flock` is inherited across fork. Closing only the parent's file
         // descriptor does not release the lock while a forked child still
         // holds its inherited reference, even when FD_CLOEXEC ensures a later
@@ -61,6 +128,37 @@ impl DeliveryTargetLock {
     pub fn key(&self) -> &str {
         &self.key
     }
+
+    /// This delivery's locked pass number in this process (1 = first).
+    pub fn lap(&self) -> u32 {
+        self.held.as_ref().map_or(0, |held| held.lap)
+    }
+
+    fn record(&mut self, holder: &LockHolder) {
+        let written = serde_json::to_vec(holder).map_err(std::io::Error::other).and_then(|bytes| {
+            self._file.set_len(0)?;
+            self._file.rewind()?;
+            self._file.write_all(&bytes)
+        });
+        if let Err(error) = written {
+            tracing::warn!(lock_key = %self.key, %error, "delivery-target lock holder not recorded");
+        }
+        let lap = holder.task_id.as_ref().map_or(1, |task| {
+            let mut laps = laps().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let lap = laps.entry(task.clone()).or_insert(0);
+            *lap += 1;
+            *lap
+        });
+        self.held = Some(HeldLap { task_id: holder.task_id.clone(), lap, acquired: Instant::now() });
+    }
+}
+
+/// The live holder recorded in a lock file, if any.
+fn read_holder(path: &Path) -> Option<LockHolder> {
+    let mut text = String::new();
+    File::open(path).ok()?.read_to_string(&mut text).ok()?;
+    let holder: LockHolder = serde_json::from_str(&text).ok()?;
+    crate::mcp::daemon::pid_alive(holder.pid).then_some(holder)
 }
 
 /// Compute the opaque lock key for a canonical repo identity + target ref.
@@ -90,6 +188,48 @@ pub fn lock_delivery_target(
     let lock = open_delivery_lock(cas_root, canonical_repo, target_ref)?;
     lock._file.lock_exclusive().map_err(|error| path_error(&lock.path, error))?;
     Ok(lock)
+}
+
+/// cas-8f71: acquire for one delivery merge, recording `holder` while held.
+/// A merge of the same task already holding the lock answers at once, and any
+/// other holder is waited for at most `wait`. `on_wait` runs once, when the
+/// first attempt finds the lock held by another delivery.
+pub fn lock_delivery_target_for(
+    cas_root: &Path,
+    canonical_repo: &Path,
+    target_ref: &str,
+    holder: &LockHolder,
+    wait: Duration,
+    on_wait: impl FnOnce(&Path, Option<&LockHolder>),
+) -> std::io::Result<TargetLockWait> {
+    let mut lock = open_delivery_lock(cas_root, canonical_repo, target_ref)?;
+    let started = Instant::now();
+    let mut on_wait = Some(on_wait);
+    loop {
+        match lock._file.try_lock_exclusive() {
+            Ok(()) => {
+                lock.record(holder);
+                return Ok(TargetLockWait::Acquired(lock));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(path_error(&lock.path, error)),
+        }
+        let current = read_holder(&lock.path);
+        if let Some(current) = current.as_ref()
+            && holder.task_id.is_some()
+            && current.task_id == holder.task_id
+        {
+            return Ok(TargetLockWait::SameDelivery { holder: current.clone(), path: lock.path.clone() });
+        }
+        let waited = started.elapsed();
+        if waited >= wait {
+            return Ok(TargetLockWait::Expired { holder: current, path: lock.path.clone(), waited });
+        }
+        if let Some(on_wait) = on_wait.take() {
+            on_wait(&lock.path, current.as_ref());
+        }
+        std::thread::sleep(DELIVERY_LOCK_POLL.min(wait - waited));
+    }
 }
 
 /// Nonblocking acquisition for daemon jobs that must honor cancellation while
@@ -122,7 +262,7 @@ fn open_delivery_lock(
         .write(true)
         .truncate(false)
         .open(&path).map_err(|error| path_error(&path, error))?;
-    Ok(DeliveryTargetLock { _file: file, key, path })
+    Ok(DeliveryTargetLock { _file: file, key, path, held: None })
 }
 
 fn path_error(path: &Path, error: std::io::Error) -> std::io::Error {

@@ -401,9 +401,7 @@ impl MutationResponseReceipt {
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
-        } else if let Some((dispatch, batch)) = &queued
-            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch)
-        {
+        } else if let Some((dispatch, batch)) = &queued {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
         }
         if let Ok(answer) = &mut result {
@@ -436,13 +434,12 @@ impl MutationResponseReceipt {
                         tracing::warn!(%task, %error, "Merge receipt saved; task note unavailable");
                     }
                 }
+                if state == "queued_on_verdict" {
+                    return Ok(());
+                }
                 let owner = service.inner.get_registered_agent_id_read_only().ok();
-                let occurrence = if state == "queued_on_verdict" {
-                    format!("{}:queued", self.id)
-                } else {
-                    current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
-                        .unwrap_or_else(|| self.id.clone())
-                };
+                let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
+                    .unwrap_or_else(|| self.id.clone());
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
                     &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
                         "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),

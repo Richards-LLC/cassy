@@ -69,7 +69,7 @@ pub(crate) use cas_types::CI_PENDING_RETRY_ARMED;
 pub(crate) const PR_MERGE_QUEUED: &str = "delivery_pr_merge_queued";
 
 fn directory(root: &Path) -> PathBuf {
-    root.join("merge-ci-retries")
+    root.join(cas_store::MERGE_CI_RETRY_DIR)
 }
 
 pub(crate) fn is_armed(root: &Path, task: &str) -> bool {
@@ -366,6 +366,10 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 continue;
             }
         };
+        if moved_on(root, &request) && delivery_landed(root, &request).is_ok_and(|landed| !landed) {
+            retire_unless_replaced(&path, &request);
+            continue;
+        }
         let successor = if request.session == session {
             None
         } else {
@@ -398,18 +402,7 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
         }
         match attempt(root, &request, session, successor, gate_released).await {
             Ok(false) => {}
-            Ok(true) => {
-                // A newer supervisor request may have replaced this file while
-                // the merge was running. Never consume that new intent.
-                let current = std::fs::read(&path)
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok());
-                if current.as_ref() == Some(&request)
-                    && let Err(error) = std::fs::remove_file(&path)
-                {
-                    tracing::warn!(path=%path.display(), %error, "cannot retire CI merge retry");
-                }
-            }
+            Ok(true) => retire_unless_replaced(&path, &request),
             Err(error) => {
                 // Transport/store outages retain intent; they are not a CI
                 // result and must not turn a temporary outage into a merge.
@@ -418,6 +411,38 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn retire_unless_replaced(path: &Path, request: &Retry) {
+    let current = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Retry>(&bytes).ok());
+    if current.as_ref() == Some(request)
+        && let Err(error) = std::fs::remove_file(path)
+    {
+        tracing::warn!(path=%path.display(), %error, "cannot retire CI merge retry");
+    }
+}
+
+fn moved_on(root: &Path, request: &Retry) -> bool {
+    request.unparked.is_none()
+        && crate::store::open_task_store(root)
+            .ok()
+            .and_then(|tasks| tasks.get(&request.task).ok())
+            .is_some_and(|task| obsolete(&task, request))
+}
+
+fn delivery_landed(root: &Path, request: &Retry) -> Result<bool> {
+    Ok(cas_store::get_latest_worker_delivery(root, &request.task)?
+        .is_some_and(|(receipt, transaction)| {
+            receipt.commit_sha == request.sha
+                && matches!(
+                    transaction.state,
+                    cas_types::WorkerDeliveryState::Merged
+                        | cas_types::WorkerDeliveryState::CloseReady
+                        | cas_types::WorkerDeliveryState::Delivered
+                )
+        }))
 }
 
 /// Remember which cancelled checks the replacement covers. False when a newer
@@ -516,6 +541,11 @@ fn successor_supervisor(
     Ok(None)
 }
 
+fn obsolete(task: &cas_types::Task, request: &Retry) -> bool {
+    task.status != cas_types::TaskStatus::AwaitingMerge
+        || task.deliverables.factory_branch_anchor.as_deref() != Some(&request.sha)
+}
+
 fn expired(request: &Retry) -> bool {
     request.armed_at.is_none_or(|start| chrono::Utc::now() - start >= chrono::Duration::hours(2))
 }
@@ -584,24 +614,13 @@ async fn attempt(
             landing_notice(root, request, &supervisor)?;
             return Ok(true);
         }
-        if let Some((receipt, transaction)) =
-            cas_store::get_latest_worker_delivery(root, &request.task)?
-            && receipt.commit_sha == request.sha
-            && matches!(
-                transaction.state,
-                cas_types::WorkerDeliveryState::Merged
-                    | cas_types::WorkerDeliveryState::CloseReady
-                    | cas_types::WorkerDeliveryState::Delivered
-            )
-        {
+        if delivery_landed(root, request)? {
             landing_notice(root, request, &supervisor)?;
             return Ok(true);
         }
         // request_changes or a newer park already owns the next action. Retiring
         // this obsolete intent is not a worker blocker, even after its timeout.
-        if task.status != cas_types::TaskStatus::AwaitingMerge
-            || task.deliverables.factory_branch_anchor.as_deref() != Some(&request.sha)
-        { return Ok(true); }
+        if obsolete(&task, request) { return Ok(true); }
         Some(task)
     };
     if expired(request) {
@@ -807,5 +826,37 @@ async fn reopened_merge_intent_retires_without_worker_blocker_cas_ae2c() {
         cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false, gate_hold: None,
         unparked: None };
     assert!(attempt(&root, &request, &request.session, None, false).await.unwrap());
+    assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
+    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let temp = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(temp.path()).unwrap();
+    let sha = "a".repeat(40);
+    let mut task = cas_types::Task::new("cas-parked".into(), "parked delivery".into());
+    task.status = cas_types::TaskStatus::AwaitingMerge;
+    task.deliverables.factory_branch_anchor = Some(sha.clone());
+    let tasks = crate::store::open_task_store_local(&root).unwrap();
+    tasks.add(&task).unwrap();
+    let request = Retry { task: task.id.clone(), worktree: "worker".into(), branch: "factory/worker".into(),
+        sha: sha.clone(), ci_sha: sha, target: "main".into(), repo: temp.path().into(),
+        supervisor: "gone".into(), session: "dead-factory".into(), force: false, allow_trunk: false,
+        cleanup: None, armed_at: Some(chrono::Utc::now()), ci_rerun: Vec::new(), fast_lane: false,
+        gate_hold: None, unparked: None };
+    let record = directory(&root).join("cas-parked.json");
+
+    arm(&root, &request).unwrap();
+    assert!(is_armed(&root, &task.id));
+    task.status = cas_types::TaskStatus::Closed;
+    task.closed_at = Some(chrono::Utc::now());
+    tasks.update(&task).unwrap();
+    assert!(!record.exists(), "closing the task must retire its armed retry");
+
+    arm(&root, &request).unwrap();
+    retry_pending(&root, "live-factory").await.unwrap();
+    assert!(!record.exists(), "the runner must drop a record whose task is no longer parked");
     assert!(crate::store::open_prompt_queue_store(&root).unwrap().peek_all(10).unwrap().is_empty());
 }

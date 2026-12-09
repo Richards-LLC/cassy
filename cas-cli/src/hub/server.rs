@@ -893,11 +893,14 @@ async fn launch_profiles<R: SessionReadModel>(
     };
     let claude_root = project_cas_root.clone();
     let gateway_root = project_cas_root.clone();
-    let (claude, codex, grok, gateway) = tokio::join!(
+    let (claude, codex, grok, agy, gateway) = tokio::join!(
         tokio::task::spawn_blocking(move || super::launch_env::profiles_for_project(cas_mux::SupervisorCli::Claude, claude_root.as_deref())),
         tokio::task::spawn_blocking(move || super::launch_env::profiles_for_project(cas_mux::SupervisorCli::Codex, project_cas_root.as_deref())),
         tokio::task::spawn_blocking(|| {
             super::launch_env::resolve(cas_mux::SupervisorCli::Grok, None).map(|_| Vec::new())
+        }),
+        tokio::task::spawn_blocking(|| {
+            super::launch_env::resolve(cas_mux::SupervisorCli::Agy, None).map(|_| Vec::new())
         }),
         // New Session's worker route for this project; absent without a target.
         tokio::task::spawn_blocking(move || gateway_root.map(|root| gateway_route_option(&root))),
@@ -907,6 +910,7 @@ async fn launch_profiles<R: SessionReadModel>(
             "claude": profile_envelope(claude),
             "codex": profile_envelope(codex),
             "grok": profile_envelope(grok),
+            "agy": profile_envelope(agy),
             "gateway": gateway.ok().flatten(),
         }))
         .into_response(),
@@ -2251,13 +2255,14 @@ fn launch_session_blocking(
         Ok(
             cli @ (cas_mux::SupervisorCli::Claude
             | cas_mux::SupervisorCli::Codex
-            | cas_mux::SupervisorCli::Grok),
+            | cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::Agy),
         ) => cli,
         _ => {
             return launch_error(
                 StatusCode::BAD_REQUEST,
                 "invalid_supervisor_cli",
-                "use claude, codex, or grok",
+                "use claude, codex, grok, or agy",
             );
         }
     };

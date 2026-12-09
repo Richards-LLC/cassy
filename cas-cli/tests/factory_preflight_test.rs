@@ -400,7 +400,11 @@ fn json_cli_is_bounded_deterministic_and_warnings_exit_zero() {
             .iter()
             .map(|harness| harness["harness"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        vec!["claude", "codex", "grok", "opencode"]
+        cas_factory::registered_harnesses()
+            .unwrap()
+            .into_iter()
+            .map(|cli| cli.backend().name())
+            .collect::<Vec<_>>()
     );
     let harnesses = report["harnesses"].as_array().unwrap();
     assert_eq!(harnesses[0]["required"], true);

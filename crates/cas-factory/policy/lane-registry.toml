@@ -19,6 +19,12 @@ effort = "high"
 model = "qwencloud/qwen3.8-max"
 effort = "medium"
 
+# Antigravity serves whatever models the signed-in account lists, so the default
+# is the sentinel "default": the launch omits `--model` and agy picks its own.
+[defaults.agy]
+model = "default"
+effort = "high"
+
 # Model ids: `gpt-6.2-sol` is the slug the OpenAI Responses API accepted (HTTP 200,
 # artifact cas-ae4e judging/gpt-01-response-1.json, 2026-11-19); the Codex 0.169.0
 # bundled catalogue (`codex debug models`) on this Mac lists gpt-6.1-sol and gpt-6-sol but not
@@ -208,6 +214,16 @@ allowed_efforts = ["low", "medium", "xhigh"]
 status = "active"
 reason = "Receipt-gated by opencode-1.18.23-hosted-token-plan-2026-08-27; explicit recipe/model only"
 required_capability = "qwencloud-token-plan-key"
+
+[recipes.agy_default]
+harness = "agy"
+provider = "google"
+model = "default"
+default_effort = "high"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+reason = "Antigravity account default model (--model omitted); explicit recipe/model only"
+required_capability = "agy-account"
 
 [lanes.light]
 candidates = ["codex_sol_6_2_low"]

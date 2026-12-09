@@ -277,6 +277,7 @@ it("lists Antigravity as one meter per model group and window, or says why it ha
   expect(meters.map(meter => meter.querySelector(".meter-window")!.textContent)).toEqual(["Gemini models 5h", "Claude and GPT models weekly", "Claude and GPT models monthly"]);
   expect(meters.map(meter => meter.dataset.left)).toEqual(["75", "90", "20"]);
   expect(document.querySelector('[data-testid="account-actions"]')).toBeNull();
+  expect(document.querySelector('[data-testid="account-row"] .provider-avatar[data-harness="agy"] svg.provider-mark')).not.toBeNull();
   document.body.innerHTML = "";
 
   const signedOut: AccountRow = { ...agy, login_state: "logged_out", windows: [], usage_observed_at: null, reason: "Sign in to Antigravity with a subscription." };

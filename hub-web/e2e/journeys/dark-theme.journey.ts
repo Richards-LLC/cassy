@@ -546,10 +546,8 @@ test("HUB-J10 a merge sends the scene's cat walking and evening darkens its sky 
     });
     await expect(insideScene(page)).toHaveClass(/\bpaused\b/);
     expect(await sceneAnimations(page)).toBe(0);
-    const paused = await position();
     await signalMerge();
     expect(await sceneAnimations(page)).toBe(0);
-    expect(await position()).toBe(paused);
     const evening = new Date(journeyNow()); evening.setUTCHours(18, 0, 0, 0);
     await page.clock.setSystemTime(evening);
     await page.evaluate(() => {

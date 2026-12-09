@@ -118,8 +118,8 @@ async fn never_merge_workflow_proof_closes_without_foreign_delivery_cas_3d72() {
     assert_eq!(unchanged.deliverables.factory_branch_anchor, foreign.deliverables.factory_branch_anchor);
 }
 
-fn git_command(repo: &Path, args: &[&str]) -> std::process::Command {
-    let mut command = std::process::Command::new("git");
+fn git_command(repo: &Path, args: &[&str]) -> crate::bounded_process::Command {
+    let mut command = crate::bounded_process::Command::new("git");
     command.args(args)
         .current_dir(repo)
         .env("GIT_AUTHOR_NAME", "CAS Test")

@@ -3,7 +3,7 @@
 //! The daemon runs these off its control loop. A retry re-enters worktree_merge
 //! with the original options, and never grants an override or relaxes its gates.
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, Result};

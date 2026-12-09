@@ -1094,6 +1094,7 @@ fn get_source_changes(
 }
 
 /// Get git changes for a directory
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 fn get_git_changes(repo_path: &Path) -> Vec<FileChangeInfo> {
     // Run git status --porcelain
     // cas-39f3: a read-only poll of another agent's worktree must not take

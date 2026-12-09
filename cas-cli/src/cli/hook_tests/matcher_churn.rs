@@ -3,7 +3,7 @@ use crate::config::HookConfig;
 use crate::hooks::{HookInput, handlers::handle_session_start};
 use crate::test_support::TestEnvGuard;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")

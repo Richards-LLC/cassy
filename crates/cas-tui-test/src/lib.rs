@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! TUI Testing Framework
 //!
 //! A PTY-based testing framework for terminal applications.

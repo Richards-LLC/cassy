@@ -1469,7 +1469,7 @@ fn scoped_proof_test_inventory(
         return Default::default();
     }
     let package = repo.join("cas-cli");
-    let output = std::process::Command::new("python3")
+    let output = crate::bounded_process::Command::new("python3")
         .arg(&helper)
         .arg(&package)
         .arg("--check")
@@ -1477,7 +1477,7 @@ fn scoped_proof_test_inventory(
     if !output.is_ok_and(|output| output.status.success()) {
         return Default::default();
     }
-    let Ok(output) = std::process::Command::new("python3")
+    let Ok(output) = crate::bounded_process::Command::new("python3")
         .arg(helper)
         .arg(package)
         .output()
@@ -1825,7 +1825,7 @@ fn scoped_proof_changed_path_set(changed_paths: &[String]) -> Vec<String> {
 }
 
 fn proof_repo_is_git_worktree(repo: &std::path::Path) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--is-inside-work-tree"])
         .current_dir(repo)
         .output()
@@ -1870,7 +1870,7 @@ fn required_scoped_proof_targets(
 /// Run the surface checker under a deadline. Its process group is reaped on
 /// timeout, so a stuck checker cannot outlive the close (cas-74cb).
 fn run_scoped_surface_checker(
-    command: &mut std::process::Command,
+    command: &mut crate::bounded_process::Command,
     stdin: std::process::Stdio,
     timeout: std::time::Duration,
 ) -> Result<std::process::Output, crate::bounded_process::BoundedCommandError> {
@@ -1909,7 +1909,7 @@ fn resolve_scoped_proof_targets_without_cache(
             Some(input)
         });
         if let Some(input) = input {
-            let mut command = std::process::Command::new("bash");
+            let mut command = crate::bounded_process::Command::new("bash");
             command
                 .arg(&checker)
                 .args([
@@ -1995,7 +1995,7 @@ fn proof_validation_targets_within(
     if !proof_repo_is_git_worktree(proof_repo) || !checker.is_file() {
         return None;
     }
-    let mut command = std::process::Command::new("bash");
+    let mut command = crate::bounded_process::Command::new("bash");
     command.arg(&checker).arg("--resolve-targets");
     if let Some(base) = base {
         command.args(["--base", base]);
@@ -2158,7 +2158,7 @@ fn scoped_proof_base_matches(proof_repo: &std::path::Path, actual: &str, expecte
     {
         return false;
     }
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--verify", "--quiet", &format!("{actual}^{{commit}}")])
         .current_dir(proof_repo)
         .output()
@@ -3779,19 +3779,19 @@ mod risk_proof_tests {
     }
 
     fn initialize_scoped_proof_git_fixture(dir: &std::path::Path) {
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "-b", "main"])
             .current_dir(dir)
             .status()
             .unwrap();
         assert!(status.success());
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["add", "."])
             .current_dir(dir)
             .status()
             .unwrap();
         assert!(status.success());
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args([
                 "-c",
                 "user.name=scoped-proof-test",
@@ -3851,7 +3851,7 @@ mod risk_proof_tests {
             std::fs::write(path, body).unwrap();
         }
         initialize_scoped_proof_git_fixture(dir.path());
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["checkout", "-qb", "changed"])
             .current_dir(dir.path())
             .status()
@@ -3872,13 +3872,13 @@ mod risk_proof_tests {
                 .unwrap();
             writeln!(handle, "// multi-area diff").unwrap();
         }
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["add", "."])
             .current_dir(dir.path())
             .status()
             .unwrap();
         assert!(status.success());
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args([
                 "-c",
                 "user.name=scoped-proof-test",
@@ -3938,7 +3938,7 @@ mod risk_proof_tests {
         assert_eq!(targets.len(), expected.len(), "canonical targets must be unique");
 
         let checker = dir.path().join("scripts/check-scoped-test-surface.sh");
-        let actual_diff = std::process::Command::new("bash")
+        let actual_diff = crate::bounded_process::Command::new("bash")
             .arg(&checker)
             .args(["--resolve-targets", "--base", "main", "--"])
             .current_dir(dir.path())
@@ -3956,7 +3956,7 @@ mod risk_proof_tests {
                 "committed diff omitted gate target {target}: {actual_diff_args}"
             );
         }
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["status", "--porcelain"])
             .current_dir(dir.path())
             .output()
@@ -3967,7 +3967,7 @@ mod risk_proof_tests {
             String::from_utf8_lossy(&status.stdout)
         );
 
-        let mut command = std::process::Command::new("bash");
+        let mut command = crate::bounded_process::Command::new("bash");
         command
             .arg(checker)
             .args(["--base", "HEAD", "--paths-from-stdin", "--", "-p", "cas", "--lib"]);
@@ -4011,7 +4011,7 @@ mod risk_proof_tests {
             std::fs::write(path, body).unwrap();
         };
         let commit = |message: &str| {
-            let status = std::process::Command::new("git")
+            let status = crate::bounded_process::Command::new("git")
                 .args([
                     "-c",
                     "user.name=scoped-proof-test",
@@ -4076,7 +4076,7 @@ mod risk_proof_tests {
                 .1
                 .split_whitespace()
                 .collect();
-            std::process::Command::new("bash")
+            crate::bounded_process::Command::new("bash")
                 .arg(&checker)
                 .args(["--base", base.as_str(), "--"])
                 .args(&args)
@@ -4282,7 +4282,7 @@ mod risk_proof_tests {
     fn scoped_proof_accepts_unambiguous_abbreviated_base() {
         let dir = scoped_proof_fixture();
         initialize_scoped_proof_git_fixture(dir.path());
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(dir.path())
             .output()
@@ -4511,7 +4511,7 @@ mod risk_proof_tests {
         .unwrap();
         assert_eq!(prescribed, ["integration_contracts"], "{command}");
 
-        let output = std::process::Command::new("cargo")
+        let output = crate::bounded_process::Command::new("cargo")
             .args(["metadata", "--no-deps", "--offline", "--format-version", "1"])
             .current_dir(&repo)
             .output()
@@ -4575,7 +4575,7 @@ mod risk_proof_tests {
 
         let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (repo, target) = consolidated_inventory_fixture(&mut env);
-        let mut child = std::process::Command::new("bash")
+        let mut child = crate::bounded_process::Command::new("bash")
             .arg(target.path().join("scripts/check-scoped-test-surface.sh"))
             .args([
                 "--resolve-targets",
@@ -4724,7 +4724,7 @@ mod risk_proof_tests {
         let dir = scoped_proof_fixture();
         initialize_scoped_proof_git_fixture(dir.path());
         let head = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "HEAD"])
                 .current_dir(dir.path())
                 .output()
@@ -4866,7 +4866,7 @@ fn validate_negative_result_reference(reference: &str) -> Result<(), TaskLifecyc
     let looks_like_pr = (reference.starts_with("https://") || reference.starts_with("http://"))
         && reference.contains("/pull/");
     let looks_like_branch = is_safe_git_refname(branch)
-        && std::process::Command::new("git")
+        && crate::bounded_process::Command::new("git")
             .args(["check-ref-format", "--branch", branch])
             .output()
             .is_ok_and(|output| output.status.success());
@@ -5889,7 +5889,7 @@ impl CasCore {
         {
             return;
         }
-        let Ok(head) = std::process::Command::new("git")
+        let Ok(head) = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(&worktree)
             .args(["rev-parse", "HEAD"])
@@ -13123,7 +13123,7 @@ pub(crate) fn commit_is_task_attributable(
     commit: &str,
     identity: &TaskCommitIdentity,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if commit.is_empty() || commit.starts_with('-') || identity.is_empty() {
         return false;
@@ -13158,7 +13158,7 @@ fn pre_image_is_task_owned(
     path: &str,
     identity: &TaskCommitIdentity,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     /// A path touched by more commits than this was not produced by one task's
     /// WIP; scanning further would only burn git calls. Fail closed instead.
@@ -13520,7 +13520,7 @@ fn merge_tip_contains_recorded_anchor(
         return false;
     }
 
-    let output = match std::process::Command::new("git")
+    let output = match crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo_path)
         .args(["rev-list", "--parents", "-n", "1", merge_tip])
@@ -13559,7 +13559,7 @@ fn stray_main_checkout_edit_note(
     worker_worktree: &std::path::Path,
     parent_branch: &str,
 ) -> Option<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     let git = |args: &[&str]| -> Option<String> {
         let output = Command::new("git")
             .arg("-C")
@@ -13626,7 +13626,7 @@ fn stray_main_checkout_edit_note(
 /// What changed in cas-40c9 is that they are now *reported* instead of
 /// dropped on the floor, and that a check which could not run says so.
 pub(crate) fn clean_tree_receipt(project_root: &std::path::Path) -> CleanTreeReceipt {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let output = match Command::new("git")
         .args(["status", "--porcelain"])
@@ -13759,7 +13759,7 @@ fn check_branch_violations(
     identity: &TaskCommitIdentity,
     is_violation: impl Fn(char) -> bool,
 ) -> Vec<AdditiveOnlyViolation> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !identity.is_empty() && factory_branch_anchor.is_none() {
         let floor = chrono::DateTime::from_timestamp(0, 0).expect("Unix epoch");
@@ -14053,7 +14053,7 @@ fn regenerable_build_artifact(repo_path: &std::path::Path, path: &str) -> bool {
     if path != REFERENCE_HISTORY_LEDGER && crate::qa_pass::is_generated_artifact(path) {
         return true;
     }
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["check-attr", "linguist-generated", "--", path])
         .current_dir(repo_path)
         .output()
@@ -14211,7 +14211,7 @@ fn without_promoted_changelog_fragments_uncached(
         local_target.to_string()
     };
     let git_text = |args: &[&str]| {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo_path)
             .measurement_output()
@@ -14324,7 +14324,7 @@ fn without_promoted_doc_fragments_uncached(
     repo: &std::path::Path, anchor: &str, target: &str, paths: Vec<String>, owners: &[&str],
 ) -> (Option<String>, Vec<String>) {
     let text = |rev: &str, path: &str| {
-        std::process::Command::new("git").args(["show", &format!("{rev}:{path}")])
+        crate::bounded_process::Command::new("git").args(["show", &format!("{rev}:{path}")])
             .current_dir(repo).measurement_output().ok()
             .filter(|out| out.status.success()).and_then(|out| String::from_utf8(out.stdout).ok())
     };
@@ -14449,7 +14449,7 @@ fn dropped_ledger_keys_regenerate(
     target: &str,
 ) -> Option<Vec<String>> {
     let show = |revision: &str, path: &str| {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["show", &format!("{revision}:{path}")])
             .current_dir(repo_path)
             .measurement_output()
@@ -14477,7 +14477,7 @@ fn dropped_ledger_keys_regenerate(
     let script = scratch.path().join("gen-builtin-reference-history.sh");
     let fresh = scratch.path().join("reference-history.json");
     std::fs::write(&script, generator).ok()?;
-    let mut command = std::process::Command::new("bash");
+    let mut command = crate::bounded_process::Command::new("bash");
     command.arg(&script).args(["--rev", target, "--output"]).arg(&fresh).current_dir(repo_path);
     for key in &dropped {
         command.args(["--only", key]);
@@ -14522,7 +14522,7 @@ pub(super) fn delivery_source_paths(
     } else {
         format!("{anchor}^1")
     };
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["diff", "--name-only", "--no-renames", &base, anchor, "--"])
         .current_dir(repo_path)
         .output()
@@ -14700,7 +14700,7 @@ fn epic_anchor_supersession(
     let target = preferred_diff_target_ref(repo, target);
     let target = resolve_branch_sha(repo, &target)?;
     let parent = resolve_branch_sha(repo, &format!("{anchor}^1"))?;
-    let history = std::process::Command::new("git")
+    let history = crate::bounded_process::Command::new("git")
         .args(["log", "--ancestry-path", "--reverse",
             "--format=%H%x1f%P%x1f%s%x1e", &format!("{anchor}..{target}"), "--"])
         .current_dir(repo).measurement_output().ok()?;
@@ -14927,7 +14927,7 @@ fn dropped_line_samples(
     const PER_PATH: usize = 3;
     const MAX_CHARS: usize = 140;
     let git = |args: &[&str]| -> Option<String> {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo_path)
             .measurement_output()
@@ -15047,7 +15047,7 @@ pub(crate) fn validated_delivery_drop_review(
                 "superseding commit `{sha}` must differ from anchor `{anchor}` and be reachable on target `{target}`"
             ));
         }
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args([
                 "diff",
                 "--name-only",
@@ -15077,7 +15077,7 @@ pub(crate) fn validated_delivery_drop_review(
         // Merely touching a path in old history is not supersession: the
         // named edit must establish its final target state. Comparing trees
         // also covers deletions/renames, file modes and binary content.
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args([
                 "diff",
                 "--name-only",
@@ -15177,7 +15177,7 @@ fn validated_delivery_content_review(
                  reachable on target `{target}`"
             ));
         }
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["diff", "--name-only", "--no-renames", "-z", &format!("{sha}^1"), &sha, "--"])
             .current_dir(repo)
             .measurement_output()
@@ -15616,7 +15616,7 @@ pub(crate) fn count_task_attributable_unmerged_commits(
     window: &TaskCommitReceiptWindow,
     receipt: Option<&str>,
 ) -> Option<u32> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(commit_ish) || !is_safe_git_refname(parent_branch) {
         return None;
@@ -15727,7 +15727,7 @@ fn patch_equivalent_on_targets(
     parent_branch: &str,
     origin_parent: Option<&str>,
 ) -> std::collections::HashSet<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let mut equivalent = std::collections::HashSet::new();
     for upstream in std::iter::once(parent_branch).chain(origin_parent) {
@@ -15962,7 +15962,7 @@ pub(crate) fn never_pushed_delivery_branch(
         return false;
     }
     let remote_ref = format!("refs/heads/{measured_branch}");
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command
         .current_dir(repo_path)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -16179,7 +16179,7 @@ pub(crate) fn resolve_close_delivery_branch(
         return Ok(own);
     }
     let prefix = format!("factory/{assignee}-");
-    let listed = std::process::Command::new("git")
+    let listed = crate::bounded_process::Command::new("git")
         .args([
             "for-each-ref",
             "--sort=-committerdate",
@@ -16301,7 +16301,7 @@ fn no_delivery_source_is_empty_or_sibling_only(repo: &std::path::Path, task: &Ta
     {
         return false;
     }
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .args(["for-each-ref", "--format=%(objectname)",
             &format!("refs/heads/{}", start.branch),
             &format!("refs/remotes/origin/{}", start.branch)])
@@ -16331,7 +16331,7 @@ fn no_delivery_source_is_empty_or_sibling_only(repo: &std::path::Path, task: &Ta
 
 /// cas-f43d: no tracked change and no untracked file outside `.cas`.
 fn checkout_is_clean(worktree: &std::path::Path) -> bool {
-    std::process::Command::new("git").arg("-C").arg(worktree)
+    crate::bounded_process::Command::new("git").arg("-C").arg(worktree)
         .args(["status", "--porcelain", "--", ".", ":(exclude).cas", ":(exclude).cas/**"])
         .output().is_ok_and(|out| out.status.success() && out.stdout.is_empty())
 }
@@ -16430,7 +16430,7 @@ fn measure_no_delivery(
     let window = window.ok_or("task attribution is unavailable")?;
     // A successful inventory distinguishes truly absent refs from failed
     // existence probes. Every present relevant ref must also resolve/read.
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/", "refs/remotes/"])
         .current_dir(repo).measurement_output()
         .map_err(|_| "Git ref inventory is unavailable")?;
@@ -17580,7 +17580,7 @@ pub(crate) fn count_unmerged_factory_commits(
     factory_branch: &str,
     parent_branch: &str,
 ) -> u32 {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(factory_branch) || !is_safe_git_refname(parent_branch) {
         return u32::MAX;
@@ -17663,7 +17663,7 @@ fn commit_patches_cherry_equivalent_on_parent(
     commit_ish: &str,
     parent_ref: &str,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(commit_ish) || !is_safe_git_refname(parent_ref) {
         return false;
@@ -17727,7 +17727,7 @@ pub(crate) fn count_unmerged_against_targets(
     commit_ish: &str,
     parent_branch: &str,
 ) -> Option<u32> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(commit_ish) || !is_safe_git_refname(parent_branch) {
         return None;
@@ -17764,7 +17764,7 @@ fn unmerged_commit_shas_against_targets(
     parent_branch: &str,
     limit: usize,
 ) -> Vec<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if limit == 0
         || !is_safe_git_refname(commit_ish)
@@ -17818,7 +17818,7 @@ fn commit_tip_tree_reachable_from(
     commit_ish: &str,
     parent_ref: &str,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(commit_ish) || !is_safe_git_refname(parent_ref) {
         return false;
@@ -17863,7 +17863,7 @@ fn commit_reachable_from_any(
     commit: &str,
     trunk_refs: &[String],
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(commit) {
         return false;
@@ -17925,7 +17925,7 @@ fn anchor_work_patches_equivalent_on_parent(
     commit_ish: &str,
     parent_ref: &str,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !is_safe_git_refname(commit_ish) || !is_safe_git_refname(parent_ref) {
         return false;
@@ -18035,7 +18035,7 @@ pub(crate) fn delivery_branch_tip(repo: &std::path::Path, task: &Task, branch: &
 /// supported local-only development repository; a configured origin with no
 /// matching target ref must not let a local trunk ref masquerade as landed.
 fn origin_remote_configured(repo_path: &std::path::Path) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["remote", "get-url", "origin"])
         .current_dir(repo_path)
         .measurement_output()
@@ -18300,7 +18300,7 @@ fn scoped_proof_base_for_work_target(
 pub(crate) fn resolve_close_gate_repo_root(
     cas_root: &std::path::Path,
 ) -> Result<std::path::PathBuf, String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     // Like Git's own discovery, never move up into a GIT_CEILING_DIRECTORIES
     // entry: a fixture beneath an unrelated checkout must not bind to it.
@@ -18351,7 +18351,7 @@ pub(crate) fn resolve_close_gate_repo_root(
 /// close gates must not bind to an arbitrary feature branch or silently guess
 /// when HEAD is detached and neither conventional default exists.
 fn resolve_close_gate_default_branch(repo_path: &std::path::Path) -> Result<String, String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let remote_head = Command::new("git")
         .args(["symbolic-ref", "refs/remotes/origin/HEAD"])
@@ -18405,7 +18405,7 @@ fn epic_branch_commits_absent_from_default(
     epic_branch: &str,
     default_branch: &str,
 ) -> Option<usize> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     if epic_branch == default_branch
         || !is_safe_git_refname(epic_branch)
         || !is_safe_git_refname(default_branch)
@@ -18737,7 +18737,7 @@ mod parent_branch_resolver_tests {
     use super::*;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(dir)
             .env("GIT_AUTHOR_NAME", "test")
@@ -19147,7 +19147,7 @@ fn validate_pre_close_worktree(
         });
     }
     if let Some(expected_branch) = expected_branch {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(path)
             .args(["branch", "--show-current"])
@@ -19276,7 +19276,7 @@ pub(crate) fn count_worker_branch_commits(
     worker_worktree_path: &std::path::Path,
     parent_branch: &str,
 ) -> u32 {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let merge_base_out = Command::new("git")
         .args(["merge-base", "HEAD", parent_branch])
@@ -19575,7 +19575,7 @@ pub(crate) fn get_worker_diff_stat(
     worker_worktree_path: &std::path::Path,
     parent_branch: &str,
 ) -> String {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let merge_base_out = Command::new("git")
         .args(["merge-base", "HEAD", parent_branch])
@@ -19593,7 +19593,7 @@ pub(crate) fn get_worker_diff_stat(
 }
 
 fn get_diff_stat_for_range(repo_path: &std::path::Path, base: &str, tip: &str) -> String {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let stat_out = Command::new("git")
         .args([
@@ -19818,7 +19818,7 @@ pub(crate) fn resolve_task_commit_receipt_sha(
     repo_path: &std::path::Path,
     receipt: &str,
 ) -> Result<String, String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let receipt = receipt.trim();
     if !(4..=64).contains(&receipt.len()) || !receipt.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -19971,7 +19971,7 @@ pub(crate) fn validate_task_commit_receipt(
     parent_branch: &str,
     window: &TaskCommitReceiptWindow,
 ) -> Result<String, String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let receipt = receipt.trim();
     let full_receipt = resolve_task_commit_receipt_sha(repo_path, receipt)?;
@@ -20200,7 +20200,7 @@ fn advance_clean_epic_after_child_integration(
     integration_branch: &str,
     created_as: Option<&cas_types::EpicBranchOrigin>,
 ) -> Option<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if epic_branch == integration_branch
         || !is_safe_git_refname(epic_branch)
@@ -20368,7 +20368,7 @@ fn fast_forward_local_epic_ref(
     epic_branch: &str,
     target_tip: &str,
 ) -> Result<(), String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let current = resolve_branch_sha(repo_path, epic_branch)
         .ok_or_else(|| format!("local epic ref `{epic_branch}` is unavailable"))?;
@@ -20408,7 +20408,7 @@ pub(crate) fn find_squash_tree_match(
     source_commit: &str,
     parent_branch: &str,
 ) -> Option<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let source_tree = Command::new("git")
         .args(["show", "-s", "--format=%T", source_commit, "--"])
@@ -20684,7 +20684,7 @@ fn supervisor_merge_commit_for_receipt(
         {
             continue;
         }
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["rev-list", "--parents", &target])
             .current_dir(repo_path)
             .output()
@@ -21134,7 +21134,7 @@ impl EpicGitSnapshot {
         parent_branch: &str,
         subtasks: &[Task],
     ) -> Self {
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let mut snapshot = Self::default();
         let mut patterns = vec![
@@ -21239,7 +21239,7 @@ impl EpicGitSnapshot {
         requested: &str,
         parent_branch: &str,
     ) -> Option<u32> {
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         if !is_safe_git_refname(requested) || !is_safe_git_refname(parent_branch) {
             return None;
@@ -21576,7 +21576,7 @@ impl RefTips {
     pub(crate) fn read(repo_path: &std::path::Path, budget: std::time::Duration) -> Option<Self> {
         use std::hash::{Hash, Hasher};
         let _scope = epic_measurement::Scope::new(budget);
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes/origin"])
             .current_dir(repo_path)
             .measurement_output()
@@ -21656,7 +21656,7 @@ fn existing_commits<'a>(
     if ids.iter().try_for_each(|id| writeln!(input, "{id}")).is_err() || input.rewind().is_err() {
         return found;
     }
-    if let Ok(output) = std::process::Command::new("git")
+    if let Ok(output) = crate::bounded_process::Command::new("git")
         .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
         .current_dir(repo_path)
         .measurement_output_with_stdin(std::process::Stdio::from(input))
@@ -21706,7 +21706,7 @@ fn uncontained_anchors(
     if let Some(known) = commit_facts().uncontained.get(&key) {
         return Some(known.clone());
     }
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("rev-list").args(anchors).arg("--not").args(targets)
         .current_dir(repo_path).measurement_output().ok()?;
     if !output.status.success() {
@@ -21728,7 +21728,7 @@ pub(crate) fn commit_landed(repo_path: &std::path::Path, tips: &RefTips, commit:
         if let Some(&known) = commit_facts().ancestor.get(&key) {
             return known;
         }
-        let answer = std::process::Command::new("git")
+        let answer = crate::bounded_process::Command::new("git")
             .args(["merge-base", "--is-ancestor", commit, tip])
             .current_dir(repo_path)
             .measurement_status()
@@ -22554,7 +22554,7 @@ fn anchors_contained_in(
     snapshot: &EpicGitSnapshot,
     default_ref: &str,
 ) -> std::collections::HashSet<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     let anchors: Vec<&str> = subtasks
         .iter()
         .filter_map(|task| task.deliverables.factory_branch_anchor.as_deref())
@@ -22908,7 +22908,7 @@ fn format_unix_timestamp(ts: i64) -> String {
 /// when the branch ref doesn't resolve or `git log` fails. Mirrors
 /// the shell-out style of [`count_unmerged_factory_commits`].
 pub(crate) fn last_commit_unix(repo_path: &std::path::Path, branch: &str) -> Option<i64> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     let out = Command::new("git")
         .args(["log", "-1", "--format=%ct", branch])
         .current_dir(repo_path)
@@ -23081,7 +23081,7 @@ fn own_lane_subjects(
 }
 
 fn git_stdout_lines(repo_path: &std::path::Path, args: &[&str]) -> Result<Vec<String>, String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let out = Command::new("git")
         .args(args)
@@ -23807,7 +23807,7 @@ pub(crate) fn run_search_manifest_gate(
 /// runs the review. False positives waste latency; false negatives
 /// silently skip the gate.
 pub(crate) fn has_reviewable_changes(project_root: &std::path::Path) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     // Collect changed paths from both the index/working-tree diff and
     // the HEAD diff. Union handles in-flight edits on top of the
@@ -23906,7 +23906,7 @@ pub(crate) fn has_worker_committed_reviewable_changes(
     worker_worktree_path: &std::path::Path,
     parent_branch: &str,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let merge_base_out = Command::new("git")
         .args(["merge-base", "HEAD", parent_branch])
@@ -23996,7 +23996,7 @@ fn parse_name_status_filtered(
 #[cfg(test)]
 mod additive_only_tests {
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::tempdir;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
@@ -24962,7 +24962,7 @@ fn task_tip_has_non_empty_attributed_diff(
     tip: &str,
     parked_anchor: Option<&str>,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     if !git_ref_exists(repo_path, tip) {
         return false;
@@ -24993,7 +24993,8 @@ fn task_tip_has_non_empty_attributed_diff(
 /// delivery identity when the original anchor remains as a dangling object.
 fn commits_have_equivalent_patch(repo_path: &std::path::Path, left: &str, right: &str) -> bool {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use crate::bounded_process::Command;
+    use std::process::Stdio;
 
     if left.is_empty()
         || right.is_empty()
@@ -25065,7 +25066,7 @@ fn worker_worktree_heads(repo_path: &std::path::Path, assignee: &str) -> Vec<(St
     if !is_safe_path_component(assignee) {
         return Vec::new();
     }
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .args(["worktree", "list", "--porcelain"])
         .current_dir(repo_path)
         .measurement_output()
@@ -25540,7 +25541,7 @@ pub(crate) fn parked_anchor_advance_is_attributable(
     {
         return false;
     }
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .args([
             "log",
             "--format=%ct%x1f%B%x1e",
@@ -25648,7 +25649,7 @@ fn parked_anchor_advance_with_upstream_is_attributable(
     {
         return false;
     }
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .args([
             "log",
             "--first-parent",
@@ -25749,7 +25750,7 @@ fn reverse_delivery_patch_applies_to_tree(
     target_tree: &str,
     only_paths: &[&str],
 ) -> Result<bool, String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let temp = tempfile::tempdir()
         .map_err(|error| format!("failed to create isolated target index: {error}"))?;
@@ -25868,7 +25869,7 @@ fn commit_changes_path(
     commit: &str,
     path: &str,
 ) -> Result<bool, String> {
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .args([
             "diff",
             "--quiet",
@@ -25979,7 +25980,7 @@ pub(crate) fn release_dropped_path_reverted(
     task_id: &str,
     path: &str,
 ) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     let git = |args: &[&str]| {
         Command::new("git").args(args).current_dir(repo).measurement_output().ok()
     };
@@ -26393,7 +26394,7 @@ fn in_parent_artifact_split(
     carrier: &str,
     carries_source: &std::cell::OnceCell<bool>,
 ) -> Option<(Vec<String>, Vec<String>, Vec<String>)> {
-    let paths = std::process::Command::new("git")
+    let paths = crate::bounded_process::Command::new("git")
         .args([
             "diff",
             "--name-only",
@@ -26511,7 +26512,7 @@ fn delivery_content_presence_in_parent_for_paths(
 }
 
 fn git_branch_name(repo_path: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo_path)
         .args(["branch", "--show-current"])
@@ -26661,7 +26662,7 @@ fn narrowest_parent_merge_base(
     task_tip: &str,
     parent: &str,
 ) -> Option<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let merge_base = |candidate: &str| -> Option<String> {
         if !git_ref_exists(project_root, candidate) {
@@ -26802,7 +26803,7 @@ fn lint_parent_resolves(project_root: &std::path::Path, parent: &str) -> bool {
 /// The branch a scoped lint falls back to when its parent is gone (GH #1171):
 /// the remote's default branch, then a local or remote `main` or `master`.
 fn default_branch_lint_fallback(project_root: &std::path::Path) -> Option<String> {
-    let remote_head = std::process::Command::new("git")
+    let remote_head = crate::bounded_process::Command::new("git")
         .args(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
         .current_dir(project_root)
         .output()
@@ -26821,7 +26822,7 @@ fn run_lightweight_structural_lint_at_tip(
     committed_range_parent: Option<&str>,
     task_tip: &str,
 ) -> LightweightLintOutcome {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     // GH #1171: a parent epic branch that was merged and deleted (on origin
     // and locally) used to fail the close outright. Lint against the default
@@ -27097,7 +27098,7 @@ fn run_lightweight_structural_lint_at_tip(
 mod lightweight_lint_tests {
     //! Unit tests for the cas-b51a lightweight structural lint gate.
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     /// Six lines of genuinely commented-out *executable* code — the shape
@@ -28430,7 +28431,7 @@ mod merge_state_gate_tests {
     //! Test layout mirrors the merge-state gate tests above.
     use super::*;
     use crate::test_support::TestEnvGuard;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     // A newly created epic exists only on origin; the worker's old parent
@@ -30070,7 +30071,7 @@ mod merge_state_gate_tests {
         let dir = init_factory_repo("worker");
         let p = dir.path();
         let sha = |rev: &str| {
-            let out = std::process::Command::new("git")
+            let out = crate::bounded_process::Command::new("git")
                 .arg("-C")
                 .arg(p)
                 .args(["rev-parse", rev])
@@ -31431,7 +31432,7 @@ esac
     #[test]
     fn pushed_epic_branch_rejection_names_the_merge_gap_not_a_missing_push_cas_355d() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -35634,7 +35635,7 @@ esac
         git(p, &["add", "a.rs"]);
         git(p, &["commit", "-q", "-m", "feat: task A"]);
         let task_a_tip = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "HEAD"])
                 .current_dir(p)
                 .output()
@@ -37217,7 +37218,7 @@ esac
         git(p, &["commit", "-qm", "cas-test1: delivery"]);
         let delivery = head_sha(p);
         let parent = {
-            let out = std::process::Command::new("git")
+            let out = crate::bounded_process::Command::new("git")
                 .args(["rev-parse", &format!("{delivery}^")])
                 .current_dir(p)
                 .output()
@@ -37239,7 +37240,7 @@ esac
                 content.len()
             ));
         }
-        let mut import = std::process::Command::new("git")
+        let mut import = crate::bounded_process::Command::new("git")
             .args(["fast-import", "--quiet"])
             .current_dir(p)
             .stdin(std::process::Stdio::piped())
@@ -37347,7 +37348,7 @@ esac
             mainline = format!(":{merge}");
             mark += 2;
         }
-        let mut import = std::process::Command::new("git")
+        let mut import = crate::bounded_process::Command::new("git")
             .args(["fast-import", "--quiet"])
             .current_dir(p)
             .stdin(std::process::Stdio::piped())
@@ -37549,7 +37550,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
             std::fs::write(path, body).unwrap();
         };
         let generate = || {
-            let run = std::process::Command::new("bash")
+            let run = crate::bounded_process::Command::new("bash")
                 .arg("scripts/gen-builtin-reference-history.sh")
                 .current_dir(p)
                 .output()
@@ -37692,7 +37693,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
             git(&p, &["merge", "--no-ff", "-q", "factory/worker", "-m", "merge factory/worker cas-test1"]);
             match removal {
                 "release" | "source drop" => {
-                    let promoted = std::process::Command::new("python3")
+                    let promoted = crate::bounded_process::Command::new("python3")
                         .args(["scripts/release_changelog.py", "promote", "CHANGELOG.md", "1.0.1", "2026-11-04", "1.0.0"])
                         .current_dir(&p)
                         .output()
@@ -39573,7 +39574,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         git(p, &["add", "a.rs"]);
         git(p, &["commit", "-q", "-m", "feat: a"]);
         let merged_tip = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "HEAD"])
                 .current_dir(p)
                 .output()
@@ -39610,7 +39611,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     // --- cas-2938: squash-equivalent live-ref convergence -------------------
 
     fn rev_parse_local(dir: &std::path::Path, refname: &str) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args(["rev-parse", refname])
             .current_dir(dir)
             .output()
@@ -39649,7 +39650,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
             "precondition: squash must rewrite SHA (A ≠ B)"
         );
         // A is not an ancestor of B after squash.
-        let is_ancestor = std::process::Command::new("git")
+        let is_ancestor = crate::bounded_process::Command::new("git")
             .args(["merge-base", "--is-ancestor", &anchor_a, &integration_b])
             .current_dir(p)
             .status()
@@ -39902,7 +39903,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         // Rewrite live factory/worker onto an orphan history so merge-base
         // with main fails — legacy count fail-opens to 0; Known* is Unknown.
         git(p, &["checkout", "-q", "--orphan", "factory-orphan"]);
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["rm", "-rf", "--cached", "."])
             .current_dir(p)
             .output();
@@ -39912,7 +39913,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         git(p, &["branch", "-f", "factory/worker", "HEAD"]);
         git(p, &["checkout", "-q", "factory/worker"]);
 
-        let mb = std::process::Command::new("git")
+        let mb = crate::bounded_process::Command::new("git")
             .args(["merge-base", "main", "factory/worker"])
             .current_dir(p)
             .status()
@@ -40016,7 +40017,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
             anchor_a, tip_a_prime,
             "precondition: rebase must rewrite SHA (A ≠ A')"
         );
-        let a_still_ancestor = std::process::Command::new("git")
+        let a_still_ancestor = crate::bounded_process::Command::new("git")
             .args(["merge-base", "--is-ancestor", &anchor_a, "main"])
             .current_dir(p)
             .status()
@@ -40151,7 +40152,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         );
         // A is not an ancestor of live factory tip after rewrite either.
         let live = rev_parse_local(p, "factory/worker");
-        let a_anc_of_live = std::process::Command::new("git")
+        let a_anc_of_live = crate::bounded_process::Command::new("git")
             .args(["merge-base", "--is-ancestor", &anchor_a, &live])
             .current_dir(p)
             .status()
@@ -40323,7 +40324,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     // --- cas-38e2: stale local parent-branch ref vs. origin ----------------
 
     fn rev_parse(dir: &std::path::Path, refname: &str) -> String {
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args(["rev-parse", refname])
             .current_dir(dir)
             .output()
@@ -40341,7 +40342,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     #[test]
     fn stale_local_parent_branch_falls_back_to_origin_and_proceeds() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40412,7 +40413,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     #[test]
     fn origin_parent_branch_without_the_commit_still_rejects() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40476,7 +40477,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     #[test]
     fn origin_parent_known_zero_authorizes_close_cas_f522() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40541,7 +40542,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     #[test]
     fn origin_parent_unknown_merge_base_rejects_cas_f522() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40563,7 +40564,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         // Push an UNRELATED orphan tip as origin/epic/x so the origin ref
         // exists but cannot compute merge-base with factory/worker.
         git(p, &["checkout", "-q", "--orphan", "origin-orphan"]);
-        let _ = std::process::Command::new("git")
+        let _ = crate::bounded_process::Command::new("git")
             .args(["rm", "-rf", "--cached", "."])
             .current_dir(p)
             .output();
@@ -40634,7 +40635,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         let p = dir.path();
         // Remote present but never pushed — origin/epic/x does not resolve.
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40675,7 +40676,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     #[test]
     fn origin_parent_known_positive_rejects_cas_f522() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40719,7 +40720,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
     #[test]
     fn local_only_trunk_merge_does_not_satisfy_close_gate_cas_93e8() {
         let bare = tempfile::tempdir().unwrap();
-        let bare_status = std::process::Command::new("git")
+        let bare_status = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .current_dir(bare.path())
             .status()
@@ -40787,7 +40788,7 @@ mod merge_conflict_detection_tests {
     //! `CasCore`/`cas_task_close` harness needed to prove the detection
     //! logic itself).
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
         let status = Command::new("git")
@@ -40893,7 +40894,7 @@ mod system_b_worktree_resolution_tests {
     //! cover the pure resolution helper directly; the full close-path wiring
     //! is covered by the `mcp_tools_test` integration tests.
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
         let status = Command::new("git")
@@ -41253,7 +41254,7 @@ mod epic_status_gate_tests {
     //! supervisor_override), and this gate runs before the review queue
     //! transition — same shape as cas-95ce.
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
@@ -43057,7 +43058,7 @@ mod epic_status_gate_tests {
         let dir = init_squash_landed_repo(None);
         let p = dir.path();
         assert!(
-            !std::process::Command::new("git")
+            !crate::bounded_process::Command::new("git")
                 .args(["merge-base", "--is-ancestor", "factory/lane", "main"])
                 .current_dir(p)
                 .status()
@@ -43290,7 +43291,7 @@ mod epic_status_gate_tests {
         let p = w.as_path();
         // Precondition: the fixture really is stale, or it proves nothing.
         let local = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "main"])
                 .current_dir(p)
                 .output()
@@ -43299,7 +43300,7 @@ mod epic_status_gate_tests {
         )
         .unwrap();
         let remote = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "origin/main"])
                 .current_dir(p)
                 .output()
@@ -44661,7 +44662,7 @@ mod zero_change_close_tests {
     //! - Non-git dir → false (graceful degradation)
     use super::*;
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -46029,7 +46030,7 @@ mod zero_change_close_tests {
         git(dir.path(), &["add", "fix.rs"]);
         git(dir.path(), &["commit", "-q", "-m", "feat: task work"]);
         let anchor = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "HEAD"])
                 .current_dir(dir.path())
                 .output()
@@ -46128,7 +46129,7 @@ mod zero_change_close_tests {
         git(dir.path(), &["add", "orphan.rs"]);
         git(dir.path(), &["commit", "-q", "-m", "orphaned work"]);
         let anchor = String::from_utf8(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "HEAD"])
                 .current_dir(dir.path())
                 .output()
@@ -47404,7 +47405,7 @@ mod merge_reality_tests {
     //! - AC4: factory branch absent locally (push+merge+prune) → PROCEED
     use super::*;
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     fn git(dir: &Path, args: &[&str]) {
@@ -47814,7 +47815,7 @@ mod zero_diff_spike_close_tests {
     //!   diff. Detection is now scoped to commits attributable to this task's
     //!   work cycle for tasks whose own spec declares no-code work.
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     fn git(dir: &std::path::Path, args: &[&str], date: &str) {

@@ -152,7 +152,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+            let out = crate::bounded_process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8(out.stdout).unwrap().trim().to_owned()
         };
@@ -198,7 +198,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").arg("-C").arg(project).args(args).output().unwrap();
+            let out = crate::bounded_process::Command::new("git").arg("-C").arg(project).args(args).output().unwrap();
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8(out.stdout).unwrap().trim().to_owned()
         };
@@ -903,7 +903,7 @@ fn run_check(root: &Path, config: &PostReleaseConfig) -> Run {
             path.starts_with(root.canonicalize()?),
             "Check executable must remain inside the project"
         );
-        let mut command = std::process::Command::new(path);
+        let mut command = crate::bounded_process::Command::new(path);
         command
             .args(words)
             .current_dir(root)
@@ -1362,7 +1362,7 @@ struct ArmedRelease {
     branches: Vec<String>,
 }
 fn git_output(root: &Path, args: &[&str]) -> Result<String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command.current_dir(root).args(args);
     let cap = std::time::Duration::from_secs(2);
     let output = crate::bounded_process::run_command(

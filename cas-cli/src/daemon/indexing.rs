@@ -308,7 +308,7 @@ pub(crate) fn checkout_indexed_file_count(
 /// Current `HEAD` commit of a work tree, or `None` when git cannot answer
 /// (no git, unborn branch, not a repository).
 pub(crate) fn head_commit(repo_root: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo_root)
         .args(["rev-parse", "HEAD"])

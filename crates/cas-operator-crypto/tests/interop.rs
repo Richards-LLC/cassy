@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! cas-9b7d S0 crypto gate (Rust side).
 //!
 //! Opens every case of the cloud's JS-sealed fixture

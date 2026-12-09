@@ -9,7 +9,7 @@ pub(crate) fn render_until(cas_root: &Path, clean: bool, deadline: Option<Instan
     let Some(repo) = cas_root.parent() else {
         return "\nRelease scratch: unavailable (no project root; none deleted)\n".into();
     };
-    let mut command = std::process::Command::new("python3");
+    let mut command = crate::bounded_process::Command::new("python3");
     command
         .arg("-c")
         .arg(include_str!("../../../scripts/release_scratch.py"))

@@ -1007,7 +1007,7 @@ fn cas_639c_review_process_race_child() {
 fn cas_639c_review_two_process_race_preserves_both_live_watch_sets() {
     let fx = Fixture::new();
     let mut children: Vec<_> = ["first", "second"].into_iter().map(|session| {
-        std::process::Command::new(std::env::current_exe().unwrap())
+        crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", "ui::factory::daemon::runtime::violet_activity::tests::cas_639c_review_process_race_child", "--nocapture"])
             .env("CAS_639C_RACE_ROOT", fx._temp.path())
             .env("CAS_639C_RACE_SESSION", session)

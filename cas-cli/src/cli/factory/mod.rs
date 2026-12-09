@@ -2276,7 +2276,7 @@ fn noninteractive_factory_hints(
 }
 
 fn is_claude_installed() -> bool {
-    std::process::Command::new("claude")
+    crate::bounded_process::Command::new("claude")
         .arg("--version")
         .output()
         .is_ok()
@@ -2286,21 +2286,21 @@ fn is_claude_installed() -> bool {
 /// (no auto-upgrade or fallback targets it), but an explicit `--cli grok` /
 /// `--worker-cli grok` request needs a real installed check.
 fn is_grok_installed() -> bool {
-    std::process::Command::new("grok")
+    crate::bounded_process::Command::new("grok")
         .arg("--version")
         .output()
         .is_ok()
 }
 
 fn is_opencode_installed() -> bool {
-    std::process::Command::new("opencode")
+    crate::bounded_process::Command::new("opencode")
         .arg("--version")
         .output()
         .is_ok()
 }
 
 fn is_agy_installed() -> bool {
-    std::process::Command::new("agy")
+    crate::bounded_process::Command::new("agy")
         .arg("--version")
         .output()
         .is_ok()
@@ -2729,7 +2729,7 @@ fn check_factory_launch(
 
     // Check if .claude/ is committed (required for worktree-based workers)
     if enable_worktrees && !missing_git_repo && !missing_initial_commit {
-        let claude_tracked = std::process::Command::new("git")
+        let claude_tracked = crate::bounded_process::Command::new("git")
             .args(["ls-files", "--error-unmatch", ".claude/settings.json"])
             .current_dir(cwd)
             .stdout(std::process::Stdio::null())
@@ -2756,7 +2756,7 @@ fn check_factory_launch(
 
     // Check if .mcp.json is committed (required for worktree-based workers)
     if enable_worktrees && !missing_git_repo && !missing_initial_commit {
-        let mcp_tracked = std::process::Command::new("git")
+        let mcp_tracked = crate::bounded_process::Command::new("git")
             .args(["ls-files", "--error-unmatch", ".mcp.json"])
             .current_dir(cwd)
             .stdout(std::process::Stdio::null())
@@ -3652,7 +3652,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         };
         git(&["init", "-b", "main"]);

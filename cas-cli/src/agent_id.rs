@@ -417,7 +417,7 @@ pub fn get_cc_pid_for_hook() -> u32 {
 /// recognition as SessionStart PID stamping (cas-3e56).
 #[cfg(target_os = "macos")]
 pub fn is_harness_process(pid: u32) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     if let Ok(output) = Command::new("ps")
         .args(["-o", "comm=", "-p", &pid.to_string()])
         .output()

@@ -4,7 +4,8 @@
 use crate::bounded_process::{BoundedCommandError, Deadline};
 use std::cell::Cell;
 use std::io;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use crate::bounded_process::Command;
+use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
 thread_local! {

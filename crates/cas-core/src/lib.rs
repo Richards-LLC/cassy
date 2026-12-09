@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Core business logic for CAS (Coding Agent System)
 //!
 //! This crate provides the core business logic layer for CAS, independent of

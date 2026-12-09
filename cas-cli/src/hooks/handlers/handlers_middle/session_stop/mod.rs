@@ -596,7 +596,7 @@ mod tests_b3 {
     use super::emit_worker_final_git_state;
     use cas_store::{EventStore, SqliteEventStore};
     use cas_types::EventType;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     fn setup_git_repo_with_factory_branch(tmp: &std::path::Path) {

@@ -2,6 +2,9 @@
 //!
 //! A CLI tool for AI agents to build persistent memory across sessions.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::process::ExitCode;
 
 // Use the library crate

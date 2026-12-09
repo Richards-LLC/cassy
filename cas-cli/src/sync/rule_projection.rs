@@ -1,7 +1,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use serde::Serialize;
 

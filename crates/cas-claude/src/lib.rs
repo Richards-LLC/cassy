@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Headless client for the Claude Code CLI.
 //!
 //! Runs `claude --print --output-format stream-json --verbose` and reads the
@@ -291,6 +292,7 @@ struct Run {
 }
 
 impl Run {
+    #[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
     fn spawn(options: &QueryOptions, prompt: Option<&str>) -> Result<Self> {
         options.validate()?;
         let executable = options

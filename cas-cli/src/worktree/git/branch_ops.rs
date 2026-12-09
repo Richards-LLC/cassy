@@ -1,5 +1,6 @@
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use crate::bounded_process::Command;
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::worktree::git::{GitError, GitOperations, ResolvedBase, Result};

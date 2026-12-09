@@ -1169,7 +1169,7 @@ mod tests {
     use super::*;
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .env("GIT_AUTHOR_NAME", "CAS Test")

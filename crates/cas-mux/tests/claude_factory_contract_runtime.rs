@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Live Claude Code factory launch contract, run with a freshly built `cas` on PATH.
 //! `cargo test -p cas-mux --test claude_factory_contract_runtime -- --ignored --nocapture`
 

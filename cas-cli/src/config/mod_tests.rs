@@ -1503,7 +1503,7 @@ fn unset_issue_repo_resolves_local_origin_without_persisting_cas_f398() {
         ],
     ] {
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .current_dir(temp.path())
                 .args(args)
                 .status()
@@ -1539,7 +1539,7 @@ fn issue_origin_fixture_cas_f398(origin: Option<&str>) -> (TempDir, std::path::P
     let root = temp.path().join(".cas");
     std::fs::create_dir(&root).unwrap();
     assert!(
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .current_dir(temp.path())
             .args(["init", "-q"])
             .status()
@@ -1548,7 +1548,7 @@ fn issue_origin_fixture_cas_f398(origin: Option<&str>) -> (TempDir, std::path::P
     );
     if let Some(origin) = origin {
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .current_dir(temp.path())
                 .args(["remote", "add", "origin", origin])
                 .status()

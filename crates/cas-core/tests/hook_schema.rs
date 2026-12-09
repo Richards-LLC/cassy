@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Per-event golden-JSON schema tests for hook output.
 //!
 //! Context: Claude Code's runtime validator rejects the entire hook output

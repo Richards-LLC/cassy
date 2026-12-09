@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) fn run_bash_remedy(repo: &Path, command: &str, preamble: &str) -> std::process::Output {
     use std::io::Write;
-    let mut shell = std::process::Command::new("bash")
+    let mut shell = crate::bounded_process::Command::new("bash")
         .args(["--noprofile", "--norc", "-i"])
         .env("HISTFILE", "/dev/null")
         .env("PS1", "")
@@ -17,7 +17,7 @@ pub(super) fn run_bash_remedy(repo: &Path, command: &str, preamble: &str) -> std
 }
 
 pub(super) fn git(repo: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(args)
         .current_dir(repo)
         .output()
@@ -677,7 +677,7 @@ fn spawn_onto_published_epic_behind_parent_cas_7b3d1() {
                 .split('`')
                 .next()
                 .unwrap();
-            std::process::Command::new("sh")
+            crate::bounded_process::Command::new("sh")
                 .args(["-c", command])
                 .output()
                 .unwrap();

@@ -1943,7 +1943,7 @@ mod tests {
             let paths = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(
                 std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
             let name = "factory_build_routing::tests::cas_d1fe_only_spawn_routes_and_receiver_preserves_spawn_recipe_gh_2419";
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", name, "--nocapture"])
                 .env("PATH", paths).env("ROUTED_RECIPE_CHILD", "1").output().unwrap();
             assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout),
@@ -1964,7 +1964,7 @@ mod tests {
         let repo = env.home().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(&repo)
                 .output()

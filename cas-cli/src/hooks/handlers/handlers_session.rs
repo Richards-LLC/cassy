@@ -1634,7 +1634,7 @@ pub(crate) fn build_worker_worktree_assertion(cwd: &str, context: String) -> Str
     // Detached HEAD is also warned — fail-closed.
     let worker_name =
         std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "<worker-name>".to_string());
-    let branch_result = std::process::Command::new("git")
+    let branch_result = crate::bounded_process::Command::new("git")
         .args(["-C", cwd, "symbolic-ref", "--short", "HEAD"])
         .output()
         .ok()
@@ -2947,7 +2947,7 @@ mod worker_worktree_assertion_tests {
             vec!["config", "user.email", "t@t.com"],
             vec!["config", "user.name", "T"],
         ] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -2955,7 +2955,7 @@ mod worker_worktree_assertion_tests {
         }
         std::fs::write(p.join("r.txt"), "r").unwrap();
         for args in [vec!["add", "."], vec!["commit", "-m", "init"]] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -3044,7 +3044,7 @@ mod worker_worktree_assertion_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "epic/cas-073f"])
             .current_dir(p)
             .output()
@@ -3074,13 +3074,13 @@ mod worker_worktree_assertion_tests {
         let p = tmp.path();
 
         // Detach HEAD by checking out the commit SHA directly
-        let head_out = std::process::Command::new("git")
+        let head_out = crate::bounded_process::Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(p)
             .output()
             .unwrap();
         let sha = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "--detach", &sha])
             .current_dir(p)
             .output()
@@ -3106,7 +3106,7 @@ mod worker_worktree_assertion_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
         let checkout = |branch: &str| {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["checkout", "-b", branch])
                 .current_dir(p)
                 .output()

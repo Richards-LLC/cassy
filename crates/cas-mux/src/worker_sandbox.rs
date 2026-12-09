@@ -190,6 +190,7 @@ pub struct GitPaths {
 }
 
 /// Resolve the git layout of `worktree`. `None` when it is not a git checkout.
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 pub fn git_paths(worktree: &Path) -> Option<GitPaths> {
     let output = Command::new("git")
         .current_dir(worktree)

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Low-level FFI bindings to libghostty-vt
 //!
 //! This crate provides raw C bindings to libghostty-vt, the terminal emulation

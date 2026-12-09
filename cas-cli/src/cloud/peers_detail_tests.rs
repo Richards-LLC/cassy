@@ -874,7 +874,7 @@ async fn cas_47a2_reset_then_new_worker_start_shows_the_new_branch() {
     // cas-b28c: the stranded-branch gate still measures the retired lane.
     let repo = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo.path())
             .output()

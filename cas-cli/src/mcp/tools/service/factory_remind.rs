@@ -959,7 +959,7 @@ mod tests {
             vec!["init", "-q"],
             vec!["remote", "add", "origin", "https://github.com/org/repo.git"],
         ] {
-            assert!(std::process::Command::new("git").args(args).current_dir(temp.path())
+            assert!(crate::bounded_process::Command::new("git").args(args).current_dir(temp.path())
                 .status().unwrap().success());
         }
         let workflows = serde_json::json!([{"workflows": [

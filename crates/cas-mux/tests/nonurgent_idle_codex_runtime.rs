@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! cas-5fff: does a NON-URGENT message to an ALREADY-IDLE **real** Codex
 //! worker actually start a turn?
 //!

@@ -8,7 +8,6 @@ use std::fs::File;
 use std::io::{Read, Seek, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -65,7 +64,7 @@ pub fn handoff_check(schema: u32) -> Result<serde_json::Value> {
 }
 
 async fn preflight(binary: &Path) -> Result<()> {
-    let mut command = tokio::process::Command::new(binary);
+    let mut command = crate::bounded_process::AsyncCommand::new(binary);
     command
         .args([
             "factory",
@@ -441,7 +440,7 @@ pub(super) fn exec_image(
     fallback: bool,
     rollback: &Path,
 ) -> std::io::Error {
-    let mut command = std::process::Command::new(binary);
+    let mut command = crate::bounded_process::Command::new(binary);
     // The worker route fixed at startup survives the new image.
     if let Some(route) = cas_mux::gateway::pinned_route() {
         command.env(cas_mux::gateway::ROUTE_ENV, route);

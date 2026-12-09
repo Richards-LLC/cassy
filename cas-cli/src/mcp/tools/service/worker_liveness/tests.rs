@@ -731,7 +731,6 @@ struct CpuTree {
 #[cfg(target_os = "linux")]
 impl CpuTree {
     fn new(depth: u32) -> Self {
-        use std::os::unix::process::CommandExt;
         let script = r#"
 import subprocess, sys, time
 script, depth = sys.argv[1], int(sys.argv[2])
@@ -785,7 +784,7 @@ if child:
     assert child.wait(timeout=5) == 0
 "#;
         let log_dir = tempfile::tempdir().unwrap();
-        let mut harness = std::process::Command::new("python3")
+        let mut harness = crate::bounded_process::Command::new("python3")
             .arg0("claude")
             .args(["-u", "-c", script, script, &depth.to_string()])
             .arg(log_dir.path().join("tests.log"))

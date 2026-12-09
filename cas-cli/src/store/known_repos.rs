@@ -22,7 +22,7 @@
 //! root per `ui/factory/session.rs:22-26`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use rusqlite::params;
 use tracing::{debug, warn};

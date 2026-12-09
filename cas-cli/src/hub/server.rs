@@ -2534,7 +2534,7 @@ fn factory_daemon_args(
 }
 
 fn apply_launch_environment(
-    command: &mut std::process::Command,
+    command: &mut crate::bounded_process::Command,
     environment: &super::launch_env::LaunchEnvironment,
 ) {
     for key in &environment.remove { command.env_remove(key); }
@@ -2550,9 +2550,9 @@ fn systemd_unit_command(
     cli: cas_mux::SupervisorCli,
     environment: &super::launch_env::LaunchEnvironment,
     log_path: &std::path::Path,
-) -> std::process::Command {
+) -> crate::bounded_process::Command {
     use std::ffi::OsString;
-    let mut command = std::process::Command::new("systemd-run");
+    let mut command = crate::bounded_process::Command::new("systemd-run");
     command.arg("--user")
         .arg(format!("--unit=cas-factory-{name}"))
         .arg("--slice=agent.slice")
@@ -2590,9 +2590,9 @@ fn cassy_scope_command(
     executable: &std::path::Path,
     root: &std::path::Path,
     args: &[std::ffi::OsString],
-) -> std::process::Command {
+) -> crate::bounded_process::Command {
     // Positional arguments keep project paths and names out of shell source.
-    let mut command = std::process::Command::new("/bin/sh");
+    let mut command = crate::bounded_process::Command::new("/bin/sh");
     command.arg("-c").arg("kill -STOP $$; exec \"$@\"").arg("sh")
         .arg(executable).args(args).current_dir(root);
     command
@@ -2607,7 +2607,8 @@ fn spawn_factory_daemon(
     environment: &super::launch_env::LaunchEnvironment,
     log_path: &std::path::Path,
 ) -> anyhow::Result<String> {
-    use std::process::{Command, Stdio};
+    use crate::bounded_process::Command;
+    use std::process::Stdio;
     let args = factory_daemon_args(root, name, workers, cli);
     #[cfg(target_os = "linux")]
     {
@@ -2645,7 +2646,6 @@ fn spawn_factory_daemon(
         let log = std::fs::OpenOptions::new().create(true).append(true).open(log_path)?;
         command.stderr(Stdio::from(log));
         apply_launch_environment(&mut command, environment);
-        use std::os::unix::process::CommandExt;
         unsafe { command.pre_exec(|| {
             if libc::setsid() == -1 { return Err(std::io::Error::last_os_error()); }
             Ok(())
@@ -2687,7 +2687,6 @@ fn spawn_factory_daemon(
         command.stderr(Stdio::from(log));
         apply_launch_environment(&mut command, environment);
         #[cfg(unix)] {
-            use std::os::unix::process::CommandExt;
             unsafe { command.pre_exec(|| {
                 if libc::setsid() == -1 { return Err(std::io::Error::last_os_error()); }
                 Ok(())
@@ -2719,7 +2718,7 @@ mod launch_tests {
         let environment = super::super::launch_env::resolve(cas_mux::SupervisorCli::Grok, None).unwrap();
         // Execute with the same environment application as the direct/cgroup
         // daemon path: --cwd must choose the store, not the hub's launch cwd.
-        let mut child = std::process::Command::new("/bin/sh");
+        let mut child = crate::bounded_process::Command::new("/bin/sh");
         child.args(["-c", "printf '%s' \"${CAS_ROOT-unset}\""]);
         apply_launch_environment(&mut child, &environment);
         let output = child.output().unwrap();

@@ -6,7 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use cas_types::{Agent, AgentRole, AgentStatus};
 use tempfile::TempDir;

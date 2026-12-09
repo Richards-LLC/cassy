@@ -330,7 +330,7 @@ async fn flv2_external_reminders_never_on_lane() {
     let cas_dir = crate::store::init_cas_dir(dir.path()).unwrap();
     let project = dir.path();
     let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(project)
             .status()

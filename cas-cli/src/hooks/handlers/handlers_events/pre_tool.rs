@@ -113,7 +113,7 @@ fn worker_file_lease_notes(input: &HookInput, cas_root: &Path, codex: bool) -> V
         return Vec::new();
     }
     let cwd = Path::new(&input.cwd);
-    let toplevel = std::process::Command::new("git")
+    let toplevel = crate::bounded_process::Command::new("git")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
@@ -1066,7 +1066,7 @@ fn handle_pre_tool_use_checked(
             .as_ref()
             .and_then(|ti| ti.get("command").and_then(|v| v.as_str()))
         && let Some(refusal) = crate::ci_waste::epic_pr_draft_refusal(cmd, || {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "--abbrev-ref", "HEAD"])
                 .current_dir(&input.cwd)
                 .output()
@@ -2699,7 +2699,7 @@ fn local_merge_push_override() -> bool {
 /// Run `git symbolic-ref --short HEAD` in `cwd` and return the branch name.
 /// Returns `None` on detached HEAD, git unavailable, or any error.
 pub(crate) fn get_branch_at_cwd(cwd: &str) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["-C", cwd, "symbolic-ref", "--short", "HEAD"])
         .output()
         .ok()?;
@@ -3117,8 +3117,8 @@ fn collect_git_write_targets(
     }
 }
 
-fn git_command_at_target(target: &GitCommandTarget) -> std::process::Command {
-    let mut command = std::process::Command::new("git");
+fn git_command_at_target(target: &GitCommandTarget) -> crate::bounded_process::Command {
+    let mut command = crate::bounded_process::Command::new("git");
     if let Some(git_dir) = &target.git_dir {
         command.args(["--git-dir"]).arg(git_dir);
     } else {
@@ -3346,7 +3346,7 @@ fn check_worker_git_commit_scope_at_target(
             .filter(|output| output.status.success())
             .and_then(|output| std::path::Path::new(String::from_utf8_lossy(&output.stdout).trim()).canonicalize().ok());
         let actual = git_dir(git_command_at_target(target).args(["rev-parse", "--absolute-git-dir"]).output());
-        let expected = git_dir(std::process::Command::new("git").arg("-C").arg(clone_path.as_deref().unwrap())
+        let expected = git_dir(crate::bounded_process::Command::new("git").arg("-C").arg(clone_path.as_deref().unwrap())
             .args(["rev-parse", "--absolute-git-dir"]).output());
         if owned && actual.is_some() && actual == expected { return None; }
     }
@@ -8582,7 +8582,7 @@ mod workspace_contract_tests {
         let mut env = TestEnvGuard::temp_home();
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(&project)
             .status()
@@ -9259,7 +9259,7 @@ mod workspace_contract_tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&main).unwrap();
         let git = |dir: &Path, args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::bounded_process::Command::new("git")
                 .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
                 .args(args)
                 .current_dir(dir)
@@ -11464,7 +11464,7 @@ EOF
         std::fs::create_dir_all(&worktree).unwrap();
 
         // A pid that has exited.
-        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let mut child = crate::bounded_process::Command::new("true").spawn().unwrap();
         let dead_pid = child.id();
         child.wait().unwrap();
         let live_pid = std::process::id();
@@ -11615,7 +11615,7 @@ EOF
         let assignment = reason.split('`').find(|part| part.starts_with("ARTIFACT_DIR=")).unwrap();
         let retry = format!("{assignment}; mkdir -p \"$ARTIFACT_DIR/regional\"");
         assert_eq!(decide(&retry)["permissionDecision"], "allow");
-        let status = std::process::Command::new("bash").args(["-c", &retry])
+        let status = crate::bounded_process::Command::new("bash").args(["-c", &retry])
             .current_dir(&worktree).status().unwrap();
         assert!(status.success());
         assert!(task_dir.join("regional").is_dir());
@@ -12626,7 +12626,7 @@ mod worker_commit_guard_tests {
             vec!["config", "user.email", "test@test.com"],
             vec!["config", "user.name", "Test"],
         ] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -12634,7 +12634,7 @@ mod worker_commit_guard_tests {
         }
         std::fs::write(p.join("f.txt"), "hi").unwrap();
         for args in [vec!["add", "."], vec!["commit", "-m", "init"]] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -12646,14 +12646,14 @@ mod worker_commit_guard_tests {
     #[cfg(unix)]
     fn attach_failing_pre_push_probe(repo: &std::path::Path) -> tempfile::TempDir {
         let remote = tempfile::tempdir().expect("probe remote");
-        let initialized = std::process::Command::new("git")
+        let initialized = crate::bounded_process::Command::new("git")
             .args(["init", "--bare"])
             .arg(remote.path())
             .output()
             .expect("initialize probe remote");
         assert!(initialized.status.success());
 
-        let configured = std::process::Command::new("git")
+        let configured = crate::bounded_process::Command::new("git")
             .args(["remote", "add", "origin"])
             .arg(remote.path())
             .current_dir(repo)
@@ -12678,7 +12678,7 @@ mod worker_commit_guard_tests {
         }
 
         let hooks_path = repo.join(".git/hooks");
-        let configured_hooks = std::process::Command::new("git")
+        let configured_hooks = crate::bounded_process::Command::new("git")
             .args(["config", "core.hooksPath"])
             .arg(&hooks_path)
             .current_dir(repo)
@@ -12686,7 +12686,7 @@ mod worker_commit_guard_tests {
             .expect("configure probe hook path");
         assert!(configured_hooks.status.success());
 
-        let push = std::process::Command::new("git")
+        let push = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "factory/guard-test"])
             .current_dir(repo)
             .output()
@@ -12866,7 +12866,7 @@ mod worker_commit_guard_tests {
     fn sibling_factory_branch_commit_is_denied() {
         let tmp = make_git_repo();
         let p = tmp.path().to_string_lossy().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "factory/bright-dolphin-92"])
             .current_dir(tmp.path())
             .output()
@@ -12900,7 +12900,7 @@ mod worker_commit_guard_tests {
     fn unknown_identity_does_not_trigger_the_sibling_check() {
         let tmp = make_git_repo();
         let p = tmp.path().to_string_lossy().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "factory/some-other-worker"])
             .current_dir(tmp.path())
             .output()
@@ -12923,7 +12923,7 @@ mod worker_commit_guard_tests {
         let repo = make_git_repo();
         let outside = make_git_repo();
         let cwd = repo.path().to_str().unwrap();
-        assert!(std::process::Command::new("git").args(["switch", "-c", "factory/worker-staging"])
+        assert!(crate::bounded_process::Command::new("git").args(["switch", "-c", "factory/worker-staging"])
             .current_dir(repo.path()).output().unwrap().status.success());
         let home = tempfile::tempdir().unwrap();
         let _env = TestEnvGuard::with_optional_vars(&[
@@ -12964,7 +12964,7 @@ mod worker_commit_guard_tests {
             "sibling-id".into(), "sibling".into(), cas_types::AgentRole::Worker,
         )).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {output:?}");
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };
@@ -12984,7 +12984,7 @@ mod worker_commit_guard_tests {
         assert!(steps.len() >= 5, "{refused}");
         for step in steps {
             assert!(check_worker_git_commit_scope_for_command(cwd, step).is_none(), "{step}");
-            let output = std::process::Command::new("sh").arg("-c").arg(step).current_dir(repo.path()).output().unwrap();
+            let output = crate::bounded_process::Command::new("sh").arg("-c").arg(step).current_dir(repo.path()).output().unwrap();
             assert!(output.status.success(), "{step}: {output:?}");
         }
         assert_eq!(git(&["branch", "--show-current"]), "factory/worker");
@@ -13005,7 +13005,7 @@ mod worker_commit_guard_tests {
         let repo = make_git_repo();
         let root = repo.path();
         let git = |dir: &std::path::Path, args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(dir).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(dir).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {output:?}");
         };
         git(root, &["switch", "-c", "factory/worker"]);
@@ -13049,7 +13049,7 @@ mod worker_commit_guard_tests {
     fn own_factory_branch_commit_is_still_allowed() {
         let tmp = make_git_repo();
         let p = tmp.path().to_string_lossy().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "factory/fair-pelican-51"])
             .current_dir(tmp.path())
             .output()
@@ -13073,7 +13073,7 @@ mod worker_commit_guard_tests {
     fn non_isolated_foreign_factory_branch_commit_and_push_are_denied_cas_0efb() {
         let tmp = make_git_repo();
         let p = tmp.path().to_string_lossy().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "factory/support-triage"])
             .current_dir(tmp.path())
             .output()
@@ -13117,7 +13117,7 @@ mod worker_commit_guard_tests {
     fn known_worker_on_non_factory_branch_is_denied_cas_0efb() {
         let tmp = make_git_repo();
         let p = tmp.path().to_string_lossy().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "feature/shared"])
             .current_dir(tmp.path())
             .output()
@@ -13238,7 +13238,7 @@ mod worker_commit_guard_tests {
         // branch) must still be allowed to commit.
         let tmp = make_git_repo();
         let p = tmp.path();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "factory/test-worker"])
             .current_dir(p)
             .output()
@@ -13297,7 +13297,7 @@ mod worker_commit_guard_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "epic/cas-073f"])
             .current_dir(p)
             .output()
@@ -13322,7 +13322,7 @@ mod worker_commit_guard_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "feature/my-widget"])
             .current_dir(p)
             .output()
@@ -13347,13 +13347,13 @@ mod worker_commit_guard_tests {
         let p = tmp.path();
 
         // Detach HEAD by checking out the commit SHA directly
-        let head_out = std::process::Command::new("git")
+        let head_out = crate::bounded_process::Command::new("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(p)
             .output()
             .unwrap();
         let sha = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "--detach", &sha])
             .current_dir(p)
             .output()
@@ -13379,7 +13379,7 @@ mod worker_commit_guard_tests {
         let mut env = TestEnvGuard::temp_home();
         let repo = make_git_repo();
         let path = repo.path().to_string_lossy().to_string();
-        let git = |args: &[&str]| std::process::Command::new("git")
+        let git = |args: &[&str]| crate::bounded_process::Command::new("git")
             .args(args).current_dir(repo.path()).output().unwrap();
         let head = git(&["rev-parse", "HEAD"]);
         let sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
@@ -13474,7 +13474,7 @@ mod worker_commit_guard_tests {
             assert_eq!(value["hookSpecificOutput"]["permissionDecision"] != "deny", *allow,
                 "{command}: {value}");
             if *allow {
-                let result = std::process::Command::new("git").args(&args).current_dir(repo.path()).output().unwrap();
+                let result = crate::bounded_process::Command::new("git").args(&args).current_dir(repo.path()).output().unwrap();
                 assert!(result.status.success(), "{command}: {result:?}");
                 // Orphan HEAD has no commit; every other transition keeps
                 // this exact existing tip, and none adds a graph node.
@@ -13519,7 +13519,7 @@ mod worker_commit_guard_tests {
         let p = tmp.path();
         let branch = "factory/rebase-worker";
 
-        let switch = std::process::Command::new("git")
+        let switch = crate::bounded_process::Command::new("git")
             .args(["switch", "-c", branch])
             .current_dir(p)
             .output()
@@ -13527,7 +13527,7 @@ mod worker_commit_guard_tests {
         assert!(switch.status.success());
         std::fs::write(p.join("f.txt"), "worker change").unwrap();
         for args in [vec!["add", "f.txt"], vec!["commit", "-m", "worker"]] {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -13535,7 +13535,7 @@ mod worker_commit_guard_tests {
             assert!(output.status.success(), "git {args:?}: {output:?}");
         }
 
-        let switch = std::process::Command::new("git")
+        let switch = crate::bounded_process::Command::new("git")
             .args(["switch", "main"])
             .current_dir(p)
             .output()
@@ -13543,7 +13543,7 @@ mod worker_commit_guard_tests {
         assert!(switch.status.success());
         std::fs::write(p.join("f.txt"), "main change").unwrap();
         for args in [vec!["add", "f.txt"], vec!["commit", "-m", "main"]] {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(&args)
                 .current_dir(p)
                 .output()
@@ -13551,13 +13551,13 @@ mod worker_commit_guard_tests {
             assert!(output.status.success(), "git {args:?}: {output:?}");
         }
 
-        let switch = std::process::Command::new("git")
+        let switch = crate::bounded_process::Command::new("git")
             .args(["switch", branch])
             .current_dir(p)
             .output()
             .unwrap();
         assert!(switch.status.success());
-        let rebase = std::process::Command::new("git")
+        let rebase = crate::bounded_process::Command::new("git")
             .args(["rebase", "main"])
             .current_dir(p)
             .output()
@@ -13595,7 +13595,7 @@ mod worker_commit_guard_tests {
         let p = tmp.path();
 
         // Create and switch to factory/worker1 branch
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "factory/worker1"])
             .current_dir(p)
             .output()
@@ -13902,7 +13902,7 @@ mod worker_commit_guard_tests {
     // ── Integration: handle_pre_tool_use for Bash git commit ─────────────
 
     fn add_linked_worktree(repo: &std::path::Path, worktree: &std::path::Path, branch: &str) {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["worktree", "add", "-b", branch])
             .arg(worktree)
             .current_dir(repo)
@@ -13928,7 +13928,7 @@ mod worker_commit_guard_tests {
     fn worker_git_push_hook_bypass_is_flagged_but_supervisor_is_unaffected() {
         let repo = make_git_repo();
         let repo_path = repo.path().to_string_lossy().to_string();
-        let switched = std::process::Command::new("git")
+        let switched = crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "factory/guard-test"])
             .current_dir(repo.path())
             .output()
@@ -14014,7 +14014,7 @@ mod worker_commit_guard_tests {
     fn plain_worker_git_push_remains_allowed() {
         let repo = make_git_repo();
         let repo_path = repo.path().to_string_lossy().to_string();
-        let switched = std::process::Command::new("git")
+        let switched = crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "factory/guard-test"])
             .current_dir(repo.path())
             .output()
@@ -14059,12 +14059,12 @@ mod worker_commit_guard_tests {
         let repo_path = repo.path().to_string_lossy().to_string();
         let linked_path = linked.path().to_string_lossy().to_string();
         let remote = tempfile::tempdir().expect("bare remote path");
-        let remote_init = std::process::Command::new("git")
+        let remote_init = crate::bounded_process::Command::new("git")
             .args(["init", "--bare", &remote.path().to_string_lossy()])
             .output()
             .expect("initialize probe remote");
         assert!(remote_init.status.success());
-        let remote_add = std::process::Command::new("git")
+        let remote_add = crate::bounded_process::Command::new("git")
             .args(["remote", "add", "origin", &remote.path().to_string_lossy()])
             .current_dir(linked.path())
             .output()
@@ -14086,7 +14086,7 @@ mod worker_commit_guard_tests {
             )
             .expect("make probe hook executable");
         }
-        let hook_config = std::process::Command::new("git")
+        let hook_config = crate::bounded_process::Command::new("git")
             .args([
                 "config",
                 "core.hooksPath",
@@ -14126,7 +14126,7 @@ mod worker_commit_guard_tests {
         }
         assert!(mismatches.is_empty(), "{mismatches:#?}");
 
-        let push = std::process::Command::new("git")
+        let push = crate::bounded_process::Command::new("git")
             .args(["push", "origin", "factory/linked-worker"])
             .current_dir(linked.path())
             .output()
@@ -14146,7 +14146,7 @@ mod worker_commit_guard_tests {
         add_linked_worktree(repo.path(), linked.path(), "factory/explicit-target");
         let repo_path = repo.path().to_string_lossy().to_string();
         let linked_path = linked.path().to_string_lossy().to_string();
-        let git_dir = std::process::Command::new("git")
+        let git_dir = crate::bounded_process::Command::new("git")
             .args(["-C", &linked_path, "rev-parse", "--git-dir"])
             .output()
             .expect("resolve linked worktree git dir");
@@ -14187,7 +14187,7 @@ mod worker_commit_guard_tests {
         let backend = linked.join("apps/backend");
         std::fs::create_dir_all(&backend).unwrap();
         let backend_path = backend.to_string_lossy().to_string();
-        let reflog = || std::process::Command::new("git")
+        let reflog = || crate::bounded_process::Command::new("git")
             .args(["reflog", "show", "--format=%H"]).current_dir(&linked)
             .output().unwrap().stdout;
         let original = reflog();
@@ -14232,7 +14232,7 @@ mod worker_commit_guard_tests {
     #[test]
     fn pre_tool_still_denies_shared_checkout_commit_on_staging() {
         let repo = make_git_repo();
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["switch", "-c", "staging"])
             .current_dir(repo.path())
             .output()
@@ -14299,7 +14299,7 @@ mod worker_commit_guard_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "epic/big-feature"])
             .current_dir(p)
             .output()
@@ -14339,7 +14339,7 @@ mod worker_commit_guard_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "feature/my-widget"])
             .current_dir(p)
             .output()
@@ -14377,7 +14377,7 @@ mod worker_commit_guard_tests {
         let tmp = make_git_repo();
         let p = tmp.path();
 
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["checkout", "-b", "factory/guards"])
             .current_dir(p)
             .output()

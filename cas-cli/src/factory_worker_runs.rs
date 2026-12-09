@@ -721,13 +721,13 @@ mod tests {
         let now = Utc::now();
         let package = register(&root, &lane.join("hub-web"), &log, now).unwrap();
 
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&repo)
+        let git = |args: &[&str]| assert!(crate::bounded_process::Command::new("git").args(args).current_dir(&repo)
             .status().unwrap().success(), "git {args:?}");
         git(&["init", "-q", "-b", "main"]);
         std::fs::write(repo.join(".gitignore"), ".cas/\nrun.log\n").unwrap();
         git(&["add", ".gitignore"]);
         git(&["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "base"]);
-        let head = String::from_utf8(std::process::Command::new("git").args(["rev-parse", "HEAD"])
+        let head = String::from_utf8(crate::bounded_process::Command::new("git").args(["rev-parse", "HEAD"])
             .current_dir(&repo).output().unwrap().stdout).unwrap().trim().to_string();
         let mut task = cas_types::Task::new("cas-scratch".into(), "Scratch proof".into());
         task.status = cas_types::TaskStatus::InProgress;
@@ -748,7 +748,7 @@ mod tests {
         let scratch_log = root.join("scratch-run.log");
         let output = std::fs::File::create(&scratch_log).unwrap();
         let exe = std::env::current_exe().unwrap();
-        let launched = std::process::Command::new(&exe)
+        let launched = crate::bounded_process::Command::new(&exe)
             .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
             .current_dir(&checkout.path)
             .env("CAS_C152_CHILD", "launch")

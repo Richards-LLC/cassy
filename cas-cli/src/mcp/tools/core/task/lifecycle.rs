@@ -75,7 +75,7 @@ pub(crate) mod merge_close;
 /// on its inferred base, which it logs.
 fn publish_delivery_base(repo: &std::path::Path, branch: &str, base_sha: &str) {
     let refspec = format!("+{base_sha}:refs/cas/delivery-base/{branch}");
-    let pushed = std::process::Command::new("git")
+    let pushed = crate::bounded_process::Command::new("git")
         .args(["push", "--quiet", "--no-verify", "origin", &refspec])
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -316,7 +316,7 @@ fn restore_removed_worker_checkout(
     let base = worker_start_target_base(&git, target)
         .map_err(|error| format!("Cannot recreate worker checkout {}: {error}", checkout.display()))?;
     // `--force` also replaces a registration whose directory was deleted by hand.
-    let added = std::process::Command::new("git")
+    let added = crate::bounded_process::Command::new("git")
         .args(["worktree", "add", "--detach", "--force"])
         .arg(checkout)
         .arg(&base)
@@ -332,7 +332,7 @@ fn restore_removed_worker_checkout(
     }
     if bind_lane {
         let lane = crate::factory_isolation::expected_worker_branch(&worker.name);
-        let git_in = |dir: &std::path::Path, args: &[&str]| std::process::Command::new("git")
+        let git_in = |dir: &std::path::Path, args: &[&str]| crate::bounded_process::Command::new("git")
             .current_dir(dir).args(args).output();
         let exists = git_in(repo_root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{lane}")])
             .is_ok_and(|output| output.status.success());
@@ -367,7 +367,7 @@ fn checkout_task_beside_parked_delivery(
     {
         admit_switch()?;
     }
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .args(["status", "--porcelain", "--untracked-files=no"])
         .current_dir(checkout)
         .output()
@@ -501,7 +501,7 @@ fn reconcile_reused_factory_branch(
     // discard edits. Proven task continuations may retain their own dirty
     // tree when no reset is needed. Untracked CAS metadata is ignored.
     let require_clean_tracked_tree = || -> Result<(), String> {
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .args(["status", "--porcelain", "--untracked-files=no"])
             .current_dir(worktree_path)
             .output()
@@ -673,7 +673,7 @@ fn reconcile_reused_factory_branch(
         admit_move()?;
         require_clean_tracked_tree()?;
         let keep = format!("parked/{task_id}");
-        let kept = std::process::Command::new("git")
+        let kept = crate::bounded_process::Command::new("git")
             .args(["branch", "-f", &keep, &factory_tip])
             .current_dir(worktree_path)
             .output()
@@ -708,7 +708,7 @@ fn reconcile_reused_factory_branch(
 mod reused_factory_branch_tests {
     use super::{checkout_task_beside_parked_delivery, reconcile_reused_factory_branch, ReusedFactoryBranchStart};
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     fn git(path: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
@@ -5153,7 +5153,7 @@ mod related_recall_response_tests {
         let temp = TempDir::new().unwrap();
         let repo = temp.path();
         for args in [vec!["init", "-q", "-b", "main"], vec!["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "base"], vec!["remote", "add", "origin", "https://github.com/example/target-test.git"]] {
-            assert!(std::process::Command::new("git").current_dir(repo).args(args).status().unwrap().success());
+            assert!(crate::bounded_process::Command::new("git").current_dir(repo).args(args).status().unwrap().success());
         }
         let root = crate::store::init_cas_dir(repo).unwrap();
         std::fs::write(root.join("config.toml"), "[factory]\nrelease_train = true\n").unwrap();
@@ -5172,7 +5172,7 @@ mod related_recall_response_tests {
         let temp = TempDir::new().expect("temporary project");
         let repo = temp.path();
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args(["init", "-q", "-b", "main"])
                 .current_dir(repo)
                 .status()
@@ -5204,7 +5204,7 @@ mod related_recall_response_tests {
         )
         .unwrap();
         assert!(
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .args([
                     "remote",
                     "add",
@@ -5292,7 +5292,7 @@ mod related_recall_response_tests {
         let temp = TempDir::new().unwrap();
         let repo = temp.path();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args).current_dir(repo).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}",
                 String::from_utf8_lossy(&output.stderr));
@@ -5929,7 +5929,7 @@ mod related_recall_response_tests {
     }
 
     fn epic_lane_git(dir: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(dir)
             .output()
@@ -6087,7 +6087,7 @@ mod related_recall_response_tests {
     /// declared target, not the repository default branch.
     #[tokio::test]
     async fn epic_create_bases_on_declared_staging_target_cas_3afc() {
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         // Work-target declaration writes to the host-scoped registry. Keep
         // that registry private to this test so a populated developer HOME

@@ -3,7 +3,7 @@
 //! cas-15dd baseline clock.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};

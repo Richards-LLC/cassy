@@ -1129,7 +1129,7 @@ fn a_drop_after_a_finished_uncollected_job_is_attributed_by_generation() {
 #[test]
 fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
     let (root, cas_dir) = project();
-    assert!(std::process::Command::new("git").args(["init", "--quiet"]).current_dir(root.path())
+    assert!(crate::bounded_process::Command::new("git").args(["init", "--quiet"]).current_dir(root.path())
         .status().unwrap().success());
     let sha = "a".repeat(40);
     enqueue(&cas_dir, "lead", &format!("<cas-merge-request>{{\"task_id\":\"cas-held\",\"branch_tip\":\"{sha}\",\"target_branch\":\"main\",\"target_branch_tip\":\"{sha}\"}}</cas-merge-request>"));
@@ -1139,7 +1139,7 @@ fn queue_select_reads_row_facts_off_the_store_writer_cas_b355() {
     // Git opens its trace before it does anything; a FIFO nobody reads holds it there.
     let trace = tempfile::tempdir().unwrap();
     let fifo = trace.path().join("git.trace");
-    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    assert!(crate::bounded_process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
     let mut env = crate::test_support::TestEnvGuard::new();
     env.set("GIT_TRACE", &fifo);
     let writer = TestWriter::start(false);

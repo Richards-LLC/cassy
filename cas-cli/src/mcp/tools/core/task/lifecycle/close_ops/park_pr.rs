@@ -4,7 +4,7 @@
 //! GitHub marks the PR merged when the merge lands on the target; the
 //! merge-queue route readies it (`protected_pr::prepare`).
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use serde_yaml::Value;

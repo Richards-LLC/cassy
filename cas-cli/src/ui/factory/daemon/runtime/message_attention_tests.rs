@@ -253,7 +253,7 @@ fn cas_07ee_merged_delivery_no_longer_needs_attention() {
     let _env = env();
     let mut f = Fixture::new();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(f.root.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

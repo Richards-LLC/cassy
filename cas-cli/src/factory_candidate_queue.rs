@@ -9,7 +9,8 @@
 //! job lanes are not used because their budgets are in seconds.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -253,7 +254,7 @@ fn git(program: &Path, repo: &Path, args: &[&str]) -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.process_group(0);
     let mut child = command
         .spawn()
         .with_context(|| format!("run git {}", args.join(" ")))?;
@@ -288,7 +289,7 @@ fn fetch_bounded(program: &Path, repo: &Path, branch: &str) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.process_group(0);
     let mut child = command.spawn()?;
     let deadline = Instant::now() + FETCH_TIMEOUT;
     loop {
@@ -567,7 +568,7 @@ fn run_sandbox_probe(
         .stdout(Stdio::null())
         .stderr(stderr.try_clone()?);
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut probe, 0);
+    probe.process_group(0);
     let mut child = probe.spawn()?;
     let started = Instant::now();
     let status = loop {
@@ -938,7 +939,7 @@ impl Runner {
         command.env(BUILD_TAG, &build_id);
         command.env("CAS_ROOT", &self.cas_root);
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.process_group(0);
         let mut child = command.spawn().context("start the candidate build")?;
         let status = loop {
             if let Some(status) = child.try_wait()? {

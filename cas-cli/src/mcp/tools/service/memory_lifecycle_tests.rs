@@ -434,7 +434,7 @@ async fn tracked_rule_deletions_wait_for_keep_or_retire() {
     let (dir, service) = policy_service();
     register_policy_supervisor(&service);
     let git = |args: &[&str]| {
-        let result = std::process::Command::new("git")
+        let result = crate::bounded_process::Command::new("git")
             .current_dir(dir.path())
             .args([
                 "-c",

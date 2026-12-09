@@ -671,7 +671,7 @@ mod tests {
                 )
                 .unwrap();
                 assert!(
-                    std::process::Command::new("git")
+                    crate::bounded_process::Command::new("git")
                         .arg("-C")
                         .arg(repo)
                         .args(["init", "-q"])

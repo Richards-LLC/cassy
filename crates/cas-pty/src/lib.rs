@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! PTY management for CAS factory mode
 //!
 //! Provides cross-platform PTY management using portable-pty with:

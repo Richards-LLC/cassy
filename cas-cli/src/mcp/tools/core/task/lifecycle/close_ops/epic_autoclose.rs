@@ -129,7 +129,7 @@ fn resolves(repo: &Path, reference: &str) -> bool {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(args)

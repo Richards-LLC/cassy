@@ -195,7 +195,7 @@ mod tests {
     use cas_types::WorkTarget;
 
     fn git(repo: &Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(repo)
             .args(args)

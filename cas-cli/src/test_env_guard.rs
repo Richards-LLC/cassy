@@ -414,7 +414,7 @@ mod ambient_scrub_tests {
     fn repository_local_git_environment_is_scrubbed_cas_ea62() {
         // Keep the in-process guard in sync with the shell suite boundary's
         // `git rev-parse --local-env-vars`, without spawning Git per guard.
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["rev-parse", "--local-env-vars"])
             .output()
             .unwrap();
@@ -437,7 +437,7 @@ mod ambient_scrub_tests {
     fn bare_fixture_under_hook_environment_preserves_parent_config_cas_ea62() {
         let _guard = TestEnvGuard::new();
         let parent = TempDir::new().unwrap();
-        let initialized = std::process::Command::new("git")
+        let initialized = crate::bounded_process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(parent.path())
             .output()
@@ -454,7 +454,7 @@ mod ambient_scrub_tests {
             .split_once("::")
             .map_or(module_path!(), |(_, module)| module);
         let child_test = format!("{module}::hook_environment_bare_fixture_child_cas_ea62");
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
+        let child = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .args(["--ignored", "--exact", &child_test])
             .env("GIT_DIR", parent.path().join(".git"))
             .env("GIT_COMMON_DIR", parent.path().join(".git"))
@@ -494,7 +494,7 @@ mod ambient_scrub_tests {
         ] {
             assert!(std::env::var_os(key).is_none(), "leaked {key}");
         }
-        let initialized = std::process::Command::new("git")
+        let initialized = crate::bounded_process::Command::new("git")
             .args(["init", "-q", "--bare"])
             .output()
             .unwrap();

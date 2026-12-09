@@ -7,7 +7,7 @@
 
 use std::io::{IsTerminal, Write, stdout};
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -796,14 +796,14 @@ fn print_section_header(title: &str) -> anyhow::Result<()> {
 }
 
 fn is_claude_cli_installed() -> bool {
-    std::process::Command::new("claude")
+    crate::bounded_process::Command::new("claude")
         .arg("--version")
         .output()
         .is_ok()
 }
 
 fn is_codex_cli_installed() -> bool {
-    std::process::Command::new("codex")
+    crate::bounded_process::Command::new("codex")
         .arg("--version")
         .output()
         .is_ok()

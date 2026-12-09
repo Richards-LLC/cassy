@@ -1316,7 +1316,7 @@ impl PeerReviewer {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path().to_path_buf();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").current_dir(&repo).args(args).output().unwrap();
+            let out = crate::bounded_process::Command::new("git").current_dir(&repo).args(args).output().unwrap();
             assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };

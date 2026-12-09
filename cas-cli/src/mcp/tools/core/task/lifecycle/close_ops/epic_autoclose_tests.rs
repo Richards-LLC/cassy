@@ -1,6 +1,6 @@
 use super::super::*;
 use super::*;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let status = Command::new("git")

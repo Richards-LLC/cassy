@@ -56,7 +56,7 @@ struct HostTreeAtPid(std::process::Child);
 #[cfg(target_os = "linux")]
 impl HostTreeAtPid {
     fn spawn() -> Self {
-        let parent = std::process::Command::new("sh")
+        let parent = crate::bounded_process::Command::new("sh")
             .args(["-c", "sleep 30 & wait"])
             .spawn()
             .expect("spawn sh");
@@ -75,7 +75,7 @@ impl HostTreeAtPid {
 #[cfg(target_os = "linux")]
 impl Drop for HostTreeAtPid {
     fn drop(&mut self) {
-        let _ = std::process::Command::new("pkill")
+        let _ = crate::bounded_process::Command::new("pkill")
             .args(["-P", &self.0.id().to_string()])
             .status();
         let _ = self.0.kill();

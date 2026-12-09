@@ -9,7 +9,7 @@
 //! modified here.
 
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use crate::worktree::git::{GitError, GitOperations, Result};

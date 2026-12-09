@@ -29,7 +29,7 @@ fn pinned_lane(
 
 fn tips(repo: &Path, branches: &[&str]) -> HashMap<String, Vec<String>> {
     let refs = |branch: &str| [format!("refs/remotes/origin/{branch}"), format!("refs/heads/{branch}")];
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .args(["for-each-ref", "--format=%(refname) %(objectname)"])
         .args(branches.iter().flat_map(|branch| refs(*branch)))
         .current_dir(repo)
@@ -60,7 +60,7 @@ fn divergence(repo: &Path, tip: &str, trunk_tip: &str) -> Option<(usize, usize)>
     if let Some(answer) = answers.lock().unwrap_or_else(|poison| poison.into_inner()).get(&key) {
         return Some(*answer);
     }
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-list", "--left-right", "--count", &format!("{tip}...{trunk_tip}")])
         .current_dir(repo)
         .output()

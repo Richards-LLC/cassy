@@ -1,7 +1,7 @@
 //! Pinned supervisor batch receipts and exact squash containment (GH1097).
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use super::lifecycle::close_ops::{
     DeliveryContentPresence, commit_is_merged_into_parent, delivery_content_presence_in_parent,

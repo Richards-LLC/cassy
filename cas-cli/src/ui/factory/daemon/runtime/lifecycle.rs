@@ -2719,7 +2719,7 @@ pub(super) mod worker_attention_tests {
         let temp = tempfile::TempDir::new().unwrap();
         let repo = temp.path().canonicalize().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").arg("-C").arg(&repo)
+            let output = crate::bounded_process::Command::new("git").arg("-C").arg(&repo)
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args)
                 .output().unwrap();
             assert!(output.status.success(), "{output:?}");
@@ -6773,7 +6773,7 @@ mod stall_nudge_routing_rework_tests {
 
 
 fn git_head(worktree: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new("git").arg("-C").arg(worktree)
+    let output = crate::bounded_process::Command::new("git").arg("-C").arg(worktree)
         .args(["rev-parse", "--verify", "HEAD"]).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
@@ -6807,9 +6807,9 @@ while [ "$i" -le "$1" ]; do
   i=$((i + 1))
 done
 "#).unwrap();
-        assert!(std::process::Command::new("mkfifo").arg(&ready).status().unwrap().success());
+        assert!(crate::bounded_process::Command::new("mkfifo").arg(&ready).status().unwrap().success());
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(repo).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {output:?}");
             String::from_utf8(output.stdout).unwrap().trim().to_string()
         };
@@ -6930,7 +6930,7 @@ done
                 "action": "recover_branch", "task_id": task.id, "payload": payload.to_string(),
             })).unwrap();
             service.factory(Parameters(recover)).await.unwrap();
-            let published = std::process::Command::new("git").arg("-C").arg(origin.path())
+            let published = crate::bounded_process::Command::new("git").arg("-C").arg(origin.path())
                 .arg("rev-parse").arg(format!("refs/heads/factory/successor-affc-{}", task.id)).output().unwrap();
             assert_eq!(String::from_utf8_lossy(&published.stdout).trim(), checkpoint);
             let receiver_path = root.join("worktrees/resumed-worker");
@@ -6948,7 +6948,7 @@ done
             let resumed = tasks.get(&task.id).unwrap();
             assert_eq!(resumed.assignee.as_deref(), Some("resumed-worker"));
             assert_eq!(resumed.status, cas_types::TaskStatus::Blocked, "resumption fabricates no completion");
-            assert!(std::process::Command::new("sh").arg(&writer).arg("31").arg(&external)
+            assert!(crate::bounded_process::Command::new("sh").arg(&writer).arg("31").arg(&external)
                 .current_dir(&receiver_path).status().unwrap().success());
             let expected: Vec<_> = (1..=31).map(|row| format!("row-{row}")).collect();
             assert_eq!(std::fs::read_to_string(&external).unwrap().lines().collect::<Vec<_>>(), expected,

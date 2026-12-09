@@ -713,7 +713,7 @@ fn gh_json(path: &str, timeout: Duration) -> Result<serde_json::Value> {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "gh".into());
     let output = crate::gh_budget::output(
-        std::process::Command::new(program)
+        crate::bounded_process::Command::new(program)
             .args(["api", path])
             .env("GH_PROMPT_DISABLED", "1"),
         timeout,

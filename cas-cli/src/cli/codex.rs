@@ -26,7 +26,7 @@
 use std::ffi::OsString;
 use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::{Context, Result};
 use clap::{Args, FromArgMatches, Subcommand};
@@ -257,7 +257,7 @@ pub(crate) fn configure_profile_command(command: &mut Command, profile: &str, pr
         .env_remove("OPENAI_API_KEY")
         .env_remove("CODEX_API_KEY")
         .env_remove("CODEX_ACCESS_TOKEN");
-    cas_pty::violet_env::configure_command(command, "codex");
+    command.configure_violet("codex");
 }
 
 /// Resolve the picker to a profile name, running a new login when asked.
@@ -639,7 +639,6 @@ fn execute_command(command: &CodexCommand) -> Result<()> {
 
 #[cfg(unix)]
 fn exec_codex(command: &mut Command) -> Result<()> {
-    use std::os::unix::process::CommandExt;
 
     let error = command.exec();
     if error.kind() == io::ErrorKind::NotFound {

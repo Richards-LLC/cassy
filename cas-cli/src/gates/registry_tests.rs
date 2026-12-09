@@ -65,7 +65,7 @@ fn test_shape_gate_codes_match_generated_registry() {
         eprintln!("SKIP test-shape registry parity: source checkout unavailable in this test archive");
         return;
     }
-    let output = std::process::Command::new("python3")
+    let output = crate::bounded_process::Command::new("python3")
         .arg(script)
         .arg("--print-gate-codes")
         .current_dir(root)
@@ -201,7 +201,7 @@ fn every_registered_refusal_site_emits_its_code() {
     assert!(!gate_audit::scan(fixture.path(), &fixture_registry).gaps.is_empty());
     let grown = gate_audit::scan(fixture.path(), &fixture_registry).authority_uncoded;
     let git = |args: &[&str]| {
-        assert!(std::process::Command::new("git").current_dir(fixture.path())
+        assert!(crate::bounded_process::Command::new("git").current_dir(fixture.path())
             .args(["-c","user.name=Fixture","-c","user.email=fixture@example.test"])
             .args(args).status().unwrap().success());
     };
@@ -273,17 +273,17 @@ fn every_registered_refusal_site_emits_its_code() {
     // Replay the two uncoded script boundaries from the rejected delivery.
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path();
-    assert!(std::process::Command::new("git").args(["init", "-q"]).arg(repo).status().unwrap().success());
-    assert!(std::process::Command::new("git").current_dir(repo)
+    assert!(crate::bounded_process::Command::new("git").args(["init", "-q"]).arg(repo).status().unwrap().success());
+    assert!(crate::bounded_process::Command::new("git").current_dir(repo)
         .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "fixture"])
         .status().unwrap().success());
-    assert!(std::process::Command::new("git").current_dir(repo).args(["checkout", "--detach", "-q"]).status().unwrap().success());
+    assert!(crate::bounded_process::Command::new("git").current_dir(repo).args(["checkout", "--detach", "-q"]).status().unwrap().success());
     let scripts = crate::test_paths::crate_root().join("../scripts");
-    let release = std::process::Command::new("bash").arg(scripts.join("release.sh"))
+    let release = crate::bounded_process::Command::new("bash").arg(scripts.join("release.sh"))
         .current_dir(repo).env("CAS_BIN", repo.join("missing-cas")).output().unwrap();
     assert!(!release.status.success());
     assert!(codes_in(&String::from_utf8_lossy(&release.stderr)).contains(&"C-34"));
-    let mut hook = std::process::Command::new("bash").arg(scripts.join("fast-rows-pre-push.sh"))
+    let mut hook = crate::bounded_process::Command::new("bash").arg(scripts.join("fast-rows-pre-push.sh"))
         .current_dir(repo).env_remove("CAS_SKIP_FAST_ROWS").env("CAS_BIN", repo.join("missing-cas"))
         .stdin(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
     use std::io::Write;
@@ -501,7 +501,8 @@ async fn refusals_overrides_and_false_positives_body() {
     {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
-        use std::process::{Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::Stdio;
         use clap::Parser;
 
         assert!(Command::new("git").args(["init", "-q"]).arg(dir.path()).status().unwrap().success());
@@ -632,7 +633,7 @@ fn delivery_touches_audited_site() {
 fn delivery_selection_follows_the_scan_inventory_cas_19792() {
     let fixture = tempfile::tempdir().unwrap();
     let repo = fixture.path();
-    let git = |args: &[&str]| assert!(std::process::Command::new("git").current_dir(repo)
+    let git = |args: &[&str]| assert!(crate::bounded_process::Command::new("git").current_dir(repo)
         .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]).args(args)
         .status().unwrap().success(), "{args:?}");
     let src = repo.join("cas-cli/src");

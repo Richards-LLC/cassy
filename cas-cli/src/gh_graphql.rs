@@ -28,7 +28,7 @@
 //! cursor (§8 incrementality), which is what "one cache to extend" means once
 //! the cache in question is a database row rather than a banner.
 
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use crate::bounded_process::Deadline;

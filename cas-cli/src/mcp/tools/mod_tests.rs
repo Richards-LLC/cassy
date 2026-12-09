@@ -5,7 +5,7 @@ mod tests {
         epic_branch_name, slugify_for_branch, truncate_str, truncated_list_footer,
         truncated_list_header,
     };
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     #[test]

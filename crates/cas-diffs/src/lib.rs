@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Diff parsing, rendering, and syntax highlighting for CAS.
 //!
 //! This crate provides core data types and a parser for representing

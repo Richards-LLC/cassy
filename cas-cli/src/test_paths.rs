@@ -16,7 +16,7 @@ pub fn warm_stub(path: &Path, script: &str) {
     use sha2::{Digest, Sha256};
     use std::fs::{self, OpenOptions};
     use std::os::unix::fs::{PermissionsExt, symlink};
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let (shebang, body) = script
         .split_once('\n')
@@ -70,7 +70,7 @@ pub fn warm_stub(path: &Path, script: &str) {
 mod warm_stub_tests {
     use super::warm_stub;
     use std::fs;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     #[test]
     fn warm_launch_is_side_effect_free_and_paths_share_an_assessed_target() {

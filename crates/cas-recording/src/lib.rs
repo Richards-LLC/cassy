@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Terminal recording format and utilities for CAS Factory.
 //!
 //! This crate provides the binary file format for recording and playing back

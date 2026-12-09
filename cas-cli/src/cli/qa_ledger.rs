@@ -4,8 +4,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
 use std::{
     io::Write,
-    path::{Path, PathBuf},
-};
+    path::{Path, PathBuf}};
 
 #[derive(Args)]
 pub struct LedgerArgs {
@@ -277,7 +276,7 @@ mod tests {
         let repo = dir.path().join("primary");
         std::fs::create_dir(&repo).unwrap();
         let git = |at: &Path, args: &[&str]| {
-            let output = std::process::Command::new("git").current_dir(at)
+            let output = crate::bounded_process::Command::new("git").current_dir(at)
                 .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false"])
                 .args(args).output().unwrap();
             assert!(output.status.success(), "{output:?}");

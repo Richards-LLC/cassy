@@ -578,7 +578,7 @@ fn worktree_dirty_file_age(clone_path: &Path) -> Option<Duration> {
 /// Age of `HEAD` on the worktree's current branch (`git log -1 --format=%ct`).
 /// Used so a just-committed clean tree still counts as active (cas-c655).
 pub(crate) fn worktree_branch_tip_age(clone_path: &Path) -> Option<Duration> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(clone_path)
         .arg("log")
@@ -3434,7 +3434,7 @@ mod tests {
     fn worktree_recent_edit_age_detects_dirty_file() {
         let tmp = tempfile::tempdir().unwrap();
         let repo = tmp.path();
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .arg("init")
             .arg("-q")
             .current_dir(repo)
@@ -3686,7 +3686,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     impl HostTreeAtPid {
         fn spawn() -> Self {
-            let parent = std::process::Command::new("sh")
+            let parent = crate::bounded_process::Command::new("sh")
                 .args(["-c", "sleep 30 & wait"])
                 .spawn()
                 .expect("spawn sh");
@@ -3703,7 +3703,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     impl Drop for HostTreeAtPid {
         fn drop(&mut self) {
-            let _ = std::process::Command::new("pkill")
+            let _ = crate::bounded_process::Command::new("pkill")
                 .args(["-P", &self.0.id().to_string()])
                 .status();
             let _ = self.0.kill();
@@ -4256,8 +4256,8 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn background_processes_reports_a_real_long_running_child_and_no_child_case() {
-        use std::os::unix::process::CommandExt;
-        use std::process::{Child, Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::{Child, Stdio};
 
         struct HeldJob(Child);
         impl Drop for HeldJob {
@@ -4333,8 +4333,8 @@ mod tests {
     #[test]
     fn codex_host_tree_is_idle_except_for_owned_work() {
         use std::io::Write;
-        use std::os::unix::process::CommandExt;
-        use std::process::{Child, Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::{Child, Stdio};
 
         struct Harness(Child);
         impl Drop for Harness {
@@ -4391,8 +4391,8 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn sandboxed_harness_is_not_its_own_background_job_cas_cff4() {
-        use std::os::unix::process::CommandExt;
-        use std::process::{Child, Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::{Child, Stdio};
 
         struct Sandbox(Child);
         impl Drop for Sandbox {
@@ -4460,8 +4460,8 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn cas_6eec_background_activity_excludes_another_process_tree() {
-        let mut idle_pane = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        let mut unrelated_job = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut idle_pane = crate::bounded_process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut unrelated_job = crate::bounded_process::Command::new("sleep").arg("30").spawn().unwrap();
         let observed = background_processes_for(idle_pane.id());
         unrelated_job.kill().unwrap();
         unrelated_job.wait().unwrap();
@@ -4821,13 +4821,12 @@ mod tests {
         // (own session/group, distinct from the `cargo test` process group)
         // whose script backgrounds a child in the SAME group, then confirm
         // resolve_group_leader_pid(child_pid) == leader_pid.
-        use std::os::unix::process::CommandExt;
 
         let tmp = tempfile::tempdir().unwrap();
         let pidfile = tmp.path().join("child.pid");
         let script = format!("sleep 5 & echo $! > {} ; wait", pidfile.display());
 
-        let mut cmd = std::process::Command::new("sh");
+        let mut cmd = crate::bounded_process::Command::new("sh");
         cmd.arg("-c").arg(&script);
         unsafe {
             cmd.pre_exec(|| {
@@ -4879,7 +4878,7 @@ mod tests {
         // task lease would then get reset out from under it. Use a plain
         // child process (NOT a session/group leader — it stays in this
         // test's own process group) as the "wrong pid resolved" stand-in.
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::bounded_process::Command::new("sleep")
             .arg("5")
             .spawn()
             .expect("spawn plain child");
@@ -4910,7 +4909,7 @@ mod tests {
         // persists until reaped. Without zombie detection, verify_death
         // would time out (200ms) and return false for an effectively-dead
         // worker, leaving its task stuck InProgress.
-        let mut child = std::process::Command::new("true")
+        let mut child = crate::bounded_process::Command::new("true")
             .spawn()
             .expect("spawn short-lived child");
         let pid = child.id();
@@ -5050,7 +5049,7 @@ mod tests {
     fn macos_kill_targets_the_registered_harness_not_its_mcp_helper_cas_9aa3() {
         let npm_claude = Path::new("/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
         assert!(macos_kill_identity_matches(npm_claude, cas_mux::SupervisorCli::Claude, 100, 101, None).is_ok());
-        let mut harness = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let mut harness = crate::bounded_process::Command::new("sleep").arg("30").spawn().unwrap();
         let helper = std::process::id();
         let started = crate::mcp::daemon::read_pid_starttime(harness.id()).unwrap();
         let mut w = ResolvedWorker {
@@ -5081,7 +5080,6 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_tree_kill_stops_a_respawning_tree_across_process_groups_cas_9aa3() {
-        use std::os::unix::process::CommandExt;
         let tmp = tempfile::tempdir().unwrap();
         let sleeper = tmp.path().join("sleep");
         std::os::unix::fs::symlink("/bin/sleep", &sleeper).unwrap();
@@ -5091,7 +5089,7 @@ mod tests {
             s = sleeper.display(),
             p = pidfile.display()
         );
-        let mut command = std::process::Command::new("/bin/sh");
+        let mut command = crate::bounded_process::Command::new("/bin/sh");
         command.args(["-c", &script]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         // SAFETY: setsid() is async-signal-safe; it keeps the tree out of
         // this test's process group, like a factory harness.
@@ -5099,7 +5097,7 @@ mod tests {
             command.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
         }
         let mut root = command.spawn().unwrap();
-        let mut sibling = std::process::Command::new(&sleeper).arg("30").spawn().unwrap();
+        let mut sibling = crate::bounded_process::Command::new(&sleeper).arg("30").spawn().unwrap();
         let mut respawner = None;
         for _ in 0..100 {
             respawner = std::fs::read_to_string(&pidfile).ok().and_then(|pid| pid.trim().parse::<u32>().ok());
@@ -5110,7 +5108,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert_ne!(resolve_group_leader_pid(respawner), Some(root.id()), "the respawner must escape killpg");
         let tree = || {
-            let output = std::process::Command::new("pgrep").args(["-f", &sleeper.display().to_string()]).output().unwrap();
+            let output = crate::bounded_process::Command::new("pgrep").args(["-f", &sleeper.display().to_string()]).output().unwrap();
             String::from_utf8_lossy(&output.stdout).lines().filter_map(|pid| pid.trim().parse::<u32>().ok())
                 .filter(|pid| *pid != sibling.id()).collect::<Vec<_>>()
         };
@@ -5128,7 +5126,7 @@ mod tests {
         // A root whose children cannot be listed (here an unreaped zombie) is
         // "enumeration unavailable", not "no children": cleanup is unconfirmed,
         // so execute_kill keeps the lease.
-        let mut exited = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let mut exited = crate::bounded_process::Command::new("/usr/bin/true").spawn().unwrap();
         while crate::mcp::daemon::read_pid_starttime(exited.id()).is_some() {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -5186,13 +5184,12 @@ mod tests {
         // pgid, distinct from the `cargo test` process group) whose script
         // backgrounds a second long-lived process in the same group, then
         // confirm BOTH die from a single send_sigkill(leader_pid) call.
-        use std::os::unix::process::CommandExt;
 
         let tmp = tempfile::tempdir().unwrap();
         let pidfile = tmp.path().join("child.pid");
         let script = format!("sleep 30 & echo $! > {} ; wait", pidfile.display());
 
-        let mut cmd = std::process::Command::new("sh");
+        let mut cmd = crate::bounded_process::Command::new("sh");
         cmd.arg("-c").arg(&script);
         // SAFETY: setsid() is async-signal-safe; standard pattern for
         // detaching a test child into its own session/process group so

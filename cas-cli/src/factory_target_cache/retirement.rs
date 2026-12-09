@@ -677,8 +677,8 @@ mod tests {
         use crate::ui::factory::process_groups;
         use cas_types::{Agent, AgentRole, AgentStatus, Task};
         use std::io::Read;
-        use std::os::unix::process::CommandExt;
-        use std::process::{Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::Stdio;
 
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let (temp, root, predecessor, _) = fixture();
@@ -756,7 +756,8 @@ mod tests {
         use super::super::owner;
         use cas_types::{Agent, AgentRole, AgentStatus};
         use std::io::Read;
-        use std::process::{Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::Stdio;
 
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let (_temp, root, predecessor, _) = fixture();

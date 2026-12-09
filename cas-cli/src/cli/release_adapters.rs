@@ -20,12 +20,11 @@ use crate::qa_batch::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use clap::Args;
+use crate::bounded_process::Command;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+    path::{Path, PathBuf}};
 
 // ---- The one release reconciliation (close-at-release #3). ----
 
@@ -573,7 +572,7 @@ fn spawn_promoted(cas_root: &Path, cwd: &Path, pr: u64) -> Result<()> {
         .stdout(log.try_clone()?)
         .stderr(log);
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.process_group(0);
     command.spawn()?;
     Ok(())
 }

@@ -1175,15 +1175,15 @@ fn print_login_success(fmt: &mut Formatter, email: Option<&str>) -> io::Result<(
 fn open_browser(url: &str) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("open").arg(url).spawn()?;
+        crate::bounded_process::Command::new("open").arg(url).spawn()?;
     }
     #[cfg(target_os = "linux")]
     {
-        std::process::Command::new("xdg-open").arg(url).spawn()?;
+        crate::bounded_process::Command::new("xdg-open").arg(url).spawn()?;
     }
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
+        crate::bounded_process::Command::new("cmd")
             .args(["/c", "start", url])
             .spawn()?;
     }

@@ -16,7 +16,8 @@ use crate::test_support::TestEnvGuard;
 async fn nested_harness_cannot_take_over_live_factory_identity_cas_b815() {
     use crate::hooks::{HookInput, handle_hook};
     use crate::mcp::server::CasCore;
-    use std::process::{Command, Stdio};
+    use crate::bounded_process::Command;
+    use std::process::Stdio;
 
     struct Owner(std::process::Child);
     impl Drop for Owner {
@@ -676,7 +677,7 @@ fn repeated_factory_worker_session_start_reuses_live_pid_identity() {
     }
     // Hold an owned child on stdin, so PID liveness cannot depend on the
     // host assigning cc_pid + 1 to an unrelated short-lived process.
-    let bootstrap = Bootstrap(std::process::Command::new("sh")
+    let bootstrap = Bootstrap(crate::bounded_process::Command::new("sh")
         .args(["-c", "read line"]).stdin(std::process::Stdio::piped()).spawn().unwrap());
 
     let mut original = Agent::new(
@@ -768,7 +769,7 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
     // one-shot and must not change ownership for other tests in this binary.
     if std::env::var_os("CASSY_TEST_BOUND_FRONT").is_none() {
         let status = tokio::task::spawn_blocking(|| {
-            std::process::Command::new(std::env::current_exe().unwrap())
+            crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "mcp::daemon::tests::socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3", "--nocapture"])
                 .env("CASSY_TEST_BOUND_FRONT", "1")
                 .status().unwrap()
@@ -787,7 +788,7 @@ async fn socket_session_start_keeps_a_foreign_workers_recipe_cas_24f3() {
         }
     }
     let codex = Pane(
-        std::process::Command::new("sh")
+        crate::bounded_process::Command::new("sh")
             .args(["-c", "read line"])
             .stdin(std::process::Stdio::piped())
             .spawn()
@@ -1570,7 +1571,7 @@ fn pid_alive_dead_child_is_dead() {
     // defensive against a kernel behavior that does not actually occur on
     // post-reap; the stronger synchronous assertion catches
     // regressions a forgiving poll would mask).
-    let mut child = std::process::Command::new("true")
+    let mut child = crate::bounded_process::Command::new("true")
         .spawn()
         .expect("spawn true from PATH");
     let pid = child.id();
@@ -1644,7 +1645,7 @@ fn read_pid_starttime_reaped_child_is_none() {
     // path is the workhorse for detecting a dead CC client: the agent
     // record's stashed starttime will never again match a live process
     // under the same PID, because the stat file itself is gone.
-    let mut child = std::process::Command::new("/bin/true")
+    let mut child = crate::bounded_process::Command::new("/bin/true")
         .spawn()
         .expect("spawn /bin/true");
     let pid = child.id();

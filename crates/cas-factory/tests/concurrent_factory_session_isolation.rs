@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Regression coverage for two factory sessions sharing one CAS project.
 //!
 //! This drives the store layer and `DirectorData::load` directly. No live tmux

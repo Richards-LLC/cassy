@@ -878,7 +878,7 @@ fn cas_678d_round1_dry_run_without_user_store_does_not_write() {
     let fixture = tempfile::tempdir_in(crate::test_paths::runtime_fixture_parent()).unwrap();
     let project = fixture.path().join("project");
     std::fs::create_dir(&project).unwrap();
-    assert!(std::process::Command::new("git")
+    assert!(crate::bounded_process::Command::new("git")
         .args(["init", "--quiet"])
         .arg(&project)
         .status().unwrap().success());
@@ -1225,7 +1225,7 @@ fn make_project(root: &Path) {
 fn discovery_skips_a_stalled_known_config_and_keeps_healthy_roots_cas_1514() {
     use crate::bounded_process::{Deadline, run_command};
     use crate::store::KnownRepoStore;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use std::time::{Duration, Instant};
 
     const CHILD: &str = "CAS_UPDATE_STALLED_CONFIG_FIXTURE";
@@ -2825,7 +2825,7 @@ fn update_names_what_happens_to_running_factories_cas_cef2() {
 
 // One real Git repo carries the seven downstream drift shapes from cas-6718.
 fn cas_6718_git(project: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(project)
         .args(args)
@@ -2941,7 +2941,7 @@ fn skills_refresh_reports_git_index_lock_without_removing_it_cas_7c9b() {
                 std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
             let test = "cli::update::tests::skills_refresh_reports_git_index_lock_without_removing_it_cas_7c9b";
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", test])
                 .env("CAS7C9B_LOCK_CASE", case)
                 .env("PATH", format!("{}:{}", probes.display(), std::env::var("PATH").unwrap()))
@@ -4209,7 +4209,7 @@ fn update_reaps_dead_metadata_without_touching_live_sessions_cas_9299() {
     env.set("CAS_PROJECT_ROOTS", &roots);
     env.remove("CAS_ROOT");
     env.set("XDG_CONFIG_HOME", env.home().join(".config"));
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let mut child = crate::bounded_process::Command::new("true").spawn().unwrap();
     let dead = child.id();
     assert!(child.wait().unwrap().success());
     let manager = SessionManager::new();

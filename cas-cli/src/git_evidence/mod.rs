@@ -16,9 +16,9 @@ use std::path::PathBuf;
 /// A `git` command, reported to the daemon's blocking-call guard when it is
 /// built on an io or control lane (factory loop v2 §6.6, cas-6931).
 #[track_caller]
-fn lane_git() -> std::process::Command {
+fn lane_git() -> crate::bounded_process::Command {
     cas_store::lane_guard::note_blocking_call(cas_store::lane_guard::BlockingKind::Command, "git");
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
 }
 
 /// cas-cf64 (P3, option-injection hardening): `true` when `name` is safe to
@@ -503,7 +503,7 @@ mod tests {
     use super::*;
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .env("GIT_AUTHOR_NAME", "CAS Test")

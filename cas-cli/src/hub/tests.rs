@@ -1,5 +1,5 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::Arc;
 
 use axum::body::{Body, to_bytes};
@@ -5687,7 +5687,7 @@ async fn launch_refuses_a_gateway_route_without_a_ready_hub_and_launches_nothing
     let home = crate::test_env_guard::TestEnvGuard::temp_home();
     let repo = home.home().join("Petrastella").join("gw-repo");
     std::fs::create_dir_all(&repo).unwrap();
-    assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
+    assert!(crate::bounded_process::Command::new("git").args(["init", "-q"]).current_dir(&repo).status().unwrap().success());
     crate::store::init_cas_dir(&repo).unwrap();
     let root = super::projects::configured_launch_roots().unwrap().into_iter().next().expect("the Petrastella launch root");
     let mut scopes = control_scopes();
@@ -7213,7 +7213,7 @@ mod retained_command_receipts {
     }
 
     fn dead_pid() -> u32 {
-        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let mut gone = crate::bounded_process::Command::new("true").spawn().unwrap();
         let pid = gone.id();
         gone.wait().unwrap();
         pid
@@ -7247,7 +7247,7 @@ mod retained_command_receipts {
     #[tokio::test]
     async fn crashed_daemon_queued_command_of_its_birth_shows_not_sent() {
         let f = fixture();
-        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        let mut gone = crate::bounded_process::Command::new("true").spawn().unwrap();
         let pid = gone.id();
         gone.wait().unwrap();
         let birth = birth(&f, "crashed", pid, Some(42), false);

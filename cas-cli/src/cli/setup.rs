@@ -9,7 +9,8 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use crate::bounded_process::Command;
+use std::process::{Output, Stdio};
 
 use anyhow::{Context, Result};
 use clap::Args;

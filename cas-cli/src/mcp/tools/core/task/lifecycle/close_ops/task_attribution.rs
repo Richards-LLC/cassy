@@ -3,7 +3,7 @@ use super::*;
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 #[derive(Debug)]
 struct DeliveryRange {
@@ -2659,7 +2659,7 @@ fn git_diff_is_empty(repo: &Path, left: &str, right: &str, path: &str) -> Option
 mod tests {
     use super::*;
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
 
     #[test]

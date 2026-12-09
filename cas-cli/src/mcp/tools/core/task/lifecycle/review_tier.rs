@@ -258,7 +258,7 @@ mod tests {
     fn delivery_after_main_changed_a_guard(path: &str) -> (tempfile::TempDir, Task) {
         let repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").arg("-C").arg(repo.path()).args(args).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").arg("-C").arg(repo.path()).args(args).output().unwrap();
             assert!(output.status.success(), "{args:?}");
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };

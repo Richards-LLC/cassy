@@ -1,5 +1,6 @@
 //! Read-only source navigation; rule lifecycle operations remain in MCP.
-use std::{collections::BTreeSet, process::Command};
+use crate::bounded_process::Command;
+use std::{collections::BTreeSet};
 
 use anyhow::{Context, bail};
 use clap::Subcommand;

@@ -9,7 +9,7 @@ mod detect;
 mod needs;
 
 use std::path::PathBuf;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::Context;
 use chrono::{Duration, NaiveDate, Utc};

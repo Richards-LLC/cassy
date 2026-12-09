@@ -7093,7 +7093,7 @@ mod tests {
             ],
         ] {
             assert!(
-                std::process::Command::new("git")
+                crate::bounded_process::Command::new("git")
                     .current_dir(temp.path())
                     .args(args)
                     .status()
@@ -7139,7 +7139,7 @@ mod tests {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         for args in [vec!["init", "-q"], vec!["remote", "add", "origin", "https://github.com/acme/repo.git"]] {
-            assert!(std::process::Command::new("git").current_dir(temp.path()).args(args).status().unwrap().success());
+            assert!(crate::bounded_process::Command::new("git").current_dir(temp.path()).args(args).status().unwrap().success());
         }
         let gh = temp.path().join("gh");
         let response = temp.path().join("response.json");
@@ -7424,7 +7424,7 @@ mod tests {
             ],
         ] {
             assert!(
-                std::process::Command::new("git")
+                crate::bounded_process::Command::new("git")
                     .current_dir(temp.path())
                     .args(args)
                     .status()
@@ -9514,7 +9514,7 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
             crate::store::known_repos::ensure_host_schema().unwrap();
             let without_store = home.join("registered-without-cas");
             std::fs::create_dir_all(&without_store).unwrap();
-            std::process::Command::new("git").arg("init").arg(&without_store).output().unwrap();
+            crate::bounded_process::Command::new("git").arg("init").arg(&without_store).output().unwrap();
             crate::store::known_repos::register_repo_strict(&without_store).unwrap();
 
             let check = host_known_repos_check();
@@ -9739,7 +9739,7 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
             vec!["init", "-q"],
             vec!["remote", "add", "origin", remote],
         ] {
-            let status = std::process::Command::new("git")
+            let status = crate::bounded_process::Command::new("git")
                 .arg("-C")
                 .arg(&project)
                 .args(&args)
@@ -9968,7 +9968,7 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
             vec!["init", "-q"],
             vec!["remote", "add", "origin", "git@github.com:acme/renamed.git"],
         ] {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .arg("-C")
                 .arg(&project)
                 .args(&args)
@@ -11214,7 +11214,7 @@ fn violet_channel_check_is_bounded_and_read_only_cas_cf25() {
         let repo = temp.path().join("history-lag-repo");
         fs::create_dir_all(&repo).expect("repo dir");
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(&repo)
                 .output()
@@ -12538,7 +12538,7 @@ fn managed_file_drift_check(root: &Path) -> Check {
 fn managed_commits_check(root: &Path) -> Option<Check> {
     let git = crate::worktree::GitOperations::new(root.to_path_buf());
     let branch = git.detect_default_branch();
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command.current_dir(root).args([
         "for-each-ref", "--format=%(upstream)", &format!("refs/heads/{branch}"),
     ]);
@@ -12546,7 +12546,7 @@ fn managed_commits_check(root: &Path) -> Option<Check> {
     if !output.status.success() { return None; }
     let upstream = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if upstream.is_empty() { return None; }
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command.current_dir(root).args(["show-ref", "--verify", "--quiet", &upstream]);
     // A deleted configured upstream cannot establish unpublished local work.
     // Other inspection failures retain the diagnostic below.
@@ -12576,7 +12576,7 @@ mod managed_commits_tests {
         let repo = env.home().join("repo");
         fs::create_dir(&repo).unwrap();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").current_dir(&repo).args(args).output().unwrap();
+            let out = crate::bounded_process::Command::new("git").current_dir(&repo).args(args).output().unwrap();
             assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8(out.stdout).unwrap().trim().to_string()
         };

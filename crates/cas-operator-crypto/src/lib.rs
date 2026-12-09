@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! HPKE envelopes for the Commander operator inbox (cloud wire v1).
 //!
 //! One suite everywhere: DHKEM(P-256, HKDF-SHA256) / HKDF-SHA256 /

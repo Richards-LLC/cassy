@@ -185,7 +185,7 @@ pub fn handle_notification(
     // Send desktop notification (macOS)
     #[cfg(target_os = "macos")]
     {
-        let _ = std::process::Command::new("osascript")
+        let _ = crate::bounded_process::Command::new("osascript")
             .args([
                 "-e",
                 &format!(
@@ -199,7 +199,7 @@ pub fn handle_notification(
     // Linux notifications via notify-send
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("notify-send")
+        let _ = crate::bounded_process::Command::new("notify-send")
             .args(["Claude Code", &message])
             .spawn();
     }
@@ -263,7 +263,7 @@ pub fn send_webhook_notification(url: &str, message: &str) -> Result<(), MemErro
     });
 
     // Use curl for simplicity (available on most systems)
-    let output = std::process::Command::new("curl")
+    let output = crate::bounded_process::Command::new("curl")
         .args([
             "-q", // Must be first: ignore curl's default config files.
             "--globoff",
@@ -521,7 +521,7 @@ pub(crate) fn checkpoint_worker_before_compaction(
     input: &HookInput,
     cas_root: &Path,
 ) -> Result<Option<String>, MemError> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let agent_store = open_agent_store(cas_root)?;
     let mut agent = match agent_store.get(&input.session_id) {
@@ -722,7 +722,7 @@ mod pre_compact_flush_tests {
                 std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         }
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", name, "--nocapture"])
             .env("CAS_2E34_REFUSAL_CAPTURE", "1")
             .env("PATH", fakebin.path())

@@ -5396,7 +5396,7 @@ fn build_post_swap_command(
     installed_binary: &Path,
     previous_version: &str,
     json: bool,
-) -> std::process::Command {
+) -> crate::bounded_process::Command {
     build_post_swap_command_with_receipt(installed_binary, previous_version, json, false, None)
 }
 
@@ -5406,8 +5406,8 @@ fn build_post_swap_command_with_receipt(
     json: bool,
     verbose: bool,
     receipt_path: Option<&Path>,
-) -> std::process::Command {
-    let mut command = std::process::Command::new(installed_binary);
+) -> crate::bounded_process::Command {
+    let mut command = crate::bounded_process::Command::new(installed_binary);
     command.args(["update", "--post-swap", "--from"]);
     command.arg(previous_version);
     if json {
@@ -5731,7 +5731,7 @@ fn refresh_failed_without_receipt(
 /// `<binary> --version` reduced to the bare semver, or None when it cannot be
 /// asked.
 fn reported_binary_version(binary: &Path) -> Option<String> {
-    let output = std::process::Command::new(binary).arg("--version").output().ok()?;
+    let output = crate::bounded_process::Command::new(binary).arg("--version").output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -5905,7 +5905,7 @@ fn github_auth_token() -> Option<String> {
     }
     // Fall back to `gh auth token`
     crate::gh_budget::output(
-        std::process::Command::new("gh").args(["auth", "token"]),
+        crate::bounded_process::Command::new("gh").args(["auth", "token"]),
         std::time::Duration::from_secs(10),
     )
     .ok()

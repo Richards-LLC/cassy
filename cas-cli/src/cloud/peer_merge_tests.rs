@@ -1,6 +1,6 @@
 //! Same-file overlap reporting survives removal of peer merge fan-out.
 use super::*;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 const TARGET: &str = "epic/burn-down";
 

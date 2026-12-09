@@ -201,7 +201,7 @@ mod tests {
         // Dead owner targets are disposable; unpushed source and live/cited
         // worktrees remain protected through the actual Git/reference probes.
         let git = |path: &Path, args: &[&str]| {
-            let result = std::process::Command::new("git").arg("-C").arg(path)
+            let result = crate::bounded_process::Command::new("git").arg("-C").arg(path)
                 .args(args).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE")
                 .env_remove("GIT_INDEX_FILE").output().unwrap();
             assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
@@ -280,7 +280,7 @@ mod tests {
         let repo = roots[0].parent().unwrap();
         git(repo, &["init", "-b", "main"]);
         git(repo, &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-m", "fixture"]);
-        let head = std::process::Command::new("git").arg("-C").arg(repo)
+        let head = crate::bounded_process::Command::new("git").arg("-C").arg(repo)
             .args(["rev-parse", "HEAD"]).output().unwrap();
         let head = String::from_utf8(head.stdout).unwrap();
         std::fs::write(repo.join(".git/info/exclude"), "target/\n").unwrap();

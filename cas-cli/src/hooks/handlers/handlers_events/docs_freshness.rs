@@ -1,6 +1,6 @@
 //! Read-only tree/ref selection shared by documentation status and hook checks.
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 pub(crate) struct Measurement {
     pub root: PathBuf,

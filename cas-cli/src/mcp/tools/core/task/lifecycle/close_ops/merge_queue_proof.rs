@@ -8,7 +8,7 @@
 //! the ordinary close path.
 
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use serde_json::Value;

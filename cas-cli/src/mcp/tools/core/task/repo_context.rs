@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use crate::bounded_process::Command;
+use std::process::Output;
 use std::time::Duration;
 
 use cas_store::{KnownRepoBinding, KnownRepoStore};

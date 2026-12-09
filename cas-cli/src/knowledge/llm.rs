@@ -6,7 +6,8 @@
 //! asserted rather than assumed.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -447,7 +448,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_timed_out_provider_group_leaves_no_stalled_descendant() {
-        use std::os::unix::process::{CommandExt, ExitStatusExt};
+        use std::os::unix::process::ExitStatusExt;
 
         let (_provider_dir, binary) = stub("sleep 30");
         let runner = runner_for(&binary, Duration::from_millis(300));

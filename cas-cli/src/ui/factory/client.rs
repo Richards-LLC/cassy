@@ -648,7 +648,7 @@ mod tests {
             return;
         }
 
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .arg("ignored_client_signal_disposition_survives_handler_setup")
             .env(CHILD, "1")
             .output()

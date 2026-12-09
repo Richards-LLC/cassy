@@ -75,7 +75,7 @@ fn supervisor_wakes(root: &Path) -> usize {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .current_dir(repo)
         .args(["-c", "user.name=cas", "-c", "user.email=cas@test.invalid", "-c", "commit.gpgsign=false"])
         .args(args)
@@ -209,7 +209,7 @@ fn a_push_ending_in_an_option_that_takes_a_value_is_refused_and_writes_nothing()
 
     let command = format!("git push origin HEAD:{BRANCH} --repo");
     assert_eq!(refusal_codes(&root, project.path(), &command), ["G-179"], "{command}");
-    let held = std::process::Command::new("git")
+    let held = crate::bounded_process::Command::new("git")
         .current_dir(remotes.path().join("origin"))
         .args(["rev-parse", "--verify", "-q", &format!("refs/heads/{BRANCH}")])
         .status()

@@ -88,7 +88,7 @@ pub fn execute(cmd: &GatesCommands, cli: &Cli, cas_root: Option<&Path>) -> anyho
         GatesCommands::List => list(cli.json),
         GatesCommands::Next(args) => {
             let root = cas_root.context("no Cassy store here; run `cas init`")?;
-            let top = std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]).output()
+            let top = crate::bounded_process::Command::new("git").args(["rev-parse", "--show-toplevel"]).output()
                 .context("run git rev-parse")?;
             anyhow::ensure!(top.status.success(), "run `cas gates next` inside the repository checkout");
             let repo = String::from_utf8_lossy(&top.stdout).trim().to_string();
@@ -173,7 +173,7 @@ fn audit(args: &AuditArgs) -> anyhow::Result<()> {
 }
 
 fn tag_time(tag: &str) -> anyhow::Result<chrono::DateTime<chrono::Utc>> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["log", "-1", "--format=%cI", tag, "--"])
         .output()
         .context("run git log")?;

@@ -1,7 +1,7 @@
 //! Source-scoped JavaScript stability evidence. A failure is never retried.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
@@ -2900,7 +2900,6 @@ fn run_scoped_javascript(command: Command, high: u64, marker: &Path) -> Result<s
     );
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
     #[cfg(unix)]

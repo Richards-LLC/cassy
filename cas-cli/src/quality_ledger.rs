@@ -750,7 +750,7 @@ fn list_cassy_issues(
 ) -> Result<Vec<(String, String, DateTime<Utc>)>, String> {
     use crate::bounded_process::{Deadline, run_command};
     let budget = std::time::Duration::from_secs(15);
-    let mut command = std::process::Command::new(gh_program);
+    let mut command = crate::bounded_process::Command::new(gh_program);
     command
         .args([
             "issue", "list", "--repo", repo, "--state", "all", "--limit", "500",

@@ -1259,6 +1259,7 @@ impl PtyConfig {
     }
 
     /// Materialize one private brief for this launch, never for a config preview.
+    #[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
     fn materialize_worker_startup_brief(&mut self) -> Result<Option<tempfile::TempPath>> {
         let mut brief = None;
         self.env.retain(|(key, value)| {
@@ -2278,6 +2279,7 @@ fn push_codex_mcp_server_args(
 /// Exact option support from one successful, cached `claude --help` probe.
 /// A failed probe advertises no capabilities. The comma/whitespace-separated
 /// override is for deterministic tests; an empty value means none supported.
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 pub fn claude_supports_flag(flag: &str) -> bool {
     use std::collections::BTreeSet;
     use std::sync::OnceLock;

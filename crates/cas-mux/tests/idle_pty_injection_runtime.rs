@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Runtime verification for cas-893c AC3: does an IDLE PTY-delivered worker
 //! actually receive + auto-submit an injected message?
 //!

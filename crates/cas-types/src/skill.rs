@@ -348,6 +348,7 @@ impl Skill {
 
     /// Validate the skill is available by running the validation script
     /// Returns Ok(true) if validation passes, Ok(false) if validation fails, Err if there's an error
+    #[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
     pub fn validate(&self) -> Result<bool, std::io::Error> {
         if self.validation_script.is_empty() {
             return Ok(true); // No validation script = always valid

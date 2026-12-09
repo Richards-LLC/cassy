@@ -28,7 +28,8 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::config::QaConfig;

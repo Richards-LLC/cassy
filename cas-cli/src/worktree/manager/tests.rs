@@ -3,7 +3,7 @@ use crate::worktree::git::GitError;
 use crate::worktree::manager::worker_ops::RemoveOutcome;
 use crate::worktree::manager::*;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use tempfile::TempDir;
 
 fn create_test_repo() -> (TempDir, PathBuf) {

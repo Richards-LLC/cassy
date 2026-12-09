@@ -311,7 +311,7 @@ pub fn active_for_delivery(
 }
 
 fn git_text(repo: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
+    let output = crate::bounded_process::Command::new("git").arg("-C").arg(repo).args(args).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -558,7 +558,7 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(dir)
             .args(["-c", "user.email=t@example.com", "-c", "user.name=T", "-c", "commit.gpgsign=false"])

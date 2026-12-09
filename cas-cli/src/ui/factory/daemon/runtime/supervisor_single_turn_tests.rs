@@ -247,7 +247,7 @@ pub(super) fn fixture_child(test: &str) -> bool {
     } else {
         format!("{}::{test}", module_path!().split_once("::").unwrap().1)
     };
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &name, "--nocapture"])
         .env("PATH", cas.path())
         .env("CAS_SINGLE_TURN_CHILD", "1")

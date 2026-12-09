@@ -2,7 +2,7 @@
 use super::*;
 use crate::qa_registry::Registry;
 use anyhow::{Context, anyhow, ensure};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 const LEGACY_SELECTOR_PATH: &str = "scripts/journeys-for-diff.py";
 

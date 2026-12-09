@@ -3,7 +3,7 @@
 //! the original dispatch and records the exact candidate-to-landed tree mapping.
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use cas_types::{
@@ -2623,7 +2623,7 @@ pub(crate) mod tests {
             let mut child = cas_types::Agent::new_sub_agent("old-child".into(), "task-verifier".into(), owner.id.clone());
             child.machine_id = owner.machine_id.clone();
             // Reap a real subprocess before retry: no sleep or invented dead PID.
-            let mut process = std::process::Command::new("true").spawn().unwrap();
+            let mut process = crate::bounded_process::Command::new("true").spawn().unwrap();
             child.pid = Some(process.id());
             process.wait().unwrap();
             if matches!(case, "live" | "unreadable" | "mismatch" | "shutdown" | "stale-heartbeat" | "question-sibling") {

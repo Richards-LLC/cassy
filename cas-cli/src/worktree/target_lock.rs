@@ -400,7 +400,7 @@ mod tests {
         // Spawn the exec'd program directly. Killing the shell used here
         // previously left its `sleep` grandchild for CI's post-job reaper,
         // obscuring real leaked-process failures with known test noise.
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::bounded_process::Command::new("sleep")
             .arg("5")
             .spawn()
             .expect("spawn a child that stays alive after exec");

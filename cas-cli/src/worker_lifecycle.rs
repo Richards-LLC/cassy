@@ -272,7 +272,7 @@ fn reconcile_context(
                 })
         });
         let clean = worker.metadata.get("clone_path").is_some_and(|path| {
-            std::process::Command::new("git")
+            crate::bounded_process::Command::new("git")
                 .current_dir(path)
                 .args(["status", "--porcelain"])
                 .output()
@@ -673,7 +673,7 @@ mod tests {
                 ],
             ] {
                 assert!(
-                    std::process::Command::new("git")
+                    crate::bounded_process::Command::new("git")
                         .current_dir(project)
                         .args(args)
                         .status()
@@ -758,7 +758,7 @@ mod tests {
             vec!["-c", "user.name=Test", "-c", "user.email=test@example.test",
                  "commit", "--allow-empty", "-qm", "seed"],
         ] {
-            assert!(std::process::Command::new("git").current_dir(project).args(args).status().unwrap().success());
+            assert!(crate::bounded_process::Command::new("git").current_dir(project).args(args).status().unwrap().success());
         }
         std::fs::write(project.join(".git/info/exclude"), ".cas/\nartifacts/\n").unwrap();
         let agents = crate::store::open_agent_store(&root).unwrap();

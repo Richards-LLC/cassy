@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use cas_store::TaskStore;

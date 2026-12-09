@@ -116,7 +116,7 @@ fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
     std::fs::create_dir_all(&cas_root).unwrap();
     let worktree = tmp.path().join("worktree");
     std::fs::create_dir_all(&worktree).unwrap();
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(&worktree)
         .status()
@@ -277,7 +277,7 @@ async fn provision_writes_a_private_git_excluded_env_file_and_records_the_branch
         .collect::<Result<std::collections::BTreeMap<_, _>, _>>().unwrap();
     assert_eq!(values.get("DATABASE_URL").map(String::as_str), Some(SHELL_CONNECTION));
     assert_eq!(values.get("DIRECT_URL").map(String::as_str), Some(SHELL_CONNECTION));
-    let sourced = std::process::Command::new("sh")
+    let sourced = crate::bounded_process::Command::new("sh")
         .args(["-c", ". \"$1\"; test \"$DATABASE_URL\" = \"$2\" && test \"$DIRECT_URL\" = \"$2\"", "sh"])
         .arg(&env).arg(SHELL_CONNECTION).status().unwrap();
     assert!(sourced.success());
@@ -293,7 +293,7 @@ async fn provision_writes_a_private_git_excluded_env_file_and_records_the_branch
             0o600
         );
     }
-    let ignored = std::process::Command::new("git")
+    let ignored = crate::bounded_process::Command::new("git")
         .args(["check-ignore", "-q", ENV_FILE])
         .current_dir(&worktree)
         .status()
@@ -750,7 +750,7 @@ fn the_start_line_hands_over_a_private_git_excluded_env_file_for_a_production_pr
     let line = start_line().expect("a production project with a recorded login");
     let env = worktree.join(READONLY_ENV_FILE);
     assert!(line.contains(&env.display().to_string()) && line.contains("$CAS_PROD_RO_URL"), "{line}");
-    let sourced = std::process::Command::new("sh")
+    let sourced = crate::bounded_process::Command::new("sh")
         .args(["-c", ". \"$1\"; test \"$CAS_PROD_RO_URL\" = \"$2\"", "sh"])
         .arg(&env)
         .arg(&record.url)
@@ -762,7 +762,7 @@ fn the_start_line_hands_over_a_private_git_excluded_env_file_for_a_production_pr
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&env).unwrap().permissions().mode() & 0o777, 0o600);
     }
-    let ignored = std::process::Command::new("git")
+    let ignored = crate::bounded_process::Command::new("git")
         .args(["check-ignore", "-q", READONLY_ENV_FILE])
         .current_dir(&worktree)
         .status()

@@ -686,7 +686,7 @@ pub fn resolve_attachment(cas_root: &Path, raw: &str) -> Result<PeerAttachment, 
         .map(|relative| relative.to_string_lossy().into_owned())
         .unwrap_or_default();
     let commit = commit.or_else(|| {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(&root)
             .args(["rev-parse", "HEAD"])

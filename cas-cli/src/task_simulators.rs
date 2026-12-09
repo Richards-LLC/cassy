@@ -159,7 +159,7 @@ impl Simctl {
     /// cas-6162: bounded, in its own process group, so a timeout or a failed
     /// wait kills simctl and anything it started (via `bounded_process`).
     fn run(&self, args: &[&str]) -> Result<String> {
-        let mut command = std::process::Command::new(&self.xcrun);
+        let mut command = crate::bounded_process::Command::new(&self.xcrun);
         command.arg("simctl").args(args);
         let output = crate::bounded_process::run_command(
             &mut command,

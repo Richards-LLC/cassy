@@ -195,7 +195,7 @@ fn verdict_is_cacheable(child: &Task, status: &EpicChildBranchStatus) -> bool {
 }
 
 fn cache_path(repo_path: &Path) -> Option<PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--git-common-dir"])
         .current_dir(repo_path)
         .measurement_output()

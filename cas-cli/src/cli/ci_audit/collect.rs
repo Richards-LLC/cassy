@@ -1,7 +1,7 @@
 //! Read-only collector: GitHub Actions history through `gh api` into a [`Snapshot`].
 
 use std::collections::{BTreeMap, HashSet};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

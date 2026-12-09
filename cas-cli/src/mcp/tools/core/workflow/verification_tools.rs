@@ -2187,7 +2187,7 @@ mod lifecycle_friction_tests {
     async fn cas_ce3e_dead_active_verifier_allows_supervisor_verdict() {
         let mut env = TestEnvGuard::temp_home();
         let (_dir, core, task, dispatch) = fixture(&mut env);
-        let mut process = std::process::Command::new("sh")
+        let mut process = crate::bounded_process::Command::new("sh")
             .args(["-c", "exit 0"]).spawn().unwrap();
         let mut child = Agent::new_sub_agent(
             "exited-verifier".into(), "task-verifier".into(), "review-supervisor".into(),

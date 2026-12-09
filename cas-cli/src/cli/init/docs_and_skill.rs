@@ -155,7 +155,7 @@ fn is_git_tracked(path: &Path) -> bool {
     let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
         return false;
     };
-    match std::process::Command::new("git")
+    match crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(dir)
         .args(["ls-files", "--error-unmatch", "--"])
@@ -593,7 +593,7 @@ mod tests {
             let stale = format!("{CAS_SECTION_BEGIN}\n# stale directive\n{CAS_SECTION_END}\n");
             fs::write(project.join("CLAUDE.md"), stale).unwrap();
             let git = |args: &[&str]| {
-                let status = std::process::Command::new("git")
+                let status = crate::bounded_process::Command::new("git")
                     .arg("-C")
                     .arg(&project)
                     .args(args)

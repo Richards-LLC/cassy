@@ -19,7 +19,7 @@ fn fixture() -> Fixture {
         &["init", "-q", "-b", "main"][..],
         &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "base"],
     ] {
-        let status = std::process::Command::new("git").arg("-C").arg(&repo).args(args).status().unwrap();
+        let status = crate::bounded_process::Command::new("git").arg("-C").arg(&repo).args(args).status().unwrap();
         assert!(status.success(), "git {args:?}");
     }
     let root = crate::store::init_cas_dir(&repo).unwrap();

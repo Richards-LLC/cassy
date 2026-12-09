@@ -19,7 +19,8 @@
 //! hygiene instrumentation must never break a session-end hook.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 
 use cas_store::{IngestBatch, KnowledgePage, KnowledgeStore, PageWrite, SqliteKnowledgeStore};
 use cas_types::{AgentStatus, TaskStatus, TaskType};

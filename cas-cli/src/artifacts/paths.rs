@@ -55,7 +55,7 @@ impl PublishRoots {
 /// from treating repository internals as checkout content.
 fn registered_checkout_root(candidate: &Path, project_root: &Path) -> Option<PathBuf> {
     let git = |directory: &Path, args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(directory)
             .args(args)
@@ -255,7 +255,7 @@ mod tests {
 
     fn nested_worktree(f: &Fixture) -> PathBuf {
         let git = |args: &[&std::ffi::OsStr]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .arg("-C")
                 .arg(&f.project_root)
                 .args([

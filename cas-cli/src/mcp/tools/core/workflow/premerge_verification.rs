@@ -615,13 +615,17 @@ pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option
         .then_some(dispatch)
 }
 
-/// A queued merge has one outcome, decided by one compare-and-set on its
-/// marker: renaming it is the claim, and exactly one caller wins. A published
-/// outcome deletes the file (cas-0c94); an unpublished one puts it back so a
+/// A queued merge has one outcome, decided by one compare-and-set: creating
+/// its claim file. Exactly one caller wins, whether or not the merge's marker
+/// exists yet, so an approval that begins before the marker is recorded still
+/// excludes the continuation the marker later schedules. A published outcome
+/// deletes both files (cas-0c94); an unpublished one puts the marker back so a
 /// retried verdict still lands the merge.
 struct QueuedMergeClaim {
     marker: PathBuf,
     claimed: PathBuf,
+    /// The claim consumed the queued merge's marker.
+    queued: bool,
     published: bool,
 }
 
@@ -633,21 +637,48 @@ impl QueuedMergeClaim {
 
 impl Drop for QueuedMergeClaim {
     fn drop(&mut self) {
-        let _ = if self.published { std::fs::remove_file(&self.claimed) } else { std::fs::rename(&self.claimed, &self.marker) };
+        if self.published {
+            let _ = std::fs::remove_file(&self.marker);
+        } else if self.queued {
+            let _ = std::fs::write(&self.marker, b"");
+        }
+        let _ = std::fs::remove_file(&self.claimed);
     }
+}
+
+enum MergeClaim {
+    Won(QueuedMergeClaim),
+    /// A rival holds the claim: this caller publishes nothing.
+    Lost,
+    /// No queued merge and no daemon-owned approval: nothing to decide.
+    Idle,
 }
 
 fn claimed_queued_merge(root: &Path, dispatch_id: &str) -> PathBuf {
     root.join("verification-queued-merges").join(format!("{dispatch_id}.claimed"))
 }
 
-fn claim_queued_merge(root: &Path, dispatch_id: &str) -> Option<QueuedMergeClaim> {
+/// `approving` is a daemon-owned approval, which merges without any marker.
+fn claim_queued_merge(root: &Path, dispatch_id: &str, approving: bool) -> MergeClaim {
     let (marker, claimed) = (queued_merge_marker(root, dispatch_id), claimed_queued_merge(root, dispatch_id));
-    std::fs::rename(&marker, &claimed).ok().map(|()| QueuedMergeClaim { marker, claimed, published: false })
+    if !approving && !marker.exists() {
+        return if claimed.exists() { MergeClaim::Lost } else { MergeClaim::Idle };
+    }
+    if let Some(dir) = claimed.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&claimed) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return MergeClaim::Lost,
+        Err(_) => return MergeClaim::Idle,
+    }
+    let queued = std::fs::remove_file(&marker).is_ok();
+    let claim = QueuedMergeClaim { marker, claimed, queued, published: false };
+    if queued || approving { MergeClaim::Won(claim) } else { MergeClaim::Idle }
 }
 
 fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
-    if let Some(claim) = claim_queued_merge(&core.cas_root, &dispatch.id) {
+    if let MergeClaim::Won(claim) = claim_queued_merge(&core.cas_root, &dispatch.id, false) {
         automatic::notify_retired(core, dispatch);
         claim.settle(true);
     }
@@ -1518,11 +1549,14 @@ impl CasCore {
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
     ) -> Result<String, McpError> {
-        let claim = claim_queued_merge(&self.cas_root, &dispatch.id);
-        if claim.is_none() && claimed_queued_merge(&self.cas_root, &dispatch.id).exists() {
-            return Ok("\nThis verdict's queued merge is already being continued.".into());
-        }
-        let result = self.continue_premerge_verdict(dispatch, status).await;
+        let approving = status == VerificationStatus::Approved && automatic::owns(&self.cas_root, dispatch);
+        let claim = match claim_queued_merge(&self.cas_root, &dispatch.id, approving) {
+            MergeClaim::Lost => return Ok("\nThis verdict's queued merge is already being continued.".into()),
+            MergeClaim::Won(claim) => Some(claim),
+            MergeClaim::Idle => None,
+        };
+        let queued = claim.as_ref().is_some_and(|claim| claim.queued);
+        let result = self.continue_premerge_verdict(dispatch, status, queued).await;
         if let Some(claim) = claim {
             claim.settle(result.is_ok());
         }
@@ -1533,13 +1567,12 @@ impl CasCore {
         &self,
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
+        queued: bool,
     ) -> Result<String, McpError> {
         let task = self.open_task_store()?.get(&dispatch.task_id).map_err(fail)?;
         if task.is_terminal() {
             return Ok("\nThe delivery is already complete; its original approval is retained.".into());
         }
-        // A claim file here is this call's own: a rival's made the caller stand down.
-        let queued = claimed_queued_merge(&self.cas_root, &dispatch.id).exists();
         if status == VerificationStatus::Approved && (queued || automatic::owns(&self.cas_root, dispatch)) {
             return automatic::approved(self, dispatch).await;
         }
@@ -4481,16 +4514,37 @@ pub(crate) mod tests {
         assert!(directory.join("candidate.json").exists());
         assert_eq!(run(repo, &["rev-parse", "main"]), target);
 
-        // cas-cf53: a queued merge has one outcome, decided by claiming its marker.
+        // cas-cf53: a queued merge has one outcome, decided by one claim, whichever approval starts first.
         let dispatch = cas_store::get_latest_verification_dispatch(&root, "cas-f39e").unwrap().unwrap();
         let marker = queued_merge_marker(&root, &dispatch.id);
+        let claimed = claimed_queued_merge(&root, &dispatch.id);
+        let merge_outcomes = || crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap().iter()
+            .filter(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] == "merge_outcome").count();
         assert!(marker.exists(), "the queued merge was recorded");
-        let claim = claim_queued_merge(&root, &dispatch.id).expect("the first continuation claims the marker");
-        assert!(claim_queued_merge(&root, &dispatch.id).is_none(), "a racing second claim loses");
+        // An automatic approval that begins before the marker exists claims without it, so the
+        // continuation the marker then schedules stands down instead of publishing a second outcome.
+        std::fs::remove_file(&marker).unwrap();
+        let MergeClaim::Won(early) = claim_queued_merge(&root, &dispatch.id, true) else { panic!("an approval with no marker still claims") };
+        assert!(!early.queued);
+        assert!(record_queued_merge(&root, &dispatch.id), "the merge queues while that approval runs");
         let standing_down = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved).await.unwrap();
         assert!(standing_down.contains("already being continued"), "{standing_down}");
-        claim.settle(true);
-        assert!(!marker.exists() && !claimed_queued_merge(&root, &dispatch.id).exists(), "a published outcome deletes its marker");
+        assert_eq!(merge_outcomes(), 0, "the continuation that lost published nothing");
+        early.settle(true);
+        assert!(!marker.exists() && !claimed.exists(), "the one published outcome consumes the queued merge");
+        // The other order: the marker is claimed first, and an automatic approval stands down.
+        assert!(record_queued_merge(&root, &dispatch.id));
+        let MergeClaim::Won(claim) = claim_queued_merge(&root, &dispatch.id, false) else { panic!("the first continuation claims the marker") };
+        assert!(claim.queued);
+        assert!(matches!(claim_queued_merge(&root, &dispatch.id, true), MergeClaim::Lost), "a racing automatic approval loses");
+        let standing_down = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved).await.unwrap();
+        assert!(standing_down.contains("already being continued"), "{standing_down}");
+        assert_eq!(merge_outcomes(), 0, "the continuation that lost published nothing");
+        claim.settle(false);
+        assert!(marker.exists() && !claimed.exists(), "an unpublished outcome puts the marker back for a retried verdict");
+        let MergeClaim::Won(retry) = claim_queued_merge(&root, &dispatch.id, false) else { panic!("the retried verdict claims it again") };
+        retry.settle(true);
+        assert!(!marker.exists() && !claimed.exists(), "a published outcome deletes its marker");
         // A review retired before its marker existed is reported once, as the merge queues.
         cas_store::invalidate_verification_dispatch_for_proof_drift(&root, &dispatch.id).unwrap();
         assert!(record_queued_merge(&root, &dispatch.id));

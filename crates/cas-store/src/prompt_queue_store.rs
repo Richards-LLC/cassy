@@ -358,10 +358,15 @@ const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '')
 /// cas-757f: plus quiet `state` notes a worker or peer wrote to the
 /// recipient (the marker leads the body). Nothing transports them, so this
 /// digest is their only turn-start path. Daemon receipts and peer copies stay out.
+/// cas-c2d5c: plus a worker's non-blocked `kind=status` message, which
+/// `delivery_classification` also stores as `state` (agent_msg:status): it
+/// carried `need:` lines and sat unread until the 24 h quarantine. A duplicate
+/// ready or merge request, also `state`, has no status envelope and stays out.
 const ONLY_NOTICE_DIGEST_Q_SQL: &str = "AND (COALESCE(q.kind, '') IN ('worker_peer_copy', 'supervisor_digest')
      OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest')
      OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'
-         AND q.prompt LIKE '<cas-message-quiet/>%'))";
+         AND (q.prompt LIKE '<cas-message-quiet/>%'
+              OR instr(q.prompt, '<cas-worker-action kind=\"status\"') > 0)))";
 
 /// cas-1f0c: which rows a budgeted hook drain may take; the hook variants of
 /// [`TransportEligibility`].

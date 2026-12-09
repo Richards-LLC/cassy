@@ -2116,6 +2116,8 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
 /// cas-757f, the Dec 8 replay: a worker's quiet note to the supervisor
 /// (message 4313543) surfaced at no turn and was quarantined after 24 h. It
 /// now reaches the supervisor's next turn start in the digest, once.
+/// cas-c2d5c: so does a non-quiet `kind=status` message (4313895, 4316973),
+/// which stores as state and also aged to quarantine unseen.
 #[test]
 fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     let mut env = TestEnvGuard::temp_home();
@@ -2138,15 +2140,37 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
         cas_store::EnqueueIdempotentResult::Created(id) => id,
         cas_store::EnqueueIdempotentResult::AlreadyExists(_) => unreachable!(),
     };
+    let status = store
+        .enqueue_worker_action_with_outcome(
+            WORKER,
+            "loyal-bear-96",
+            &crate::prompt_revalidation::attach_worker_action_envelope(
+                "status: partial\nneed: request_changes on the parked delivery",
+                crate::prompt_revalidation::WorkerActionKind::Status,
+                WORKER,
+                Some("cas-5662"),
+            ),
+            WORKER,
+            SESSION,
+            Some("Parked delivery needs request_changes"),
+            None,
+            false,
+            &cas_store::QueueOrigin::RegisteredAgent { agent_id: "status-worker-id".into() },
+        )
+        .unwrap()
+        .id();
 
     let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
-    assert!(context.contains(&format!("[digest] 1 inbox update: #{id} Shared test file note")), "{context}");
+    assert!(
+        context.contains(&format!("[digest] 2 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes")),
+        "{context}"
+    );
     let again = handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap();
     let again = match &again.hook_specific_output {
         Some(HookSpecificOutput::UserPromptSubmit { additional_context }) => additional_context.clone(),
         _ => String::new(),
     };
-    assert!(!again.contains(&format!("#{id}")), "{again}");
+    assert!(!again.contains(&format!("#{id}")) && !again.contains(&format!("#{status}")), "{again}");
 }
 
 /// cas-bf890: an operator message is top-priority traffic too, rendered first

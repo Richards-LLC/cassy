@@ -291,6 +291,41 @@ fn watch(roots: &[PathBuf], counting: Arc<AtomicBool>, counts: Arc<Mutex<FsCount
     watcher
 }
 
+/// Every row of every table, so the report can name what an idle write changed.
+fn db_rows(db: &Path) -> BTreeMap<String, Vec<String>> {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return BTreeMap::new();
+    };
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .and_then(|mut statement| {
+            let names = statement.query_map([], |row| row.get(0))?.collect();
+            names
+        })
+        .unwrap_or_default();
+    tables.into_iter().map(|table| {
+        let rows = conn.prepare(&format!("SELECT * FROM \"{table}\"")).and_then(|mut statement| {
+            let columns = statement.column_count();
+            let rows = statement.query_map([], |row| {
+                (0..columns).map(|index| row.get::<_, rusqlite::types::Value>(index).map(|value| format!("{value:?}")))
+                    .collect::<rusqlite::Result<Vec<_>>>().map(|values| values.join("|"))
+            })?.collect();
+            rows
+        }).unwrap_or_default();
+        (table, rows)
+    }).collect()
+}
+
+/// Rows added or removed per table between two snapshots.
+fn db_changes(before: &BTreeMap<String, Vec<String>>, after: &BTreeMap<String, Vec<String>>) -> Vec<(String, usize)> {
+    after.iter().filter_map(|(table, rows)| {
+        let old = before.get(table).cloned().unwrap_or_default();
+        let changed = rows.iter().filter(|row| !old.contains(row)).count()
+            + old.iter().filter(|row| !rows.contains(row)).count();
+        (changed > 0).then(|| (table.clone(), changed))
+    }).collect()
+}
+
 fn top<K: std::fmt::Debug, V: Ord + Copy + std::fmt::Display>(items: impl IntoIterator<Item = (K, V)>) -> String {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_by(|left, right| right.1.cmp(&left.1));
@@ -424,12 +459,17 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     std::thread::sleep(WARM_UP);
     let (spawn_from, gh_from) = (len(&spawn_log), len(&gh_log));
     let cpu_before = tree_cpu(&[hub_pid, daemon_pid]);
+    let databases: Vec<PathBuf> = projects.iter().map(|project| project.join(".cas/cas.db")).chain([home.join(".cas/cas.db")]).collect();
+    let rows_before: Vec<_> = databases.iter().map(|db| db_rows(db)).collect();
     counting.store(true, Ordering::SeqCst);
     let started = Instant::now();
     std::thread::sleep(WINDOW);
     counting.store(false, Ordering::SeqCst);
     let minutes = started.elapsed().as_secs_f64() / 60.0;
     let cpu = tree_cpu(&[hub_pid, daemon_pid]) - cpu_before;
+    let changed_rows: Vec<_> = databases.iter().zip(&rows_before)
+        .flat_map(|(db, before)| db_changes(before, &db_rows(db)).into_iter().map(move |(table, changed)| (format!("{} {table}", db.display()), changed)))
+        .collect();
     let spawns = records(&spawn_log, spawn_from);
     let gh_calls = records(&gh_log, gh_from);
     stop.store(true, Ordering::SeqCst);
@@ -461,7 +501,8 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
          polls in window: {} ({} not 200)\n\
          spawns by parent and command:\n{}\
          files by opens:\n{}\
-         files by writes:\n{}",
+         files by writes:\n{}\
+         database rows changed:\n{}",
         rate(spawns.len() as f64), idle::SPAWNS_PER_MIN,
         rate(counts.writes as f64), idle::WRITES_PER_MIN,
         rate(counts.opens as f64), idle::OPENS_PER_MIN,
@@ -473,6 +514,7 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
         top(spawn_kinds),
         top(counts.by_path.iter().map(|(path, (opens, _))| (path, *opens))),
         top(counts.by_path.iter().map(|(path, (_, writes))| (path, *writes))),
+        top(changed_rows.iter().map(|(table, changed)| (table, *changed))),
     );
     eprintln!("{report}");
 

@@ -487,19 +487,42 @@ impl SessionManager {
         }
     }
 
+    /// Receipts land by rename, so the directory's stamp changes with each
+    /// one; the hub lists them on every Commander poll, so they are reread
+    /// only then. A receipt that fails to read leaves nothing cached.
     pub(crate) fn ended_sessions(&self) -> std::io::Result<Vec<EndedSession>> {
-        let entries = match fs::read_dir(self.sessions_dir.join("ended")) {
+        static CACHE: std::sync::Mutex<Option<HashMap<PathBuf, (crate::fs_stamp::Stamp, Vec<EndedSession>)>>> =
+            std::sync::Mutex::new(None);
+        let lock = || CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let dir = self.sessions_dir.join("ended");
+        let stamp = crate::fs_stamp::settled(&dir);
+        if let Some(stamp) = stamp
+            && let Some((seen, receipts)) = lock().get_or_insert_default().get(&dir)
+            && *seen == stamp
+        {
+            return Ok(receipts.clone());
+        }
+        let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
+        let mut complete = true;
         let mut receipts: Vec<EndedSession> = entries.filter_map(|entry| {
             let path = entry.ok()?.path();
             if path.extension()?.to_str()? != "json" { return None; }
-            serde_json::from_slice(&fs::read(path).ok()?).ok()
+            let receipt = fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            complete &= receipt.is_some();
+            receipt
         }).collect();
         receipts.sort_by(|a, b| b.ended.at.cmp(&a.ended.at));
         receipts.truncate(100);
+        let mut cache = lock();
+        let cache = cache.get_or_insert_default();
+        match stamp.filter(|_| complete) {
+            Some(stamp) => cache.insert(dir, (stamp, receipts.clone())),
+            None => cache.remove(&dir),
+        };
         Ok(receipts)
     }
 
@@ -1023,6 +1046,33 @@ mod tests {
         fs::write(&torn, serde_json::to_string(&beta).unwrap()).unwrap();
         assert_eq!(names(&mut seen), Some(vec!["alpha".to_owned(), "beta".to_owned()]));
         assert_eq!(names(&mut seen), None);
+    }
+
+    #[test]
+    fn end_receipts_reread_only_when_the_ended_directory_changes() {
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let manager = SessionManager::new();
+        let ended = manager.sessions_dir.join("ended");
+        let settle = || fs::File::open(&ended).unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(10)).unwrap();
+        let outcome = |reason: &str| SessionEndOutcome {
+            at: "2026-12-01T12:00:00Z".into(), reason: reason.into(), workers_stopped: vec![],
+            worker_states: vec![], orphans: vec![], unverified: vec![],
+        };
+        let reasons = || manager.ended_sessions().unwrap().into_iter().map(|receipt| receipt.ended.reason).collect::<Vec<_>>();
+        manager.save_metadata(&create_metadata("alpha", 1, "supervisor", &[], None, None, None)).unwrap();
+        manager.record_ended("alpha", outcome("first")).unwrap();
+        settle();
+        assert_eq!(reasons(), ["first"]);
+        let receipt = ended.join("alpha.json");
+        let edited = fs::read_to_string(&receipt).unwrap().replace("\"first\"", "\"edited\"");
+        fs::write(&receipt, &edited).unwrap();
+        assert_eq!(reasons(), ["first"], "an unchanged directory is not reread");
+        fs::write(ended.join("torn.json"), "{").unwrap();
+        settle();
+        assert_eq!(reasons(), ["edited"]);
+        fs::write(&receipt, edited.replace("\"edited\"", "\"again\"")).unwrap();
+        assert_eq!(reasons(), ["again"], "a torn receipt leaves nothing cached");
     }
 
     #[test]

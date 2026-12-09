@@ -420,6 +420,35 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=restyle.html"), "{error}");
     assert_eq!(code(error), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
     assert_eq!(raw_merge("supervisor", "main", &restyled, &pinned).as_deref(), Some("PRODUCTION_BATCH_QA_REQUIRED"));
+    // cas-078c: a release branch cut before main's merge commit landed holds main's tree without
+    // that commit. It records as walked; a main that adds a tree the walk never saw still refuses.
+    // Its own directory: every receipt recorded so far names `LEDGER.md` beside the repo, and a
+    // changed byte there is `LEDGER_CHANGED` for each of them.
+    let walk_dir = repo.join("walk-cas-078c");
+    std::fs::create_dir_all(&walk_dir).unwrap();
+    let walked_source = write_sweep(&walk_dir, &source);
+    let (ledger, artifact) = publish_walk(&artifacts, &root, &walk_dir, &owner, &task.id, &source, &[(task.id.as_str(), Some(walked_source.as_str()))]);
+    let receipt_at = |main: &str| {
+        set_main(main);
+        prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], &source, &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA)
+    };
+    git(repo, &["checkout", "-q", "--detach", &base]);
+    git(repo, &["commit", "--allow-empty", "-qm", "merge commit the release branch never saw"]);
+    let same_tree = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    let resolved = receipt_at(&same_tree).unwrap();
+    assert_eq!(resolved.production_candidate, Some(cas_store::ProductionCandidate {
+        base_sha: same_tree.clone(), source_sha: source.clone(), tree: git(repo, &["rev-parse", &format!("{source}^{{tree}}")]),
+    }));
+    assert_eq!(resolved.production_carry, None);
+    assert!(crate::cli::qa_ledger::check_task(&root, &ledger, &owner).diagnostics.iter().all(|d| d.code != "production_walk"));
+    let error = receipt_at(&restyled).unwrap_err();
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
+    assert!(error.contains(&restyled), "{error}");
+    let local = crate::cli::qa_ledger::check_task(&root, &ledger, &owner);
+    let walk = local.diagnostics.iter().find(|d| d.code == "production_walk").unwrap();
+    assert_eq!(code(walk.message.clone()), "PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED");
+    assert!(!walk.remedy.contains("walk_"), "{walk:?}");
     set_main(&base);
     git(repo, &["checkout", "-q", "main"]);
     git(repo, &["merge", "--no-ff", "-m", "land the checked tree", "factory/worker"]);

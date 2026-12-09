@@ -91,7 +91,31 @@ pub(crate) fn prepare_recycled_worker_slot(
     if let [task_id] = tasks.as_slice()
         && super::owner::displaced_slot_artifact_owner(cas_root, worktree, task_id)?.is_some()
     {
-        prepare_task_slot_for_launch(cas_root, worktree, task_id)?;
+        if let Err(error) = prepare_task_slot_for_launch(cas_root, worktree, task_id) {
+            let Some(predecessor) = super::owner::assigned_predecessor(cas_root, worktree, task_id)
+                .filter(|_| error.kind() == io::ErrorKind::WouldBlock)
+            else {
+                return Err(error.into());
+            };
+            super::owner::keep_own_slot_after_failed_handoff(cas_root, worktree, task_id)?;
+            let target = crate::factory_scratch::worker_target_dir(&predecessor);
+            let body = crate::prompt_revalidation::attach_worker_action_envelope(&format!(
+                "Cargo target handoff blocked for {worker} on {task_id}: {error}. \
+                 Retained predecessor slot {}. The worker continues on its own slot; \
+                 task start will not retry this handoff.",
+                target.display(),
+            ), crate::prompt_revalidation::WorkerActionKind::Status, worker, Some(task_id));
+            let key = format!("cargo-target-handoff:{session}:{worker}:{task_id}");
+            crate::store::open_prompt_queue_store(cas_root)?.enqueue_idempotent(
+                &format!("lifecycle-wake:{key}"), "supervisor", &body, Some(session),
+                Some("Cargo target handoff blocked; worker continuing"),
+                Some(cas_store::NotificationPriority::Normal),
+                &key,
+                Some(&cas_store::QueueOrigin::Daemon),
+            )?;
+            tracing::warn!(worker, task_id, target = %target.display(), %error,
+                "Cargo target handoff blocked; successor keeps its own slot");
+        }
     }
     Ok(())
 }
@@ -245,17 +269,7 @@ fn retirement_process_uses(worktree: &Path, cache: &Path, descriptors: &[i32]) -
 }
 
 fn retained(target: &Path, reason: &str) -> io::Result<Result<(), String>> {
-    let retained_bytes = fs::symlink_metadata(target).ok().filter(|metadata| metadata.is_dir()).map(|_| {
-        WalkDir::new(target)
-            .follow_root_links(false)
-            .same_file_system(true)
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry.file_type().is_file())
-            .filter_map(|entry| entry.metadata().ok().map(|metadata| metadata.len()))
-            .fold(0u64, u64::saturating_add)
-    });
-    tracing::warn!(target = %target.display(), ?retained_bytes, reason, "retired output retained");
+    tracing::warn!(target = %target.display(), reason, "retired output retained");
     Ok(Err(reason.to_owned()))
 }
 
@@ -374,21 +388,34 @@ fn retire_with_reason(
     {
         return retained(&target, "target contains a registered Git worktree");
     }
+    // Refused process evidence must not enumerate Cargo output on each retry.
+    // Only the lifetime lease is open here; profile locks are acquired below.
+    #[cfg(unix)]
+    if in_use(&target, &target, &[target_lease.fd()]) {
+        return retained(&target, "live output or unavailable process evidence");
+    }
     // Acquire every Cargo profile/triple lock before moving any output. The
     // process probe excludes only these descriptors, never our entire PID.
     let mut locks = Vec::new();
-    for entry in WalkDir::new(&target).max_depth(3).follow_links(false) {
+    // Cargo locks are at the root, profile or triple/profile directory. Look
+    // up their exact names without enumerating deps/build output at depth 3.
+    for entry in WalkDir::new(&target).max_depth(2).follow_links(false)
+        .into_iter().filter_entry(|entry| entry.file_type().is_dir())
+    {
         let entry = entry.map_err(io::Error::other)?;
-        if entry.file_name() != ".cargo-lock" {
-            continue;
-        }
-        if !entry.file_type().is_file() {
+        let path = entry.path().join(".cargo-lock");
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if !metadata.is_file() {
             return retained(&target, "Cargo lock is not a regular file");
         }
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .open(entry.path())?;
+            .open(&path)?;
         if file.try_lock_exclusive().is_err() {
             return retained(&target, "Cargo lock is unavailable");
         }
@@ -835,6 +862,84 @@ mod tests {
         assert!(WalkDir::new(&artifacts).into_iter().flatten().any(|entry|
             entry.file_name() == "selected.log" && fs::read(entry.path()).unwrap() == b"worker evidence"));
     }
+    #[test]
+    fn failed_predecessor_handoff_relaunches_once_then_keeps_successor_slot_cas_da95() {
+        use super::super::owner;
+        use cas_types::{Agent, AgentRole, AgentStatus, Task, TaskStatus};
+
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let (temp, root, predecessor, _) = fixture();
+        let root = root.canonicalize().unwrap();
+        let predecessor = predecessor.canonicalize().unwrap();
+        let successor = root.join("worktrees/successor");
+        super::super::tests::git(root.parent().unwrap(), &[
+            "worktree", "add", "-qb", "factory/successor", successor.to_str().unwrap(),
+        ]);
+        fs::write(root.join("config.toml"), format!(
+            "[factory]\nartifacts_root = {:?}\n", temp.path().join("artifacts"),
+        )).unwrap();
+        let task_id = "cas-fixture";
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let mut old = Agent::new_with_role("old-id".into(), "retired".into(), AgentRole::Worker);
+        old.status = AgentStatus::Shutdown;
+        old.factory_session = Some("old-session".into());
+        old.metadata.insert("clone_path".into(), predecessor.to_str().unwrap().into());
+        agents.register(&old).unwrap();
+        owner::assign_slot(&root, &predecessor, Some(task_id)).unwrap();
+        let target = crate::factory_scratch::worker_target_dir(&predecessor);
+        let record_path = root.join("worker-target-owners")
+            .join(format!("{}.json", owner::slot_key(&target).unwrap()));
+        let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
+        record["pid"] = u32::MAX.into();
+        record["active"] = false.into();
+        fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let dead_record = fs::read(&record_path).unwrap();
+        fs::create_dir_all(target.join("debug")).unwrap();
+        let cargo_lock = fs::File::create(target.join("debug/.cargo-lock")).unwrap();
+        cargo_lock.lock_exclusive().unwrap();
+
+        let mut worker = Agent::new_with_role("new-id".into(), "successor".into(), AgentRole::Worker);
+        worker.factory_session = Some("new-session".into());
+        worker.metadata.insert("clone_path".into(), successor.to_str().unwrap().into());
+        agents.register(&worker).unwrap();
+        owner::assign_slot(&root, &successor, None).unwrap();
+        let own_target = crate::factory_scratch::worker_target_dir(&successor);
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let mut task = Task::new(task_id.into(), "Transferred task".into());
+        task.assignee = Some(old.name.clone());
+        tasks.add(&task).unwrap();
+        task.assignee = Some(worker.name.clone());
+        task.status = TaskStatus::InProgress;
+        tasks.update(&task).unwrap();
+
+        assert!(crate::worker_sandbox_profile::refresh_worker_launch(&root, &worker, task_id).is_some());
+        let queue = crate::store::open_spawn_queue_store(&root).unwrap();
+        let requests = queue.poll("new-session", 10).unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].action, cas_store::SpawnAction::Recycle);
+        prepare_recycled_worker_slot(&root, &successor, "new-session", &worker.name).unwrap();
+        queue.mark_processed(requests[0].id).unwrap();
+        // A fresh harness registration must not forget the failed handoff.
+        for attempt in 0..3 {
+            worker.id = format!("relaunched-{attempt}");
+            agents.register(&worker).unwrap();
+            owner::assign_slot(&root, &successor, None).unwrap();
+            assert!(crate::worker_sandbox_profile::refresh_worker_launch(&root, &worker, task_id).is_none());
+            prepare_recycled_worker_slot(&root, &successor, "new-session", &worker.name).unwrap();
+        }
+        assert!(queue.peek(10).unwrap().is_empty(), "at most one relaunch");
+        assert_eq!(crate::factory_scratch::worker_target_dir(&successor), own_target);
+        assert_eq!(crate::factory_scratch::worker_target_dir(&predecessor), target);
+        assert!(target.is_dir(), "refused predecessor remains intact");
+        assert_eq!(fs::read(&record_path).unwrap(), dead_record, "predecessor provenance is unchanged");
+        let notices = crate::store::open_prompt_queue_store(&root).unwrap().peek_all(20).unwrap();
+        let notices: Vec<_> = notices.iter()
+            .filter(|notice| notice.source.starts_with("lifecycle-wake:cargo-target-handoff:"))
+            .collect();
+        assert_eq!(notices.len(), 1, "one supervisor alert across repeated starts");
+        assert_eq!(notices[0].target, "supervisor");
+    }
+
     /// cas-3f93: retirement follows a target relocated under
     /// `[factory] scratch_root`, keeps its evidence, removes the whole target
     /// and quarantines beside it on the scratch filesystem.

@@ -1980,19 +1980,26 @@ fn macos_unreadable_process_is_irrelevant(pid: libc::pid_t, uid: libc::uid_t) ->
     }
 
     const PROC_PIDT_SHORTBSDINFO: libc::c_int = 13;
-    const INCLUDE_ZOMBIES: u64 = 1;
     let mut info = std::mem::MaybeUninit::<ProcBsdShortInfo>::uninit();
     let size = std::mem::size_of::<ProcBsdShortInfo>() as libc::c_int;
     let read = unsafe {
-        libc::proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, INCLUDE_ZOMBIES, info.as_mut_ptr().cast(), size)
+        // arg=1 includes cached BSD records after the live process/task has
+        // disappeared (cas-da95: caffeinate, argv EINVAL, live lookup ESRCH).
+        // Only a live process can keep using output.
+        libc::proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, info.as_mut_ptr().cast(), size)
     };
     if read == size {
         let info = unsafe { info.assume_init() };
         if info.status == libc::SZOMB || info.uid != uid {
             return true;
         }
-    } else if read == 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-        return true;
+    } else {
+        let error = io::Error::last_os_error();
+        if read == 0 && error.raw_os_error() == Some(libc::ESRCH) {
+            return true;
+        }
+        tracing::warn!(pid, read, expected = size, %error,
+            "macOS live process identity evidence is unreadable");
     }
     let probe = unsafe { libc::kill(pid, 0) };
     probe == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)

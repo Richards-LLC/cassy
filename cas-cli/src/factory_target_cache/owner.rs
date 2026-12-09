@@ -27,6 +27,10 @@ struct Record {
     released: bool,
     #[serde(default)]
     task_id: Option<String>,
+    // A failed recycle must survive the next harness registration. Keep the
+    // slot's evidence owner intact while this task uses the successor's slot.
+    #[serde(default)]
+    failed_handoff_task: Option<String>,
 }
 
 pub(crate) struct Lease {
@@ -249,6 +253,9 @@ pub(crate) fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str
             let mut lease = open_target(&cas_root, &worktree, &target, false)?
                 .ok_or_else(|| io::Error::other("assigned build slot could not be verified"))?;
             lease.record.task_id = task_id.map(str::to_owned).or_else(|| lease.record.task_id.take());
+            if task_id.is_some() {
+                lease.record.failed_handoff_task = None;
+            }
             return write_record(&lease.record_path, &lease.record);
         }
         if record.released && target.is_dir() {
@@ -272,6 +279,7 @@ pub(crate) fn assign_slot(cas_root: &Path, worktree: &Path, task_id: Option<&str
         lease.record.worktree_ino = tree.ino();
         lease.record.released = false;
         lease.record.task_id = task_id.map(str::to_owned);
+        lease.record.failed_handoff_task = None;
         return write_record(&lease.record_path, &lease.record);
     }
     let target = root.join(format!("slot-{}", uuid::Uuid::new_v4().simple()));
@@ -320,6 +328,7 @@ pub(super) fn adopt_predecessor_slot(
     lease.record.worktree = successor.to_path_buf();
     lease.record.worktree_dev = tree.dev();
     lease.record.worktree_ino = tree.ino();
+    lease.record.failed_handoff_task = None;
     write_record(&lease.record_path, &lease.record).map(Ok)
 }
 
@@ -344,7 +353,9 @@ pub(super) fn displaced_slot_artifact_owner(
     if current.released || current.worktree != worktree {
         return Err(io::Error::other("build slot assignment changed"));
     }
-    if current.task_id.as_deref() == Some(task_id) {
+    if current.task_id.as_deref() == Some(task_id)
+        || current.failed_handoff_task.as_deref() == Some(task_id)
+    {
         return Ok(None);
     }
     let slots = slot_directory(cas_root);
@@ -376,13 +387,31 @@ pub(crate) fn bind_task(cas_root: &Path, worktree: &Path, task_id: &str) -> io::
     }
     let target = crate::factory_scratch::worker_target_dir(worktree);
     if slot_key(&target).is_some() && let Some(mut lease) = for_retirement(&cas_root, worktree)? {
-        if lease.record.task_id.as_deref() == Some(task_id) {
+        if lease.record.task_id.as_deref() == Some(task_id)
+            || lease.record.failed_handoff_task.as_deref() == Some(task_id)
+        {
             return Ok(false);
         }
         lease.record.task_id = Some(task_id.to_owned());
+        lease.record.failed_handoff_task = None;
         write_record(&lease.record_path, &lease.record)?;
     }
     Ok(false)
+}
+
+pub(super) fn keep_own_slot_after_failed_handoff(
+    cas_root: &Path,
+    worktree: &Path,
+    task_id: &str,
+) -> io::Result<()> {
+    let target = crate::factory_scratch::worker_target_dir(worktree);
+    if slot_key(&target).is_none() {
+        return Err(io::Error::other("successor has no private build slot"));
+    }
+    let mut lease = for_retirement(cas_root, worktree)?
+        .ok_or_else(|| io::Error::other("successor build slot ownership is unverified"))?;
+    lease.record.failed_handoff_task = Some(task_id.to_owned());
+    write_record(&lease.record_path, &lease.record)
 }
 
 pub(crate) fn release_unlaunched_slot(worktree: &Path) -> io::Result<()> {
@@ -545,6 +574,7 @@ pub(super) fn open_target(
             generation: uuid::Uuid::new_v4().to_string(),
             released: false,
             task_id: None,
+            failed_handoff_task: None,
         };
         use std::io::Write;
         let mut marker = OpenOptions::new()

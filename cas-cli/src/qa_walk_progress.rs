@@ -44,9 +44,7 @@ pub(crate) fn read(
     let Some(session) = session else {
         return Ok(Report::default());
     };
-    // Every line and advisory needs an in-progress QA walk; skip the full
-    // director load on the idle refresh tick.
-    let tasks = crate::store::open_task_store_local(cas_dir)?;
+    let tasks = crate::store::open_task_store_cached(cas_dir)?;
     if !tasks
         .list(Some(TaskStatus::InProgress))?
         .iter()

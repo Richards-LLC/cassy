@@ -173,8 +173,7 @@ pub(crate) fn reconcile(root: &Path, session: &str) -> crate::Result<()> {
     if workers.is_empty() {
         return Ok(());
     }
-    // Read only the live workers' tasks this pass acts on, never the backlog.
-    let store = crate::store::open_task_store(root)?;
+    let store = crate::store::open_task_store_cached(root)?;
     let mut owners: Vec<&str> = workers.iter().flat_map(|w| [w.name.as_str(), w.id.as_str()]).collect();
     owners.sort_unstable();
     owners.dedup();
@@ -624,6 +623,34 @@ mod tests {
             reconcile(&root, "lifecycle-factory").unwrap();
             assert_eq!(spawns.peek(100).unwrap().len(), 1);
         }
+    }
+
+    /// The idle director tick runs both polls every 2 s. Opening a task store
+    /// runs `init`, which checks every task for its revision row, so a tick
+    /// must reuse the process's initialized store rather than open one.
+    #[test]
+    fn idle_tick_polls_never_reinitialize_the_task_store() {
+        let mut env = TestEnvGuard::temp_home();
+        let (root, _worker, task) = fixture(&mut env, "codex");
+        let tick = || {
+            crate::qa_walk_progress::read(&root, Some("lifecycle-factory"), chrono::Utc::now()).unwrap();
+            reconcile(&root, "lifecycle-factory").unwrap();
+        };
+        tick();
+        let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        let revisions = || -> i64 {
+            db.query_row(
+                "SELECT COUNT(*) FROM task_mutation_revisions WHERE entity_id = ?1",
+                [&task.id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        db.execute("DELETE FROM task_mutation_revisions WHERE entity_id = ?1", [&task.id]).unwrap();
+        tick();
+        assert_eq!(revisions(), 0, "a tick reopened the task store and re-ran init");
+        crate::store::open_task_store_local(&root).unwrap();
+        assert_eq!(revisions(), 1, "a fresh open's init restores the revision row");
     }
 
     #[test]

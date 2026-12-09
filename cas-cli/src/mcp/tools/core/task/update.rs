@@ -1576,10 +1576,7 @@ impl CasCore {
                     serde_json::Value::Null,
                 );
             }
-            task.status = TaskStatus::Open;
-            task.pending_verification = false;
-            task.pending_worktree_merge = false;
-        task.updated_at = chrono::Utc::now();
+            task.updated_at = chrono::Utc::now();
             let target_description = if methodology_fix {
                 format!("Execution methodology corrected to {}.", task.execution_note.as_deref().unwrap_or("<cleared>"))
             } else if risk_fix {
@@ -1663,7 +1660,7 @@ impl CasCore {
                     None,
                 )
             };
-            correction.map_err(|error| McpError {
+            let correction = correction.map_err(|error| McpError {
                 code: ErrorCode::INVALID_PARAMS,
                 message: Cow::from(format!("PROOF-SCOPE FIX REJECTED: {error}")),
                 data: None,
@@ -1693,8 +1690,9 @@ impl CasCore {
                     .unwrap_or_else(|| "The stale code work target was cleared.".to_string())
             };
             return Ok(update_result(&task, format!(
-                "Corrected proof scope for task {}. The task is Open with assignee {} preserved; no failed-review verdict was recorded. {}",
+                "Corrected proof scope for task {}. Status: {}. Assignee: {}. {}",
                 task.id,
+                correction.status,
                 task.assignee.as_deref().unwrap_or("unassigned"),
                 format!("{result_target}{}", corrected_target.as_ref().map(|target|
                     crate::ops::fleet::auto_focus_target(&self.cas_root, &supervisor.id, &target.target_branch)

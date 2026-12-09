@@ -288,7 +288,6 @@ mod tests {
             ("supervisor", "Task cas-x requires automatic premerge repair.".into(), "supervisor"),
             ("supervisor", "Task cas-x changes requested: resume the task.".into(), "supervisor"),
             ("supervisor", "The obsolete request is superseded; continue cas-x.".into(), "supervisor"),
-            ("qa-dispatch:pass-x", format!("<cas-qa-dispatch pass_id=\"pass-x\" task_id=\"cas-x\" qa_task_id=\"cas-qa\" round=\"1\" bound_head=\"{}\" deadline=\"{at}\">Review this delivery.</cas-qa-dispatch>", "a".repeat(40)), "qa-dispatch:pass-x"),
             ("qa-dispatch:superseded:pass-x", "Stop the superseded QA round.".into(), "qa-dispatch:superseded:pass-x"),
             ("qa-verdict:pass-x", "QA passed; merge the reviewed delivery.".into(), "qa-verdict:pass-x"),
             ("qa-verdict:pass-x", "QA rejected; coordinate repair.".into(), "qa-verdict:pass-x"),

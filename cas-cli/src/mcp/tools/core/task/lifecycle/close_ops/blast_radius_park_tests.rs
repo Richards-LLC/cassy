@@ -816,7 +816,7 @@ async fn a_missing_or_failed_fast_lane_receipt_holds_the_close_cas_5ea7() {
     std::fs::write(
         f.cas_dir().join("config.toml"),
         format!(
-            "[project]\ncanonical_id=\"{PROJECT}\"\n[verification]\nenabled=true\n[qa]\nmode=\"batch\"\nevidence_gate=false\nindependent_pass=false\n[fast_lane]\nenabled=true\npaths=[\"{paths}\"]\nmerge_checks=[\"PR gate\"]\nreceipt_checks=[\"Post-merge receipt\"]\nreceipt_statuses=[\"Vercel\"]\n"
+            "[project]\ncanonical_id=\"{PROJECT}\"\n[verification]\nenabled=true\n[qa]\nmode=\"batch\"\nevidence_gate=false\n[fast_lane]\nenabled=true\npaths=[\"{paths}\"]\nmerge_checks=[\"PR gate\"]\nreceipt_checks=[\"Post-merge receipt\"]\nreceipt_statuses=[\"Vercel\"]\n"
         ),
     )
     .unwrap();

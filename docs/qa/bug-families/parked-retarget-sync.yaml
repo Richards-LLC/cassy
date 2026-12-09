@@ -1,0 +1,4 @@
+title: A target correction preserves the same parked source across machines
+statement: A target-only correction preserves the parked branch and commit. Cloud can restore an older split after confirming the parked source, while a later explicit reopen still governs the delivery.
+tasks: [cas-095a]
+journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]

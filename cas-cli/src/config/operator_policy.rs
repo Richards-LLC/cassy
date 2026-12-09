@@ -749,6 +749,7 @@ pub struct InvocationContext {
 pub const OPERATOR_ONLY_CONFIG_KEYS: &[&str] = &[
     "factory.commander_mirror_enabled",
     "verification.enabled",
+    "verification.carry_target_catch_up",
     "verification.force_bypass_allowed",
     // cas-ac975: the criteria-only verifier rejects less than the full prompt.
     "verification.criteria_only",
@@ -762,7 +763,6 @@ pub const OPERATOR_ONLY_CONFIG_KEYS: &[&str] = &[
     "factory.worker_denied_mcp_tools",
     "qa.mode",
     "qa.evidence_gate",
-    "qa.independent_pass",
     "release.claude_account_allowlist",
     // cas-e060: release cadence is the operator's call.
     // cas-444b: lets a supervisor lift a freeze the operator applied.

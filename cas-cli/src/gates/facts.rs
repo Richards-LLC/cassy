@@ -186,6 +186,9 @@ pub struct Counts {
     pub shadowed: u64,
 }
 
+/// Retired codes whose stored facts are reported under their successor.
+const RETIRED_ALIASES: [(&str, &str); 1] = [("C-07", "H-38")];
+
 /// Fact counts per code recorded at or after `since`.
 pub fn summarize(store: &dyn EventStore, since: DateTime<Utc>) -> Result<BTreeMap<String, Counts>> {
     let mut counts = BTreeMap::<String, Counts>::new();
@@ -194,7 +197,18 @@ pub fn summarize(store: &dyn EventStore, since: DateTime<Utc>) -> Result<BTreeMa
             if event.created_at < since || event.entity_type != EventEntityType::Gate {
                 continue;
             }
-            let entry = counts.entry(event.entity_id).or_default();
+            let mut code = event.entity_id.as_str();
+            if let Some((_, successor)) = RETIRED_ALIASES.iter().find(|(alias, _)| *alias == code) {
+                // The old script recorded one fact under both ids: the successor's
+                // row counts it, so the alias row must not count it again.
+                let paired = event.metadata.as_ref().and_then(|m| m.get("codes")).and_then(|codes| codes.as_array())
+                    .is_some_and(|codes| codes.iter().any(|named| named.as_str() == Some(*successor)));
+                if paired {
+                    continue;
+                }
+                code = *successor;
+            }
+            let entry = counts.entry(code.to_string()).or_default();
             match kind {
                 EventType::GateRefused => entry.refused += 1,
                 EventType::GateOverridden => entry.overridden += 1,

@@ -3,6 +3,8 @@
 use super::*;
 use std::process::Stdio;
 
+use crate::hub::launch_env::{LaunchEnvironment, resolve_for_project};
+
 use super::super::verification_tools::INVALID_VERIFICATION_ISSUES;
 
 const OWNER_KEY: &str = cas_store::AUTOMATIC_PREMERGE_OWNER_KEY;
@@ -225,45 +227,73 @@ fn launch_account(
 struct Launch {
     cli: cas_mux::SupervisorCli,
     account: crate::account_registry::Account,
+    environment: LaunchEnvironment,
     model: Option<String>,
     notice: Option<String>,
 }
 
-/// cas-3857: the verifier's model on a Codex account. A ChatGPT account whose
-/// catalogue lacks the recipe's model runs the next registry fallback it lists
-/// (returned with the model it replaced); one that lists none is `Err`.
-fn codex_verifier_model(account: &crate::account_registry::Account) -> Result<(String, Option<String>), String> {
+fn codex_verifier_model(
+    account: &crate::account_registry::Account,
+    installed: &dyn Fn() -> Option<String>,
+) -> Result<(String, Option<String>), String> {
     let recipe = verifier_recipe(cas_mux::SupervisorCli::Codex)?;
-    let installed = || crate::factory_auth_health::installed_codex_version(
-        crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
-    );
-    let model = crate::factory_auth_health::codex_model_for_account(&account.folder, &recipe.model, chrono::Utc::now(), &installed)
-        .ok_or_else(|| format!("codex account {} lists neither {} nor its registry fallbacks", account.name, recipe.model))?;
+    let model = crate::factory_auth_health::codex_model_for_account(
+        &account.folder,
+        &recipe.model,
+        chrono::Utc::now(),
+        installed,
+    )
+    .ok_or_else(|| format!("codex account {} lists neither {} nor its registry fallbacks", account.name, recipe.model))?;
     let replaced = (!model.eq_ignore_ascii_case(&recipe.model)).then(|| recipe.model.clone());
     Ok((model, replaced))
 }
 
-fn launch_accounts(root: &Path) -> Result<Launch, (String, bool)> {
+enum LaunchFailure {
+    Accounts { detail: String, exhausted: bool },
+    Environment(String),
+}
+
+fn launch_accounts(root: &Path, worktree: &Path) -> Result<Launch, LaunchFailure> {
     use crate::accounts::Provider;
     use cas_mux::SupervisorCli;
+    let resolve = |cli, account: &crate::account_registry::Account| {
+        resolve_for_project(cli, Some(&account.name), Some(root))
+            .map_err(|error| LaunchFailure::Environment(error.to_string()))
+    };
     let (codex, codex_exhausted) = match launch_account(Provider::Codex, root) {
-        Ok(account) => match codex_verifier_model(&account) {
-            Ok((model, replaced)) => {
-                let notice = replaced.map(|from| format!(
-                    "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
-                ));
-                return Ok(Launch { cli: SupervisorCli::Codex, account, model: Some(model), notice });
+        Ok(account) => {
+            let cli = SupervisorCli::Codex;
+            let environment = resolve(cli, &account)?;
+            let version = std::cell::OnceCell::new();
+            let installed = || {
+                version.get_or_init(|| crate::factory_auth_health::codex_version(
+                    verifier_process(&environment, worktree),
+                    crate::bounded_process::Deadline::after(std::time::Duration::from_secs(3)),
+                )).clone()
+            };
+            match codex_verifier_model(&account, &installed) {
+                Ok((model, replaced)) => {
+                    let notice = replaced.map(|from| format!(
+                        "Automatic verifier ran on Codex account {} with {model}: its model catalogue does not list {from}.", account.name,
+                    ));
+                    return Ok(Launch { cli, account, environment, model: Some(model), notice });
+                }
+                Err(reason) => (reason, false),
             }
-            Err(reason) => (reason, false),
-        },
+        }
         Err(refusal) => refusal,
     };
     match launch_account(Provider::Claude, root) {
         Ok(account) => {
+            let cli = SupervisorCli::Claude;
+            let environment = resolve(cli, &account)?;
             let notice = Some(format!("Automatic verifier ran on Claude account {}: {codex}.", account.name));
-            Ok(Launch { cli: SupervisorCli::Claude, account, model: None, notice })
+            Ok(Launch { cli, account, environment, model: None, notice })
         }
-        Err((claude, claude_exhausted)) => Err((format!("{codex}; {claude}"), codex_exhausted || claude_exhausted)),
+        Err((claude, claude_exhausted)) => Err(LaunchFailure::Accounts {
+            detail: format!("{codex}; {claude}"),
+            exhausted: codex_exhausted || claude_exhausted,
+        }),
     }
 }
 
@@ -280,25 +310,31 @@ fn verifier_recipe(cli: cas_mux::SupervisorCli) -> Result<&'static cas_factory::
         .ok_or_else(|| format!("verifier recipe {recipe_name} missing"))
 }
 
-/// `model` replaces the recipe's model (a Codex fallback, cas-3857); effort stays the recipe's.
+fn verifier_process(environment: &LaunchEnvironment, worktree: &Path) -> Command {
+    let mut command = Command::new(&environment.executable);
+    for key in &environment.remove {
+        command.env_remove(key);
+    }
+    command.envs(environment.set.iter().map(|(key, value)| (key, value)));
+    command.current_dir(worktree);
+    crate::internal_llm::isolate_command(&mut command);
+    for key in ["CAS_AGENT_ID", "CLAUDECODE", "CODEX_THREAD_ID"] {
+        command.env_remove(key);
+    }
+    command
+}
+
 fn command(
-    root: &Path,
+    environment: &LaunchEnvironment,
+    worktree: &Path,
     output: &Path,
     cli: cas_mux::SupervisorCli,
-    account: &str,
     model: Option<&str>,
 ) -> Result<Command, String> {
     let recipe = verifier_recipe(cli)?;
     let model = model.unwrap_or(&recipe.model);
     let effort = recipe.default_effort;
-    let environment =
-        crate::hub::launch_env::resolve_for_project(cli, Some(account), Some(root))
-            .map_err(|e| e.to_string())?;
-    let mut command = Command::new(environment.executable);
-    for key in environment.remove {
-        command.env_remove(key);
-    }
-    command.envs(environment.set);
+    let mut command = verifier_process(environment, worktree);
     match cli {
         cas_mux::SupervisorCli::Codex => {
             sandbox_preflight()?;
@@ -318,10 +354,6 @@ fn command(
             ]);
         }
         _ => unreachable!(),
-    }
-    crate::internal_llm::isolate_command(&mut command);
-    for key in ["CAS_AGENT_ID", "CLAUDECODE", "CODEX_THREAD_ID"] {
-        command.env_remove(key);
     }
     Ok(command)
 }
@@ -872,12 +904,12 @@ fn run_with_failover(
 ) -> Result<(HarnessRun, Option<String>), String> {
     let mut attempted = std::collections::HashSet::new();
     loop {
-        let Launch { cli, account, model, notice } = match launch_accounts(root) {
+        let Launch { cli, account, environment, model, notice } = match launch_accounts(root, worktree) {
             Ok(candidate) => candidate,
-            Err((detail, exhausted)) if exhausted || !attempted.is_empty() => {
+            Err(LaunchFailure::Accounts { detail, exhausted }) if exhausted || !attempted.is_empty() => {
                 return Ok((HarnessRun::AccountsExhausted(detail), None));
             }
-            Err((detail, _)) => return Err(detail),
+            Err(LaunchFailure::Accounts { detail, .. } | LaunchFailure::Environment(detail)) => return Err(detail),
         };
         if !attempted.insert(account.folder.clone()) {
             return Ok((HarnessRun::AccountsExhausted(format!(
@@ -889,8 +921,7 @@ fn run_with_failover(
             *output = attempt_output(root, dispatch)?;
             std::fs::copy(input, output.with_file_name("prompt.txt")).map_err(|e| e.to_string())?;
         }
-        let mut command = command(root, output, cli, &account.name, model.as_deref())?;
-        command.current_dir(worktree);
+        let mut command = command(&environment, worktree, output, cli, model.as_deref())?;
         // Codex streams its transcript to stderr; Claude prints nothing until
         // it exits, so its session transcript is the progress signal.
         let transcript = matches!(cli, cas_mux::SupervisorCli::Claude).then(|| {
@@ -2438,13 +2469,14 @@ mod tests {
             "fetched_at": chrono::Utc::now(), "client_version": "99.0.0",
             "models": slugs.iter().map(|slug| serde_json::json!({"slug": slug})).collect::<Vec<_>>(),
         }).to_string()).unwrap();
+        let installed = || Some("codex-cli 99.0.0".to_string());
 
         catalogue(&["gpt-6-sol", "gpt-6-astra", "gpt-5.6-sol"]);
-        assert_eq!(codex_verifier_model(&account), Ok(("gpt-6-sol".to_string(), Some("gpt-6.1-sol".to_string()))));
+        assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6-sol".to_string(), Some("gpt-6.1-sol".to_string()))));
         catalogue(&["gpt-6.1-sol"]);
-        assert_eq!(codex_verifier_model(&account), Ok(("gpt-6.1-sol".to_string(), None)));
+        assert_eq!(codex_verifier_model(&account, &installed), Ok(("gpt-6.1-sol".to_string(), None)));
         catalogue(&["gpt-6-astra"]);
-        assert!(codex_verifier_model(&account).is_err());
+        assert!(codex_verifier_model(&account, &installed).is_err());
     }
 
     #[test]
@@ -2469,12 +2501,13 @@ mod tests {
         std::fs::create_dir_all(env.home().join(".codex")).unwrap();
         let account = env.home().join(".codex-review");
         std::fs::create_dir_all(account.join("sessions")).unwrap();
-        std::fs::write(account.join("auth.json"), "{}").unwrap();
+        std::fs::write(account.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
         use std::os::unix::fs::PermissionsExt;
         let script = bin.join("codex");
         std::fs::write(
             &script,
             r#"#!/bin/sh
+[ "$1" = --version ] && { echo 'codex-cli 0.174.0'; exit 0; }
 codex_home=${CODEX_HOME:-"$HOME/.codex"}
 if [ "$1" = login ]; then
     [ -f "$codex_home/auth.json" ] || exit 1
@@ -2508,7 +2541,12 @@ fi
 [ -f "$CODEX_HOME/auth.json" ] || { echo '401 Unauthorized: Missing bearer' >&2; exit 1; }
 [ "$CAS_INTERNAL_LLM" = 1 ] && [ -z "$CAS_AGENT_ROLE$CAS_AGENT_ID$CAS_SESSION_ID" ] || exit 2
 while [ "$#" -gt 1 ] && [ "$1" != --model ]; do shift; done
-[ "$2" = gpt-6.1-sol ] && [ "$3" = -c ] && [ "$4" = 'model_reasoning_effort="high"' ] || {
+expected_model=gpt-6.1-sol
+if [ "$CAS_TEST_VERIFIER_STATUS" = narrow_catalogue ]; then
+    printf '%s\n' "$2" >> "$CAS_TEST_VERIFIER_ACCOUNTS"
+    expected_model=gpt-6-sol
+fi
+[ "$2" = "$expected_model" ] && [ "$3" = -c ] && [ "$4" = 'model_reasoning_effort="high"' ] || {
     printf 'unexpected verifier route: %s\n' "$*" >&2
     exit 2
 }
@@ -2550,8 +2588,16 @@ echo '{"loggedIn":true}'
         // Registry login probes use the CLI on PATH. Isolate that PATH in a
         // child test process, never mutate the library test process's PATH.
         if !child {
+            let ambient = env.home().join("ambient-bin");
+            std::fs::create_dir_all(&ambient).unwrap();
+            let ambient_codex = ambient.join("codex");
+            std::fs::write(&ambient_codex, r#"#!/bin/sh
+[ "$1" = --version ] && { echo 'codex-cli 0.175.0'; exit 0; }
+exec "$CAS_TEST_HUB_PATH/codex" "$@"
+"#).unwrap();
+            std::fs::set_permissions(&ambient_codex, std::fs::Permissions::from_mode(0o755)).unwrap();
             let path =
-                std::env::join_paths([bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
+                std::env::join_paths([ambient, bin.clone(), "/usr/bin".into(), "/bin".into()]).unwrap();
             let module = module_path!().split_once("::").unwrap().1;
             let result = Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &format!("{module}::automatic_verifier_records_exact_dispatch_without_hand_launch_cas_381f"), "--nocapture"])
@@ -2957,7 +3003,7 @@ echo '{"loggedIn":true}'
             let root = crate::store::init_cas_dir(dir.path()).unwrap();
             std::fs::write(repo.join(".git/info/exclude"), ".cas\n").unwrap();
             super::super::tests::commit_file(repo, "README.md", "base\n", "base");
-            std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nmode = 'batch'\nevidence_gate = false\nindependent_pass = false\n").unwrap();
+            std::fs::write(root.join("config.toml"), "[verification]\nenabled = true\n[worktrees]\nenabled = false\n[qa]\nmode = 'batch'\nevidence_gate = false\n").unwrap();
             env.set("CAS_ROOT", &root);
             env.set("CAS_AGENT_ROLE", "worker");
             env.set("CAS_FACTORY_MODE", "1");
@@ -3123,7 +3169,6 @@ echo '{"loggedIn":true}'
             .to_string(),
         )
         .unwrap();
-        std::fs::write(env.home().join(".codex/auth.json"), "{}").unwrap();
         let launches = env.home().join("verifier-accounts");
         let response = env.home().join("quota-response.json");
         std::fs::write(&response, r#"{"status":"rejected","summary":"Fixture verdict"}"#).unwrap();
@@ -3151,11 +3196,26 @@ echo '{"loggedIn":true}'
         ];
         let mut ids = vec!["cas-credit-retry", "cas-credit-exhausted"];
         ids.extend(claude_cases.iter().map(|case| case.0));
+        ids.push("cas-verifier-catalogue");
         let (_dir, core, _, dispatches) = contention_fixture(&ids);
         env.set("CAS_ROOT", &core.cas_root);
+        let catalogue = account.join("models_cache.json");
+        std::fs::write(&catalogue, serde_json::json!({
+            "fetched_at": chrono::Utc::now(), "client_version": "0.174.0",
+            "models": [{"slug": "gpt-6-sol"}],
+        }).to_string()).unwrap();
+        env.set("CAS_TEST_VERIFIER_STATUS", "narrow_catalogue");
+        let ((task, dispatch), quota_dispatches) = dispatches.split_last().unwrap();
+        launch_local(&core, task, dispatch).unwrap().unwrap().join().unwrap();
+        let attempts = std::fs::read_to_string(&launches).unwrap();
+        assert_eq!(attempts.lines().collect::<Vec<_>>(), [".codex-review", "gpt-6-sol"]);
+        let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
+        assert_eq!(verdict.status, VerificationStatus::Rejected);
+        std::fs::remove_file(catalogue).unwrap();
+        std::fs::write(env.home().join(".codex/auth.json"), "{}").unwrap();
         for ((task, dispatch), mode, attempts, status) in [
-            (&dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),
-            (&dispatches[1], "all_exhausted", vec![".codex-review", ".claude-review"], VerificationStatus::SupervisorCall),
+            (&quota_dispatches[0], "one_exhausted", vec![".codex", ".codex-review"], VerificationStatus::Rejected),
+            (&quota_dispatches[1], "all_exhausted", vec![".codex-review", ".claude-review"], VerificationStatus::SupervisorCall),
         ] {
             env.set("CAS_TEST_VERIFIER_STATUS", mode);
             std::fs::write(&launches, "").unwrap();
@@ -3185,7 +3245,7 @@ echo '{"loggedIn":true}'
             .to_string(),
         )
         .unwrap();
-        for ((task, dispatch), (id, stdout, record, hands_over)) in dispatches[2..].iter().zip(claude_cases) {
+        for ((task, dispatch), (id, stdout, record, hands_over)) in quota_dispatches[2..].iter().zip(claude_cases) {
             for folder in [&claude_home, &spare] {
                 let _ = std::fs::remove_file(folder.join(crate::account_selection::EXHAUSTION_MARKER));
             }

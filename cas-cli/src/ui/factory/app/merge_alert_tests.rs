@@ -103,7 +103,6 @@ impl Fixture {
                 task_title: task.title,
                 task_status: task.status,
                 close_rejected_reason: Some("MERGE REQUIRED".into()),
-                pending_qa: None,
             }),
         };
         let gh = cas_dir.join("gh-fixture");
@@ -337,7 +336,7 @@ fn cas_65e8_settled_lanes_stop_probing_and_ready_survives_restart() {
         worker: worker.name,
         active_task: Some(ActiveLeaseSummary {
             task_id: second.id, task_title: second.title, task_status: second.status,
-            close_rejected_reason: None, pending_qa: None,
+            close_rejected_reason: None,
         }),
     }];
     // The second lane retains its failed SHA while only the corrected SHA's
@@ -1778,13 +1777,12 @@ fn cas_d49a_merged_delivery_with_exited_job_wakes_once_across_lost_reads_and_res
 
 /// GH #2260: --auto can publish immediately on an unprotected target.
 /// The actual pre-tool boundary must judge this PR head's check evidence,
-/// including when independent QA is disabled and no required checks exist.
+/// including when no required checks exist.
 #[test]
 fn raw_pr_merge_is_flagged_for_pr_head_checks_without_protection_gh2260() {
     let mut env = crate::test_support::TestEnvGuard::temp_home();
     let dir = tempfile::tempdir().unwrap();
     let root = crate::store::init_cas_dir(dir.path()).unwrap();
-    std::fs::write(root.join("config.toml"), "[qa]\nindependent_pass=false\n").unwrap();
     env.set("CAS_ROOT", &root);
     let gh = dir.path().join("gh");
     let response = dir.path().join("pr.json");

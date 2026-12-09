@@ -343,7 +343,7 @@ pub struct VerificationRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::verification_action_schema",
-        description = "Operation. batch_receipt: immutable supervisor-only batch PASS. qa_record: independent verdict; qa_waive: logged waiver; qa_request/qa_status: open/read QA. qa_reconcile: retire obsolete children, preserving current evidence. external_verify: supervisor-only checks."
+        description = "Operation. batch_receipt: immutable supervisor-only batch PASS. qa_record: independent verdict; qa_waive: logged waiver; qa_status: read QA. qa_reconcile: retire obsolete children, preserving current evidence. external_verify: supervisor-only checks."
     )]
     pub action: String,
 
@@ -436,7 +436,7 @@ pub struct VerificationRequest {
 
     /// Explicit waiver or reopened QA binding, checked against the live pushed task tip.
     #[schemars(
-        description = "qa_waive or qa_request: full SHA of the delivery's pushed task branch tip. qa_request with head_sha can review Open or InProgress work without bypassing close/merge gates. Must match the live origin branch exactly."
+        description = "qa_waive: full SHA of the delivery's pushed task branch tip. Must match the live origin branch exactly."
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<String>,

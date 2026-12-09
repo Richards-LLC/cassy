@@ -381,6 +381,7 @@ impl MutationResponseReceipt {
             tracing::warn!(%error, receipt_id = %self.id, "MCP merge receipt could not be finalized");
         }
         let summary = super::server_handler::late_close_summary(&joined);
+        let automatic_hold = hold_needs_no_action(&joined);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
@@ -421,13 +422,26 @@ impl MutationResponseReceipt {
                 let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
                     .unwrap_or_else(|| self.id.clone());
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
-                    &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path,
-                        "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone())}))
+                    &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
+                        "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),
+                        "no_action":state == "held" && automatic_hold && self.task.is_some()}))
         })();
         if let Err(error) = recorded {
             tracing::warn!(%error, "MCP merge outcome notice could not be recorded");
         }
     }
+}
+
+fn hold_needs_no_action(joined: &Joined) -> bool {
+    let data = match joined {
+        Ok(Err(error)) => error.data.as_ref(),
+        Ok(Ok(result)) => result.structured_content.as_ref(),
+        Err(_) => None,
+    };
+    data.is_some_and(|data| {
+        data["production_batch_qa"].is_null()
+            && data["reason"].as_str().is_some_and(crate::supervisor_notices::hold_continues_automatically)
+    })
 }
 
 fn merge_is_held(joined: &Joined) -> bool {
@@ -466,4 +480,33 @@ fn persist_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(data: Value) -> Joined {
+        Ok(Err(rmcp::ErrorData::invalid_params("task cas-x: merge held", Some(data))))
+    }
+
+    #[test]
+    fn only_a_hold_with_no_outstanding_action_is_quiet() {
+        let queued = {
+            let mut result = CallToolResult::success(vec![]);
+            result.structured_content = Some(json!({"reason": crate::factory_ci_retry::PR_MERGE_QUEUED}));
+            Ok(Ok(result))
+        };
+        let cases = [
+            (held(json!({"reason":"automatic_verifier_scheduled","dispatch_id":"d","production_batch_qa":null})), true),
+            (held(json!({"reason":"candidate_preparation_pending"})), true),
+            (queued, true),
+            (held(json!({"reason":"automatic_verifier_scheduled","production_batch_qa":"staff its browser walk"})), false),
+            (held(json!({"reason":crate::factory_ci_retry::CI_PENDING})), false),
+            (Ok(Err(rmcp::ErrorData::invalid_params("G-104: supervisor must recover", None))), false),
+        ];
+        for (index, (joined, quiet)) in cases.iter().enumerate() {
+            assert_eq!(hold_needs_no_action(joined), *quiet, "case {index}");
+        }
+    }
 }

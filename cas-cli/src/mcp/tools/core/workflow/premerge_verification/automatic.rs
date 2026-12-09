@@ -1331,7 +1331,7 @@ pub(super) async fn approved(
             let detail = format!("Approved; automatic merge held: {other:?}");
             let reason = other.as_ref().err().and_then(|error| error.data.as_ref())
                 .and_then(|data| data["reason"].as_str());
-            if let Some(reason @ (cas_types::CI_PENDING_RETRY_ARMED | super::super::gate_hold::GATE_HOLD_QUEUED | "candidate_preparation_pending" | "automatic_verifier_scheduled")) = reason {
+            if let Some(reason) = reason.filter(|reason| crate::supervisor_notices::hold_continues_automatically(reason)) {
                 notice(core, dispatch, &detail, &format!("{}:approved", dispatch.id), "approved", Some(reason)).map_err(fail)?;
                 return Ok(detail);
             }

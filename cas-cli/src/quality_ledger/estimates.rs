@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
-const MIN_REFERENCES: usize = 5;
+pub(crate) const MIN_REFERENCES: usize = 5;
 pub(crate) const PIPELINES: &[&str] = &["lane_ci", "train_tip_suite", "merge_queue", "release_publish"];
 const PIPELINE_WORKFLOWS: &[(&str, &str, &str)] = &[
     ("lane.yml", "push", "lane_ci"),

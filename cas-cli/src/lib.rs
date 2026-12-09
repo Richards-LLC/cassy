@@ -48,6 +48,7 @@ pub mod duplicate_check;
 pub(crate) mod rule_refs;
 pub mod error;
 pub(crate) mod epic_design_review;
+pub(crate) mod epic_eta;
 pub mod extraction;
 pub mod fast_lane;
 pub mod fixy;

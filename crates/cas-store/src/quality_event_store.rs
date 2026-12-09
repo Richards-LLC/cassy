@@ -884,6 +884,16 @@ pub fn quality_check_samples(cas_dir:&Path,check_id:&str,limit:usize)->Result<Ve
         &[&check_id,&(limit as i64)]))
 }
 
+/// Every successful measured sample of one reference class since `since`,
+/// newest first: the whole window, never a truncated newest-N.
+pub fn quality_check_samples_since(cas_dir:&Path,check_id:&str,since:DateTime<Utc>)->Result<Vec<QualityEvent>> {
+    with_conn(cas_dir,|conn| collect(conn,&format!(
+        "SELECT {COLUMNS} FROM quality_events WHERE kind='check_run' AND origin='local'
+        AND json_extract(payload,'$.check_id')=?1 AND json_extract(payload,'$.outcome')='pass'
+        AND json_extract(payload,'$.minutes')>0 AND occurred_at>=?2 ORDER BY occurred_at DESC,seq DESC"),
+        &[&check_id,&format_time(since)]))
+}
+
 pub fn quality_checks_between(
     cas_dir: &Path,
     check_id: &str,

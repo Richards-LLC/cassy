@@ -3637,6 +3637,12 @@ bug_families:
     statement: A target-only correction preserves the parked branch and commit. Cloud can restore an older split after confirming the parked source, while a later explicit reopen still governs the delivery.
     tasks: [cas-095a]
     journeys: [FACTORY-MERGE, FACTORY-CLOSE, HUB-J26]
+  worker-slot-handoff-relaunch:
+    title: Failed predecessor build-slot handoff repeatedly relaunched its successor
+    statement: A failed handoff must survive harness registration, retain both slots, alert the supervisor once, and let the successor continue without retrying retirement on every start.
+    tasks: [cas-da95]
+    invariants: [FACTORY-BOOT-DIAGNOSTICS]
+    journeys: [FACTORY-SPAWN]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

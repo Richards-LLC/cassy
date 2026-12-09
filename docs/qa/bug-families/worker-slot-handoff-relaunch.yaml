@@ -1,5 +1,0 @@
-title: Failed predecessor build-slot handoff repeatedly relaunched its successor
-statement: A failed handoff must survive harness registration, retain both slots, alert the supervisor once, and let the successor continue without retrying retirement on every start.
-tasks: [cas-da95]
-invariants: [FACTORY-BOOT-DIAGNOSTICS]
-journeys: [FACTORY-SPAWN]

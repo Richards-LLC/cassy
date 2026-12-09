@@ -7987,7 +7987,7 @@ fn log_write_root_uses(cas_root: &Path, input: &HookInput, uses: &[WriteRootUse]
 
 /// The workspace contract refusal: two lines, what was refused and the write
 /// roots this agent may use (operator roots and task grants included). The
-/// gate code rides the caller's `gates::tag`.
+/// caller's `gates::tag` puts the gate code inline on the second line.
 fn factory_workspace_contract_denial_with_roots(
     input: &HookInput,
     violation: &FactoryWriteViolation,

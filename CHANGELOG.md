@@ -7,6 +7,26 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.88.1] - 2026-12-09
+
+### Fixed — Factory
+
+- **A parked delivery reaches Cloud when it is parked, not up to a minute later** — Was: a park woke its merge owner at once but its row reached Cloud only on the daemon's 60 s sync tick, so a peer supervisor that merged straight away was refused with "Cloud reports in_progress". Now: the park pushes its own task row to Cloud under the sync lease before anyone is woken, for in-budget and late-finishing closes alike; a busy lease or an unreachable Cloud leaves the next tick as the fallback.
+
+### Fixed — Footprint watchdog
+
+- **macOS alerts name Cassy's subcommand** — Footprint alerts include arguments such as `cas hub serve`, using the existing subprocess-free reader. If arguments cannot be read, alerts keep the executable name. Both macOS and Linux classify processes by their native name so executable paths containing spaces remain counted.
+
+### Fixed — Cloud sync
+
+- **A peer's close of a task whose parked delivery it dropped now reaches this machine** — Was: when the merge owner dropped a corrective this machine had parked and closed the task on the landed delivery, the pull kept answering `revision_reconciliation_required` and the local row stayed awaiting merge. Now: a peer's delivered close that names this machine's parked anchor as declined replaces the stuck park, and the queued stale upsert is rebuilt from the closed row.
+- **A supervisor's close on a receipt already on the target no longer stops on a stale local tip** — Was: closing a parked task with a `commit_receipt` that had landed on the target still refused with `[G-59]` when this machine's local branch held an unpublished corrective the owner had dropped. Now: a live supervisor's receipt on the target is the delivery, so the unpublished local tip no longer blocks the close; a worker's close keeps the refusal.
+- **The state bar's `held, continues automatically` now names only a merge with something behind it** — Was: the `merge:` line kept saying a hold continued automatically from the last hold notice alone, long after its verifier or retry was gone. Now: the line shows only while a verification dispatch is pending or running, or a merge retry is armed.
+
+### Fixed — Releases
+
+- **A release no longer rebuilds Linux when main moves while its PR waits on checks** — Was: a merge landing on main between the cut and the release PR's merge gave the merge commit a tree no prebuild had built, so the release ignored the cut-time Linux build and compiled Linux again after the merge (v4.88.0 waited about 20 minutes). Now: before the merge, the cut builds the tree the merge will produce on a temporary branch and the release adopts that build, and the branch is deleted after publishing; when main did not move, nothing extra runs.
+
 ## [4.88.0] - 2026-12-09
 
 ### Fixed — Fixy

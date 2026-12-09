@@ -545,8 +545,8 @@ mod tests {
     fn artifact_revoke_cli_shell_identity_cas_6d35() {
         use clap::Parser;
         use cas_store::AgentStore;
-        use std::os::unix::process::CommandExt;
-        use std::process::{Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::Stdio;
         const MODE: &str = "CAS_TEST_REVOKE_CLI_MODE";
         const TEST: &str = "cli::artifact_cmd::tests::artifact_revoke_cli_shell_identity_cas_6d35";
         let executable = std::env::current_exe().unwrap();

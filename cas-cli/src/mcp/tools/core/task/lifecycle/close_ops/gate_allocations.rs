@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::{Command, Output};
+use crate::bounded_process::Command;
+use std::process::Output;
 use std::time::Duration;
 
 use cas_store::TaskStore;

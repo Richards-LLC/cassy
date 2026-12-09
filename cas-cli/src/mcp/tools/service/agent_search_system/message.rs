@@ -497,7 +497,7 @@ mod provenance_tests {
         const CHILD: &str = "CAS_CLOCK_TEST_CHILD";
         let Ok(zone) = std::env::var(CHILD) else {
             for zone in ["America/New_York", "UTC"] {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", TEST, "--nocapture"])
                     .env(CHILD, zone)
                     .env("TZ", zone)
@@ -5854,7 +5854,7 @@ mod cas_89e1_post_merge_message_type_tests {
     use cas_types::{Agent, AgentRole, Task, TaskStatus, WorkTarget};
     use rmcp::model::ContentBlock;
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     #[tokio::test(flavor = "current_thread")]
     async fn cas_f17b_successor_reads_abandoned_content() {

@@ -5,7 +5,8 @@
 //! Unlike Claude and Codex there is no account folder: one machine-wide read.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};

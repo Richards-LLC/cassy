@@ -186,7 +186,7 @@ mod reaper_tests {
     fn unit_reaper_writes_matching_exit_receipt() {
         let root = tempfile::tempdir().unwrap();
         let store = DaemonExitEvidenceStore::new(root.path());
-        let mut child = std::process::Command::new("/bin/sh")
+        let mut child = crate::bounded_process::Command::new("/bin/sh")
             .args(["-c", "read release; exit 7"])
             .stdin(std::process::Stdio::piped())
             .spawn().unwrap();

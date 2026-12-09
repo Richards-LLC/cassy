@@ -11,7 +11,7 @@ use cas_mux::{
     opencode_session_state_path,
 };
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 /// Plugin signals are authoritative only for this bounded interval. After

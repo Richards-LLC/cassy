@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "build-time tool invocation, outside the Cassy runtime")]
 //! Build script for CAS
 //!
 //! Captures git commit hash and build timestamp for version info.

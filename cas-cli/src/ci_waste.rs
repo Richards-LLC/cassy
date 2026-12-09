@@ -7,7 +7,7 @@
 //! short window is told to batch.
 
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
@@ -286,7 +286,7 @@ mod tests {
         let temp = tempfile::TempDir::new().unwrap();
         let repo = temp.path();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git")
+            let out = crate::bounded_process::Command::new("git")
                 .args(args)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("GIT_CONFIG_SYSTEM", "/dev/null")

@@ -112,6 +112,7 @@ fn version(text: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(parsed)
 }
 
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 fn probe_version(path: &Path, home: &Path, paths: &[PathBuf]) -> Result<[u64; 3], String> {
     // A file avoids pipe backpressure and a descendant retaining stdout. Read
     // only the small version response; kill and reap our child on a deadline.

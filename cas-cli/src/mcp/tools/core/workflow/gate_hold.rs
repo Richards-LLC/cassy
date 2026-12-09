@@ -2,7 +2,7 @@
 //! cancels the gate run on its main-bound PR. Merges into such a branch queue
 //! while that run (or a QA walk bound to its head) is in flight.
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use crate::bounded_process::{Deadline, run_command};

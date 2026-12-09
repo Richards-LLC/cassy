@@ -1,7 +1,7 @@
 //! `cas scorecard` (alias `cas ledger report`) and `cas ledger`: north-star numbers and feature verdicts from `quality_events`.
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::{Context, Result, bail};
 use cas_store::{CheckOutcome, FeedbackSource, FeedbackVerdict, QualityEvent, QualityPayload};

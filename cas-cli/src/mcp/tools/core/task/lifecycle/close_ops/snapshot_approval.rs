@@ -1,7 +1,7 @@
 //! Snapshot approval is checked against this task's attributed Git delivery,
 //! including after merge. A prose reminder cannot replace this close gate.
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 fn is_snapshot(path: &str) -> bool {
     path.ends_with(".snap") || path.rsplit('/').next() == Some("opencode_projection.snapshot.json")

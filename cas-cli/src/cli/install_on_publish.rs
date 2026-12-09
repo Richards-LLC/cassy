@@ -46,7 +46,7 @@ pub fn refresh_installed() {
         .unwrap_or_else(|| home.join(".config"));
     match refresh_in(&home, &config.join("systemd/user")) {
         Ok(changed) if changed.iter().any(|p| p.extension().is_some_and(|e| e != "sh")) => {
-            let _ = std::process::Command::new("systemctl")
+            let _ = crate::bounded_process::Command::new("systemctl")
                 .args(["--user", "daemon-reload"])
                 .status();
         }

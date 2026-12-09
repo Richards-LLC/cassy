@@ -1,7 +1,7 @@
 use cas_types::RepositoryProofBoundary;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use super::TaskLifecycleGateError;
 
@@ -759,7 +759,7 @@ mod tests {
     use super::*;
 
     fn git(path: &Path, args: &[&str]) {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(path)
             .env("GIT_AUTHOR_NAME", "CAS Test")

@@ -2280,7 +2280,7 @@ url = "https://context7.invalid/mcp"
         init_cas_dir(tmp.path()).unwrap();
         let repo = tmp.path().join("child");
         std::fs::create_dir_all(&repo).unwrap();
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(&repo)
             .output()
@@ -2333,7 +2333,7 @@ url = "https://context7.invalid/mcp"
             assert!(super::enforce_qa_sandbox(&escaped, Some(&scratch)).is_err());
         }
         let git = |cwd: &std::path::Path, args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(cwd).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(cwd).output().unwrap();
             assert!(output.status.success(), "{output:?}");
         };
         git(&live, &["init", "--quiet"]);

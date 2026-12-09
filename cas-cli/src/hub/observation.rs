@@ -3,7 +3,8 @@
 //! A local receipt does not enable monitoring, resume jobs or prove a reboot.
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;

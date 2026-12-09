@@ -247,7 +247,7 @@ pub fn to_doc(resolved: &ResolvedSection, repository: &str) -> HistoryDoc {
 /// Read the repository's tag list. An empty set is a legitimate answer (a fresh
 /// clone with no tags) and produces ranges of `None`, never invented ones.
 pub fn repo_tags(repo_root: &Path) -> BTreeSet<String> {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["tag", "--list"])
         .current_dir(repo_root)
         .output()

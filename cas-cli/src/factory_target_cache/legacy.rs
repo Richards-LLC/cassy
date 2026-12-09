@@ -794,7 +794,7 @@ mod tests {
         .unwrap();
         assert_eq!(report.caches[0].disposition, CacheDisposition::RecentWrite);
         let mut report = inspect(&root, policy, &[], &[], false).unwrap();
-        let mut child = std::process::Command::new("sleep")
+        let mut child = crate::bounded_process::Command::new("sleep")
             .arg("60")
             .current_dir(&worker)
             .spawn()

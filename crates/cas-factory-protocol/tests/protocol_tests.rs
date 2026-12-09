@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Comprehensive integration tests for cas-factory-protocol.
 //!
 //! Tests cover:

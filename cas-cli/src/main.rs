@@ -2,12 +2,16 @@
 //!
 //! A CLI tool for AI agents to build persistent memory across sessions.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 use std::process::ExitCode;
 
 // Use the library crate
 use cas::{cli, config, duplicate_check, error, logging, sentry, store};
 
 fn main() -> ExitCode {
+    cas::init_process_accounting();
     #[cfg(target_os = "macos")]
     if std::env::args_os().skip(1).eq(["--internal-sign-installed"]) {
         return match cli::sign_installed_macos() {

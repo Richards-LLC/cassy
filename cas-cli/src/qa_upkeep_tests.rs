@@ -1,5 +1,5 @@
 use super::*;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 const YAML: &str = "version: 1\nupdated: '2026-10-21'\nsurfaces: ['src/pages/**']\ninvariants:\n  INV: {statement: Arrived, check: Read state}\njourneys:\n  - id: signup\n    status: live\n    seeded: true\n    entry: {url: /signup, trigger: Open}\n    owners: ['src/pages/signup.ts']\n";
 

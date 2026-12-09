@@ -16,12 +16,12 @@ struct Fixture {
 #[test]
 fn github_repo_resolution_prefers_explicit_history_key_over_issue_intake() {
     let temp = tempfile::tempdir().unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(temp.path())
         .status()
         .unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["remote", "add", "origin", "git@github.com:origin/project.git"])
         .current_dir(temp.path())
         .status()
@@ -47,12 +47,12 @@ fn github_repo_resolution_prefers_explicit_history_key_over_issue_intake() {
 #[test]
 fn github_repo_resolution_uses_origin_when_issue_intake_is_elsewhere() {
     let temp = tempfile::tempdir().unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(temp.path())
         .status()
         .unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["remote", "add", "origin", "https://github.com/origin/project.git"])
         .current_dir(temp.path())
         .status()
@@ -75,12 +75,12 @@ fn github_repo_resolution_uses_origin_when_issue_intake_is_elsewhere() {
 #[test]
 fn github_repo_resolution_migrates_an_old_origin_value_in_issue_intake() {
     let temp = tempfile::tempdir().unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(temp.path())
         .status()
         .unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["remote", "add", "origin", "git@github.com:origin/project.git"])
         .current_dir(temp.path())
         .status()
@@ -103,12 +103,12 @@ fn github_repo_resolution_migrates_an_old_origin_value_in_issue_intake() {
 #[test]
 fn github_repo_resolution_rejects_a_non_github_origin() {
     let temp = tempfile::tempdir().unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["init", "-q"])
         .current_dir(temp.path())
         .status()
         .unwrap();
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["remote", "add", "origin", "https://gitlab.com/team/project.git"])
         .current_dir(temp.path())
         .status()

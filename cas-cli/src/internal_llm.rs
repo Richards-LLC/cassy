@@ -4,7 +4,7 @@
 //! prompt classification, session summaries), not new user or factory-agent
 //! sessions.  They must not inherit the caller's durable Cassy identity.
 
-use std::process::Command;
+use crate::bounded_process::Command;
 
 /// Marks a process as an internal completion whose Claude hooks must be inert.
 pub const INTERNAL_LLM_ENV: &str = "CAS_INTERNAL_LLM";

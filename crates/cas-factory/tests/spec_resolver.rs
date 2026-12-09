@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Unit tests for the `spec_resolver` cascade.
 //!
 //! Each test drives one or more cascade layers in isolation or in combination,

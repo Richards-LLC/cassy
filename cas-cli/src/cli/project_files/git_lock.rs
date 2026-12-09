@@ -1,6 +1,6 @@
 //! Diagnostic only: never remove a Git lock or infer ownership from age alone.
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use crate::bounded_process::{Deadline, run_command};

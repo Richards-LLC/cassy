@@ -160,7 +160,7 @@ impl LiveNeonClient {
 
     fn json(&self, args: &[&str]) -> Result<serde_json::Value> {
         use crate::bounded_process::{BoundedCommandError, Deadline, run_command};
-        use std::process::Command;
+        use crate::bounded_process::Command;
         use std::time::Duration;
 
         let action = args.join(" ");

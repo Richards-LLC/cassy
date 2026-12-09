@@ -93,7 +93,7 @@ impl Project {
 }
 
 fn git(root: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(root)
         .args(args)

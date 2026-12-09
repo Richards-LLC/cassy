@@ -157,7 +157,7 @@ fn count_pending_changes(pending_path: &Path) -> usize {
 /// Get last updated time for CODEMAP.md (from git log or file mtime).
 fn get_codemap_last_updated(codemap_path: &Path) -> String {
     // Try git log first
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["log", "-1", "--format=%ci", "--"])
         .arg(codemap_path)
         .output();
@@ -197,7 +197,7 @@ fn get_git_structural_change_list(project_root: &Path, codemap_path: &Path) -> V
     };
 
     // Find structural changes (A/D/R) since that timestamp
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .current_dir(project_root)
         .args([
             "log",
@@ -228,7 +228,7 @@ fn get_git_structural_change_list(project_root: &Path, codemap_path: &Path) -> V
 /// Get the ISO timestamp of CODEMAP.md's last commit (for display in execute_pending).
 /// Returns None when CODEMAP.md has no git history (gitignored or never committed).
 fn get_codemap_git_timestamp(codemap_path: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["log", "-1", "--format=%cI", "--"])
         .arg(codemap_path)
         .output()

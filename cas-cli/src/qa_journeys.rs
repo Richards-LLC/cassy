@@ -6,7 +6,8 @@ use super::{git, is_full_sha};
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 
 #[cfg(test)]
 #[path = "qa_journeys_tests.rs"]

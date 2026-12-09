@@ -14,7 +14,7 @@
 //! `docs/qa/evidence-close-gate.md`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use crate::mcp::tools::core::imports::*;
 use crate::qa_evidence::{

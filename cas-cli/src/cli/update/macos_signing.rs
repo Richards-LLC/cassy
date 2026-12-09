@@ -3,7 +3,8 @@ use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use crate::bounded_process::Command;
+use std::process::{Output, Stdio};
 
 const LOCAL_IDENTITY: &str = "Cassy Local Code Signing";
 const IDENTIFIER: &str = "dev.cassy.cas";

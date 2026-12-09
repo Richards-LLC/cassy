@@ -2,7 +2,8 @@ use std::fs::OpenOptions;
 use std::future::IntoFuture;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1372,7 +1373,8 @@ fn execute_command(args: &HubArgs, cli: &Cli) -> Result<()> {
 
 #[cfg(unix)]
 fn reap_factory_daemon(args: &HubReapDaemonArgs) -> Result<()> {
-    use std::process::{Command, Stdio};
+    use crate::bounded_process::Command;
+    use std::process::Stdio;
     let executable = std::env::current_exe()?;
     let store = crate::hub::DaemonExitEvidenceStore::default_for_user()
         .ok_or_else(|| anyhow::anyhow!("home directory unavailable for daemon exit receipts"))?;
@@ -1758,7 +1760,6 @@ fn start_with_output_resolved(
     }
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         // SAFETY: setsid is async-signal-safe and runs in the child between
         // fork and exec. The shell then execs the hub without forking again.
         unsafe {

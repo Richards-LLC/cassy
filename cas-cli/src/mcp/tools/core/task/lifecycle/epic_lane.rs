@@ -211,7 +211,7 @@ pub(crate) fn open_predecessor_epic(
 }
 
 fn git_ok(repo: &Path, args: &[&str]) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .current_dir(repo)
@@ -227,7 +227,7 @@ fn on_branch(repo: &Path, commit: &str, branch: &str) -> bool {
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Option<String> {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(args)
         .current_dir(repo)
@@ -288,7 +288,7 @@ pub(crate) fn stale_base_note(
         String::new()
     };
     let predecessor_branch = crate::worktree::GitOperations::visible_git_label(predecessor_branch);
-    let probe = std::process::Command::new("git")
+    let probe = crate::bounded_process::Command::new("git")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .args(["merge-tree", "--write-tree", "--name-only", "--no-messages", &successor, &tip])
         .current_dir(repo)

@@ -253,7 +253,7 @@ fn task_id_candidates(branch: &str, into: &mut std::collections::HashSet<String>
 
 impl WorkerNameRegistry {
     pub fn load(cas_root: &Path, repo: &Path) -> Result<Self, String> {
-        use std::process::Command;
+        use crate::bounded_process::Command;
         use std::time::Duration;
         let mut command = Command::new("git");
         command.current_dir(repo).args([
@@ -407,7 +407,7 @@ fn binding_from(ownership: BranchOwnership) -> WorkerBinding {
 /// repository git answers with the enclosing checkout's HEAD — which is
 /// exactly the misbinding [`worktree_root_at`] exists to catch.
 pub fn branch_at(path: &Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(path)
         .args(["symbolic-ref", "--short", "HEAD"])
@@ -426,7 +426,7 @@ pub fn branch_at(path: &Path) -> Option<String> {
 /// directory it is the *enclosing* checkout — the signal that the directory is
 /// not a workspace of its own.
 pub fn worktree_root_at(path: &Path) -> Option<std::path::PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(path)
         .args(["rev-parse", "--show-toplevel"])
@@ -675,7 +675,7 @@ pub fn detached_linked_worktree_at(path: &Path) -> bool {
     {
         return false;
     }
-    let Ok(output) = std::process::Command::new("git")
+    let Ok(output) = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(path)
         .args(["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--verify", "HEAD"])
@@ -773,7 +773,7 @@ pub fn render_worker_binding(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     /// cas-dc08: only a task the store reports missing is absent; any other
     /// lookup failure stops the registry load instead of reading as absent.
@@ -989,7 +989,7 @@ mod tests {
                 &template[start..end],
             );
             let branches: Vec<String> = suffixes.iter().map(|suffix| format!("factory/kevin-{suffix}")).collect();
-            let output = std::process::Command::new("sh").arg("-c").arg(&script).arg("sh")
+            let output = crate::bounded_process::Command::new("sh").arg("-c").arg(&script).arg("sh")
                 .args(&branches).output().expect("run hook predicate");
             assert!(output.status.success(), "{output:?}");
             let shell: Vec<bool> = String::from_utf8_lossy(&output.stdout).lines().map(|line| line == "1").collect();

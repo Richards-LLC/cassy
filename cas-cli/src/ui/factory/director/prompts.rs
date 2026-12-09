@@ -1086,7 +1086,7 @@ pub(crate) fn fresh_merge_alert_tip_evidence(
     delivery_tip: Option<&str>,
 ) -> MergeAlertFreshness {
     let epic_branch = epic_branch.strip_prefix("origin/").unwrap_or(epic_branch);
-    let has_origin = std::process::Command::new("git")
+    let has_origin = crate::bounded_process::Command::new("git")
         .args(["config", "--get", "remote.origin.url"]).current_dir(repo_root)
         .output().is_ok_and(|output| output.status.success());
     if has_origin && fetch_parent_branch_result(repo_root, epic_branch) != BoundedFetch::Succeeded {
@@ -5828,7 +5828,7 @@ mod tests {
     /// `epic_status` use.
     mod merge_alert_freshness_tests {
         use super::*;
-        use std::process::Command;
+        use crate::bounded_process::Command;
         use tempfile::TempDir;
 
         fn git(dir: &std::path::Path, args: &[&str]) {

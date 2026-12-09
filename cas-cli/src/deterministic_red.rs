@@ -384,7 +384,7 @@ pub(crate) fn merge_admission(
 
 /// Git's trimmed output in `dir`, `None` when it fails or prints nothing.
 fn git_output(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = std::process::Command::new("git").current_dir(dir).args(args).output().ok()?;
+    let output = crate::bounded_process::Command::new("git").current_dir(dir).args(args).output().ok()?;
     let out = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (output.status.success() && !out.is_empty()).then_some(out)
 }
@@ -449,7 +449,7 @@ fn push_writes<'a>(
     }
     for directory in &push.directories {
         let directory = directory.as_ref().ok_or("The guard cannot tell which directory this push runs in.")?;
-        let mut git = std::process::Command::new("git");
+        let mut git = crate::bounded_process::Command::new("git");
         git.current_dir(directory)
             .env("GIT_TERMINAL_PROMPT", "0")
             .envs(push.assignments.iter().filter_map(|word| word.split_once('=')))

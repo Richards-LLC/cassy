@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Integration tests for CLI command output.
 //!
 //! Tests that commands produce correct output in piped mode (no TTY),

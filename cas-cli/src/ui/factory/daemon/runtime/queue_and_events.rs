@@ -14833,8 +14833,7 @@ mod tests {
         use futures_util::{FutureExt, StreamExt};
         use std::{
             sync::{Arc, Mutex},
-            time::Duration,
-        };
+            time::Duration};
         use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
 
         #[derive(Clone)]
@@ -16578,9 +16577,9 @@ mod tests {
 
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
-        assert!(std::process::Command::new("git").current_dir(temp.path())
+        assert!(crate::bounded_process::Command::new("git").current_dir(temp.path())
             .args(["init", "-q", "-b", "main"]).status().unwrap().success());
-        assert!(std::process::Command::new("git").current_dir(temp.path())
+        assert!(crate::bounded_process::Command::new("git").current_dir(temp.path())
             .args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
                 "commit", "--allow-empty", "-qm", "initial checkout"]).status().unwrap().success());
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
@@ -21026,7 +21025,7 @@ mod tests {
             assert!(crate::cli::factory::wedged::execute_debug(Some(&cas_dir), worker, 20).is_ok());
             assert!(crate::cli::factory::wedged::execute_debug(Some(&cas_dir), &request.to_string(), 20).is_ok());
             for selector in [worker.to_string(), request.to_string()] {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])
                     .env("CAS_4CDD_DIAG_ROOT", &cas_dir)
                     .env("CAS_4CDD_DIAG_SELECTOR", selector)
@@ -23724,7 +23723,7 @@ mod stall_nudge_rework_tests {
         // A hot update retires the backend that listed the tools, behind the same front,
         // and the client never lists again: the record names the front, so wakes still go.
         let retired_backend = {
-            let mut child = std::process::Command::new("true").spawn().unwrap();
+            let mut child = crate::bounded_process::Command::new("true").spawn().unwrap();
             child.wait().unwrap();
             child.id()
         };

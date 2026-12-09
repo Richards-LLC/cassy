@@ -1,6 +1,6 @@
 //! First-use epic branch readiness and safe local fast-forwarding.
 
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use super::GitOperations;

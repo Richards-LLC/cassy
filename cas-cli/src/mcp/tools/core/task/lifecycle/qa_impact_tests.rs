@@ -3,7 +3,7 @@ use crate::mcp::tools::service::CasService;
 use rmcp::handler::server::wrapper::Parameters;
 
 fn git(repo: &Path, args: &[&str]) {
-    let output = std::process::Command::new("git").arg("-C").arg(repo).args(args)
+    let output = crate::bounded_process::Command::new("git").arg("-C").arg(repo).args(args)
         .env("GIT_AUTHOR_NAME", "Fixture").env("GIT_AUTHOR_EMAIL", "fixture@example.test")
         .env("GIT_COMMITTER_NAME", "Fixture").env("GIT_COMMITTER_EMAIL", "fixture@example.test")
         .output().unwrap();

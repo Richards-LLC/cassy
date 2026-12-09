@@ -26,7 +26,7 @@ fn terminate_process(pid: u32) -> Result<()> {
 
     #[cfg(windows)]
     {
-        use std::process::Command;
+        use crate::bounded_process::Command;
         let output = Command::new("taskkill")
             .args(["/PID", &pid.to_string()])
             .output()?;
@@ -545,8 +545,9 @@ fn session_store(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
-    use std::process::{Command, ExitStatus, Stdio};
+    use std::os::unix::process::ExitStatusExt;
+    use crate::bounded_process::Command;
+    use std::process::{ExitStatus, Stdio};
     use std::thread::JoinHandle;
 
     /// A child in its own process group with no inherited output handles, so

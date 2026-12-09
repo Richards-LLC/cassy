@@ -7,11 +7,10 @@ use anyhow::{Context, Result, ensure};
 use clap::Args;
 use cas_types::{TaskStatus, TaskType};
 use serde::{Deserialize, Serialize};
+use crate::bounded_process::Command;
 use std::{
     fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+    path::{Path, PathBuf}};
 
 #[derive(Debug, Args)]
 pub struct InventoryArgs {

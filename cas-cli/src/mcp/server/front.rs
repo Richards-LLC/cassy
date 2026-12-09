@@ -454,8 +454,8 @@ pub(crate) fn serving_state(root: &std::path::Path, front_pid: u32) -> Option<Se
 
 /// The private backend's launch command, before its stdio is wired.
 #[cfg(unix)]
-fn backend_command(program: &std::path::Path, standby: bool, control_fd: std::os::fd::RawFd) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(program);
+fn backend_command(program: &std::path::Path, standby: bool, control_fd: std::os::fd::RawFd) -> crate::bounded_process::AsyncCommand {
+    let mut command = crate::bounded_process::AsyncCommand::new(program);
     command.args(["serve", "--backend", "--control-fd", &control_fd.to_string()]);
     if standby { command.arg("--standby"); }
     // A hot update swaps backends while the front lives on; readiness records outlive the swap by naming the front.

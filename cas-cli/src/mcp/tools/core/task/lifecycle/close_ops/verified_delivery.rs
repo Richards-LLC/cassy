@@ -12,7 +12,7 @@ mod missing_manifest_tests {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();
         let run = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .arg("-C").arg(repo)
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
                 .args(args).output().unwrap();
@@ -87,7 +87,7 @@ mod batch_landed_tests {
     use super::*;
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .arg("-C").arg(repo)
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
             .args(args).output().unwrap();

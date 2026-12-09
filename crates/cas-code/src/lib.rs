@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Code analysis and indexing for CAS (Coding Agent System).
 //!
 //! This crate provides code parsing, symbol extraction, and indexing

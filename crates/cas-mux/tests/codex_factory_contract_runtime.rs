@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Live conformance probe for the Codex factory launch contract.
 //!
 //! This deliberately uses the real `PtyConfig::codex` production path and a

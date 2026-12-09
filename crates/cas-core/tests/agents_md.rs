@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 use std::fs;
 
 use cas_core::sync::{AgentsMdSyncMode, GENERATED_HEADER, sync_agents_md, transform_agents_md};

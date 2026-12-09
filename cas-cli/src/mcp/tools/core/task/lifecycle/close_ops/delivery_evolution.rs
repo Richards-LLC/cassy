@@ -1,7 +1,7 @@
 //! Attribute missing delivery lines to explicit later edits, including side
 //! branches merged into the target. A file touch alone cannot prove evolution.
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use super::epic_measurement::CommandExt as _;
 
 #[cfg(test)]

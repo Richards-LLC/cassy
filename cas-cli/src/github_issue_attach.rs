@@ -14,7 +14,7 @@
 //! worker sees a stated boundary instead of silence.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::LazyLock;
 use std::time::Duration;
 

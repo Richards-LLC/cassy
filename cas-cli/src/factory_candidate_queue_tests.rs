@@ -3,7 +3,7 @@
 //! compile is substituted, by a stub at the `cas qa candidate build` boundary.
 
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use cas_mcp::types::CoordinationRequest;
 use rmcp::handler::server::wrapper::Parameters;

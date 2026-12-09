@@ -820,7 +820,7 @@ mod tests {
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let temp = tempfile::tempdir().unwrap();
         let main = temp.path().join("main");
-        let git = |dir: &std::path::Path, args: &[&str]| assert!(std::process::Command::new("git").current_dir(dir)
+        let git = |dir: &std::path::Path, args: &[&str]| assert!(crate::bounded_process::Command::new("git").current_dir(dir)
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid"]).args(args)
             .status().unwrap().success(), "{args:?}");
         let skill = |root: &std::path::Path, body: &str| {

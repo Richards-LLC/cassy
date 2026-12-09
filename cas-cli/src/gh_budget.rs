@@ -11,7 +11,8 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use crate::bounded_process::Command;
+use std::process::Output;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long every caller stays off GitHub after a rate-limit response.

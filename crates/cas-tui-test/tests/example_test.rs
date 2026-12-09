@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Example integration test demonstrating cas-tui-test framework
 //!
 //! This test shows how to use the framework for testing terminal applications.

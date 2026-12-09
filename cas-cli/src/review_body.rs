@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, bail};
 use cas_types::Task;
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 const TEMPLATE: &str = include_str!("../../docs/review/pr-body.md");
 

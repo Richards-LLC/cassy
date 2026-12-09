@@ -79,7 +79,7 @@ fn change(root: &Path, command: &HoldCommand, caller: &InvocationContext) -> Res
     if action == "lift" && state.active.is_none() {
         bail!("Project has no active hold");
     }
-    let operator = std::process::Command::new("id")
+    let operator = crate::bounded_process::Command::new("id")
         .arg("-un")
         .output()
         .context("Cannot identify the operator")?;

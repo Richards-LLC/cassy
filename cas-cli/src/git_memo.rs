@@ -74,7 +74,7 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap();
+        let output = crate::bounded_process::Command::new("git").current_dir(dir).args(args).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }

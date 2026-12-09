@@ -243,7 +243,7 @@ fn cas_9021_ordinary_http_invocation_is_bound_to_local_drain_and_server_receipt(
     // Scratch lives under the checkout; runtime discovery needs this project's
     // Git boundary instead of inheriting the outer repository.
     assert!(
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["init", "--quiet"])
             .current_dir(root.parent().unwrap())
             .status()
@@ -366,7 +366,7 @@ fn dead_runtime_gui_endpoints_are_scoped_cas_0700() {
     let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
     let other = crate::store::init_cas_dir(&env.home().join("other")).unwrap();
     // A reaped child supplies a real dead PID without assuming a host PID range.
-    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let mut child = crate::bounded_process::Command::new("true").spawn().unwrap();
     let dead_pid = child.id();
     assert!(child.wait().unwrap().success());
     let name = "dead-gui-0700";

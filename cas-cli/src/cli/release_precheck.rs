@@ -16,7 +16,7 @@ pub struct ReleasePrecheckArgs {
 }
 
 pub fn execute(args: &ReleasePrecheckArgs, cli: &super::Cli) -> anyhow::Result<()> {
-    let mut command = std::process::Command::new("python3");
+    let mut command = crate::bounded_process::Command::new("python3");
     // Ship the dispatcher with the binary; a fresh checkout needs no scripts,
     // Node dependencies, Playwright installation or Rust toolchain.
     command.args([
@@ -38,7 +38,6 @@ pub fn execute(args: &ReleasePrecheckArgs, cli: &super::Cli) -> anyhow::Result<(
     // document, exit code and signals instead of adding a second failure report.
     #[cfg(unix)]
     {
-        use std::os::unix::process::CommandExt;
         Err(command.exec().into())
     }
     #[cfg(not(unix))]

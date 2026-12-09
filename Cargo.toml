@@ -27,6 +27,7 @@ anyhow = "1.0"
 thiserror = "2.0"
 
 [workspace.lints.clippy]
+disallowed_methods = "deny"
 unwrap_used = "warn"
 
 # Exact crates.io 1.8.6 source with one build.rs correction: when cas-store

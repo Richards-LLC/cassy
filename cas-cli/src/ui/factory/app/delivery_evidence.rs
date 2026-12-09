@@ -544,7 +544,7 @@ mod tests {
     }
 
     fn git(repo: &Path, args: &[&str]) -> String {
-        let output = std::process::Command::new("git").args(args).current_dir(repo).output().unwrap();
+        let output = crate::bounded_process::Command::new("git").args(args).current_dir(repo).output().unwrap();
         assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }

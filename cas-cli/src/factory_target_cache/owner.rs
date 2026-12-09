@@ -79,7 +79,7 @@ fn target_is_ignored(worktree: &Path) -> io::Result<bool> {
         return Ok(true);
     }
     for path in ["target/".to_string(), format!("target/{MARKER}")] {
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(worktree)
             .args(["check-ignore", "-q", "--"])
@@ -679,8 +679,7 @@ impl Lease {
     }
 
     /// Slot/lane locks stay CLOEXEC; only this output lifetime lease is inherited.
-    pub(crate) fn inherit(&self, command: &mut std::process::Command) {
-        use std::os::unix::process::CommandExt;
+    pub(crate) fn inherit(&self, command: &mut crate::bounded_process::Command) {
         let fd = self.fd();
         // cas-4ad0: name the fd, so the test runner can close it.
         command.env(LEASE_FD_ENV, fd.to_string());
@@ -971,7 +970,7 @@ mod tests {
         assert!(lease.fd() >= 10, "fd guards must force a two-digit lease fd");
         let lock_path = lease.lock_path.clone();
         // The runner execs the "test binary", which leaks a sleeping child.
-        let mut command = std::process::Command::new(&runner);
+        let mut command = crate::bounded_process::Command::new(&runner);
         command
             .args(["sh", "-c", "sleep 30 </dev/null >/dev/null 2>&1 & echo $!"])
             .stdout(std::process::Stdio::piped());
@@ -1005,7 +1004,7 @@ mod tests {
         let (_temp, root, worker) = fixture();
         let lease = acquire(&root, &worker).unwrap().unwrap();
         let lock_path = lease.lock_path.clone();
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::bounded_process::Command::new("sh");
         command
             .args(["-c", "echo ready; read release"])
             .stdin(std::process::Stdio::piped())
@@ -1041,7 +1040,7 @@ mod tests {
         use std::io::BufRead;
         let (_temp, root, worker) = fixture();
         let lease = acquire(&root, &worker).unwrap().unwrap();
-        let mut command = std::process::Command::new("sh");
+        let mut command = crate::bounded_process::Command::new("sh");
         command
             .args(["-c", "echo ready; read release"])
             .stdin(std::process::Stdio::piped())

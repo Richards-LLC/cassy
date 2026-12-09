@@ -2,7 +2,7 @@
 //! from the active worktree store. Shared by startup and factory diagnostics.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::{Duration, Instant};
 
 use cas_types::{AgentRole, Task};

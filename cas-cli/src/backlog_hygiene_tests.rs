@@ -155,7 +155,7 @@ fn close_calls_name_the_task_and_its_evidence() {
 }
 
 fn git(repo: &Path, args: &[&str]) {
-    let status = std::process::Command::new("git")
+    let status = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(args)

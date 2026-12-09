@@ -586,8 +586,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn reap_kills_an_escaped_descendant_after_the_worker_cli_is_gone() {
-        use std::os::unix::process::CommandExt;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let temp = tempfile::tempdir().unwrap();
         // cas-f9d5: the scope lives in the host's shared delegated tree, so its
@@ -729,8 +728,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn reap_kills_a_synthetic_long_lived_process_group() {
-        use std::os::unix::process::CommandExt;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let temp = tempfile::tempdir().unwrap();
         let mut command = Command::new("sh");
@@ -762,8 +760,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn reap_kills_group_after_the_original_leader_has_exited() {
-        use std::os::unix::process::CommandExt;
-        use std::process::Command;
+        use crate::bounded_process::Command;
 
         let temp = tempfile::tempdir().unwrap();
         let child_pid_path = temp.path().join("child.pid");
@@ -818,8 +815,8 @@ mod tests {
     async fn reap_kills_leaderless_cas_named_child_holding_registry_file() {
         use std::io::{BufRead, BufReader, Write};
         use std::os::fd::FromRawFd;
-        use std::os::unix::process::CommandExt;
-        use std::process::{Command, Stdio};
+        use crate::bounded_process::Command;
+        use std::process::Stdio;
 
         // Clean up only this test's fingerprinted group, including on panic.
         struct GroupCleanup<'a>(&'a Path, &'a TrackedProcessGroup);

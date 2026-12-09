@@ -308,7 +308,7 @@ fn check_worktree_staleness_with_fetch(
 ) -> Option<(u32, String)> {
     use crate::worktree::GitOperations;
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let path = Path::new(clone_path);
     if !path.exists() {
@@ -381,7 +381,7 @@ fn check_worktree_staleness_with_fetch(
 ///
 /// Returns `None` only when git cannot answer at all.
 pub(crate) fn count_unheld_behind(path: &std::path::Path, sync_ref: &str) -> Option<u32> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     // Content check first, and it is the authoritative one: if the worktree's
     // tree is identical to the sync target's, there is by definition nothing
@@ -449,7 +449,7 @@ const CONTENT_HELD_CHECK_LIMIT: usize = 32;
 /// commit gives it. Any git failure answers "not held" so staleness is never
 /// understated.
 fn commit_content_held_by_head(path: &std::path::Path, commit: &str) -> bool {
-    use std::process::Command;
+    use crate::bounded_process::Command;
     let Ok(changed) = Command::new("git")
         .args(["diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit])
         .current_dir(path)
@@ -526,7 +526,7 @@ pub(crate) fn parked_delivery_at_tip(
 
 /// HEAD of a worker checkout, if git can answer.
 pub(crate) fn worktree_head(path: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(path)
         .output()
@@ -539,7 +539,7 @@ pub(crate) fn worktree_head(path: &std::path::Path) -> Option<String> {
 }
 
 fn list_git_branches(path: Option<&std::path::Path>, args: &[&str]) -> Vec<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = crate::bounded_process::Command::new("git");
     cmd.args(args);
     if let Some(path) = path {
         cmd.current_dir(path);
@@ -568,7 +568,7 @@ fn normalize_branch_line(line: &str) -> Option<String> {
 }
 
 fn current_upstream(path: &std::path::Path) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
         .current_dir(path)
         .output()
@@ -592,7 +592,7 @@ fn remote_for_ref(path: &std::path::Path, reference: &str) -> Option<String> {
         return None;
     }
 
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["remote"])
         .current_dir(path)
         .output()

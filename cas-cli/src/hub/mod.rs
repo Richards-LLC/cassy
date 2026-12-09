@@ -633,8 +633,8 @@ pub trait SessionReadModel: Clone + Send + Sync + 'static {
 
 /// The command that restarts this machine's hub on `program` at the address
 /// it already listens on: the lifecycle path `cas update` takes.
-fn hub_restart_command(program: &std::path::Path, bind: &str, port: u16) -> std::process::Command {
-    let mut command = std::process::Command::new(program);
+fn hub_restart_command(program: &std::path::Path, bind: &str, port: u16) -> crate::bounded_process::Command {
+    let mut command = crate::bounded_process::Command::new(program);
     command.args(["hub", "restart", "--bind", bind, "--port"]).arg(port.to_string());
     command
 }
@@ -1195,7 +1195,6 @@ impl SessionReadModel for LocalSessionReadModel {
     }
 
     fn restart_hub(&self) -> Result<()> {
-        use std::os::unix::process::CommandExt;
         use std::process::Stdio;
         let record = runtime::HubRuntimePaths::default_for_user()?.read_process_record()?;
         let program = crate::factory_binary_skew::relaunch_program()

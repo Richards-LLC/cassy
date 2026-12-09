@@ -211,7 +211,7 @@ pub(super) fn execute_cleanup(args: &FactoryArgs) -> Result<()> {
 
 /// Check if the current worktree is behind its sync target branch.
 pub(super) fn execute_check_staleness(branch: Option<&str>, fetch: bool) -> Result<()> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let cwd = std::env::current_dir()?;
 
@@ -275,7 +275,7 @@ pub(super) fn execute_check_staleness(branch: Option<&str>, fetch: bool) -> Resu
 
 /// Sync the current worktree to its sync target.
 pub(super) fn execute_sync(branch: Option<&str>) -> Result<()> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let cwd = std::env::current_dir()?;
     refuse_live_worker_sync(&cwd)?;
@@ -367,7 +367,7 @@ fn canonical_path_for_comparison(path: &Path) -> PathBuf {
 
 /// Detect the target branch to check against.
 fn detect_target_branch(cwd: &std::path::Path) -> Result<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let output = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -412,7 +412,7 @@ fn resolve_sync_ref(cwd: &std::path::Path, branch: Option<&str>) -> Result<Strin
 }
 
 fn current_upstream(cwd: &std::path::Path) -> Result<Option<String>> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let output = Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "@{upstream}"])
@@ -432,7 +432,7 @@ fn current_upstream(cwd: &std::path::Path) -> Result<Option<String>> {
 }
 
 fn remote_for_ref(cwd: &std::path::Path, reference: &str) -> Result<Option<String>> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let Some(candidate) = reference.split('/').next() else {
         return Ok(None);

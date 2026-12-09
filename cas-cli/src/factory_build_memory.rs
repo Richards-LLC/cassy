@@ -1,6 +1,6 @@
 //! Keep heavy worker builds outside the factory's interactive cgroup (GH #1213).
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const INTERACTIVE_LOW: u64 = 256 * 1024 * 1024;

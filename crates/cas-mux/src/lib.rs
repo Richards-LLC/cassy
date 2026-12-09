@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! CAS Terminal Multiplexer
 //!
 //! A terminal multiplexer built on ghostty_vt + ratatui for CAS factory mode.

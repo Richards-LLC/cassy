@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Core data types for CAS (Coding Agent System)
 //!
 //! This module contains the fundamental data structures used throughout CAS:

@@ -3,7 +3,8 @@
 pub(super) use std::collections::{HashMap, VecDeque};
 pub(super) use std::io::{Read, Write};
 pub(super) use std::os::unix::net::{UnixListener, UnixStream};
-pub(super) use std::process::{Command, Stdio};
+pub(super) use crate::bounded_process::Command;
+pub(super) use std::process::Stdio;
 pub(super) use std::sync::Arc;
 pub(super) use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) use std::time::{Duration, Instant};

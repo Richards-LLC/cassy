@@ -193,7 +193,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
         .collect();
     lanes.extend(["refs/heads/epic/release-train-*", "refs/remotes/origin/epic/release-train-*"].map(String::from));
     if let Some(repo) = cas_dir.parent().filter(|repo| repo.join(".git").exists())
-        && let Ok(output) = std::process::Command::new("git").arg("-C").arg(repo)
+        && let Ok(output) = crate::bounded_process::Command::new("git").arg("-C").arg(repo)
             .args(["for-each-ref", "--format=%(refname) %(objectname)"]).args(&lanes).output()
     {
         fingerprint.push(String::from_utf8_lossy(&output.stdout).into_owned());
@@ -479,7 +479,7 @@ mod tests {
         assert_eq!(queue.peek_all(20).unwrap().len(), 1);
         // The wake now exists, so the fallback retires.
         assert!(checks().is_empty());
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&project)
+        let git = |args: &[&str]| assert!(crate::bounded_process::Command::new("git").arg("-C").arg(&project)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).status().unwrap().success());
         git(&["init", "-q", "-b", "main"]);
         git(&["commit", "-q", "--allow-empty", "-m", "base"]);
@@ -736,7 +736,7 @@ mod tests {
         let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", SESSION)]);
         let temp = tempfile::TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
-        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(temp.path())
+        let git = |args: &[&str]| assert!(crate::bounded_process::Command::new("git").arg("-C").arg(temp.path())
             .args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap().status.success());
         git(&["init", "-q", "-b", "main"]);
         git(&["commit", "-q", "--allow-empty", "-m", "base"]);
@@ -826,7 +826,7 @@ mod tests {
         let repo = env.home().join("project");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };

@@ -612,7 +612,7 @@ pub fn git_origin_url(cas_root: &Path) -> Option<String> {
 }
 
 fn read_git_origin_url(cas_root: &Path, project: &Path) -> Option<String> {
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     let top = crate::worktree::GitOperations::detect_repo_root(project).ok()?;
     if top.canonicalize().ok()? != project.canonicalize().ok()? {
@@ -2688,9 +2688,9 @@ mod tests {
     fn git_origin_does_not_inherit_parent_checkout() {
         let _guard = TestEnvGuard::new();
         let parent = TempDir::new().unwrap();
-        let status = std::process::Command::new("git").arg("init").arg(parent.path()).output().unwrap().status;
+        let status = crate::bounded_process::Command::new("git").arg("init").arg(parent.path()).output().unwrap().status;
         assert!(status.success());
-        let status = std::process::Command::new("git")
+        let status = crate::bounded_process::Command::new("git")
             .arg("-C").arg(parent.path())
             .args(["remote", "add", "origin", "https://github.com/example/parent.git"])
             .output().unwrap().status;
@@ -3057,7 +3057,7 @@ mod tests {
         let cas_dir = project_dir.join(".cas");
         std::fs::create_dir_all(&cas_dir).unwrap();
         let run = |args: &[&str]| {
-            let status = std::process::Command::new("git")
+            let status = crate::bounded_process::Command::new("git")
                 .arg("-C")
                 .arg(&project_dir)
                 .args(args)
@@ -3190,7 +3190,7 @@ mod tests {
         let project_dir = temp.path().join("no-remote-project");
         let cas_dir = project_dir.join(".cas");
         std::fs::create_dir_all(&cas_dir).unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(&project_dir)
             .args(["init", "-q"])

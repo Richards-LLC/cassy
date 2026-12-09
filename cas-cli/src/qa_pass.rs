@@ -4,7 +4,7 @@
 //! to gate merge and close is retired: `docs/qa/independent-qa-pass.md`.
 
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use cas_types::{QaPass, Task, TaskType};
 

@@ -309,7 +309,7 @@ pub fn detect_and_link_git_commit(cas_root: &std::path::Path, input: &HookInput)
 /// directory. `HookInput.cwd` is authoritative for PostToolUse. Empty legacy
 /// inputs fall back to the hook process cwd so existing harnesses keep working.
 fn resolve_git_revision(input: &HookInput, revision: &str) -> Option<String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     let commit_revision = format!("{revision}^{{commit}}");
     command.args(["rev-parse", "--verify", "--end-of-options", &commit_revision]);
     if !input.cwd.trim().is_empty() {
@@ -437,7 +437,7 @@ fn resolve_shell_path(base: Option<&std::path::Path>, path: &str) -> Option<std:
 }
 
 fn git_repo_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(path)
         .output()
@@ -595,7 +595,7 @@ fn is_own_delivery_branch(task: &cas_types::Task, worker: &str, branch: &str) ->
 /// resolved HEAD commit to have been created no earlier than the current task
 /// lease, with a one-second allowance for Git's whole-second timestamp.
 fn commit_is_from_active_lease(input: &HookInput, commit_hash: &str, lease_epoch: i64) -> bool {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command.args(["show", "-s", "--format=%ct", commit_hash]);
     if !input.cwd.trim().is_empty() {
         command.current_dir(&input.cwd);
@@ -613,7 +613,7 @@ fn git_branch_in(cwd: &str) -> Option<String> {
     if cwd.trim().is_empty() {
         return None;
     }
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .current_dir(cwd)
         .output()
@@ -732,7 +732,7 @@ pub fn extract_commit_message(command: &str) -> Option<String> {
 
 /// Get current git branch name
 pub fn get_current_branch() -> Option<String> {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .output()
         .ok()
@@ -749,14 +749,14 @@ pub fn get_current_branch() -> Option<String> {
 
 /// Get git author from config
 pub fn get_git_author() -> Option<String> {
-    let name = std::process::Command::new("git")
+    let name = crate::bounded_process::Command::new("git")
         .args(["config", "user.name"])
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .map(|s| s.trim().to_string())?;
 
-    let email = std::process::Command::new("git")
+    let email = crate::bounded_process::Command::new("git")
         .args(["config", "user.email"])
         .output()
         .ok()
@@ -771,7 +771,7 @@ mod commit_anchor_tests {
     use super::*;
     use crate::store::init_cas_dir;
     use crate::test_support::TestEnvGuard;
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     fn git(dir: &std::path::Path, args: &[&str]) {
         let status = Command::new("git")

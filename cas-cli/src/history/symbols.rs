@@ -45,7 +45,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use crate::bounded_process::Command;
+use std::process::Stdio;
 
 use anyhow::{Context, Result, anyhow};
 use cas_store::{

@@ -768,7 +768,7 @@ mod tests {
             ],
         ] {
             assert!(
-                std::process::Command::new("git")
+                crate::bounded_process::Command::new("git")
                     .args(args)
                     .current_dir(repo.path())
                     .status()

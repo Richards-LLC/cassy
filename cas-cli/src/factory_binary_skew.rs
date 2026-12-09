@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -871,7 +871,7 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let child = DaemonChild(
-            std::process::Command::new("sleep")
+            crate::bounded_process::Command::new("sleep")
                 .arg("120")
                 .spawn()
                 .unwrap(),

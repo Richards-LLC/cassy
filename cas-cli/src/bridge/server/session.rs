@@ -1188,7 +1188,7 @@ mod focused_epic_tests {
         let mut home = crate::test_env_guard::TestEnvGuard::temp_home();
         let (project, root, session) = fixture();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(project.path())
                 .output()

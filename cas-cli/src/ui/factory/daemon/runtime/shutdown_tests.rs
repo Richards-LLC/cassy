@@ -61,7 +61,7 @@ fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() 
         }
     }
     fn running(pid: u32) -> bool {
-        std::process::Command::new("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()])
+        crate::bounded_process::Command::new("/bin/ps").args(["-o", "stat=", "-p", &pid.to_string()])
             .output().ok().is_some_and(|output| {
                 let state = String::from_utf8_lossy(&output.stdout);
                 !state.trim().is_empty() && !state.trim().starts_with('Z')
@@ -73,13 +73,13 @@ fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() 
         fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
     }
     let _env = crate::test_support::TestEnvGuard::temp_home();
-    let mut shared = Shared(std::process::Command::new("/bin/sleep").arg("300").spawn().unwrap());
+    let mut shared = Shared(crate::bounded_process::Command::new("/bin/sleep").arg("300").spawn().unwrap());
     let mut failures = Vec::new();
     for route in ["quit", "term", "int", "hup", "client-death", "detach"] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir(root.join("project")).unwrap();
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut command = crate::bounded_process::Command::new(std::env::current_exe().unwrap());
         command.args([NAME, "--exact", "--nocapture", "--test-threads=1"])
             .env_clear().env("HOME", root).env("PATH", "/usr/bin:/bin")
             .env("XDG_CONFIG_HOME", root.join(".config")).env("CAS_8FAC1_CHILD", root);
@@ -95,7 +95,7 @@ fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() 
         let group: u32 = std::fs::read_to_string(root.join("group")).unwrap().parse().unwrap();
         let descendant: u32 = std::fs::read_to_string(root.join("descendant")).unwrap().trim().parse().unwrap();
         let daemon_pid = owned.child.id();
-        let listing = std::process::Command::new("/bin/ps")
+        let listing = crate::bounded_process::Command::new("/bin/ps")
             .args(["-o", "pid,ppid,pgid,stat,command", "-p", &format!("{daemon_pid},{group},{descendant},{}", shared.0.id())])
             .stdout(Stdio::piped()).output().unwrap();
         eprintln!("{route} BEFORE\n{}", String::from_utf8_lossy(&listing.stdout));
@@ -134,7 +134,7 @@ fn factory_daemon_lifetime_cleans_owned_groups_and_preserves_detach_cas_8fac1() 
         if !exited || !gone {
             failures.push(format!("{route}: exited={exited}, children_gone={gone}"));
         }
-        let after = std::process::Command::new("/bin/ps")
+        let after = crate::bounded_process::Command::new("/bin/ps")
             .args(["-o", "pid,ppid,pgid,stat,command", "-p", &format!("{daemon_pid},{group},{descendant},{}", shared.0.id())])
             .output().unwrap();
         eprintln!("{route} AFTER\n{}", String::from_utf8_lossy(&after.stdout));
@@ -272,7 +272,7 @@ fn detached_factory_attach_and_later_resize_use_the_owner_terminal_cas_9631() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir(root.join("project")).unwrap();
-    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    let mut command = crate::bounded_process::Command::new(std::env::current_exe().unwrap());
     command
         .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
         .env_clear()
@@ -550,7 +550,7 @@ fn alive(pid: u32) -> bool {
     {
         // macOS has no /proc. Signal 0 above probes existence; ps keeps the
         // same zombie exclusion as the Linux check and the daemon fixture.
-        std::process::Command::new("/bin/ps")
+        crate::bounded_process::Command::new("/bin/ps")
             .args(["-o", "stat=", "-p", &pid.to_string()])
             .output()
             .ok()
@@ -2063,7 +2063,7 @@ fn run_hermetic_recycle_child(test_name: &str) -> bool {
         std::fs::set_permissions(executable, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let path = std::env::join_paths([bin, "/usr/bin".into(), "/bin".into()]).unwrap();
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
         .env_clear()
         .env("HOME", dir.path())
         .env("XDG_CONFIG_HOME", dir.path().join(".config"))
@@ -2279,7 +2279,7 @@ fn shutdown_module_and_env_policy_pass_without_local_harnesses_cas_c1a2() {
         "ui::factory::daemon::runtime::shutdown_tests::",
         "test_support::lib_test_process_env_mutation_is_isolated",
     ] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
             .env_clear()
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path().join(".config"))
@@ -2735,7 +2735,7 @@ async fn shutdown_and_replacement_reclaim_scratch_target_cas_2e6e() {
         let repo = env.home().join(format!("case-{index}"));
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .args(args)
                 .current_dir(&repo)
                 .output()

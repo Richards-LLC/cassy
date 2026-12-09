@@ -4,7 +4,7 @@ use cas_factory::ActiveLeaseSummary;
 use cas_types::{Task, TaskStatus, WorkTarget};
 
 fn git(repo: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .current_dir(repo)
         .args([
             "-c",
@@ -917,7 +917,8 @@ fn cas_74b8_in_progress_worker_waits_on_self_reminder_build_or_ci_cas_e390() {
 #[test]
 fn background_child_suppresses_idle_until_it_finishes() {
     use std::io::{BufRead, BufReader, Write};
-    use std::process::{Child, Command, Stdio};
+    use crate::bounded_process::Command;
+    use std::process::{Child, Stdio};
 
     // Closing stdin releases both reads, kills and reaps only this fixture's
     // child, and lets the fake pane exit even if an assertion panics.

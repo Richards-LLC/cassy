@@ -2,7 +2,7 @@ use super::{FocusEpic, focus_epic};
 use std::path::Path;
 
 fn git(repo: &Path, args: &[&str]) -> String {
-    let result = std::process::Command::new("git")
+    let result = crate::bounded_process::Command::new("git")
         .args(args)
         .current_dir(repo)
         .output()

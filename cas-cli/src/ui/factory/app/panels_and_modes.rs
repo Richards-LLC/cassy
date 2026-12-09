@@ -623,7 +623,7 @@ impl FactoryApp {
         };
 
         // Get the old (HEAD) file content via git show
-        let old_content = std::process::Command::new("git")
+        let old_content = crate::bounded_process::Command::new("git")
             .args(["show", &format!("HEAD:{file_path}")])
             .current_dir(source_path)
             .output()
@@ -646,7 +646,7 @@ impl FactoryApp {
         self.changes_dialog_diff.clear();
 
         // Run git diff for the file
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["diff", "HEAD", "--", file_path])
             .current_dir(source_path)
             .output();

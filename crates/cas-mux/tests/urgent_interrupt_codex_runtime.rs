@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Live-binary verification for cas-4208: does `Mux::interrupt_and_inject`
 //! actually recover a mid-turn Codex worker with a *multi-line* urgent
 //! redirect, and does the worker stay reachable afterward?

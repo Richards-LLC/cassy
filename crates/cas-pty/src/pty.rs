@@ -6,7 +6,9 @@
 //! - Resize support
 
 use crate::error::{Error, Result};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use portable_pty::{PtySize, native_pty_system};
+#[cfg(test)]
+use portable_pty::CommandBuilder;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -1259,6 +1261,7 @@ impl PtyConfig {
     }
 
     /// Materialize one private brief for this launch, never for a config preview.
+    #[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
     fn materialize_worker_startup_brief(&mut self) -> Result<Option<tempfile::TempPath>> {
         let mut brief = None;
         self.env.retain(|(key, value)| {
@@ -2278,6 +2281,7 @@ fn push_codex_mcp_server_args(
 /// Exact option support from one successful, cached `claude --help` probe.
 /// A failed probe advertises no capabilities. The comma/whitespace-separated
 /// override is for deterministic tests; an empty value means none supported.
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 pub fn claude_supports_flag(flag: &str) -> bool {
     use std::collections::BTreeSet;
     use std::sync::OnceLock;
@@ -2798,7 +2802,7 @@ impl Pty {
         let (program, args) =
             launch.unwrap_or((program, args));
         let (program, args) = worker_process_budget(program, args, &config.env);
-        let mut cmd = CommandBuilder::new(program);
+        let mut cmd = crate::process::command(program);
         cmd.env_remove(WORKER_STARTUP_BRIEF);
         cmd.args(args);
 
@@ -2891,10 +2895,7 @@ impl Pty {
         }
 
         // Spawn the child process
-        let child = pair
-            .slave
-            .spawn_command(cmd)
-            .map_err(|e| Error::pty(format!("Failed to spawn command: {e}")))?;
+        let child = crate::process::spawn(pair.slave.as_ref(), cmd)?;
 
         if let Some(audit) = worker_spawn_audit(&config, |key| std::env::var(key).ok()) {
             if let Some(warning) = audit.credential_warning {

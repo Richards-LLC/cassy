@@ -654,7 +654,7 @@ fn worker_base_mismatch_notice(
     worker_base: &str,
     epic_branch: &str,
 ) -> Option<String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["merge-base", "--is-ancestor", epic_branch, worker_base])
         .current_dir(repo_root)
         .output();
@@ -693,7 +693,7 @@ fn worker_base_mismatch_notice(
 /// content is already in the base history (including the strict-superset
 /// shape), so no warning is warranted.
 fn target_has_tree_delta(repo_root: &std::path::Path, base: &str, candidate: &str) -> Option<bool> {
-    let merge_base = std::process::Command::new("git")
+    let merge_base = crate::bounded_process::Command::new("git")
         .args(["merge-base", base, candidate])
         .current_dir(repo_root)
         .output()
@@ -701,7 +701,7 @@ fn target_has_tree_delta(repo_root: &std::path::Path, base: &str, candidate: &st
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .filter(|sha| !sha.is_empty())?;
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["diff", "--quiet", &merge_base, candidate])
         .current_dir(repo_root)
         .output()
@@ -719,7 +719,7 @@ fn target_has_tree_delta(repo_root: &std::path::Path, base: &str, candidate: &st
 /// remote tracking ref in [`prefer_fresher_base_ref`]. It is deliberately not
 /// used for declared-target staleness, which is content-based above.
 fn commits_behind(repo_root: &std::path::Path, base: &str, newer: &str) -> Option<usize> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(["rev-list", "--count", &format!("{base}..{newer}")])
         .current_dir(repo_root)
         .output()
@@ -732,7 +732,7 @@ fn commits_behind(repo_root: &std::path::Path, base: &str, newer: &str) -> Optio
 
 /// `true` when `reference` resolves to a commit in `repo_root`.
 fn ref_exists(repo_root: &std::path::Path, reference: &str) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args([
             "rev-parse",
             "--verify",
@@ -746,7 +746,7 @@ fn ref_exists(repo_root: &std::path::Path, reference: &str) -> bool {
 
 /// Short SHA for a ref, or `"unknown"` when it cannot be resolved.
 fn short_sha(repo_root: &std::path::Path, reference: &str) -> String {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--short", reference])
         .current_dir(repo_root)
         .output()
@@ -759,7 +759,7 @@ fn short_sha(repo_root: &std::path::Path, reference: &str) -> String {
 
 /// Full commit id for a ref, or `None` when it cannot be resolved.
 fn full_sha(repo_root: &std::path::Path, reference: &str) -> Option<String> {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["rev-parse", "--verify", &format!("{reference}^{{commit}}")])
         .current_dir(repo_root)
         .output()
@@ -1069,7 +1069,7 @@ fn prefer_fresher_base_ref_observed(
             // A failed fetch alone cannot distinguish missing publication from
             // transport failure. Git's exit 2 means a reachable origin has no
             // matching head; stderr and cached refs are not absence evidence.
-            let mut command = std::process::Command::new("git");
+            let mut command = crate::bounded_process::Command::new("git");
             command.args(["ls-remote", "--exit-code", "--heads", "origin", &format!("refs/heads/{branch}")])
                 .env("GIT_TERMINAL_PROMPT", "0")
                 .current_dir(repo_root);
@@ -1321,7 +1321,7 @@ fn epic_unique_work_is_in_trunk(
     epic: &str,
     parent: &str,
 ) -> Result<bool, String> {
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command
         .args(["rev-list", "--max-count=1", epic, "--not", parent])
         .current_dir(repo);
@@ -1475,7 +1475,7 @@ fn refresh_epic_base_from_parent(
 
     let git = crate::worktree::GitOperations::new(repo_root.to_path_buf());
     let mut reset_reason = None;
-    let is_ancestor = std::process::Command::new("git")
+    let is_ancestor = crate::bounded_process::Command::new("git")
         .args(["merge-base", "--is-ancestor", &epic_sha, &parent_sha])
         .current_dir(repo_root)
         .status()
@@ -1488,7 +1488,7 @@ fn refresh_epic_base_from_parent(
         return Err("could not compare epic and parent ancestry; no refs changed".into());
     }
     if !is_ancestor.success() {
-        let parent_is_ancestor = std::process::Command::new("git")
+        let parent_is_ancestor = crate::bounded_process::Command::new("git")
             .args(["merge-base", "--is-ancestor", &parent_sha, &epic_sha])
             .current_dir(repo_root)
             .status()
@@ -1563,7 +1563,7 @@ fn refresh_epic_base_from_parent(
     // Preserve the old graph under a durable ref before the guarded reset.
     let recovery = format!("refs/cas/epic-base-resets/{epic_sha}");
     if reset_reason.is_some() {
-        let saved = std::process::Command::new("git")
+        let saved = crate::bounded_process::Command::new("git")
             .args(["update-ref", &recovery, &epic_sha])
             .current_dir(repo_root)
             .output()
@@ -1572,7 +1572,7 @@ fn refresh_epic_base_from_parent(
             return Err("could not preserve epic tip before reset; no branch changed".into());
         }
     }
-    let update = std::process::Command::new("git")
+    let update = crate::bounded_process::Command::new("git")
         .args(["update-ref", &refname, &parent_sha, &epic_sha])
         .current_dir(repo_root)
         .output()
@@ -1608,7 +1608,7 @@ fn refresh_epic_base_from_parent(
 
     // This path is selected only after a verified origin fetch. A failed
     // push retains the safe local fast-forward for the worker checkout.
-    let mut command = std::process::Command::new("git");
+    let mut command = crate::bounded_process::Command::new("git");
     command
         .args(["push", "origin", &format!("{refname}:{refname}")])
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -4876,7 +4876,7 @@ mod spawn_base_tests {
     use super::*;
     use crate::test_support::TestEnvGuard;
     use rmcp::handler::server::wrapper::Parameters;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use tempfile::TempDir;
 
     #[tokio::test]
@@ -5282,7 +5282,7 @@ mod spawn_base_tests {
             assert!(worker_path.join("target-only.txt").is_file());
             assert!(worker_path.join(".git").is_file());
             assert_eq!(
-                std::process::Command::new("git")
+                crate::bounded_process::Command::new("git")
                     .args(["-C", worker_path.to_str().unwrap(), "branch", "--show-current"])
                     .output()
                     .unwrap()
@@ -7755,7 +7755,7 @@ mod tests {
 
     #[tokio::test]
     async fn restart_replays_deferred_cleanup_intent_cas_af63() {
-        use std::process::Command;
+        use crate::bounded_process::Command;
         let env = crate::test_support::TestEnvGuard::temp_home();
         let repo = env.home().join("project");
         std::fs::create_dir(&repo).unwrap();
@@ -7958,7 +7958,7 @@ mod tests {
         let repo = env.home().join("repo");
         std::fs::create_dir(&repo).unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git").args(args)
+            let output = crate::bounded_process::Command::new("git").args(args)
                 .current_dir(&repo).output().unwrap();
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         };
@@ -8505,7 +8505,7 @@ mod tests {
         )
         .unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(&repo)
                 .args(args)
                 .output()
@@ -8577,7 +8577,7 @@ mod tests {
             std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
             std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
             let test = format!("{}::spawn_onto_declined_delivery_starts_on_its_tip_cas_0299", module_path!().split_once("::").unwrap().1);
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &test, "--nocapture"])
                 .env("PATH", cas.path())
                 .env(CHILD, "1")
@@ -8591,7 +8591,7 @@ mod tests {
         let project = env.home().join("project");
         std::fs::create_dir_all(&project).unwrap();
         let git = |root: &std::path::Path, args: &[&str]| {
-            let output = std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+            let output = crate::bounded_process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
             assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8_lossy(&output.stdout).trim().to_string()
         };
@@ -8832,7 +8832,7 @@ mod tests {
             std::fs::write(&codex, "#!/bin/sh\nprintf 'codex-cli 0.0.0-test\\n'\n").unwrap();
             std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o700)).unwrap();
             let test = format!("{}::same_name_relaunch_gets_its_own_assignment_row", module_path!().split_once("::").unwrap().1);
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", &test, "--nocapture"])
                 .env("PATH", cas.path())
                 .env(CHILD, "1")
@@ -9793,7 +9793,7 @@ mod tests {
         use rmcp::handler::server::wrapper::Parameters;
         use std::io::Read;
         use std::path::Path;
-        use std::process::Command;
+        use crate::bounded_process::Command;
         use std::sync::{Arc, Mutex};
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};

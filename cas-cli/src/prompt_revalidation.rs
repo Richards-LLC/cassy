@@ -2048,7 +2048,7 @@ mod tests {
     }
 
     use chrono::{TimeZone, Utc};
-    use std::process::Command;
+    use crate::bounded_process::Command;
 
     fn git(repo: &std::path::Path, args: &[&str]) -> String {
         let output = Command::new("git")
@@ -2380,7 +2380,7 @@ mod tests {
             repo.path(),
             &["merge", "--no-ff", "factory/test-worker", "-m", "merge"],
         );
-        let conflict = std::process::Command::new("git")
+        let conflict = crate::bounded_process::Command::new("git")
             .args(["merge", "--no-ff", "factory/other"])
             .current_dir(repo.path())
             .status()

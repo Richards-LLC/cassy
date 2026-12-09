@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Cli integration suites, linked once.
 //! Run with nextest for one-process-per-test environment/cwd isolation.
 

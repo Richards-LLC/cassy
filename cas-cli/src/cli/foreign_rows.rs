@@ -913,7 +913,7 @@ fn classify_session_cwd(cwd: &str, cas_root: &Path, current_project: &str) -> Pr
         return ProvenanceState::Unknown;
     };
     let Ok(found) = crate::store::find_cas_root_ignoring_env(&cwd) else {
-        let top = std::process::Command::new("git")
+        let top = crate::bounded_process::Command::new("git")
             .arg("-C")
             .arg(&cwd)
             .args(["rev-parse", "--show-toplevel"])

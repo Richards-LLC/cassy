@@ -16,7 +16,7 @@ const BRANCH: &str = "factory/recovered-worker";
 const OLD_BRANCH: &str = "factory/dead-worker";
 
 fn git(repo: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .args(args)
         .current_dir(repo)
         .env("GIT_AUTHOR_NAME", "CAS Test")
@@ -341,7 +341,7 @@ async fn shared_lane_red_green_close_checks_pushed_tip_cas_2bec() {
         std::fs::write(&hook, "#!/bin/sh\ngit cat-file -e HEAD:fix.txt\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let refused = std::process::Command::new("git")
+        let refused = crate::bounded_process::Command::new("git")
             .args(["push", "origin", BRANCH])
             .current_dir(&f.worker_path)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -557,7 +557,7 @@ esac
     std::fs::write(root.join("ci_download.py"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_download.py"))).unwrap();
     std::fs::write(root.join("ci_rust_inputs.py"), include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci_rust_inputs.py"))).unwrap();
     let lane_path = root.join("lane.json");
-    let output = std::process::Command::new("python3")
+    let output = crate::bounded_process::Command::new("python3")
         .arg(producer)
         .args(["lane", "--phase", "plan", "--base-sha", &f.predecessor, "--out"])
         .arg(&lane_path)

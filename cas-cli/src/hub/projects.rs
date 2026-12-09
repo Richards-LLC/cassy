@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::{Context, Result, bail, ensure};
 use cas_store::{KnownRepo, KnownRepoStore};

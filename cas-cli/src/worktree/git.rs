@@ -4,7 +4,7 @@
 //! It's independent of Cassy storage - purely git operations.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 use thiserror::Error;
 

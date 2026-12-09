@@ -2,7 +2,7 @@ use crate::mcp::tools::core::imports::*;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 mod epic_ci;
@@ -2602,7 +2602,7 @@ impl CasCore {
             return Ok(None);
         }
         let expected = local.unwrap_or_else(|| "0".repeat(40));
-        let output = std::process::Command::new("git")
+        let output = crate::bounded_process::Command::new("git")
             .args(["update-ref", &format!("refs/heads/{branch}"), &pushed, &expected])
             .current_dir(repo)
             .output()
@@ -2645,7 +2645,7 @@ impl CasCore {
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let output = std::process::Command::new("git").args(args).current_dir(dir).output()
+    let output = crate::bounded_process::Command::new("git").args(args).current_dir(dir).output()
         .map_err(|error| format!("git {}: {error}", args.join(" ")))?;
     if output.status.success() {
         Ok(())
@@ -6886,7 +6886,7 @@ mod tests {
     ) -> (TempDir, String, String) {
         let temp = TempDir::new().unwrap();
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(temp.path())
                 .args([
                     "-c",
@@ -7143,7 +7143,7 @@ mod tests {
         let mut env = crate::test_support::TestEnvGuard::new();
         let (repo, _, _) = delivery_ci_fixture(false, None);
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(repo.path())
                 .args(["-c", "user.name=CI fixture", "-c", "user.email=ci@example.test"])
                 .args(args).output().unwrap();
@@ -7212,7 +7212,7 @@ mod tests {
         let mut env = crate::test_support::TestEnvGuard::new();
         let (repo, _, _) = delivery_ci_fixture(false, None);
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(repo.path())
                 .args(["-c", "user.name=CI fixture", "-c", "user.email=ci@example.test"])
                 .args(args).output().unwrap();
@@ -7381,7 +7381,7 @@ mod tests {
         let mut env = crate::test_support::TestEnvGuard::new();
         let (repo, _, _) = delivery_ci_fixture(false, None);
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(repo.path())
                 .args(["-c", "user.name=CI fixture", "-c", "user.email=ci@example.test"])
                 .args(args).output().unwrap();
@@ -7512,7 +7512,7 @@ mod tests {
             ],
         ] {
             assert!(
-                std::process::Command::new("git")
+                crate::bounded_process::Command::new("git")
                     .current_dir(repo.path())
                     .args(args)
                     .status()
@@ -7614,7 +7614,7 @@ mod tests {
             ],
         ] {
             assert!(
-                std::process::Command::new("git")
+                crate::bounded_process::Command::new("git")
                     .current_dir(repo.path())
                     .args(args)
                     .status()
@@ -7739,7 +7739,7 @@ mod tests {
         let _env = crate::test_support::TestEnvGuard::new();
         let (repo, original_code, _) = delivery_ci_fixture(true, Some("success"));
         let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(repo.path())
                 .args([
                     "-c",
@@ -8724,7 +8724,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let repo = temp.path();
         let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").current_dir(repo)
+            let out = crate::bounded_process::Command::new("git").current_dir(repo)
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"]).args(args).output().unwrap();
             assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         };
@@ -8823,7 +8823,7 @@ mod stale_checkout_receipt_tests {
     #[test]
     fn a_recorded_stale_checkout_lands_in_the_receipt_text() {
         let temp = TempDir::new().unwrap();
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["init", "-q"])
             .current_dir(temp.path())
             .output()
@@ -8872,7 +8872,7 @@ mod cas_6b42_peer_delivery_tests {
     use crate::mcp::CasCore;
     use cas_types::{Agent, AgentRole, Task, TaskStatus, TaskType, WorkTarget};
     use std::path::Path;
-    use std::process::Command;
+    use crate::bounded_process::Command;
     use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

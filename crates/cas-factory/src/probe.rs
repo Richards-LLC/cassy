@@ -43,6 +43,7 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 /// so a wedged binary must not be able to stall every subsequent spawn
 /// attempt indefinitely. As of cas-1c3a this is the sole Codex binary probe
 /// used for harness fallback; the CLI preflight deliberately defers to it.
+#[cfg_attr(not(test), allow(clippy::disallowed_methods, reason = "staged process migration: docs/qa/process-spawn-allowlist.toml"))]
 pub fn codex_binary_present() -> bool {
     codex_binary_present_with(|| {
         Command::new("codex")

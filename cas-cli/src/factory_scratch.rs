@@ -437,7 +437,7 @@ mod tests {
             env.remove(name);
         }
         let outer = tempfile::tempdir().unwrap();
-        let status = std::process::Command::new("git").args(["init", "-q"])
+        let status = crate::bounded_process::Command::new("git").args(["init", "-q"])
             .arg(outer.path()).status().unwrap();
         assert!(status.success());
         let (cas, worktree) = managed(outer.path(), Some("[factory]\n"));
@@ -459,7 +459,7 @@ mod tests {
             assert!(!canonical.starts_with(outer.path().canonicalize().unwrap()));
             assert!(canonical.ancestors().all(|ancestor| !ancestor.join(".git").exists()), "{canonical:?}");
             let fixture = tempfile::tempdir_in(&temporary).unwrap();
-            let discovery = std::process::Command::new("git")
+            let discovery = crate::bounded_process::Command::new("git")
                 .args(["rev-parse", "--show-toplevel"])
                 .current_dir(fixture.path())
                 .env("GIT_CEILING_DIRECTORIES", &canonical)
@@ -479,7 +479,7 @@ mod tests {
             if git_file {
                 std::fs::write(repository.join(".git"), format!("gitdir: {}\n", outer.path().join(".git").display())).unwrap();
             } else {
-                assert!(std::process::Command::new("git").args(["init", "-q"]).arg(&repository).status().unwrap().success());
+                assert!(crate::bounded_process::Command::new("git").args(["init", "-q"]).arg(&repository).status().unwrap().success());
             }
             let ceiling = repository.join("ceiling");
             let scratch = ceiling.join("scratch");

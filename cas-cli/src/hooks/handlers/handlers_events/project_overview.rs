@@ -177,7 +177,7 @@ pub fn watch_targets(repo_root: &Path) -> WatchTargets {
         .and_then(|content| config_section(&content));
     let overview = std::fs::read_to_string(repo_root.join(DOC_PATH)).ok();
     resolve_watch_targets(config, overview.as_deref(), || {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(["ls-files", "-z"])
             .current_dir(repo_root)
             .output()
@@ -282,7 +282,7 @@ fn pending_path(repo_root: &Path) -> PathBuf {
 
 /// `git rev-parse HEAD` — returns the current commit hash.
 fn head_commit(repo_root: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
+    let out = crate::bounded_process::Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(repo_root)
         .output()
@@ -300,7 +300,7 @@ fn diff_tree_changes(
     repo_root: &Path,
     commit: &str,
 ) -> Option<Vec<ProjectOverviewChange>> {
-    let out = std::process::Command::new("git")
+    let out = crate::bounded_process::Command::new("git")
         .args([
             "diff-tree",
             "--name-status",
@@ -315,7 +315,7 @@ fn diff_tree_changes(
 
     if !out.status.success() {
         // Fall back for the initial commit (no parent).
-        let out = std::process::Command::new("git")
+        let out = crate::bounded_process::Command::new("git")
             .args([
                 "diff-tree",
                 "--name-status",
@@ -698,7 +698,7 @@ fn changes_for_path_since(
     path: &str,
     since: &str,
 ) -> Vec<ProjectOverviewChange> {
-    let Ok(out) = std::process::Command::new("git")
+    let Ok(out) = crate::bounded_process::Command::new("git")
         .args([
             "log",
             since,
@@ -749,7 +749,7 @@ fn structural_changes_since(
     repo_root: &Path,
     since: &str,
 ) -> Option<Vec<ProjectOverviewChange>> {
-    let out = std::process::Command::new("git")
+    let out = crate::bounded_process::Command::new("git")
         .args([
             "log",
             "--diff-filter=ADR",
@@ -1235,7 +1235,7 @@ watch_dirs = ["**", "web/src"]
     // --- end-to-end: detect_structural_changes on a real git repo --------
 
     fn run_git(repo: &Path, args: &[&str]) -> bool {
-        std::process::Command::new("git")
+        crate::bounded_process::Command::new("git")
             .args(args)
             .current_dir(repo)
             .env("GIT_AUTHOR_NAME", "test")

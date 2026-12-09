@@ -204,7 +204,7 @@ fn symbol_is_distinctive(symbol: &str) -> bool {
 }
 
 fn git_stdout(repo: &Path, args: &[&str]) -> Result<String, String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -436,7 +436,7 @@ fn reverted_open(tasks: &[Task], commits: &[CommitRecord]) -> Vec<DeliveredOpen>
 type TreeEntries = std::collections::HashMap<Vec<u8>, (String, String)>;
 
 fn git_output(repo: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(args)
@@ -671,7 +671,7 @@ fn scan_with_visibility(
 fn default_ref(repo: &Path) -> Result<String, String> {
     let branch = crate::mcp::tools::core::task::repo_context::resolve_default_branch(repo)?;
     let remote = format!("refs/remotes/origin/{branch}");
-    let has_remote = std::process::Command::new("git")
+    let has_remote = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args(["rev-parse", "--verify", "--quiet", &remote])
@@ -686,7 +686,7 @@ fn read_commits(
     reference: &str,
     since: DateTime<Utc>,
 ) -> Result<Vec<CommitRecord>, String> {
-    let output = std::process::Command::new("git")
+    let output = crate::bounded_process::Command::new("git")
         .arg("-C")
         .arg(repo)
         .args([

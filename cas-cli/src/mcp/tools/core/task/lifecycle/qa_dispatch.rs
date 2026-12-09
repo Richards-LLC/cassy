@@ -9,7 +9,7 @@ use crate::qa_pass::QA_PASS_LABEL;
 use cas_types::QaPass;
 
 fn is_ancestor(repo: &Path, commit: &str, target: &str) -> bool {
-    std::process::Command::new("git")
+    crate::bounded_process::Command::new("git")
         .args(["merge-base", "--is-ancestor", commit, target])
         .current_dir(repo)
         .stdout(std::process::Stdio::null())

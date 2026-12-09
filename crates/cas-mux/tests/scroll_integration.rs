@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 //! Integration tests for smooth scrolling functionality.
 //!
 //! These tests validate:

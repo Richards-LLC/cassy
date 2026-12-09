@@ -6,7 +6,7 @@
 //! soundwave.
 
 use std::io;
-use std::process::Command;
+use crate::bounded_process::Command;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;

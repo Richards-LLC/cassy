@@ -220,7 +220,7 @@ pub(super) fn cleanup(
             record.disposition = CacheDisposition::OwnershipChanged;
             continue;
         }
-        let result = std::process::Command::new("git")
+        let result = crate::bounded_process::Command::new("git")
             .current_dir(cas_root.parent().unwrap())
             .args(["worktree", "remove"])
             .arg(&record.worktree)
@@ -412,7 +412,7 @@ mod tests {
         fs::write(preview.join("source.rs"), "reader edits must survive").unwrap();
         // Preserve the reader's pending Git diff across the attempted cleanup.
         let pending_edit = || {
-            let output = std::process::Command::new("git")
+            let output = crate::bounded_process::Command::new("git")
                 .current_dir(&preview)
                 .args(["diff", "--exit-code"])
                 .output()

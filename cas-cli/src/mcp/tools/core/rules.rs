@@ -2008,7 +2008,7 @@ mod tests {
     /// A Git checkout whose code and test cite `id` under two recorded scopes.
     fn cited_rule(core: &CasCore, root: &std::path::Path, id: &str) {
         let git = |args: &[&str]| {
-            let status = std::process::Command::new("git").current_dir(root).args(args).status();
+            let status = crate::bounded_process::Command::new("git").current_dir(root).args(args).status();
             assert!(status.unwrap().success(), "git {args:?}");
         };
         git(&["init", "-q"]);

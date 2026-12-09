@@ -8,7 +8,7 @@
 //! Eligibility is measured from the delivered diff, never declared.
 
 use std::path::Path;
-use std::process::Command;
+use crate::bounded_process::Command;
 use std::time::Duration;
 
 use cas_types::{Task, TaskType};

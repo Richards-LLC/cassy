@@ -71,11 +71,18 @@
       "detail": "worker_status, the wake gate and is-wedged do not parse agy's brain/<conversationId>/.system_generated/logs/transcript.jsonl steps, so an agy pane reports no turn state. peer_transcript alone resolves that file (session-to-conversation record kept by the hooks; fixture test only, not read from a live supervisor). Owner: cas-d200."
     },
     {
-      "id": "user_prompt_submit_and_interrupt",
+      "id": "turn_start_message_delivery",
       "required": false,
-      "status": "not_covered",
-      "evidence_refs": ["live-hook-payloads"],
-      "detail": "No UserPromptSubmit-equivalent hook is installed (agy's PreInvocation hook is unmeasured) and no live run shows backend/agy.rs's Esc cancelling an agy turn before an urgent message. Owner: cas-ef31."
+      "status": "pass",
+      "evidence_refs": ["live-pre-invocation-probe", "agy-hook-unit-tests"],
+      "detail": "agy's PreInvocation hook fires before every model call (3 tool calls gave 5 invocations, invocationNum 0..4, reset to 0 at each prompt) and a reply {\"injectSteps\":[{\"systemMessage\":...}]} lands in the transcript as a system message. The model obeyed it 3/3 when injected at invocationNum 0 (turn start) and ignored it 5/5 when injected after a tool result (it called the text injected tool-output data), so Cassy installs PreInvocation as `cas hook UserPromptSubmit` acting on invocationNum 0 only: queued mail reaches an agy worker at the start of its next turn, not mid-turn. A crash, garbage reply or hang under a 3 s timeout let the turn proceed unharmed, so the hook needs no fail-closed wrapper, only an explicit timeout. PostToolUse no longer drains mail for agy, which renders no PostToolUse context. The context returned by an MCP tool result (server_handler.rs) was not measured for agy."
+    },
+    {
+      "id": "urgent_esc_interrupt_and_inject",
+      "required": false,
+      "status": "pass",
+      "evidence_refs": ["live-urgent-esc-interrupt", "agy-esc-cancel-unit-test"],
+      "detail": "On a busy agy TUI (15 sleeps of 3 s) Esc (0x1b) ended the running step (Step was canceled; 4 and 3 of 15 sleeps ran) and the next bracketed-paste message plus Enter was read as a new turn and answered in about 4 s, 2 of 2 runs. Control: the same message without Esc waited about 60 s for the whole turn to finish. Esc was written as raw bytes to a pty (the bytes Pane::break_turn writes); the production Mux and daemon urgent path was not driven. Owner of that run: cas-576c."
     }
   ],
   "evidence": [
@@ -108,6 +115,30 @@
       "kind": "live_test",
       "reference": "artifacts:.../cas-82ca/live/fail-closed-wrapper.log",
       "summary": "Live agy 1.5.26 with the generated PreToolUse wrapper as the only hook: cas missing from PATH and cas hung under a 1 s watchdog each printed the Cassy guard deny, agy refused the call and the marker file was not created; hooks.json timeout measured in seconds."
+    },
+    {
+      "id": "live-pre-invocation-probe",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-ef31/live/runs",
+      "summary": "agy 1.5.26 through the home gateway with recording PreInvocation hooks (r1-baseline, t1-two-turns, C1-C3 turn-start injection obeyed 3/3, A1-A3 and B1-B2 mid-turn injection ignored 5/5, bad-exit1, bad-garbage, bad-hang): events.tsv, answer.txt and transcripts per run."
+    },
+    {
+      "id": "live-urgent-esc-interrupt",
+      "kind": "live_test",
+      "reference": "artifacts:.../cas-ef31/live/runs",
+      "summary": "TUI under a pty (pty_drive.py): u3-esc and u5-esc cancel a 15-sleep turn with Esc and answer the pasted message in about 4 s; u4-noesc waits about 60 s."
+    },
+    {
+      "id": "agy-hook-unit-tests",
+      "kind": "unit_test",
+      "reference": "cas-cli/src/cli/hook/agy_adapter.rs::a_pre_invocation_hook_delivers_mail_only_at_the_first_model_call_of_a_turn",
+      "summary": "PreInvocation payloads are lifted into UserPromptSubmit and answered with injectSteps only at invocationNum 0; crates/cas-pty/src/agy_config.rs tests pin the installed entry and its timeout; factory_inbox_surfacing.rs::agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31 keeps queued mail for the turn-start hook."
+    },
+    {
+      "id": "agy-esc-cancel-unit-test",
+      "kind": "unit_test",
+      "reference": "crates/cas-mux/src/harness.rs::turn_cancel_bytes_are_harness_aware",
+      "summary": "Pins agy's cancel payload to Esc (0x1b), the byte the live runs sent."
     },
     {
       "id": "agy-config-unit-tests",

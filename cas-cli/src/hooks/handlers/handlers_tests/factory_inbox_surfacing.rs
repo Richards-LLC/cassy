@@ -609,6 +609,40 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
     assert_receipted_for_every_alias(&store, &[WORKER.into()]);
 }
 
+/// cas-ef31: agy renders no PostToolUse context, so a tool boundary must leave
+/// mail queued for the turn-start hook instead of receipting it unseen.
+#[test]
+fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
+    let mut env = TestEnvGuard::new();
+    worker_env(&mut env);
+    env.set("CAS_HOOK_HARNESS", "agy");
+    let temp = TempDir::new().unwrap();
+    let store = store_at(&temp);
+    store
+        .enqueue_with_session("supervisor", WORKER, "mail for the next turn", SESSION)
+        .unwrap();
+    let mut hook = input("worker");
+    hook.hook_event_name = "PostToolUse".into();
+    hook.tool_name = Some("Read".into());
+    let transcript = temp.path().join("session.jsonl");
+    std::fs::write(
+        &transcript,
+        r#"{"type":"user","promptId":"p","message":{"content":"continue"}}"#,
+    )
+    .unwrap();
+    hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
+    let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    assert!(output.hook_specific_output.is_none(), "{output:?}");
+    let at_turn_start = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
+        Some(temp.path()),
+        &input("worker"),
+    );
+    assert!(
+        at_turn_start.is_some_and(|text| text.contains("mail for the next turn")),
+        "the turn-start hook must still find the mail"
+    );
+}
+
 /// Exact 2.1.265 headless payload shape captured during the live investigation.
 #[test]
 fn captured_265_prompt_payload_reaches_handler_and_records_turn() {

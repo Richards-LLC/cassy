@@ -228,6 +228,14 @@ fn normalize_native_factory_session(input: &mut HookInput) {
     }
 }
 
+/// True when this hook runs for an agy pane. agy shows the model a hook's
+/// context only for its turn-start (PreInvocation) and SessionStart replies,
+/// so mail drained at an agy PostToolUse would be receipted and never seen.
+pub(crate) fn is_agy_hook() -> bool {
+    cas_core::env_overlay::var("CAS_HOOK_HARNESS")
+        .is_ok_and(|harness| harness.eq_ignore_ascii_case("agy"))
+}
+
 #[cfg(test)]
 mod internal_llm_tests {
     use super::*;

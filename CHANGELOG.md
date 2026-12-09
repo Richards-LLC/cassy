@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.88.2] - 2026-12-09
+
+### Fixed — Process spawn accounting
+
+- **Count CLI launches outside bounded probes** — Synchronous and asynchronous command builders count successful process launches through one watchdog path, including direct Git, GitHub, factory, daemon and hub commands. A Clippy constructor ban guards the CLI migration; supporting-crate launch sites remain explicitly listed for the next stage. Spawn budgets are unchanged.
+
+- **Count worker and supervisor PTY relaunches** — The CLI registers its existing watchdog counter with the shared PTY launch seam. Every successful portable-pty spawn increments it once, including launches through the mux; constructor and spawn-method lints prevent bypasses.
+
+### Fixed — Factory
+
+- **An Antigravity supervisor launched without a model override gets the Neon default** — Was: `cas factory --supervisor-cli agy` (and Commander's New session → Antigravity) started the supervisor with `--model claude-opus-5-5`, the Claude supervisor lane's model, because the harness-switch repair skipped Antigravity. Now: a model inherited from another harness's lane is replaced by the selected harness's default for every harness, so the supervisor starts on `gemini-4-neon-xhigh`; a model you set explicitly is still kept.
+- **`worker_status` shows STALLED for an agy worker stuck in an old turn** — Was: an agy worker with a long-open turn, no progress and a live heartbeat read "between turns", hiding the stall. Now: agy counts as a turn-observable harness, so the same worker reads STALLED like Claude, Codex and Grok workers.
+
 ## [4.88.1] - 2026-12-09
 
 ### Fixed — Factory

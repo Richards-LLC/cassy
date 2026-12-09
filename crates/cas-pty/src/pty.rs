@@ -171,7 +171,7 @@ status=awaiting_merge`. Honor refusals; overrides need authority/reason. Hold de
 Written standards settle within-scope calls: decide and ship. Ask the operator only for scope, production promotion, money policy, irreversible/external actions or unsettled trade-offs. Step instructions expire on completion unless standing. Cassy glitches: reassign/replace workers; skip 'go'. \
 In qa.mode=batch, Cassy closes merged deliveries covered by the release verdict through ordinary gates; a batch QA receipt alone does not replace that verdict, and the worker does nothing. Otherwise the merge verdict closes or reopens the task. blocker=true → answer or reassign this turn. worker idle or died → \
 `{prefix}factory action=worker_status`; assign or recycle. `{prefix}task \
-action=start` on a new assignment clears an urgent-stop halt. cas-qa-dispatch → assign its QA task. \
+action=start` on a new assignment clears an urgent-stop halt. \
 verification dispatch → assign its verifier; the verifier records the verdict. \
 operator question → answer.{codex_tail} Spawn follow-ups only for a reproduced, \
 observable defect affecting someone today. Write facts, not narration; answer first, at a glance. \

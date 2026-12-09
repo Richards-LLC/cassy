@@ -1007,38 +1007,11 @@ fn handle_pre_tool_use_checked(
         }
     }
 
-    // ========================================================================
-    // INDEPENDENT QA MERGE GUARD (cas-619f)
-    //
-    // Raw `git merge factory/<worker>` is the documented supervisor merge
-    // path, so the "a user-facing delivery cannot merge without an
-    // independent QA pass" rule has to hold here, not only in
-    // `worktree_merge`. Denies only when a parked, QA-bound delivery's
-    // current tip lacks a passed or waived round; everything else is
-    // untouched, and unreadable state fails open to the close backstop.
-    // ========================================================================
-    // gate[H-24 pre-tool]: Independent QA merge (supervisor)
-    if tool_name == "Bash"
-        && crate::harness_policy::is_supervisor(input)
-        && let Some(root) = cas_root
-        && let Some(cmd) = input
-            .tool_input
-            .as_ref()
-            .and_then(|ti| ti.get("command").and_then(|v| v.as_str()))
-        && let Some(refusal) =
-            crate::qa_pass::supervisor_merge_refusal(root, std::path::Path::new(&input.cwd), cmd)
-        && let Some(denial) = refuse(input, Some(root), crate::gates::tag("H-24", refusal), warnings)
-    {
-        return Ok(denial);
-    }
-
     // cas-2ee2 (GH #1023): a pull request merged on GitHub skips both Cassy
     // merge paths, and any agent holding a `gh` token can do it, so the raw
-    // GitHub merge check applies to every role. (The supervisor already got
-    // it through `supervisor_merge_refusal` above.)
-    // gate[H-25 pre-tool]: GitHub raw merge QA (non-supervisor)
+    // GitHub merge check (PR head CI, production receipt) applies to every role.
+    // gate[H-25 pre-tool]: GitHub raw merge (PR CI and production receipt)
     if tool_name == "Bash"
-        && !crate::harness_policy::is_supervisor(input)
         && let Some(root) = cas_root
         && let Some(cmd) = input
             .tool_input
@@ -1260,7 +1233,7 @@ fn handle_pre_tool_use_checked(
                     && let Some(assignment) = literal_task_artifact_assignment(&mut stores, input, &artifact_paths)
                 {
                     reason.push_str(&format!(
-                        " For this task's artifacts, use `{assignment}` instead of the lookup and write under `\"$ARTIFACT_DIR\"`."
+                        " Use `{assignment}` and write under `\"$ARTIFACT_DIR\"`."
                     ));
                 }
                 let reason = crate::gates::tag("H-29", reason);
@@ -8002,7 +7975,9 @@ fn log_write_root_uses(cas_root: &Path, input: &HookInput, uses: &[WriteRootUse]
     }
 }
 
-/// Name the operator remedy even before any write roots have been configured.
+/// The workspace contract refusal: two lines, what was refused and the write
+/// roots this agent may use (operator roots and task grants included). The
+/// gate code rides the caller's `gates::tag`.
 fn factory_workspace_contract_denial_with_roots(
     input: &HookInput,
     violation: &FactoryWriteViolation,
@@ -8012,27 +7987,57 @@ fn factory_workspace_contract_denial_with_roots(
     policy: &super::write_roots::WritePolicy,
     task_ids: &std::collections::HashSet<String>,
 ) -> String {
-    let denial = factory_workspace_contract_denial(
-        input,
-        violation,
-        configured_artifacts_root,
-        configured_scratch_root,
-        worktree_root,
-    );
-    let artifacts = crate::config::resolved_factory_artifacts_root(configured_artifacts_root);
-    let canonical_artifacts = canonicalize_for_containment(&artifacts)
-        .map(|path| format!("`{}`", path.display()))
-        .unwrap_or_else(|| "unresolved".to_string());
-    let measured = format!(" Artifact root: configured `{}`; canonical {canonical_artifacts}.", artifacts.display());
-    let roots = policy.describe(task_ids);
-    let roots = if roots.is_empty() {
-        String::new()
-    } else {
-        format!(" Operator write roots in effect: {}.", roots.join("; "))
+    let worktree = worktree_root
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from(&input.cwd));
+    let (evaluated, resolved, rule) =
+        (&violation.evaluated_path, violation.resolved_path.display(), violation.matched_rule);
+    let refused = match rule {
+        "Codex hook input omits workdir" => format!(
+            "relative redirection `{evaluated}` (the Codex hook input omits workdir; use an absolute in-worktree path)"
+        ),
+        "an unresolved shell payload" => "a shell command whose filesystem effects cannot be resolved (an unresolved shell payload; for gh issue or PR text, pass a literal `--body-file <path>`)".to_string(),
+        "a write with an unresolved effective working directory"
+        | "a link with an unresolved effective working directory"
+        | "an unresolved shell executable"
+        | "an unresolved shell write target"
+        | "an unresolved arithmetic operand"
+        | "a shell command without a resolvable payload"
+        | "a shell payload beyond the resolution limit"
+        | "an unmatched shell scope" => format!(
+            "a shell command whose filesystem effects cannot be resolved ({rule}; use literal directory operands and a literal, bounded payload)"
+        ),
+        "unresolved shell variable" => {
+            let suffix = evaluated.split_once('$').map(|(_, rest)| rest).unwrap_or("");
+            let variable = if suffix.starts_with('$') {
+                "$$".to_string()
+            } else {
+                let name: String = suffix.trim_start_matches('{').chars()
+                    .take_while(|ch| *ch == '_' || ch.is_ascii_alphanumeric()).collect();
+                format!("${name}")
+            };
+            format!("`{evaluated}` (unexpanded `{variable}`; start from a literal allowed root or bind it with a simple earlier assignment)")
+        }
+        _ if rule.starts_with("link") || rule.starts_with("a path through") => format!(
+            "`{evaluated}` -> `{resolved}` ({rule}; a write is judged where it lands, and a link may not point at, into or above a Cassy policy path)"
+        ),
+        _ if rule.starts_with("deletion") => format!("deleting `{resolved}` ({rule})"),
+        "none" => format!("`{resolved}`"),
+        _ => format!("`{resolved}` ({rule})"),
     };
-    format!(
-        "{denial}{measured}{roots} Only the operator can add directories to `factory.write_roots` in the project's `.cas/config.toml`, or in `~/.cas/config.toml` for every project (`cas config set factory.write_roots`), or add task grants."
-    )
+    let artifacts = crate::config::resolved_factory_artifacts_root(configured_artifacts_root);
+    let mut roots = vec![
+        format!("worktree `{}`", worktree.display()),
+        format!("`{}/<task-id>/`", artifacts.display()),
+    ];
+    roots.extend(
+        configured_scratch_root
+            .filter(|root| !root.trim().is_empty())
+            .map(|root| format!("scratch `{root}/`")),
+    );
+    roots.push(format!("session scratchpad `/{}`", harness_session_scratchpad_pattern(&input.session_id).join("/")));
+    roots.extend(policy.describe(task_ids).into_iter().map(|root| format!("operator root {root}")));
+    format!("{WORKSPACE_CONTRACT_DENIAL}: refused {refused}.\nAllowed write roots: {}.", roots.join("; "))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8248,85 +8253,14 @@ fn factory_workspace_contract_denial(
     configured_scratch_root: Option<&str>,
     worktree_root: Option<&std::path::Path>,
 ) -> String {
-    if violation.matched_rule == "Codex hook input omits workdir" {
-        return format!(
-            "{WORKSPACE_CONTRACT_DENIAL}: cannot resolve relative redirection `{}` because the Codex hook input omits workdir. Use an absolute in-worktree path.",
-            violation.evaluated_path,
-        );
-    }
-    let artifacts = crate::config::resolved_factory_artifacts_root(configured_artifacts_root)
-        .display()
-        .to_string();
-    let scratch = configured_scratch_root
-        .filter(|root| !root.trim().is_empty())
-        .map(|root| format!(" or `{root}/...` for ephemeral scratch output"))
-        .unwrap_or_default();
-    let worktree = worktree_root
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| std::path::PathBuf::from(&input.cwd));
-    if violation.matched_rule == "an unresolved shell payload" {
-        return format!(
-            "{WORKSPACE_CONTRACT_DENIAL}: cannot resolve shell filesystem effects (an unresolved shell payload). For gh issue or PR text, save a literal body file under your configured scratch root or assigned worktree and pass `--body-file <path>`. Assigned worktree: `{}`.",
-            worktree.display(),
-        );
-    }
-    if matches!(violation.matched_rule,
-        "a write with an unresolved effective working directory"
-        | "a link with an unresolved effective working directory"
-        | "an unresolved shell payload"
-        | "an unresolved shell executable"
-        | "an unresolved shell write target"
-        | "an unresolved arithmetic operand"
-        | "a shell command without a resolvable payload"
-        | "a shell payload beyond the resolution limit"
-        | "an unmatched shell scope") {
-        return format!(
-            "{WORKSPACE_CONTRACT_DENIAL}: cannot resolve shell filesystem effects ({}). Use literal directory operands and a literal, bounded shell payload so every write can be checked against its effective directory. Assigned worktree: `{}`.",
-            violation.matched_rule, worktree.display(),
-        );
-    }
-    if violation.matched_rule == "unresolved shell variable" {
-        let suffix = violation.evaluated_path.split_once('$').map(|(_, rest)| rest).unwrap_or("");
-        let variable = if suffix.starts_with('$') {
-            "$$".to_string()
-        } else {
-            let name: String = suffix.trim_start_matches('{').chars()
-                .take_while(|ch| *ch == '_' || ch.is_ascii_alphanumeric()).collect();
-            format!("${name}")
-        };
-        return format!(
-            "{WORKSPACE_CONTRACT_DENIAL}: cannot establish the write root because of unexpanded shell variable `{variable}` in `{}`. Use a literal sanctioned root before the variable suffix, or bind the variable with a simple earlier assignment. Assigned worktree: `{}`.",
-            violation.evaluated_path, worktree.display(),
-        );
-    }
-    if violation.matched_rule.starts_with("link") || violation.matched_rule.starts_with("a path through") {
-        return format!(
-            "{WORKSPACE_CONTRACT_DENIAL}: {} (`{}` resolves to `{}`). A write is judged where it lands: a link may not point at, into or above a Cassy policy path (`.cas/config.toml`, `.cas/config.yaml`, `.cas/operator/`), a hard link is a write to the file it shares, and a write through a link the same command creates must land in your worktree, under `{}/<task-id>/`{} or in an operator write root. Use literal link operands. Assigned worktree: `{}`.",
-            violation.matched_rule,
-            violation.evaluated_path,
-            violation.resolved_path.display(),
-            artifacts,
-            scratch,
-            worktree.display(),
-        );
-    }
-    if violation.matched_rule.starts_with("deletion") {
-        return format!(
-            "{WORKSPACE_CONTRACT_DENIAL}: deletion refused ({}): {}. Assigned worktree: `{}`. Deleting is allowed inside your worktree, under `{}/<task-id>/`{}, and for stale Cassy runtime files (sockets, locks, pid and session files) under ~/.cas. $HOME, /, /tmp, the repository and your worktree root are never deleted.",
-            violation.matched_rule,
-            violation.resolved_path.display(),
-            worktree.display(),
-            artifacts,
-            scratch,
-        );
-    }
-    let scratchpad = harness_session_scratchpad_pattern(&input.session_id).join("/");
-    format!(
-        "{WORKSPACE_CONTRACT_DENIAL}: file creation outside the assigned worktree, durable artifacts root, configured scratch root, or harness exceptions is blocked: {}. Assigned worktree: `{}`. Use your worktree, `{}/<task-id>/` for durable proof{}; this session's harness scratchpad `/{scratchpad}` (also `/private/{scratchpad}`) is sanctioned for ephemeral notes.",
-        violation.resolved_path.display(),
-        worktree.display(),
-        artifacts,
-        scratch,
+    factory_workspace_contract_denial_with_roots(
+        input,
+        violation,
+        configured_artifacts_root,
+        configured_scratch_root,
+        worktree_root,
+        &super::write_roots::WritePolicy::default(),
+        &std::collections::HashSet::new(),
     )
 }
 
@@ -8726,9 +8660,8 @@ mod workspace_contract_tests {
         };
         let denied = run(&input);
         assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny", "{denied}");
-        assert!(denied.to_string().contains("factory.write_roots"),
-            "an unconfigured refusal must name the operator's remedy: {denied}");
-        assert!(denied.to_string().contains("project's `.cas/config.toml`"), "{denied}");
+        let reason = denied["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+        assert_eq!(crate::gates::codes_in(reason), ["H-29"], "{denied}");
 
         std::fs::write(cas_root.join("config.toml"), roots).unwrap();
         let admitted = run(&input);
@@ -8923,7 +8856,6 @@ mod workspace_contract_tests {
             "/home/u/.local/bin/cas config set factory.supervisor_only_mcp ''",
             "env -u CLAUDECODE cas config set factory.worker_credential_env GH_TOKEN",
             "bash -c 'cas config set qa.evidence_gate false'",
-            "setsid cas config set qa.independent_pass false",
             "cas config set release.claude_account_allowlist a@example.com",
             "cas config reset slack.transport",
         ] {
@@ -9290,6 +9222,13 @@ mod workspace_contract_tests {
                     denial.contains(&violation.resolved_path.display().to_string())
                         && denial.contains(&worktree.display().to_string()),
                     "{case}: the refusal names the path and the worker's own worktree: {denial}"
+                );
+                // cas-6eef: two short lines that name the allowed roots.
+                assert!(
+                    denial.lines().count() <= 2
+                        && denial.len() <= 700
+                        && denial.contains(artifacts.path().to_str().unwrap()),
+                    "{case}: two short lines naming the artifacts root: {denial}"
                 );
             }
         }
@@ -9911,8 +9850,9 @@ EOF
             let response = handle_pre_tool_use(&bash_input(&command, project.path()), Some(&root)).unwrap();
             let response = serde_json::to_value(response).unwrap();
             if command.contains("ambient") && !response["hookSpecificOutput"]["permissionDecisionReason"]
-                .as_str().unwrap_or("")
-                .contains("cannot resolve shell filesystem effects (an unresolved arithmetic operand)")
+                .as_str()
+                .is_some_and(|reason| crate::gates::codes_in(reason).contains(&"H-29")
+                    && reason.contains("an unresolved arithmetic operand"))
             {
                 failures.push(format!("arithmetic diagnostic {command}: {response}"));
             }
@@ -11382,7 +11322,8 @@ EOF
             }
             if command == r#"printf '%s\n' "$(cat"#
                 && !value["hookSpecificOutput"]["permissionDecisionReason"].as_str()
-                    .is_some_and(|reason| reason.contains("cannot resolve shell filesystem effects"))
+                    .is_some_and(|reason| crate::gates::codes_in(reason).contains(&"H-29")
+                        && reason.contains("an unresolved shell payload"))
             {
                 mismatches.push(format!("malformed substitution needs a resolution reason: {value}"));
             }
@@ -11655,6 +11596,11 @@ EOF
         assert_eq!(unresolved["permissionDecision"], "deny");
         let reason = unresolved["permissionDecisionReason"].as_str().unwrap();
         assert_eq!(crate::gates::codes_in(reason), ["H-29"]);
+        // cas-6eef: the code, the allowed roots and a short body.
+        assert!(
+            reason.contains(worktree.to_str().unwrap()) && reason.contains(artifacts.to_str().unwrap()) && reason.len() <= 1000,
+            "{reason}"
+        );
         let assignment = reason.split('`').find(|part| part.starts_with("ARTIFACT_DIR=")).unwrap();
         let retry = format!("{assignment}; mkdir -p \"$ARTIFACT_DIR/regional\"");
         assert_eq!(decide(&retry)["permissionDecision"], "allow");
@@ -12188,11 +12134,10 @@ EOF
             assert!(denial.contains(&outside.join("helper-audit.json").display().to_string()), "{denial}");
             denials.push(denial);
         }
-        // Paths are diagnostic data, not pinned human-facing wording. Check
-        // these only after both spellings and their escape controls have run.
+        // Both spellings and their escape controls have run; every refusal
+        // carries the gate code.
         for denial in denials {
-            assert!(denial.contains(&logical_root.display().to_string()), "{denial}");
-            assert!(denial.contains(&real_root.display().to_string()), "{denial}");
+            assert_eq!(crate::gates::codes_in(&denial), ["H-29"], "{denial}");
         }
     }
 

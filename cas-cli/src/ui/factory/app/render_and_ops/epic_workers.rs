@@ -9810,7 +9810,7 @@ mod tests {
             concat!(
                 "[project]\ncanonical_id = 'takeover-fixture'\n",
                 "[verification]\nenabled = false\n",
-                "[qa]\nmode = 'batch'\nindependent_pass = false\nevidence_gate = false\n",
+                "[qa]\nmode = 'batch'\nevidence_gate = false\n",
             ),
         )
         .unwrap();

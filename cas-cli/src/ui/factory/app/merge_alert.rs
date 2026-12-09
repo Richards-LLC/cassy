@@ -389,7 +389,7 @@ impl Retries {
                     worker: agent.name.clone(),
                     active_task: Some(cas_factory::ActiveLeaseSummary {
                         task_id: task.id.clone(), task_title: task.title.clone(),
-                        task_status: task.status, close_rejected_reason: None, pending_qa: None,
+                        task_status: task.status, close_rejected_reason: None,
                     }),
                 },
                 next_probe: now,

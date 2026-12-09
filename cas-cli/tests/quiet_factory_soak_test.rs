@@ -107,94 +107,6 @@ fn records(log: &Path, from: usize) -> Vec<String> {
         .collect()
 }
 
-/// Legacy Rust symbol to a readable path without the hash.
-fn demangle(symbol: &str) -> String {
-    let Some(mut rest) = symbol.strip_prefix("_ZN") else { return symbol.to_owned() };
-    let mut parts = Vec::new();
-    while let Some(digits) = rest.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0) {
-        let n: usize = rest[..digits].parse().unwrap();
-        if rest.len() < digits + n { break; }
-        let part = &rest[digits..digits + n];
-        rest = &rest[digits + n..];
-        if part.starts_with('h') && part.len() == 17 { continue; }
-        parts.push(part.replace("$LT$", "<").replace("$GT$", ">").replace("$u20$", " ").replace("..", "::").replace("$C$", ","));
-    }
-    parts.join("::")
-}
-
-/// Count syscalls by kind, path and the innermost Cassy frames.
-fn diag_stacks(text: &str) -> String {
-    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
-    let mut current: Option<(String, Vec<String>)> = None;
-    let flush = |current: &mut Option<(String, Vec<String>)>, counts: &mut BTreeMap<String, u64>| {
-        if let Some((head, frames)) = current.take() {
-            *counts.entry(format!("{head}\n        {}", frames.join("\n        "))).or_default() += 1;
-        }
-    };
-    for line in text.lines() {
-        if let Some(frame) = line.trim_start().strip_prefix("> ") {
-            if let Some((_, frames)) = current.as_mut()
-                && frames.len() < 14
-                && let Some(symbol) = frame.split_once('(').and_then(|(_, rest)| rest.split_once('+').map(|(sym, _)| sym))
-            {
-                let name = demangle(symbol);
-                if !name.starts_with("std::") && !name.starts_with("core::") && !name.starts_with("tokio::") && !name.starts_with("alloc::") {
-                    frames.push(name);
-                }
-            }
-            continue;
-        }
-        flush(&mut current, &mut counts);
-        let call = line.split_once(' ').map_or(line, |(_, rest)| rest);
-        let kind = call.split('(').next().unwrap_or_default().to_owned();
-        let file = if kind == "openat" { call.split('"').nth(1) } else { call.split_once('<').and_then(|(_, r)| r.split('>').next()) }.unwrap_or("?");
-        let file = Path::new(file).file_name().map_or(file.to_owned(), |n| n.to_string_lossy().into_owned());
-        current = Some((format!("{kind} {file}"), Vec::new()));
-    }
-    flush(&mut current, &mut counts);
-    let mut items: Vec<_> = counts.into_iter().collect();
-    items.sort_by(|a, b| b.1.cmp(&a.1));
-    items.into_iter().take(25).map(|(stack, count)| format!("{count:>6}  {stack}\n")).collect()
-}
-
-/// The first two stacks of each syscall kind and file, Cassy frames resolved
-/// with addr2line against the traced binary.
-fn diag_resolved(text: &str) -> String {
-    let binary = cas::test_paths::cas_binary();
-    let mut records: Vec<(String, Vec<String>)> = Vec::new();
-    for line in text.lines() {
-        if let Some(frame) = line.trim_start().strip_prefix("> ") {
-            if let Some((_, frames)) = records.last_mut() { frames.push(frame.to_owned()); }
-            continue;
-        }
-        let call = line.split_once(' ').map_or(line, |(_, rest)| rest);
-        let kind = call.split('(').next().unwrap_or_default().to_owned();
-        let file = if kind == "openat" { call.split('"').nth(1) } else { call.split_once('<').and_then(|(_, r)| r.split('>').next()) }.unwrap_or("?");
-        records.push((format!("{kind} {}", Path::new(file).file_name().map_or(file.to_owned(), |n| n.to_string_lossy().into_owned())), Vec::new()));
-    }
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let picked: Vec<&(String, Vec<String>)> = records.iter().filter(|(head, frames)| {
-        let count = seen.entry(head.clone()).or_default();
-        *count += 1;
-        *count <= 2 && !frames.is_empty() && !head.starts_with("---") && !head.starts_with("<...")
-    }).collect();
-    let address = |frame: &str| frame.contains("target/debug/cas(").then(|| frame.rsplit('[').next().unwrap_or_default().trim_end_matches(']').to_owned());
-    let addresses: Vec<String> = picked.iter().flat_map(|(_, frames)| frames.iter().filter_map(|f| address(f))).collect();
-    let output = Command::new("addr2line").arg("-f").arg("-C").arg("-e").arg(&binary).args(&addresses).output();
-    let resolved: HashMap<String, String> = match &output {
-        Ok(output) => {
-            let lines: Vec<String> = String::from_utf8_lossy(&output.stdout).lines().map(str::to_owned).collect();
-            addresses.iter().cloned().zip(lines.chunks(2).map(|pair| format!("{} @ {}", pair.first().cloned().unwrap_or_default(), pair.get(1).cloned().unwrap_or_default()))).collect()
-        }
-        Err(error) => { return format!("addr2line failed: {error}\n"); }
-    };
-    picked.iter().map(|(head, frames)| {
-        let body: String = frames.iter().filter_map(|f| address(f).map(|a| resolved.get(&a).cloned().unwrap_or(a))).filter(|f| !f.starts_with("std::") && !f.starts_with("core::") && !f.starts_with("tokio::") && !f.starts_with("alloc::")).take(18)
-            .map(|f| format!("        {}\n", &f[..f.len().min(200)])).collect();
-        format!("RESOLVED {head}\n{body}")
-    }).collect()
-}
-
 fn len(path: &Path) -> usize {
     fs::metadata(path).map_or(0, |meta| meta.len() as usize)
 }
@@ -549,18 +461,6 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let cpu_before = tree_cpu(&[hub_pid, daemon_pid]);
     let databases: Vec<PathBuf> = projects.iter().map(|project| project.join(".cas/cas.db")).chain([home.join(".cas/cas.db")]).collect();
     let rows_before: Vec<_> = databases.iter().map(|db| db_rows(db)).collect();
-    let traced_paths = [alpha.join(".cas/cas.db-wal"), alpha.join(".cas/config.toml"), alpha.join(".cas/cas.db")];
-    let mut tracers: Vec<Child> = [("hub", hub_pid), ("factory", daemon_pid)].iter().filter_map(|(name, pid)| {
-        let mut command = Command::new("sudo");
-        command.args(["-n", "strace", "-f", "-k", "-y", "-qq", "-o"]).arg(tools.join(format!("strace-{name}.log")))
-            .args(["-e", "trace=openat,write,pwrite64,pwritev,writev,fsync,fdatasync", "-p", &pid.to_string()]);
-        for path in &traced_paths { command.arg("-P").arg(path); }
-        let child = command.stderr(fs::File::create(tools.join(format!("strace-{name}.err"))).unwrap()).spawn();
-        eprintln!("DIAG tracer for {name}: {:?}", child.as_ref().map(|c| c.id()));
-        child.ok()
-    }).collect();
-    std::thread::sleep(Duration::from_secs(5));
-    let trace_from: HashMap<&str, usize> = ["hub", "factory"].iter().map(|name| (*name, len(&tools.join(format!("strace-{name}.log"))))).collect();
     counting.store(true, Ordering::SeqCst);
     let started = Instant::now();
     std::thread::sleep(WINDOW);
@@ -570,20 +470,6 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let changed_rows: Vec<_> = databases.iter().zip(&rows_before)
         .flat_map(|(db, before)| db_changes(before, &db_rows(db)).into_iter().map(move |(table, changed)| (format!("{} {table}", db.display()), changed)))
         .collect();
-    for tracer in &mut tracers {
-        let _ = Command::new("sudo").args(["-n", "pkill", "-INT", "-P", &tracer.id().to_string()]).status();
-        let _ = Command::new("sudo").args(["-n", "kill", "-INT", &tracer.id().to_string()]).status();
-        let _ = tracer.wait();
-    }
-    for name in ["hub", "factory"] {
-        eprintln!("DIAG {name} strace stderr: {}", fs::read_to_string(tools.join(format!("strace-{name}.err"))).unwrap_or_default());
-    }
-    let trace_report: String = ["hub", "factory"].iter().map(|name| {
-        let path = tools.join(format!("strace-{name}.log"));
-        let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()[trace_from.get(name).copied().unwrap_or(0)..]).into_owned();
-        format!("DIAG stacks for {name}:\n{}\n{}", diag_stacks(&text), diag_resolved(&text))
-    }).collect();
-    eprintln!("{trace_report}");
     let spawns = records(&spawn_log, spawn_from);
     let gh_calls = records(&gh_log, gh_from);
     stop.store(true, Ordering::SeqCst);

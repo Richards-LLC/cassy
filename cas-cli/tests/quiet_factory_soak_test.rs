@@ -134,11 +134,11 @@ fn diag_stacks(text: &str) -> String {
     for line in text.lines() {
         if let Some(frame) = line.trim_start().strip_prefix("> ") {
             if let Some((_, frames)) = current.as_mut()
-                && frames.len() < 8
+                && frames.len() < 14
                 && let Some(symbol) = frame.split_once('(').and_then(|(_, rest)| rest.split_once('+').map(|(sym, _)| sym))
             {
                 let name = demangle(symbol);
-                if name.contains("cas") && !name.starts_with("std::") && !name.starts_with("core::") {
+                if !name.starts_with("std::") && !name.starts_with("core::") && !name.starts_with("tokio::") && !name.starts_with("alloc::") {
                     frames.push(name);
                 }
             }
@@ -543,7 +543,8 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let trace_report: String = ["hub", "factory"].iter().map(|name| {
         let path = tools.join(format!("strace-{name}.log"));
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()[trace_from.get(name).copied().unwrap_or(0)..]).into_owned();
-        format!("DIAG stacks for {name}:\n{}", diag_stacks(&text))
+        let raw: String = text.lines().filter(|l| l.contains("openat") || l.trim_start().starts_with('>')).take(80).map(|l| format!("RAW {}\n", &l[..l.len().min(220)])).collect();
+        format!("DIAG stacks for {name}:\n{}\n{raw}", diag_stacks(&text))
     }).collect();
     eprintln!("{trace_report}");
     let spawns = records(&spawn_log, spawn_from);

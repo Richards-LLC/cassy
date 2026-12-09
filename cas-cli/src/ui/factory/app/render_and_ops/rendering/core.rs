@@ -17,6 +17,7 @@ pub(crate) fn backend_tag(cli: cas_mux::SupervisorCli) -> &'static str {
         cas_mux::SupervisorCli::Grok => "grok",
         // cas-a5da owns the remaining OpenCode factory UI policy.
         cas_mux::SupervisorCli::OpenCode => "opencode",
+        cas_mux::SupervisorCli::Agy => "agy",
     }
 }
 

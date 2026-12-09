@@ -44,6 +44,11 @@
 
 #[cfg(unix)]
 mod adopt;
+mod agy_config;
+pub use agy_config::{
+    PRE_TOOL_SEAL_ENV, agy_config_dir, agy_state_dir, agy_transcript_in, ensure_agy_cas_config_in,
+    ensure_agy_workspace_ready_in, record_agy_conversation_in, seal_pre_tool_reply,
+};
 mod claude_binary;
 pub use claude_binary::{ClaudeBinaryError, MIN_CLAUDE_VERSION, resolve_claude_binary};
 pub mod claude_trust;
@@ -78,7 +83,8 @@ pub use codex_trust::{
 
 pub use conformance::{
     ConformanceCheck, ConformanceEvidence, ConformanceStatus, Harness, HarnessConformanceReceipt,
-    ServingIdentity, ServingRoute, codex_0149_conformance_receipt, codex_0156_conformance_receipt,
+    ServingIdentity, ServingRoute, agy_1526_conformance_receipt, codex_0149_conformance_receipt,
+    codex_0156_conformance_receipt,
     compare_version_to_pin, grok_01106_conformance_receipt, grok_0140_conformance_receipt,
     grok_02114_conformance_receipt, harness_conformance_receipts,
     opencode_11823_token_plan_conformance_receipt,
@@ -90,8 +96,8 @@ pub use pty::{
     claude_supports_chrome_flag, claude_supports_flag, expand_claude_selector, expand_codex_home,
 };
 pub use pty::{
-    ContractRole, PROTECTED_OPERATOR_ENV, claude_supervisor_contract, claude_worker_contract,
-    rendered_contract_surface,
+    ContractRole, PROTECTED_OPERATOR_ENV, agy_supervisor_contract, agy_worker_contract,
+    claude_supervisor_contract, claude_worker_contract, rendered_contract_surface,
 };
 pub use pty::{
     CODEX_WORKER_STARTUP_PREFIX, Pty, PtyConfig, PtyEvent, TOOL_CACHE_ENV, TOOL_OUTPUT_TOKENS_ENV,

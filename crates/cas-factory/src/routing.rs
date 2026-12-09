@@ -533,6 +533,7 @@ fn cli_key(cli: SupervisorCli) -> &'static str {
         SupervisorCli::Codex => "codex",
         SupervisorCli::Grok => "grok",
         SupervisorCli::OpenCode => "opencode",
+        SupervisorCli::Agy => "agy",
     }
 }
 
@@ -649,6 +650,7 @@ pub fn recipe_route_identity(recipe: &RouteRecipe, account_profile: &str) -> Rou
             "opencode",
             "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
         ),
+        SupervisorCli::Agy => ("agy", "https://cloudcode-pa.googleapis.com"),
     };
     RouteIdentity::new(
         harness,
@@ -1049,6 +1051,8 @@ pub fn default_worker_model_for_cli(cli: SupervisorCli) -> &'static str {
                 SupervisorCli::Codex => "gpt-6.1-sol",
                 SupervisorCli::Grok => "grok-4.5",
                 SupervisorCli::OpenCode => "qwencloud/qwen3.8-max",
+                // Sentinel: omit `--model` so agy uses the account's default.
+                SupervisorCli::Agy => "default",
             },
             |defaults| defaults.model.as_str(),
         )
@@ -1077,7 +1081,7 @@ pub fn default_worker_effort_for_cli(cli: SupervisorCli) -> Effort {
         .map_or_else(
             || match cli {
                 SupervisorCli::Codex => Effort::High,
-                SupervisorCli::Claude | SupervisorCli::Grok => Effort::High,
+                SupervisorCli::Claude | SupervisorCli::Grok | SupervisorCli::Agy => Effort::High,
                 SupervisorCli::OpenCode => Effort::Medium,
             },
             |defaults| defaults.effort,
@@ -1119,6 +1123,11 @@ pub fn validate_model_matches_cli(
     cli: SupervisorCli,
     model: &str,
 ) -> Result<(), String> {
+    // Antigravity serves Gemini, Claude and open models under one login, so a
+    // model slug never marks it as the wrong harness.
+    if cli == SupervisorCli::Agy {
+        return Ok(());
+    }
     match model_harness(model) {
         Some(model_cli) if model_cli != cli => Err(format!(
             "model {model:?} is a {} model but cli={} was requested; pass cli={} to run it on its own harness, or choose a {} model (e.g. {})",
@@ -1168,6 +1177,7 @@ pub fn normalize_spec_for_harness(
 
     let mut model_repaired = false;
     if let Some(model) = spec.model.as_deref()
+        && spec.cli != SupervisorCli::Agy
         && let Some(model_cli) = model_harness(model)
         && model_cli != spec.cli
     {
@@ -1505,6 +1515,14 @@ candidates = ["codex_luna"]
                 .iter()
                 .any(|candidate| candidate == "qwencloud_qwen")
         }));
+        let agy = &registry.recipes["agy_default"];
+        assert_eq!(agy.harness, SupervisorCli::Agy);
+        assert_eq!(agy.model, default_worker_model_for_cli(SupervisorCli::Agy));
+        assert!(registry.lanes.values().all(|lane| {
+            !lane_references(lane)
+                .iter()
+                .any(|candidate| candidate == "agy_default")
+        }));
     }
 
     #[test]
@@ -1696,6 +1714,7 @@ candidates = ["codex_luna"]
                 SupervisorCli::Codex,
                 SupervisorCli::Grok,
                 SupervisorCli::OpenCode,
+                SupervisorCli::Agy,
             ]
         );
     }

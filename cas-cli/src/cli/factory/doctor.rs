@@ -255,6 +255,9 @@ fn harness_row(
                             SupervisorCli::OpenCode => {
                                 "Set QWENCLOUD_TOKEN_PLAN_API_KEY, then rerun doctor."
                             }
+                            SupervisorCli::Agy => {
+                                "Launch `agy` once and sign in, then rerun doctor."
+                            }
                         },
                         CapabilityAvailability::Unknown => {
                             "Retry doctor; a transient probe failure is not an unavailable account."
@@ -317,6 +320,7 @@ fn pty_harness(harness: SupervisorCli) -> Harness {
         SupervisorCli::Codex => Harness::CodexCli,
         SupervisorCli::Grok => Harness::GrokBuild,
         SupervisorCli::OpenCode => Harness::OpenCode,
+        SupervisorCli::Agy => Harness::AntigravityCli,
     }
 }
 
@@ -326,6 +330,7 @@ fn harness_name(harness: Harness) -> &'static str {
         Harness::CodexCli => "Codex",
         Harness::GrokBuild => "Grok",
         Harness::OpenCode => "OpenCode",
+        Harness::AntigravityCli => "Antigravity",
     }
 }
 
@@ -335,6 +340,7 @@ fn harness_binary(harness: SupervisorCli) -> &'static str {
         SupervisorCli::Codex => "codex",
         SupervisorCli::Grok => "grok",
         SupervisorCli::OpenCode => "opencode",
+        SupervisorCli::Agy => "agy",
     }
 }
 
@@ -343,7 +349,7 @@ fn account_dir_for_harness(harness: Harness) -> Option<String> {
         Harness::ClaudeCode => "CLAUDE_CONFIG_DIR",
         Harness::CodexCli => "CODEX_HOME",
         Harness::GrokBuild => "GROK_HOME",
-        Harness::OpenCode => return None,
+        Harness::OpenCode | Harness::AntigravityCli => return None,
     };
     std::env::var(variable)
         .ok()
@@ -430,6 +436,7 @@ fn harness_install_remediation(harness: SupervisorCli) -> &'static str {
         SupervisorCli::Codex => "Install Codex, then rerun `cas factory doctor`.",
         SupervisorCli::Grok => "Install Grok Build, then rerun `cas factory doctor`.",
         SupervisorCli::OpenCode => "Install OpenCode, then rerun `cas factory doctor`.",
+        SupervisorCli::Agy => "Install Antigravity (agy), then rerun `cas factory doctor`.",
     }
 }
 

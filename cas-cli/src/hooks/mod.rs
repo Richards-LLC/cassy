@@ -155,7 +155,7 @@ pub fn handle_hook(event_name: &str, mut input: HookInput) -> Result<HookOutput,
         return Ok(HookOutput::empty());
     }
 
-    normalize_codex_factory_session(&mut input);
+    normalize_native_factory_session(&mut input);
 
     // The harness submits a raw prompt string. The delivery authority records
     // a one-shot typed envelope keyed to that exact string before it injects
@@ -211,19 +211,29 @@ pub fn handle_hook(event_name: &str, mut input: HookInput) -> Result<HookOutput,
 }
 
 /// cas-d0fe: a Codex factory pane's native hook `session_id` is its thread
-/// UUID, while Cassy registered the pane under `CAS_SESSION_ID` (Claude panes
-/// are launched with `--session-id`, so for them the two coincide). Using the
-/// registered id for every event keeps a Codex SessionStart from minting a
-/// second agent row under the same name, and keeps Stop/SessionEnd acting on
-/// the identity the factory knows.
-fn normalize_codex_factory_session(input: &mut HookInput) {
+/// UUID, and an agy pane's is the conversation id it mints, while Cassy
+/// registered the pane under `CAS_SESSION_ID` (Claude panes are launched with
+/// `--session-id`, so for them the two coincide). Using the registered id for
+/// every event keeps a SessionStart from minting a second agent row under the
+/// same name, and keeps Stop/SessionEnd acting on the identity the factory
+/// knows.
+fn normalize_native_factory_session(input: &mut HookInput) {
     let var = |key: &str| cas_core::env_overlay::var(key).ok();
-    if var("CAS_HOOK_HARNESS").is_some_and(|value| value.eq_ignore_ascii_case("codex"))
+    if var("CAS_HOOK_HARNESS")
+        .is_some_and(|value| ["codex", "agy"].iter().any(|harness| value.eq_ignore_ascii_case(harness)))
         && var("CAS_FACTORY_MODE").as_deref() == Some("1")
         && let Some(session_id) = var("CAS_SESSION_ID").filter(|id| !id.trim().is_empty())
     {
         input.session_id = session_id;
     }
+}
+
+/// True when this hook runs for an agy pane. agy shows the model a hook's
+/// context only for its turn-start (PreInvocation) and SessionStart replies,
+/// so mail drained at an agy PostToolUse would be receipted and never seen.
+pub(crate) fn is_agy_hook() -> bool {
+    cas_core::env_overlay::var("CAS_HOOK_HARNESS")
+        .is_ok_and(|harness| harness.eq_ignore_ascii_case("agy"))
 }
 
 #[cfg(test)]
@@ -315,6 +325,20 @@ mod internal_llm_tests {
             ["codex-true-leopard-45-registered"],
             "no ghost row under the thread id"
         );
+    }
+
+    #[test]
+    fn an_agy_factory_hook_acts_on_the_cas_session_not_its_conversation_id() {
+        let mut env = TestEnvGuard::temp_home();
+        env.set("CAS_HOOK_HARNESS", "agy");
+        env.set("CAS_FACTORY_MODE", "1");
+        env.set("CAS_SESSION_ID", "agy-quiet-wren-12-registered");
+        let mut input = HookInput {
+            session_id: "0c9e2f1a-conversation".into(),
+            ..HookInput::default()
+        };
+        normalize_native_factory_session(&mut input);
+        assert_eq!(input.session_id, "agy-quiet-wren-12-registered");
     }
 
     #[test]

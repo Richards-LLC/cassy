@@ -383,7 +383,7 @@ fn enqueue_worker_attention_relay_for_episode(
         if cas_store::project_hold::is_held(cas_dir) {
             return WorkerAttentionRelayOutcome::NotApplicable;
         }
-        if matches!(next_step, crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork)
+        if matches!(next_step, crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork { .. })
             && !worker_slot_free(cas_dir)
         {
             return WorkerAttentionRelayOutcome::NotApplicable;
@@ -2253,7 +2253,7 @@ pub(super) mod worker_attention_tests {
             config.save(&cas_dir).unwrap();
         };
         let event = crate::ui::factory::director::DirectorEvent::SupervisorStalled {
-            next_step: crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork,
+            next_step: crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] },
             occurrence: chrono::Utc::now().to_rfc3339(),
             actionable_idle_secs: 600,
             operator_page_episode: None,

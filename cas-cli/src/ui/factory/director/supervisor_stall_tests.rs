@@ -1,6 +1,6 @@
 use super::data::{AgentSummary, DirectorData, TaskSummary};
 use super::events::{
-    DeliveryHold, MergedCloseBlockedTask, SupervisorActionableState, SupervisorStallTracker,
+    SUPERVISOR_IDLE_OPERATOR_PAGE_SECS, DeliveryHold, MergedCloseBlockedTask, SupervisorActionableState, SupervisorStallTracker,
     blocker_note_after_park, hold_decision_after_park, supervisor_actionable_state,
     supervisor_actionable_state_with_classifiers,
     supervisor_actionable_state_with_merge_classifier, task_delivery_ref,
@@ -940,7 +940,10 @@ fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
 
     // Focused or not, the supervisor alone with ready work is the state.
     for focus in [None, Some("cas-epic")] {
-        assert_eq!(idle_state(&snapshot, focus), Some(SupervisorActionableState::IdleFactoryReadyWork));
+        assert_eq!(
+            idle_state(&snapshot, focus),
+            Some(SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] })
+        );
     }
 
     // A live worker, or nothing a worker could start, is not.
@@ -959,24 +962,84 @@ fn idle_factory_with_ready_work_wakes_on_the_stall_cadence_cas_47d4() {
     unstartable.start_gated_task_ids.insert("cas-gated".into());
     assert_eq!(idle_state(&unstartable, None), None);
 
-    // It repeats on the stall cadence until the state clears. cas-bff7: a
-    // supervisor reminder due within the interval quiets it, as it quiets
-    // every other state.
-    let silent_since = Some(now - Duration::seconds(3600));
-    for (reminder_due, expected) in [(false, [false, true, false, true]), (true, [false; 4])] {
-        let mut tracker = SupervisorStallTracker::default();
-        let mut woke = |seconds: i64| {
-            tracker
-                .observe(
-                    Some(SupervisorActionableState::IdleFactoryReadyWork),
-                    silent_since,
-                    reminder_due,
-                    now + Duration::seconds(seconds),
-                    600,
-                )
-                .wake
-                .is_some()
-        };
-        assert_eq!([0, 600, 1199, 1200].map(&mut woke), expected, "reminder due: {reminder_due}");
+    // cas-bff7: a supervisor reminder due within the interval quiets it, as
+    // it quiets every other state.
+    let idle = |tasks: &[&str]| SupervisorActionableState::IdleFactoryReadyWork {
+        tasks: tasks.iter().map(|id| id.to_string()).collect(),
+    };
+    let mut covered = SupervisorStallTracker::default();
+    for seconds in [0, 600, 1200] {
+        let silent_since = Some(now - Duration::seconds(3600));
+        let observed = covered.observe(Some(idle(&["cas-ready"])), silent_since, true, now + Duration::seconds(seconds), 600);
+        assert!(observed.wake.is_none(), "a covering reminder at {seconds}s");
     }
+
+    // cas-979c: it wakes once per set of waiting tasks, however long the
+    // supervisor stays silent or acknowledges it, and again when the set
+    // changes. Hours of silence still page the operator, once.
+    let mut tracker = SupervisorStallTracker::default();
+    let mut woke = |tasks: &[&str], last_call: i64, at: i64| {
+        let last_call = Some(now + Duration::seconds(last_call));
+        tracker.observe(Some(idle(tasks)), last_call, false, now + Duration::seconds(at), 600).wake.is_some()
+    };
+    assert_eq!([0, 600, 1200, 1800].map(|at| woke(&["cas-ready"], -3600, at)), [false, true, false, false]);
+    assert_eq!([1900, 2500, 3100].map(|at| woke(&["cas-ready"], 1900, at)), [false; 3], "an acknowledgement");
+    assert!(woke(&["cas-new", "cas-ready"], 1900, 3200), "a new ready task");
+    assert!(!woke(&["cas-new", "cas-ready"], 1900, 3800));
+    let page = 1900 + SUPERVISOR_IDLE_OPERATOR_PAGE_SECS;
+    assert!(woke(&["cas-new", "cas-ready"], 1900, page), "the operator page");
+    assert!(!woke(&["cas-new", "cas-ready"], 1900, page + 600));
+}
+
+/// cas-979c: pulse-card's supervisor was told it had stalled 18 times in three
+/// hours while every ready task waited on the operator or a client. A task
+/// waits when its own latest typed note is a decision or a blocker, or its
+/// container is blocked or labelled backlog. Never its title.
+#[test]
+fn ready_tasks_awaiting_a_decision_never_wake_an_idle_supervisor_cas_979c() {
+    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let project = tempfile::tempdir().unwrap();
+    let cas = crate::store::init_cas_dir(project.path()).unwrap();
+    let tasks = crate::store::open_task_store_cached(&cas).unwrap();
+    let add = |id: &str, title: &str, notes: &str| {
+        let mut task = cas_types::Task::new(id.into(), title.into());
+        task.notes = notes.into();
+        tasks.add(&task).unwrap();
+    };
+    let container = |id: &str, label: &str| {
+        let mut epic = cas_types::Task::new(id.into(), format!("{label} lane"));
+        epic.task_type = TaskType::Epic;
+        epic.labels = vec![label.into()];
+        tasks.add(&epic).unwrap();
+    };
+    let child_of = |child: &str, epic: &str| {
+        let link = cas_types::Dependency::new(child.into(), epic.into(), cas_types::DependencyType::ParentChild);
+        tasks.add_dependency(&link).unwrap();
+    };
+    add("cas-decided", "Sign the SOW", "[2026-12-09 15:27] ✅ DECISION Held until the client answers");
+    add("cas-blocked", "Pick the vendor", "[2026-12-09 15:30] 🚫 BLOCKER Needs the operator's call");
+    add("cas-parked", "Staff the lane", "");
+    container("cas-backlog", "backlog");
+    child_of("cas-parked", "cas-backlog");
+
+    let state = || {
+        let mut snapshot = DirectorData::load_fast(&cas).unwrap();
+        crate::decision_wait::gate_awaiting_decision(&cas, &mut snapshot);
+        supervisor_actionable_state(&snapshot, None, "supervisor", &HashSet::new(), |_| None)
+    };
+    assert_eq!(state(), None, "every ready task waits on a decision");
+
+    // Plain work, even titled like a wait, and work picked up after a decision, wake it.
+    add("cas-plain", "AWAITING BEN: confirm scope", "");
+    add(
+        "cas-resumed",
+        "Ship the fix",
+        "[2026-12-09 15:30] ✅ DECISION Go\n[2026-12-09 16:00] 📝 PROGRESS Scoped the fix",
+    );
+    assert_eq!(
+        state(),
+        Some(SupervisorActionableState::IdleFactoryReadyWork {
+            tasks: vec!["cas-plain".into(), "cas-resumed".into()],
+        })
+    );
 }

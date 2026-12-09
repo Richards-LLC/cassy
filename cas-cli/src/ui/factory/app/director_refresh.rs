@@ -147,6 +147,7 @@ impl DirectorRefreshRequest {
                 project_id,
             ).map(|mut data| {
                 crate::pinned_lane::gate_unstaffable(&self.cas_dir, &mut data);
+                crate::decision_wait::gate_awaiting_decision(&self.cas_dir, &mut data);
                 data
             }))
         } else if self.git_due {
@@ -387,6 +388,7 @@ impl DeliveryRequest {
         )
         .map(|mut data| {
             crate::pinned_lane::gate_unstaffable(&self.cas_dir, &mut data);
+            crate::decision_wait::gate_awaiting_decision(&self.cas_dir, &mut data);
             data
         });
         let blocks_deps = stores

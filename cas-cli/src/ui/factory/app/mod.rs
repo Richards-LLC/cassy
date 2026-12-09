@@ -2213,8 +2213,7 @@ impl FactoryApp {
             return false;
         }
         self.supervisor_actionable_from_evidence(data, evidence, session_progress)
-            .as_ref()
-            == Some(next_step)
+            .is_some_and(|fresh| fresh.same_step(next_step))
     }
 
     /// The supervisor's next action over `data`, classifying parked
@@ -2242,7 +2241,7 @@ impl FactoryApp {
         .filter(|state| {
             use super::director::SupervisorActionableState;
             match state {
-                SupervisorActionableState::IdleFactoryReadyWork => !session_progress.peer_holds_crown,
+                SupervisorActionableState::IdleFactoryReadyWork { .. } => !session_progress.peer_holds_crown,
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
                 }
@@ -6232,7 +6231,7 @@ mod tests {
         queue.record_terminal_operator_turn(session, &format!(
             "[CAS reply: explicitly acknowledges notification_id={ask}]\nStaff it",
         )).unwrap();
-        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork]);
+        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()] }]);
 
         let mut supervisor = cas_types::Agent::new_with_role(
             "local-supervisor".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
@@ -6248,7 +6247,7 @@ mod tests {
         assert!(stalls(&mut app).is_empty());
         holder.expires_at = now - chrono::Duration::seconds(1);
         crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
-        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork]);
+        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()] }]);
 
         let lane = "epic/retired-train";
         let mut retired = Task::new("cas-retired".into(), "Retired release train".into());
@@ -6263,7 +6262,7 @@ mod tests {
         stores.task_store.update(&backlog).unwrap();
         assert!(stalls(&mut app).is_empty());
         stores.task_store.add(&Task::new("cas-live".into(), "Ready on the default branch".into())).unwrap();
-        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork]);
+        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()] }]);
     }
 
     #[test]

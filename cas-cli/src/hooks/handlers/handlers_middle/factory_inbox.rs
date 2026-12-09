@@ -108,8 +108,12 @@ const SURFACE_LIMIT: usize = 10;
 /// anything past it folds into the next turn's row.
 const DIGEST_LIMIT: usize = 50;
 
-/// cas-bf890: daemon notices the digest row names one by one before `+N more`.
-const DIGEST_NAMED: usize = 6;
+/// cas-bf890: notices the digest row names one by one before `+N more`.
+const DIGEST_DAEMON_NAMED: usize = 6;
+
+/// What one digest entry spends beyond its summary: `#`, a ten-digit id, a
+/// space and the `; ` joint.
+const DIGEST_ENTRY_FRAME_CHARS: usize = 14;
 
 /// cas-bf890: the lane a surfaced row renders in. Peer-supervisor and
 /// operator traffic leads the block with its own label and is never folded;
@@ -190,20 +194,21 @@ fn supervisor_senders(
 
 /// cas-bf890: the one digest row that stands for `notices`. It names a few by
 /// id and summary and says how to read any of them whole.
-/// cas-c2d5c: every row a registered agent wrote (a worker's status or quiet
-/// note, a peer message) is named, ahead of daemon notices. Surfacing receipts
-/// the whole drain, so a row folded into `+N more` was lost, not deferred.
 // gate[N-83 notice]: Inbox digest notices
-fn digest_row(notices: &[QueuedPrompt]) -> Option<String> {
+fn digest_row(notices: &[QueuedPrompt], budget: usize) -> Option<String> {
     if notices.is_empty() {
         return None;
     }
     let (agent, daemon): (Vec<&QueuedPrompt>, Vec<&QueuedPrompt>) = notices
         .iter()
         .partition(|row| matches!(row.origin, Some(cas_store::QueueOrigin::RegisteredAgent { .. })));
-    let named: Vec<String> = agent
+    let named: Vec<&QueuedPrompt> = agent
         .into_iter()
-        .chain(daemon.iter().copied().take(DIGEST_NAMED))
+        .chain(daemon.iter().copied().take(DIGEST_DAEMON_NAMED))
+        .collect();
+    let summary_chars = (budget / named.len()).saturating_sub(DIGEST_ENTRY_FRAME_CHARS);
+    let named: Vec<String> = named
+        .into_iter()
         .map(|row| {
             let summary = row
                 .summary
@@ -211,10 +216,11 @@ fn digest_row(notices: &[QueuedPrompt]) -> Option<String> {
                 .map(str::trim)
                 .filter(|summary| !summary.is_empty())
                 .unwrap_or("system notice");
+            let summary = super::utils::truncate_str(summary, summary_chars);
             format!("#{} {summary}", row.id)
         })
         .collect();
-    let more = daemon.len().saturating_sub(DIGEST_NAMED);
+    let more = daemon.len().saturating_sub(DIGEST_DAEMON_NAMED);
     Some(format!(
         "[digest] {} inbox update{}: {}{}. Read one whole with \
          inbox_poll notification_id=<id>.",
@@ -825,7 +831,7 @@ fn surface_factory_inbox_with_transport_delivery(
         block_notes.extend(operator_sent_first_note(&earlier));
     }
     Some(SurfacingOutcome {
-        text: render_block(&block_notes, &rows, &lanes, digest_row(&digest), header, compact),
+        text: render_block(&block_notes, &rows, &lanes, digest_row(&digest, *budget), header, compact),
         complete,
     })
 }

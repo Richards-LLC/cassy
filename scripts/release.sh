@@ -34,7 +34,8 @@ Options:
                       from --next-version when run on the release branch.
   --next-version      print the version and draft path, change nothing
   --no-watch          compatible alias; reminders are armed automatically
-  --dry-run           prepare and commit locally; no push, no PR
+  --dry-run           prepare and commit locally; no push, no PR, and no
+                      check that main's Fast Validation built the base
   --merge-main        merge a newer main into a prepared release branch; from
                       main the default rebuilds the release on the newer main
 EOF
@@ -382,6 +383,18 @@ prepare() {
     printf '%s\n' "$version"
 }
 
+# cas-a199a: the check the release PR's Fast Validation runs on its main base
+# (scripts/check-release-pr-admission.sh), asked before anything is prepared, so
+# a base main never built costs no batch walk and no PR. The cut is the commit
+# the release branch rests on; --merge-main moves it to the newest main.
+require_validated_base() {
+    local cut="$main_sha"
+    if "$dry_run"; then return 0; fi
+    [[ "$merge_main" == true ]] || cut="$(git merge-base HEAD "$main_sha")"
+    GITHUB_REPOSITORY="$repo_slug" GH_BIN="$gh_bin" "$script_dir/check-release-pr-admission.sh" "$cut" >&2 \
+        || die "main ${cut:0:10} cannot be released yet; nothing was prepared or published. Rerun once a main-push Fast Validation run has built it"
+}
+
 pr_number=""
 
 admit_production() {
@@ -696,11 +709,12 @@ main_sha="$(git rev-parse "$remote/main")"
 case "$branch" in
     main)
         [[ "$(git rev-parse HEAD)" == "$main_sha" ]] || die "update main to $remote/main before releasing"
+        require_validated_base
         version="$(next_version "$(version_at "$remote/main")")"
         branch="release/v$version"
         enter_release_worktree
         ;;
-    release/v*) ;;
+    release/v*) require_validated_base ;;
     *) die "release preparation starts on main or a prepared release/v branch" ;;
 esac
 # cas-c08d: the factory worker guards admit only the release branch this

@@ -29,8 +29,16 @@ case "$1 $2" in
     jq -c '. + [{id: 901, conclusion: null}]' <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')" >"$state/prebuild-runs.new"
     mv "$state/prebuild-runs.new" "$state/prebuild-runs"
     echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":null,"steps":[{"name":"Build","conclusion":null},{"name":"Upload artifact","conclusion":null}]}]}' >"$state/jobs-901.json" ;;
+  "api --paginate")
+    # check-release-pr-admission.sh reads the jobs of a main-push run that built.
+    echo '{"name":"Fast Validation — suite archive build","conclusion":"success"}'
+    echo '{"name":"Fast Validation","conclusion":"success","steps":[]}' ;;
   "api repos/"*)
-    if [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
+    if [[ "$2" == repos/example/repo/actions/workflows/ci.yml/runs\?head_sha=* ]]; then
+      # Every main commit built, unless FAKE_BUILT_AT names the only one that did.
+      sha="${2#*head_sha=}"; sha="${sha%%&*}"
+      [[ -n "${FAKE_BUILT_AT:-}" && "$sha" != "$FAKE_BUILT_AT" ]] || echo 4242
+    elif [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
       jq -r "${!#}" <<<"{\"workflow_runs\": $(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')}"
     elif [[ "$2" == repos/example/repo/actions/runs/*/jobs ]]; then
       id="${2#*/runs/}"
@@ -146,7 +154,7 @@ write_tree() {
 
 - The base release.
 EOF2
-    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$script_dir/release-files.sh" "$root/scripts/"
+    cp "$script_dir/release.sh" "$script_dir/release_changelog.py" "$script_dir/release-train-announce.py" "$script_dir/github_queue_health.py" "$script_dir/github-queue-health.graphql" "$script_dir/classify-ci-diff.sh" "$script_dir/doc-fragments.py" "$script_dir/find-release-prebuild.sh" "$script_dir/release-files.sh" "$script_dir/check-release-pr-admission.sh" "$root/scripts/"
     # Real, dependency-free npm boundary: the fixture build embeds the crate
     # version just as Commander's Vite config does. No npm/Git calls are mocked.
     mkdir -p "$root/hub-web/dist"
@@ -229,6 +237,18 @@ mkdir -p "$(dirname "$tmp/default-draft/$draft")"
 write_valid_draft "$tmp/default-draft/$draft"
 run "$tmp/default-draft" --dry-run --hotfix >"$tmp/default-draft.log" 2>&1 || { cat "$tmp/default-draft.log"; exit 1; }
 check '[[ "$status" == 1 && "$(git -C "$tmp/default-draft" rev-parse HEAD^)" == "$(git -C "$tmp/default-draft" rev-parse origin/main)" ]] && git -C "$tmp/default-draft" cat-file -e "HEAD:$draft"' 'a release branch accepts a newly written draft at the previewed path after refusing a missing draft'
+
+# cas-a199a (v4.87.0): the cut waited out a browser walk and opened a PR before
+# its Fast Validation refused a main nothing had built. The refusal comes first.
+fixture "$tmp/unbuilt"
+built="$(git -C "$tmp/unbuilt" rev-parse HEAD)"
+printf 'merged, never built\n' >"$tmp/unbuilt/app.txt"
+git -C "$tmp/unbuilt" commit --quiet -am 'main moves on'
+git -C "$tmp/unbuilt" push --quiet origin main
+status=0
+FAKE_BUILT_AT="$built" run "$tmp/unbuilt" --hotfix --notes "$tmp/notes.md" >"$tmp/unbuilt.log" 2>&1 || status=$?
+check '[[ "$status" != 0 ]] && grep -Fq "the latest that did is ${built:0:10}" "$tmp/unbuilt.log" && ! git -C "$tmp/unbuilt" show-ref --verify --quiet refs/heads/release/v9.99.1 && ! grep -Eq "^(pr|workflow) " "$FAKE_GH_LOG"' 'a main base with no built Fast Validation run is refused before anything is prepared, naming the latest that built'
+git -C "$tmp/origin.git" update-ref refs/heads/main "$built"
 
 fixture "$tmp/crown"
 status=0

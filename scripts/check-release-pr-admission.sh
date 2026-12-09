@@ -11,14 +11,18 @@
 # Every reason it fails is printed. It reads the Actions API and git, builds
 # nothing, and fails closed when either cannot answer.
 #
-# usage: check-release-pr-admission.sh <main-ref> <pr-head-sha>
+# Without a PR head only (a) runs, on <main-ref> itself: scripts/release.sh asks
+# it before it prepares anything, so a base main never built costs no walk and
+# no PR (cas-a199a).
+#
+# usage: check-release-pr-admission.sh <main-ref> [<pr-head-sha>]
 # env:   GITHUB_REPOSITORY, GH_TOKEN; GH_BIN overrides gh; RELEASE_PR_DEPTH
 #        bounds the first-parent walk (default 20).
 set -euo pipefail
 
-[[ $# == 2 ]] || { echo "usage: $0 <main-ref> <pr-head-sha>" >&2; exit 2; }
+[[ $# == 1 || $# == 2 ]] || { echo "usage: $0 <main-ref> [<pr-head-sha>]" >&2; exit 2; }
 main_ref="$1"
-head="$2"
+head="${2:-}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 gh_bin="${GH_BIN:-gh}"
 depth="${RELEASE_PR_DEPTH:-20}"
@@ -77,15 +81,19 @@ built_at() {
     return 1
 }
 
-base="$(git merge-base "$main_ref" "$head")" \
-    || { echo "::error title=Fast Validation (release PR)::cannot find the PR head ${head:0:10} beside main; it is not on a fetched branch, so re-run once the branch is current" >&2; exit 1; }
-short="${base:0:10}"
-
-version="$(git show "$head:cas-cli/Cargo.toml" | awk -F'"' '/^version = "/ { print $2; exit }')"
-stray="$(unreleasable "$base" "$head" "$version")"
-if [[ -n "$stray" ]]; then
-    fail "the PR changes files that are not release files: $(tr '\n' ' ' <<<"$stray")"
+if [[ -n "$head" ]]; then
+    base="$(git merge-base "$main_ref" "$head")" \
+        || { echo "::error title=Fast Validation (release PR)::cannot find the PR head ${head:0:10} beside main; it is not on a fetched branch, so re-run once the branch is current" >&2; exit 1; }
+    version="$(git show "$head:cas-cli/Cargo.toml" | awk -F'"' '/^version = "/ { print $2; exit }')"
+    stray="$(unreleasable "$base" "$head" "$version")"
+    if [[ -n "$stray" ]]; then
+        fail "the PR changes files that are not release files: $(tr '\n' ' ' <<<"$stray")"
+    fi
+else
+    base="$(git rev-parse --verify --quiet "$main_ref^{commit}")" \
+        || { echo "::error title=Fast Validation (release PR)::cannot resolve $main_ref to a commit" >&2; exit 1; }
 fi
+short="${base:0:10}"
 
 built_run=""
 validated=""
@@ -108,4 +116,6 @@ if (( ${#failures[@]} > 0 )); then
     done
     exit 1
 fi
-echo "Release PR admitted: it cut from main $short; ${validated:0:10} built in run $built_run; the PR changes only release files."
+admitted="Release PR admitted: it cut from main $short; ${validated:0:10} built in run $built_run"
+if [[ -n "$head" ]]; then admitted+="; the PR changes only release files"; fi
+echo "$admitted."

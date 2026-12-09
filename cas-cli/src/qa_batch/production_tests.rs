@@ -422,8 +422,12 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert_eq!(raw_merge("supervisor", "main", &restyled, &pinned).as_deref(), Some("PRODUCTION_BATCH_QA_REQUIRED"));
     // cas-078c: a release branch cut before main's merge commit landed holds main's tree without
     // that commit. It records as walked; a main that adds a tree the walk never saw still refuses.
-    let walked_source = sweep(&source);
-    let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &owner, &task.id, &source, &[(task.id.as_str(), Some(walked_source.as_str()))]);
+    // Its own directory: every receipt recorded so far names `LEDGER.md` beside the repo, and a
+    // changed byte there is `LEDGER_CHANGED` for each of them.
+    let walk_dir = repo.join("walk-cas-078c");
+    std::fs::create_dir_all(&walk_dir).unwrap();
+    let walked_source = write_sweep(&walk_dir, &source);
+    let (ledger, artifact) = publish_walk(&artifacts, &root, &walk_dir, &owner, &task.id, &source, &[(task.id.as_str(), Some(walked_source.as_str()))]);
     let receipt_at = |main: &str| {
         set_main(main);
         prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], &source, &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA)

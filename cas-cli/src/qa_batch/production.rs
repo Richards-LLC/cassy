@@ -84,6 +84,7 @@ fn recording_candidate(
         .or_else(|| commit(repo, &format!("refs/heads/{branch}")))
         .ok_or_else(unresolved)?;
     let Some(journeys) = rendered_journeys(root, repo, task, anchor, &branch, head)? else { return Ok(None) };
+    let tree = git_text(repo, &["rev-parse", &format!("{head}^{{tree}}")]).ok_or_else(unresolved)?;
     let parents = git_text(repo, &["show", "-s", "--format=%P", head]).ok_or_else(unresolved)?;
     let parents: Vec<_> = parents.split_ascii_whitespace().collect();
     let prepared = git_text(repo, &["show", "-s", "--format=%s", head])
@@ -91,10 +92,12 @@ fn recording_candidate(
     let (walked, source) = match parents.as_slice() {
         // Production moved after this candidate was prepared: its first parent is the base it walked.
         [first, second] if prepared && (*first == base || ancestor(repo, first, &base) == Some(true)) => (*first, *second),
-        _ if !prepared && ancestor(repo, &base, head) == Some(true) => (base.as_str(), head),
-        _ => return Err(unresolved()),
+        _ if !prepared && (ancestor(repo, &base, head) == Some(true) || merging_changes_no_tree(repo, &base, head, &tree)) => {
+            (base.as_str(), head)
+        }
+        _ => return Err(format!(
+            "{} — candidate {head} does not contain origin/{branch} {base}; merge it into the source branch and re-walk", unresolved())),
     };
-    let tree = git_text(repo, &["rev-parse", &format!("{head}^{{tree}}")]).ok_or_else(unresolved)?;
     let carry = if walked == base { None } else {
         let qa = Config::load(root).map_err(|_| unresolved())?.qa();
         let rebuilt = crate::mcp::tools::core::workflow::premerge_verification::prepared_merge_tree(repo, &base, source);
@@ -113,6 +116,12 @@ fn recording_candidate(
         Some(ProductionCarry { base_sha: base.clone(), changed_paths: moved })
     };
     Ok(Some((ProductionCandidate { base_sha: walked.into(), source_sha: source.into(), tree }, journeys, carry)))
+}
+
+/// A release branch cut before main's merge commit landed holds main's tree without that commit:
+/// merging main changes nothing, so the walked tree is exactly what lands.
+fn merging_changes_no_tree(repo: &Path, base: &str, head: &str, tree: &str) -> bool {
+    merge_tree_candidate(repo, base, head).is_ok_and(|merged| merged.tree == tree)
 }
 
 const COMMANDER_DIST: &str = "hub-web/dist";

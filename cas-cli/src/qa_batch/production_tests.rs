@@ -637,6 +637,38 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
     assert_eq!(code(admit().unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
+    // An explicit receipt naming it with a still-pending rendered delivery owes it the same walk:
+    // the pending delivery's candidate does not discharge it while its row stays unexercised.
+    git(repo, &["checkout", "-qb", "factory/pending", &base]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/pending.html"), "<h1>Pending</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/pending.html"]);
+    git(repo, &["commit", "-qm", "feat(cas-pending): pending panel"]);
+    let pending_anchor = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "mixed", &source]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "mix in the pending panel", "factory/pending"]);
+    let mixed = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "release"]);
+    let mut pending = Task::new("cas-pending".into(), "Pending panel".into());
+    pending.status = TaskStatus::AwaitingMerge;
+    pending.assignee = Some("worker".into());
+    pending.origin_project = task.origin_project.clone();
+    pending.deliverables.record_park(Some("factory/pending"), Some(&pending_anchor), Some("worker"));
+    tasks.add(&pending).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &pending.id, &pending_anchor).unwrap();
+    let mixed_dir = repo.join("mixed-walk");
+    std::fs::create_dir_all(&mixed_dir).unwrap();
+    let cited = write_sweep(&mixed_dir, &mixed);
+    let (ledger, artifact) = publish_walk(
+        &artifacts, &root, &mixed_dir, &owner, &format!("{}, {}", task.id, pending.id), &mixed,
+        &[(pending.id.as_str(), Some(cited.as_str())), (task.id.as_str(), None)],
+    );
+    let error = prepare_receipt(
+        &root, &recorder, "external-reviewer", &[task.id.clone(), pending.id.clone()], &mixed,
+        &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA,
+    ).unwrap_err();
+    assert_eq!(code(error.clone()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
+    assert!(error.split_ascii_whitespace().any(|field| field == format!("walk_fallback_missing={}", task.id)), "{error}");
     // The walk that cites a capture of the delivery is recorded with its candidate and clears the scope.
     let receipt = receive(Some(walked.as_str())).unwrap();
     assert!(receipt.production_candidate.is_some());
@@ -780,7 +812,7 @@ fn validate_walk(
             journeys: std::collections::BTreeMap::from([("journey-a".to_owned(), 2)]),
             fallbacks: std::collections::BTreeSet::from(["cas-bare".to_owned()]),
         },
-        template_journeys: Default::default(),
+        ..Default::default()
     }.validate(&repo.join(".cas"), head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
 }
 
@@ -840,7 +872,7 @@ fn walk_fallback_row_is_bound_by_its_cited_capture_and_refusals_name_the_failing
             candidate: Some((candidate, repo.to_path_buf())),
             carry: None,
             owed: production::Owed { journeys: Default::default(), fallbacks: std::collections::BTreeSet::from(["cas-f7ba".to_owned()]) },
-            template_journeys: Default::default(),
+            ..Default::default()
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&format!("visual-qa/{}", frame_name(None, 1440, 900, "light"))).unwrap();
@@ -896,7 +928,7 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
         production::Walk {
             candidate: Some((cas_store::ProductionCandidate { base_sha: head.clone(), source_sha: head.clone(), tree: head.clone() }, repo.to_path_buf())),
             carry: None, owed: production::Owed { journeys: BTreeMap::from([("journey-a".into(), 2)]), ..Default::default() },
-            template_journeys: Default::default(),
+            ..Default::default()
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).unwrap();

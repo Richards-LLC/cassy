@@ -226,6 +226,8 @@ pub(crate) struct Walk {
     pub(super) carry: Option<ProductionCarry>,
     pub(super) owed: Owed,
     pub(super) template_journeys: BTreeSet<String>,
+    /// Deliveries `cover` found no candidate for in an ordinary receipt: `validate` walks the landed ones that still owe the release walk once the receipt bears a candidate.
+    pub(super) uncovered: Vec<(Task, PathBuf, String, String)>,
 }
 
 pub(super) struct ValidatedWalk {
@@ -237,7 +239,12 @@ pub(super) struct ValidatedWalk {
 impl Walk {
     /// `release_walk`: the receipt is a release walk's, which stands for the deliveries landed on production that it owes.
     pub(super) fn cover(&mut self, root: &Path, repo: &Path, task: &Task, anchor: &str, head: &str, release_walk: bool) -> Result<(), String> {
-        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head, release_walk)? else { return Ok(()) };
+        let Some((candidate, journeys, carry)) = recording_candidate(root, repo, task, anchor, head, release_walk)? else {
+            if !release_walk {
+                self.uncovered.push((task.clone(), repo.to_path_buf(), anchor.to_owned(), head.to_owned()));
+            }
+            return Ok(());
+        };
         if self.candidate.as_ref().is_some_and(|(existing, _)| existing != &candidate) {
             return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head}"));
         }
@@ -260,8 +267,15 @@ impl Walk {
     /// instead, bound to the same candidate and observed entry assets. Every route sweep came
     /// from one served candidate.
     pub(super) fn validate(
-        self, root: &Path, head: &str, body: &str, ledger: &Path, report: &Report,
+        mut self, root: &Path, head: &str, body: &str, ledger: &Path, report: &Report,
     ) -> Result<Option<ValidatedWalk>, String> {
+        // A receipt bearing a candidate stands for every delivery it lists: a landed one that still
+        // owes the release walk is held to the same rules, so listing it cannot discharge it unwalked.
+        if self.candidate.is_some() {
+            for (task, repo, anchor, built) in std::mem::take(&mut self.uncovered) {
+                self.cover(root, &repo, &task, &anchor, &built, true)?;
+            }
+        }
         let Some((candidate, repo)) = self.candidate else { return Ok(None) };
         // The receipt's own refusal, so the ledger check cannot approve a ledger the receipt refuses.
         if let Some(refusal) = report.fail_cells_refusal() {

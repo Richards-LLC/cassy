@@ -10,7 +10,7 @@ Pay for reasoning only where reasoning is the bottleneck. You own each worker's 
 | `taste` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5, claude_opus` |  |
 | `heavy` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: claude_opus_5_5, codex_astra_high` |  |
 | `supervisor` | `claude_opus_5_5` | `anthropic` | `claude` | `claude-opus-5-5` | `high` | `active` | `fallback: claude_fable_high` |  |
-| `— (explicit only)` | `agy_default` | `google` | `agy` | `default` | `high` | `active` | `not lane-routed` | Antigravity account default model (--model omitted); explicit recipe/model only |
+| `— (explicit only)` | `agy_default` | `google` | `agy` | `gemini-4-neon-xhigh` | `xhigh` | `active` | `not lane-routed` | Gemini 4 Neon, spawned on demand only (operator, 2026-12-09); explicit recipe/model only |
 | `— (explicit only)` | `claude_fable` | `anthropic` | `claude` | `claude-fable-5-1` | `medium` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_astra` | `openai` | `codex` | `gpt-6-astra` | `medium` | `active` | `not lane-routed` | Heavy route; excluded from supervisor and taste after the observed 2026-09-05 stall holding finished workers and stopping epic drive. |
 | `— (explicit only)` | `codex_luna` | `openai` | `codex` | `gpt-5.6-luna` | `xhigh` | `active` | `not lane-routed` |  |

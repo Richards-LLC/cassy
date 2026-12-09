@@ -227,7 +227,7 @@ pub(crate) struct Walk {
     pub(super) owed: Owed,
     pub(super) template_journeys: BTreeSet<String>,
     /// Deliveries `cover` found no candidate for in an ordinary receipt: `validate` walks the landed ones that still owe the release walk once the receipt bears a candidate.
-    uncovered: Vec<(Task, PathBuf, String, String)>,
+    pub(super) uncovered: Vec<(Task, PathBuf, String, String)>,
 }
 
 pub(super) struct ValidatedWalk {

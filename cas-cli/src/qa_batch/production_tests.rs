@@ -810,7 +810,7 @@ fn validate_walk(
             journeys: std::collections::BTreeMap::from([("journey-a".to_owned(), 2)]),
             fallbacks: std::collections::BTreeSet::from(["cas-bare".to_owned()]),
         },
-        template_journeys: Default::default(),
+        ..Default::default()
     }.validate(&repo.join(".cas"), head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
 }
 
@@ -870,7 +870,7 @@ fn walk_fallback_row_is_bound_by_its_cited_capture_and_refusals_name_the_failing
             candidate: Some((candidate, repo.to_path_buf())),
             carry: None,
             owed: production::Owed { journeys: Default::default(), fallbacks: std::collections::BTreeSet::from(["cas-f7ba".to_owned()]) },
-            template_journeys: Default::default(),
+            ..Default::default()
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&format!("visual-qa/{}", frame_name(None, 1440, 900, "light"))).unwrap();
@@ -926,7 +926,7 @@ fn walk_validate_accepts_native_journey_captures_and_refuses_unbound_evidence() 
         production::Walk {
             candidate: Some((cas_store::ProductionCandidate { base_sha: head.clone(), source_sha: head.clone(), tree: head.clone() }, repo.to_path_buf())),
             carry: None, owed: production::Owed { journeys: BTreeMap::from([("journey-a".into(), 2)]), ..Default::default() },
-            template_journeys: Default::default(),
+            ..Default::default()
         }.validate(&repo.join(".cas"), &head, &body, &ledger_dir.join("LEDGER.md"), &report).map(drop)
     };
     validate(&receipt, "journey-a", crate::qa_ledger::Verdict::Pass).unwrap();

@@ -59,19 +59,24 @@ fn an_over_budget_metric_alerts_once_after_ten_minutes_and_recovery_clears_it() 
 
 #[test]
 fn a_process_whose_cassy_parent_exits_is_an_orphan() {
-    let process = |ppid, cpu_secs, command: &str| Process {
+    let process = |ppid, cpu_secs, name: &str, label: &str| Process {
         ppid,
         cpu_secs,
-        command: command.to_string(),
+        name: name.to_string(),
+        label: label.to_string(),
     };
+    let cas = process(1, 93_784.0, "cas", "/Application Support/cas hub serve");
+    assert!(is_cassy(&cas));
+    assert_eq!(
+        label(100, &cas),
+        "`/Application Support/cas hub serve` (pid 100)"
+    );
+    assert!(!is_cassy(&process(1, 0.0, "sh", "cas hub serve")));
     let before = HashMap::from([
-        (1, process(0, 9.0, "/sbin/init")),
-        (
-            100,
-            process(1, 93_784.0, "/home/me/.local/bin/cas factory daemon"),
-        ),
-        (200, process(100, 1.5, "/bin/sh -c python3 loop.py")),
-        (300, process(200, 1.0, "python3 loop.py")),
+        (1, process(0, 9.0, "init", "init")),
+        (100, cas),
+        (200, process(100, 1.5, "sh", "sh")),
+        (300, process(200, 1.0, "python3", "python3")),
     ]);
     #[cfg(target_os = "linux")]
     {
@@ -81,16 +86,21 @@ fn a_process_whose_cassy_parent_exits_is_an_orphan() {
         )
         .unwrap();
         assert_eq!(
-            (parsed.ppid, parsed.cpu_secs, parsed.command.as_str()),
-            (100, 1.5, "worker (loop)")
+            (
+                parsed.ppid,
+                parsed.cpu_secs,
+                parsed.name.as_str(),
+                parsed.label.as_str(),
+            ),
+            (100, 1.5, "worker (loop)", "worker (loop)")
         );
     }
     let mut state = State::default();
     assert!(state.orphans(&before).is_empty());
 
     let after = HashMap::from([
-        (1, process(0, 9.0, "/sbin/init")),
-        (300, process(1, 2.0, "python3 loop.py")),
+        (1, process(0, 9.0, "init", "init")),
+        (300, process(1, 2.0, "python3", "python3")),
     ]);
     assert_eq!(
         state.orphans(&after),
@@ -109,7 +119,7 @@ fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
     env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
     let table = process_table().expect("native process inventory is available");
     let me = &table[&std::process::id()];
-    assert!(me.ppid > 0 && me.cpu_secs >= 0.0 && !me.command.is_empty());
+    assert!(me.ppid > 0 && me.cpu_secs >= 0.0 && !me.name.is_empty() && !me.label.is_empty());
 
     let mut sampler = Sampler::new(dir.path().to_path_buf());
     let counts = || THREAD_COUNTS.with(std::cell::Cell::get);

@@ -9,3 +9,4 @@
 ### Fixed — Cloud
 
 - **Origin changes in included and global git config stay visible** — Removed the long-lived origin URL cache, whose stamp covered only the repository's own git config. Long-lived processes read origin URLs fresh through git so included and global configuration changes take effect.
+- **Factory snapshots resolve unpinned identity once a minute** — Database changes caused the daemon to resolve origin and toplevel on nearly every tick: CI measured 104 spawns and 994 opens per idle minute. Snapshots now reuse the git-resolved identity for at most 60 seconds per project, while explicit project pins take effect immediately. Git still resolves global and included configuration on refresh.

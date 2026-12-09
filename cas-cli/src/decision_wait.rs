@@ -12,7 +12,7 @@ use std::path::Path;
 use cas_factory::DirectorData;
 use cas_types::{Task, TaskStatus, TaskType};
 
-use crate::ui::factory::director::latest_note_awaits_decision;
+use crate::ui::factory::latest_note_awaits_decision;
 
 /// `container` is the task's parent epic, when it has one.
 fn awaits_decision(task: &Task, container: Option<&Task>) -> bool {

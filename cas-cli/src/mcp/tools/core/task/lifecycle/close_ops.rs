@@ -29,6 +29,7 @@ mod doc_fragment_gate;
 mod merge_queue_proof;
 pub(crate) mod verified_delivery;
 pub(crate) mod parked_push;
+mod park_pr;
 mod epic_autoclose;
 mod epic_selfclose;
 mod epic_spec_acceptance;
@@ -8846,6 +8847,20 @@ impl CasCore {
                         }
                     }
 
+                    // cas-0b77: where CI runs only on a pull request, park starts it.
+                    if tip_is_pushed
+                        && task.delivery_mode == cas_types::DeliveryMode::PushBranch
+                        && !resolved_parent_branch.is_empty()
+                        && let (Some(branch), Some(tip)) = (measured_branch.as_deref(), anchor.as_deref())
+                    {
+                        park_pr::open_in_background(
+                            close_project_root.clone(),
+                            task.title.clone(),
+                            remote_branch_name(branch).to_string(),
+                            tip.to_string(),
+                            remote_branch_name(&resolved_parent_branch).to_string(),
+                        );
+                    }
                     if let Some(worker) = crate::cloud::peer_mailbox::train_parks::host_worker(&self.cas_root,&task) {
                         if self.get_agent_id()? != worker.id { return Err(Self::error(ErrorCode::INVALID_REQUEST,crate::gates::tag("G-113","Only the registered host worker may publish its park"))); }
                         if let Err(error) = crate::cloud::peer_mailbox::train_parks::publish_ready(&self.cas_root,&task,&worker) {

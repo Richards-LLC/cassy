@@ -600,6 +600,35 @@ fn a_linked_task_moves_its_item_to_the_active_status_with_the_version_and_never_
 }
 
 #[test]
+fn a_workspace_with_no_status_for_in_progress_is_warned_about_once_and_written_when_it_gains_one() {
+    // The live incident: custom statuses, none of them for in progress.
+    let desk = Desk::new(Board {
+        statuses: vec![json!({"id": "s-todo", "name": "To Do"}), json!({"id": "s-done", "name": "Done"})],
+        status: "s-todo".into(),
+        version: 1,
+        ..Board::default()
+    });
+    let task = desk.task(true);
+    desk.edit(&task, |task| task.status = TaskStatus::InProgress);
+
+    let first = desk.push();
+    assert_eq!(first.skipped.len(), 1, "{first:?}");
+    assert!(first.skipped[0].contains("w1") && first.skipped[0].contains("in_progress"), "{first:?}");
+    assert!(first.failed.is_empty() && first.done.is_empty(), "{first:?}");
+    assert_eq!(desk.store.get(&task).unwrap().notes.matches("Fixy write-back skipped").count(), 1);
+
+    let again = desk.push();
+    assert!(again.skipped.is_empty() && again.failed.is_empty(), "{again:?}");
+    assert_eq!((desk.fake.requests("PATCH /workspaces/w1/items/a1"), desk.failures_noted(&task)), (0, 0));
+
+    // The workspace gains a status for it: the next push writes it.
+    desk.board.lock().unwrap().statuses.push(json!({"id": "s-doing", "name": "In Progress"}));
+    let written = desk.push();
+    assert!(written.skipped.is_empty() && written.failed.is_empty(), "{written:?}");
+    assert_eq!(desk.board.lock().unwrap().status, "s-doing");
+}
+
+#[test]
 fn a_linked_tasks_in_progress_time_adds_to_compute_hours_once_per_interval_under_a_key_that_never_changes() {
     let desk = Desk::new(Board { status: "todo".into(), version: 1, compute_answer_lost: true, ..Board::default() });
     let (task, unlinked, stray) = (desk.task(true), desk.task(false), desk.task(true));

@@ -4,7 +4,7 @@
 
 ### Fixed — Factory
 
-- **Unchanged daemon health refreshes on a ten-second cadence** — Loop and peer-mailbox writers report state changes immediately and otherwise refresh periodically. Freshness timestamps, latency metrics and retry deadlines remain in each written snapshot. Skipped refreshes leave pass, phase and frame windows accumulating until publication, preserving counts and latency peaks.
+- **Unchanged daemon health refreshes on a ten-second cadence** — Loop and peer-mailbox writers report state changes immediately and otherwise refresh periodically. Freshness timestamps, latency metrics and retry deadlines remain in each written snapshot. Skipped refreshes and failed writes retain pass, phase and frame windows until successful publication, preserving counts and latency peaks.
 
 - **An unattended factory follows a corrected project pin** — Identity rechecks continue without attached viewers, while git queries for panels remain viewer-gated.
 

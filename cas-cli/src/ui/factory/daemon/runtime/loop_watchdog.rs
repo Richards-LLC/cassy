@@ -394,6 +394,21 @@ impl FrameWindow {
             bytes: Vec::new(),
         }
     }
+
+    fn stats(&self, now: Instant) -> FrameStats {
+        let mut bytes = self.bytes.clone();
+        bytes.sort_unstable();
+        FrameStats {
+            frames: self
+                .counts
+                .iter()
+                .map(|(cause, count)| (cause.to_string(), *count))
+                .collect(),
+            coalesced: self.coalesced,
+            bytes_p50: (!bytes.is_empty()).then(|| bytes[(bytes.len() - 1) / 2]),
+            window_ms: now.saturating_duration_since(self.started).as_millis() as u64,
+        }
+    }
 }
 
 /// One window of TUI frames, as `loop.json` records it.
@@ -655,6 +670,7 @@ impl LoopProgress {
     }
 
     /// Take the pass durations recorded since the last call.
+    #[cfg(test)]
     pub(crate) fn take_pass_window(&self) -> PassWindow {
         let durations = self
             .window
@@ -666,6 +682,7 @@ impl LoopProgress {
     }
 
     /// Take the per-phase latency recorded since the last call (cas-ee9ab).
+    #[cfg(test)]
     pub(crate) fn take_phase_window(
         &self,
     ) -> std::collections::BTreeMap<String, crate::factory_daemon_health::PhaseLatency> {
@@ -689,19 +706,64 @@ impl LoopProgress {
         if !cadence.due(&key, now) {
             return Ok(());
         }
-        let window = self.take_pass_window();
-        let frame_stats = self.take_frame_window();
+        let (mut durations, phases, mut frames) = {
+            let mut window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+            let mut phase_window = self
+                .phase_window
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut frame_window = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                std::mem::take(&mut *window),
+                std::mem::take(&mut *phase_window),
+                std::mem::replace(&mut *frame_window, FrameWindow::starting(now)),
+            )
+        };
+        let window = PassWindow::from_durations(durations.clone(), durations.len() as u64);
+        let frame_stats = frames.stats(now);
         status.max_pass_ms = window.max_ms;
         status.p99_pass_ms = window.p99_ms;
         status.window_passes = window.passes;
         status.passes_over_100ms = window.over_100ms;
-        status.phase_latency = self.take_phase_window();
+        status.phase_latency = phases
+            .iter()
+            .map(|(name, latency)| (name.to_string(), latency.clone()))
+            .collect();
         status.frames_per_s = frame_stats.per_second();
         status.frames = frame_stats.frames;
         status.frames_coalesced = frame_stats.coalesced;
         status.frame_bytes_p50 = frame_stats.bytes_p50;
         status.frame_window_ms = frame_stats.window_ms;
-        cadence.write_if_due(key, now, || write_status(cas_dir, status))
+        let result = cadence.write_if_due(key, now, || write_status(cas_dir, status));
+        if result.is_err() {
+            // Disk I/O holds no progress locks; merge anything recorded meanwhile.
+            let mut window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+            durations.append(&mut *window);
+            durations.truncate(PASS_WINDOW_CAP);
+            *window = durations;
+            drop(window);
+            let mut phase_window = self
+                .phase_window
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (name, previous) in phases {
+                let current = phase_window.entry(name).or_default();
+                current.entries += previous.entries;
+                current.max_ms = current.max_ms.max(previous.max_ms);
+                current.over_100ms += previous.over_100ms;
+            }
+            drop(phase_window);
+            let mut current = self.frames.lock().unwrap_or_else(|e| e.into_inner());
+            for (cause, count) in frames.counts {
+                *current.counts.entry(cause).or_default() += count;
+            }
+            current.coalesced += frames.coalesced;
+            frames.bytes.append(&mut current.bytes);
+            frames.bytes.truncate(FRAME_BYTES_CAP);
+            current.bytes = frames.bytes;
+            current.started = frames.started;
+        }
+        result
     }
 
     /// Record the loop entering `phase`.
@@ -813,6 +875,7 @@ impl LoopProgress {
     }
 
     /// Take the frames recorded since the last call.
+    #[cfg(test)]
     pub(crate) fn take_frame_window(&self) -> FrameStats {
         let now = self.clock.now();
         let Ok(mut window) = self.frames.lock() else {
@@ -820,18 +883,7 @@ impl LoopProgress {
         };
         let taken = std::mem::replace(&mut *window, FrameWindow::starting(now));
         drop(window);
-        let mut bytes = taken.bytes;
-        bytes.sort_unstable();
-        FrameStats {
-            frames: taken
-                .counts
-                .into_iter()
-                .map(|(cause, count)| (cause.to_string(), count))
-                .collect(),
-            coalesced: taken.coalesced,
-            bytes_p50: (!bytes.is_empty()).then(|| bytes[(bytes.len() - 1) / 2]),
-            window_ms: now.saturating_duration_since(taken.started).as_millis() as u64,
-        }
+        taken.stats(now)
     }
 
     /// The last [`SLOW_RING_CAP`] over-budget steps, oldest first.
@@ -1380,9 +1432,20 @@ mod tests {
             .with_extension(format!("tmp.{}", std::process::id()));
         std::fs::create_dir(&tmp).unwrap();
         status.pending_spawns = 1;
+        progress.begin_pass();
+        clock.advance(Duration::from_secs(1));
+        progress.complete_pass();
         assert!(progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).is_err(), "queue changes write immediately");
         std::fs::remove_dir(&tmp).unwrap();
+        progress.begin_pass();
+        clock.advance(Duration::from_secs(1));
+        progress.complete_pass();
         progress.write_status_if_due(dir.path(), &mut status, &mut cadence, clock.now()).unwrap();
+        assert_eq!(
+            read_status(dir.path(), &status.session).unwrap().window_passes,
+            2,
+            "failed write and successful retry publish both intervals' passes"
+        );
         assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "failed writes remain retryable");
 
         status.wedge = Some(LaneWedge {

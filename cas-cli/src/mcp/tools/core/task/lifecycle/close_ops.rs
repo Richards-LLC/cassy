@@ -8860,6 +8860,8 @@ impl CasCore {
                             tip.to_string(),
                             remote_branch_name(&resolved_parent_branch).to_string(),
                         );
+                        // A park opens no QA round; the required check still needs its status.
+                        crate::qa_pass::github_gate::publish_not_required(&self.cas_root, &close_project_root, tip);
                     }
                     if let Some(worker) = crate::cloud::peer_mailbox::train_parks::host_worker(&self.cas_root,&task) {
                         if self.get_agent_id()? != worker.id { return Err(Self::error(ErrorCode::INVALID_REQUEST,crate::gates::tag("G-113","Only the registered host worker may publish its park"))); }

@@ -75,7 +75,6 @@ pub fn note_blocks(notes: &str) -> Vec<&str> {
 pub enum GateKind {
     PredictedImpact,
     DeliveredImpact,
-    AcChecklist,
 }
 
 struct GateBlock<'a> {
@@ -90,14 +89,12 @@ const END_SNAPSHOT: &str = "[CAS_GATE_SNAPSHOT_END]";
 const PREDICTED_IMPACT: &str = "Predicted QA impact (paths named in title, description, design and proof targets; not a delivery diff):";
 const PREDICTION_UNAVAILABLE: &str = "Predicted QA impact unavailable (non-blocking): ";
 const DELIVERED_IMPACT: &str = "Authoritative QA impact @";
-const AC_ADVISORY: &str = "⚠️ AC CHECKLIST ADVISORY: task ";
 const LEDGER_GUIDANCE: &str = "Record one ledger row per live journey: PASS, FAIL, NOT A ROUTE, or NOT EXERCISED: <reason>.";
 
 pub fn gate_snapshot_body(kind: GateKind, text: &str) -> String {
     let key = match kind {
         GateKind::PredictedImpact => "predicted-impact",
         GateKind::DeliveredImpact => "delivered-impact",
-        GateKind::AcChecklist => "ac-checklist",
     };
     let revision = chrono::Utc::now().timestamp_micros();
     format!("{SNAPSHOT}{key} {revision}]\n{}\n{END_SNAPSHOT}", text.trim_end())
@@ -108,14 +105,13 @@ fn snapshot_header(line: &str) -> Option<(GateKind, i64)> {
     let kind = match key {
         "predicted-impact" => GateKind::PredictedImpact,
         "delivered-impact" => GateKind::DeliveredImpact,
-        "ac-checklist" => GateKind::AcChecklist,
         _ => return None,
     };
     Some((kind, revision.parse().ok()?))
 }
 
 fn gate_blocks(notes: &str) -> Vec<GateBlock<'_>> {
-    if !notes.contains(SNAPSHOT) && !notes.contains("QA impact") && !notes.contains("AC CHECKLIST") {
+    if !notes.contains(SNAPSHOT) && !notes.contains("QA impact") {
         return Vec::new();
     }
     let mut blocks = Vec::new();
@@ -150,10 +146,6 @@ fn gate_blocks(notes: &str) -> Vec<GateBlock<'_>> {
             .is_some_and(|head| head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit()))
         {
             Some(GateKind::DeliveredImpact)
-        } else if timestamped && (header.starts_with(AC_ADVISORY)
-            || header.starts_with("⚠️ AC CHECKLIST REQUIRED: task artifacts unresolved: "))
-        {
-            Some(GateKind::AcChecklist)
         } else {
             None
         };
@@ -166,10 +158,9 @@ fn gate_blocks(notes: &str) -> Vec<GateBlock<'_>> {
             } else {
                 pending = Some((block, if stamped.is_some() { None } else { Some(false) }));
             }
-        } else if let Some((block, legacy_table)) = &mut pending {
+        } else if let Some((_, legacy_table)) = &mut pending {
             let complete = match legacy_table {
                 None => line == END_SNAPSHOT,
-                Some(_) if block.kind == GateKind::AcChecklist => line == "[G-166]",
                 Some(has_table) => {
                     *has_table |= line.starts_with("| Journey | Status | Share | ");
                     *has_table && line == LEDGER_GUIDANCE

@@ -1416,6 +1416,36 @@ pub(crate) fn batch_visual_evidence(
     Ok(BatchSweep { reports, captures, served, template_only })
 }
 
+/// The defect this delivery's own strict sweep of `head` recorded, unless a scoped baseline
+/// shows it predates the delivery. Missing, stale or unreadable evidence is no failure:
+/// under `qa.visual_gate=release` the release walk owns it.
+pub(crate) fn batch_visual_failure(
+    dir: &Path,
+    head: &str,
+    base: Option<&str>,
+    repo: &Path,
+    registry_path: &str,
+) -> Option<String> {
+    let claim = "Batch visual QA";
+    let dir = dir.canonicalize().ok()?;
+    let report = resolve_bundle_file(&dir, "visual_qa_json", BATCH_VISUAL_REPORT).ok()?;
+    let run = read_visual_qa_run(&report, claim).ok()?;
+    check_visual_build(&run, &report, head, repo, registry_path).ok()?;
+    let targets = check_run_provenance(&run, &report, claim, None, None).ok()?;
+    let failure = check_passing_visual_qa(&run, &report, claim).err()?;
+    let predates = base.is_some_and(|base| {
+        (|| {
+            let baseline = resolve_bundle_file(&dir, "visual_qa_baseline_json", "visual-qa-baseline/visual-qa.json").ok()
+                .filter(|baseline| *baseline != report)?;
+            let base_run = read_visual_qa_run(&baseline, claim).ok()?;
+            check_visual_build(&base_run, &baseline, base, repo, registry_path).ok()?;
+            let base_targets = check_run_provenance(&base_run, &baseline, claim, None, None).ok()?;
+            compare_visual_qa_runs(&run, &base_run, &report, &baseline, &targets, &base_targets, claim).ok()
+        })().is_some()
+    });
+    (!predates).then_some(failure)
+}
+
 /// Native Playwright results are evidence only for production walk journeys.
 pub(crate) const BATCH_JOURNEY_REPORT: &str = "journey-receipt.json";
 

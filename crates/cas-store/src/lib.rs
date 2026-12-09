@@ -152,7 +152,7 @@ pub use delegation_receipt_store::{
 };
 pub use delivery_cycle::{
     DELIVERY_CYCLE_SCHEMA, DeliveryCycle, current_delivery_cycle, current_delivery_cycle_with_conn,
-    delivery_cycle_id, delivery_cycles, backfill_delivery_cycles,
+    delivery_cycle_id, delivery_cycles, first_park_at, backfill_delivery_cycles,
 };
 pub use delivery_reasons::{
     DELIVERY_REASON_SCHEMA, DeliveryReason, DeliveryReasonRow, ReasonSpan, delivery_reasons_for_task,
@@ -205,7 +205,7 @@ pub use quality_event_store::{
     QUALITY_EVENT_BATCH_LIMIT, QUALITY_EVENT_SCHEMA_STATEMENTS, QualityEvent, QualityEventWire,
     EstimateReference, ReviewEvidence, TurnSpend, is_slug, QualityPayload, WakeChannel, TurnAction, QUALITY_EVENT_TURN_UPGRADE_STATEMENTS, QUALITY_EVENT_FRICTION_UPGRADE_STATEMENTS, QUALITY_EVENT_ESTIMATE_UPGRADE_STATEMENTS, FrictionSource, ensure_quality_event_schema, import_quality_events,
     normalize_release_version, quality_event_by_id, quality_events_after, quality_events_between,
-    quality_open_estimates, quality_check_samples, quality_events_for_task, quality_interventions_since, quality_release_events,
+    quality_open_estimates, quality_check_samples, quality_checks_between, quality_events_for_task, quality_interventions_since, quality_release_events,
     record_quality_event, quality_event_recorded, sanitize_quality_link, sanitize_quality_title,
 };
 pub use rule_candidate_store::{
@@ -281,7 +281,6 @@ pub use verification_store::{
     unlaunched_pending_verification_dispatches,
     extend_verification_dispatch_deadline,
     get_latest_verification_dispatch, get_latest_verification_dispatch_with_conn,
-    get_latest_verification_dispatch_including_self_review, verification_dispatch_is_self_review,
     get_verification_dispatch, get_verification_dispatch_with_conn, get_verification_for_dispatch,
     get_verification_for_dispatch_with_conn,
     has_active_verification_dispatch, import_peer_premerge_verification, premerge_repair_amended, verification_dispatch_is_stale, inspect_bound_server_verifier_handoff,

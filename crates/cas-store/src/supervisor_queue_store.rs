@@ -125,6 +125,14 @@ const SUPERVISOR_QUEUE_PROMPT_DELIVERED_MIGRATION: &str = r#"
 ALTER TABLE supervisor_queue ADD COLUMN prompt_delivered_at TEXT;
 "#;
 
+/// The daemon drains the lifecycle outbox several times a second; usually empty.
+const SUPERVISOR_QUEUE_LIFECYCLE_OUTBOX_INDEX: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_supervisor_queue_lifecycle_outbox
+    ON supervisor_queue(id)
+    WHERE event_type = 'task_lifecycle' AND transition_key IS NOT NULL
+      AND prompt_delivered_at IS NULL;
+"#;
+
 /// cas-33fb: why an outbox row last failed to reach the prompt queue.
 const SUPERVISOR_QUEUE_HOLD_CAUSE_MIGRATION: &str = r#"
 ALTER TABLE supervisor_queue ADD COLUMN hold_cause TEXT;
@@ -409,6 +417,7 @@ impl SupervisorQueueStore for SqliteSupervisorQueueStore {
                 "hold_cause",
                 SUPERVISOR_QUEUE_HOLD_CAUSE_MIGRATION,
             )?;
+            conn.execute_batch(SUPERVISOR_QUEUE_LIFECYCLE_OUTBOX_INDEX)?;
             Ok(())
         })
     }

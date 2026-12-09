@@ -870,6 +870,14 @@ pub fn get_worker_delivery_by_receipt(
 /// awaiting fresh proof. Only Delivered releases it for an authorized reopen.
 /// No schema is created on this read path (old/non-factory stores are valid).
 pub(crate) fn delivery_owns_task_lifecycle(conn: &Connection, task_id: &str) -> Result<bool> {
+    delivery_owns_sync_transition(conn, task_id, false)
+}
+
+pub(crate) fn delivery_owns_sync_transition(
+    conn: &Connection,
+    task_id: &str,
+    restores_same_park: bool,
+) -> Result<bool> {
     let exists: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table'
          AND name = 'worker_delivery_transactions')",
@@ -879,20 +887,22 @@ pub(crate) fn delivery_owns_task_lifecycle(conn: &Connection, task_id: &str) -> 
     if !exists {
         return Ok(false);
     }
-    let state: Option<String> = conn
+    let delivery: Option<(String, Option<String>)> = conn
         .query_row(
-            "SELECT t.state FROM worker_delivery_transactions t
+            "SELECT t.state, t.last_error_code FROM worker_delivery_transactions t
              JOIN worker_completion_receipts r ON r.id = t.receipt_id
              WHERE t.task_id = ?1 ORDER BY r.created_at DESC, r.id DESC LIMIT 1",
             params![task_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    let Some(state) = state else { return Ok(false) };
+    let Some((state, error_code)) = delivery else { return Ok(false) };
     let state: WorkerDeliveryState = state.parse().map_err(|error| {
         StoreError::Parse(format!("invalid delivery state during sync: {error}"))
     })?;
-    Ok(state != WorkerDeliveryState::Delivered)
+    Ok(state != WorkerDeliveryState::Delivered
+        && !(restores_same_park && state == WorkerDeliveryState::Stale
+            && error_code.as_deref() == Some("proof_scope_corrected")))
 }
 
 pub fn get_latest_worker_delivery(

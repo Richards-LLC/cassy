@@ -355,8 +355,13 @@ const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '')
      AND q.source = 'delivery-watchdog' AND COALESCE(q.kind, '') = 'recovery_reference')";
 
 /// cas-bf890: only [`NOTICE_DIGEST_KIND`] rows, over the `q` alias.
+/// cas-757f: plus quiet `state` notes a worker or peer wrote to the
+/// recipient (the marker leads the body). Nothing transports them, so this
+/// digest is their only turn-start path. Daemon receipts and peer copies stay out.
 const ONLY_NOTICE_DIGEST_Q_SQL: &str = "AND (COALESCE(q.kind, '') IN ('worker_peer_copy', 'supervisor_digest')
-     OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest'))";
+     OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest')
+     OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'
+         AND q.prompt LIKE '<cas-message-quiet/>%'))";
 
 /// cas-1f0c: which rows a budgeted hook drain may take; the hook variants of
 /// [`TransportEligibility`].
@@ -945,6 +950,9 @@ CREATE INDEX IF NOT EXISTS idx_prompt_queue_attention
     ON prompt_queue(factory_session,
         COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END), id)
     WHERE lower(target) = 'operator';
+-- Covers the director's newest-row-per-target lookup without a table scan.
+CREATE INDEX IF NOT EXISTS idx_prompt_queue_target_source
+    ON prompt_queue(target, source, factory_session, id);
 "#;
 
 /// Indexes supporting two-lane `peek_for_targets` selection (cas-2bcb).
@@ -5052,18 +5060,34 @@ impl SqlitePromptQueueStore {
                              WHERE seen.prompt_id = q.id AND seen.recipient = q.target)
                      OR EXISTS (SELECT 1 FROM prompt_queue_recipient_transport rt
                                 WHERE rt.prompt_id = q.id)
-                     {registered_here})
+                     {registered_here}),
+                    COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') IN ('state', 'delete')
              FROM prompt_queue q WHERE q.id = ?"
         );
         let mut classify = tx.prepare(&classify_sql)?;
         let mut abandoned = Vec::new();
         for &id in ids {
-            let Some((surfaced, existed)) = classify
-                .query_row(params![id], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)))
+            let Some((surfaced, existed, daemon_record)) = classify
+                .query_row(params![id], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get::<_, bool>(2)?)))
                 .optional()?
             else {
                 continue;
             };
+            // cas-757f: a daemon state record was never meant to be delivered,
+            // so its age is no failure and nobody gets a notice about it.
+            if daemon_record && !surfaced {
+                tx.execute(
+                    "UPDATE prompt_queue
+                     SET processed_at = COALESCE(processed_at, ?),
+                         highest_stage = 'suppressed',
+                         last_pending_reason = ?,
+                         last_pending_detail = 'expired daemon state record; never meant for delivery',
+                         next_attempt_at = NULL
+                     WHERE id = ? AND processed_at IS NULL",
+                    params![now, PendingReason::SupersededStale.as_str(), id],
+                )?;
+                continue;
+            }
             if surfaced {
                 Self::atomic_stage_stamp_in_tx(
                     tx,
@@ -6583,7 +6607,17 @@ impl SqlitePromptQueueStore {
             );
             let abandoned =
                 Self::settle_aged_rows_in_tx(&tx, &ids, &now, &existed_detail, &unresolved_detail)?;
+            let before: i64 =
+                tx.query_row("SELECT COALESCE(MAX(id), 0) FROM prompt_queue", [], |row| row.get(0))?;
             Self::notify_bulk_abandoned_senders_in_tx(&tx, &abandoned)?;
+            // cas-757f: a notice about a message the queue already gave up on
+            // is inbox-only: next-turn digest and inbox_poll, never a wake.
+            tx.execute(
+                "UPDATE prompt_queue SET kind = ?2
+                 WHERE id > ?1 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
+                   AND kind IS NULL AND dedupe_key LIKE 'delivery-abandoned:%'",
+                params![before, NOTICE_DIGEST_KIND],
+            )?;
             let mut stale: Vec<QueuedPrompt> = candidates
                 .into_iter()
                 .filter(|row| abandoned.contains(&row.id))
@@ -11327,8 +11361,11 @@ impl SqlitePromptQueueStore {
             // just delivered; under a plain id order it sat behind a limit's
             // worth of older, already-handled deliveries and never came back.
             // Other drains keep the delivery order they were built on.
+            // cas-757f: the next-turn digest line lists rows as created.
             let order_sql = if source == SurfacingSource::InboxPoll {
                 INBOX_POLL_ORDER_SQL
+            } else if matches!(transport, TransportEligibility::NoticeDigest) {
+                "ORDER BY q.id ASC"
             } else {
                 "ORDER BY q.priority ASC, q.id ASC"
             };
@@ -17933,9 +17970,16 @@ mod tests {
                 .stage,
             DeliveryStage::Abandoned
         );
-        let surfaced = store
+        // cas-757f: a quarantine notice is inbox-only, so the next turn's
+        // digest line names it and no rendering drain takes its body.
+        assert!(store
             .surface_unseen_for_recipient_without_transport_delivery("supervisor", Some("sess"), 10)
-            .unwrap();
+            .unwrap()
+            .is_empty());
+        let surfaced = store
+            .surface_for_recipient_within_budget("supervisor", Some("sess"), HookDrain::NoticeDigest, 10, 0)
+            .unwrap()
+            .rows;
         assert_eq!(
             surfaced.iter().map(|row| row.id).collect::<Vec<_>>(),
             vec![rows[0].0]
@@ -21744,6 +21788,81 @@ mod tests {
             .unwrap();
         assert_eq!(peer.len(), 1, "a peer must still receive the broadcast");
     }
+
+    /// An idle factory's director tick reads the queue, reminders, lifecycle
+    /// outbox and live workers' tasks every 2 s. Each read must cost what the
+    /// live rows cost, not the history beside them.
+    #[test]
+    fn idle_director_tick_reads_skip_history() {
+        use crate::{ReminderStore, SupervisorQueueStore};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (temp, queue) = create_test_store();
+        let reminders = crate::SqliteReminderStore::open(temp.path()).unwrap();
+        reminders.init().unwrap();
+        let outbox = crate::SqliteSupervisorQueueStore::open(temp.path()).unwrap();
+        outbox.init().unwrap();
+        let tasks = SqliteTaskStore::open(temp.path()).unwrap();
+        tasks.init().unwrap();
+        let ticks = std::sync::Arc::new(AtomicUsize::new(0));
+        {
+            let conn = queue.conn.lock().unwrap();
+            conn.execute_batch(
+                "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO prompt_queue(source, target, prompt, factory_session, processed_at)
+                 SELECT 'supervisor', 'old-worker-' || x, 'history', 'old', '2026-01-01' FROM n;
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO reminders(supervisor_id, message, trigger_type, status, fired_at)
+                 SELECT 'sup', 'old', 'time', CASE x % 2 WHEN 0 THEN 'fired' ELSE 'cancelled' END,
+                        '2026-01-01T00:00:00+00:00' FROM n;
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO supervisor_queue(supervisor_id, event_type, payload, transition_key, prompt_delivered_at)
+                 SELECT 'sup', 'task_lifecycle', '{}', 'key-' || x, '2026-01-01' FROM n;
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO tasks(id, title, status, assignee, created_at, updated_at)
+                 SELECT 'old-' || x, 'old', 'closed', 'old-worker-' || x, '2026-01-01', '2026-01-01' FROM n;",
+            )
+            .unwrap();
+            let counter = ticks.clone();
+            conn.progress_handler(
+                1,
+                Some(move || {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .unwrap();
+        }
+        let cost = |name: &str, read: &dyn Fn()| {
+            ticks.store(0, Ordering::Relaxed);
+            read();
+            let steps = ticks.load(Ordering::Relaxed);
+            // Every store shares this connection, so zero means nothing was measured.
+            assert!(steps > 0 && steps < 2_000, "{name} walked history: {steps} VM steps");
+        };
+        cost("newest prompt per worker", &|| {
+            queue
+                .latest_created_at_for_targets_from_sources(&["supervisor"], &["worker-a", "worker-b"], Some("live"))
+                .unwrap();
+        });
+        cost("suspended reminders", &|| {
+            reminders.list_suspended(None).unwrap();
+        });
+        cost("recently fired reminders", &|| {
+            reminders.list_recently_fired(60).unwrap();
+        });
+        cost("lifecycle outbox", &|| {
+            outbox.list_pending_lifecycle_outbox(50).unwrap();
+        });
+        cost("live workers' tasks", &|| {
+            tasks
+                .ids_by_assignees_and_statuses(
+                    &["worker-a", "worker-b"],
+                    &[TaskStatus::Closed, TaskStatus::Cancelled, TaskStatus::InProgress, TaskStatus::Blocked],
+                )
+                .unwrap();
+        });
+        queue.conn.lock().unwrap().progress_handler(0, None::<fn() -> bool>).unwrap();
+    }
 }
 
 /// cas-aac2: the raw `prompt_queue` row a hook surfacing leaves behind is what
@@ -22884,14 +23003,6 @@ mod cas_bf890_notice_digest_tests {
                     (Utc::now()+chrono::Duration::minutes(10)).to_rfc3339(),
                     serde_json::json!({"anchor_commits":["a".repeat(40)]}).to_string()]).unwrap();
         }
-        let marker = temp.path().join("verification-runs/auto-review/self-review.json");
-        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        std::fs::write(&marker, "{}").unwrap();
-        let advisory = store.enqueue_urgent_with_outcome("lifecycle-wake:advisory", "supervisor", &lifecycle,
-            Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
-        assert_eq!(selected(&store), vec![advisory]);
-        store.mark_dropped(advisory, None).unwrap();
-        std::fs::remove_file(marker).unwrap();
         let automatic = store.enqueue_urgent_with_outcome("lifecycle-wake:auto", "supervisor", &lifecycle,
             Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
         assert_eq!(kind_of(&store, automatic).as_deref(), Some("state"));
@@ -23146,6 +23257,41 @@ mod cas_bf890_notice_digest_tests {
         assert_eq!(rendered, vec![lifecycle, blocker]);
         // cas-7aca: the ended notice is state, so the digest takes nothing.
         assert!(drain(&store, HookDrain::NoticeDigest).is_empty());
+    }
+
+    /// cas-757f, the Dec 8 replay: the 24 h sweep found Director rows to a
+    /// live supervisor. Its notice to `director` was retry-woken three times
+    /// and then reported as a failed worker wake. A Director state record now
+    /// expires with no notice, and the notice for a wake row is inbox-only.
+    #[test]
+    fn director_quarantine_raises_no_wake() {
+        let (_temp, store) = store();
+        register(&store, "lead-sup", "supervisor", "active", SESSION);
+        let at = Utc::now().to_rfc3339();
+        let enqueue = |key: &str, body: &str| match store
+            .enqueue_idempotent("director", "lead-sup", body, Some(SESSION), None, None, key, Some(&QueueOrigin::Daemon))
+            .unwrap()
+        {
+            EnqueueIdempotentResult::Created(id) => id,
+            EnqueueIdempotentResult::AlreadyExists(_) => unreachable!(),
+        };
+        let record = enqueue("record", &format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"));
+        let wake = enqueue("wake", "A new event requires a decision.");
+        assert_eq!(kind_of(&store, record).as_deref(), Some("state"));
+        store.conn.lock().unwrap().execute("UPDATE prompt_queue SET created_at = ?",
+            [(Utc::now() - chrono::Duration::days(2)).to_rfc3339()]).unwrap();
+
+        let expired = store.expire_stale_pending(PROMPT_QUEUE_STALE_TTL_SECS).unwrap();
+        assert_eq!(expired.iter().map(|row| row.id).collect::<Vec<_>>(), vec![wake]);
+        assert_eq!(store.message_delivery_report(record).unwrap().unwrap().stage, DeliveryStage::Suppressed);
+        let notices: Vec<i64> = {
+            let conn = store.conn.lock().unwrap();
+            let mut statement = conn.prepare("SELECT id FROM prompt_queue WHERE source = 'delivery-watchdog'").unwrap();
+            statement.query_map([], |row| row.get::<_, i64>(0)).unwrap().map(|row| row.unwrap()).collect()
+        };
+        assert_eq!(notices.len(), 1, "one notice, for the wake row only");
+        assert_eq!(kind_of(&store, notices[0]).as_deref(), Some(NOTICE_DIGEST_KIND));
+        assert!(store.peek_for_targets(&["director"], Some(SESSION), 10).unwrap().is_empty(), "nothing wakes the director");
     }
 }
 

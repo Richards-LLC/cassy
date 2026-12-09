@@ -821,7 +821,7 @@ impl CasService {
     // ========================================================================
 
     #[tool(
-        description = "Task quality gates: verification verdicts and the independent QA pass for parked user-facing deliveries."
+        description = "Task quality gates: verification verdicts, batch receipts and QA records."
     )]
     pub async fn verification(
         &self,
@@ -832,10 +832,6 @@ impl CasService {
             crate::ui::factory::record_supervisor_mcp_call();
             let action = req.action.clone();
             let result = match req.action.as_str() {
-                "self_review" => {
-                    let task_id = req.task_id.as_deref().ok_or_else(|| Self::error(ErrorCode::INVALID_PARAMS, "task_id required for self_review"))?;
-                    this.inner.worker_self_review(task_id, req.head_sha.as_deref(), req.summary.as_deref())
-                }
                 "shadow" => this.inner.shadow_review(req.review.as_deref()).await,
                 "add" => this.verification_add(req).await,
                 "show" => this.verification_show(req).await,
@@ -844,7 +840,6 @@ impl CasService {
                 "batch_receipt" => this.verification_batch_receipt(req).await,
                 "qa_record" => this.verification_qa_record(req).await,
                 "qa_waive" => this.verification_qa_waive(req).await,
-                "qa_request" => this.verification_qa_request(req).await,
                 "qa_status" => this.verification_qa_status(req).await,
                 "qa_reconcile" => this.verification_qa_reconcile(req).await,
                 #[cfg(feature = "mcp-proxy")]
@@ -852,7 +847,7 @@ impl CasService {
                 _ => Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!(
-                        "Unknown verification action: {}. Valid: self_review, shadow, add, show, list, latest, batch_receipt, qa_record, qa_waive, qa_request, qa_status, qa_reconcile{}",
+                        "Unknown verification action: {}. Valid: shadow, add, show, list, latest, batch_receipt, qa_record, qa_waive, qa_status, qa_reconcile{}",
                         req.action,
                         if cfg!(feature = "mcp-proxy") {
                             ", external_verify"

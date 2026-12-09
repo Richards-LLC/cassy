@@ -1442,6 +1442,15 @@ impl TaskDeliverables {
         }
     }
 
+    pub fn clear_target_proof(&mut self) {
+        self.merge_conflicted = false;
+        self.premerge_approval = None;
+        self.merge_ci_admission = None;
+        self.green_merge_commit = None;
+        self.review_envelope = None;
+        self.pre_close_hook = None;
+    }
+
     /// cas-50b2: the only production setter of `factory_branch_anchor`.
     /// Persisting the task mints its `DeliveryCycle` row, or appends this tip
     /// to the current cycle (`SqliteTaskStore`). A new cycle starts only after
@@ -1783,6 +1792,21 @@ impl Task {
     /// Check if the task is open (not terminal)
     pub fn is_open(&self) -> bool {
         !self.is_terminal()
+    }
+
+    pub fn same_parked_source(&self, other: &Self) -> bool {
+        let source = &self.deliverables;
+        let peer = &other.deliverables;
+        self.assignee == other.assignee
+            && self.delivery_mode == other.delivery_mode
+            && source.delivery_cycle == peer.delivery_cycle
+            && source.factory_branch_start == peer.factory_branch_start
+            && source.parked_branch == peer.parked_branch
+            && source.parked_branch.as_ref().is_some_and(|branch| !branch.is_empty())
+            && source.factory_branch_anchor == peer.factory_branch_anchor
+            && source.factory_branch_anchor.as_ref().is_some_and(|sha| {
+                sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
     }
 
     /// Whether a replicated row preserves the lifecycle and delivery evidence.

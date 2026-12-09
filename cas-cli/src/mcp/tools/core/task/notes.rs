@@ -13,6 +13,26 @@ pub(crate) fn note_notification_ids(text: &str) -> Vec<i64> {
         .collect()
 }
 
+/// Decision notes a live supervisor recorded on this task, oldest first. The
+/// notes tool stamps their body on the event, so a worker cannot author one.
+pub(crate) fn supervisor_decisions(cas_root: &std::path::Path, task_id: &str) -> Vec<String> {
+    use cas_types::{EventEntityType, EventType};
+    let Ok(events) = crate::store::open_event_store(cas_root)
+        .and_then(|store| Ok(store.list_for_entity(EventEntityType::Task, task_id, 10_000)?))
+    else {
+        return Vec::new();
+    };
+    let mut decisions: Vec<_> = events.into_iter()
+        .filter(|event| event.event_type == EventType::TaskNoteAdded)
+        .filter_map(|event| {
+            let note = event.metadata.as_ref()?.get("supervisor_decision")?.as_str()?.to_string();
+            Some((event.id, note))
+        })
+        .collect();
+    decisions.sort();
+    decisions.into_iter().map(|(_, note)| note).collect()
+}
+
 fn record_platform_proof(
     store: &dyn cas_store::TaskStore,
     task_id: &str,
@@ -338,7 +358,7 @@ impl CasCore {
             }),
         };
         metadata["notification_ids"] = serde_json::json!(note_notification_ids(note));
-        // GH #2401: the AC checklist gate (G-166) reads supervisor rulings here.
+        // Readers of `supervisor_decisions` trust this stamp: only a live supervisor's ruling carries it.
         let supervisor = note_type.eq_ignore_ascii_case("decision")
             .then(|| self.resolve_live_supervisor_authority().ok()).flatten();
         if supervisor.is_some() {

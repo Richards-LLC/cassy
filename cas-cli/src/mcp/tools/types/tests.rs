@@ -79,41 +79,15 @@ fn test_task_create_request_full() {
 
 #[test]
 fn task_risk_and_targets_are_optional_but_supplied_values_are_parsed() {
-    for task_type in [cas_types::TaskType::Task, cas_types::TaskType::Bug, cas_types::TaskType::Feature] {
-        let (risk, targets) = validate_task_risk_declaration(task_type, None, None, false, false, None).unwrap();
-        assert!(risk.is_empty() && targets.is_empty());
-        let (risk, targets) = validate_task_risk_declaration(task_type, Some("blast-radius"), None, false, false, None).unwrap();
-        assert_eq!(risk, [cas_types::TaskRisk::BlastRadius]);
-        assert!(targets.is_empty());
-    }
-    let (_, targets) = validate_task_risk_declaration(cas_types::TaskType::Feature,
-        Some("blast-radius"), Some(" task_tools, lifecycle, task_tools "), false, false, None).unwrap();
+    let (risk, targets) = parse_task_risk_declaration(None, None).unwrap();
+    assert!(risk.is_empty() && targets.is_empty());
+    let (risk, targets) = parse_task_risk_declaration(Some("blast-radius"), None).unwrap();
+    assert_eq!(risk, [cas_types::TaskRisk::BlastRadius]);
+    assert!(targets.is_empty());
+    let (_, targets) = parse_task_risk_declaration(
+        Some("blast-radius"), Some(" task_tools, lifecycle, task_tools ")).unwrap();
     assert_eq!(targets, ["task_tools", "lifecycle"]);
-    assert!(validate_task_risk_declaration(cas_types::TaskType::Task,
-        Some("unknown"), None, false, false, None).is_err());
-}
-
-#[test]
-fn supervisor_override_requires_role_and_audit_reason() {
-    let error = validate_task_risk_declaration(
-        cas_types::TaskType::Task,
-        None,
-        None,
-        true,
-        false,
-        Some("because"),
-    )
-    .expect_err("workers cannot use supervisor override");
-
-    let error = validate_task_risk_declaration(
-        cas_types::TaskType::Task,
-        None,
-        None,
-        true,
-        true,
-        Some("  "),
-    )
-    .expect_err("override must carry a non-empty reason");
+    assert!(parse_task_risk_declaration(Some("unknown"), None).is_err());
 }
 
 #[test]
@@ -315,13 +289,9 @@ fn proof_target_wire_forms_share_domain_normalization() {
     ] {
         let create = serde_json::json!({"title":"proof forms", "risk":"blast-radius", "proof_targets":input});
         let request: TaskCreateRequest = serde_json::from_value(create).unwrap();
-        let (_, targets) = validate_task_risk_declaration(
-            cas_types::TaskType::Task,
+        let (_, targets) = parse_task_risk_declaration(
             request.risk.as_deref(),
             request.proof_targets.as_deref(),
-            false,
-            false,
-            None,
         )
         .unwrap();
         assert_eq!(targets, ["rules", "core"]);

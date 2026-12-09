@@ -17967,9 +17967,16 @@ mod tests {
                 .stage,
             DeliveryStage::Abandoned
         );
-        let surfaced = store
+        // cas-757f: a quarantine notice is inbox-only, so the next turn's
+        // digest line names it and no rendering drain takes its body.
+        assert!(store
             .surface_unseen_for_recipient_without_transport_delivery("supervisor", Some("sess"), 10)
-            .unwrap();
+            .unwrap()
+            .is_empty());
+        let surfaced = store
+            .surface_for_recipient_within_budget("supervisor", Some("sess"), HookDrain::NoticeDigest, 10, 0)
+            .unwrap()
+            .rows;
         assert_eq!(
             surfaced.iter().map(|row| row.id).collect::<Vec<_>>(),
             vec![rows[0].0]

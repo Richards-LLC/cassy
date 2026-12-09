@@ -578,31 +578,19 @@ fn queued_merge_marker(root: &Path, dispatch_id: &str) -> PathBuf {
     root.join("verification-queued-merges").join(dispatch_id)
 }
 
-fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
+pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
     let marker = queued_merge_marker(root, dispatch_id);
     marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
 }
 
-fn record_queued_hold(
-    root: &Path,
-    held: Result<Option<Approval>, McpError>,
-) -> Result<Option<Approval>, McpError> {
-    match held {
-        Err(mut error) if queued_dispatch(&error).is_some_and(|dispatch| !record_queued_merge(root, dispatch)) => {
-            error.data = None;
-            Err(error)
-        }
-        held => held,
-    }
-}
-
-fn approved_dispatch(root: &Path, dispatch_id: &str) -> bool {
-    cas_store::get_verification_dispatch(root, dispatch_id)
-        .is_ok_and(|dispatch| dispatch.state == cas_types::VerificationDispatchState::Resolved)
-        && cas_store::get_verification_for_dispatch(root, dispatch_id)
-            .ok()
-            .flatten()
-            .is_some_and(|verdict| verdict.status == VerificationStatus::Approved)
+/// An approval recorded before the queue marker has no continuation to wake;
+/// the merge that has just queued lands it now.
+pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
+    let dispatch = cas_store::get_verification_dispatch(root, dispatch_id).ok()?;
+    (dispatch.state == cas_types::VerificationDispatchState::Resolved
+        && cas_store::get_verification_for_dispatch(root, dispatch_id).ok().flatten()
+            .is_some_and(|verdict| verdict.status == VerificationStatus::Approved))
+        .then_some(dispatch)
 }
 
 fn candidate_key(
@@ -1970,26 +1958,6 @@ impl CasCore {
         Err(error)
     }
 
-    pub(crate) fn queue_held_merge(
-        &self,
-        task: &Task,
-        repo: &Path,
-        source: &str,
-        target: &str,
-        held: Result<Option<Approval>, McpError>,
-    ) -> Result<Option<Approval>, McpError> {
-        let held = record_queued_hold(&self.cas_root, held);
-        let arrived = held
-            .as_ref()
-            .err()
-            .and_then(queued_dispatch)
-            .is_some_and(|dispatch| approved_dispatch(&self.cas_root, dispatch));
-        if arrived {
-            return record_queued_hold(&self.cas_root, self.prepare_premerge_verification(task, repo, source, target));
-        }
-        held
-    }
-
     pub(crate) fn build_completion_candidate(
         &self,
         task: &Task,
@@ -2881,9 +2849,9 @@ pub(crate) mod tests {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let response = runtime.block_on(core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(request))).unwrap();
             assert_ne!(response.is_error, Some(true), "{response:?}");
-            let queued = core.queue_held_merge(&task, repo, "factory/worker", "epic/train", Err(held)).unwrap().unwrap();
-            assert_eq!(queued.dispatch_id, dispatch.id, "an approval recorded before the merge queued lands it at once");
-            assert!(queued_merge_marker(&root, &dispatch.id).exists());
+            assert!(record_queued_merge(&root, &dispatch.id));
+            assert_eq!(approved_queued_dispatch(&root, &dispatch.id).map(|approved| approved.id), Some(dispatch.id.clone()),
+                "an approval recorded before the merge queued is found, so that merge lands it at once");
             let approval = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap().unwrap();
             assert_eq!(approval.dispatch_id, dispatch.id);
             assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id);
@@ -4431,11 +4399,10 @@ pub(crate) mod tests {
         let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de"});
         let mut answers = Vec::new();
         for reason in ["automatic_verifier_scheduled", "manual_verifier_pending"] {
-            let queue_root = root.clone();
             let hold = async move {
                 let mut error = premerge_verification_refusal("task cas-e5de: merge held on verification dispatch vd-queued. Automatic verifier startup is scheduled.");
                 error.data = Some(serde_json::json!({"reason":reason, "dispatch_id":"vd-queued"}));
-                record_queued_hold(&queue_root, Err(error)).map(|_| rmcp::model::CallToolResult::success(vec![]))
+                Err::<rmcp::model::CallToolResult, McpError>(error)
             };
             let answer = service.call_with_deadline_and_grace("factory", arguments.as_object(),
                 std::time::Duration::from_secs(5), std::time::Duration::ZERO, hold).await

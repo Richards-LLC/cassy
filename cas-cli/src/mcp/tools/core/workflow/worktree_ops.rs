@@ -5326,8 +5326,7 @@ impl CasCore {
         let premerge_approval = if deferred_contained_review {
             None
         } else if let Some(task) = scoped_task.as_deref() {
-            let held = self.prepare_premerge_verification(task, &cwd, &worktree.branch, &worktree.parent_branch);
-            self.queue_held_merge(task, &cwd, &worktree.branch, &worktree.parent_branch, held)?
+            self.prepare_premerge_verification(task, &cwd, &worktree.branch, &worktree.parent_branch)?
         } else {
             None
         };

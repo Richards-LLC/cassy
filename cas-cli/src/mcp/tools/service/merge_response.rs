@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{CasService, mutation_receipt::Receipt};
+use crate::mcp::tools::core::workflow::premerge_verification as premerge;
 
 type ToolResult = Result<CallToolResult, rmcp::ErrorData>;
 type Joined = Result<ToolResult, tokio::task::JoinError>;
@@ -401,8 +402,18 @@ impl MutationResponseReceipt {
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
-        } else if let Some((dispatch, batch)) = &queued {
+        } else if let Some((dispatch, batch)) = &queued
+            && premerge::record_queued_merge(&service.inner.cas_root, dispatch)
+        {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
+            if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
+                let core = service.inner.clone();
+                tokio::runtime::Handle::current().spawn(async move {
+                    if let Err(error) = core.continue_premerge_after_verdict(&approved, cas_types::VerificationStatus::Approved).await {
+                        tracing::warn!(dispatch_id = %approved.id, error = %error.message, "approval given before the merge queued was not landed");
+                    }
+                });
+            }
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();

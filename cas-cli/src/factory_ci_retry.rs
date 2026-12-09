@@ -153,23 +153,30 @@ fn candidate_branch_prefix(worker: &str) -> Option<String> {
     })).then(|| format!("factory/candidate/{worker}/"))
 }
 
-fn candidate_ci_refs(repo: &Path, prefix: &str) -> Result<Vec<String>> {
-    let prefix = format!("refs/heads/{prefix}");
-    let listing = git(repo, &["ls-remote", "--heads", "origin", &format!("{prefix}*")])?;
+/// Remote candidate refs as (ref, sha). `tasks` also takes per-task namespaces
+/// `<worker>-<task>/`, which a worker's own branch name can produce.
+fn candidate_ci_refs(repo: &Path, prefix: &str, tasks: bool) -> Result<Vec<(String, String)>> {
+    let namespace = format!("refs/heads/{prefix}");
+    let per_task = format!("{}-", namespace.trim_end_matches('/'));
+    let mut args = vec!["ls-remote".to_string(), "--heads".into(), "origin".into(), format!("{namespace}*")];
+    if tasks { args.push(format!("{per_task}*")); }
+    let listing = git(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
     Ok(listing.lines().filter_map(|line| {
         let (sha, reference) = line.split_once('\t')?;
-        (reference.strip_prefix(&prefix) == Some(sha) && crate::factory_delivery_wake::full_sha(sha))
-            .then(|| sha.to_owned())
+        let owner = reference.strip_suffix(sha)?.strip_suffix('/')?;
+        let ours = format!("{owner}/") == namespace
+            || (tasks && owner.starts_with(&per_task) && !owner[per_task.len()..].contains('/'));
+        (ours && crate::factory_delivery_wake::full_sha(sha))
+            .then(|| (reference.to_owned(), sha.to_owned()))
     }).collect())
 }
 
-fn delete_candidate_ci_refs(repo: &Path, prefix: &str, shas: &[String]) -> Result<()> {
-    if shas.is_empty() { return Ok(()); }
-    let prefix = format!("refs/heads/{prefix}");
+fn delete_candidate_ci_refs(repo: &Path, refs: &[(String, String)]) -> Result<()> {
+    if refs.is_empty() { return Ok(()); }
     let mut args = vec!["push".to_string(), "--atomic".into()];
-    args.extend(shas.iter().map(|sha| format!("--force-with-lease={prefix}{sha}:{sha}")));
+    args.extend(refs.iter().map(|(reference, sha)| format!("--force-with-lease={reference}:{sha}")));
     args.push("origin".into());
-    args.extend(shas.iter().map(|sha| format!(":{prefix}{sha}")));
+    args.extend(refs.iter().map(|(reference, _)| format!(":{reference}")));
     git(repo, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
     Ok(())
 }
@@ -177,9 +184,9 @@ fn delete_candidate_ci_refs(repo: &Path, prefix: &str, shas: &[String]) -> Resul
 pub(crate) fn sweep_candidate_ci(repo: &Path, worker: &str, delete: impl Fn(&str) -> bool) {
     let Some(prefix) = candidate_branch_prefix(worker) else { return; };
     if !crate::worktree::GitOperations::new(repo.to_path_buf()).has_origin_remote() { return; }
-    let result = candidate_ci_refs(repo, &prefix).and_then(|mut refs| {
-        refs.retain(|sha| delete(sha));
-        delete_candidate_ci_refs(repo, &prefix, &refs)
+    let result = candidate_ci_refs(repo, &prefix, true).and_then(|mut refs| {
+        refs.retain(|(_, sha)| delete(sha));
+        delete_candidate_ci_refs(repo, &refs)
     });
     if let Err(error) = result {
         tracing::warn!(%worker, %error, "candidate CI ref cleanup deferred");
@@ -624,7 +631,7 @@ async fn attempt(
                     source?;
                     use crate::worktree::git::{GitOperations, TargetPushOutcome};
                     let candidate = format!("{prefix}{sha}");
-                    let previous = candidate_ci_refs(&request.repo, &prefix);
+                    let previous = candidate_ci_refs(&request.repo, &prefix, false);
                     let git = GitOperations::new(request.repo.clone());
                     let outcome = git.publish_pinned_source_to_origin(
                         &candidate,
@@ -634,8 +641,8 @@ async fn attempt(
                     if matches!(outcome, TargetPushOutcome::Pushed { .. } | TargetPushOutcome::AlreadyCurrent { .. }) {
                         if source_matches(request).is_ok_and(|matches| matches)
                             && let Err(error) = previous.and_then(|mut refs| {
-                                refs.retain(|older| older != &sha);
-                                delete_candidate_ci_refs(&request.repo, &prefix, &refs)
+                                refs.retain(|(_, older)| older != &sha);
+                                delete_candidate_ci_refs(&request.repo, &refs)
                             })
                         {
                             tracing::warn!(%worker, %error, "superseded candidate CI ref cleanup deferred");

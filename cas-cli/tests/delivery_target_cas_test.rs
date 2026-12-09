@@ -1941,6 +1941,10 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
                 std::fs::write(&response, green).unwrap();
             }
         }
+        let per_task = format!("refs/heads/factory/candidate/{slug}-task/{}", fixture.receipt.commit_sha);
+        if candidate_ci && outcome != "moved" {
+            run_git(&["push", "origin", &format!("{}:{per_task}", fixture.receipt.commit_sha)], &fixture.repo.root);
+        }
         if outcome == "expired" {
             std::fs::write(&response, r#"{"check_runs":[{"name":"Fast Validation","status":"in_progress","conclusion":null}]}"#).unwrap();
         }
@@ -1957,6 +1961,7 @@ cat "$CAS_CI_RETRY_TEST_RESPONSE"
         assert!(!request.exists(), "{outcome}: settled intent is consumed once");
         if candidate_ci && outcome != "moved" {
             assert_eq!(git_stdout(&origin, &["for-each-ref", &candidate]), "");
+            assert_eq!(git_stdout(&origin, &["for-each-ref", &per_task]), "");
         }
         // pin: retry notices share the CI watcher's durable lifecycle wake namespace.
         let notices: Vec<_> = cas::store::open_prompt_queue_store(&fixture.cas_root).unwrap()

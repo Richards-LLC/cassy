@@ -705,8 +705,9 @@ impl FactoryDaemon {
         }
         let Some(installed) = auto.lagging.clone().filter(|installed| auto.attempted.as_ref() != Some(installed)) else { return };
         // Unrestored receipts may hold a queued command; a restart or an operator command in flight owns the prompt.
+        // The idle sample is dropped with the block: the turn may reopen before it lifts, and a stale idle=true would type into it.
         if !self.supervisor_commands.restored || self.supervisor_commands.restart.is_some() || self.supervisor_commands.records.values()
-            .any(|record| matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive) { return; }
+            .any(|record| matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive) { auto.idle = None; return; }
         if auto.idle.as_ref().is_none_or(|job| !job.is_finished()) {
             if auto.idle.is_none() && auto.idle_polled.is_none_or(|at| at.elapsed() >= COMMAND_READINESS_POLL) {
                 auto.idle_polled = Some(Instant::now());
@@ -718,8 +719,9 @@ impl FactoryDaemon {
         let idle = auto.idle.take().and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
         let Some(pane) = self.app.mux.supervisor() else { return };
         let Some(text) = Command::ReloadCassy.mapping(pane.harness()) else { return };
+        // Unlike a queued command, no operator is waiting: a busy marker on the screen vetoes the reconnect.
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), true) { return; }
+            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), false) { return; }
         match pane.inject_prompt_tracked(text) {
             Ok(_) => {
                 tracing::info!(%installed, "installed build is newer than the supervisor's Cassy MCP; reconnecting it at the turn boundary");
@@ -1510,7 +1512,21 @@ mod tests {
         }).await.expect("the lagging build is found while the turn is open");
         for _ in 0..60 { pass(&mut daemon).await; }
         assert!(typed().is_empty(), "an open turn receives no reconnect");
+        // An idle sample finished before an operator command (here a restart) took the prompt is dropped
+        // with the block: the turn is open again when the block lifts, and the old verdict must not type into it.
+        daemon.supervisor_commands.auto_reload.idle = Some(tokio::task::spawn_blocking(|| Some(true)));
+        while !daemon.supervisor_commands.auto_reload.idle.as_ref().is_some_and(|job| job.is_finished()) { tokio::time::sleep(Duration::from_millis(5)).await; }
+        daemon.supervisor_commands.restart = Some(PendingRestart { killed_at: Instant::now(), exited: false });
+        daemon.advance_auto_reload();
+        daemon.supervisor_commands.restart = None;
+        for _ in 0..60 { pass(&mut daemon).await; }
+        assert!(typed().is_empty(), "an idle sample from before the operator command never reconnects the reopened turn");
+        // A busy marker on the screen vetoes the reconnect even when the transcript says the turn ended.
+        daemon.app.mux.get_mut(&name).unwrap().feed("\x1b[19;1H✻ Cogitating… (3s · esc to interrupt)".as_bytes()).unwrap();
         std::fs::write(&transcript, format!("{open}\n{}\n", row("assistant", serde_json::json!({"role":"assistant","stop_reason":"end_turn"}), 1))).unwrap();
+        for _ in 0..60 { pass(&mut daemon).await; }
+        assert!(typed().is_empty(), "a busy screen refuses the reconnect");
+        daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !typed().ends_with(b"\r") { pass(&mut daemon).await; }
         }).await.expect("the reconnect is typed at the turn boundary");

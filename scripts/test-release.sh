@@ -26,9 +26,21 @@ case "$1 $2" in
   "release view") exit 1 ;;
   "release create") ;;
   "workflow run")
-    jq -c '. + [{id: 901, conclusion: null}]' <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')" >"$state/prebuild-runs.new"
+    # FAKE_MOVE_MAIN_ON_DISPATCH: another delivery lands on main (a changed tree)
+    # right after the cut's own dispatch, as cas-0ba7 did for v4.88.0.
+    if [[ -n "${FAKE_MOVE_MAIN_ON_DISPATCH:-}" && ! -f "$state/moved-on-dispatch" ]]; then
+        touch "$state/moved-on-dispatch"
+        blob="$(printf 'main moved while the release waited\n' | git -C "$FAKE_MOVE_MAIN_ON_DISPATCH" hash-object -w --stdin)"
+        tree="$(git -C "$FAKE_MOVE_MAIN_ON_DISPATCH" ls-tree main | awk -v b="$blob" '$4 == "app.txt" { $3 = b } { printf "%s %s %s\t%s\n", $1, $2, $3, $4 }' | git -C "$FAKE_MOVE_MAIN_ON_DISPATCH" mktree)"
+        git -C "$FAKE_MOVE_MAIN_ON_DISPATCH" update-ref refs/heads/main "$(git -C "$FAKE_MOVE_MAIN_ON_DISPATCH" commit-tree "$tree" -p main -m 'main moves after the cut dispatch')"
+    fi
+    all="$*"; ref="${all#*--ref }"; ref="${ref%% *}"
+    runs="$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')"
+    id=$((901 + $(jq length <<<"$runs")))
+    jq -c --argjson id "$id" --arg sha "$(git ls-remote origin "refs/heads/$ref" | cut -f1)" \
+        '. + [{id: $id, head_sha: $sha, conclusion: null}]' <<<"$runs" >"$state/prebuild-runs.new"
     mv "$state/prebuild-runs.new" "$state/prebuild-runs"
-    echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":null,"steps":[{"name":"Build","conclusion":null},{"name":"Upload artifact","conclusion":null}]}]}' >"$state/jobs-901.json" ;;
+    echo '{"jobs":[{"name":"Prebuild Linux x86_64","conclusion":null,"steps":[{"name":"Build","conclusion":null},{"name":"Upload artifact","conclusion":null}]}]}' >"$state/jobs-$id.json" ;;
   "api --paginate")
     # check-release-pr-admission.sh reads the jobs of a main-push run that built.
     echo '{"name":"Fast Validation — suite archive build","conclusion":"success"}'
@@ -43,7 +55,10 @@ case "$1 $2" in
       fi
       [[ -n "${FAKE_BUILT_AT:-}" && "$sha" != "$FAKE_BUILT_AT" ]] || echo 4242
     elif [[ "$2" == repos/example/repo/actions/workflows/release-prebuild.yml/runs\?* ]]; then
-      jq -r "${!#}" <<<"{\"workflow_runs\": $(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')}"
+      # The real API filters by head_sha; runs a test preloads without one match any.
+      sha="${2#*head_sha=}"; [[ "$sha" != "$2" ]] && sha="${sha%%&*}" || sha=""
+      jq -c --arg sha "$sha" '{workflow_runs: [.[] | select($sha == "" or .head_sha == null or .head_sha == $sha)]}' \
+          <<<"$(cat "$state/prebuild-runs" 2>/dev/null || echo '[]')" | jq -r "${!#}"
     elif [[ "$2" == repos/example/repo/actions/runs/*/jobs ]]; then
       id="${2#*/runs/}"
       jq -r "${!#}" "$state/jobs-${id%/jobs}.json"
@@ -450,7 +465,26 @@ echo 77 >"$FAKE_GH_STATE/pr"
 status=0
 FAKE_QUEUE_ENABLED=false FAKE_AUTO_MERGE=true FAKE_UPDATE_RESTRICTED=1 run "$tmp/auto-merge-no-queue" --version 9.99.5 --notes "$tmp/notes.md" >"$tmp/auto-merge-no-queue.log" 2>&1 || status=$?
 auto_head="$(git -C "$tmp/auto-merge-no-queue" rev-parse release/v9.99.5)"
-check '[[ "$status" == 0 ]] && grep -Fq "api repos/example/repo/commits/$auto_head/" "$FAKE_GH_LOG" && [[ "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $auto_head" ]]' 'an auto-merge request without a merge queue is not admission: the required head is checked and merged as admin'
+check '[[ "$status" == 0 ]] && grep -Fq "api repos/example/repo/commits/$auto_head/" "$FAKE_GH_LOG" && [[ "$(grep "^pr merge " "$FAKE_GH_LOG")" == "pr merge 77 --admin --merge --match-head-commit $auto_head" ]] && [[ "$(grep -c "^workflow run " "$FAKE_GH_LOG")" == 1 ]]' 'an auto-merge request without a merge queue is not admission: the required head is checked and merged as admin, with the cut'"'"'s one prebuild dispatch'
+
+# cas-ed41 (v4.88.0): main moved after the cut dispatched its prebuild, so the merge
+# commit's tree was one no prebuild had built and Linux compiled cold after the merge.
+# The tree the merge will produce is built before the merge, on a branch the release
+# run adopts it from by tree. The common path above dispatches exactly once.
+fixture "$tmp/main-moves-before-merge"
+cut_main="$(git -C "$tmp/main-moves-before-merge" rev-parse HEAD)"
+status=0
+FAKE_MOVE_MAIN_ON_DISPATCH="$tmp/origin.git" FAKE_QUEUE_ENABLED=false FAKE_UPDATE_RESTRICTED=1 \
+    run "$tmp/main-moves-before-merge" --version 9.99.8 --notes "$tmp/notes.md" >"$tmp/main-moves-before-merge.log" 2>&1 || status=$?
+moved_main="$(git -C "$tmp/origin.git" rev-parse main)"
+cut_head="$(git -C "$tmp/origin.git" rev-parse refs/heads/release/v9.99.8)"
+merge_ref=refs/heads/release-merge/v9.99.8
+check '[[ "$status" == 0 && "$moved_main" != "$cut_main" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^1")" == "$moved_main" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^2")" == "$cut_head" && "$(git -C "$tmp/origin.git" rev-parse "$merge_ref^{tree}")" == "$(git -C "$tmp/origin.git" merge-tree --write-tree "$moved_main" "$cut_head")" ]]' 'a main that moved after the cut gets a branch holding the tree the release PR will merge to'
+moved_log="$(grep -nE '^(workflow run|pr merge) ' "$FAKE_GH_LOG" | cut -d: -f2-)"
+check '[[ "$moved_log" == "$(printf "%s\n" "workflow run release-prebuild.yml -R example/repo --ref release/v9.99.8 -f platform=linux" "workflow run release-prebuild.yml -R example/repo --ref release-merge/v9.99.8 -f platform=linux" "pr merge 77 --admin --merge --match-head-commit $cut_head")" ]]' 'the merge-tree Linux prebuild is dispatched before the PR merges, the cut one stays'
+git -C "$tmp/origin.git" update-ref refs/heads/main "$cut_main"
+git -C "$tmp/origin.git" update-ref -d refs/heads/release/v9.99.8
+git -C "$tmp/origin.git" update-ref -d "$merge_ref" 2>/dev/null || true
 
 fixture "$tmp/required-check-failure"
 status=0

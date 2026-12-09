@@ -473,6 +473,7 @@ open_or_update_pr() {
             wait_for_head_checks "$candidate_sha" "$required_checks"
         fi
         if ! jq -e '.isMergeQueueEnabled' <<<"$state" >/dev/null; then
+            prebuild_merge_tree "$candidate_sha" "$version"
             # The ruleset's `update` rule refuses a plain merge to main and only the
             # admin role bypasses it, the same bypass worktree_merge's push to main
             # uses. Required checks were verified green at this exact head above, so
@@ -572,7 +573,7 @@ publish_branch() {
 }
 
 dispatch_linux_prebuild() {
-    local sha="$1" run_id live=false
+    local sha="$1" ref="${2:-$branch}" run_id live=false
     while read -r run_id; do
         if "$gh_bin" api "repos/$repo_slug/actions/runs/$run_id/jobs" --jq '
             [.jobs[] | select(.name == "Prebuild Linux x86_64"
@@ -587,11 +588,43 @@ dispatch_linux_prebuild() {
         --jq '.workflow_runs[] | select(.conclusion == null or .conclusion == "success") | .id' || true)
     if [[ "$live" == true ]]; then
         say "Linux prebuild already dispatched for ${sha:0:10}"
-    elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$branch" -f platform=linux >/dev/null; then
+    elif "$gh_bin" workflow run release-prebuild.yml -R "$repo_slug" --ref "$ref" -f platform=linux >/dev/null; then
         say "dispatched the Linux prebuild for ${sha:0:10}"
     else
         say "warning: Linux prebuild dispatch failed; Release will build Linux after the merge"
     fi
+}
+
+# cas-ed41: main can move between the cut and the merge (v4.88.0: 13 s after the
+# dispatch). The merge commit then holds the PR head merged into main's new tip, a
+# tree no prebuild built, and find-release-prebuild.sh adopts only the tree being
+# tagged, so Linux compiled after the merge. A re-cut would wait on the new main's
+# Fast Validation, which outlasts that build. Build the merge's own tree now instead:
+# the same commit tree on a branch, so the release run adopts the build by tree.
+# The commit is a function of tip and head, so a rerun finds its live dispatch.
+prebuild_merge_tree() {
+    local head="$1" ref="release-merge/v$2" tip tree when commit last=""
+    for _ in 1 2 3; do
+        git fetch --quiet "$remote" "+refs/heads/$base:refs/remotes/$remote/$base" || return 0
+        tip="$(git rev-parse "$remote/$base")"
+        ! git merge-base --is-ancestor "$tip" "$head" || return 0
+        if ! tree="$(git merge-tree --write-tree "$tip" "$head" 2>/dev/null)"; then
+            say "warning: cannot merge ${head:0:10} into $base ${tip:0:10} to predict its tree; Release will build Linux after the merge"
+            return 0
+        fi
+        when="$(git show -s --format=%ct "$head") +0000"
+        commit="$(GIT_AUTHOR_NAME=release.sh GIT_AUTHOR_EMAIL=release@localhost GIT_AUTHOR_DATE="$when" \
+            GIT_COMMITTER_NAME=release.sh GIT_COMMITTER_EMAIL=release@localhost GIT_COMMITTER_DATE="$when" \
+            git commit-tree "$tree" -p "$tip" -p "$head" -m "Merge ${head:0:10} into $base ${tip:0:10} for the Linux prebuild")"
+        [[ "$commit" != "$last" ]] || return 0
+        if ! git push --quiet --force "$remote" "$commit:refs/heads/$ref"; then
+            say "warning: could not push $ref; Release will build Linux after the merge"
+            return 0
+        fi
+        say "$base moved past the cut to ${tip:0:10}; building the tree of the merge"
+        dispatch_linux_prebuild "$commit" "$ref"
+        last="$commit"
+    done
 }
 
 release_worktree=""

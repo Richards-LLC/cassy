@@ -1,4 +1,4 @@
-//! Opt-in home-gateway transport for Claude and Codex workers.
+//! Opt-in home-gateway transport for Claude, Codex and agy workers.
 //!
 //! An overlay on the natively selected account: the worker keeps its account
 //! directory (hooks, MCP, sessions) and only its model traffic goes to the
@@ -47,15 +47,32 @@ enum Plan {
     Fallback(String),
 }
 
-/// Route a Claude or Codex worker through the hub when its project opted in.
+/// Route a Claude, Codex or agy worker through the hub when its project opted in.
 pub(crate) fn apply(config: &mut PtyConfig, cas_root: Option<&PathBuf>, worker: &str) {
     let cli = config.effective_command().to_string();
     let pin = pinned_route();
     let settings = load(cas_root.map(PathBuf::as_path), pin.as_deref());
-    apply_plan(config, &cli, worker, plan(&settings, &cli, probe));
+    let listed = std::cell::RefCell::new(Vec::new());
+    let planned = plan(&settings, &cli, |endpoint, key| {
+        let ids = models(endpoint, key)?;
+        // agy runs Gemini; a hub with none leaves it on its own sign-in.
+        if cli == "agy" && agy_default_model(&ids).is_none() {
+            return Err("hub lists no Gemini model for agy".to_string());
+        }
+        *listed.borrow_mut() = ids;
+        Ok(())
+    });
+    apply_plan(config, &cli, worker, planned, &listed.into_inner());
 }
 
-fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan) {
+/// Under the hub agy's catalogue is the hub's whole listing in no fixed
+/// order, so a launch without `--model` would land on an arbitrary Claude,
+/// GPT or Grok model. Default to the first Gemini text model by id.
+fn agy_default_model(listed: &[String]) -> Option<String> {
+    listed.iter().filter(|id| id.starts_with("gemini-") && !id.contains("image")).min().cloned()
+}
+
+fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, listed: &[String]) {
     let transport = match plan {
         Plan::Off => return,
         Plan::Fallback(reason) => {
@@ -81,6 +98,15 @@ fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan) {
                     "-c".into(),
                     format!("model_providers.{CODEX_PROVIDER}={provider}"),
                 ]);
+            } else if cli == "agy" {
+                // agy's enterprise-gateway route: no Google sign-in. The key
+                // is added by Pty::spawn as AGY_LLM_GATEWAY_API_KEY.
+                config.env.push(("AGY_LLM_GATEWAY_URL".into(), endpoint.clone()));
+                if !config.args.iter().any(|arg| arg == "--model")
+                    && let Some(model) = agy_default_model(listed)
+                {
+                    config.args.extend(["--model".into(), model]);
+                }
             } else {
                 config.env.push(("ANTHROPIC_BASE_URL".into(), endpoint.clone()));
                 config.env.push(("CLAUDE_AGENT_SDK_CLIENT_APP".into(), client));
@@ -143,13 +169,13 @@ pub struct SessionRouteOption {
 
 pub fn session_route_option(cas_root: &Path) -> SessionRouteOption {
     let settings = merged(cas_root);
-    let clients = ["claude", "codex"]
+    let clients = ["claude", "codex", "agy"]
         .into_iter()
         .filter(|cli| settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == *cli)))
         .map(str::to_string)
         .collect::<Vec<_>>();
     let readiness = if clients.is_empty() {
-        Err("factory.gateway.clients routes no Claude or Codex workers".to_string())
+        Err("factory.gateway.clients routes no Claude, Codex or agy workers".to_string())
     } else {
         ready(&settings, probe).map(|_| ())
     };
@@ -203,7 +229,7 @@ fn read_table(path: &Path) -> FactoryGatewayConfig {
 }
 
 fn plan(settings: &FactoryGatewayConfig, cli: &str, probe: impl Fn(&str, &str) -> Result<(), String>) -> Plan {
-    if !settings.enabled || !matches!(cli, "claude" | "codex") {
+    if !settings.enabled || !matches!(cli, "claude" | "codex" | "agy") {
         return Plan::Off;
     }
     let routed = settings.clients.as_ref().is_none_or(|clients| clients.iter().any(|c| c.trim() == cli));

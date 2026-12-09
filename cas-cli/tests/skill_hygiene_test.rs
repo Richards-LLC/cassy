@@ -18,6 +18,7 @@ fn optional_stack_skills_follow_detection_and_explicit_enable() {
         SupervisorCli::Claude,
         SupervisorCli::Codex,
         SupervisorCli::Grok,
+        SupervisorCli::Agy,
     ] {
         let rust_project = TempDir::new().unwrap();
         fs::create_dir_all(rust_project.path().join(".cas")).unwrap();
@@ -26,6 +27,7 @@ fn optional_stack_skills_follow_detection_and_explicit_enable() {
             SupervisorCli::Claude => ".claude",
             SupervisorCli::Codex => ".codex",
             SupervisorCli::Grok => ".grok",
+            SupervisorCli::Agy => ".agents",
             SupervisorCli::OpenCode => unreachable!(),
         };
         assert!(

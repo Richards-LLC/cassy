@@ -3391,6 +3391,9 @@ Current workers: {worker_list}",
         // intro prompt (the surface a Claude supervisor consumes). Previously
         // Claude got nothing here, leaving it without any launch role contract.
         cas_mux::SupervisorCli::Claude => cas_mux::claude_supervisor_contract(&worker_list),
+        // agy has no rules flag either; like Claude its role contract is the
+        // launch intro prompt, with its own `mcp_cas_` prefix.
+        cas_mux::SupervisorCli::Agy => cas_mux::agy_supervisor_contract(&worker_list),
         // EPIC cas-8888 (cas-9a31, Phase 1): Grok's SessionStart hook fires
         // but its stdout is ignored, so the SessionStart-additionalContext
         // bundle injection Claude relies on does NOT reach a Grok
@@ -3465,7 +3468,9 @@ fn queue_supervisor_startup_prompt(
     // Grok discards SessionStart stdout; OpenCode also needs queued context.
     if matches!(
         supervisor_cli,
-        cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::OpenCode
+        cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::OpenCode
+            | cas_mux::SupervisorCli::Agy
     ) {
         if let Some(context) = queued_supervisor_session_start_context(
             cas_dir,
@@ -3600,6 +3605,13 @@ pub(crate) fn queue_codex_worker_intro_prompt(
                  See the cas-worker skill for detailed workflow guidance. \
                  Tools are namespaced cas__<tool>, not mcp__cas__/mcp__cs__."
             );
+            if let Ok(queue) = open_prompt_queue_store(cas_dir) {
+                let _ = queue.enqueue("cas", worker_name, &prompt);
+            }
+        }
+        // agy has no rules flag: queue the full worker contract, like Claude.
+        cas_mux::SupervisorCli::Agy => {
+            let prompt = cas_mux::agy_worker_contract(worker_name);
             if let Ok(queue) = open_prompt_queue_store(cas_dir) {
                 let _ = queue.enqueue("cas", worker_name, &prompt);
             }

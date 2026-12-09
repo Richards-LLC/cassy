@@ -107,6 +107,8 @@ pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
         SupervisorCli::Codex | SupervisorCli::Grok => None,
         // cas-a5da owns initial OpenCode factory policy; no reset is measured.
         SupervisorCli::OpenCode => None,
+        // agy's in-place reset (`/clear`-style) has not been measured live.
+        SupervisorCli::Agy => None,
     }
 }
 

@@ -1386,6 +1386,7 @@ fn reap_factory_daemon(args: &HubReapDaemonArgs) -> Result<()> {
             cas_mux::SupervisorCli::Claude
                 | cas_mux::SupervisorCli::Codex
                 | cas_mux::SupervisorCli::Grok
+                | cas_mux::SupervisorCli::Agy
         ),
         "unsupported supervisor CLI"
     );

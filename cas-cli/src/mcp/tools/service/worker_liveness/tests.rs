@@ -376,6 +376,55 @@ fn recorded_claude_tool_use_can_execute_stall_or_die() {
 }
 
 #[test]
+fn recorded_agy_turns_execute_wait_stall_or_die() {
+    let parallel =
+        include_str!("../../../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+    let background =
+        include_str!("../../../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+    // The first `lines` records of a live agy transcript, seen at `at`.
+    let state = |text: &str, lines: usize, alive: bool, at: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transcript.jsonl");
+        let prefix: String = text
+            .lines()
+            .take(lines)
+            .map(|line| format!("{line}\n"))
+            .collect();
+        std::fs::write(&path, prefix).unwrap();
+        let at = DateTime::parse_from_rfc3339(at)
+            .unwrap()
+            .with_timezone(&Utc);
+        observe(SupervisorCli::Agy, Some(&path), process(alive), at, 300).state
+    };
+    // Two calls listed and no result yet: running, then stalled once quiet, or dead.
+    assert_eq!(
+        state(parallel, 2, true, "2026-12-09T03:20:20Z"),
+        Liveness::Executing
+    );
+    assert_eq!(
+        state(parallel, 2, true, "2026-12-09T03:30:00Z"),
+        Liveness::Stalled
+    );
+    assert_eq!(
+        state(parallel, 2, false, "2026-12-09T03:20:20Z"),
+        Liveness::Dead
+    );
+    assert_eq!(
+        state(parallel, 5, true, "2026-12-09T03:30:00Z"),
+        Liveness::WaitingForInput
+    );
+    // A finished background task re-invokes the model: a system message reopens the turn.
+    assert_eq!(
+        state(background, 6, true, "2026-12-09T03:17:30Z"),
+        Liveness::WaitingForInput
+    );
+    assert_eq!(
+        state(background, 7, true, "2026-12-09T03:17:30Z"),
+        Liveness::Executing
+    );
+}
+
+#[test]
 fn shared_codex_observation_recognizes_recorded_completion() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rollout.jsonl");

@@ -1,0 +1,10 @@
+title: Built theme specimen marks an empty image ready
+statement: >-
+  Replacing test media in the shipped theme specimen must provide a decodable
+  image. A ready preview with an empty image URL can never satisfy the
+  themeability probe's complete and naturalWidth checks, exhausting its preview
+  waits and timing out on macOS. Keep the media permission flags enabled and
+  preserve the journey's assertions and timeouts.
+tasks: [cas-f705]
+invariants: [HUB-J10-GOAL]
+journeys: [HUB-J10]

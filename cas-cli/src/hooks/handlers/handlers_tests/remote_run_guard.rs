@@ -88,6 +88,16 @@ fn cas_1cc5c_stdin_script_with_worker_processes_is_refused_over_ssh() {
             false,
         ),
         (
+            "python3 - <<'LOCAL'; ssh prowl python3 - <<'REMOTE'\nimport multiprocessing\nLOCAL\nprint('ok')\nREMOTE"
+                .into(),
+            false,
+        ),
+        (
+            "printf 'from multiprocessing import Pool\\nPool(8)\\n' | bash -c 'ssh prowl python3 -'"
+                .into(),
+            true,
+        ),
+        (
             format!(
                 "cd {dir}; scp extract.py prowl:/tmp/extract.py && ssh prowl 'timeout 300 python3 /tmp/extract.py'"
             ),

@@ -10,16 +10,19 @@ use crate::fs_stamp::Stamp;
 /// The file's text, reread whenever its stamp changes or is not settled.
 pub fn read_config_text(path: &Path) -> std::io::Result<Arc<str>> {
     static CACHE: Mutex<Option<HashMap<PathBuf, (Stamp, Arc<str>)>>> = Mutex::new(None);
+    let lock = || CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let stamp = crate::fs_stamp::settled(path);
-    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let cache = cache.get_or_insert_default();
     if let Some(stamp) = stamp
-        && let Some((seen, text)) = cache.get(path)
+        && let Some((seen, text)) = lock().get_or_insert_default().get(path)
         && *seen == stamp
     {
         return Ok(text.clone());
     }
+    // Read without the lock: a stalled file (a FIFO, a hung mount) must not
+    // block every other caller's config read.
     let text: Arc<str> = std::fs::read_to_string(path)?.into();
+    let mut cache = lock();
+    let cache = cache.get_or_insert_default();
     match stamp {
         Some(stamp) if stamp != Stamp::default() => cache.insert(path.to_path_buf(), (stamp, text.clone())),
         _ => cache.remove(path),

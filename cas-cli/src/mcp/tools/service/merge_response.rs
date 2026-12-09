@@ -137,6 +137,14 @@ impl MutationResponseReceipt {
                 let path = self.path.with_file_name(format!("{id}.json"));
                 let mut status: Value = serde_json::from_slice(&std::fs::read(&path)?)?;
                 let interrupted = !running && matches!(status["state"].as_str(), Some("preparing" | "merged"));
+                if running && status["state"] == "preparing"
+                    && status["target_lock_wait"]["deadline"].as_str()
+                        .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())
+                        .is_some_and(|deadline| deadline < chrono::Utc::now())
+                {
+                    status["state"] = "wedged".into();
+                    status["mutation_outcome"] = "UNKNOWN".into();
+                }
                 if interrupted {
                     status["state"] = "interrupted".into();
                     if status["mutation_outcome"] != "COMMITTED" {
@@ -260,6 +268,16 @@ impl MutationResponseReceipt {
         self.merge_answer(state, outcome, committed.map(|commit| commit.description.as_str()), Some(&receipt.timings()))
     }
 
+    pub(super) fn target_lock_wait(&self, wait: Option<(&Path, chrono::DateTime<chrono::Utc>)>) {
+        let mut value = json!({"state":"preparing", "mutation_outcome":"IN_PROGRESS"});
+        if let Some((lock, deadline)) = wait {
+            value["target_lock_wait"] = json!({"lock": lock, "deadline": deadline.to_rfc3339()});
+        }
+        if let Err(error) = self.save(value) {
+            tracing::warn!(%error, receipt_id = %self.id, "Merge receipt lock wait could not be recorded");
+        }
+    }
+
     pub(super) fn merge_published(&self, receipt: &Receipt, commit: &str) {
         if let Err(error) = self.save(json!({"state":"merged", "mutation_outcome":"COMMITTED",
             "commit":commit, "timings":receipt.timings()}))
@@ -272,6 +290,7 @@ impl MutationResponseReceipt {
         let detail = match state {
             "preparing" | "merged" => "Work continues in the background. Read the receipt for the outcome before retrying.",
             "interrupted" => "The handler stopped. Check the receipt and current target before retrying.",
+            "wedged" => "The handler is still waiting on the merge target lock past its bound and is wedged; nothing was merged. The receipt names the lock: check its holder before retrying.",
             _ => "The request has finished. Read the receipt for the outcome.",
         };
         let mut answer = CallToolResult::success(vec![ContentBlock::text(format!(

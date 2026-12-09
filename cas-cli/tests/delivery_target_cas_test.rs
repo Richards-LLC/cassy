@@ -1354,6 +1354,61 @@ exit 1
     assert_eq!(receipts, 1);
 }
 
+/// While the daemon's merge of a delivery holds the target lock, a retry of
+/// that delivery on an advanced target answers at once, naming the holder,
+/// without regenerating its candidate first.
+#[tokio::test]
+async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lock() {
+    use cas::worktree::target_lock::{LockHolder, TargetLockWait, lock_delivery_target_for};
+    use std::time::{Duration, Instant};
+
+    let mut env = TestEnvGuard::temp_home();
+    let fixture = arm_delivery("lockheld", "lock-held", &mut env).await;
+    let repo = &fixture.repo.root;
+    let _dir = env.enter_dir(repo);
+    let remote = repo.join(".git/test-origin.git");
+    let regenerated = repo.join(".git/regeneration-ran");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("scripts/regenerate-generated-artifacts.sh"),
+        format!("touch '{}'\nsleep 30\n", regenerated.display())).unwrap();
+    run_git(&["add", "scripts"], repo);
+    run_git(&["commit", "-m", "target advances with a slow regeneration"], repo);
+    run_git(&["push", "origin", "main"], repo);
+    let before = git_stdout(&remote, &["rev-parse", "main"]);
+    let canonical = cas::worktree::GitOperations::new(repo.clone()).canonical_repo_key().unwrap();
+    let daemon = LockHolder {
+        pid: std::process::id(),
+        task_id: Some(fixture.task_id.clone()),
+        source: "daemon post-approval merge".into(),
+        candidate: Some("ec4ae4d3ed".into()),
+        acquired_at: "2026-12-08T20:44:00-05:00".into(),
+    };
+    let TargetLockWait::Acquired(held) = lock_delivery_target_for(
+        &fixture.cas_root, &canonical, "main", &daemon, Duration::ZERO, |_, _| {},
+    ).unwrap() else { panic!("the daemon's merge must take the free target lock") };
+    let lock_file = format!("{}.lock", held.key());
+
+    let mut merge = coord_req("worktree_merge");
+    merge.id = Some(fixture.receipt.source_branch.clone());
+    merge.task_id = Some(fixture.task_id.clone());
+    merge.allow_trunk = Some(true);
+    merge.cleanup = Some(false);
+    let started = Instant::now();
+    let answer = delivery_service(&fixture.cas_root, &fixture.supervisor_id)
+        .factory_with_budget_for_testing(merge, Duration::from_secs(60), Duration::ZERO).await;
+    let elapsed = started.elapsed();
+    drop(held);
+
+    let refusal = answer.expect_err("a merge already owned by the daemon is refused, not replayed");
+    let data = refusal.data.as_ref().unwrap();
+    assert_eq!(data["reason"], "delivery_merge_in_progress", "{refusal:?}");
+    assert_eq!(data["holder"]["candidate"], "ec4ae4d3ed");
+    assert!(data["lock_path"].as_str().unwrap().ends_with(&lock_file), "{refusal:?}");
+    assert!(elapsed < Duration::from_secs(20), "the retry waited {elapsed:?} behind the lock");
+    assert!(!regenerated.exists(), "the retry regenerated its candidate before answering");
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), before, "the refused retry merged nothing");
+}
+
 /// cas-5a7e: the transactional path records its published merge before its
 /// internal close. Stretch that close on the real MCP response path: the
 /// caller must receive the merge receipt promptly, then find the close's

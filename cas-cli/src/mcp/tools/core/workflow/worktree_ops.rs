@@ -2221,6 +2221,18 @@ fn parked_recovery_allowed(
 }
 
 /// Return the worktree owner and source ref for a System-B merge id.
+fn delivery_merge_in_progress(holder: &crate::worktree::target_lock::LockHolder, path: &Path) -> McpError {
+    McpError {
+        code: ErrorCode::INVALID_REQUEST,
+        message: Cow::from(format!(
+            "MERGE IN PROGRESS: another merge of this delivery already holds the target lock {}: {}. \
+             It reports its own outcome; this request attempted nothing. Read the task notes for that outcome before retrying.",
+            path.display(), holder.describe(),
+        )),
+        data: Some(serde_json::json!({"reason": "delivery_merge_in_progress", "lock_path": path, "holder": holder})),
+    }
+}
+
 fn system_b_merge_source(id: &str, task_id: Option<&str>) -> (String, String) {
     let token = id.strip_prefix("factory/").unwrap_or(id);
     let branch = format!("factory/{token}");
@@ -5323,6 +5335,20 @@ impl CasCore {
             } else { worktree.parent_branch.as_str() };
             !bound && manager.git().is_ancestor(&worktree.branch, target)
         } else { false };
+        let canonical_repo = manager.git().canonical_repo_key().map_err(|error| McpError {
+            code: ErrorCode::INTERNAL_ERROR,
+            message: Cow::from(format!("Cannot resolve merge target repository identity: {error}")),
+            data: None,
+        })?;
+        // Answer before candidate preparation, which can regenerate artifacts
+        // for minutes, when this delivery's own merge already holds the lock.
+        if let Some(task_id) = task_id
+            && let Some((holder, path)) = crate::worktree::target_lock::same_delivery_holder(
+                &cas_root, &canonical_repo, &worktree.parent_branch, task_id,
+            ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+        {
+            return Err(delivery_merge_in_progress(&holder, &path));
+        }
         let premerge_approval = if deferred_contained_review {
             None
         } else if let Some(task) = scoped_task.as_deref() {
@@ -5334,16 +5360,32 @@ impl CasCore {
         // All Cassy merges of this target serialize from the first origin
         // refresh through publication and durable delivery state. Waiting for
         // another merge must not block the async executor's worker thread.
-        let canonical_repo = manager.git().canonical_repo_key().map_err(|error| McpError {
-            code: ErrorCode::INTERNAL_ERROR,
-            message: Cow::from(format!("Cannot resolve merge target repository identity: {error}")),
-            data: None,
-        })?;
         let lock_root = cas_root.clone();
         let lock_target = worktree.parent_branch.clone();
+        let holder = crate::worktree::target_lock::LockHolder {
+            pid: std::process::id(),
+            task_id: task_id.map(str::to_string),
+            source: format!("{} @ {}", worktree.branch,
+                manager.git().resolve_commit(&worktree.branch).as_deref().unwrap_or("<unresolved>")),
+            candidate: premerge_approval.as_ref().map(|approval| approval.candidate.proof.head_commit.clone()),
+            acquired_at: chrono::Utc::now().to_rfc3339(),
+        };
+        let wait_receipt = crate::mcp::tools::service::mutation_receipt::current();
         let target_lock_phase = crate::mcp::tools::service::mutation_receipt::phase("target_lock");
-        let _delivery_target_lock = tokio::task::spawn_blocking(move || {
-            crate::worktree::target_lock::lock_delivery_target(&lock_root, &canonical_repo, &lock_target)
+        let wait = crate::worktree::target_lock::DELIVERY_LOCK_WAIT;
+        let acquired = tokio::task::spawn_blocking(move || {
+            let waited = std::cell::Cell::new(false);
+            let acquired = crate::worktree::target_lock::lock_delivery_target_for(
+                &lock_root, &canonical_repo, &lock_target, &holder, wait, |path, _| {
+                    waited.set(true);
+                    let deadline = chrono::Utc::now() + chrono::Duration::seconds(wait.as_secs() as i64);
+                    crate::mcp::tools::service::mutation_receipt::merge_target_lock_wait(
+                        wait_receipt.as_deref(), Some((path, deadline)));
+                });
+            if waited.get() {
+                crate::mcp::tools::service::mutation_receipt::merge_target_lock_wait(wait_receipt.as_deref(), None);
+            }
+            acquired
         }).await.map_err(|error| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Merge target lock job failed: {error}")), data: None,
@@ -5352,6 +5394,27 @@ impl CasCore {
             message: Cow::from(format!("Could not acquire merge target lock: {error}")), data: None,
         })?;
         drop(target_lock_phase);
+        let delivery_target_lock = match acquired {
+            crate::worktree::target_lock::TargetLockWait::Acquired(lock) => lock,
+            crate::worktree::target_lock::TargetLockWait::SameDelivery { holder, path } => {
+                return Err(delivery_merge_in_progress(&holder, &path));
+            }
+            crate::worktree::target_lock::TargetLockWait::Expired { holder, path, waited } => {
+                let holder_text = holder.as_ref().map_or_else(
+                    || "an unrecorded holder (release assembly or an older Cassy)".to_string(),
+                    |holder| holder.describe());
+                return Err(McpError {
+                    code: ErrorCode::INVALID_REQUEST,
+                    message: Cow::from(format!(
+                        "TARGET LOCK BUSY: {holder_text} held the target lock {} for the whole {}s wait. \
+                         This request attempted nothing. Retry after that merge reports its outcome.",
+                        path.display(), waited.as_secs(),
+                    )),
+                    data: Some(serde_json::json!({"reason": "target_lock_wait_expired",
+                        "lock_path": path, "holder": holder})),
+                });
+            }
+        };
 
         let pending_observation_recovery = {
             has_pending_delivery_observation_recovery(
@@ -5806,8 +5869,12 @@ impl CasCore {
             if let Some(approval) = premerge_approval.as_ref() {
                 let current = self.open_task_store()?.get(&approval.candidate.task_id)
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                approval.validate_for_merge(&cas_root, &current)
-                    .map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
+                let catch_up = std::time::Instant::now();
+                let validated = approval.validate_for_merge(&cas_root, &current);
+                tracing::info!(task_id = %approval.candidate.task_id, lap = delivery_target_lock.lap(),
+                    catch_up_ms = catch_up.elapsed().as_millis() as u64, ok = validated.is_ok(),
+                    "approved candidate catch-up lap");
+                validated.map_err(|error| Self::error(ErrorCode::INVALID_PARAMS, error))?;
             }
             // qa.visual_gate=release: one delivery's merge owes no walk; the release walk does.
             let release_walk_owns = scoped_task.as_deref().is_some_and(|task| task.task_type != cas_types::TaskType::Epic)

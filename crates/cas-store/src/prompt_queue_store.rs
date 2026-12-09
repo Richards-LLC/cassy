@@ -355,12 +355,12 @@ const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '')
      AND q.source = 'delivery-watchdog' AND COALESCE(q.kind, '') = 'recovery_reference')";
 
 /// cas-bf890: only [`NOTICE_DIGEST_KIND`] rows, over the `q` alias.
-/// cas-757f: plus `state` rows an agent sent or its sender marked quiet.
-/// Nothing transports them, so this digest is their only turn-start path.
+/// cas-757f: plus `state` rows a registered agent addressed to the recipient
+/// (quiet notes, status). Nothing transports them, so this digest is their
+/// only turn-start path. Daemon state receipts stay out.
 const ONLY_NOTICE_DIGEST_Q_SQL: &str = "AND (COALESCE(q.kind, '') IN ('worker_peer_copy', 'supervisor_digest')
      OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest')
-     OR (COALESCE(q.kind, '') = 'state' AND (COALESCE(q.origin_kind, '') = 'registered_agent'
-         OR instr(q.prompt, '<cas-message-quiet/>') > 0)))";
+     OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'))";
 
 /// cas-1f0c: which rows a budgeted hook drain may take; the hook variants of
 /// [`TransportEligibility`].

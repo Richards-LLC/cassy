@@ -372,7 +372,7 @@ mod tests {
                     params![id, expected], |row| row.get(0)).unwrap();
                 assert_eq!(count, 1);
             }
-            if class == DeliveryClass::State && (source == "worker" || body.contains(QUIET_MESSAGE_MARKER)) {
+            if class == DeliveryClass::State && source == "worker" {
                 digested.push(id);
             }
             match class { DeliveryClass::Wake => wakes.push(id), _ => state.push(id) }
@@ -405,7 +405,7 @@ mod tests {
         assert_eq!(queue.count_unseen_for_recipient("supervisor", Some("session")).unwrap(), wakes.len());
         let rows = queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::Unseen, 100, 100_000).unwrap().rows;
         assert_eq!(rows.iter().map(|row| row.id).collect::<Vec<_>>(), wakes);
-        // cas-757f: agent-sent and quiet state reach the next turn's digest.
+        // cas-757f: agent-sent state reaches the next turn's digest; daemon state does not.
         assert!(!digested.is_empty());
         assert_eq!(queue.surface_for_recipient_within_budget("supervisor", Some("session"), HookDrain::NoticeDigest, 100, 100_000)
             .unwrap().rows.iter().map(|row| row.id).collect::<Vec<_>>(), digested);

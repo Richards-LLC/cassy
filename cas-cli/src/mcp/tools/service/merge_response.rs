@@ -425,6 +425,7 @@ impl MutationResponseReceipt {
             && premerge::record_queued_merge(&service.inner.cas_root, dispatch)
         {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
+            premerge::notify_if_retired(&service.inner, dispatch);
             if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
                 let (core, work) = (service.inner.clone(), service.tool_work.permit());
                 tokio::runtime::Handle::current().spawn(async move {

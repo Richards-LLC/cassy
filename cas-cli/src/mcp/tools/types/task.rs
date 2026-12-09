@@ -3,7 +3,7 @@ use std::str::FromStr;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use cas_types::{DeliveryMode, TaskDepth, TaskRisk, TaskType};
+use cas_types::{DeliveryMode, TaskDepth, TaskRisk};
 
 use crate::mcp::tools::types::defaults::{
     default_dep_type, default_note_type, default_priority, default_subagent_tokens,
@@ -94,34 +94,11 @@ pub fn parse_proof_targets(value: Option<&str>) -> Vec<String> {
     cas_types::parse_proof_targets(value)
 }
 
-/// Validate a task's declared risk and proof-target contract at a write
-/// boundary. Risk notes are optional and advisory;
-/// the supervisor override is explicit and audited by the caller.
-// gate[G-129 create]: Optional task risk declaration advisory
-// gate-audit[supervisor_override]: bypass G-129 Create/proposal producer tags accepted missing-risk declarations.
-// gate-audit[is_supervisor]: input Authenticated role used for the G-129 waiver; accepted creation response carries the tag.
-// gate-audit[accepted_by]: cas_task_create_with_delivery_mode,cas_task_proposal_create_with_delivery_mode
-pub fn validate_task_risk_declaration(
-    _task_type: TaskType,
+/// Parse a task's optional risk and proof-target declaration at a write boundary.
+pub fn parse_task_risk_declaration(
     risk: Option<&str>,
     proof_targets: Option<&str>,
-    supervisor_override: bool,
-    is_supervisor: bool,
-    reason: Option<&str>,
 ) -> Result<(Vec<TaskRisk>, Vec<String>), String> {
-    if supervisor_override && !is_supervisor {
-        return Err(crate::gates::tag("G-129",
-            "SUPERVISOR OVERRIDE REJECTED: supervisor_override=true is only available to a registered supervisor."
-                .to_string(),
-        ));
-    }
-    if supervisor_override && reason.is_none_or(|reason| reason.trim().is_empty()) {
-        return Err(crate::gates::tag("G-129",
-            "SUPERVISOR OVERRIDE REJECTED: supervisor_override=true requires a non-empty reason."
-                .to_string(),
-        ));
-    }
-
     let risks = match risk.map(str::trim).filter(|risk| !risk.is_empty()) {
         Some(risk) => TaskRisk::parse_csv(risk).map_err(|error| {
             format!(

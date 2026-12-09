@@ -78,6 +78,56 @@ pub(crate) fn is_merge_handoff(refusal: &str) -> bool {
     refusal.trim_start_matches("⚠️").trim_start().starts_with("MERGE REQUIRED")
 }
 
+/// Start-advisory lines the brief start response cuts when it would not fit,
+/// lowest value first. Each restates the launch brief or is reported again at
+/// park; START CONTEXT keeps them all.
+const CUT_FIRST: [(&str, &str); 4] = [
+    ("🧪 ", "test principle"),
+    ("- Proof: ", "Proof"),
+    ("- Dead code: ", "Dead code"),
+    ("- Close reason: ", "Close reason"),
+];
+
+const CLOSE_CHECKS: &str = "📋 Close checks";
+
+/// `text` without its last close-check line, or without the heading once no
+/// line is left, and the label the cut is named by.
+fn cut_last_check(text: &str) -> Option<(String, String)> {
+    let heading = text.find(CLOSE_CHECKS)?;
+    let start = text[heading..].rfind("\n- ").map_or(heading, |at| heading + at + 1);
+    let end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+    let line = text[start..end].trim_start_matches("- ");
+    let label = line.split([':', '(']).next().unwrap_or(line).trim();
+    let cut_from = if start > heading { start - 1 } else { start };
+    Some((format!("{}{}", &text[..cut_from], &text[end..]), crate::mcp::tools::truncate_str(label, 40)))
+}
+
+/// `advisory` within `limit` bytes, with every cut named. The named lines go
+/// first, then every other close check from the last up. The warnings ahead of
+/// them stay whole; `None` when they alone do not fit.
+pub(crate) fn cut_to_fit(advisory: &str, limit: usize) -> Option<String> {
+    let mut text = advisory.to_string();
+    let mut cut: Vec<String> = Vec::new();
+    let mut named = CUT_FIRST.iter();
+    loop {
+        let note = if cut.is_empty() { String::new() } else { format!("\nCut for length, saved in full: {}.", cut.join(", ")) };
+        if text.len() + note.len() <= limit {
+            return Some(text + &note);
+        }
+        let (mut kept, label) = match named.next() {
+            Some((prefix, name)) => (text.split_inclusive('\n').filter(|line| !line.starts_with(prefix)).collect(), name.to_string()),
+            None => cut_last_check(&text)?,
+        };
+        if kept != text {
+            while kept.contains("\n\n\n") {
+                kept = kept.replace("\n\n\n", "\n\n");
+            }
+            text = kept.trim_end_matches('\n').to_string();
+            cut.push(label);
+        }
+    }
+}
+
 impl CasCore {
     /// The close requirements knowable at task start, for the start context.
     /// Each line is conditional on the same inputs its gate reads, so a project
@@ -156,7 +206,6 @@ impl CasCore {
                 lines.push(format!("Rule references: declare causal code and test sites for {} in the brief or close receipt. Each Rule-driven sites row needs the rule ID, path, exact anchor and verbatim scope.", ids.into_iter().collect::<Vec<_>>().join(", ")));
             }
         }
-        lines.extend(super::ac_checklist::requirement(&self.cas_root, task));
         if receipt_scope::has_changelog_fragments_at(&repo, "HEAD") {
             lines.push(format!(
                 "Changelog: product or developer source needs a titled entry in its own `{}/{id}.md` fragment (not in CHANGELOG.md), or a decision note \"no changelog: <reason>\".",

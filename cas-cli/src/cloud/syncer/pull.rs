@@ -5494,9 +5494,6 @@ mod web_close_tests {
         let decision = "[2026-11-10 12:02] ✅ DECISION  retain α exactly  \n\nThe second paragraph matters.";
         let blocker = "[2026-11-10 12:03] 🚧 BLOCKER Keep the physical proof on hold.";
         let operator = "[2026-11-10 12:04] operator:  Do not retry.\n\nKeep both lines.";
-        let advisory = |stamp: &str, item: &str| format!(
-            "[{stamp}] ⚠️ AC CHECKLIST ADVISORY: task cas-legacy-gates has incomplete coverage:\n- {item}\n\n[G-166]"
-        );
         let prediction = |value: &str| format!(
             "Predicted QA impact (paths named in title, description, design and proof targets; not a delivery diff):\n\n| Journey | Status | Share | Invariants and evidence required |\n| --- | --- | --- | --- |\n| FIXTURE | live | unknown | {value} |\n\nRecord one ledger row per live journey: PASS, FAIL, NOT A ROUTE, or NOT EXERCISED: <reason>."
         );
@@ -5506,24 +5503,22 @@ mod web_close_tests {
         let current_prediction = prediction("second prediction");
         let standalone_prediction = format!("[2026-11-10 11:59] {current_prediction}");
         let current_impact = impact("2026-11-10 12:05", &latest_head);
-        let current_advisory = advisory("2026-11-10 12:06", "AC2");
         task.notes = [
             artifact, &prediction("first prediction"), start, &current_prediction, start_tail,
             impact("2026-11-10 12:00", &first_head).as_str(),
-            advisory("2026-11-10 12:01", "AC1").as_str(),
-            decision, blocker, operator, &current_impact, &current_advisory,
+            decision, blocker, operator, &current_impact,
         ].join("\n\n");
         store.add(&task).unwrap();
         let next = "[2026-11-10 12:07] 📝 PROGRESS updated receipt";
         store.append_note(&task.id, next).unwrap();
         let compacted = store.get(&task.id).unwrap().notes;
         let snapshots = |notes: &str| note_blocks(notes).into_iter().filter(|block| is_gate_snapshot(block)).count();
-        assert_eq!(snapshots(&compacted), 3);
+        assert_eq!(snapshots(&compacted), 2);
         assert_eq!(compacted, [artifact, start, start_tail, decision, blocker, operator,
-            &current_impact, &current_advisory, next, &standalone_prediction].join("\n\n"));
+            &current_impact, next, &standalone_prediction].join("\n\n"));
         for merged in [merge_task_notes(&compacted, &task.notes), merge_task_notes(&task.notes, &compacted)] {
-            assert_eq!(snapshots(&merged), 3);
-            for note in [artifact, decision, blocker, operator, &current_impact, &current_advisory, next, &standalone_prediction] {
+            assert_eq!(snapshots(&merged), 2);
+            for note in [artifact, decision, blocker, operator, &current_impact, next, &standalone_prediction] {
                 assert!(merged.contains(note));
             }
         }

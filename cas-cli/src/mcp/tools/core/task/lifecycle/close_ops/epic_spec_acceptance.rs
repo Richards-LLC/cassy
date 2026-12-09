@@ -10,7 +10,7 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use super::ac_checklist::supervisor_decisions;
+use crate::mcp::tools::core::task::supervisor_decisions;
 
 static CRITERION_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bSC\d+\b").unwrap());
 

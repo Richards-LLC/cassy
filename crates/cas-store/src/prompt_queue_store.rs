@@ -356,8 +356,9 @@ const NOT_RECOVERY_REFERENCE_Q_SQL: &str = "AND NOT (COALESCE(q.origin_kind, '')
 
 /// cas-bf890: only [`NOTICE_DIGEST_KIND`] rows, over the `q` alias.
 /// cas-757f: plus quiet `state` notes a worker or peer wrote to the
-/// recipient (the marker leads the body). Nothing transports them, so this
-/// digest is their only turn-start path. Daemon receipts and peer copies stay out.
+/// recipient (the marker leads the body, or the line after a `[CAS reply: …]`
+/// header). Nothing transports them, so this digest is their only turn-start
+/// path. Daemon receipts and peer copies stay out.
 /// cas-c2d5c: plus a worker's non-blocked `kind=status` message, which
 /// `delivery_classification` also stores as `state` (agent_msg:status): it
 /// carried `need:` lines and sat unread until the 24 h quarantine. A duplicate
@@ -366,6 +367,8 @@ const ONLY_NOTICE_DIGEST_Q_SQL: &str = "AND (COALESCE(q.kind, '') IN ('worker_pe
      OR (COALESCE(q.origin_kind, '') = 'daemon' AND COALESCE(q.kind, '') = 'notice_digest')
      OR (COALESCE(q.kind, '') = 'state' AND COALESCE(q.origin_kind, '') = 'registered_agent'
          AND (q.prompt LIKE '<cas-message-quiet/>%'
+              OR (q.prompt LIKE '[CAS reply:%'
+                  AND substr(q.prompt, instr(q.prompt, char(10)) + 1) LIKE '<cas-message-quiet/>%')
               OR instr(q.prompt, '<cas-worker-action kind=\"status\"') > 0)))";
 
 /// cas-1f0c: which rows a budgeted hook drain may take; the hook variants of
@@ -4923,6 +4926,7 @@ impl SqlitePromptQueueStore {
             &prompt_id.to_string(),
             &notice.target,
             &notice.reason,
+            false,
         )
     }
 
@@ -5124,7 +5128,11 @@ impl SqlitePromptQueueStore {
         Ok(abandoned)
     }
 
-    fn notify_bulk_abandoned_senders_in_tx(tx: &Connection, prompt_ids: &[i64]) -> Result<()> {
+    fn notify_bulk_abandoned_senders_in_tx(
+        tx: &Connection,
+        prompt_ids: &[i64],
+        inbox_only: bool,
+    ) -> Result<()> {
         use std::collections::{BTreeMap, BTreeSet};
 
         // GH #1196: Commander and agent abandonments are separate episodes.
@@ -5202,6 +5210,7 @@ impl SqlitePromptQueueStore {
                     &notice.prompt_id.to_string(),
                     &notice.target,
                     &notice.reason,
+                    inbox_only,
                 )?;
                 continue;
             }
@@ -5233,6 +5242,7 @@ impl SqlitePromptQueueStore {
                 &format!("delivery-abandoned:batch:{ids}"),
                 operator,
                 digest,
+                inbox_only,
                 notices.len() as u64,
             )?;
         }
@@ -5414,6 +5424,7 @@ impl SqlitePromptQueueStore {
         message_id: &str,
         recipient: &str,
         reason: &str,
+        inbox_only: bool,
     ) -> Result<()> {
         let notice =
             format!("Message {message_id} to {recipient} was abandoned as undeliverable: {reason}");
@@ -5428,6 +5439,7 @@ impl SqlitePromptQueueStore {
             &format!("delivery-abandoned:{message_id}"),
             operator,
             digest,
+            inbox_only,
             1,
         )
     }
@@ -5465,6 +5477,7 @@ impl SqlitePromptQueueStore {
         dedupe_key: &str,
         operator: bool,
         digest: bool,
+        inbox_only: bool,
         message_count: u64,
     ) -> Result<()> {
         let now = Utc::now();
@@ -5489,8 +5502,13 @@ impl SqlitePromptQueueStore {
         } else {
             "delivery-abandoned:%"
         };
-        // cas-7aca: state, so neither transported nor digested.
-        let kind = digest.then_some("state");
+        // cas-7aca: state, so neither transported nor digested. cas-757f: a
+        // quarantine sweep's notice is inbox-only, never a wake.
+        let kind = if digest {
+            Some("state")
+        } else {
+            (inbox_only && !operator).then_some(NOTICE_DIGEST_KIND)
+        };
         let episode: Vec<(i64, String, String, bool)> = {
             let mut statement = tx.prepare(
                 "SELECT q.id, COALESCE(q.dedupe_key, ''), q.prompt,
@@ -5515,9 +5533,10 @@ impl SqlitePromptQueueStore {
         if let Some((id, _, prompt, true)) = episode.first() {
             tx.execute(
                 "UPDATE prompt_queue
-                    SET prompt = ?2, summary = 'Messages abandoned (episode continues)'
+                    SET prompt = ?2, summary = 'Messages abandoned (episode continues)',
+                        kind = CASE WHEN ?3 THEN kind ELSE NULLIF(kind, ?4) END
                   WHERE id = ?1",
-                params![id, fold_abandonment_line(prompt, notice, message_count)],
+                params![id, fold_abandonment_line(prompt, notice, message_count), inbox_only, NOTICE_DIGEST_KIND],
             )?;
             return Ok(());
         }
@@ -6612,17 +6631,7 @@ impl SqlitePromptQueueStore {
             );
             let abandoned =
                 Self::settle_aged_rows_in_tx(&tx, &ids, &now, &existed_detail, &unresolved_detail)?;
-            let before: i64 =
-                tx.query_row("SELECT COALESCE(MAX(id), 0) FROM prompt_queue", [], |row| row.get(0))?;
-            Self::notify_bulk_abandoned_senders_in_tx(&tx, &abandoned)?;
-            // cas-757f: a notice about a message the queue already gave up on
-            // is inbox-only: next-turn digest and inbox_poll, never a wake.
-            tx.execute(
-                "UPDATE prompt_queue SET kind = ?2
-                 WHERE id > ?1 AND source = 'delivery-watchdog' AND origin_kind = 'daemon'
-                   AND kind IS NULL AND dedupe_key LIKE 'delivery-abandoned:%'",
-                params![before, NOTICE_DIGEST_KIND],
-            )?;
+            Self::notify_bulk_abandoned_senders_in_tx(&tx, &abandoned, true)?;
             let mut stale: Vec<QueuedPrompt> = candidates
                 .into_iter()
                 .filter(|row| abandoned.contains(&row.id))
@@ -10635,6 +10644,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 &format!("peer-outbox:{outbox_id}"),
                 recipient,
                 &reason,
+                false,
             )?;
             tx.commit()?;
             Ok(())
@@ -10943,7 +10953,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 )?
                 .query_map(params![now, detail, cutoff], |row| row.get::<_, i64>(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            Self::notify_bulk_abandoned_senders_in_tx(&tx, &ids)?;
+            Self::notify_bulk_abandoned_senders_in_tx(&tx, &ids, false)?;
             tx.commit()?;
             Ok(ids.len())
         })
@@ -11000,7 +11010,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
                 "recipient left the factory session before the message surfaced to it",
                 "target no longer belongs to factory session",
             )?;
-            Self::notify_bulk_abandoned_senders_in_tx(&tx, &abandoned)?;
+            Self::notify_bulk_abandoned_senders_in_tx(&tx, &abandoned, true)?;
             tx.commit()?;
             Ok(abandoned.len())
         })
@@ -23297,6 +23307,51 @@ mod cas_bf890_notice_digest_tests {
         assert_eq!(notices.len(), 1, "one notice, for the wake row only");
         assert_eq!(kind_of(&store, notices[0]).as_deref(), Some(NOTICE_DIGEST_KIND));
         assert!(store.peek_for_targets(&["director"], Some(SESSION), 10).unwrap().is_empty(), "nothing wakes the director");
+    }
+
+    /// cas-757f review: the roster sweep's notice is inbox-only like the TTL
+    /// sweep's, a later TTL abandonment folds into it without a wake, and a
+    /// live failure folded in afterwards wakes the sender again.
+    #[test]
+    fn roster_quarantine_notice_stays_inbox_only_through_a_ttl_fold() {
+        let (_temp, store) = store();
+        register(&store, "lead-sup", "supervisor", "active", SESSION);
+        register(&store, "sender-worker", "worker", "active", SESSION);
+        let aged = |target: &str| {
+            let id = store.enqueue_with_session("sender-worker", target, "do the thing", SESSION).unwrap();
+            store.conn.lock().unwrap().execute("UPDATE prompt_queue SET created_at = ? WHERE id = ?",
+                params![(Utc::now() - chrono::Duration::days(2)).to_rfc3339(), id]).unwrap();
+            id
+        };
+        let notice_row = || -> (i64, Option<String>, String) {
+            let conn = store.conn.lock().unwrap();
+            let mut statement = conn.prepare("SELECT id, kind, prompt FROM prompt_queue
+                WHERE source = 'delivery-watchdog' AND target = 'sender-worker'").unwrap();
+            let mut rows: Vec<(i64, Option<String>, String)> = statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap()
+                .map(|row| row.unwrap()).collect();
+            assert_eq!(rows.len(), 1, "one notice for the sender: {rows:?}");
+            rows.remove(0)
+        };
+        let woken = || store.peek_for_targets(&["sender-worker"], Some(SESSION), 10).unwrap();
+
+        let first = aged("gone-a");
+        assert_eq!(store.abandon_ineligible_session_targets(&["lead-sup", "supervisor"], SESSION, 900).unwrap(), 1);
+        let (notice, kind, _) = notice_row();
+        assert_eq!(kind.as_deref(), Some(NOTICE_DIGEST_KIND));
+
+        let second = aged("gone-b");
+        assert_eq!(store.expire_stale_pending(PROMPT_QUEUE_STALE_TTL_SECS).unwrap().len(), 1);
+        let (folded, kind, prompt) = notice_row();
+        assert_eq!((folded, kind.as_deref()), (notice, Some(NOTICE_DIGEST_KIND)));
+        assert!(prompt.contains(&format!("Message {first} to gone-a")) && prompt.contains(&format!("Message {second} to gone-b")), "{prompt}");
+        assert!(woken().is_empty(), "nothing wakes the sender");
+
+        let live = store.enqueue_with_session("sender-worker", "gone-c", "do the thing", SESSION).unwrap();
+        store.mark_abandoned(live, Some("target disappeared")).unwrap();
+        let (rewoken, kind, _) = notice_row();
+        assert_eq!((rewoken, kind), (notice, None));
+        assert_eq!(woken().iter().map(|row| row.id).collect::<Vec<_>>(), vec![notice]);
     }
 }
 

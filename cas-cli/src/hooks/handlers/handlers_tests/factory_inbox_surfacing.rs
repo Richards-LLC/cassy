@@ -2118,7 +2118,8 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
 /// (message 4313543) surfaced at no turn and was quarantined after 24 h. It
 /// now reaches the supervisor's next turn start in the digest, once.
 /// cas-c2d5c: so does a non-quiet `kind=status` message (4313895, 4316973),
-/// which stores as state and also aged to quarantine unseen.
+/// which stores as state and also aged to quarantine unseen. A quiet reply
+/// framed by a `[CAS reply: …]` header is digested the same way.
 #[test]
 fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     let mut env = TestEnvGuard::temp_home();
@@ -2163,10 +2164,26 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
         )
         .unwrap()
         .id();
+    let framed = match store
+        .enqueue_idempotent(
+            WORKER,
+            "loyal-bear-96",
+            "[CAS reply: explicitly acknowledges notification_id=7]\n<cas-message-quiet/>\nci green on the shared tip",
+            Some(SESSION),
+            Some("Quiet threaded reply"),
+            None,
+            "quiet-reply",
+            Some(&cas_store::QueueOrigin::RegisteredAgent { agent_id: "worker-id".into() }),
+        )
+        .unwrap()
+    {
+        cas_store::EnqueueIdempotentResult::Created(id) => id,
+        cas_store::EnqueueIdempotentResult::AlreadyExists(_) => unreachable!(),
+    };
 
     let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
     assert!(
-        context.contains(&format!("[digest] 8 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes; #")),
+        context.contains(&format!("[digest] 9 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes; #{framed} Quiet threaded reply; #")),
         "{context}"
     );
     let again = handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap();
@@ -2174,7 +2191,10 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
         Some(HookSpecificOutput::UserPromptSubmit { additional_context }) => additional_context.clone(),
         _ => String::new(),
     };
-    assert!(!again.contains(&format!("#{id}")) && !again.contains(&format!("#{status}")), "{again}");
+    assert!(
+        [id, status, framed].iter().all(|id| !again.contains(&format!("#{id}"))),
+        "{again}"
+    );
 }
 
 /// cas-c2d5c: fifty agent notes with long summaries are all named, and the

@@ -847,7 +847,7 @@ fn launch_with_runner(
 fn notify_retired(core: &CasCore, dispatch: &VerificationDispatch) {
     let retired = cas_store::get_verification_dispatch(&core.cas_root, &dispatch.id)
         .is_ok_and(|now| now.state == cas_types::VerificationDispatchState::Invalidated);
-    if !retired || super::self_review::is_dispatch(&core.cas_root, &dispatch.id).unwrap_or(false) {
+    if !retired {
         return;
     }
     let next = match cas_store::get_latest_verification_dispatch(&core.cas_root, &dispatch.task_id)

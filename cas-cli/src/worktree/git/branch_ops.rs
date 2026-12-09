@@ -1213,19 +1213,8 @@ impl GitOperations {
             }
             Ok(output)
         };
-        let status = run(&[
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=no",
-            "--ignore-submodules=none",
-        ])?;
-        if !status.stdout.is_empty() {
-            return Err(GitError::CommandFailed(format!(
-                "Tracked changes in {} block the fast-forward:\n{}",
-                checkout.display(),
-                String::from_utf8_lossy(&status.stdout).trim_end(),
-            )));
-        }
+        // GH #2866: git itself refuses only when local edits overlap the
+        // incoming range, naming those paths; unrelated edits must not block.
         self.clear_clean_codemap_skip_worktree(checkout)?;
         if String::from_utf8_lossy(&run(&["symbolic-ref", "--quiet", "HEAD"])?.stdout).trim()
             != target_ref

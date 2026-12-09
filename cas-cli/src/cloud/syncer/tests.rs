@@ -2856,7 +2856,7 @@ fn parked_retarget_in_one_minute_survives_a_later_unrelated_note_cas_095a() {
 
 #[tokio::test]
 async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
-    use crate::mcp::tools::core::task::audit::{parked_note, reopen_note};
+    use crate::mcp::tools::core::task::audit::{parked_note, proof_scope_fix_note, reopen_note};
     use crate::store::{open_rule_store_local, open_skill_store_local, open_store_local, open_task_store_local};
     use cas_store::AgentStore;
     use cas_types::{Agent, AgentRole, FactoryBranchStart, PortablePremergeApproval, WorkTarget, WorkerCompletionReceiptInput, WorkerDeliveryState};
@@ -2992,6 +2992,54 @@ async fn parked_retarget_converges_and_resolves_a_retained_legacy_reopen() {
     assert_eq!(store.get(&peer.id).unwrap().status, TaskStatus::Open);
     assert!(queue.list_conflicts(10).unwrap().iter().any(|row|
         row.strategy == "task_lifecycle_guard" && row.discarded_row_json.contains("lifecycle_timestamp")));
+
+    // cas-7702: the scope fix retargeted a started task, and a later no-op write
+    // kept the receiver's row newer than the park. The refused park is restored.
+    let replay_target = |branch: &str| WorkTarget {
+        repo_selector: format!("project:{project}"), target_branch: branch.into(),
+    };
+    let replay_start = FactoryBranchStart {
+        work_target: replay_target("epic/train"), assignee: "worker".into(), branch: branch.into(),
+        base_sha: peer.deliverables.factory_branch_start.clone().unwrap().base_sha,
+    };
+    let replay_tip = peer.deliverables.factory_branch_anchor.clone().unwrap();
+    let parked_at = chrono::Utc::now() - chrono::Duration::minutes(30);
+    let scope_fix = proof_scope_fix_note(
+        parked_at - chrono::Duration::hours(1), &supervisor, "The train retired.", "Work target is now main.",
+    );
+    let mut replay_peer = Task::new("cas-7702-replay".into(), "Park refused as a lifecycle loss".into());
+    replay_peer.origin_project = Some(project.into());
+    replay_peer.assignee = Some("worker".into());
+    replay_peer.status = TaskStatus::AwaitingMerge;
+    replay_peer.pending_worktree_merge = true;
+    replay_peer.updated_at = parked_at;
+    replay_peer.deliverables.work_target = Some(replay_target("main"));
+    replay_peer.deliverables.work_target_pinned = true;
+    replay_peer.deliverables.factory_branch_start = Some(replay_start.clone());
+    replay_peer.deliverables.record_park(Some(branch), Some(&replay_tip), None);
+    replay_peer.notes = format!("{scope_fix}\n\n{}", parked_note(parked_at, "MERGE REQUIRED"));
+    let mut replay_local = Task::new(replay_peer.id.clone(), replay_peer.title.clone());
+    replay_local.origin_project = Some(project.into());
+    replay_local.assignee = Some("worker".into());
+    replay_local.updated_at = parked_at + chrono::Duration::seconds(52);
+    replay_local.deliverables.work_target = Some(replay_target("main"));
+    replay_local.deliverables.work_target_pinned = true;
+    replay_local.deliverables.factory_branch_start = Some(replay_start);
+    replay_local.notes = scope_fix;
+    store.add(&replay_local).unwrap();
+    let replay_local = store.get(&replay_peer.id).unwrap();
+    queue.record_conflict(
+        "task", &replay_peer.id,
+        &serde_json::json!({"local": replay_local, "rejected_remote": replay_peer, "reason": "lifecycle_timestamp"}).to_string(),
+        "local", "task_lifecycle_guard", None, None,
+    ).unwrap();
+    let conflict = queue.list_conflicts(20).unwrap().into_iter()
+        .find(|row| row.entity_id == replay_peer.id).unwrap();
+    crate::cli::cloud::resolve_parked_retarget_conflict(&root, &queue, conflict.id, true).unwrap();
+    let restored = store.get(&replay_peer.id).unwrap();
+    assert_eq!(restored.status, TaskStatus::AwaitingMerge);
+    assert_eq!(restored.deliverables.factory_branch_anchor.as_deref(), Some(replay_tip.as_str()));
+    assert_eq!(restored.deliverables.work_target, Some(replay_target("main")));
 }
 
 #[tokio::test]

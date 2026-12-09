@@ -1338,6 +1338,9 @@ pub struct FactoryApp {
     last_git_refresh: Instant,
     /// Interval for expensive git refresh operations
     git_refresh_interval: Duration,
+    /// Whether any client renders this factory. Git status and branch labels
+    /// feed only rendered panels, so a headless daemon spawns no git for them.
+    pub(crate) viewers_attached: bool,
     /// Cached branch labels and epic ahead/behind status for render paths.
     branch_visibility: BranchVisibilityCache,
     /// Theme for rendering
@@ -2652,6 +2655,9 @@ impl FactoryApp {
     }
 
     fn refresh_branch_visibility_cache(&mut self) {
+        if !self.viewers_attached {
+            return;
+        }
         let worker_paths: Vec<(String, PathBuf)> = self
             .worktree_manager
             .as_ref()

@@ -1948,6 +1948,17 @@ fn receipted_park_projection(local: &Task, remote: &Task) -> Option<Task> {
     Some(projected)
 }
 
+fn peer_close_ends_local_park(local: &Task, remote: &Task) -> bool {
+    local.status == TaskStatus::AwaitingMerge
+        && remote.status == TaskStatus::Closed
+        && remote.closed_at.is_some()
+        && matches!(remote.terminal_outcome, None | Some(cas_types::TaskTerminalOutcome::Delivered))
+        && local.deliverables.factory_branch_anchor.as_deref().is_some_and(|anchor| {
+            remote.deliverables.declined_factory_anchors().iter()
+                .any(|declined| declined.eq_ignore_ascii_case(anchor))
+        })
+}
+
 /// A later receiver note is not a new delivery. Import only the completion
 /// of its exact approved, merged cycle; body LWW and explicit rework remain
 /// independent. The caller still applies this through the store's atomic
@@ -2386,6 +2397,7 @@ impl CloudSyncer {
             }
             if local.status == TaskStatus::AwaitingMerge
                 && incoming_is_owner && !origins_differ
+                && !peer_close_ends_local_park(&local, &task)
                 && self.queue.task_has_revision_conflict(&task.id)?
                 && (task.deliverables.delivery_cycle > local.deliverables.delivery_cycle
                     || has_explicit_remote_reopen(&local, &task)

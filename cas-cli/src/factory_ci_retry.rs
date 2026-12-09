@@ -72,6 +72,10 @@ fn directory(root: &Path) -> PathBuf {
     root.join("merge-ci-retries")
 }
 
+pub(crate) fn is_armed(root: &Path, task: &str) -> bool {
+    directory(root).join(format!("{task}.json")).exists()
+}
+
 pub(crate) fn arm(root: &Path, request: &Retry) -> Result<()> {
     anyhow::ensure!(
         request

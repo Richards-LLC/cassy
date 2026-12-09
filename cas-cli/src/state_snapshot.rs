@@ -112,8 +112,8 @@ fn ci_resolved(
 }
 
 
-fn merge_held_automatically(db: &Connection, task: &str) -> anyhow::Result<bool> {
-    Ok(db
+fn merge_held_automatically(db: &Connection, root: &Path, task: &str) -> anyhow::Result<bool> {
+    let noticed = db
         .query_row(
             "SELECT COALESCE(json_extract(payload,'$.context.no_action'),0) FROM supervisor_queue
              WHERE event_type='supervisor_notice' AND json_valid(payload)
@@ -124,7 +124,24 @@ fn merge_held_automatically(db: &Connection, task: &str) -> anyhow::Result<bool>
             |row| row.get::<_, bool>(0),
         )
         .optional()?
-        .unwrap_or(false))
+        .unwrap_or(false);
+    if !noticed {
+        return Ok(false);
+    }
+    if crate::factory_ci_retry::is_armed(root, task) {
+        return Ok(true);
+    }
+    let dispatch_table: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='verification_dispatches')",
+        [], |row| row.get(0),
+    )?;
+    if !dispatch_table {
+        return Ok(false);
+    }
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM verification_dispatches WHERE task_id=?1 AND state IN ('pending','claimed'))",
+        [task], |row| row.get(0),
+    )?)
 }
 
 fn restated_stall(prompt: &str, age: chrono::Duration) -> bool {
@@ -284,7 +301,7 @@ pub(crate) fn render(
             }
         };
         let held = state.get("merge_hold").filter(|hold| !hold.is_null());
-        let held_automatically = has_notices && task.status == TaskStatus::AwaitingMerge && merge_held_automatically(&db, &task.id)?;
+        let held_automatically = has_notices && task.status == TaskStatus::AwaitingMerge && merge_held_automatically(&db, root, &task.id)?;
         let reason = if task.deliverables.merge_conflicted {
             Some("conflict")
         } else if changes_requested(task) {
@@ -1317,6 +1334,19 @@ mod tests {
         assert_eq!(kinds(), vec![Some("state".to_string())]);
         let polled = queue.poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), 10).unwrap();
         assert!(polled.iter().any(|row| row.prompt.contains("continues automatically")), "{polled:?}");
+        let bar = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
+        assert!(!bar().contains("held, continues automatically"), "no dispatch or retry stands behind the hold: {}", bar());
+        let retry = root.join("merge-ci-retries").join("cas-held-merge.json");
+        std::fs::create_dir_all(retry.parent().unwrap()).unwrap();
+        std::fs::write(&retry, "{}").unwrap();
+        assert!(bar().contains("cas-held-merge held, continues automatically"), "{}", bar());
+        std::fs::remove_file(&retry).unwrap();
+        assert!(!bar().contains("held, continues automatically"), "{}", bar());
+        cas_store::create_verification_dispatch_bound(
+            &root, &task.id, "snapshot-supervisor-id", "snapshot-supervisor-id",
+            &cas_types::VerificationProofBoundary::task(),
+            chrono::Utc::now() + chrono::Duration::minutes(10), false,
+        ).unwrap();
         let held = surface_factory_inbox(Some(&root), &hook).unwrap();
         assert!(snapshot_part(&held).contains("cas-held-merge held, continues automatically"), "{held}");
 

@@ -221,8 +221,9 @@ export async function specimenLooks(page: Page, url: string, themed: boolean, pl
       // cas-b8cc: a preview whose image fails shows its broken glyph only after the image errors and a probe fetch answers,
       // which can outlast a quiet spell: wait until it ends (failed, waiting, or ready with every image decoded).
       // A preview the fixture never answers stays loading; it reads the same under both looks, so the wait gives up after 5 s.
+      // An image with no source (the specimen's screenshot preview) never decodes and never will: it has ended, not 5 s from ending.
       const ended = (box: HTMLElement) => box.dataset.previewState === "failed" || box.dataset.previewState === "waiting"
-        || box.dataset.previewState === "ready" && [...box.querySelectorAll("img")].every(image => image.complete && image.naturalWidth > 0);
+        || box.dataset.previewState === "ready" && [...box.querySelectorAll("img")].every(image => !image.getAttribute("src") || image.complete && image.naturalWidth > 0);
       for (let tick = 0; tick < 100 && !ended(preview as HTMLElement); tick += 1) await new Promise(resolve => setTimeout(resolve, 50));
     }
     for (const [box, top] of scrolled) box.scrollTop = top === Infinity ? box.scrollHeight : top;

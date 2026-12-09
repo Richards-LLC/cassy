@@ -416,9 +416,6 @@ impl MutationResponseReceipt {
         }
         let recorded = (|| -> Result<(), String> {
             let state = state.map_err(|error| error.to_string())?;
-            if state == "queued_on_verdict" {
-                return Ok(());
-            }
             let close = receipt.followup.lock().ok().and_then(|followup| followup.clone());
             let outcome = match close {
                 Some(close) if failed => format!("{close}. Merge failure: {summary}"),
@@ -439,8 +436,12 @@ impl MutationResponseReceipt {
                     }
                 }
                 let owner = service.inner.get_registered_agent_id_read_only().ok();
-                let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
-                    .unwrap_or_else(|| self.id.clone());
+                let occurrence = if state == "queued_on_verdict" {
+                    format!("{}:queued", self.id)
+                } else {
+                    current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
+                        .unwrap_or_else(|| self.id.clone())
+                };
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
                     &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path,
                         "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone())}))

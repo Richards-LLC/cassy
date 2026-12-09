@@ -4271,7 +4271,7 @@ pub(crate) mod tests {
         assert_eq!(pending["receipt_id"], data["receipt_id"]);
         let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(
             data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
-        assert_eq!(stored["state"], "held");
+        assert_eq!(stored["state"], "queued_on_verdict");
         assert_eq!(stored["mutation_outcome"], "NOT_COMMITTED");
         let hold = stored["result"]["error"]["message"].as_str().unwrap();
         assert!(crate::gates::codes_in(hold).contains(&"G-104"));

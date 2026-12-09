@@ -1339,7 +1339,7 @@ pub(super) async fn approved(
             &candidate.source_branch,
             false,
             Some(&dispatch.task_id),
-            queued_merge_allows_trunk(&core.cas_root, &dispatch.id),
+            held_allows_trunk(&core.cas_root, &dispatch.task_id),
             Some(false),
             false,
             None,

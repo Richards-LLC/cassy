@@ -41,7 +41,6 @@ pub(super) struct MutationResponseReceipt {
     task: Option<String>,
     source: Option<String>,
     kind: Kind,
-    /// The held call's own `allow_trunk`, replayed when its approval continues the merge.
     allow_trunk: bool,
     _merge_owner: Option<Arc<File>>,
 }
@@ -399,7 +398,7 @@ impl MutationResponseReceipt {
         result.try_recv().unwrap_or_else(|_| Ok(self.answer(&receipt)))
     }
 
-    // gate-audit[allow_trunk]: input Forwarded to the queued-merge marker for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
+    // gate-audit[allow_trunk]: input Forwarded to the held-merge record for the approval's continuation merge, which passes it to the G-140 resolver; no refusal is decided here.
     fn finish_merge(
         &self,
         service: &CasService,
@@ -418,14 +417,23 @@ impl MutationResponseReceipt {
         }
         let summary = super::server_handler::late_close_summary(&joined);
         let queued = queued_dispatch(&joined).map(|(dispatch, batch)| (dispatch.to_owned(), batch.map(str::to_owned)));
+        let held_on_verdict = queued.is_some() || matches!(&joined, Ok(Err(error))
+            if error.data.as_ref().is_some_and(|data| data["reason"] == "candidate_preparation_pending"));
         let automatic_hold = hold_needs_no_action(&joined);
         let mut result = joined.unwrap_or_else(|error| Err(rmcp::ErrorData::internal_error(
             format!("Merge handler ended abnormally: {error}"), None)));
         let failed = !matches!(&result, Ok(result) if result.is_error != Some(true));
+        if held_on_verdict
+            && let Some(task) = &self.task
+            && let Err(error) = crate::mcp::tools::core::workflow::premerge_verification::record_held_allow_trunk(
+                &service.inner.cas_root, task, self.allow_trunk)
+        {
+            tracing::warn!(%task, %error, "held merge's allow_trunk not recorded; its approval cannot replay it");
+        }
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
         } else if let Some((dispatch, batch)) = &queued
-            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch, self.allow_trunk)
+            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch)
         {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
         }

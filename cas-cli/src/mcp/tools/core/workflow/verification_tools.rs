@@ -265,7 +265,6 @@ impl CasCore {
                 let mut followup = Task::new(id.clone(), format!("Review improvements: {}", source.title));
                 followup.description = description;
                 followup.origin_project = source.origin_project.clone();
-                // Without a declared target the supervisor's merge refuses G-140.
                 followup.deliverables.work_target = source.deliverables.work_target.clone();
                 followup.priority = cas_types::Priority(4);
                 followup.labels = vec!["from-finding".into()];
@@ -2004,7 +2003,6 @@ mod lifecycle_friction_tests {
         assert!(followups[0].labels.iter().any(|label| label == "reach:theoretical"));
         let deps = store.get_dependencies(&followups[0].id).unwrap();
         assert!(deps.iter().any(|dep| dep.to_id == task.id && dep.dep_type == cas_types::DependencyType::DiscoveredFrom));
-        // cas-5459: without a declared target the supervisor's merge refuses G-140.
         store.delete(&followups[0].id).unwrap();
         let mut targeted = task.clone();
         targeted.deliverables.work_target = Some(cas_types::WorkTarget {

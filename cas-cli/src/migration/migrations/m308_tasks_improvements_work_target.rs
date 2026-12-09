@@ -1,8 +1,3 @@
-//! Review-improvement tasks (`<task>-improvements`) were created without a
-//! WorkTarget, so the supervisor's merge refused them as G-140. Give each open
-//! one the target of the task it was filed from. The marker table is the
-//! detection predicate: unlike "nothing left to fill", it stays true when an
-//! older binary files another untargeted row later.
 use crate::migration::{Migration, Subsystem};
 
 pub const MIGRATION: Migration = Migration {

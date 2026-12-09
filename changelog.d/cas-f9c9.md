@@ -1,0 +1,3 @@
+### Added — Antigravity (agy)
+
+- **`cas update` now installs everything agy needs** — Was: `cas update` never touched `~/.gemini`, so a fresh agy had no Cassy skills, no `cas` MCP server and no hooks until a factory pane launched once, and `cas update --sync` left `.agents/skills` unwritten and un-ignored. Now: on a machine with `~/.gemini`, `cas update --user` writes the Cassy skills, the `cas` MCP server and the hook group into `~/.gemini/config` (your own entries and your own `AGENTS.md`/`GEMINI.md` are left alone, and a second run changes nothing), and `cas update --sync` writes the project's `.agents/skills` with its `.gitignore` entries.

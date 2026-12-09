@@ -775,6 +775,90 @@ fn shared_bases_receive_the_full_builtin_catalog_cas_3199() {
     }
 }
 
+/// cas-f9c9: `cas update --user` wires agy (`~/.gemini/config`) like Codex and
+/// Grok, and never touches the operator's own agy instruction files.
+#[test]
+fn user_update_installs_agy_skills_mcp_and_hooks_cas_f9c9() {
+    use cas_mux::SupervisorCli;
+    let env = crate::test_support::TestEnvGuard::temp_home();
+    let home = env.home();
+    let update = || {
+        let (result, output) = capture_phase(true, || sync_user_builtins_with_violet(&update_test_cli(true), || Ok(())));
+        result.unwrap();
+        serde_json::from_str::<serde_json::Value>(output.trim()).unwrap()
+    };
+    assert_eq!(update()["agy_present"], false);
+    assert!(!home.join(".gemini").exists(), "agy absent: nothing is created");
+
+    let gemini = home.join(".gemini");
+    let config = gemini.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(home.join("operator-agents.md"), "operator rules\n").unwrap();
+    std::os::unix::fs::symlink(home.join("operator-agents.md"), gemini.join("AGENTS.md")).unwrap();
+    std::fs::write(gemini.join("GEMINI.md"), "operator gemini\n").unwrap();
+    let operator_files = [home.join("operator-agents.md"), gemini.join("GEMINI.md")];
+    let operator_bytes = operator_files.clone().map(|path| std::fs::read(path).unwrap());
+    std::fs::write(config.join("mcp_config.json"), r#"{"mcpServers":{"other":{"command":"other"}}}"#).unwrap();
+
+    let receipt = update();
+    assert_eq!(receipt["agy_present"], true);
+    assert!(receipt["agy_builtins_updated"].as_u64().unwrap() > 0, "{receipt}");
+    assert_eq!(receipt["agy_config_updated"], true);
+    let parity = crate::builtins::install_parity_for_harness(SupervisorCli::Agy, &config);
+    assert!(parity.checked > 0 && parity.is_current(), "{parity:?}");
+    let json = |name: &str| serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(config.join(name)).unwrap()).unwrap();
+    let mcp = json("mcp_config.json");
+    assert_eq!(mcp["mcpServers"]["cas"], serde_json::json!({"command": "cas", "args": ["serve"], "eager": true}));
+    assert_eq!(mcp["mcpServers"]["other"]["command"], "other", "the operator's own MCP server stays");
+    assert_eq!(json("hooks.json")["cas"]["SessionStart"][0]["command"], "CAS_HOOK_HARNESS=agy cas hook SessionStart");
+
+    let files = ["hooks.json", "mcp_config.json"].map(|name| std::fs::read(config.join(name)).unwrap());
+    let receipt = update();
+    assert_eq!((receipt["agy_builtins_updated"].as_u64(), receipt["agy_config_updated"].as_bool()), (Some(0), Some(false)), "{receipt}");
+    assert_eq!(["hooks.json", "mcp_config.json"].map(|name| std::fs::read(config.join(name)).unwrap()), files);
+    // pin: Cassy instruction content never replaces the operator's own files.
+    assert_eq!(std::fs::read_link(gemini.join("AGENTS.md")).unwrap(), home.join("operator-agents.md"));
+    assert_eq!(operator_files.map(|path| std::fs::read(path).unwrap()), operator_bytes);
+
+    // A hooks file Cassy must not rewrite is a warning, not a failed update.
+    std::fs::write(config.join("hooks.json"), "[]").unwrap();
+    let warnings = update()["builtin_warnings"].as_array().unwrap().clone();
+    assert!(warnings.len() == 1 && warnings[0].as_str().unwrap().contains("hooks.json"), "{warnings:?}");
+    assert_eq!(std::fs::read_to_string(config.join("hooks.json")).unwrap(), "[]");
+}
+
+/// cas-f9c9: project sync writes `.agents/skills` and its ignore entries only
+/// for an installed agy; a bare `.agents` directory is not agy.
+#[test]
+fn project_update_installs_agy_skills_and_ignore_entries_cas_f9c9() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    env.remove("CAS_AGENT_ROLE");
+    env.set("CAS_SKIP_FACTORY_TOOLING", "1");
+    let project = env.home().join("project");
+    crate::store::init_cas_dir(&project).unwrap();
+    let root = project.join(".cas");
+    env.set("CAS_ROOT", &root);
+    std::fs::create_dir_all(project.join(".agents")).unwrap();
+    let skill = project.join(".agents/skills/cas-worker/SKILL.md");
+    let update = || {
+        let (result, output) = capture_phase(true, || sync_claude_files_into(&update_test_cli(true), Some(&root), Some(&project)));
+        result.unwrap();
+        let receipt = output.lines().rev().find(|line| line.starts_with('{')).unwrap_or_default().to_string();
+        serde_json::from_str::<serde_json::Value>(&receipt).unwrap_or_else(|error| panic!("{error}: {output}"))
+    };
+    assert_eq!(update()["agy_builtins_updated"], 0);
+    assert!(!skill.exists());
+
+    std::fs::create_dir_all(env.home().join(".gemini")).unwrap();
+    assert!(update()["agy_builtins_updated"].as_u64().unwrap() > 0);
+    assert!(skill.is_file());
+    let ignore = std::fs::read_to_string(project.join(".gitignore")).unwrap();
+    assert!(ignore.contains("/.agents/skills/cas-worker/SKILL.md"), "{ignore}");
+    // agy reads the project's AGENTS.md natively, so that block is its instruction file.
+    assert!(std::fs::read_to_string(project.join("AGENTS.md")).unwrap().contains("CAS:BEGIN"));
+    assert_eq!(update()["agy_builtins_updated"], 0, "a second run changes nothing");
+}
+
 #[test]
 fn cas_678d_round1_dry_run_without_user_store_does_not_write() {
     let mut env = crate::test_support::TestEnvGuard::temp_home();

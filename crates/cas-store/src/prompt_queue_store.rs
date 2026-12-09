@@ -23210,7 +23210,7 @@ mod cas_bf890_notice_digest_tests {
         let notices: Vec<i64> = {
             let conn = store.conn.lock().unwrap();
             let mut statement = conn.prepare("SELECT id FROM prompt_queue WHERE source = 'delivery-watchdog'").unwrap();
-            statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+            statement.query_map([], |row| row.get::<_, i64>(0)).unwrap().map(|row| row.unwrap()).collect()
         };
         assert_eq!(notices.len(), 1, "one notice, for the wake row only");
         assert_eq!(kind_of(&store, notices[0]).as_deref(), Some(NOTICE_DIGEST_KIND));

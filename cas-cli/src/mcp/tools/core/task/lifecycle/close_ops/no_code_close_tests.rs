@@ -3329,7 +3329,7 @@ async fn approved_blocked_no_code_update_guides_supervisor_close_gh1710() {
 #[tokio::test]
 async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
     let mut env = TestEnvGuard::temp_home();
-    for case in ["approved", "inline", "rejected", "foreign", "stale", "changed-proof"] {
+    for case in ["approved", "inline", "rejected", "foreign", "stale", "changed-proof", "respawned", "reclaimed"] {
         let f = fixture(&mut env, "main");
         let mut config = crate::config::Config::load(&f.cas_dir()).unwrap();
         config.set("verification.enabled", "true").unwrap();
@@ -3383,6 +3383,21 @@ async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
             changed.external_ref = Some("artifact:replacement-report".into());
             f.put(&changed);
         }
+        if matches!(case, "respawned" | "reclaimed") {
+            // cas-42bd: the claim moves between the saved close and its verdict.
+            // The interrupted session is retired without revoking its lease; a
+            // same-name respawn takes it over, an unrelated worker reclaims it.
+            let mut retired = agents.get("nocode-worker-session").unwrap();
+            retired.status = cas_types::AgentStatus::Shutdown;
+            agents.update(&retired).unwrap();
+            let (session, name) = if case == "respawned" { ("nocode-worker-session-2", WORKER) } else { ("other-worker-session", "other-worker") };
+            agents.register(&Agent::new_with_role(session.into(), name.into(), AgentRole::Worker)).unwrap();
+            if case == "reclaimed" {
+                agents.release_lease_for_task(id, "reclaimed by another worker").unwrap();
+            }
+            let claimed = agents.try_claim(id, session, 1800, Some("respawn")).unwrap();
+            assert!(matches!(claimed, cas_types::ClaimResult::Success(_)), "{case}: {claimed:?}");
+        }
         let latest = cas_store::get_latest_verification_dispatch(&f.cas_dir(), id).unwrap().unwrap();
         let approval = serde_json::json!({
             "action":"add", "task_id":if case == "foreign" { "cas-other" } else { id },
@@ -3408,7 +3423,7 @@ async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
                 assert_eq!(historical.status, cas_types::VerificationStatus::Approved);
             }
         }
-        if matches!(case, "approved" | "inline") {
+        if matches!(case, "approved" | "inline" | "respawned") {
             assert_eq!(closed.status, TaskStatus::Closed, "{case}: {result:?}");
             assert!(!closed.pending_verification);
             assert!(agents.get_lease(id).unwrap().is_none());
@@ -3424,6 +3439,17 @@ async fn approved_no_code_dispatch_closes_and_releases_claim_gh1930() {
         } else {
             assert_ne!(closed.status, TaskStatus::Closed, "{case}: {result:?}");
             assert!(agents.get_lease(id).unwrap().is_some());
+        }
+        if case == "reclaimed" {
+            // An unrelated claim still refuses, and the supervisor is woken
+            // once, naming the task, instead of the close sitting silent.
+            let queue = crate::store::open_prompt_queue_store(&f.cas_dir()).unwrap();
+            let wakes = |queue: &dyn cas_store::PromptQueueStore| queue.peek_all(50).unwrap().into_iter()
+                .filter(|row| row.prompt.contains("close stranded") && row.prompt.contains(id))
+                .map(|row| row.target).collect::<Vec<_>>();
+            assert_eq!(wakes(queue.as_ref()), vec!["supervisor".to_string()], "{result:?}");
+            f.supervisor.verification(Parameters(serde_json::from_value(approval.clone()).unwrap())).await.unwrap();
+            assert_eq!(wakes(queue.as_ref()).len(), 1, "a retried verdict does not wake twice");
         }
         assert!(closed.deliverables.factory_branch_anchor.is_none());
         assert_eq!(serde_json::to_value(f.task("cas-other")).unwrap(), serde_json::to_value(&foreign).unwrap());

@@ -20,6 +20,22 @@ pub(crate) fn no_delivery_close_hold<'a>(notes: &'a str, dispatch_id: &str) -> O
     notes.lines().rev().find_map(|line| line.split_once(marker.as_str()).map(|(_, reason)| reason.trim()))
 }
 
+/// cas-42bd: a saved no-code close keeps its claim across the takeovers the
+/// lease store itself allows: the requesting session, a sub-agent it spawned, or
+/// its same-name respawn. Any other holder owns a different claim.
+fn claim_in_close_lineage(
+    agents: &dyn cas_store::AgentStore, holder: &str, requester: &str, assignee: Option<&str>,
+) -> bool {
+    if holder == requester {
+        return true;
+    }
+    let Ok(holder) = agents.get(holder) else { return false };
+    let requester_name = agents.get(requester).ok().map(|agent| agent.name);
+    holder.parent_id.as_deref() == Some(requester)
+        || [requester_name.as_deref(), assignee].into_iter().flatten()
+            .any(|name| holder.name.eq_ignore_ascii_case(name))
+}
+
 /// Read-only admission shared by receipt close and release backfill preview.
 /// `Some` retains the task's own ordinary review path; `None` lets the release
 /// verdict authorize it. Neither result bypasses the remaining close gates.
@@ -521,13 +537,15 @@ impl CasCore {
         {
             return Ok(held("saved close intent no longer matches the current assignment and exact verdict"));
         }
-        if intent.no_code_proof.is_some()
-            && self.open_agent_store()?.get_lease(task_id)
-                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
-                .is_some_and(|lease| latest.as_ref()
-                    .is_some_and(|dispatch| lease.agent_id != dispatch.requester_agent_id))
-        {
-            return Ok(held("the saved close no longer owns the task claim"));
+        if intent.no_code_proof.is_some() {
+            let agents = self.open_agent_store()?;
+            let lease = agents.get_lease(task_id)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            if lease.is_some_and(|lease| latest.as_ref().is_some_and(|dispatch| !claim_in_close_lineage(
+                agents.as_ref(), &lease.agent_id, &dispatch.requester_agent_id, intent.assignee.as_deref(),
+            ))) {
+                return Ok(held("the saved close no longer owns the task claim"));
+            }
         }
         if task.status == TaskStatus::Blocked
             && !super::super::block_hold::blocked_only_by_verification_wait(&self.cas_root, task_id, dispatch_id)
@@ -604,7 +622,17 @@ impl CasCore {
         if let Err(error) = store.append_note(task_id, &note) {
             tracing::warn!(%task_id, %error, "held no-delivery close reason not recorded");
         }
-        format!("\nCassy no-delivery close of {task_id} is held: {reason}. No worker close retry was queued.")
+        // cas-42bd: a daemon-recorded verdict has no caller to tell, and the
+        // worker may be gone. Wake the supervisor once instead of waiting for a stall.
+        let wake = match (store.get(task_id), cas_store::get_verification_dispatch(&self.cas_root, dispatch_id)) {
+            (Ok(task), Ok(dispatch)) => match super::supervisor_push::queue_approved_verification_close_recovery(&self.cas_root, &task, &dispatch) {
+                Ok(super::supervisor_push::ApprovedCloseRecovery::Queued) => " Supervisor woken: approved, close stranded.".to_string(),
+                Ok(super::supervisor_push::ApprovedCloseRecovery::NotQueued(why)) => format!(" No supervisor wake queued: {why}."),
+                Err(error) => format!(" Supervisor wake failed: {error}."),
+            },
+            _ => String::new(),
+        };
+        format!("\nCassy no-delivery close of {task_id} is held: {reason}. No worker close retry was queued.{wake}")
     }
 
     /// Close a delivery that carries a recorded green merge, with the parked

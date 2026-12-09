@@ -326,6 +326,33 @@ fn db_changes(before: &BTreeMap<String, Vec<String>>, after: &BTreeMap<String, V
     }).collect()
 }
 
+/// Pages in `db`'s WAL under its current salt, oldest first. A read held
+/// open across the window keeps the WAL from restarting, so the frames a
+/// window appends follow the ones counted before it.
+fn wal_pages(db: &Path) -> Vec<u32> {
+    let wal = fs::read(db.with_extension("db-wal")).unwrap_or_default();
+    let Some(header) = wal.get(..32) else { return Vec::new() };
+    let page_size = u32::from_be_bytes(header[8..12].try_into().unwrap()) as usize;
+    wal[32..].chunks_exact(24 + page_size)
+        .take_while(|frame| frame[8..16] == header[16..24])
+        .map(|frame| u32::from_be_bytes(frame[..4].try_into().unwrap()))
+        .collect()
+}
+
+/// The table or index each page belongs to, so the report can name what an
+/// idle write rewrote even when it changed no row.
+fn page_owners(db: &Path) -> HashMap<u32, String> {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else {
+        return HashMap::new();
+    };
+    conn.prepare("SELECT pageno, name FROM dbstat")
+        .and_then(|mut statement| {
+            let owners = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect();
+            owners
+        })
+        .unwrap_or_default()
+}
+
 fn top<K: std::fmt::Debug, V: Ord + Copy + std::fmt::Display>(items: impl IntoIterator<Item = (K, V)>) -> String {
     let mut items: Vec<_> = items.into_iter().collect();
     items.sort_by(|left, right| right.1.cmp(&left.1));
@@ -461,6 +488,13 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let cpu_before = tree_cpu(&[hub_pid, daemon_pid]);
     let databases: Vec<PathBuf> = projects.iter().map(|project| project.join(".cas/cas.db")).chain([home.join(".cas/cas.db")]).collect();
     let rows_before: Vec<_> = databases.iter().map(|db| db_rows(db)).collect();
+    let held_reads: Vec<_> = databases.iter().filter_map(|db| {
+        let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+        conn.execute_batch("BEGIN").ok()?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get::<_, i64>(0)).ok()?;
+        Some(conn)
+    }).collect();
+    let wal_before: Vec<_> = databases.iter().map(|db| wal_pages(db).len()).collect();
     counting.store(true, Ordering::SeqCst);
     let started = Instant::now();
     std::thread::sleep(WINDOW);
@@ -470,6 +504,15 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let changed_rows: Vec<_> = databases.iter().zip(&rows_before)
         .flat_map(|(db, before)| db_changes(before, &db_rows(db)).into_iter().map(move |(table, changed)| (format!("{} {table}", db.display()), changed)))
         .collect();
+    let mut wal_writes: BTreeMap<String, u64> = BTreeMap::new();
+    for (db, before) in databases.iter().zip(&wal_before) {
+        let owners = page_owners(db);
+        for page in wal_pages(db).into_iter().skip(*before) {
+            let owner = owners.get(&page).map_or("unowned page", String::as_str);
+            *wal_writes.entry(format!("{} {owner}", db.display())).or_default() += 1;
+        }
+    }
+    drop(held_reads);
     let spawns = records(&spawn_log, spawn_from);
     let gh_calls = records(&gh_log, gh_from);
     stop.store(true, Ordering::SeqCst);
@@ -502,7 +545,8 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
          spawns by parent and command:\n{}\
          files by opens:\n{}\
          files by writes:\n{}\
-         database rows changed:\n{}",
+         database rows changed:\n{}\
+         WAL pages written by table or index:\n{}",
         rate(spawns.len() as f64), idle::SPAWNS_PER_MIN,
         rate(counts.writes as f64), idle::WRITES_PER_MIN,
         rate(counts.opens as f64), idle::OPENS_PER_MIN,
@@ -515,6 +559,7 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
         top(counts.by_path.iter().map(|(path, (opens, _))| (path, *opens))),
         top(counts.by_path.iter().map(|(path, (_, writes))| (path, *writes))),
         top(changed_rows.iter().map(|(table, changed)| (table, *changed))),
+        top(wal_writes),
     );
     eprintln!("{report}");
 

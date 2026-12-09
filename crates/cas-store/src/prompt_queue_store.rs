@@ -945,6 +945,9 @@ CREATE INDEX IF NOT EXISTS idx_prompt_queue_attention
     ON prompt_queue(factory_session,
         COALESCE(kind, CASE WHEN json_valid(prompt) THEN json_extract(prompt, '$.kind') END), id)
     WHERE lower(target) = 'operator';
+-- Covers the director's newest-row-per-target lookup without a table scan.
+CREATE INDEX IF NOT EXISTS idx_prompt_queue_target_source
+    ON prompt_queue(target, source, factory_session, id);
 "#;
 
 /// Indexes supporting two-lane `peek_for_targets` selection (cas-2bcb).
@@ -21744,6 +21747,81 @@ mod tests {
             .unwrap();
         assert_eq!(peer.len(), 1, "a peer must still receive the broadcast");
     }
+
+    /// An idle factory's director tick reads the queue, reminders, lifecycle
+    /// outbox and live workers' tasks every 2 s. Each read must cost what the
+    /// live rows cost, not the history beside them.
+    #[test]
+    fn idle_director_tick_reads_skip_history() {
+        use crate::{ReminderStore, SupervisorQueueStore};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (temp, queue) = create_test_store();
+        let reminders = crate::SqliteReminderStore::open(temp.path()).unwrap();
+        reminders.init().unwrap();
+        let outbox = crate::SqliteSupervisorQueueStore::open(temp.path()).unwrap();
+        outbox.init().unwrap();
+        let tasks = SqliteTaskStore::open(temp.path()).unwrap();
+        tasks.init().unwrap();
+        let ticks = std::sync::Arc::new(AtomicUsize::new(0));
+        {
+            let conn = queue.conn.lock().unwrap();
+            conn.execute_batch(
+                "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO prompt_queue(source, target, prompt, factory_session, processed_at)
+                 SELECT 'supervisor', 'old-worker-' || x, 'history', 'old', '2026-01-01' FROM n;
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO reminders(supervisor_id, message, trigger_type, status, fired_at)
+                 SELECT 'sup', 'old', 'time', CASE x % 2 WHEN 0 THEN 'fired' ELSE 'cancelled' END,
+                        '2026-01-01T00:00:00+00:00' FROM n;
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO supervisor_queue(supervisor_id, event_type, payload, transition_key, prompt_delivered_at)
+                 SELECT 'sup', 'task_lifecycle', '{}', 'key-' || x, '2026-01-01' FROM n;
+                 WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4096)
+                 INSERT INTO tasks(id, title, status, assignee, created_at, updated_at)
+                 SELECT 'old-' || x, 'old', 'closed', 'old-worker-' || x, '2026-01-01', '2026-01-01' FROM n;",
+            )
+            .unwrap();
+            let counter = ticks.clone();
+            conn.progress_handler(
+                1,
+                Some(move || {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .unwrap();
+        }
+        let cost = |name: &str, read: &dyn Fn()| {
+            ticks.store(0, Ordering::Relaxed);
+            read();
+            let steps = ticks.load(Ordering::Relaxed);
+            // Every store shares this connection, so zero means nothing was measured.
+            assert!(steps > 0 && steps < 2_000, "{name} walked history: {steps} VM steps");
+        };
+        cost("newest prompt per worker", &|| {
+            queue
+                .latest_created_at_for_targets_from_sources(&["supervisor"], &["worker-a", "worker-b"], Some("live"))
+                .unwrap();
+        });
+        cost("suspended reminders", &|| {
+            reminders.list_suspended(None).unwrap();
+        });
+        cost("recently fired reminders", &|| {
+            reminders.list_recently_fired(60).unwrap();
+        });
+        cost("lifecycle outbox", &|| {
+            outbox.list_pending_lifecycle_outbox(50).unwrap();
+        });
+        cost("live workers' tasks", &|| {
+            tasks
+                .ids_by_assignees_and_statuses(
+                    &["worker-a", "worker-b"],
+                    &[TaskStatus::Closed, TaskStatus::Cancelled, TaskStatus::InProgress, TaskStatus::Blocked],
+                )
+                .unwrap();
+        });
+        queue.conn.lock().unwrap().progress_handler(0, None::<fn() -> bool>).unwrap();
+    }
 }
 
 /// cas-aac2: the raw `prompt_queue` row a hook surfacing leaves behind is what
@@ -22884,14 +22962,6 @@ mod cas_bf890_notice_digest_tests {
                     (Utc::now()+chrono::Duration::minutes(10)).to_rfc3339(),
                     serde_json::json!({"anchor_commits":["a".repeat(40)]}).to_string()]).unwrap();
         }
-        let marker = temp.path().join("verification-runs/auto-review/self-review.json");
-        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        std::fs::write(&marker, "{}").unwrap();
-        let advisory = store.enqueue_urgent_with_outcome("lifecycle-wake:advisory", "supervisor", &lifecycle,
-            Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
-        assert_eq!(selected(&store), vec![advisory]);
-        store.mark_dropped(advisory, None).unwrap();
-        std::fs::remove_file(marker).unwrap();
         let automatic = store.enqueue_urgent_with_outcome("lifecycle-wake:auto", "supervisor", &lifecycle,
             Some(SESSION), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
         assert_eq!(kind_of(&store, automatic).as_deref(), Some("state"));

@@ -1645,7 +1645,7 @@ impl CasCore {
         .await
     }
 
-    // gate-audit[supervisor_override]: bypass G-129,G-130 Missing-risk and missing-demo waivers use the same policy validators for attribution.
+    // gate-audit[supervisor_override]: bypass G-130 The missing-demo waiver uses the same policy validator for attribution.
     // gate-audit[confirm_warning]: bypass G-147,G-148 Explicitly accepts a measured competing plan or duplicate create refusal.
     // gate-audit[override_grant]: selector Newly issued source-claim approval from G-133; final creation response retains its tag.
     pub(crate) async fn cas_task_create_with_delivery_mode(
@@ -1687,13 +1687,9 @@ impl CasCore {
             .transpose().map_err(|error| McpError {
                 code: ErrorCode::INVALID_PARAMS, message: Cow::from(error.to_string()), data: None,
             })?;
-        let (risk, proof_targets) = crate::mcp::tools::types::validate_task_risk_declaration(
-            task_type,
+        let (risk, proof_targets) = crate::mcp::tools::types::parse_task_risk_declaration(
             req.risk.as_deref(),
             req.proof_targets.as_deref(),
-            supervisor_override,
-            crate::harness_policy::is_supervisor_from_env(),
-            req.reason.as_deref(),
         )
         .map_err(|message| McpError {
             code: ErrorCode::INVALID_PARAMS,
@@ -1717,9 +1713,6 @@ impl CasCore {
 
         let mut policy_override_tags = String::new();
         if supervisor_override {
-            if crate::mcp::tools::types::validate_task_risk_declaration(task_type,
-                req.risk.as_deref(), req.proof_targets.as_deref(), false, true, None).is_err()
-            { policy_override_tags = crate::gates::override_tag("G-129", policy_override_tags); }
             if validate_demo_statement_requirement(task_type, &labels, req.demo_statement.as_deref(),
                 false, true, &self.load_config().qa().user_facing_labels).is_err()
             { policy_override_tags = crate::gates::override_tag("G-130", policy_override_tags); }
@@ -1983,9 +1976,6 @@ impl CasCore {
             .unwrap_or_default();
 
         let mut task_notes = req.notes.unwrap_or_default();
-        if risk.is_empty() || (risk.contains(&cas_types::TaskRisk::BlastRadius) && proof_targets.is_empty()) {
-            task_notes.push_str(&crate::gates::tag("G-129", "Risk note is optional and advisory; add risks or proof targets when useful."));
-        }
         if let Some(note) = inherited_default_note {
             if !task_notes.is_empty() {
                 task_notes.push('\n');
@@ -2503,6 +2493,7 @@ impl CasCore {
             &task.labels,
             None,
         );
+        crate::quality_ledger::rendered_escape(&self.cas_root, &task);
         crate::quality_ledger::bug_filed(
             &self.cas_root,
             &id,
@@ -4374,11 +4365,11 @@ impl CasCore {
             );
             let hint = read_hint(&task.id, "show", true);
             let available = 2000usize.saturating_sub(prefix.len() + navigation.len() + hint.len());
-            // A warning is either complete or explicitly deferred to its saved
-            // note, never silently clipped to a misleading prefix.
-            let (advisory, available) = if advisory.len() <= available {
-                let remaining = available - advisory.len();
-                (advisory, remaining)
+            // A warning is complete, named as cut, or explicitly deferred to its
+            // saved note, never silently clipped to a misleading prefix.
+            let (advisory, available) = if let Some(fit) = close_ops::gate_preflight::cut_to_fit(&advisory, available) {
+                let remaining = available - fit.len();
+                (fit, remaining)
             } else {
                 let overflow = format!("\nStart advisories exceed the response budget. Read the saved start advisories below BEFORE acting.{readonly_line}");
                 let remaining = available.saturating_sub(overflow.len());
@@ -5054,7 +5045,7 @@ mod related_recall_response_tests {
     }
 
     #[tokio::test]
-    async fn create_path_defaults_missing_risk_and_blast_radius_targets() {
+    async fn create_path_leaves_risk_and_proof_targets_optional_without_an_advisory() {
         let _env = TestEnvGuard::temp_home();
         let temp = TempDir::new().expect("temporary project");
         let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
@@ -5068,7 +5059,7 @@ mod related_recall_response_tests {
         assert!(tasks.iter().all(|task| task.proof_targets.is_empty()));
         assert!(tasks.iter().any(|task| task.risk.is_empty()));
         assert!(tasks.iter().any(|task| task.risk == [cas_types::TaskRisk::BlastRadius]));
-        assert!(tasks.iter().all(|task| crate::gates::codes_in(&task.notes).contains(&"G-129")));
+        assert!(tasks.iter().all(|task| crate::gates::codes_in(&task.notes).is_empty()));
     }
 
     #[tokio::test]

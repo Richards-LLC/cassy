@@ -119,6 +119,10 @@ pub struct VerificationConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
 
+    /// Keep an approval when the source only catches up to its merge target.
+    #[serde(default = "default_true")]
+    pub carry_target_catch_up: bool,
+
     /// Model to use for verification (light lane by default)
     #[serde(default = "default_verification_model")]
     pub model: String,
@@ -190,6 +194,7 @@ impl Default for VerificationConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            carry_target_catch_up: true,
             model: default_verification_model(),
             force_bypass_allowed: false,
             timeout_secs: default_verification_timeout(),

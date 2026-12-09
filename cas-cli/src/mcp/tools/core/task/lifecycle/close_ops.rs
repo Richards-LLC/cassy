@@ -4,7 +4,6 @@ pub(crate) mod gate_text;
 mod loaded_proof;
 mod registry_upkeep;
 mod report_quality;
-pub(crate) mod ac_checklist;
 mod fast_lane_gate;
 mod proof_claims;
 pub(crate) mod gate_preflight;
@@ -29,6 +28,7 @@ mod receipt_scope;
 mod doc_fragment_gate;
 mod merge_queue_proof;
 pub(crate) mod verified_delivery;
+pub(crate) mod parked_push;
 mod epic_autoclose;
 mod epic_selfclose;
 mod epic_spec_acceptance;
@@ -8455,15 +8455,6 @@ impl CasCore {
             if let Err(message) = super::qa_evidence_gate::ledger_preflight(&self.cas_root, &task, false) {
                 gate_refusals.push(message);
             }
-            // GH #2401: judged at every park; a parked or merged delivery keeps its checklist.
-            if task.status != TaskStatus::AwaitingMerge
-                && task.deliverables.green_merge_commit.is_none()
-                && let Err(message) = ac_checklist::coverage(&self.cas_root, &task)
-            {
-                use cas_store::task_note_markers::{GateKind, gate_snapshot_body};
-                close_notes.record(&mut task, &gate_snapshot_body(GateKind::AcChecklist, &message));
-                registry_upkeep_notices.push(message);
-            }
             let fast_lane_qa = match &fast_lane_stage {
                 fast_lane_gate::LaneClose::Off => None,
                 fast_lane_gate::LaneClose::Park => {
@@ -8685,14 +8676,6 @@ impl CasCore {
                     }
                     let mut parking = task.clone();
                     let park_anchor = anchor.clone();
-
-                    if let Some(source) = park_anchor.as_deref() {
-                        if let Some(receipt) = crate::mcp::tools::core::workflow::premerge_verification::self_review::park_advisory(
-                            self, &task, source, req.reason.as_deref().unwrap_or_default(),
-                        ) {
-                            close_notes.record(&mut parking, &receipt);
-                        }
-                    }
 
                     if let Some(refusal) = conflict_refusal {
                         if task.status == TaskStatus::AwaitingMerge
@@ -11120,12 +11103,6 @@ impl CasCore {
                     parking.deliverables.factory_branch_anchor = None;
                     parking.deliverables.historical_factory_branch_anchors.clear();
                     parking.deliverables.parked_branch = None;
-                } else if let Some(source) = parking.deliverables.factory_branch_anchor.as_deref()
-                    && let Some(receipt) = crate::mcp::tools::core::workflow::premerge_verification::self_review::park_advisory(
-                        self, &task, source, req.reason.as_deref().unwrap_or_default(),
-                    )
-                {
-                    close_notes.record(&mut parking, &receipt);
                 }
                 let message = format!("PARKED {}; awaiting the train owner's review.", task.id);
                 self.park_task_awaiting_merge(
@@ -28563,7 +28540,8 @@ mod merge_state_gate_tests {
             .unwrap();
         assert_ne!(repaired.is_error, Some(true), "{repaired:?}");
         let repaired = store.get(&task.id).unwrap();
-        assert_eq!(repaired.status, TaskStatus::Open);
+        assert_eq!(repaired.status, TaskStatus::AwaitingMerge);
+        assert!(repaired.same_parked_source(&parked));
         assert_eq!(
             repaired.deliverables.work_target.unwrap().target_branch,
             "epic/current-cas-new-parent"
@@ -47844,6 +47822,3 @@ mod g61_family_close_tests;
 #[path = "close_ops/merge_only_delivery_tests.rs"]
 mod merge_only_delivery_tests;
 
-#[cfg(test)]
-#[path = "close_ops/worker_self_review_tests.rs"]
-mod worker_self_review_tests;

@@ -449,7 +449,6 @@ async fn delayed_test_receipt_record_answers_a_durable_receipt_cas_c475() {
 async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{body_partial_json, method, path}};
 
-    for claimed in [None, Some(false), Some(true)] {
     let mut env = TestEnvGuard::temp_home();
     let f = fixture(&mut env);
     let cloud = MockServer::start().await;
@@ -505,64 +504,11 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     let receipt = f.worker_path.join("target/receipt.log");
     std::fs::write(&receipt, "local gear evidence\n").unwrap();
     let reason = format!("Reviewer reports tests passed {}. Worker receipt `target/receipt.log`", proof.id);
-    let advisory_dispatch = claimed.map(|claimed| {
-        git(f.dir.path(), &["config", "user.name", "CAS Test"]);
-        git(f.dir.path(), &["config", "user.email", "cas@example.test"]);
-        let agents = open_agent_store(&f.cas_dir()).unwrap();
-        let mut worker = agents.get("br-worker-session").unwrap();
-        worker.metadata.insert("clone_path".into(), f.worker_path.display().to_string());
-        agents.update(&worker).unwrap();
-        let mut task = f.task();
-        task.deliverables.factory_branch_start = Some(cas_types::FactoryBranchStart {
-            work_target: task.deliverables.work_target.clone().unwrap(),
-            branch: LANE.into(), assignee: WORKER.into(),
-            base_sha: git(f.dir.path(), &["rev-parse", "main"]),
-        });
-        open_task_store(&f.cas_dir()).unwrap().update(&task).unwrap();
-        let boundary = super::super::repository_proof::capture_repository_proof_with_anchors(
-            f.dir.path(), &f.worker_path, vec![tip.clone()],
-        ).unwrap();
-        let independent = cas_store::create_verification_dispatch_bound(
-            &f.cas_dir(), ID, "br-worker-session", "br-supervisor-session",
-            &cas_types::VerificationProofBoundary::task_at(boundary),
-            chrono::Utc::now() + chrono::Duration::minutes(10), false,
-        ).unwrap();
-        (claimed, independent)
-    });
-    if let Some((_, independent)) = &advisory_dispatch {
-        let refused = call(&f.worker, serde_json::json!({
-            "action": "close", "id": ID, "reason": reason,
-        })).await;
-        assert!(crate::gates::codes_in(&refused).contains(&"G-34"), "{refused}");
-        assert_eq!(f.task().status, TaskStatus::InProgress);
-        cas_store::invalidate_verification_dispatch_for_repository_drift(&f.cas_dir(), &independent.id).unwrap();
-    }
-    let advisory_dispatch = advisory_dispatch.map(|(claimed, _)| {
-        f.worker.inner.worker_self_review_with(ID, Some(&tip), Some(&reason), |_, _, _| Ok(())).unwrap();
-        let dispatch = cas_store::get_latest_verification_dispatch_including_self_review(&f.cas_dir(), ID).unwrap().unwrap();
-        assert!(cas_store::verification_dispatch_is_self_review(&f.cas_dir(), &dispatch.id));
-        if claimed {
-            cas_store::claim_verification_dispatch_bound(
-                &f.cas_dir(), &dispatch.id, &dispatch.owner_agent_id, "self-review-child", "self-review-capability",
-            ).unwrap();
-        }
-        dispatch
-    });
-    let since = chrono::Utc::now();
     let parked = call(&f.worker, serde_json::json!({
         "action": "close", "id": ID, "reason": reason,
     })).await;
     assert!(parked.lines().any(crate::mcp::tools::core::task::lifecycle::close_ops::gate_preflight::is_merge_handoff), "{parked}");
     assert_eq!(f.task().status, TaskStatus::AwaitingMerge);
-    let events = crate::store::open_event_store(&f.cas_dir()).unwrap();
-    let counts = crate::gates::facts::summarize(events.as_ref(), since).unwrap();
-    assert_eq!(counts["G-170"].refused, 1);
-    let facts = events.list_by_type(cas_types::EventType::GateRefused, 100).unwrap();
-    let advisory = facts.iter().find(|event| event.entity_id == "G-170").unwrap();
-    let metadata = advisory.metadata.as_ref().unwrap();
-    assert_eq!(metadata["outcome"], "allowed");
-    assert_eq!(metadata["task_id"], ID);
-    assert!(f.task().notes.lines().any(|line| line.contains("SELF_REVIEW_ADVISORY:")));
     let local = artifacts.list_for_task(ID).unwrap().into_iter().find(|row| row.name == "receipt.log").unwrap();
     assert_eq!(local.status, "local");
     assert!(local.cloud_artifact_id.is_none());
@@ -586,29 +532,18 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     let dispatch = cas_store::get_latest_verification_dispatch(&f.cas_dir(), ID).unwrap()
         .unwrap_or_else(|| panic!("candidate dispatch missing: {preflight:?}"));
 
-    if let Some(advisory) = advisory_dispatch {
-        assert_ne!(dispatch.id, advisory.id);
-        assert!(!cas_store::verification_dispatch_is_self_review(&f.cas_dir(), &dispatch.id));
-        assert_eq!(cas_store::get_verification_dispatch(&f.cas_dir(), &advisory.id).unwrap().state,
-            cas_types::VerificationDispatchState::Invalidated);
-        assert!(cas_store::get_verification_for_dispatch(&f.cas_dir(), &advisory.id).unwrap().is_none());
-    }
-    let verifier = if claimed.is_none() {
-        assert!(matches!(dispatch.receipt().unwrap(), cas_types::VerificationReceipt::DeliveryCycle(_)));
-        let child = Agent::new_sub_agent(
-            "timeline-verifier".into(), "task-verifier".into(), dispatch.owner_agent_id.clone(),
-        );
-        cas_store::issue_and_bind_server_verifier_handoff(
-            &f.cas_dir(), ID, &dispatch.id, "timeline-review", &child,
-        ).unwrap();
-        let verifier = CasCore::with_daemon(f.cas_dir(), None, None);
-        verifier.set_agent_id_for_testing(child.id);
-        Some(CasService::new(verifier, None))
-    } else {
-        None
-    };
+    assert!(matches!(dispatch.receipt().unwrap(), cas_types::VerificationReceipt::DeliveryCycle(_)));
+    let child = Agent::new_sub_agent(
+        "timeline-verifier".into(), "task-verifier".into(), dispatch.owner_agent_id.clone(),
+    );
+    cas_store::issue_and_bind_server_verifier_handoff(
+        &f.cas_dir(), ID, &dispatch.id, "timeline-review", &child,
+    ).unwrap();
+    let verifier = CasCore::with_daemon(f.cas_dir(), None, None);
+    verifier.set_agent_id_for_testing(child.id);
+    let verifier = CasService::new(verifier, None);
 
-    let approval = verifier.as_ref().unwrap_or(&f.supervisor).verification(Parameters(serde_json::from_value(serde_json::json!({
+    let approval = verifier.verification(Parameters(serde_json::from_value(serde_json::json!({
         "action": "add", "task_id": ID, "dispatch_id": dispatch.id,
         "status": "approved", "summary": "gear turns", "confidence": 1.0,
     })).unwrap())).await.expect("approve the candidate before merge");
@@ -640,30 +575,27 @@ async fn automatic_close_resolves_task_owned_evidence_cas_31cd() {
     for code in ["G-61", "G-53"] {
         assert!(crate::gates::codes_in(&closed.notes).contains(&code), "{}", closed.notes);
     }
-    if claimed.is_none() {
-        assert!(cas_store::get_latest_worker_delivery(&f.cas_dir(), ID).unwrap().is_none());
-        let rows = cas_store::delivery_reasons_for_task(&f.cas_dir(), ID).unwrap();
-        let expected = ["parked", "verifier_queued", "verifier_running", "awaiting_merge_owner", "merged", "landed"];
-        let timeline_codes: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
-        assert_eq!(timeline_codes.first(), Some(&"parked"), "{timeline_codes:?}");
-        assert_eq!(timeline_codes.last(), Some(&"landed"), "{timeline_codes:?}");
-        assert_eq!(
-            timeline_codes.iter().copied().filter(|code| expected.contains(code)).collect::<Vec<_>>(),
-            expected,
-        );
-        assert!(cas_store::reason_spans(&rows).iter().all(|span| span.to.is_some()));
-        let shown = call(&f.supervisor, serde_json::json!({"action": "show", "id": ID, "full": true})).await;
-        assert!(shown.lines().any(|line| {
-            let codes: Vec<_> = line.split_whitespace()
-                .filter(|code| cas_store::DeliveryReason::parse(code).is_some()).collect();
-            codes == timeline_codes
-        }), "{shown}");
-    }
-    }
+    assert!(cas_store::get_latest_worker_delivery(&f.cas_dir(), ID).unwrap().is_none());
+    let rows = cas_store::delivery_reasons_for_task(&f.cas_dir(), ID).unwrap();
+    let expected = ["parked", "verifier_queued", "verifier_running", "awaiting_merge_owner", "merged", "landed"];
+    let timeline_codes: Vec<_> = rows.iter().map(|row| row.reason.as_str()).collect();
+    assert_eq!(timeline_codes.first(), Some(&"parked"), "{timeline_codes:?}");
+    assert_eq!(timeline_codes.last(), Some(&"landed"), "{timeline_codes:?}");
+    assert_eq!(
+        timeline_codes.iter().copied().filter(|code| expected.contains(code)).collect::<Vec<_>>(),
+        expected,
+    );
+    assert!(cas_store::reason_spans(&rows).iter().all(|span| span.to.is_some()));
+    let shown = call(&f.supervisor, serde_json::json!({"action": "show", "id": ID, "full": true})).await;
+    assert!(shown.lines().any(|line| {
+        let codes: Vec<_> = line.split_whitespace()
+            .filter(|code| cas_store::DeliveryReason::parse(code).is_some()).collect();
+        codes == timeline_codes
+    }), "{shown}");
 }
 
 #[tokio::test]
-async fn park_warns_for_missing_checklist_and_proof_without_red_first() {
+async fn park_warns_for_missing_proof_without_red_first() {
     let mut env = TestEnvGuard::temp_home();
     for method in [None, Some("test-first")] {
         let f = fixture(&mut env);
@@ -683,7 +615,7 @@ async fn park_warns_for_missing_checklist_and_proof_without_red_first() {
         let reply = call(&f.worker, serde_json::json!({"action":"close", "id":ID, "reason":"Gear turns"})).await;
         let saved = f.task();
         let codes = crate::gates::codes_in(&saved.notes);
-        for code in ["G-166", "G-61", "G-167", "G-168"] {
+        for code in ["G-61", "G-167", "G-168"] {
             assert!(codes.contains(&code), "{code}: {reply}\n{}", saved.notes);
         }
         assert_eq!(f.task().status, TaskStatus::AwaitingMerge, "{reply}");
@@ -824,7 +756,7 @@ async fn rendered_fast_lane_batch_park_requires_visual_evidence() {
     git(&f.worker_path, &["commit", "-q", "-m", &format!("fix({ID}): localize ranking")]);
     git(&f.worker_path, &["push", "-q", "origin", LANE]);
     std::fs::write(f.cas_dir().join("config.toml"), format!(
-        "[project]\ncanonical_id='{PROJECT}'\n[qa]\nmode='batch'\n[fast_lane]\nenabled=true\npaths=['crates/**','hub-web/**']\nmerge_checks=['PR gate']\n"
+        "[project]\ncanonical_id='{PROJECT}'\n[qa]\nmode='batch'\nvisual_gate='delivery'\n[fast_lane]\nenabled=true\npaths=['crates/**','hub-web/**']\nmerge_checks=['PR gate']\n"
     )).unwrap();
     let tasks = open_task_store(&f.cas_dir()).unwrap();
     let mut task = tasks.get(ID).unwrap();

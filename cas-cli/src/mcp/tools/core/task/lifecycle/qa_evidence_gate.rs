@@ -253,6 +253,15 @@ fn batch_visual_refusal(repo: &Path, dir: &Path, task: &Task, head: &str, proble
     ))
 }
 
+fn own_sweep_refusal(task: &Task, head: &str, problem: String) -> String {
+    crate::gates::tag("G-171", format!(
+        "QA EVIDENCE REJECTED: this delivery's own sweep of {head} fails: {problem}. Fix the findings and sweep again, \
+         or sweep the same pages on the measured base into visual-qa-baseline to show they predate the delivery. \
+         A logged supervisor waiver also admits it: `{}verification action=qa_waive task_id={} head_sha={head} summary=\"<reason>\"`.",
+        crate::mcp::tools::core::guidance::caller_prefix(), task.id
+    ))
+}
+
 /// Format preflight before either verification-dispatch path mutates state.
 /// Existing ledgers are checked even for no-code tasks, whose runtime gate skips.
 // gate[G-52 park as-of]: QA ledger rejected and Tier 2 adversarial probe
@@ -743,8 +752,20 @@ fn delivery_evidence_gate(
         return Err("QA EVIDENCE REJECTED: task artifact directory aliases another project's namespace or escapes its configured base".into());
     }
     let visual_base = recorded_base.or_else(|| range.as_ref().map(|(base, _)| base.as_str()));
-    let require_visual = || check_batch_visual_evidence(cas_root, task, &artifacts_dir, repo, &head, visual_base)
-        .map_err(|problem| batch_visual_refusal(repo, &artifacts_dir, task, &head, problem));
+    // qa.visual_gate=release: the release walk is the visual check. Only this
+    // delivery's own failing sweep holds it.
+    let release_walk = qa.visual_gate == crate::config::QaVisualGate::Release;
+    let require_visual = || {
+        let checked = check_batch_visual_evidence(cas_root, task, &artifacts_dir, repo, &head, visual_base);
+        if !release_walk {
+            return checked.map_err(|problem| batch_visual_refusal(repo, &artifacts_dir, task, &head, problem));
+        }
+        let base = visual_base.and_then(|reference| resolve_branch_sha(repo, &format!("{reference}^{{commit}}")));
+        match crate::qa_evidence::batch_visual_failure(&artifacts_dir, &head, base.as_deref(), repo, &qa.registry.path) {
+            Some(problem) => Err(own_sweep_refusal(task, &head, problem)),
+            None => Ok(checked.unwrap_or_default()),
+        }
+    };
     if fast_lane_visual_only {
         if let Some(waiver) = exact_qa_waiver(cas_root, &task.id, &head)? {
             evidence.notes.push(crate::gates::override_tag("G-171", waiver_note("batch visual evidence", &waiver)));
@@ -880,6 +901,7 @@ fn delivery_evidence_gate(
         if batch_defer && owes_visual {
             match require_visual() {
                 Ok(files) => evidence.visual_files = files,
+                Err(refusal) if release_walk => return Err(refusal),
                 Err(warning) => evidence.notes.push(warning),
             }
         }
@@ -1047,7 +1069,8 @@ mod tests {
                 if batch_park {
                     let evidence = result.unwrap();
                     assert!(evidence.visual_files.is_empty());
-                    assert_eq!(crate::gates::codes_in(&evidence.notes.join("\n")), ["G-171"]);
+                    // qa.visual_gate=release (the default): the release walk, not this park, asks for visuals.
+                    assert!(crate::gates::codes_in(&evidence.notes.join("\n")).is_empty(), "{:?}", evidence.notes);
                     assert!(check().is_ok());
                     // Once integrated, recorded staging evidence remains due.
                     git(repo, &["branch", "-f", "main", &head]);
@@ -1073,7 +1096,7 @@ mod tests {
         git(repo, &["switch", "-q", "-c", "factory/worker"]);
         let head = commit_file(repo, "hub-web/src/Ranking.vue", "<template>Ranking</template>\n");
         let root = crate::store::init_cas_dir(repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\napi_paths=['server/**']\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\nvisual_gate='delivery'\napi_paths=['server/**']\n").unwrap();
         let task = Task::new("cas-0304-replay".into(), "Ranking panel".into());
         crate::store::open_task_store(&root).unwrap().add(&task).unwrap();
         let park = || qa_evidence_close_gate_for_paths(&root, &task, repo, "main", Some(&head), None, Some(&base));
@@ -1155,6 +1178,13 @@ mod tests {
         park().unwrap();
         baseline_run(&head);
         let wrong_base_codes = gate_codes();
+        // qa.visual_gate=release: only this delivery's own failing sweep holds the park,
+        // until a base sweep shows the findings predate it.
+        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\napi_paths=['server/**']\n").unwrap();
+        let own_failure = park().unwrap_err();
+        assert!(crate::gates::codes_in(&own_failure).contains(&"G-171"), "{own_failure}");
+        baseline_run(&base);
+        park().unwrap();
 
         git(repo, &["switch", "--detach", "-q", &base]);
         let api_head = commit_file(repo, "server/routes/ranking.ts", "export const ranking = [];\n");
@@ -1173,7 +1203,7 @@ mod tests {
         commit_file(repo, "docs/qa/journeys.md", "### HUB-J27 · Supervisor commands\n");
         let base = commit_file(repo, "scripts/journeys-for-diff.py", "print('{\"journeys\": [{\"id\": \"HUB-J27\"}]}')\n");
         let root = crate::store::init_cas_dir(repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\nvisual_gate='delivery'\n").unwrap();
         (temp, root, base)
     }
 
@@ -1237,7 +1267,7 @@ mod tests {
         git(repo, &["switch", "-q", "-c", "factory/worker"]);
         let head = commit_file(repo, "styles/app.css", "body { gap: 8px; }\n");
         let root = crate::store::init_cas_dir(repo).unwrap();
-        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\nuser_facing_paths=['web/**']\n").unwrap();
+        std::fs::write(root.join("config.toml"), "[qa]\nmode='batch'\nvisual_gate='delivery'\nuser_facing_paths=['web/**']\n").unwrap();
         let task = Task::new("cas-f28b-custom-css".into(), "Spacing".into());
         crate::store::open_task_store(&root).unwrap().add(&task).unwrap();
         let fast_lane = fast_lane_visual_park_gate(&root, &task, repo, "main", Some(&head), None, Some(&base))

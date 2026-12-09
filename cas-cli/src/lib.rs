@@ -87,6 +87,11 @@ pub(crate) mod supervisor_auto_clear;
 pub(crate) mod supervisor_continuity;
 pub(crate) mod supervisor_branch_recovery;
 pub(crate) mod gh_budget;
+#[cfg(unix)]
+mod gh_shim;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use gh_shim::run as run_gh_shim;
 pub(crate) mod supervisor_message_wakes;
 pub(crate) mod state_snapshot;
 pub(crate) mod factory_scratch;

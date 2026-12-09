@@ -591,6 +591,54 @@ pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option
         .then_some(dispatch)
 }
 
+/// A queued merge has one outcome, decided by one compare-and-set on its
+/// marker: renaming it is the claim, and exactly one caller wins. A published
+/// outcome deletes the file (cas-0c94); an unpublished one puts it back so a
+/// retried verdict still lands the merge.
+struct QueuedMergeClaim {
+    marker: PathBuf,
+    claimed: PathBuf,
+    published: bool,
+}
+
+impl QueuedMergeClaim {
+    fn settle(mut self, published: bool) {
+        self.published = published;
+    }
+}
+
+impl Drop for QueuedMergeClaim {
+    fn drop(&mut self) {
+        let _ = if self.published { std::fs::remove_file(&self.claimed) } else { std::fs::rename(&self.claimed, &self.marker) };
+    }
+}
+
+fn claimed_queued_merge(root: &Path, dispatch_id: &str) -> PathBuf {
+    root.join("verification-queued-merges").join(format!("{dispatch_id}.claimed"))
+}
+
+fn claim_queued_merge(root: &Path, dispatch_id: &str) -> Option<QueuedMergeClaim> {
+    let (marker, claimed) = (queued_merge_marker(root, dispatch_id), claimed_queued_merge(root, dispatch_id));
+    std::fs::rename(&marker, &claimed).ok().map(|()| QueuedMergeClaim { marker, claimed, published: false })
+}
+
+fn drop_queued_merge(core: &CasCore, dispatch: &VerificationDispatch) {
+    if let Some(claim) = claim_queued_merge(&core.cas_root, &dispatch.id) {
+        automatic::notify_retired(core, dispatch);
+        claim.settle(true);
+    }
+}
+
+/// A review retired before its queue marker existed found no marker to tell
+/// the owner; the merge that has just queued on it tells them now.
+pub(crate) fn notify_if_retired(core: &CasCore, dispatch_id: &str) {
+    if let Ok(dispatch) = cas_store::get_verification_dispatch(&core.cas_root, dispatch_id)
+        && dispatch.state == cas_types::VerificationDispatchState::Invalidated
+    {
+        drop_queued_merge(core, &dispatch);
+    }
+}
+
 struct RetiredQueuedMerge<'a> {
     core: &'a CasCore,
     replaced: Option<VerificationDispatch>,
@@ -598,8 +646,8 @@ struct RetiredQueuedMerge<'a> {
 
 impl Drop for RetiredQueuedMerge<'_> {
     fn drop(&mut self) {
-        if let Some(old) = self.replaced.take().filter(|old| queued_merge_marker(&self.core.cas_root, &old.id).exists()) {
-            automatic::notify_retired(self.core, &old);
+        if let Some(old) = self.replaced.take() {
+            drop_queued_merge(self.core, &old);
         }
     }
 }
@@ -1446,13 +1494,29 @@ impl CasCore {
         dispatch: &VerificationDispatch,
         status: VerificationStatus,
     ) -> Result<String, McpError> {
+        let claim = claim_queued_merge(&self.cas_root, &dispatch.id);
+        if claim.is_none() && claimed_queued_merge(&self.cas_root, &dispatch.id).exists() {
+            return Ok("\nThis verdict's queued merge is already being continued.".into());
+        }
+        let result = self.continue_premerge_verdict(dispatch, status).await;
+        if let Some(claim) = claim {
+            claim.settle(result.is_ok());
+        }
+        result
+    }
+
+    async fn continue_premerge_verdict(
+        &self,
+        dispatch: &VerificationDispatch,
+        status: VerificationStatus,
+    ) -> Result<String, McpError> {
         let task = self.open_task_store()?.get(&dispatch.task_id).map_err(fail)?;
         if task.is_terminal() {
             return Ok("\nThe delivery is already complete; its original approval is retained.".into());
         }
-        if status == VerificationStatus::Approved
-            && (automatic::owns(&self.cas_root, dispatch) || queued_merge_marker(&self.cas_root, &dispatch.id).exists())
-        {
+        // A claim file here is this call's own: a rival's made the caller stand down.
+        let queued = claimed_queued_merge(&self.cas_root, &dispatch.id).exists();
+        if status == VerificationStatus::Approved && (queued || automatic::owns(&self.cas_root, dispatch)) {
             return automatic::approved(self, dispatch).await;
         }
         let agents = self.open_agent_store()?;
@@ -4392,6 +4456,27 @@ pub(crate) mod tests {
             "a slow queued merge is woken by its verdict, not by the queueing: {notices:?}");
         assert!(directory.join("candidate.json").exists());
         assert_eq!(run(repo, &["rev-parse", "main"]), target);
+
+        // cas-cf53: a queued merge has one outcome, decided by claiming its marker.
+        let dispatch = cas_store::get_latest_verification_dispatch(&root, "cas-f39e").unwrap().unwrap();
+        let marker = queued_merge_marker(&root, &dispatch.id);
+        assert!(marker.exists(), "the queued merge was recorded");
+        let claim = claim_queued_merge(&root, &dispatch.id).expect("the first continuation claims the marker");
+        assert!(claim_queued_merge(&root, &dispatch.id).is_none(), "a racing second claim loses");
+        let standing_down = core.continue_premerge_after_verdict(&dispatch, VerificationStatus::Approved).await.unwrap();
+        assert!(standing_down.contains("already being continued"), "{standing_down}");
+        claim.settle(true);
+        assert!(!marker.exists() && !claimed_queued_merge(&root, &dispatch.id).exists(), "a published outcome deletes its marker");
+        // A review retired before its marker existed is reported once, as the merge queues.
+        cas_store::invalidate_verification_dispatch_for_proof_drift(&root, &dispatch.id).unwrap();
+        assert!(record_queued_merge(&root, &dispatch.id));
+        notify_if_retired(&core, &dispatch.id);
+        notify_if_retired(&core, &dispatch.id);
+        let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+            "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, 'queued merge was dropped') > 0",
+            [&dispatch.id], |row| row.get(0)).unwrap();
+        assert_eq!(told, 1, "a review retired before its marker existed still tells the owner once");
+        assert!(!marker.exists(), "the reported outcome deletes its marker");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

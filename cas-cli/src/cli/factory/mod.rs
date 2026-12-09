@@ -3297,6 +3297,42 @@ mod tests {
     }
 
     #[test]
+    fn agy_supervisor_without_a_model_override_gets_the_neon_default() {
+        let sources = ConfigSources {
+            user_config: Some(std::path::PathBuf::from(
+                "/nonexistent/user/.cas/config.toml",
+            )),
+            project_config: Some(std::path::PathBuf::from(
+                "/nonexistent/project/.cas/config.toml",
+            )),
+            cli_flag: Some(cas_mux::SupervisorCli::Agy),
+            ..ConfigSources::default()
+        };
+        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
+        normalize_supervisor_spec(&mut spec, &sources).unwrap();
+
+        assert_eq!(spec.cli, cas_mux::SupervisorCli::Agy);
+        assert_eq!(spec.model.as_deref(), Some("gemini-4-neon-xhigh"));
+        assert_eq!(spec.effort, Some(cas_mux::Effort::XHigh));
+
+        // Agy serves other providers' models, so an explicit one is kept.
+        let project = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            project.path(),
+            "[factory.supervisor]\ncli = \"agy\"\nmodel = \"claude-opus-5-5\"\n",
+        )
+        .unwrap();
+        let sources = ConfigSources {
+            project_config: Some(project.path().to_path_buf()),
+            cli_flag: None,
+            ..sources
+        };
+        let mut spec = resolve_supervisor_spec(sources.clone()).unwrap();
+        normalize_supervisor_spec(&mut spec, &sources).unwrap();
+        assert_eq!(spec.model.as_deref(), Some("claude-opus-5-5"));
+    }
+
+    #[test]
     fn explicit_supervisor_cross_harness_model_refuses_before_pane_launch() {
         let project = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(

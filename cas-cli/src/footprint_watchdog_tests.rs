@@ -43,7 +43,7 @@ fn an_over_budget_metric_alerts_once_after_ten_minutes_and_recovery_clears_it() 
     assert!(state.observe(minute(16), Vec::new()).is_empty());
     let (over, doctor) = doctor_text(&state, minute(16));
     assert!(
-        !over && doctor.starts_with("every metric within budget"),
+        !over && doctor.starts_with("every sampled metric within budget"),
         "{doctor}"
     );
 
@@ -59,56 +59,95 @@ fn an_over_budget_metric_alerts_once_after_ten_minutes_and_recovery_clears_it() 
 
 #[test]
 fn a_process_whose_cassy_parent_exits_is_an_orphan() {
-    // Linux and macOS spell CPU time differently.
-    let before = parse_ps(
-        "  1     0 00:00:09 /sbin/init\n\
-         100     1 1-02:03:04 /home/me/.local/bin/cas factory daemon\n\
-         200   100 0:01.50 /bin/sh -c python3 loop.py\n\
-         300   200 00:00:01 python3 loop.py\n",
-    );
-    assert_eq!(before[&100].cpu_secs, 93_784.0);
-    assert_eq!(before[&200].cpu_secs, 1.5);
+    let process = |ppid, cpu_secs, command: &str| Process {
+        ppid,
+        cpu_secs,
+        command: command.to_string(),
+    };
+    let before = HashMap::from([
+        (1, process(0, 9.0, "/sbin/init")),
+        (
+            100,
+            process(1, 93_784.0, "/home/me/.local/bin/cas factory daemon"),
+        ),
+        (200, process(100, 1.5, "/bin/sh -c python3 loop.py")),
+        (300, process(200, 1.0, "python3 loop.py")),
+    ]);
+    #[cfg(target_os = "linux")]
+    {
+        let parsed = parse_proc_stat(
+            "200 (worker (loop)) S 100 0 0 0 0 0 0 0 0 0 100 50 0 0 0 0 0 0 1234",
+            100.0,
+        )
+        .unwrap();
+        assert_eq!(
+            (parsed.ppid, parsed.cpu_secs, parsed.command.as_str()),
+            (100, 1.5, "worker (loop)")
+        );
+    }
     let mut state = State::default();
     assert!(state.orphans(&before).is_empty());
 
-    let after = parse_ps(
-        "  1     0 00:00:09 /sbin/init\n\
-         300     1 00:00:02 python3 loop.py\n",
-    );
+    let after = HashMap::from([
+        (1, process(0, 9.0, "/sbin/init")),
+        (300, process(1, 2.0, "python3 loop.py")),
+    ]);
     assert_eq!(
         state.orphans(&after),
         vec![(300, "python3".to_string(), 100)]
     );
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn a_sample_costs_one_spawn_one_github_read_and_one_write() {
-    let table = process_table().expect("ps lists processes");
-    assert!(
-        table.contains_key(&std::process::id()),
-        "ps output parses on this platform"
-    );
-
+fn a_sample_costs_no_spawns_or_github_calls_and_one_write() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    env.set("CAS_TEST_GH_BUDGET", "1");
     let dir = tempfile::tempdir().unwrap();
+    let gh = dir.path().join("gh");
+    crate::test_paths::warm_stub(&gh, "#!/bin/sh\nprintf called > \"$0.called\"\nexit 1\n");
+    env.set(crate::github_issue_attach::GH_BIN_ENV, &gh);
+    let table = process_table().expect("native process inventory is available");
+    let me = &table[&std::process::id()];
+    assert!(me.ppid > 0 && me.cpu_secs >= 0.0 && !me.command.is_empty());
+
     let mut sampler = Sampler::new(dir.path().to_path_buf());
     let counts = || THREAD_COUNTS.with(std::cell::Cell::get);
-    let reads = std::cell::Cell::new(0);
     let before = counts();
-    for n in 0..3 {
-        sampler.sample(1_800_000_000 + n * 60, || {
-            reads.set(reads.get() + 1);
-            Some(CoreBudget {
-                limit: 5000,
-                remaining: 4000,
-                reset: 1_800_003_600,
-            })
-        });
-    }
+    let start = 1_800_000_000;
+    sampler.sample(start);
+    assert!(
+        doctor_text(&sampler.state, start)
+            .1
+            .contains("GitHub core API unknown")
+    );
+
+    crate::gh_budget::remember(
+        "rate_limit",
+        br#"{"resources":{"core":{"limit":5000,"remaining":0,"reset":1800003600}}}"#,
+    );
+    sampler.sample(start + 60);
+    assert!(sampler.state.github_core_known);
+    assert!(sampler.state.episodes.contains_key("GitHub core API"));
+
+    crate::gh_budget::invalidate("rate_limit");
+    sampler.sample(start + 120);
+    assert!(!sampler.state.github_core_known);
+    assert!(!sampler.state.episodes.contains_key("GitHub core API"));
+    assert!(
+        doctor_text(&sampler.state, start + 120)
+            .1
+            .contains("GitHub core API unknown")
+    );
     let after = counts();
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 3));
     assert_eq!(
-        (after.0 - before.0, reads.get(), after.1 - before.1),
-        (3, 3, 3)
+        crate::gh_budget::usage(Duration::from_secs(3600), 0).total,
+        0
+    );
+    assert!(
+        !dir.path().join("gh.called").exists(),
+        "sampling must never fetch a missing budget"
     );
     assert!(dir.path().join("state.json").is_file());
 }

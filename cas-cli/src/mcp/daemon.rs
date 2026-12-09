@@ -2870,9 +2870,12 @@ pub(crate) fn stamp_pid_fingerprint(agent: &mut crate::types::Agent, pid: u32) {
 /// fails. See `parse_starttime_from_stat` for the parsing contract.
 #[cfg(target_os = "linux")]
 pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
-    let path = format!("/proc/{pid}/stat");
-    let raw = std::fs::read_to_string(&path).ok()?;
-    parse_starttime_from_stat(&raw)
+    parse_starttime_from_stat(&read_pid_stat(pid)?)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn read_pid_stat(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
 }
 
 /// macOS exposes a stable `(seconds, microseconds)` start timestamp through
@@ -2880,18 +2883,34 @@ pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
 /// equality-only fingerprint contract as Linux's clock-tick value.
 #[cfg(target_os = "macos")]
 pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
+    // SAFETY: PROC_PIDTBSDINFO returns exactly a proc_bsdinfo.
+    let info = unsafe { read_pidinfo::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) }?;
+    info.pbi_start_tvsec
+        .checked_mul(1_000_000)?
+        .checked_add(info.pbi_start_tvusec)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn read_pid_taskallinfo(pid: u32) -> Option<libc::proc_taskallinfo> {
+    // SAFETY: PROC_PIDTASKALLINFO returns exactly a proc_taskallinfo.
+    unsafe { read_pidinfo(pid, libc::PROC_PIDTASKALLINFO) }
+}
+
+// SAFETY: callers must pair the flavor with its corresponding native struct T.
+#[cfg(target_os = "macos")]
+unsafe fn read_pidinfo<T>(pid: u32, flavor: libc::c_int) -> Option<T> {
     cas_store::lane_guard::note_blocking_call(
         cas_store::lane_guard::BlockingKind::Proc,
-        "libproc PID fingerprint",
+        "libproc process info",
     );
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
-    let size = std::mem::size_of::<libc::proc_bsdinfo>();
+    let mut info = std::mem::MaybeUninit::<T>::uninit();
+    let size = std::mem::size_of::<T>();
     // SAFETY: proc_pidinfo initializes `size` bytes of the supplied
-    // proc_bsdinfo buffer on success and does not retain the pointer.
+    // native buffer on success; the caller guarantees its matching layout.
     let written = unsafe {
         libc::proc_pidinfo(
             pid as libc::c_int,
-            libc::PROC_PIDTBSDINFO,
+            flavor,
             0,
             info.as_mut_ptr().cast(),
             size as libc::c_int,
@@ -2901,10 +2920,7 @@ pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
         return None;
     }
     // SAFETY: exact-size success above guarantees full initialization.
-    let info = unsafe { info.assume_init() };
-    info.pbi_start_tvsec
-        .checked_mul(1_000_000)?
-        .checked_add(info.pbi_start_tvusec)
+    Some(unsafe { info.assume_init() })
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

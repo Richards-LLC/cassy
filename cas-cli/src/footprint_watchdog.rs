@@ -21,7 +21,6 @@ use crate::footprint_budget::{
     CPU_SECS_PER_MIN, GH_CORE_REMAINING_FLOOR, ORPHANS, OVER_BUDGET_FOR, SPAWNS_PER_MIN,
     WRITES_PER_MIN,
 };
-use crate::gh_budget::CoreBudget;
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(60);
 const PUBLISH_EVERY_SECS: u64 = 60;
@@ -116,50 +115,86 @@ fn label(pid: u32, process: &Process) -> String {
     format!("`{command}` (pid {pid})")
 }
 
-/// `ps` CPU time: Linux `[dd-]hh:mm:ss`, macOS `mm:ss.cc`.
-fn parse_cpu_time(value: &str) -> Option<f64> {
-    let (days, clock) = match value.split_once('-') {
-        Some((days, clock)) => (days.parse::<f64>().ok()?, clock),
-        None => (0.0, value),
-    };
-    let mut seconds = 0.0;
-    for part in clock.split(':') {
-        seconds = seconds * 60.0 + part.parse::<f64>().ok()?;
-    }
-    Some(days * 86_400.0 + seconds)
+#[cfg(target_os = "linux")]
+fn parse_proc_stat(raw: &str, ticks_per_second: f64) -> Option<Process> {
+    let end = raw.rfind(')')?;
+    let command = raw.get(raw.find('(')? + 1..end)?.to_string();
+    let fields: Vec<_> = raw.get(end + 1..)?.split_whitespace().collect();
+    let user = fields.get(11)?.parse::<u64>().ok()?;
+    let system = fields.get(12)?.parse::<u64>().ok()?;
+    Some(Process {
+        ppid: fields.get(1)?.parse().ok()?,
+        cpu_secs: (user as f64 + system as f64) / ticks_per_second,
+        command,
+    })
 }
 
-fn parse_ps(listing: &str) -> HashMap<u32, Process> {
-    listing
-        .lines()
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let pid = fields.next()?.parse().ok()?;
-            let ppid = fields.next()?.parse().ok()?;
-            let cpu_secs = parse_cpu_time(fields.next()?)?;
-            let command = fields.collect::<Vec<_>>().join(" ");
-            Some((
-                pid,
-                Process {
-                    ppid,
-                    cpu_secs,
-                    command,
-                },
-            ))
-        })
-        .collect()
-}
-
+#[cfg(target_os = "linux")]
 fn process_table() -> Option<HashMap<u32, Process>> {
-    use crate::bounded_process::{Deadline, run_command};
-    let mut command = std::process::Command::new("ps");
-    command.args(["-A", "-o", "pid=,ppid=,time=,args="]);
-    let timeout = Duration::from_secs(10);
-    let output = run_command(&mut command, Deadline::after(timeout), timeout).ok()?;
-    output
-        .status
-        .success()
-        .then(|| parse_ps(&String::from_utf8_lossy(&output.stdout)))
+    // SAFETY: sysconf reads a constant system property and retains no pointers.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if ticks <= 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir("/proc").ok()?;
+    Some(
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+                let mut process =
+                    parse_proc_stat(&crate::mcp::daemon::read_pid_stat(pid)?, ticks as f64)?;
+                if process.command == "cas"
+                    && let Ok(args) = std::fs::read(entry.path().join("cmdline"))
+                {
+                    let args = String::from_utf8_lossy(&args).replace('\0', " ");
+                    if !args.trim().is_empty() {
+                        process.command = args.trim_end().to_string();
+                    }
+                }
+                Some((pid, process))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn process_table() -> Option<HashMap<u32, Process>> {
+    let pids = crate::factory_target_cache::macos_process_ids().ok()?;
+    Some(
+        pids.into_iter()
+            .filter_map(|pid| {
+                let pid = u32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+                let info = crate::mcp::daemon::read_pid_taskallinfo(pid)?;
+                let name = info.pbsd.pbi_name;
+                let name = if name[0] == 0 {
+                    &info.pbsd.pbi_comm[..]
+                } else {
+                    &name[..]
+                };
+                let name: Vec<u8> = name
+                    .iter()
+                    .take_while(|byte| **byte != 0)
+                    .map(|byte| *byte as u8)
+                    .collect();
+                Some((
+                    pid,
+                    Process {
+                        ppid: info.pbsd.pbi_ppid,
+                        cpu_secs: (info.ptinfo.pti_total_user as f64
+                            + info.ptinfo.pti_total_system as f64)
+                            / 1_000_000_000.0,
+                        command: String::from_utf8_lossy(&name).into_owned(),
+                    },
+                ))
+            })
+            .collect(),
+    )
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_table() -> Option<HashMap<u32, Process>> {
+    None
 }
 
 /// Published totals of live processes; a dead process's file is removed.
@@ -218,6 +253,8 @@ struct Descendant {
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct State {
     sampled_at: u64,
+    #[serde(default)]
+    github_core_known: bool,
     #[serde(default)]
     episodes: BTreeMap<String, Episode>,
     #[serde(default)]
@@ -353,13 +390,7 @@ impl Sampler {
         }
     }
 
-    /// One sample: a single `ps`, the published totals, at most one GitHub
-    /// read through `core_budget`, and one state write.
-    pub(crate) fn sample(
-        &mut self,
-        now: u64,
-        core_budget: impl FnOnce() -> Option<CoreBudget>,
-    ) -> Vec<(String, Episode)> {
+    pub(crate) fn sample(&mut self, now: u64) -> Vec<(String, Episode)> {
         let Some(table) = process_table() else {
             return Vec::new();
         };
@@ -435,7 +466,9 @@ impl Sampler {
                 budget: format!("{ORPHANS} orphaned processes"),
             });
         }
-        if let Some(core) = core_budget().filter(|core| core.remaining < GH_CORE_REMAINING_FLOOR) {
+        let core = crate::gh_budget::remembered_core_budget();
+        self.state.github_core_known = core.is_some();
+        if let Some(core) = core.filter(|core| core.remaining < GH_CORE_REMAINING_FLOOR) {
             over.push(Reading {
                 metric: "GitHub core API",
                 process: "the shared GitHub token".into(),
@@ -500,9 +533,7 @@ pub(crate) fn spawn(
                         held = claim(&dir);
                     }
                     if let Some((_, sampler)) = held.as_mut() {
-                        for (metric, episode) in
-                            sampler.sample(now_secs(), crate::gh_budget::read_core_budget)
-                        {
+                        for (metric, episode) in sampler.sample(now_secs()) {
                             notify(&cas_dir, &session, &metric, &episode);
                         }
                     }
@@ -564,6 +595,11 @@ fn doctor_text(state: &State, now: u64) -> (bool, String) {
         .alerting()
         .map(|(metric, episode)| alert_text(metric, episode))
         .collect();
+    let github = if state.github_core_known {
+        ""
+    } else {
+        "; GitHub core API unknown (no recent remembered budget)"
+    };
     if lines.is_empty() {
         let tail = if stale {
             "; no factory daemon is sampling now"
@@ -572,10 +608,10 @@ fn doctor_text(state: &State, now: u64) -> (bool, String) {
         };
         return (
             false,
-            format!("every metric within budget as of {as_of}{tail}"),
+            format!("every sampled metric within budget as of {as_of}{github}{tail}"),
         );
     }
-    lines.insert(0, format!("over budget as of {as_of}:"));
+    lines.insert(0, format!("over budget as of {as_of}{github}:"));
     (true, lines.join("\n  "))
 }
 

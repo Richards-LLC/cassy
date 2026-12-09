@@ -304,7 +304,7 @@ pub(crate) fn read_core_budget() -> Option<CoreBudget> {
     quota(&crate::github_repo::gh_binary(), "core")
 }
 
-fn remembered_core_budget() -> Option<CoreBudget> {
+pub(crate) fn remembered_core_budget() -> Option<CoreBudget> {
     parse_core_budget(&remembered(RATE_LIMIT_KEY, Duration::from_secs(600))?)
 }
 

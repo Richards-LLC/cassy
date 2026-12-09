@@ -249,6 +249,7 @@ impl Config {
             "qa.registry.enforce" => Some(qa.registry.enforce.to_string()),
             "qa.registry.path" => Some(qa.registry.path.clone()),
             "qa.mode" => Some(qa.mode.to_string()),
+            "qa.visual_gate" => Some(qa.visual_gate.to_string()),
             "qa.evidence_gate" => Some(qa.evidence_gate.to_string()),
             "qa.terminal_render_paths" => Some(qa.terminal_render_paths.join(",")),
             "qa.terminal_interaction_paths" => Some(qa.terminal_interaction_paths.join(",")),

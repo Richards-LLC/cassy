@@ -428,6 +428,7 @@ impl Config {
             ("qa.post_release.release_branches".into(), self.get("qa.post_release.release_branches").unwrap()),
             ("qa.post_release.env".into(), self.get("qa.post_release.env").unwrap()),
             ("qa.mode".to_string(), qa.mode.to_string()),
+            ("qa.visual_gate".to_string(), qa.visual_gate.to_string()),
             ("qa.evidence_gate".to_string(), qa.evidence_gate.to_string()),
             ("qa.api_paths".to_string(), qa.api_paths.join(",")),
             ("qa.asset_root".to_string(), qa.asset_root.clone()),

@@ -152,7 +152,7 @@ pub use delegation_receipt_store::{
 };
 pub use delivery_cycle::{
     DELIVERY_CYCLE_SCHEMA, DeliveryCycle, current_delivery_cycle, current_delivery_cycle_with_conn,
-    delivery_cycle_id, delivery_cycles, backfill_delivery_cycles,
+    delivery_cycle_id, delivery_cycles, first_park_at, backfill_delivery_cycles,
 };
 pub use delivery_reasons::{
     DELIVERY_REASON_SCHEMA, DeliveryReason, DeliveryReasonRow, ReasonSpan, delivery_reasons_for_task,

@@ -34,6 +34,12 @@ fn rendered_paths(
     Ok(Some((qa, rendered)))
 }
 
+/// Whether `task`'s delivery onto `target` changed a rendered surface; unresolvable reads false.
+pub(crate) fn is_rendered_delivery(root: &Path, repo: &Path, task: &Task, target: &str) -> bool {
+    super::resolved_delivery_anchor(repo, task, target)
+        .is_some_and(|anchor| rendered_paths(root, repo, task, &anchor, target).is_ok_and(|paths| paths.is_some()))
+}
+
 /// The journeys the batch walk sweeps for the rendered `paths` at `assembled`, each with its
 /// step count: the candidate registry's live `main_journeys` that have a rendered entry.
 /// A journey the legacy selector selects keeps its place without matching an owner glob.
@@ -380,8 +386,32 @@ pub(crate) fn affected(
     affected_deliveries(root, repo, target, base, source)
 }
 
+/// `qa.visual_gate=release`: the release walk, not each delivery's merge, checks rendered changes.
+pub(crate) fn release_owns_visual(root: &Path) -> bool {
+    Config::load(root).is_ok_and(|config| config.qa().visual_gate == crate::config::QaVisualGate::Release)
+}
+
+/// The deliveries a release candidate's walk covers. Under `qa.visual_gate=release` this adds
+/// each rendered delivery that landed since the base's last tag without a walk of its own,
+/// since its merge owed none.
+pub(crate) fn release_deliveries(
+    root: &Path, repo: &Path, target: &str, base: &str, source: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let since = release_owns_visual(root)
+        .then(|| git_text(repo, &["describe", "--tags", "--abbrev=0", base]))
+        .flatten()
+        .and_then(|tag| commit(repo, tag.trim()));
+    scoped_deliveries(root, repo, target, base, source, since.as_deref())
+}
+
 pub(crate) fn affected_deliveries(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str,
+) -> Result<Vec<(String, String)>, String> {
+    scoped_deliveries(root, repo, target, base, source, None)
+}
+
+fn scoped_deliveries(
+    root: &Path, repo: &Path, target: &str, base: &str, source: &str, unwalked_since: Option<&str>,
 ) -> Result<Vec<(String, String)>, String> {
     let deferred = cas_store::production_qa_batch_deferrals(root).map_err(|error| error.to_string())?;
     if deferred.is_empty() {
@@ -398,7 +428,16 @@ pub(crate) fn affected_deliveries(
         let Some(anchor) = super::resolved_delivery_anchor(repo, &task, target) else { continue };
         let reachability = |head| ancestor(repo, &anchor, head)
             .ok_or_else(|| format!("cannot resolve delivery {} at {head}", task.id));
-        if reachability(source)? && !reachability(base)? && rendered_paths(root, repo, &task, &anchor, target)?.is_some() {
+        let unwalked = |since| -> Result<bool, String> {
+            Ok(!reachability(since)? && !cas_store::qa_batch_receipts_for_task(root, &project, &id)
+                .map_err(|error| error.to_string())?
+                .iter().any(|receipt| receipt.task_heads.get(&id) == Some(&anchor)))
+        };
+        if !reachability(source)? {
+            continue;
+        }
+        let owed = !reachability(base)? || match unwalked_since { Some(since) => unwalked(since)?, None => false };
+        if owed && rendered_paths(root, repo, &task, &anchor, target)?.is_some() {
             deliveries.push((id, anchor));
         }
     }
@@ -564,7 +603,7 @@ fn walked_deliveries(root: &Path, walk: &Task, head: &str) -> Result<Option<(Pat
     let base = commit(&repo, &format!("refs/remotes/origin/{branch}"))
         .or_else(|| commit(&repo, &format!("refs/heads/{branch}")));
     let (Some(base), Some(head)) = (base, commit(&repo, head)) else { return Ok(None) };
-    let scope = affected_deliveries(root, &repo, &branch, &base, &head)?;
+    let scope = release_deliveries(root, &repo, &branch, &base, &head)?;
     // An epic walks only for the deliveries it owns.
     if epic {
         let store = open_task_store(root).map_err(|error| error.to_string())?;
@@ -588,7 +627,12 @@ pub(crate) fn walk_requirements(root: &Path, walk: &Task, head: &str) -> Option<
 pub(crate) fn admit_tip(
     root: &Path, repo: &Path, target: &str, base: &str, source: &str, waiver_task: Option<&str>,
 ) -> Result<(), String> {
-    let scope = affected(root, repo, target, base, source)
+    let target = target.strip_prefix("refs/heads/").unwrap_or(target);
+    let target = target.strip_prefix("origin/").unwrap_or(target);
+    if branch(root, repo).as_deref() != Some(target) {
+        return Ok(());
+    }
+    let scope = release_deliveries(root, repo, target, base, source)
         .map_err(|error| format!("PRODUCTION_BATCH_QA_SCOPE_UNRESOLVED candidate_sha={source}: {error}"))?;
     if scope.is_empty() { return Ok(()); }
     let candidate = merge_tree_candidate(repo, base, source)?;

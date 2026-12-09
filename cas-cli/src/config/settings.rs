@@ -512,6 +512,23 @@ impl std::fmt::Display for QaMode {
     }
 }
 
+/// Where a rendered delivery's visual check runs. `release` (default): once, in the
+/// release batch walk; a delivery is held only when its own sweep fails. `delivery`:
+/// at park, verify and merge, as before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QaVisualGate {
+    #[default]
+    Release,
+    Delivery,
+}
+
+impl std::fmt::Display for QaVisualGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self { Self::Release => "release", Self::Delivery => "delivery" })
+    }
+}
+
 /// Registry upkeep rollout; strict only expands G2 to modified files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -582,6 +599,9 @@ pub struct QaConfig {
     /// Batch mode defers evidence until one staging ledger covers the deliveries.
     #[serde(default)]
     pub mode: QaMode,
+    /// Where a rendered delivery's visual check runs; see [`QaVisualGate`].
+    #[serde(default)]
+    pub visual_gate: QaVisualGate,
     /// Labels that opt a task into the non-empty `demo_statement` creation gate.
     #[serde(default = "default_user_facing_labels")]
     pub user_facing_labels: Vec<String>,
@@ -754,6 +774,7 @@ impl Default for QaConfig {
             capture: None,
             post_release: None,
             mode: QaMode::default(),
+            visual_gate: QaVisualGate::default(),
             registry: QaRegistryConfig::default(),
             user_facing_labels: default_user_facing_labels(),
             telemetry_sweep: None,

@@ -8643,6 +8643,13 @@ impl CasService {
             &self.inner.cas_root,
             &subtasks,
         ));
+        // cas-da4b: measured ETA from queued CI rounds and reviews. Local reads only.
+        report.push_str(&crate::epic_eta::render_epic_eta(
+            &self.inner.cas_root,
+            &subtasks,
+            chrono::Utc::now(),
+            usize::MAX,
+        ));
 
         let project_tasks = task_store.list(None).map_err(|error| {
             Self::error(
@@ -8667,6 +8674,12 @@ impl CasService {
                 retained_tasks.len(), retained.is_partial(),
                 shipping,
             );
+            summary.push_str(&crate::epic_eta::render_epic_eta(
+                &self.inner.cas_root,
+                &subtasks,
+                chrono::Utc::now(),
+                3,
+            ));
             summary.push_str(&stale_base);
             summary.push_str(&encode_chores);
             if !stacked_on.is_empty() {

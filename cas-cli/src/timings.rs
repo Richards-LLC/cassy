@@ -303,9 +303,12 @@ impl DialogTimes {
 }
 
 /// Place a browser's click and dialog close on this machine's clock for a
-/// launch this hub started; whether the report was taken. The hub's answer left
-/// at its `spawn` mark, so the click came `click_to_accepted_ms` before it and
-/// the dialog closed `click_to_close_ms` after the click. A session this hub
+/// launch this hub started; whether the report was taken. The browser's two
+/// durations are exact and the dialog closed `click_to_close_ms` after the
+/// click; only where the click sits on this clock is inferred. The answer
+/// reached the browser after it left the hub (`spawn`) and the dialog closed
+/// after the hub sent the listing (`listed`), so the click is no earlier than
+/// either allows, and no later than the hub accepting it. A session this hub
 /// never launched, or one already reported, takes nothing.
 pub fn dialog_report(session: &str, times: DialogTimes) -> bool {
     global_path().is_some_and(|path| dialog_report_at(&path, session, times))
@@ -317,8 +320,10 @@ fn dialog_report_at(path: &Path, session: &str, times: DialogTimes) -> bool {
         marks.iter().find(|mark| mark.k == Kind::Launch.as_str() && mark.r == session && mark.m == name).map(|mark| mark.t)
     };
     let (Some(accepted), Some(spawn), None) = (at("accepted"), at("spawn"), at("click")) else { return false };
-    let click = (spawn - i64::from(times.click_to_accepted_ms)).min(accepted);
-    let closed = click + i64::from(times.click_to_close_ms);
+    let (answered, closing) = (i64::from(times.click_to_accepted_ms), i64::from(times.click_to_close_ms));
+    let after_answer = spawn - answered;
+    let click = at("listed").map_or(after_answer, |listed| after_answer.max(listed - closing)).min(accepted);
+    let closed = click + closing;
     [("click", click), ("dialog_closed", closed)]
         .into_iter()
         .all(|(name, t)| append(path, &Mark::at(Kind::Launch, session, name, t)).is_ok())
@@ -606,22 +611,28 @@ mod tests {
         launched("swift-fox", [10_000, 13_000, 20_000]);
         launched("quiet-owl", [100_000, 103_000, 104_000]);
         launched("old-build", [200_000, 203_000, 204_000]);
+        // The answer took 2 s to reach the browser, and its listing came 0.1 s before the dialog closed.
+        launched("late-fox", [310_000, 313_000, 315_100]);
 
         assert!(dialog_report_at(&path, "swift-fox", report(4_000, 12_000)));
         assert!(!dialog_report_at(&path, "swift-fox", report(1, 2)), "a launch is reported once");
         assert!(dialog_report_at(&path, "quiet-owl", report(50, 8_000)));
+        assert!(dialog_report_at(&path, "late-fox", report(6_000, 6_200)));
         assert!(!report(1, MAX_REPORTED_MS + 1).in_bounds() && report(MAX_REPORTED_MS, 0).in_bounds());
 
         let dialogs = runs(Kind::Dialog, &read(&path));
         fn phases(run: &RunTimes) -> Vec<(&str, f64)> {
             run.phases.iter().map(|(name, secs)| (name.as_str(), *secs)).collect()
         }
-        assert_eq!(dialogs.iter().map(|run| run.run.as_str()).collect::<Vec<_>>(), ["swift-fox", "quiet-owl"], "a launch nobody reported has no dialog");
+        assert_eq!(dialogs.iter().map(|run| run.run.as_str()).collect::<Vec<_>>(), ["swift-fox", "quiet-owl", "late-fox"], "a launch nobody reported has no dialog");
         // The answer left at spawn (13 s) after 4 s of waiting, so the click was at 9 s; the close came 12 s after it.
         assert_eq!(phases(&dialogs[0]), [("accepted", 1.0), ("spawn", 3.0), ("listed", 7.0), ("dialog_closed", 1.0)]);
         assert_eq!(dialogs[0].total, Some(12.0));
         // A browser that measured less than the hub spent cannot click after the hub accepted.
         assert_eq!(phases(&dialogs[1])[0], ("accepted", 0.0));
+        // The browser waited 6.2 s whatever the answer's delay, and the dialog cannot close before the listing it waited for.
+        assert_eq!(phases(&dialogs[2]), [("accepted", 1.1), ("spawn", 3.0), ("listed", 2.1), ("dialog_closed", 0.0)]);
+        assert_eq!(dialogs[2].total, Some(6.2));
     }
 
     #[test]

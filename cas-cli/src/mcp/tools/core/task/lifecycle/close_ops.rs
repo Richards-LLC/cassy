@@ -15370,15 +15370,6 @@ fn anchored_delivery_content_gate_unbounded(
             None
         }
         DeliveryContentPresence::Dropped { paths } => {
-            // cas-0424: a path whose delivered patch still reverse-applies on
-            // the target kept its effect, whatever a later merge added beside it.
-            let (standing, paths) = delivered_patch_stands_on_target(repo_path, anchor, parent_branch, paths);
-            if paths.is_empty() {
-                return Some(MergeStateGateOutcome::ProceedWithNote(format!(
-                    "DECISION: delivery content accepted for task {task_id}: the delivered patch reverse-applies on {parent_branch} for {}.",
-                    standing.join(", ")
-                )));
-            }
             // cas-2ea6: the history-derived ledger is judged by regeneration,
             // and its note rides on whichever check accepts the rest.
             let (ledger_note, paths) = without_regenerated_history(repo_path, anchor, parent_branch, paths);
@@ -15431,6 +15422,15 @@ fn anchored_delivery_content_gate_unbounded(
                 return Some(MergeStateGateOutcome::ProceedWithNote(format!(
                     "DECISION: delivery content accepted for task {task_id}: {}.",
                     with_ledger(note)
+                )));
+            }
+            // cas-0424: a path whose delivered patch still reverse-applies on
+            // the target kept its effect, whatever a later merge added beside it.
+            let (standing, paths) = delivered_patch_stands_on_target(repo_path, anchor, parent_branch, paths);
+            if paths.is_empty() {
+                return Some(MergeStateGateOutcome::ProceedWithNote(format!(
+                    "DECISION: delivery content accepted for task {task_id}: {}.",
+                    with_ledger(format!("the delivered patch reverse-applies on {parent_branch} for {}", standing.join(", ")))
                 )));
             }
             let (artifact_note, paths) = without_regenerated_artifacts(repo_path, paths);

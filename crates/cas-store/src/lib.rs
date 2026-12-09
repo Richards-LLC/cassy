@@ -385,7 +385,10 @@ pub use markdown::{MarkdownRuleStore, MarkdownStore};
 pub use skill_store::{SKILL_SCHEMA, SqliteSkillStore};
 pub use spec_store::{SpecStore, SqliteSpecStore};
 pub use sqlite::{ENTRIES_RULES_SCHEMA, SqliteRuleStore, SqliteStore};
-pub use task_store::{FIXY_DRAFT_HOLD, SqliteTaskStore, TASK_SCHEMA, clear_pending_verification_with_conn};
+pub use task_store::{
+    FIXY_DRAFT_HOLD, MERGE_CI_RETRY_DIR, SqliteTaskStore, TASK_SCHEMA, clear_pending_verification_with_conn,
+    retire_merge_ci_retry,
+};
 pub use version_store::{
     RULE_AND_SKILL_VERSIONS_SCHEMA_STATEMENTS, RULE_VERSIONS_SCHEMA_STATEMENTS, RuleVersion,
     SKILL_VERSIONS_SCHEMA_STATEMENTS, SkillVersion,

@@ -2423,6 +2423,7 @@ pub fn reopen_terminal_task_atomic(
     record_event_with_conn(&tx, &event)?;
 
     tx.commit()?;
+    crate::task_store::retire_merge_ci_retry(cas_dir, &task.id);
     Ok(dispatch)
 }
 

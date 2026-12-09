@@ -124,6 +124,7 @@ fn run_bounded(
         ));
     configure_process_group(command);
     let mut child = command.spawn().map_err(|_| BoundedCommandError::Io)?;
+    crate::footprint_watchdog::note_spawn();
     let probe_deadline = Instant::now() + timeout;
     // cas-0a27: most probes are millisecond Git reads. A fixed 5 ms poll
     // made each one cost at least 5 ms, about 4x the unbounded cost of an

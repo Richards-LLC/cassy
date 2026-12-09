@@ -100,6 +100,7 @@ pub(crate) mod factory_scratch;
 pub mod factory_review_scratch;
 pub mod factory_target_cache;
 pub mod footprint_budget;
+pub(crate) mod footprint_watchdog;
 pub mod fs_space;
 pub(crate) mod efficiency_facts;
 pub mod gates;

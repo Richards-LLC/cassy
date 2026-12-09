@@ -110,6 +110,12 @@ fn a_held_call_never_extends_the_backoff_and_a_real_limit_names_its_cause_cas_86
 
     set_backoff(Duration::from_secs(100));
     assert!(backoff_cause().is_none(), "a stamp written without a cause is not blamed on the last one");
+
+    let reset = now_secs() + 3600;
+    let rate_limit = format!(r#"{{"resources":{{"core":{{"limit":5000,"remaining":0,"reset":{reset}}}}}}}"#);
+    remember(RATE_LIMIT_KEY, rate_limit.as_bytes());
+    let refusal = local_refusal(&gh(&stub, &["pr", "list"])).expect("a held call names the backoff");
+    assert!(refusal.contains(&eastern_time(reset)), "{refusal}");
 }
 
 #[cfg(unix)]

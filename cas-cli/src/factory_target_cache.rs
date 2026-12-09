@@ -1893,9 +1893,10 @@ fn run_test_in_lsof_denied_child() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn macos_process_arguments_use(worktree: &Path, cache: &Path) -> bool {
+pub(crate) fn macos_process_ids() -> io::Result<Vec<libc::pid_t>> {
     let mut pids = vec![0 as libc::pid_t; 1024];
     loop {
+        // SAFETY: the PID buffer is valid for the supplied byte length.
         let count = unsafe {
             libc::proc_listallpids(
                 pids.as_mut_ptr().cast(),
@@ -1904,7 +1905,7 @@ fn macos_process_arguments_use(worktree: &Path, cache: &Path) -> bool {
         };
         if count <= 0 {
             tracing::warn!(error = %io::Error::last_os_error(), "cannot list macOS processes");
-            return true;
+            return Err(io::Error::last_os_error());
         }
         if (count as usize) < pids.len() {
             pids.truncate(count as usize);
@@ -1912,10 +1913,18 @@ fn macos_process_arguments_use(worktree: &Path, cache: &Path) -> bool {
         }
         if pids.len() >= 65_536 {
             tracing::warn!(count, "macOS process inventory may be truncated");
-            return true;
+            return Err(io::Error::other("macOS process inventory may be truncated"));
         }
         pids.resize(pids.len() * 2, 0);
     }
+    Ok(pids)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_process_arguments_use(worktree: &Path, cache: &Path) -> bool {
+    let Ok(pids) = macos_process_ids() else {
+        return true;
+    };
     let own_pid = std::process::id() as libc::pid_t;
     if !pids.contains(&own_pid) || pids.iter().any(|&pid| pid < 0) {
         tracing::warn!("macOS process inventory is incomplete");

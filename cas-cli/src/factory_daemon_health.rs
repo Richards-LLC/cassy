@@ -281,6 +281,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     std::fs::write(&tmp, bytes)?;
+    crate::footprint_watchdog::note_write();
     std::fs::rename(&tmp, path)
 }
 

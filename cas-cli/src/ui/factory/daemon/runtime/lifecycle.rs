@@ -4891,6 +4891,11 @@ impl FactoryDaemon {
             self.app.cas_dir().to_path_buf(),
             std::sync::Arc::clone(&self.shutdown),
         );
+        let _footprint = crate::footprint_watchdog::spawn(
+            self.app.cas_dir().to_path_buf(),
+            self.session_name.clone(),
+            std::sync::Arc::clone(&self.shutdown),
+        );
         // cas-77f39 (GH #1210, factory loop v2 §5): output frames are capped
         // and coalesced; input echo is drawn at once. The caps are read once,
         // before this thread becomes a lane.

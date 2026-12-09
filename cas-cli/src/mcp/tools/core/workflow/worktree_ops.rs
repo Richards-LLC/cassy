@@ -2575,11 +2575,19 @@ impl CasCore {
                     Some(path) => {
                         run_git(path, &["switch", "-c", &side])?;
                         if dirty {
-                            run_git(path, &["add", "-A"])?;
-                            run_git(path, &[
+                            let commit = |what: &str| run_git(path, &[
                                 "-c", "user.name=Cassy", "-c", "user.email=cassy@localhost",
-                                "commit", "-q", "--no-verify", "-m", &format!("Uncommitted work preserved from {branch}"),
-                            ])?;
+                                "commit", "-q", "--no-verify", "-m", &format!("{what} work preserved from {branch}"),
+                            ]);
+                            let has_staged = || run_git(path, &["diff", "--cached", "--quiet"]).is_err();
+                            // The staged version goes in first: `add -A` replaces it with the working copy.
+                            if has_staged() {
+                                commit("Staged")?;
+                            }
+                            run_git(path, &["add", "-A"])?;
+                            if has_staged() {
+                                commit("Uncommitted")?;
+                            }
                         }
                         Ok(())
                     }
@@ -4606,11 +4614,15 @@ impl CasCore {
             ))));
         }
         let local_ref = format!("refs/heads/{branch}");
+        let mut worker_moved_on = false;
         match git.resolve_commit(&local_ref) {
             Some(local) if local != anchor && git.is_ancestor(&local, &anchor) => {
                 git.advance_local_branch(branch, &local, &anchor)
                     .map_err(|error| refuse(format!("cannot update local {branch}: {error}")))?;
             }
+            // A live worker checkout that kept working past the approved tip is not a ref
+            // disagreement: the parked-source guard moves that work aside and merges the tip.
+            Some(local) if local != anchor && source_worktree_live => worker_moved_on = true,
             Some(local) if local != anchor => {
                 return Err(refuse(format!(
                     "local {branch} disagrees with origin and the recorded anchor; reconcile the refs explicitly"
@@ -4625,7 +4637,7 @@ impl CasCore {
             }
             _ => {}
         }
-        if git.resolve_commit(&local_ref).as_deref() != Some(anchor.as_str()) {
+        if !worker_moved_on && git.resolve_commit(&local_ref).as_deref() != Some(anchor.as_str()) {
             return Err(refuse(format!(
                 "local {branch} moved while resolving the pushed delivery"
             )));
@@ -9712,5 +9724,88 @@ mod cas_6b42_peer_delivery_tests {
             crate::worktree::GitOperations::new(path.to_path_buf()).is_ancestor(&tip, lane),
             "delivery reaches the epic lane: {refusal:?}"
         );
+    }
+
+    /// cas-a13b: an exact-SHA merge of the approved pushed tip merges that SHA when the
+    /// worker's live checkout kept working (a commit past it, a file staged at one version
+    /// and edited to another), and the preserved side branch keeps both versions.
+    #[tokio::test]
+    async fn an_exact_sha_merge_ignores_a_checkout_that_kept_working_cas_a13b() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        for key in ["CAS_ROOT", "CAS_CLONE_PATH", "CAS_AGENT_ROLE", "CAS_AGENT_NAME", "CAS_FACTORY_SESSION", "CAS_SESSION_ID"] {
+            env.remove(key);
+        }
+        let repo = tempfile::tempdir().unwrap();
+        let path = repo.path();
+        git(path, &["init", "-qb", "staging"]);
+        git(path, &["config", "user.name", "Cassy Test"]);
+        git(path, &["config", "user.email", "cas-test@example.invalid"]);
+        std::fs::write(path.join(".gitignore"), ".cas/\n").unwrap();
+        git(path, &["add", "."]);
+        git(path, &["commit", "-qm", "seed"]);
+        let lane = "epic/rebuild-cas-a13b";
+        git(path, &["branch", lane]);
+        let root = crate::store::init_cas_dir(path).unwrap();
+        std::fs::write(
+            root.join("config.toml"),
+            "[project]\ncanonical_id = \"cas-src\"\n[verification]\nenabled=false\n[qa]\nmode='batch'\n",
+        ).unwrap();
+        let origin = root.join("origin.git");
+        git(path, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+        git(path, &["remote", "add", "origin", origin.to_str().unwrap()]);
+        git(path, &["push", "-q", "origin", "staging", lane]);
+        let worker = "cosmic-newt-37";
+        let branch = format!("factory/{worker}");
+        let checkout = root.join("worktrees").join(worker);
+        git(path, &["worktree", "add", "-qb", &branch, checkout.to_str().unwrap(), lane]);
+        std::fs::write(checkout.join("delivery.md"), "delivered\n").unwrap();
+        git(&checkout, &["add", "delivery.md"]);
+        git(&checkout, &["commit", "-qm", "fix(cas-a13b): deliver"]);
+        git(&checkout, &["push", "-q", "origin", &branch]);
+        let tip = git(&checkout, &["rev-parse", "HEAD"]);
+        std::fs::write(checkout.join("later.md"), "later\n").unwrap();
+        git(&checkout, &["add", "later.md"]);
+        git(&checkout, &["commit", "-qm", "later"]);
+        let local = git(&checkout, &["rev-parse", "HEAD"]);
+        std::fs::write(checkout.join("wip.md"), "staged\n").unwrap();
+        git(&checkout, &["add", "wip.md"]);
+        std::fs::write(checkout.join("wip.md"), "edited\n").unwrap();
+
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing("supervisor".into());
+        let agents = core.open_agent_store().unwrap();
+        let mut supervisor = Agent::new("supervisor".into(), "supervisor".into());
+        supervisor.role = AgentRole::Supervisor;
+        agents.register(&supervisor).unwrap();
+        let mut agent = Agent::new(worker.into(), worker.into());
+        agent.role = AgentRole::Worker;
+        agent.metadata.insert("clone_path".into(), checkout.to_string_lossy().into_owned());
+        agents.register(&agent).unwrap();
+
+        let target = WorkTarget { repo_selector: "project:cas-src".into(), target_branch: "staging".into() };
+        let tasks = core.open_task_store().unwrap();
+        let mut epic = Task::new("cas-0a13".into(), "rebuild".into());
+        epic.task_type = TaskType::Epic;
+        epic.branch = Some(lane.into());
+        epic.deliverables.work_target = Some(target.clone());
+        tasks.add(&epic).unwrap();
+        let mut task = Task::new("cas-a13b".into(), "child".into());
+        task.depth = cas_types::TaskDepth::Light;
+        task.status = TaskStatus::AwaitingMerge;
+        task.assignee = Some(worker.into());
+        task.deliverables.work_target = Some(target);
+        task.deliverables.factory_branch_anchor = Some(tip.clone());
+        task.deliverables.parked_branch = Some(branch.clone());
+        tasks.create_atomic(&task, &[], Some(&epic.id), None).unwrap();
+
+        let merged = core.worktree_merge(&tip, false, Some("cas-a13b"), false, None, false, None).await;
+        let refusal = merged.as_ref().err().map(|error| error.message.to_string());
+        let git_ops = crate::worktree::GitOperations::new(path.to_path_buf());
+        assert!(git_ops.is_ancestor(&tip, lane), "the approved SHA reaches the lane: {refusal:?}");
+        assert!(!git_ops.is_ancestor(&local, lane), "work past the approved SHA stays out");
+        let side = format!("preserved/{branch}-{}", &local[..8]);
+        assert_eq!(git(path, &["rev-parse", &format!("{side}~2")]), local);
+        assert_eq!(git(path, &["show", &format!("{side}~1:wip.md")]), "staged");
+        assert_eq!(git(path, &["show", &format!("{side}:wip.md")]), "edited");
     }
 }

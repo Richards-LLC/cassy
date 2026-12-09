@@ -35,7 +35,7 @@ pub(super) fn explicit_class(kind: &str) -> Option<DeliveryClass> {
         // pending CI with its retry armed lands on green; neither has a supervisor action.
         | "task_started" | "premerge_retry_armed"
         | "peer_message:status" | "peer_message:receipt" | "peer_message:quiet" | "agent_msg:status"
-        | "supervisor-wake-cap"
+        | "supervisor-wake-cap" | "delivery-watchdog-unchanged"
         | "state" | "notice_digest" | "supervisor_digest" | "worker_peer_copy" => State,
         // cas-5a84: one rule for every CAS supervisor notice: it wakes. A
         // per-kind list here stored merge_outcome as state, so an idle
@@ -259,6 +259,7 @@ mod tests {
             ("director", "batch receipt".into(), Some(("batch_receipt_offer", serde_json::json!({}))), DeliveryClass::Wake),
             ("director", "merge refused".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge"}))), DeliveryClass::Wake),
             ("director", "merge held".into(), Some(("merge_outcome", serde_json::json!({"task_status":"awaiting_merge","no_action":true}))), DeliveryClass::State),
+            ("delivery-watchdog-unchanged", "message 7 is still unread; no second nudge is typed".into(), None, DeliveryClass::State),
             ("director", "sync".into(), Some(("train_main_sync", serde_json::json!({"rebase_required":true}))), DeliveryClass::Wake),
             // cas-f5dc: the task start is the acceptance, so its relay is state.
             ("director", format!("<task-lifecycle transition=\"task_started\" task_id=\"cas-x\" old=\"open\" new=\"in_progress\" actor=\"w\" occurrence=\"{at}\">started</task-lifecycle>"), None, DeliveryClass::State),

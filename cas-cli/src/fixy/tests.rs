@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use cas_store::TaskStore;
 use cas_types::{Task, TaskStatus};
+use chrono::Utc;
 use serde_json::{Value, json};
 
 use super::*;
@@ -318,6 +319,11 @@ struct Board {
     /// The next attachment registration is answered 500 without being stored.
     register_fails: bool,
     key_leaked_to_storage: bool,
+    /// Compute-time bodies received, and the total of those whose key was new.
+    compute_posts: Vec<Value>,
+    compute_seconds: u64,
+    /// The next compute-time POST is applied but answered 500.
+    compute_answer_lost: bool,
 }
 
 impl Board {
@@ -383,6 +389,17 @@ fn board_fake(board: &Arc<Mutex<Board>>) -> Fake {
                 }
                 b.version += 1;
                 (200, b.item())
+            }
+            ("POST", path) if path == format!("{item}/compute-time") => {
+                b.compute_posts.push(body.clone());
+                let applied = !b.compute_posts[..b.compute_posts.len() - 1].iter().any(|seen| seen["key"] == body["key"]);
+                if applied {
+                    b.compute_seconds += body["seconds"].as_u64().unwrap();
+                }
+                if std::mem::take(&mut b.compute_answer_lost) {
+                    return (500, json!({"error": "gateway"}));
+                }
+                (200, json!({"computeSeconds": b.compute_seconds, "applied": applied}))
             }
             ("DELETE", path) if path == item => {
                 b.deleted = true;
@@ -580,6 +597,56 @@ fn a_linked_task_moves_its_item_to_the_active_status_with_the_version_and_never_
     assert_eq!(desk.board.lock().unwrap().status, "s-done");
     assert_eq!(desk.board.lock().unwrap().notes.len(), 1);
     assert_eq!(desk.store.get(&task).unwrap().status, TaskStatus::Closed);
+}
+
+#[test]
+fn a_linked_tasks_in_progress_time_adds_to_compute_hours_once_per_interval_under_a_key_that_never_changes() {
+    let desk = Desk::new(Board { status: "todo".into(), version: 1, compute_answer_lost: true, ..Board::default() });
+    let (task, unlinked, stray) = (desk.task(true), desk.task(false), desk.task(true));
+    let ago = |seconds: i64| Utc::now() - chrono::Duration::seconds(seconds);
+    let work = |id: &str, status: TaskStatus| desk.edit(id, |task| task.status = status);
+    let push_at = |now| writeback::push_at(&|| desk.client(), &desk.store, desk.root.path(), None, now).unwrap();
+    let posts = || desk.board.lock().unwrap().compute_posts.clone();
+
+    // In progress for about 100 s, then closed. Fixy applies the add but the answer is lost.
+    let first = ago(100);
+    for id in [&task, &unlinked, &stray] {
+        work(id, TaskStatus::InProgress);
+    }
+    work(&stray, TaskStatus::Blocked);
+    push_at(first);
+    desk.close(&task, "Shipped");
+    desk.close(&unlinked, "Not from Fixy");
+    let lost = push_at(Utc::now());
+    assert!(lost.failed.iter().any(|line| line.contains("compute time")), "{lost:?}");
+    let key = format!("cassy:{task}:{}", first.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    let sent = posts();
+    assert_eq!(sent.len(), 1, "the unlinked task and one that left in_progress before it was followed send nothing: {sent:?}");
+    assert_eq!(sent[0]["key"], key);
+    let seconds = sent[0]["seconds"].as_u64().unwrap();
+    assert!((100..=102).contains(&seconds), "{seconds}");
+
+    // The next push resends the same interval under the same key; Fixy counts it once.
+    assert!(push_at(Utc::now()).failed.is_empty());
+    assert_eq!(posts().len(), 2);
+    assert_eq!(posts()[1], sent[0]);
+    assert_eq!(desk.board.lock().unwrap().compute_seconds, seconds);
+    push_at(Utc::now());
+    assert_eq!(posts().len(), 2, "an interval Fixy answered is not sent again");
+
+    // Reopened and worked again: a second interval, a new key, and the total adds up.
+    let second = ago(30);
+    work(&task, TaskStatus::Open);
+    work(&task, TaskStatus::InProgress);
+    push_at(second);
+    work(&task, TaskStatus::AwaitingMerge);
+    push_at(Utc::now());
+    let sent = posts();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[2]["key"], format!("cassy:{task}:{}", second.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)));
+    let again = sent[2]["seconds"].as_u64().unwrap();
+    assert!((30..=32).contains(&again), "{again}");
+    assert_eq!(desk.board.lock().unwrap().compute_seconds, seconds + again);
 }
 
 #[test]

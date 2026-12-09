@@ -1,6 +1,7 @@
 //! Cassy to Fixy write-back for linked tasks (`external_ref` is
-//! `fixy:<workspace>/<item>`): the task's status, one note when it closes and
-//! SOW report attachments. `push` reconciles rather than reacts: it compares
+//! `fixy:<workspace>/<item>`): the task's status, one note when it closes,
+//! SOW report attachments and the time it spent in_progress, added to the
+//! item's Compute Hours. `push` reconciles rather than reacts: it compares
 //! each linked task with what it last wrote, so a missed trigger or a failed
 //! write is retried by the next push (every `cas fixy sync`). Failures are
 //! left as one note on the task and never reach the Cassy close.
@@ -11,7 +12,7 @@ use std::sync::{Mutex, PoisonError};
 use anyhow::Context;
 use cas_store::TaskStore;
 use cas_types::{Task, TaskStatus};
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -84,6 +85,22 @@ struct Linked {
     /// Reports waiting to be attached.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reports: Vec<PathBuf>,
+    /// When a push saw the task enter in_progress. A task that leaves
+    /// in_progress with no start recorded (it entered before this was
+    /// written, or elsewhere) adds no time rather than a guess.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    started: Option<DateTime<Utc>>,
+    /// Work intervals waiting to be added to Compute Hours.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    compute: Vec<Work>,
+}
+
+/// One in_progress interval. Its key is fixed when it is queued, so every
+/// retry sends the same one and Fixy counts the interval once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Work {
+    key: String,
+    seconds: u64,
 }
 
 #[derive(Debug, Default)]
@@ -109,6 +126,35 @@ fn due(task: &Task, entry: &Linked) -> bool {
     Role::of(task.status).is_some_and(|role| role != entry.status.unwrap_or(Role::Todo))
         || (task.status == TaskStatus::Closed && !entry.noted)
         || !entry.reports.is_empty()
+        || !entry.compute.is_empty()
+        || tracking(task, entry.started)
+}
+
+/// The task's in_progress time is not followed yet: it is working with no
+/// start recorded, or not working with one still open.
+fn tracking(task: &Task, started: Option<DateTime<Utc>>) -> bool {
+    (task.status == TaskStatus::InProgress) != started.is_some()
+}
+
+/// Follow `task`'s time in_progress: note when it enters and queue the
+/// interval's seconds when it leaves, ending at the task's last change (or
+/// `now`) so a late push does not count time after it left. Whether `state`
+/// changed.
+fn track_work(task: &Task, state: &mut BTreeMap<String, Linked>, now: DateTime<Utc>) -> bool {
+    let started = state.get(&task.id).and_then(|entry| entry.started);
+    if !tracking(task, started) {
+        return false;
+    }
+    let entry = state.entry(task.id.clone()).or_default();
+    entry.started = (task.status == TaskStatus::InProgress).then_some(now);
+    if let Some(start) = started {
+        let seconds = (task.updated_at.min(now) - start).num_seconds();
+        if seconds >= 1 {
+            let key = format!("cassy:{}:{}", task.id, start.to_rfc3339_opts(SecondsFormat::Secs, true));
+            entry.compute.push(Work { key, seconds: seconds.unsigned_abs() });
+        }
+    }
+    true
 }
 
 fn load(cas_dir: &Path) -> BTreeMap<String, Linked> {
@@ -133,6 +179,16 @@ pub fn push(
     cas_dir: &Path,
     only: Option<&str>,
 ) -> anyhow::Result<PushReport> {
+    push_at(make_client, store, cas_dir, only, Utc::now())
+}
+
+pub(super) fn push_at(
+    make_client: &dyn Fn() -> anyhow::Result<FixyClient>,
+    store: &dyn TaskStore,
+    cas_dir: &Path,
+    only: Option<&str>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<PushReport> {
     let _serial = PUSHING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut state = load(cas_dir);
     let tasks = match only {
@@ -142,6 +198,10 @@ pub fn push(
     let (mut slot, mut statuses, mut report) = (None, BTreeMap::new(), PushReport::default());
     for task in tasks {
         let Some((workspace, item)) = link(&task) else { continue };
+        // Saved before any request, so a queued interval outlives a crash mid-write.
+        if track_work(&task, &mut state, now) {
+            save(cas_dir, &state)?;
+        }
         if !due(&task, state.get(&task.id).unwrap_or(&Linked::default())) {
             continue;
         }
@@ -208,6 +268,18 @@ fn push_task(
             Err(error) => {
                 outcome.failed.push(format!("{} not attached: {error:#}", path.display()));
                 entry.reports.push(path);
+            }
+        }
+    }
+    // Dropped only once Fixy answers 200: applied or already counted. Anything
+    // else, an unknown outcome included, resends the same key on the next push.
+    for work in std::mem::take(&mut entry.compute) {
+        let body = json!({"seconds": work.seconds, "key": work.key});
+        match client.write("POST", &["workspaces", workspace, "items", item, "compute-time"], &body) {
+            Ok(_) => outcome.done.push(format!("compute time {}s", work.seconds)),
+            Err(error) => {
+                outcome.failed.push(format!("compute time {}s not added: {error:#}", work.seconds));
+                entry.compute.push(work);
             }
         }
     }

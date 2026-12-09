@@ -120,7 +120,7 @@
       "id": "live-pre-invocation-probe",
       "kind": "live_test",
       "reference": "artifacts:.../cas-ef31/live/runs",
-      "summary": "agy 1.5.26 through the home gateway with recording PreInvocation hooks (r1-baseline, t1-two-turns, C1-C3 turn-start injection obeyed 3/3, A1-A3 and B1-B2 mid-turn injection ignored 5/5, bad-exit1, bad-garbage, bad-hang): events.tsv, answer.txt and transcripts per run."
+      "summary": "agy 1.5.26 through the home gateway with recording PreInvocation hooks (r1-baseline, t1-two-turns, C1-C3 turn-start injection obeyed 3/3, A1-A3 and B1-B2 mid-turn injection ignored 5/5): events.tsv, answer.txt and transcripts per run. A hook that exits 1, prints non-JSON or hangs (timeout 3 s, and none) is in ../hook-failure-probes.log."
     },
     {
       "id": "live-urgent-esc-interrupt",

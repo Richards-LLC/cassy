@@ -656,10 +656,11 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     pending.deliverables.record_park(Some("factory/pending"), Some(&pending_anchor), Some("worker"));
     tasks.add(&pending).unwrap();
     cas_store::defer_qa_batch_evidence(&root, &pending.id, &pending_anchor).unwrap();
-    let mixed_dir = tempfile::tempdir().unwrap();
-    let cited = write_sweep(mixed_dir.path(), &mixed);
+    let mixed_dir = repo.join("mixed-walk");
+    std::fs::create_dir_all(&mixed_dir).unwrap();
+    let cited = write_sweep(&mixed_dir, &mixed);
     let (ledger, artifact) = publish_walk(
-        &artifacts, &root, mixed_dir.path(), &owner, &format!("{}, {}", task.id, pending.id), &mixed,
+        &artifacts, &root, &mixed_dir, &owner, &format!("{}, {}", task.id, pending.id), &mixed,
         &[(pending.id.as_str(), Some(cited.as_str())), (task.id.as_str(), None)],
     );
     let error = prepare_receipt(

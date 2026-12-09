@@ -448,8 +448,12 @@ export function fitConversationHost(root: ParentNode): void {
   // steps aside and would keep it aside for good.
   const avatar = identity.querySelector<HTMLElement>(":scope > .conversation-avatar");
   const style = getComputedStyle(identity);
+  // On the narrowest phone the connection word shares the host line's row (styles.css, 22rem), so it takes room from it.
+  const state = identity.querySelector<HTMLElement>("#conversation-connection");
+  const stateBeside = state && !state.hidden && state.getBoundingClientRect().top > host.getBoundingClientRect().top - 2;
   const room = identity.clientWidth - parseFloat(style.paddingLeft || "0") - parseFloat(style.paddingRight || "0")
-    - (avatar ? avatar.getBoundingClientRect().width + (parseFloat(style.columnGap) || 0) : 0);
+    - (avatar ? avatar.getBoundingClientRect().width + (parseFloat(style.columnGap) || 0) : 0)
+    - (stateBeside ? state.getBoundingClientRect().width + (parseFloat(getComputedStyle(host.parentElement!).columnGap) || 0) : 0);
   // cas-d043 G02: the device in control, when another one is, keeps its place too.
   const control = host.querySelector<HTMLElement>("#conversation-control");
   const badge = host.querySelector<HTMLElement>(":scope > #conversation-cassy");

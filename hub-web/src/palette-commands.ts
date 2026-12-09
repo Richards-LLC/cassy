@@ -69,7 +69,7 @@ export function commandPaletteMarkup(input: {
   <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-title">
     <section>
       <header><h2 id="command-palette-title">Commands</h2><button id="command-palette-close" type="button" aria-label="Close command palette">×</button></header>
-      ${fieldMarkup({ kind: "search", id: "command-palette-query", name: "command", label: "Filter commands", enter: "go", attrs: { placeholder: "Type a command or conversation" } })}
+      ${fieldMarkup({ kind: "search", id: "command-palette-query", name: "command", label: "Filter commands", enter: "go", attrs: { placeholder: "Command or conversation" } })}
       <div class="palette-commands" data-testid="palette-commands">
         <section class="palette-group" data-palette-group="conversations" role="group" aria-labelledby="palette-group-conversations">
           <h3 id="palette-group-conversations" class="palette-group-heading" data-testid="palette-group-heading">Conversations</h3>

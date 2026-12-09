@@ -115,65 +115,6 @@ enum DirectorLoad {
     GitOnly(anyhow::Result<Vec<SourceChangesInfo>>),
 }
 
-fn snapshot_project_id(cas_dir: &std::path::Path, now: Instant) -> Option<String> {
-    if let Some(pin) = crate::cloud::canonical_id_from_config_toml(cas_dir) {
-        return Some(pin);
-    }
-    if !cas_dir.is_absolute() {
-        return crate::cloud::resolve_canonical_id(cas_dir);
-    }
-    const TTL: std::time::Duration = std::time::Duration::from_secs(60);
-    static IDS: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, (Instant, Option<String>)>>> =
-        std::sync::LazyLock::new(Default::default);
-    let lock = || IDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, id)) = lock().get(cas_dir)
-        && now.saturating_duration_since(*at) < TTL
-    {
-        return id.clone();
-    }
-    let id = crate::cloud::resolve_canonical_id(cas_dir);
-    let mut ids = lock();
-    ids.retain(|_, (at, _)| now.saturating_duration_since(*at) < TTL);
-    ids.insert(cas_dir.to_path_buf(), (now, id.clone()));
-    id
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::snapshot_project_id;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn snapshot_identity_refreshes_global_and_included_origins_within_a_minute() {
-        let dir = tempfile::tempdir().unwrap();
-        let global = dir.path().join("global.gitconfig");
-        let included = dir.path().join("included.gitconfig");
-        let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[
-            ("GIT_CONFIG_GLOBAL", global.to_str().unwrap()),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-        ]);
-        let origin = |repo: &str| format!("[remote \"origin\"]\nurl = https://github.com/acme/{repo}.git\n");
-        std::fs::write(&included, origin("first")).unwrap();
-        std::fs::write(&global, format!("[include]\npath = {:?}\n", included)).unwrap();
-        let project = dir.path().join("project");
-        let cas_dir = project.join(".cas");
-        std::fs::create_dir_all(&cas_dir).unwrap();
-        let output = std::process::Command::new("git").arg("init").arg(&project).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let now = Instant::now();
-        assert_eq!(snapshot_project_id(&cas_dir, now).as_deref(), Some("github.com/acme/first"));
-
-        std::fs::write(&included, origin("included-change")).unwrap();
-        assert_eq!(snapshot_project_id(&cas_dir, now + Duration::from_secs(59)).as_deref(), Some("github.com/acme/first"));
-        assert_eq!(snapshot_project_id(&cas_dir, now + Duration::from_secs(60)).as_deref(), Some("github.com/acme/included-change"));
-
-        std::fs::write(&global, origin("global-change")).unwrap();
-        assert_eq!(snapshot_project_id(&cas_dir, now + Duration::from_secs(120)).as_deref(), Some("github.com/acme/global-change"));
-        std::fs::write(cas_dir.join("config.toml"), "[project]\ncanonical_id = 'pinned-now'\n").unwrap();
-        assert_eq!(snapshot_project_id(&cas_dir, now + Duration::from_secs(121)).as_deref(), Some("pinned-now"));
-    }
-}
-
 impl DirectorRefreshRequest {
     /// Read the store (and git when due). Runs on any thread.
     pub(crate) fn read(&self, stores: Option<&DirectorStores>) -> DirectorRefreshLoad {
@@ -191,10 +132,8 @@ impl DirectorRefreshRequest {
         // [project] pin or remote kept the factory scoped to the old project
         // and hid the pinned epic. Re-resolve it here, off the loop, with a
         // database change or on the git cadence; a change forces a full read.
-        // Pins take effect immediately; unpinned snapshots resolve through git
-        // at most once a minute, including its global and included configs.
         let corrected = (self.project_id.is_some() && (db_changed || self.git_due))
-            .then(|| snapshot_project_id(&self.cas_dir, Instant::now()))
+            .then(|| crate::cloud::resolve_canonical_id(&self.cas_dir))
             .flatten()
             .filter(|resolved| self.project_id.as_deref() != Some(resolved.as_str()));
         let project_id = corrected.as_deref().or(self.project_id.as_deref());

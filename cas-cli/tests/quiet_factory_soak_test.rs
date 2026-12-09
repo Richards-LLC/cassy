@@ -157,6 +157,44 @@ fn diag_stacks(text: &str) -> String {
     items.into_iter().take(25).map(|(stack, count)| format!("{count:>6}  {stack}\n")).collect()
 }
 
+/// The first two stacks of each syscall kind and file, Cassy frames resolved
+/// with addr2line against the traced binary.
+fn diag_resolved(text: &str) -> String {
+    let binary = cas::test_paths::cas_binary();
+    let mut records: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(frame) = line.trim_start().strip_prefix("> ") {
+            if let Some((_, frames)) = records.last_mut() { frames.push(frame.to_owned()); }
+            continue;
+        }
+        let call = line.split_once(' ').map_or(line, |(_, rest)| rest);
+        let kind = call.split('(').next().unwrap_or_default().to_owned();
+        let file = if kind == "openat" { call.split('"').nth(1) } else { call.split_once('<').and_then(|(_, r)| r.split('>').next()) }.unwrap_or("?");
+        records.push((format!("{kind} {}", Path::new(file).file_name().map_or(file.to_owned(), |n| n.to_string_lossy().into_owned())), Vec::new()));
+    }
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let picked: Vec<&(String, Vec<String>)> = records.iter().filter(|(head, frames)| {
+        let count = seen.entry(head.clone()).or_default();
+        *count += 1;
+        *count <= 2 && !frames.is_empty() && !head.starts_with("---") && !head.starts_with("<...")
+    }).collect();
+    let address = |frame: &str| frame.contains("target/debug/cas(").then(|| frame.rsplit('[').next().unwrap_or_default().trim_end_matches(']').to_owned());
+    let addresses: Vec<String> = picked.iter().flat_map(|(_, frames)| frames.iter().filter_map(|f| address(f))).collect();
+    let output = Command::new("addr2line").arg("-f").arg("-C").arg("-e").arg(&binary).args(&addresses).output();
+    let resolved: HashMap<String, String> = match &output {
+        Ok(output) => {
+            let lines: Vec<String> = String::from_utf8_lossy(&output.stdout).lines().map(str::to_owned).collect();
+            addresses.iter().cloned().zip(lines.chunks(2).map(|pair| format!("{} @ {}", pair.first().cloned().unwrap_or_default(), pair.get(1).cloned().unwrap_or_default()))).collect()
+        }
+        Err(error) => { return format!("addr2line failed: {error}\n"); }
+    };
+    picked.iter().map(|(head, frames)| {
+        let body: String = frames.iter().filter_map(|f| address(f).map(|a| resolved.get(&a).cloned().unwrap_or(a))).filter(|f| !f.starts_with("std::") && !f.starts_with("core::") && !f.starts_with("tokio::") && !f.starts_with("alloc::")).take(18)
+            .map(|f| format!("        {}\n", &f[..f.len().min(200)])).collect();
+        format!("RESOLVED {head}\n{body}")
+    }).collect()
+}
+
 fn len(path: &Path) -> usize {
     fs::metadata(path).map_or(0, |meta| meta.len() as usize)
 }
@@ -543,8 +581,7 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let trace_report: String = ["hub", "factory"].iter().map(|name| {
         let path = tools.join(format!("strace-{name}.log"));
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()[trace_from.get(name).copied().unwrap_or(0)..]).into_owned();
-        let raw: String = text.lines().filter(|l| l.contains("openat") || l.trim_start().starts_with('>')).take(80).map(|l| format!("RAW {}\n", &l[..l.len().min(220)])).collect();
-        format!("DIAG stacks for {name}:\n{}\n{raw}", diag_stacks(&text))
+        format!("DIAG stacks for {name}:\n{}\n{}", diag_stacks(&text), diag_resolved(&text))
     }).collect();
     eprintln!("{trace_report}");
     let spawns = records(&spawn_log, spawn_from);

@@ -367,8 +367,36 @@ pub(crate) fn render(
         })
         .into_iter()
         .collect();
+    // cas-ba83: an unchanged watchdog repeat is an inbox-only state row, so this
+    // line is the only place it surfaces. It lasts while the original is unread
+    // and unanswered.
+    let mut repeats = db.prepare(
+        "SELECT q.dedupe_key FROM prompt_queue q
+         WHERE q.source='delivery-watchdog-unchanged' AND q.processed_at IS NULL
+           AND q.factory_session=?1 AND q.target IN (?2,'supervisor')
+           AND NOT EXISTS (SELECT 1 FROM prompt_queue_recipient_ack a
+                           WHERE a.recipient IN (?2,'supervisor')
+                             AND 'delivery-watchdog-unchanged:' || a.prompt_id = q.dedupe_key)",
+    )?;
+    let mut originals = Vec::new();
+    for key in repeats.query_map(params![session, recipient], |row| row.get::<_, Option<String>>(0))? {
+        originals.extend(key?.and_then(|key| key.strip_prefix("delivery-watchdog-unchanged:")?.parse::<i64>().ok()));
+    }
+    let mut unread = Vec::new();
+    if !originals.is_empty() {
+        for alias in &aliases {
+            let rows = queue.peek_unseen_for_recipient(alias, Some(session), 1000)?;
+            unread.extend(rows.into_iter().map(|row| row.id).filter(|id| originals.contains(id)));
+        }
+        unread.sort_unstable();
+        unread.dedup();
+    }
+    let watchdog = unread
+        .first()
+        .map(|oldest| format!("\nwatchdog: {} unread, unchanged · oldest msg {oldest}", unread.len()))
+        .unwrap_or_default();
     let text = format!(
-        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}\n</cas-state>",
+        "<cas-state>\n{}\n{}\n{}\nworkers: {executing} executing · {idle} idle · {blocked} blocked · {stalled} stalled\n{}\n{}{watchdog}\n</cas-state>",
         line("asks", &asks, 240),
         merge_error
             .map(|error| format!("merge: unavailable ({error})"))
@@ -1305,6 +1333,58 @@ mod tests {
         assert_eq!(kinds(), vec![Some("state".to_string()), None]);
         let refused = surface_factory_inbox(Some(&root), &hook).unwrap();
         assert!(!snapshot_part(&refused).contains("held, continues automatically"), "{refused}");
+    }
+
+    /// cas-ba83: the unchanged repeat is inbox-only state, so the snapshot is
+    /// where the recipient sees it, scoped to its recipient and session, until
+    /// the original message is read.
+    #[test]
+    fn an_unchanged_watchdog_repeat_shows_in_state_until_its_message_is_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let _env = env(temp.path());
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let queue = crate::store::open_prompt_queue_store(&root).unwrap();
+        let send = |target: &str, session: &str| {
+            queue.enqueue_with_session("worker", target, "please read", session).unwrap()
+        };
+        let older = send("snapshot-supervisor", "snapshot-factory");
+        let newer = send("snapshot-supervisor", "snapshot-factory");
+        let other_recipient = send("snapshot-worker", "snapshot-factory");
+        let other_session = send("snapshot-supervisor", "other-factory");
+        for (id, target, session) in [
+            (older, "snapshot-supervisor", "snapshot-factory"),
+            (newer, "snapshot-supervisor", "snapshot-factory"),
+            (other_recipient, "snapshot-worker", "snapshot-factory"),
+            (other_session, "snapshot-supervisor", "other-factory"),
+        ] {
+            queue
+                .enqueue_idempotent(
+                    "delivery-watchdog-unchanged",
+                    target,
+                    &format!("Delivery watchdog: message {id} is still unread."),
+                    Some(session),
+                    None,
+                    None,
+                    &format!("delivery-watchdog-unchanged:{id}"),
+                    Some(&QueueOrigin::Daemon),
+                )
+                .unwrap();
+        }
+        let state = || render(&root, "snapshot-factory", "snapshot-supervisor").unwrap().text;
+        let both = format!("watchdog: 2 unread, unchanged · oldest msg {older}");
+        assert!(state().contains(&both), "{}", state());
+
+        let read = |limit| {
+            queue
+                .poll_unseen_for_recipient("snapshot-supervisor", Some("snapshot-factory"), limit)
+                .unwrap()
+        };
+        assert_eq!(read(1).iter().map(|row| row.id).collect::<Vec<_>>(), [older]);
+        let one = format!("watchdog: 1 unread, unchanged · oldest msg {newer}");
+        assert!(state().contains(&one), "{}", state());
+
+        read(10);
+        assert!(!state().contains("watchdog:"), "{}", state());
     }
 
     #[test]

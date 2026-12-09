@@ -505,4 +505,7 @@ fn print_push(pushed: &crate::fixy::PushReport) {
     for line in &pushed.failed {
         println!("Fixy write-back failed (retries on the next sync): {line}");
     }
+    for line in &pushed.skipped {
+        println!("Fixy write-back skipped: {line}");
+    }
 }

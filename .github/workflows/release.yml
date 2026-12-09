@@ -9,7 +9,8 @@ name: Release
 # in between:
 #   1. detects the version change (scripts/detect-pending-release.sh);
 #   2. adopts the dispatched Linux archive by exact commit or tree id
-#      (scripts/find-release-prebuild.sh), and builds each archive it does not
+#      (scripts/find-release-prebuild.sh; release.sh dispatches the tree of the
+#      merge when main moved after the cut), and builds each archive it does not
 #      find, by calling release-prebuild.yml;
 #   3. checks the packaged Linux executable against the digest the prebuild's
 #      ISA audit recorded and smokes it, and runs the signature check and
@@ -339,6 +340,19 @@ jobs:
         run: |
           set -euo pipefail
           scripts/cleanup-merged-epics.sh "$GITHUB_SHA" "origin/$DEFAULT_BRANCH" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # scripts/release.sh builds the tree of the merge on this branch when main
+      # moved after the cut (cas-ed41); it is absent otherwise.
+      - name: Delete the merge-tree prebuild branch
+        if: needs.detect.outputs.dry-run != 'true'
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin "release-merge/v$VERSION" >/dev/null; then
+            git push origin --delete "release-merge/v$VERSION"
+          fi
 
       # GITHUB_TOKEN-created releases do not fan out a release.published event
       # to other workflows. Dispatch the proof explicitly after all assets are

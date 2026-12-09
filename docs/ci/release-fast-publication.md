@@ -85,9 +85,19 @@ tree, so a build of the tip is a build of the published bytes. `release.sh`
 dispatches `release-prebuild.yml` with `platform=linux` on the pushed tip, once
 per tip, and the build overlaps the PR's checks instead of following the merge.
 It is not a required check: a failed build never blocks a merge, and the
-release workflow then builds the same bytes itself. A tip that `main` moves
-past before the merge lands a different tree and also falls back to that build
-(`release.sh --merge-main` pushes a new tip and dispatches again).
+release workflow then builds the same bytes itself.
+
+A tip that `main` moves past before the merge lands a different tree: the merge
+commit is the tip merged into the newer main (v4.85.0, v4.88.0). Re-cutting on
+the newer main would wait for its Fast Validation, which outlasts the Linux
+build, so just before a direct merge `release.sh` builds the merge's own tree
+instead. It commits the tree `git merge-tree` computes for the newer main and
+the tip (the tree GitHub then merges to), pushes it as
+`release-merge/v<version>` and dispatches the Linux prebuild on it; the commit
+depends only on those two parents, so a rerun finds its dispatch. The release
+run adopts that build by tree, and deletes the branch after publishing. Main
+not moving, the common path, adds nothing: one fetch, no dispatch. A main that
+moves again after the last check still falls back to the build after the merge.
 
 Until cas-6682 the builds ran on `merge_group` entries, but the live ruleset
 has no merge-queue rule, so no Linux prebuild existed at publish and every

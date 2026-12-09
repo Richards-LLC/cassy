@@ -1233,6 +1233,24 @@ mod tests {
         assert_eq!(resolved(&project), ("20".into(), "user"));
     }
 
+    /// cas-9a64: `cas config set qa.asset_root ''` keeps an explicit empty project
+    /// root, so it overrides the user's root instead of falling back to it.
+    #[test]
+    fn empty_project_asset_root_overrides_user_root_cas_9a64() {
+        let env = crate::test_support::TestEnvGuard::temp_home();
+        let user = env.home().join(".cas");
+        let project = env.home().join("project/.cas");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(user.join("config.toml"), "[qa]\nasset_root = 'user/dist'\n").unwrap();
+        std::fs::write(project.join("config.toml"), "[qa]\nasset_root = 'apps/site/dist'\n").unwrap();
+
+        let mut config = Config::load(&project).unwrap();
+        set_config_value(&mut config, "qa.asset_root", "", &project, InvocationContext::from_process).unwrap();
+
+        assert_eq!(Config::load(&project).unwrap().qa().asset_root, "");
+    }
+
     #[test]
     fn config_reset_maps_registry_keys_to_serialized_toml_paths() {
         let registry = crate::config::registry();

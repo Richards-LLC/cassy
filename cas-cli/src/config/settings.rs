@@ -642,8 +642,9 @@ pub struct QaConfig {
 
     /// Project-relative directory of committed built assets (`apps/web/dist`). Its tree hash
     /// binds a production browser walk to the bundle it served. Empty reads Cassy's own
-    /// `hub-web/dist`, which binds a candidate only where one commits it.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// `hub-web/dist`, which binds a candidate only where one commits it. An explicit empty value
+    /// stays in a project's config so it overrides a user-level root.
+    #[serde(default)]
     pub asset_root: String,
 
     /// cas-619f: minutes one independent QA round may take before it times

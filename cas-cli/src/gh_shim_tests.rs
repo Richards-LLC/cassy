@@ -13,7 +13,9 @@ fn only_gh_reads_are_cached_and_a_write_or_unknown_flag_runs_the_real_gh_cas_0cd
         "api repos/o/r/commits/abc/check-runs",
         "api -X GET search/issues -f q=ci --jq .items",
         "run list --branch main --limit 5 --json status",
+        "run list --workflow ci.yml",
         "run view 123 --json status,conclusion",
+        "run view 123 --exit-status",
         "run watch 123 --exit-status",
     ] {
         assert!(plan(&words(read)).is_some(), "{read}");
@@ -27,9 +29,9 @@ fn only_gh_reads_are_cached_and_a_write_or_unknown_flag_runs_the_real_gh_cas_0cd
         "api graphql -f query=x",
         "api --paginate repos/o/r/issues",
         "api repos/o/r/issues -H Accept:x",
-        "run list --workflow ci.yml",
+        "run list --workflow CI",
         "run view 123 --log",
-        "run view 123 --exit-status",
+        "run view 123 --exit-status=1",
         "run view",
         "run watch",
     ] {
@@ -37,7 +39,11 @@ fn only_gh_reads_are_cached_and_a_write_or_unknown_flag_runs_the_real_gh_cas_0cd
     }
     assert_eq!(
         plan(&words("run list -R o/r --branch main")),
-        Some(Plan::Run { probe: words("api -X GET repos/o/r/actions/runs -f per_page=20 -f branch=main"), repo: Some("o/r".into()) })
+        Some(Plan::Run { probe: words("api -X GET repos/o/r/actions/runs -f per_page=20 -f branch=main"), repo: Some("o/r".into()), exit_status: false })
+    );
+    assert_eq!(
+        plan(&words("run list -R o/r --workflow ci.yml")),
+        Some(Plan::Run { probe: words("api -X GET repos/o/r/actions/workflows/ci.yml/runs -f per_page=20"), repo: Some("o/r".into()), exit_status: false })
     );
 }
 
@@ -55,6 +61,7 @@ fn a_thirty_second_run_list_loop_costs_one_listing_until_the_runs_change_cas_0cd
         std::fs::write(dir.join("runs.json"), r#"{"workflow_runs":[]}"#).unwrap();
         std::fs::write(dir.join("listing"), listing).unwrap();
     };
+    std::fs::write(dir.join("code"), "0").unwrap();
     publish(r#"W/"r1""#, "in_progress\tCI\n");
     let gh = dir.join("gh");
     crate::test_paths::warm_stub(
@@ -66,7 +73,7 @@ case "$1" in
 api)
   case "$*" in *"If-None-Match: $tag"*) printf 'HTTP/2.0 304 Not Modified\nEtag: %s\n\n' "$tag"; echo 'gh: HTTP 304' >&2; exit 1 ;; esac
   printf 'HTTP/2.0 200 OK\nEtag: %s\n\n' "$tag"; cat 'DIR/runs.json' ;;
-run) cat 'DIR/listing' ;;
+run) cat 'DIR/listing'; exit "$(cat 'DIR/code')" ;;
 esac
 "#
         .replace("DIR", &dir.display().to_string()),
@@ -88,6 +95,17 @@ esac
     publish(r#"W/"r2""#, "completed\tCI\n");
     assert_eq!(poll(), b"completed\tCI\n", "a changed run list is read again");
     assert_eq!(calls(), 23);
+
+    // A failed run read with `--exit-status`: gh prints it and exits 1, and the stored answer keeps both.
+    std::fs::write(dir.join("code"), "1").unwrap();
+    let view = words("run view 7 -R o/r --exit-status");
+    let viewed = plan(&view).unwrap();
+    let view_key = super::key(&view, &viewed).unwrap();
+    for _ in 0..2 {
+        let body = answer(&gh, &view, &viewed, &view_key).unwrap();
+        assert_eq!(reply(&viewed, &body), (&b"completed\tCI\n"[..], 1));
+    }
+    assert_eq!(calls(), 26, "one probe and one view, then one probe: the failed run is cached");
 }
 
 #[cfg(unix)]

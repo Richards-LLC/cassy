@@ -1,0 +1,3 @@
+### Changed — Factory merge
+
+- **A merge queued on a manual review lands the approval that beat it, and says so once** — Was: a manual approval recorded before the queued-merge request was written left the merge to a manual retry; a replaced manual review dropped its queued merge silently; a slow call woke the supervisor once when it queued and again when the verdict landed it. Now: an approval that already exists when the merge queues lands it at once; a replaced review tells the owner once that its queued merge was dropped and names its successor; a slow queued call wakes only on the verdict.

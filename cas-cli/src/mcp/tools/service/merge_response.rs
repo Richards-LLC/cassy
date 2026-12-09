@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{CasService, mutation_receipt::Receipt};
+use crate::mcp::tools::core::workflow::premerge_verification as premerge;
 
 type ToolResult = Result<CallToolResult, rmcp::ErrorData>;
 type Joined = Result<ToolResult, tokio::task::JoinError>;
@@ -433,9 +434,18 @@ impl MutationResponseReceipt {
         if state.as_ref().is_ok_and(|state| *state == "interrupted") {
             result = Ok(self.merge_answer("interrupted", "UNKNOWN", None, Some(&receipt.timings())));
         } else if let Some((dispatch, batch)) = &queued
-            && crate::mcp::tools::core::workflow::premerge_verification::record_queued_merge(&service.inner.cas_root, dispatch)
+            && premerge::record_queued_merge(&service.inner.cas_root, dispatch)
         {
             result = Ok(self.queued_answer(dispatch, batch.as_deref()));
+            if let Some(approved) = premerge::approved_queued_dispatch(&service.inner.cas_root, dispatch) {
+                let (core, work) = (service.inner.clone(), service.tool_work.permit());
+                tokio::runtime::Handle::current().spawn(async move {
+                    let _work = work;
+                    if let Err(error) = core.continue_premerge_after_verdict(&approved, cas_types::VerificationStatus::Approved).await {
+                        tracing::warn!(dispatch_id = %approved.id, error = %error.message, "approval given before the merge queued was not landed");
+                    }
+                });
+            }
         }
         if let Ok(answer) = &mut result {
             let timings = receipt.timings();
@@ -467,13 +477,12 @@ impl MutationResponseReceipt {
                         tracing::warn!(%task, %error, "Merge receipt saved; task note unavailable");
                     }
                 }
+                if state == "queued_on_verdict" {
+                    return Ok(());
+                }
                 let owner = service.inner.get_registered_agent_id_read_only().ok();
-                let occurrence = if state == "queued_on_verdict" {
-                    format!("{}:queued", self.id)
-                } else {
-                    current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
-                        .unwrap_or_else(|| self.id.clone())
-                };
+                let occurrence = current.as_ref().and_then(crate::supervisor_notices::merge_outcome_occurrence)
+                    .unwrap_or_else(|| self.id.clone());
                 crate::supervisor_notices::publish_merge_outcome(&service.inner.cas_root, owner.as_deref(),
                     &detail, &occurrence, json!({"receipt_id":self.id, "receipt_path":self.path, "task_id":self.task,
                         "task_status":status, "merge_close_outcome":receipt.followup.lock().ok().and_then(|followup| followup.clone()),

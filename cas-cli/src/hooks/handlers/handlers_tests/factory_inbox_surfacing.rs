@@ -2013,16 +2013,16 @@ fn cas_6ccb_a_repeat_named_by_the_turn_pointer_gets_one_note() {
     assert!(!woken.contains(&format!("[already shown] Message #{id}")), "{woken}");
 }
 
-/// cas-bf890 (GH #1215 §3): write one CAS-stamped digest notice for the
-/// supervisor, as the abandonment producer did for an ended recipient before
+/// cas-bf890 (GH #1215 §3): write one CAS-stamped digest notice for
+/// `target`, as the abandonment producer did for an ended recipient before
 /// cas-7aca made those notices state. Stored rows keep this kind.
-fn insert_digest_notice(temp: &TempDir, n: usize) -> i64 {
+fn insert_digest_notice(temp: &TempDir, target: &str, n: usize) -> i64 {
     let conn = rusqlite::Connection::open(temp.path().join("cas.db")).unwrap();
     conn.execute(
         "INSERT INTO prompt_queue
             (source, target, prompt, created_at, factory_session, summary, priority, urgent,
              origin_kind, dedupe_key, kind)
-         VALUES ('delivery-watchdog', 'supervisor', ?1, ?2, ?3, ?4, 1, 0, 'daemon', ?5, ?6)",
+         VALUES ('delivery-watchdog', ?7, ?1, ?2, ?3, ?4, 1, 0, 'daemon', ?5, ?6)",
         rusqlite::params![
             format!("Message {} to old-worker-{n} was abandoned as undeliverable: recipient ended", 41_875_00 + n),
             chrono::Utc::now().to_rfc3339(),
@@ -2030,6 +2030,7 @@ fn insert_digest_notice(temp: &TempDir, n: usize) -> i64 {
             format!("Message {} to old-worker-{n} abandoned", 41_875_00 + n),
             format!("delivery-abandoned-ended:{n}"),
             cas_store::NOTICE_DIGEST_KIND,
+            target,
         ],
     )
     .unwrap();
@@ -2052,7 +2053,7 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
 
     let mut notices = Vec::new();
     for n in 0..8 {
-        notices.push(insert_digest_notice(&temp, n));
+        notices.push(insert_digest_notice(&temp, "supervisor", n));
     }
     // A same-machine peer supervisor, authenticated by its registry id.
     let local_body = "PEER-LOCAL: I'll take cas-1234 unless you object in 10 minutes";
@@ -2066,7 +2067,7 @@ fn cas_bf890_peer_messages_lead_and_fifteen_notices_fold_into_one_digest_row() {
         .unwrap();
     }
     for n in 8..15 {
-        notices.push(insert_digest_notice(&temp, n));
+        notices.push(insert_digest_notice(&temp, "supervisor", n));
     }
     // A cross-machine peer reply relayed by the Cloud peer mailbox.
     let envelope = crate::cloud::peer_mailbox::render_envelope(&crate::cloud::peer_mailbox::PeerEnvelope {
@@ -2124,6 +2125,9 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
     supervisor_env(&mut env);
     let temp = TempDir::new().unwrap();
     let store = store_at(&temp);
+    for n in 0..6 {
+        insert_digest_notice(&temp, "loyal-bear-96", n);
+    }
     let id = match store
         .enqueue_idempotent(
             WORKER,
@@ -2162,7 +2166,7 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
 
     let context = context_of(&handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap());
     assert!(
-        context.contains(&format!("[digest] 2 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes")),
+        context.contains(&format!("[digest] 8 inbox updates: #{id} Shared test file note; #{status} Parked delivery needs request_changes; #")),
         "{context}"
     );
     let again = handle_user_prompt_submit(&input("supervisor"), Some(temp.path())).unwrap();
@@ -2171,6 +2175,62 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
         _ => String::new(),
     };
     assert!(!again.contains(&format!("#{id}")) && !again.contains(&format!("#{status}")), "{again}");
+}
+
+/// cas-c2d5c: fifty agent notes with long summaries are all named, and the
+/// digest line spends the hook body budget a later drain in the same hook
+/// shares, so that drain cannot push the output past the allowance.
+#[test]
+fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
+    use crate::hooks::handlers::handlers_middle::factory_inbox::{
+        HOOK_MAIL_NOTES_RESERVE_CHARS, surface_factory_inbox_after_tool_result, surface_turn_prompt_rows,
+    };
+    let mut env = TestEnvGuard::temp_home();
+    supervisor_env(&mut env);
+    let temp = TempDir::new().unwrap();
+    let store = store_at(&temp);
+    let summary = "s".repeat(300);
+    let ids: Vec<i64> = (0..50)
+        .map(|n| {
+            match store
+                .enqueue_idempotent(
+                    WORKER,
+                    "loyal-bear-96",
+                    "<cas-message-quiet/>\nnote",
+                    Some(SESSION),
+                    Some(&summary),
+                    None,
+                    &format!("quiet-note-{n}"),
+                    Some(&cas_store::QueueOrigin::RegisteredAgent { agent_id: "worker-id".into() }),
+                )
+                .unwrap()
+            {
+                cas_store::EnqueueIdempotentResult::Created(id) => id,
+                cas_store::EnqueueIdempotentResult::AlreadyExists(_) => unreachable!(),
+            }
+        })
+        .collect();
+
+    let hook = input("supervisor");
+    let wake = crate::ui::factory::daemon::runtime::delivery::pointer_wake_payload("supervisor", Some(ids[0]));
+    let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
+    let first = surface_turn_prompt_rows(temp.path(), &hook, &wake, true, None, &mut budget)
+        .and_then(|outcome| outcome.text)
+        .expect("the turn-start digest");
+    let digest = first.lines().find(|line| line.starts_with("[digest]")).expect(&first);
+    for id in &ids {
+        assert!(digest.contains(&format!("#{id} ")), "{digest}");
+    }
+    assert!(digest.chars().count() <= cas_store::HOOK_SURFACE_BUDGET_CHARS, "{}", digest.chars().count());
+
+    let big = format!("BIG {}", "x".repeat(3_000));
+    store.enqueue_with_session(WORKER, "loyal-bear-96", &big, SESSION).unwrap();
+    let second = surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget)
+        .and_then(|outcome| outcome.text)
+        .unwrap_or_default();
+    assert!(!second.contains(&big), "{second}");
+    let total = first.chars().count() + second.chars().count();
+    assert!(total <= cas_store::HOOK_SURFACE_BUDGET_CHARS + HOOK_MAIL_NOTES_RESERVE_CHARS, "{total}");
 }
 
 /// cas-bf890: an operator message is top-priority traffic too, rendered first

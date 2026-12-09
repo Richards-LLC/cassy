@@ -607,6 +607,27 @@ fn held_allows_trunk(root: &Path, task_id: &str) -> bool {
     held_allow_trunk_marker(root, task_id).exists()
 }
 
+pub(crate) fn approved_queued_dispatch(root: &Path, dispatch_id: &str) -> Option<VerificationDispatch> {
+    let dispatch = cas_store::get_verification_dispatch(root, dispatch_id).ok()?;
+    (dispatch.state == cas_types::VerificationDispatchState::Resolved
+        && cas_store::get_verification_for_dispatch(root, dispatch_id).ok().flatten()
+            .is_some_and(|verdict| verdict.status == VerificationStatus::Approved))
+        .then_some(dispatch)
+}
+
+struct RetiredQueuedMerge<'a> {
+    core: &'a CasCore,
+    replaced: Option<VerificationDispatch>,
+}
+
+impl Drop for RetiredQueuedMerge<'_> {
+    fn drop(&mut self) {
+        if let Some(old) = self.replaced.take().filter(|old| queued_merge_marker(&self.core.cas_root, &old.id).exists()) {
+            automatic::notify_retired(self.core, &old);
+        }
+    }
+}
+
 fn candidate_key(
     task: &str,
     repo: &Path,
@@ -1892,10 +1913,13 @@ impl CasCore {
         {
             return Err(error.clone());
         }
-        if let Some(id) = drifted_dispatch {
-            cas_store::invalidate_verification_dispatch_for_repository_drift(&self.cas_root, id)
-                .map_err(fail)?;
-        }
+        let _retired = RetiredQueuedMerge {
+            core: self,
+            replaced: drifted_dispatch
+                .map(|id| cas_store::invalidate_verification_dispatch_for_repository_drift(&self.cas_root, id))
+                .transpose()
+                .map_err(fail)?,
+        };
         let candidate = candidate?;
         candidate.validate(&self.cas_root, task).map_err(fail)?;
         if let Some(inherited) = &candidate.inherited_supervisor_call {
@@ -1968,7 +1992,6 @@ impl CasCore {
         }));
         Err(error)
     }
-
 
     pub(crate) fn build_completion_candidate(
         &self,
@@ -2861,6 +2884,9 @@ pub(crate) mod tests {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
             let response = runtime.block_on(core.cas_verification_add(rmcp::handler::server::wrapper::Parameters(request))).unwrap();
             assert_ne!(response.is_error, Some(true), "{response:?}");
+            assert!(record_queued_merge(&root, &dispatch.id));
+            assert_eq!(approved_queued_dispatch(&root, &dispatch.id).map(|approved| approved.id), Some(dispatch.id.clone()),
+                "an approval recorded before the merge queued is found, so that merge lands it at once");
             let approval = core.prepare_premerge_verification(&task, repo, "factory/worker", "epic/train").unwrap().unwrap();
             assert_eq!(approval.dispatch_id, dispatch.id);
             assert_eq!(cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap().id, dispatch.id);
@@ -2935,6 +2961,10 @@ pub(crate) mod tests {
             assert!(changed_review.is_err());
             let replacement = cas_store::get_latest_verification_dispatch(&root, &task.id).unwrap().unwrap();
             assert_ne!(replacement.id, dispatch.id, "{changed_review:?}");
+            let told: i64 = rusqlite::Connection::open(root.join("cas.db")).unwrap().query_row(
+                "SELECT COUNT(*) FROM prompt_queue WHERE instr(prompt, ?1) > 0 AND instr(prompt, ?2) > 0 AND instr(prompt, 'queued merge was dropped') > 0 AND instr(prompt, 'kind=\"merge_outcome\"') > 0",
+                [&dispatch.id, &replacement.id], |row| row.get(0)).unwrap();
+            assert_eq!(told, 1, "a replaced queued review drops its merge with one merge_outcome wake naming its successor");
             let approve_changed = serde_json::from_value(serde_json::json!({
                 "task_id":task.id, "dispatch_id":replacement.id, "status":"approved",
                 "summary":"Reviewed the changed source", "issues":"[]",
@@ -4382,8 +4412,8 @@ pub(crate) mod tests {
         assert!(crate::gates::codes_in(hold).contains(&"G-104"));
         let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap();
         let notices: Vec<serde_json::Value> = rows.iter().map(|row| serde_json::from_str(&row.payload).unwrap()).collect();
-        assert!(notices.iter().any(|notice| notice["kind"] == "merge_outcome"
-            && notice["context"]["receipt_id"] == data["receipt_id"]));
+        assert!(notices.iter().all(|notice| notice["kind"] != "merge_outcome"),
+            "a slow queued merge is woken by its verdict, not by the queueing: {notices:?}");
         assert!(directory.join("candidate.json").exists());
         assert_eq!(run(repo, &["rev-parse", "main"]), target);
     }

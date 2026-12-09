@@ -7,7 +7,8 @@
 //! 304, which costs no quota, and every agent on the machine shares one stored
 //! answer. A `gh run` read asks about the run or list it names (one request)
 //! and runs `gh` only when that changed. Writes and every other command exec
-//! the real `gh`.
+//! the real `gh`. `--exit-status` keeps `gh`'s own exit code, stored with the
+//! answer.
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -30,7 +31,8 @@ enum Plan {
     /// `gh api` GET: the request is its own probe and its body the answer.
     Api,
     /// `gh run list|view`: the probe names what changes; `gh` answers on a change.
-    Run { probe: Vec<String>, repo: Option<String> },
+    /// An `exit_status` view stores `gh`'s exit code as the first byte of its answer.
+    Run { probe: Vec<String>, repo: Option<String>, exit_status: bool },
     /// `gh run watch`: probes the run until it completes, then lets `gh` report it.
     Watch { probe: Vec<String>, repo: Option<String> },
 }
@@ -49,7 +51,10 @@ pub fn run(args: Vec<OsString>) -> ExitCode {
         return exec(&gh, &args);
     }
     match answer(&gh, words, &plan, &key) {
-        Ok(body) => print(&body, &[], 0),
+        Ok(body) => {
+            let (out, code) = reply(&plan, &body);
+            print(out, &[], code)
+        }
         Err(output) => print(&output.stdout, &output.stderr, output.status.code().unwrap_or(1)),
     }
 }
@@ -65,6 +70,15 @@ fn print(stdout: &[u8], stderr: &[u8], code: i32) -> ExitCode {
     let _ = out.write_all(stdout).and_then(|()| out.flush());
     let _ = std::io::stderr().write_all(stderr);
     ExitCode::from(code.clamp(0, 255) as u8)
+}
+
+/// What a cached read prints and exits with: a `--exit-status` view keeps the
+/// exit code `gh` gave it, the first byte of its stored answer.
+fn reply<'a>(plan: &Plan, body: &'a [u8]) -> (&'a [u8], i32) {
+    match (plan, body.split_first()) {
+        (Plan::Run { exit_status: true, .. }, Some((code, body))) => (body, i32::from(*code)),
+        _ => (body, 0),
+    }
 }
 
 fn completed(run: &[u8]) -> bool {
@@ -109,12 +123,18 @@ fn answer(gh: &Path, args: &[String], plan: &Plan, key: &str) -> Result<Vec<u8>,
             return Err(output);
         }
         let body = match plan {
-            Plan::Run { .. } => {
+            Plan::Run { exit_status, .. } => {
                 let answer = call(gh, args)?;
-                if !answer.status.success() {
+                let code = answer.status.code().unwrap_or(1);
+                // `--exit-status` prints a run that did not succeed, then fails: that is the answer.
+                if code != 0 && !(*exit_status && !answer.stdout.is_empty()) {
                     return Err(answer);
                 }
-                answer.stdout
+                if *exit_status {
+                    [code.clamp(0, 255) as u8].into_iter().chain(answer.stdout).collect::<Vec<u8>>()
+                } else {
+                    answer.stdout
+                }
             }
             Plan::Api | Plan::Watch { .. } => body,
         };
@@ -184,7 +204,7 @@ fn api_read(args: &[&str]) -> bool {
 }
 
 fn run_list(args: &[&str]) -> Option<Plan> {
-    let (mut query, mut limit, mut repo) = (Vec::new(), RUNS_PAGE, None);
+    let (mut query, mut limit, mut repo, mut workflow) = (Vec::new(), RUNS_PAGE, None, None);
     let mut it = args.iter().copied();
     while let Some(arg) = it.next() {
         let (name, inline) = flag(arg);
@@ -197,6 +217,7 @@ fn run_list(args: &[&str]) -> Option<Plan> {
             "-u" | "--user" => query.push(("actor", value()?)),
             "-L" | "--limit" => limit = value().filter(|text| text.parse::<u8>().is_ok_and(|n| (1..=100).contains(&n)))?,
             "-R" | "--repo" => repo = Some(value()?),
+            "-w" | "--workflow" => workflow = Some(value().filter(|name| workflow_file(name))?),
             "--json" | "-q" | "--jq" | "-t" | "--template" => {
                 value()?;
             }
@@ -204,15 +225,23 @@ fn run_list(args: &[&str]) -> Option<Plan> {
         }
     }
     let repo = repo_path(repo)?;
-    let mut probe = vec!["api".to_string(), "-X".into(), "GET".into(), format!("repos/{}/actions/runs", repo.0), "-f".into(), format!("per_page={limit}")];
+    let runs = workflow.map_or_else(|| "runs".to_string(), |name| format!("workflows/{name}/runs"));
+    let mut probe = vec!["api".to_string(), "-X".into(), "GET".into(), format!("repos/{}/actions/{runs}", repo.0), "-f".into(), format!("per_page={limit}")];
     for (name, value) in query {
         probe.extend(["-f".into(), format!("{name}={value}")]);
     }
-    Some(Plan::Run { probe, repo: repo.1 })
+    Some(Plan::Run { probe, repo: repo.1, exit_status: false })
+}
+
+/// A workflow the runs endpoint takes by name in its path: a numeric id or a
+/// file name. A display name needs a lookup, so `gh` resolves that one itself.
+fn workflow_file(name: &str) -> bool {
+    let plain = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    plain && (name.bytes().all(|byte| byte.is_ascii_digit()) || name.ends_with(".yml") || name.ends_with(".yaml"))
 }
 
 fn run_one(watch: bool, args: &[&str]) -> Option<Plan> {
-    let (mut id, mut repo) = (None, None);
+    let (mut id, mut repo, mut exit_status) = (None, None, false);
     let mut it = args.iter().copied();
     while let Some(arg) = it.next() {
         let (name, inline) = flag(arg);
@@ -223,7 +252,8 @@ fn run_one(watch: bool, args: &[&str]) -> Option<Plan> {
             "--json" | "-q" | "--jq" | "-t" | "--template" if !watch => {
                 value()?;
             }
-            "--exit-status" | "--compact" if watch => {}
+            "--exit-status" if watch || inline.is_none() => exit_status = true,
+            "--compact" if watch => {}
             "-i" | "--interval" if watch => {
                 value()?;
             }
@@ -233,7 +263,7 @@ fn run_one(watch: bool, args: &[&str]) -> Option<Plan> {
     }
     let repo = repo_path(repo)?;
     let probe = vec!["api".to_string(), "-X".into(), "GET".into(), format!("repos/{}/actions/runs/{}", repo.0, id?)];
-    Some(if watch { Plan::Watch { probe, repo: repo.1 } } else { Plan::Run { probe, repo: repo.1 } })
+    Some(if watch { Plan::Watch { probe, repo: repo.1 } } else { Plan::Run { probe, repo: repo.1, exit_status } })
 }
 
 /// The `repos/...` path segment: the named `OWNER/REPO`, or gh's own

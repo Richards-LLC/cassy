@@ -2371,7 +2371,7 @@ mod tests {
             HookDrain::Unseen, 10, 10000).unwrap().rows.is_empty());
         let digest = queue.surface_for_recipient_within_budget("merge-worker", Some("sess-merge-notices"),
             HookDrain::NoticeDigest, 10, 0).unwrap().rows;
-        assert!(digest.is_empty());
+        assert_eq!(digest.iter().map(|row| row.id).collect::<Vec<_>>(), vec![parked, closed]);
         let named = queue.poll_named_for_recipient("merge-worker", Some("sess-merge-notices"), &[parked, closed]).unwrap();
         assert_eq!(named.iter().map(|row| row.id).collect::<Vec<_>>(), vec![parked, closed]);
         let parked_notice = named.iter().find(|row| row.id == parked).unwrap();

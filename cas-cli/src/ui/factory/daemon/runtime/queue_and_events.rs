@@ -5966,7 +5966,10 @@ impl FactoryDaemon {
         escalate: bool,
     ) -> bool {
         let self_reminder = self_addressed_reminder(queued);
-        let supervisor_recipient = pane_target.eq_ignore_ascii_case(self.app.supervisor_name());
+        // cas-757f: the supervisor and director aliases are not workers.
+        let supervisor_recipient = [self.app.supervisor_name(), "supervisor", super::teams::DIRECTOR_AGENT_NAME]
+            .iter()
+            .any(|name| pane_target.eq_ignore_ascii_case(name));
         let silent = !self_reminder
             && !supervisor_recipient
             && escalate
@@ -16961,9 +16964,12 @@ mod tests {
             "the reused worker must receive only this session's live row"
         );
         assert!(selected.iter().all(|row| row.id != ancient));
-        assert_eq!(selected.len(), 2, "live worker row plus sender notice");
-        let notice = selected
-            .iter()
+        // cas-757f: the quarantine notice is inbox-only, so nothing selects it.
+        assert_eq!(selected.len(), 1, "only the live worker row is selected");
+        let notice = queue
+            .poll_unseen_for_recipient("supervisor", None, 10)
+            .unwrap()
+            .into_iter()
             .find(|row| row.source == "delivery-watchdog")
             .expect("stale quarantine notifies the supervisor sender");
         assert_eq!(notice.target, "supervisor");

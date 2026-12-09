@@ -4,7 +4,7 @@
 
 ### Fixed — Factory
 
-- **Identical daemon health snapshots skip disk rewrites** — Loop and peer-mailbox writers retain the last successfully written bytes and skip unchanged atomic replacements. Freshness timestamps and retry deadlines remain part of each snapshot.
+- **Unchanged daemon health refreshes on a ten-second cadence** — Loop and peer-mailbox writers report state changes immediately and otherwise refresh periodically. Freshness timestamps, latency metrics and retry deadlines remain in each written snapshot.
 
 - **An unattended factory follows a corrected project pin** — Identity rechecks continue without attached viewers, while git queries for panels remain viewer-gated.
 

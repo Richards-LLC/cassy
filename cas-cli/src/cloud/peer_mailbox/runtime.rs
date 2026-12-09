@@ -2,8 +2,9 @@
 use super::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use crate::factory_daemon_health::HealthWriteCadence;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct MailboxHealth {
     written_at: chrono::DateTime<chrono::Utc>,
     receiving: bool,
@@ -72,14 +73,14 @@ pub struct PeerMailboxRuntime {
     cas_dir: PathBuf,
     factory_session: String,
     consumer_id: String,
-    last_written_health: std::sync::Mutex<Option<Vec<u8>>>,
+    health_cadence: std::sync::Mutex<HealthWriteCadence<MailboxHealth>>,
 }
 
 impl PeerMailboxRuntime {
     /// Always returns a runtime; unavailable prerequisites are a retry state.
     pub fn start(cas_dir: &Path, factory_session: &str) -> Option<Self> {
         let runtime = Self {
-            last_written_health: std::sync::Mutex::new(None),
+            health_cadence: std::sync::Mutex::new(HealthWriteCadence::default()),
             cas_dir: cas_dir.to_path_buf(),
             factory_session: factory_session.to_string(),
             consumer_id: format!(
@@ -117,18 +118,18 @@ impl PeerMailboxRuntime {
     }
 
     fn persist_health(&self, health: &MailboxHealth) -> anyhow::Result<()> {
-        let bytes = serde_json::to_vec(health)?;
-        let mut last_written = self.last_written_health.lock()
+        let mut key = health.clone();
+        key.written_at = chrono::DateTime::UNIX_EPOCH;
+        let mut cadence = self.health_cadence.lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if last_written.as_ref() == Some(&bytes) {
-            return Ok(());
-        }
-        let path = health_path(&self.cas_dir, &self.factory_session);
-        std::fs::create_dir_all(path.parent().expect("health path has parent"))?;
-        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, &path)?;
-        *last_written = Some(bytes);
+        cadence.write_if_due(key, Instant::now(), || {
+            let bytes = serde_json::to_vec(health).map_err(std::io::Error::other)?;
+            let path = health_path(&self.cas_dir, &self.factory_session);
+            std::fs::create_dir_all(path.parent().expect("health path has parent"))?;
+            let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+            std::fs::write(&tmp, &bytes)?;
+            std::fs::rename(&tmp, &path)
+        })?;
         Ok(())
     }
 
@@ -314,7 +315,8 @@ impl PeerMailboxPoller {
         }
         if self.task.is_none() && now >= self.next_poll {
             let runtime = std::sync::Arc::clone(&self.runtime);
-            self.task = Some(tokio::task::spawn_blocking(move || runtime.tick_blocking()));
+            // The poller publishes once, after adding its retry/backoff deadline.
+            self.task = Some(tokio::task::spawn_blocking(move || runtime.tick_inner()));
         }
         None
     }
@@ -405,25 +407,6 @@ mod rate_limit_tests {
 #[cfg(test)]
 mod bounded_health_tests {
     use super::*;
-
-    #[test]
-    fn unchanged_mailbox_health_skips_atomic_write_and_failed_changes_retry() {
-        let env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let runtime = PeerMailboxRuntime::start(env.home(), "cached-health").unwrap();
-        let path = health_path(env.home(), "cached-health");
-        let mut health: MailboxHealth = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let original = std::fs::read(&path).unwrap();
-        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-        std::fs::create_dir(&tmp).unwrap();
-        runtime.persist_health(&health).unwrap();
-        health.cause = "changed failure".into();
-        assert!(runtime.persist_health(&health).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        std::fs::remove_dir(&tmp).unwrap();
-        runtime.persist_health(&health).unwrap();
-        let saved: MailboxHealth = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(saved.cause, "changed failure");
-    }
 
     #[test]
     fn cas_4ac8_persisted_huge_cooldown_cannot_keep_dead_daemon_fresh() {

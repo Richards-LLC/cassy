@@ -40,7 +40,7 @@ use chrono::{DateTime, Utc};
 use crate::factory_daemon_health::{
     DaemonLoopStatus, JobLaneHealth, LANE_HEARTBEAT_MS, LANE_WEDGE_MS, LOOP_WEDGED_SECS, LaneWedge,
     RunningJobHealth, SLOW_RING_CAP, SLOW_STATUS_SECS, SlowStepEvent, WATCHDOG_INTERVAL_SECS,
-    pending_reset, status_path, write_status_if_changed,
+    HealthWriteCadence, pending_reset, status_path, write_status_if_due,
 };
 
 /// A helper must have run at least this long before a restart may kill it.
@@ -1217,7 +1217,7 @@ fn spawn_watchdog_with_exit(
             let mut frame_stats = FrameStats::default();
             let mut shutdown_seen: Option<Instant> = None;
             let mut last_wedge_report: Option<Instant> = None;
-            let mut last_written_status = None;
+            let mut status_cadence = HealthWriteCadence::default();
             loop {
                 let wedge = progress.check_wedge();
                 let loop_wedge = wedge.as_ref().filter(|wedge| wedge.lane != Lane::Jobs);
@@ -1305,7 +1305,7 @@ fn spawn_watchdog_with_exit(
                     status.frame_bytes_p50 = frame_stats.bytes_p50;
                     status.frame_window_ms = frame_stats.window_ms;
                     status.frames_per_s = frame_stats.per_second();
-                    if let Err(error) = write_status_if_changed(&cas_dir, &status, &mut last_written_status) {
+                    if let Err(error) = write_status_if_due(&cas_dir, &status, &mut status_cadence, progress.clock.now()) {
                         tracing::debug!(%error, "cas-73b5: could not write the daemon loop status");
                     }
                 }
@@ -1323,6 +1323,52 @@ fn spawn_watchdog_with_exit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn health_cadence_refreshes_clocks_at_ten_seconds_and_state_changes_immediately() {
+        use crate::factory_daemon_health::{PhaseLatency, read_status};
+
+        let dir = tempfile::tempdir().unwrap();
+        let clock = FakeClock::new();
+        let progress = LoopProgress::with_clock(LoopClock::Fake(Arc::clone(&clock)));
+        let mut status = progress.status(4242, "health-cadence", Utc::now());
+        let mut cadence = HealthWriteCadence::default();
+        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        let initial = read_status(dir.path(), &status.session).unwrap();
+
+        clock.advance(Duration::from_secs(9));
+        status.written_at += chrono::Duration::seconds(9);
+        status.last_pass_at = status.written_at;
+        status.passes += 100;
+        status.phase_latency.insert("idle".into(), PhaseLatency { entries: 100, max_ms: 2, over_100ms: 0 });
+        status.frame_window_ms += 9000;
+        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        assert_eq!(read_status(dir.path(), &status.session), Some(initial));
+
+        clock.advance(Duration::from_secs(1));
+        status.written_at += chrono::Duration::seconds(1);
+        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "fresh clocks and metrics reach disk at 10s");
+
+        let tmp = status_path(dir.path(), &status.session)
+            .with_extension(format!("tmp.{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        status.pending_spawns = 1;
+        assert!(write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).is_err(), "queue changes write immediately");
+        std::fs::remove_dir(&tmp).unwrap();
+        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "failed writes remain retryable");
+
+        status.wedge = Some(LaneWedge {
+            lane: "read".into(), step: "blocked".into(), duration_ms: 1000,
+            detected_at: status.written_at, wchan: None,
+        });
+        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        assert_eq!(read_status(dir.path(), &status.session), Some(status.clone()), "wedges write immediately");
+        status.wedge = None;
+        write_status_if_due(dir.path(), &status, &mut cadence, clock.now()).unwrap();
+        assert_eq!(read_status(dir.path(), &status.session), Some(status), "recovery writes immediately");
+    }
 
     struct LogBuffer(Arc<Mutex<Vec<u8>>>);
 

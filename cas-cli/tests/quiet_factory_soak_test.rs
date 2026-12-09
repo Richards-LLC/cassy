@@ -107,6 +107,56 @@ fn records(log: &Path, from: usize) -> Vec<String> {
         .collect()
 }
 
+/// Legacy Rust symbol to a readable path without the hash.
+fn demangle(symbol: &str) -> String {
+    let Some(mut rest) = symbol.strip_prefix("_ZN") else { return symbol.to_owned() };
+    let mut parts = Vec::new();
+    while let Some(digits) = rest.find(|c: char| !c.is_ascii_digit()).filter(|n| *n > 0) {
+        let n: usize = rest[..digits].parse().unwrap();
+        if rest.len() < digits + n { break; }
+        let part = &rest[digits..digits + n];
+        rest = &rest[digits + n..];
+        if part.starts_with('h') && part.len() == 17 { continue; }
+        parts.push(part.replace("$LT$", "<").replace("$GT$", ">").replace("$u20$", " ").replace("..", "::").replace("$C$", ","));
+    }
+    parts.join("::")
+}
+
+/// Count syscalls by kind, path and the innermost Cassy frames.
+fn diag_stacks(text: &str) -> String {
+    let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+    let mut current: Option<(String, Vec<String>)> = None;
+    let flush = |current: &mut Option<(String, Vec<String>)>, counts: &mut BTreeMap<String, u64>| {
+        if let Some((head, frames)) = current.take() {
+            *counts.entry(format!("{head}\n        {}", frames.join("\n        "))).or_default() += 1;
+        }
+    };
+    for line in text.lines() {
+        if let Some(frame) = line.trim_start().strip_prefix("> ") {
+            if let Some((_, frames)) = current.as_mut()
+                && frames.len() < 8
+                && let Some(symbol) = frame.split_once('(').and_then(|(_, rest)| rest.split_once('+').map(|(sym, _)| sym))
+            {
+                let name = demangle(symbol);
+                if name.contains("cas") && !name.starts_with("std::") && !name.starts_with("core::") {
+                    frames.push(name);
+                }
+            }
+            continue;
+        }
+        flush(&mut current, &mut counts);
+        let call = line.split_once(' ').map_or(line, |(_, rest)| rest);
+        let kind = call.split('(').next().unwrap_or_default().to_owned();
+        let file = if kind == "openat" { call.split('"').nth(1) } else { call.split_once('<').and_then(|(_, r)| r.split('>').next()) }.unwrap_or("?");
+        let file = Path::new(file).file_name().map_or(file.to_owned(), |n| n.to_string_lossy().into_owned());
+        current = Some((format!("{kind} {file}"), Vec::new()));
+    }
+    flush(&mut current, &mut counts);
+    let mut items: Vec<_> = counts.into_iter().collect();
+    items.sort_by(|a, b| b.1.cmp(&a.1));
+    items.into_iter().take(25).map(|(stack, count)| format!("{count:>6}  {stack}\n")).collect()
+}
+
 fn len(path: &Path) -> usize {
     fs::metadata(path).map_or(0, |meta| meta.len() as usize)
 }
@@ -372,8 +422,16 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let key = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
     let credential = pair(&hub_root, &key);
 
+    let traced_paths = [alpha.join(".cas/cas.db-wal"), alpha.join(".cas/config.toml"), alpha.join(".cas/cas.db")];
+    let strace_k = Command::new("strace").args(["-k", "-qq", "-e", "trace=none", "true"]).status().is_ok_and(|s| s.success());
+    eprintln!("DIAG strace -k available: {strace_k}");
     let command = |args: &[&str]| {
-        let mut command = Command::new(cas::test_paths::cas_binary());
+        let mut command = Command::new("strace");
+        command.args(["-f", "-y", "-qq", "-o"]).arg(tools.join(format!("strace-{}.log", args[0])));
+        if strace_k { command.arg("-k"); }
+        command.args(["-e", "trace=openat,write,pwrite64,pwritev,writev,fsync,fdatasync"]);
+        for path in &traced_paths { command.arg("-P").arg(path); }
+        command.arg(cas::test_paths::cas_binary());
         command
             .env_clear()
             .env("HOME", &home)
@@ -405,7 +463,7 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let paths = HubRuntimePaths::new(&hub_root);
     let deadline = Instant::now() + Duration::from_secs(60);
     let port = loop {
-        if let Ok(record) = paths.read_process_record() && record.pid == hub_pid && record.port != 0 {
+        if let Ok(record) = paths.read_process_record() && record.port != 0 {
             break record.port;
         }
         assert!(Instant::now() < deadline, "hub never published its port\n{}", logs());
@@ -461,6 +519,7 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let cpu_before = tree_cpu(&[hub_pid, daemon_pid]);
     let databases: Vec<PathBuf> = projects.iter().map(|project| project.join(".cas/cas.db")).chain([home.join(".cas/cas.db")]).collect();
     let rows_before: Vec<_> = databases.iter().map(|db| db_rows(db)).collect();
+    let trace_from: HashMap<&str, usize> = ["hub", "factory"].iter().map(|name| (*name, len(&tools.join(format!("strace-{name}.log"))))).collect();
     counting.store(true, Ordering::SeqCst);
     let started = Instant::now();
     std::thread::sleep(WINDOW);
@@ -470,6 +529,12 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     let changed_rows: Vec<_> = databases.iter().zip(&rows_before)
         .flat_map(|(db, before)| db_changes(before, &db_rows(db)).into_iter().map(move |(table, changed)| (format!("{} {table}", db.display()), changed)))
         .collect();
+    let trace_report: String = ["hub", "factory"].iter().map(|name| {
+        let path = tools.join(format!("strace-{name}.log"));
+        let text = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()[trace_from.get(name).copied().unwrap_or(0)..]).into_owned();
+        format!("DIAG stacks for {name}:\n{}", diag_stacks(&text))
+    }).collect();
+    eprintln!("{trace_report}");
     let spawns = records(&spawn_log, spawn_from);
     let gh_calls = records(&gh_log, gh_from);
     stop.store(true, Ordering::SeqCst);

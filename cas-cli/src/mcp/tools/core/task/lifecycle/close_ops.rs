@@ -38474,7 +38474,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         assert!(message.contains("`export const keep = 1;`"), "{message}");
     }
 
-    /// cas-0424 fixture, the cas-5459 shape: a lane rewrites `merge.rs` in two
+    /// cas-0424 fixture, the cas-5459 shape: a lane rewrites `merge.txt` in two
     /// task commits (the second takes the first's replaced line back to its
     /// base text), then syncs `main`, whose own commit also touched the file,
     /// so a sync merge changed the path. Returns the repo on `main` and the
@@ -38483,22 +38483,22 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         let dir = init_factory_repo("worker");
         let p = dir.path();
         let edit = |changes: &[(&str, &str)], message: &str| {
-            let mut text = std::fs::read_to_string(p.join("merge.rs")).unwrap();
+            let mut text = std::fs::read_to_string(p.join("merge.txt")).unwrap();
             for (from, to) in changes {
-                assert!(text.contains(from), "{from:?} missing from merge.rs");
+                assert!(text.contains(from), "{from:?} missing from merge.txt");
                 text = text.replacen(from, to, 1);
             }
-            std::fs::write(p.join("merge.rs"), text).unwrap();
+            std::fs::write(p.join("merge.txt"), text).unwrap();
             git(p, &["commit", "-q", "-a", "-m", message]);
         };
         git(p, &["checkout", "-q", "main"]);
         std::fs::write(
-            p.join("merge.rs"),
+            p.join("merge.txt"),
             "struct Receipt {\n    kind: Kind,\n}\n\nfn finish() {\n    if interrupted {\n        result = interrupted();\n    } else if let Some(q) = &queued\n        && record(root, q)\n    {\n        result = Ok(answer(q));\n    }\n    done();\n}\n\nfn tail() {\n    end();\n}\n",
         )
         .unwrap();
-        git(p, &["add", "merge.rs"]);
-        git(p, &["commit", "-q", "-m", "seed merge.rs"]);
+        git(p, &["add", "merge.txt"]);
+        git(p, &["commit", "-q", "-m", "seed merge.txt"]);
         git(p, &["checkout", "-q", "-B", "factory/worker", "main"]);
         edit(
             &[
@@ -38532,8 +38532,8 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         let (dir, anchor) = lane_rewrote_file_then_synced_main();
         let p = dir.path();
         std::fs::write(
-            p.join("merge.rs"),
-            std::fs::read_to_string(p.join("merge.rs"))
+            p.join("merge.txt"),
+            std::fs::read_to_string(p.join("merge.txt"))
                 .unwrap()
                 .replacen("        result = Ok(answer(q));\n", "        result = Ok(answer(q));\n        notify(q);\n", 1),
         )
@@ -38557,8 +38557,8 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
         let p = dir.path();
         git(p, &["merge", "-q", "--no-ff", "factory/worker", "-m", "Merge branch 'factory/worker'"]);
         std::fs::write(
-            p.join("merge.rs"),
-            std::fs::read_to_string(p.join("merge.rs"))
+            p.join("merge.txt"),
+            std::fs::read_to_string(p.join("merge.txt"))
                 .unwrap()
                 .replacen("    let held = queued.is_some();\n", "", 1),
         )
@@ -38573,7 +38573,7 @@ exec "$CAS_AF3B_REAL_GIT" "$@"
             panic!("a delivered hunk the target reverted must still be rejected");
         };
         assert!(message.contains("DELIVERY CONTENT DROPPED"), "{message}");
-        assert!(message.contains("merge.rs"), "{message}");
+        assert!(message.contains("merge.txt"), "{message}");
     }
 
     /// A target-sync merge with no task-attributed content must remain

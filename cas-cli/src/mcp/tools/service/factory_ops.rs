@@ -5357,6 +5357,8 @@ impl CasService {
             Ok(live) => format!("\nWorker capacity: {}", live.render(&config)),
             Err(error) => format!("\nWorker capacity unavailable: {error}"),
         });
+        // cas-2c0b8: who spends the shared GitHub quota.
+        binary_versions.push_str(&format!("\n{}", crate::gh_budget::worker_status_line()));
         match cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&self.inner.cas_root) {
             Ok(queues) => for worker in &scoped_workers {
                 if let Some(session) = worker.factory_session.as_deref() {

@@ -716,6 +716,15 @@ fn handle_pre_tool_use_checked(
         return Ok(denial);
     }
 
+    // cas-2c0b8: a `gh` CI poll spends the shared quota on every pass; the
+    // daemon's watcher answers a `ci_completed` reminder instead.
+    // gate[H-58 pre-tool]: GitHub CI polling loop
+    if let Some(reason) = super::wait_loop::gh_poll_warning(input)
+        && let Some(denial) = refuse(input, cas_root, crate::gates::tag("H-58", reason), warnings)
+    {
+        return Ok(denial);
+    }
+
     // cas-1cc5c: a long remote run with no remote bound, or a stdin script that
     // spawns worker processes, leaves an orphan on the remote host.
     if let Some(reason) = remote_run::denial(input)

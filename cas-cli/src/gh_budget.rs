@@ -32,6 +32,8 @@ const BACKGROUND_BURST: u64 = 30;
 const BACKGROUND_NEXT: &str = "gh-background.next";
 const BACKGROUND_REFUSAL: &str = "GitHub background polling budget";
 const TEMPFAIL_EXIT: i32 = 75;
+/// The ledger outcome of a conditional read GitHub answered 304.
+const NOT_MODIFIED: &str = "304";
 
 /// The machine's `~/.cas`: the token, and so the limit, is per user.
 fn cas_home() -> Option<PathBuf> {
@@ -97,7 +99,18 @@ pub(crate) struct GhCall {
     class: String,
     started: Instant,
     background: bool,
+    agent: String,
     program: PathBuf,
+}
+
+/// Who spends a call (cas-2c0b8): the agent this process serves, else the
+/// daemon's standing polls, else a CLI run.
+fn agent(background: bool) -> String {
+    match std::env::var("CAS_AGENT_NAME").ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty()) {
+        Some(name) => name,
+        None if background => "daemon".into(),
+        None => "cli".into(),
+    }
 }
 
 impl GhCall {
@@ -115,11 +128,13 @@ impl GhCall {
             return None;
         }
         let file = caller.file().rsplit_once("src/").map_or(caller.file(), |(_, file)| file);
+        let background = BACKGROUND.with(std::cell::Cell::get);
         Some(Self {
             caller: format!("{file}:{}", caller.line()),
             class: endpoint_class(&command.get_args().collect::<Vec<_>>()),
             started: Instant::now(),
-            background: BACKGROUND.with(std::cell::Cell::get),
+            background,
+            agent: agent(background),
             program: program.to_path_buf(),
         })
     }
@@ -145,7 +160,7 @@ impl GhCall {
         } else {
             return None;
         };
-        record_line(&self.caller, &self.class, 0, outcome);
+        record_line(&self.agent, &self.caller, &self.class, 0, outcome);
         Some(failed_output(message))
     }
 
@@ -160,10 +175,12 @@ impl GhCall {
                 "rate-limited".to_string()
             }
             (Ok(output), None) if output.status.success() => "ok".to_string(),
+            // GitHub does not count a 304 against the quota (cas-2c0b8).
+            (Ok(output), None) if String::from_utf8_lossy(&output.stderr).trim() == "gh: HTTP 304" => NOT_MODIFIED.to_string(),
             (Ok(output), None) => format!("exit {}", output.status.code().unwrap_or(-1)),
             (Err(_), None) => "error".to_string(),
         };
-        record_line(&self.caller, &self.class, ms, &outcome);
+        record_line(&self.agent, &self.caller, &self.class, ms, &outcome);
         match limit {
             Some(_) => Ok(failed_output(refusal(backoff_remaining().unwrap_or(BACKOFF)))),
             None => result,
@@ -388,6 +405,80 @@ pub(crate) fn shared_read_by<E>(
     Ok(bytes)
 }
 
+/// A conditional GitHub read's answer (cas-2c0b8).
+pub(crate) enum Conditional {
+    Modified { body: Vec<u8>, etag: Option<String> },
+    /// 304: the stored answer is still current, at no quota cost.
+    NotModified,
+}
+
+/// [`shared_read_by`] whose refresh sends the stored answer's ETag as
+/// `If-None-Match` (cas-2c0b8). GitHub answers an unchanged resource 304 and
+/// does not count it against the quota; the stored answer is then shared for
+/// another lifetime. `fetch` gets the ETag only when its answer is stored.
+pub(crate) fn conditional_read_by<E>(
+    key: &str,
+    ttl_for: impl Fn(&[u8]) -> Duration,
+    fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
+) -> Result<Vec<u8>, E> {
+    shared_read_by(key, ttl_for, || {
+        let stored = stored_with_etag(key);
+        match fetch(stored.as_ref().map(|(_, etag)| etag.as_str()))? {
+            Conditional::NotModified => Ok(stored.map(|(body, _)| body).unwrap_or_default()),
+            Conditional::Modified { body, etag } => {
+                // Under the read's lock, before the body lands: the tag names
+                // its body by hash, so a torn write is never sent.
+                if let Some(path) = etag_path(key) {
+                    let _ = match etag {
+                        Some(etag) => std::fs::write(path, format!("{:016x}\t{etag}", fnv(&body))),
+                        None => std::fs::remove_file(path),
+                    };
+                }
+                Ok(body)
+            }
+        }
+    })
+}
+
+fn etag_path(key: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        return None;
+    }
+    Some(cas_home()?.join("gh-cache").join(format!("{}.etag", cache_name(key))))
+}
+
+/// The stored answer and its ETag, when the tag names this body.
+fn stored_with_etag(key: &str) -> Option<(Vec<u8>, String)> {
+    let path = etag_path(key)?;
+    let tag = std::fs::read_to_string(&path).ok()?;
+    let (hash, etag) = tag.split_once('\t')?;
+    let body = std::fs::read(path.with_extension("json")).ok()?;
+    (hash == format!("{:016x}", fnv(&body))).then(|| (body, etag.to_string()))
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// `gh api --include` output split into its status, ETag and body. Output
+/// without a status line is all body.
+pub(crate) fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
+    if !stdout.starts_with(b"HTTP/") {
+        return (None, None, stdout);
+    }
+    let split = stdout.windows(4).position(|window| window == b"\r\n\r\n").map(|at| (at, at + 4))
+        .or_else(|| stdout.windows(2).position(|window| window == b"\n\n").map(|at| (at, at + 2)));
+    let (head, body) = split.map_or((stdout, &[][..]), |(end, start)| (&stdout[..end], &stdout[start..]));
+    let head = String::from_utf8_lossy(head);
+    let status = head.lines().next().and_then(|line| line.split_whitespace().nth(1)).and_then(|code| code.parse().ok());
+    let etag = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("etag").then(|| value.trim().to_string())
+    });
+    (status, etag, body)
+}
+
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
 pub(crate) fn remember(key: &str, bytes: &[u8]) {
@@ -601,7 +692,7 @@ fn log_path(date: chrono::NaiveDate) -> Option<PathBuf> {
     Some(cas_home()?.join("logs").join(format!("{LOG_PREFIX}{date}.tsv")))
 }
 
-fn record_line(caller: &str, class: &str, ms: u128, outcome: &str) {
+fn record_line(agent: &str, caller: &str, class: &str, ms: u128, outcome: &str) {
     let now = chrono::Utc::now();
     let Some(path) = log_path(now.date_naive()) else { return };
     let fresh = !path.exists();
@@ -612,7 +703,8 @@ fn record_line(caller: &str, class: &str, ms: u128, outcome: &str) {
         }
     }
     // One short O_APPEND write per call keeps concurrent writers' lines whole.
-    let line = format!("{}\t{caller}\t{class}\t{ms}\t{outcome}\n", now.timestamp());
+    // The agent is the last field, so an older binary's lines still parse.
+    let line = format!("{}\t{caller}\t{class}\t{ms}\t{outcome}\t{agent}\n", now.timestamp());
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = file.write_all(line.as_bytes());
     }
@@ -638,21 +730,30 @@ pub(crate) struct Usage {
     pub total: usize,
     pub graphql: usize,
     pub refused: usize,
+    /// 304 answers to conditional reads, which cost no quota (cas-2c0b8).
+    pub not_modified: usize,
     pub top: Vec<(String, String, usize)>,
+    /// Calls by agent, most first (cas-2c0b8).
+    pub agents: Vec<(String, usize)>,
 }
 
 pub(crate) fn usage(window: Duration, top: usize) -> Usage {
     let now = chrono::Utc::now();
     let since = now.timestamp() - window.as_secs() as i64;
     let mut counts = std::collections::BTreeMap::<(String, String), usize>::new();
-    let (mut total, mut graphql, mut refused) = (0, 0, 0);
+    let mut agents = std::collections::BTreeMap::<String, usize>::new();
+    let (mut total, mut graphql, mut refused, mut not_modified) = (0, 0, 0, 0);
     for date in [now.date_naive() - chrono::Duration::days(1), now.date_naive()] {
         let Some(text) = log_path(date).and_then(|path| std::fs::read_to_string(path).ok()) else {
             continue;
         };
         for line in text.lines() {
             let fields: Vec<&str> = line.split('\t').collect();
-            let [at, caller, class, _, outcome] = fields.as_slice() else { continue };
+            let (at, caller, class, outcome, agent) = match fields.as_slice() {
+                [at, caller, class, _, outcome] => (at, caller, class, outcome, "unknown"),
+                [at, caller, class, _, outcome, agent] => (at, caller, class, outcome, *agent),
+                _ => continue,
+            };
             if at.parse::<i64>().map_or(true, |at| at < since) {
                 continue;
             }
@@ -660,6 +761,11 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
                 refused += 1;
                 continue;
             }
+            if *outcome == NOT_MODIFIED {
+                not_modified += 1;
+                continue;
+            }
+            *agents.entry(agent.to_string()).or_default() += 1;
             total += 1;
             if graphql_class(class) {
                 graphql += 1;
@@ -670,7 +776,28 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
     let mut ranked: Vec<_> = counts.into_iter().map(|((caller, class), n)| (caller, class, n)).collect();
     ranked.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     ranked.truncate(top);
-    Usage { total, graphql, refused, top: ranked }
+    let mut agents: Vec<_> = agents.into_iter().collect();
+    agents.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Usage { total, graphql, refused, not_modified, top: ranked, agents }
+}
+
+/// Calls by agent, most first, for `worker_status` and `cas doctor`
+/// (cas-2c0b8). A `gh` an agent's shell runs directly is not Cassy's and is
+/// not counted.
+pub(crate) fn by_agent(usage: &Usage) -> String {
+    let shown: Vec<String> = usage.agents.iter().take(8).map(|(agent, n)| format!("{agent} {n}")).collect();
+    format!("by agent: {}", if shown.is_empty() { "none".to_string() } else { shown.join(", ") })
+}
+
+/// `worker_status`'s line: the last hour's Cassy GitHub calls by agent.
+pub(crate) fn worker_status_line() -> String {
+    let usage = usage(Duration::from_secs(3600), 0);
+    format!(
+        "GitHub API, last hour on this machine: {} calls, {} free 304s; {}",
+        usage.total,
+        usage.not_modified,
+        by_agent(&usage)
+    )
 }
 
 /// `cas doctor`'s line: last hour's calls, GraphQL share and top callers,
@@ -679,8 +806,11 @@ pub(crate) fn doctor_summary() -> (bool, String) {
     let usage = usage(Duration::from_secs(3600), 5);
     let backoff = backoff_remaining();
     let mut message = format!(
-        "last hour on this machine: {} gh calls ({} GraphQL), {} deferred locally",
-        usage.total, usage.graphql, usage.refused
+        "last hour on this machine: {} gh calls ({} GraphQL), {} free 304s, {} deferred locally",
+        usage.total,
+        usage.graphql,
+        usage.not_modified,
+        usage.refused,
     );
     if let Some(remaining) = backoff {
         message.push_str(&format!("; rate-limit backoff active for {}s", remaining.as_secs()));
@@ -697,6 +827,7 @@ pub(crate) fn doctor_summary() -> (bool, String) {
             crate::cli::release_report::eastern_time(reset)
         ));
     }
+    message.push_str(&format!("\n  {}", by_agent(&usage)));
     for (caller, class, n) in &usage.top {
         message.push_str(&format!("\n  {n:>5}  {class}  ({caller})"));
     }
@@ -742,13 +873,14 @@ pub(crate) fn ci_watch_dry_run(cas_dir: &Path, session: &str, minutes: u64) -> a
     let usage = usage(started.elapsed() + Duration::from_secs(1), 10);
     let hours = started.elapsed().as_secs_f64() / 3600.0;
     let mut report = format!(
-        "{polls} polls over {:.1} min, {} branches watched: {} gh calls ({:.0}/h), {} GraphQL ({:.0}/h), {} deferred locally",
+        "{polls} polls over {:.1} min, {} branches watched: {} gh calls ({:.0}/h), {} GraphQL ({:.0}/h), {} free 304s, {} deferred locally",
         started.elapsed().as_secs_f64() / 60.0,
         watched.len(),
         usage.total,
         usage.total as f64 / hours,
         usage.graphql,
         usage.graphql as f64 / hours,
+        usage.not_modified,
         usage.refused
     );
     for (caller, class, n) in &usage.top {

@@ -571,9 +571,9 @@ impl GitOperations {
         }
     }
 
-    /// Detect the repository root from a path. A hook process remembers the
-    /// answer per directory ([`crate::git_memo`]); a timeout or missing git is
-    /// never remembered.
+    /// Detect the repository root from a path. Hooks remember it until exit;
+    /// long-lived services refresh it every minute ([`crate::git_memo`]).
+    /// A timeout or missing git is never remembered.
     pub fn detect_repo_root(from: &Path) -> Result<PathBuf> {
         use crate::git_memo::{self, Probe};
         if let Some(known) = git_memo::get(Probe::Toplevel, from) {

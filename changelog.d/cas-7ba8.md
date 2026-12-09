@@ -8,4 +8,4 @@
 
 ### Fixed — Cloud
 
-- **Origin changes in included and global git config stay visible** — Removed the long-lived origin URL cache, whose stamp covered only the repository's own git config. Long-lived processes read origin URLs fresh through git so included and global configuration changes take effect.
+- **Idle services refresh git identity once a minute** — Removed the origin URL cache whose stamp covered only the repository's own git config. The shared git probe memo now retains origin and toplevel answers for at most 60 seconds in the hub, factory and MCP server, then asks git again so included and global configuration changes take effect. Short-lived hooks retain their existing process-lifetime memo. CI before this correction measured 113 spawns and 1039 file opens per idle minute.

@@ -591,7 +591,8 @@ pub fn derive_canonical_id_from_git_remote(cas_root: &Path) -> Option<String> {
 
 /// Read the configured `origin` URL, whether or not it is one of the
 /// host/owner/repository forms Cassy can use as a cloud identity. A hook
-/// process asks this once per project ([`crate::git_memo`]).
+/// process asks this once per project; long-lived services refresh it every
+/// minute ([`crate::git_memo`]).
 pub fn git_origin_url(cas_root: &Path) -> Option<String> {
     use crate::git_memo::{self, Probe};
 

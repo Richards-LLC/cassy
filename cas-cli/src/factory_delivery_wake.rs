@@ -388,8 +388,9 @@ fn retired_target(root: &Path, project: &Path, task: &Task, target: &str) -> Opt
         .then_some((trunk, "is a release train already landed on the trunk"))
 }
 
-/// The session supervisor's server-internal identity, with a daemon so a
-/// dispatched verifier is Cassy's automatic one.
+/// An agent's server-internal identity (the session supervisor's, or the
+/// worker whose push is followed), with a daemon so a dispatched verifier is
+/// Cassy's automatic one.
 fn reconcile_core(root: &Path, supervisor: &Agent) -> Result<crate::mcp::CasCore> {
     let daemon = crate::mcp::daemon::EmbeddedDaemon::new(crate::mcp::daemon::EmbeddedDaemonConfig {
         cas_root: root.to_path_buf(),
@@ -400,6 +401,111 @@ fn reconcile_core(root: &Path, supervisor: &Agent) -> Result<crate::mcp::CasCore
     core.bind_agent_identity(supervisor.id.clone(), crate::mcp::AgentIdentitySource::ServerInternal)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     Ok(core)
+}
+
+/// The live supervisor the daemon pass of factory `session` acts for.
+fn session_supervisor(root: &Path, session: &str) -> Result<Option<Agent>> {
+    let agents = crate::store::open_agent_store(root)?;
+    Ok(crate::mcp::tools::service::orphan_recovery::live_session_supervisors(agents.as_ref(), session)
+        .into_iter().find_map(|id| agents.get(&id).ok().filter(|agent| agent.role == cas_types::AgentRole::Supervisor)))
+}
+
+/// A parked delivery of this project whose branch tip a worker can still move.
+fn parked_in_project(root: &Path, task: &Task, project_id: Option<&str>) -> bool {
+    task.task_type != cas_types::TaskType::Epic
+        && task.deliverables.green_merge_commit.is_none()
+        && crate::mcp::tools::core::task::task_owned_by_project(task, root, project_id)
+}
+
+/// The delivery's wake goes to its owner, so another session's supervisor
+/// leaves it to that session's own pass.
+fn owned_by(root: &Path, task: &Task, supervisor: &Agent) -> bool {
+    owner(root, task, &supervisor.id).ok().flatten().is_some_and(|owner| owner.id == supervisor.id)
+}
+
+/// cas-30c2: a worker's push to the branch of a parked delivery moves the
+/// delivery to that tip, so the supervisor hears of it from the daemon's pass
+/// rather than from a close retry nobody makes. The CI and containment watches
+/// follow the branch because the anchor does: advancing it re-arms them for
+/// the new tip and retires the old tip's.
+pub(crate) fn follow_parked_pushes(root: &Path, session: &str) -> Result<()> {
+    let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
+    let project_id = crate::cloud::resolve_canonical_id(root);
+    let tasks = crate::store::open_task_store_local(root)?;
+    let agents = crate::store::open_agent_store(root)?.list(None)?;
+    let mut core = None;
+    let mut writer = None;
+    for task in tasks.list(Some(TaskStatus::AwaitingMerge))? {
+        if !parked_in_project(root, &task, project_id.as_deref()) { continue }
+        let Ok((project, target)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
+        let Some((branch, tip)) = close_ops::parked_push::pushed_continuation(&project, &task) else { continue };
+        if !owned_by(root, &task, &supervisor) { continue }
+        // The push is the worker's act; the advance is made as the worker so
+        // its lifecycle wake reaches the supervisor.
+        let Some(worker) = task.assignee.as_deref().and_then(|assignee|
+            agents.iter().find(|agent| agent.id == assignee || agent.name == assignee)) else { continue };
+        let core = match &core {
+            Some(core) => core,
+            None => core.insert(reconcile_core(root, &supervisor)?),
+        };
+        let writer = match &writer {
+            Some(writer) => writer,
+            None => writer.insert(crate::store::open_task_store(root)?),
+        };
+        if reconcile_core(root, worker)?.follow_parked_push(core, &**writer, &task, &project, &target, &branch, &tip) {
+            tracing::info!(task_id = %task.id, %tip, "followed a push to a parked delivery");
+        }
+    }
+    Ok(())
+}
+
+/// Minutes a parked tip may sit green with no merge attempt before the
+/// supervisor is told.
+const GREEN_UNMERGED_MINUTES: i64 = 5;
+
+/// cas-30c2: wake the supervisor once for a parked delivery whose tip's lane CI
+/// went green more than [`GREEN_UNMERGED_MINUTES`] ago with no merge attempt
+/// since (no pre-merge review requested, no merge retry armed). `runs` is the
+/// poll's completed-run read, so this adds no GitHub request.
+pub(crate) fn wake_green_unmerged(root: &Path, session: &str, runs: &[ci_watch::CiRun]) -> Result<()> {
+    let Some(supervisor) = session_supervisor(root, session)? else { return Ok(()) };
+    let project_id = crate::cloud::resolve_canonical_id(root);
+    let tasks = crate::store::open_task_store_local(root)?;
+    let now = chrono::Utc::now();
+    for task in tasks.list(Some(TaskStatus::AwaitingMerge))? {
+        if !parked_in_project(root, &task, project_id.as_deref())
+            || task.deliverables.merge_conflicted || task.deliverables.delivery_pr_number.is_some()
+        {
+            continue;
+        }
+        let Ok((project, _)) = delivery_context(root, tasks.as_ref(), &task) else { continue };
+        let Some((branch, tip)) = close_ops::parked_push::published_tip(&project, &task)
+            .filter(|(_, tip)| task.deliverables.factory_branch_anchor.as_deref() == Some(tip.as_str()))
+        else { continue };
+        let Some(green_at) = runs.iter()
+            .filter(|run| run.name == "CI" && run.event == "push" && run.head_branch == branch && run.head_sha == tip)
+            .max_by_key(|run| (run.id, run.run_attempt))
+            .filter(|run| run.conclusion.as_deref() == Some("success"))
+            .and_then(|run| run.updated_at)
+        else { continue };
+        let waited = now.signed_duration_since(green_at);
+        if waited <= chrono::Duration::minutes(GREEN_UNMERGED_MINUTES) { continue }
+        let attempted = root.join("merge-ci-retries").join(format!("{}.json", task.id)).exists()
+            || cas_store::get_latest_verification_dispatch(root, &task.id)?
+                .is_some_and(|dispatch| dispatch.requested_at >= green_at);
+        if attempted || !owned_by(root, &task, &supervisor) { continue }
+        let prefix = crate::mcp::tools::core::guidance::supervisor_prefix();
+        crate::supervisor_notices::enqueue_once(
+            root, &crate::supervisor_notices::Recipient::agent(&supervisor), "green_unmerged_delivery",
+            &format!(
+                "Task {id}: lane CI has been green on {short} for {minutes} min and no merge was attempted. Merge it: {prefix}factory action=worktree_merge id={branch} task_id={id}.",
+                id = task.id, short = &tip[..tip.len().min(12)], minutes = waited.num_minutes(),
+            ),
+            &format!("{}:{tip}", task.id),
+            Some(json!({"task_id": task.id, "tip": tip, "branch": branch})),
+        )?;
+    }
+    Ok(())
 }
 
 /// A retried close has committed a new delivery boundary. Establish its

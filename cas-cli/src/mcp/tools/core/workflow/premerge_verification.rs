@@ -560,6 +560,29 @@ fn premerge_verification_refusal(message: impl std::fmt::Display) -> McpError {
     )
 }
 
+pub(crate) fn queued_dispatch(error: &McpError) -> Option<&str> {
+    let data = error.data.as_ref()?;
+    matches!(
+        data["reason"].as_str(),
+        Some(
+            "automatic_verifier_scheduled"
+                | "verifier_replacement_scheduled"
+                | "automatic_verifier_running"
+                | "manual_verifier_pending"
+        )
+    )
+    .then(|| data["dispatch_id"].as_str())?
+}
+
+fn queued_merge_marker(root: &Path, dispatch_id: &str) -> PathBuf {
+    root.join("verification-queued-merges").join(dispatch_id)
+}
+
+pub(crate) fn record_queued_merge(root: &Path, dispatch_id: &str) -> bool {
+    let marker = queued_merge_marker(root, dispatch_id);
+    marker.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok()) && std::fs::write(marker, b"").is_ok()
+}
+
 fn candidate_key(
     task: &str,
     repo: &Path,
@@ -1406,7 +1429,9 @@ impl CasCore {
         if task.is_terminal() {
             return Ok("\nThe delivery is already complete; its original approval is retained.".into());
         }
-        if status == VerificationStatus::Approved && automatic::owns(&self.cas_root, dispatch) {
+        if status == VerificationStatus::Approved
+            && (automatic::owns(&self.cas_root, dispatch) || queued_merge_marker(&self.cas_root, &dispatch.id).exists())
+        {
             return automatic::approved(self, dispatch).await;
         }
         let agents = self.open_agent_store()?;
@@ -1434,8 +1459,8 @@ impl CasCore {
         let class_gap = rejection.and_then(|_|
             crate::mcp::tools::core::task::repair_class::class_audit_gap(&self.cas_root, &task.id));
         let action = match (rejection, class_gap) {
-            (Some(_), Some(gap)) => format!("Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
-            (Some(_), None) => "Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),
+            (Some(_), Some(gap)) => format!("Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: {gap} Unrelated deliveries may continue."),
+            (Some(_), None) => "Queued merge dropped, not landed. Hold this unpublished delivery for the supervisor. Automatic repair is unavailable: the rejection has no blocking finding, the worker cannot be reached, or the repair round is exhausted. Unrelated deliveries may continue.".into(),
             (None, _) if status == VerificationStatus::Approved => "The existing task verifier approved the candidate. Retry this delivery's worktree_merge; an unchanged candidate reuses this verdict. Changed delivery code or review context requires a new review. No worker close retry is needed.".into(),
             _ => "This delivery remains unpublished. Resolve this verdict or return only this delivery for repair; unrelated deliveries may continue.".into(),
         };
@@ -1772,11 +1797,32 @@ impl CasCore {
                 }
                 // GH #2405: an expired hold names the supervisor's route; the
                 // retry already tried to reclaim it.
-                let route = if dispatch.deadline_at <= chrono::Utc::now() {
-                    format!(" {}", automatic::direct_verdict(dispatch))
-                } else {
+                let live = dispatch.deadline_at > chrono::Utc::now();
+                let route = if live {
                     String::new()
+                } else {
+                    format!(" {}", automatic::direct_verdict(dispatch))
                 };
+                if matches!(
+                    dispatch.state,
+                    cas_types::VerificationDispatchState::Pending | cas_types::VerificationDispatchState::Claimed
+                ) {
+                    let automatic_hold = dispatch.state == cas_types::VerificationDispatchState::Claimed
+                        && automatic::owns(&self.cas_root, dispatch);
+                    let (reason, holder) = if automatic_hold {
+                        ("automatic_verifier_running", "The automatic verifier is reviewing")
+                    } else {
+                        ("manual_verifier_pending", "A verifier holds")
+                    };
+                    let mut error = premerge_verification_refusal(format!(
+                        "task {}: merge held on verification dispatch {} ({:?}). {holder} this exact candidate. Approval continues the merge automatically; verdicts needing attention wake you. Do not spawn another verifier{}{route}",
+                        task.id, dispatch.id, dispatch.state, if route.is_empty() { "" } else { "." }
+                    ));
+                    error.data = Some(serde_json::json!({
+                        "reason": reason, "dispatch_id": dispatch.id,
+                    }));
+                    return Err(error);
+                }
                 return Err(premerge_verification_refusal(format!(
                     "task {}: merge held on verification dispatch {} ({:?}); finish this exact verdict before retrying the merge.{route}",
                     task.id, dispatch.id, dispatch.state
@@ -1889,10 +1935,13 @@ impl CasCore {
             return Err(error);
         }
         let mut error = fail(format!(
-            "task {}: merge held on verification dispatch {}.{batch_note} {}",
+            "task {}: merge held on verification dispatch {}.{batch_note} Approval continues the merge automatically; a rejection drops it and wakes you. {}",
             task.id, dispatch.id, automatic::direct_verdict(&dispatch)
         ));
-        error.data = batch_qa.map(|refusal| serde_json::json!({"production_batch_qa": refusal}));
+        error.data = Some(serde_json::json!({
+            "reason": "manual_verifier_pending", "dispatch_id": dispatch.id,
+            "production_batch_qa": batch_qa,
+        }));
         Err(error)
     }
 
@@ -4303,7 +4352,7 @@ pub(crate) mod tests {
         assert_eq!(pending["receipt_id"], data["receipt_id"]);
         let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(
             data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
-        assert_eq!(stored["state"], "held");
+        assert_eq!(stored["state"], "queued_on_verdict");
         assert_eq!(stored["mutation_outcome"], "NOT_COMMITTED");
         let hold = stored["result"]["error"]["message"].as_str().unwrap();
         assert!(crate::gates::codes_in(hold).contains(&"G-104"));
@@ -4313,6 +4362,47 @@ pub(crate) mod tests {
             && notice["context"]["receipt_id"] == data["receipt_id"]));
         assert!(directory.join("candidate.json").exists());
         assert_eq!(run(repo, &["rev-parse", "main"]), target);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn merge_held_on_the_daemon_verdict_is_queued_not_refused_cas_e5de() {
+        use crate::mcp::tools::service::CasService;
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        env.set("CAS_ROOT", &root);
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        core.set_agent_id_for_testing("merge-owner".into());
+        core.open_agent_store().unwrap().register(&cas_types::Agent::new_with_role(
+            "merge-owner".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
+        )).unwrap();
+        let service = CasService::new(core.clone(), #[cfg(feature = "mcp-proxy")] None);
+        let arguments = serde_json::json!({"action":"worktree_merge", "id":"factory/w", "task_id":"cas-e5de"});
+        let mut answers = Vec::new();
+        for reason in ["automatic_verifier_scheduled", "manual_verifier_pending"] {
+            let hold = async move {
+                let mut error = premerge_verification_refusal("task cas-e5de: merge held on verification dispatch vd-queued. Automatic verifier startup is scheduled.");
+                error.data = Some(serde_json::json!({"reason":reason, "dispatch_id":"vd-queued"}));
+                Err::<rmcp::model::CallToolResult, McpError>(error)
+            };
+            let answer = service.call_with_deadline_and_grace("factory", arguments.as_object(),
+                std::time::Duration::from_secs(5), std::time::Duration::ZERO, hold).await
+                .expect("a queued merge answers with a receipt, not a G-104 refusal");
+            service.tool_work.wait_idle().await;
+            answers.push(answer.structured_content.unwrap());
+        }
+        for data in &answers {
+            assert_eq!(data["state"], "queued_on_verdict", "{data}");
+            assert_eq!(data["mutation_outcome"], "NOT_COMMITTED");
+            assert_eq!(data["dispatch_id"], "vd-queued");
+            let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(
+                data["receipt_path"].as_str().unwrap()).unwrap()).unwrap();
+            assert_eq!(stored["state"], "queued_on_verdict");
+        }
+        assert!(queued_merge_marker(&root, "vd-queued").exists(), "the queued request is recorded so an approval lands it");
+        let rows = crate::store::open_supervisor_queue_store(&root).unwrap().poll("merge-owner", 10).unwrap();
+        assert!(rows.iter().all(|row| serde_json::from_str::<serde_json::Value>(&row.payload).unwrap()["kind"] != "merge_outcome"),
+            "the verdict, not the queueing, wakes the owner: {rows:?}");
     }
 
     #[test]

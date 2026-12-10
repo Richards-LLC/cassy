@@ -3807,6 +3807,51 @@ async fn test_clear_context_unconfirmed_reset_names_action_without_claiming_succ
 }
 
 #[tokio::test]
+async fn test_clear_context_reset_the_daemon_already_took_is_not_reported_withdrawn_cas_3254() {
+    let (guard, fixture) = clear_context_fixture("reset-taken", "claude", "0");
+    let env = FactoryTestEnv::with_agent_id_and_env("test-sup", Some(guard));
+    env.agent_store()
+        .register(&Agent::new("test-sup".into(), "supervisor".into()))
+        .unwrap();
+    env.agent_store().register(&fixture.worker).unwrap();
+    let queue = env.prompt_queue();
+    let worker = fixture.worker.name.clone();
+    let daemon = std::thread::spawn(move || {
+        for _ in 0..600 {
+            if let Some(row) = queue.peek_all(10).unwrap().first() {
+                return queue
+                    .claim_recipient_transport_token(row.id, &worker)
+                    .unwrap()
+                    .is_some();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    });
+    let mut req = factory_req("clear_context");
+    req.target = Some(fixture.worker.name.clone());
+    let error = env
+        .service
+        .factory_request(Parameters(req))
+        .await
+        .unwrap_err();
+    assert!(daemon.join().unwrap(), "the daemon claimed the queued reset");
+    assert!(
+        error.message.contains(cas::factory_context_reset::RESET_IN_FLIGHT),
+        "{}",
+        error.message
+    );
+    assert!(
+        !error.message.contains(cas::factory_context_reset::RESET_WITHDRAWN),
+        "{}",
+        error.message
+    );
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_ne!(rows[0].stage, cas_store::DeliveryStage::Suppressed);
+}
+
+#[tokio::test]
 async fn test_recycle_worker_refuses_dirty_worktree() {
     let _guard = EnvGuard::set(&[("CAS_FACTORY_SESSION", "session-recycle-dirty")]);
     let env = FactoryTestEnv::new();

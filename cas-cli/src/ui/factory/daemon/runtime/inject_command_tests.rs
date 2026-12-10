@@ -606,6 +606,37 @@ async fn passes_until(
     echoed
 }
 
+/// cas-3254: the daemon takes a context reset's transport claim before it
+/// starts the turn break, so a withdrawal that arrives while the reset settles
+/// is refused and the reset is typed once.
+#[tokio::test]
+async fn a_context_reset_the_daemon_took_refuses_withdrawal_and_is_typed() {
+    let (_root, cas_dir) = project_with_worker();
+    let mut daemon = super::provisioning_tests::daemon(&cas_dir);
+    ready_claude_worker(&mut daemon).await;
+    let id = enqueue_urgent(&cas_dir, crate::factory_context_reset::CONTEXT_RESET_CONTROL);
+    let queue = open_prompt_queue_store(&cas_dir).unwrap();
+
+    let started = Instant::now();
+    let mut echoed = String::new();
+    while !daemon.app.mux.inject_pending(WORKER) && started.elapsed() < Duration::from_secs(6) {
+        daemon.process_prompt_queue().await.unwrap();
+        echoed.push_str(&drain(&mut daemon));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(daemon.app.mux.inject_pending(WORKER), "the reset's turn break began");
+    assert!(!echoed.contains("/clear"), "the command waits out the settle: {echoed:?}");
+    assert!(!queue.withdraw_unclaimed(id, "not confirmed").unwrap());
+
+    echoed.push_str(&passes_until(&mut daemon, Duration::from_secs(6), |echoed| {
+        echoed.contains("/clear")
+    }).await);
+    assert!(echoed.contains("/clear"), "the claimed reset was typed: {echoed:?}");
+    assert!(daemon.queue_jobs.drain_for_shutdown(&cas_dir, Duration::from_secs(5)));
+    let report = queue.message_delivery_report(id).unwrap().unwrap();
+    assert_eq!(report.stage, cas_store::DeliveryStage::Delivered, "{report:?}");
+}
+
 /// cas-786a6 review L4: an urgent all-workers broadcast is a command per
 /// member; both members get the redirect after the settle and the outcome
 /// counts both.

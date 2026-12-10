@@ -3947,6 +3947,13 @@ pub trait PromptQueueStore: Send + Sync {
     /// bug hides in.
     fn mark_superseded(&self, prompt_id: i64, detail: &str) -> Result<()>;
 
+    /// [`Self::mark_superseded`] only while no transport claim or delivery
+    /// stands on the row; `Ok(false)` leaves it untouched. The check and the
+    /// write share one transaction, and a suppressed row refuses
+    /// [`Self::claim_recipient_transport_token`], so of a withdrawal and a
+    /// claim racing for one row exactly one wins.
+    fn withdraw_unclaimed(&self, prompt_id: i64, detail: &str) -> Result<bool>;
+
     /// Unknown-target abandon: processed without transport success.
     fn mark_abandoned(&self, prompt_id: i64, detail: Option<&str>) -> Result<()>;
 
@@ -10606,6 +10613,40 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         })
     }
 
+    fn withdraw_unclaimed(&self, prompt_id: i64, detail: &str) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = crate::shared_db::lock_connection(&self.conn)?;
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            let held: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM prompt_queue_recipient_seen
+                               WHERE prompt_id = ?1
+                                 AND source IN ('transport_claimed', 'transport_delivered'))
+                     OR EXISTS(SELECT 1 FROM prompt_queue
+                               WHERE id = ?1 AND transport_delivered_at IS NOT NULL)",
+                params![prompt_id],
+                |row| row.get(0),
+            )?;
+            if held {
+                return Ok(false);
+            }
+            Self::atomic_stage_stamp_in_tx(
+                &tx,
+                prompt_id,
+                DeliveryStage::Suppressed,
+                AtomicStampOpts {
+                    reason: Some(PendingReason::SupersededStale),
+                    detail: Some(detail),
+                    set_processed: true,
+                    broadcast_attempted: None,
+                    broadcast_succeeded: None,
+                    broadcast_failed: None,
+                },
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
     fn mark_abandoned(&self, prompt_id: i64, detail: Option<&str>) -> Result<()> {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
@@ -14804,6 +14845,37 @@ mod tests {
             MessageStatus::Delivered,
             "processed_at must be set — the row is terminal, not in flight"
         );
+    }
+
+    #[test]
+    fn a_withdrawal_and_a_transport_claim_cannot_both_win_one_row() {
+        let (_temp, store) = create_test_store();
+
+        let withdrawn = store.enqueue("sup", "worker-a", "reset").unwrap();
+        assert!(store.withdraw_unclaimed(withdrawn, "not confirmed").unwrap());
+        assert!(
+            store
+                .claim_recipient_transport_token(withdrawn, "worker-a")
+                .unwrap()
+                .is_none(),
+            "a withdrawn row can no longer be claimed for transport"
+        );
+        let report = store.message_delivery_report(withdrawn).unwrap().unwrap();
+        assert_eq!(report.stage, DeliveryStage::Suppressed);
+        assert_eq!(report.pending_reason, Some(PendingReason::SupersededStale));
+
+        let claimed = store.enqueue("sup", "worker-a", "reset").unwrap();
+        store
+            .claim_recipient_transport_token(claimed, "worker-a")
+            .unwrap()
+            .expect("an unwithdrawn row is claimable");
+        assert!(!store.withdraw_unclaimed(claimed, "not confirmed").unwrap());
+        let report = store.message_delivery_report(claimed).unwrap().unwrap();
+        assert_ne!(report.stage, DeliveryStage::Suppressed);
+
+        let delivered = store.enqueue("sup", "worker-a", "reset").unwrap();
+        store.mark_transport_delivered(delivered).unwrap();
+        assert!(!store.withdraw_unclaimed(delivered, "not confirmed").unwrap());
     }
 
     /// AC2: a terminal non-delivered row must be answerable for itself. The

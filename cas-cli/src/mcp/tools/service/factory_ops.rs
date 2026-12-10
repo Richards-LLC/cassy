@@ -7327,7 +7327,7 @@ impl CasService {
             agent: cas_types::Agent,
             watch: reset::ResetWatch,
             row: i64,
-            withdrawal: Option<Result<(), String>>,
+            withdrawal: Option<Result<bool, String>>,
         }
         let mut pending: Vec<PendingReset> = Vec::new();
         let mut refusals: Vec<String> = Vec::new();
@@ -7490,7 +7490,7 @@ impl CasService {
                 for item in &mut outstanding {
                     item.withdrawal = Some(
                         queue
-                            .mark_superseded(
+                            .withdraw_unclaimed(
                                 item.row,
                                 "context reset withdrawn: not confirmed before the timeout",
                             )
@@ -7499,7 +7499,7 @@ impl CasService {
                 }
             }
             outstanding.retain(|item| {
-                if matches!(item.withdrawal, Some(Ok(()))) {
+                if matches!(item.withdrawal, Some(Ok(true))) {
                     return true;
                 }
                 let injected = queue
@@ -7571,11 +7571,16 @@ impl CasService {
         }
         for item in &outstanding {
             let fate = match &item.withdrawal {
-                Some(Ok(())) => format!(
+                Some(Ok(true)) => format!(
                     "The queued reset was {}, so it cannot land later; retry clear_context once \
                      the worker is at its prompt, or if it is wedged use shutdown_workers + \
                      spawn_workers (same name/worktree).",
                     reset::RESET_WITHDRAWN
+                ),
+                Some(Ok(false)) => format!(
+                    "The reset was {}, so it may yet land; verify with worker_status, and if the \
+                     worker is wedged use shutdown_workers + spawn_workers (same name/worktree).",
+                    reset::RESET_IN_FLIGHT
                 ),
                 Some(Err(error)) => format!(
                     "The reset could not be withdrawn ({error}), so it may yet land; verify with \

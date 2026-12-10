@@ -34,6 +34,8 @@ mod runtime;
 pub mod secret_auto_delete;
 mod chunk_assets;
 mod server;
+mod session_account;
+pub use session_account::SessionUsage;
 pub(crate) mod state;
 mod tailscale;
 mod visual_pages;
@@ -42,7 +44,7 @@ mod worker_gate;
 
 pub(crate) use attention::spawn_attention_enricher;
 pub(crate) use server::secret_request::{find_saved_secret, save_secret};
-pub(crate) use server::gateway_accounts::{quota_on, shared_quota};
+pub(crate) use server::gateway_accounts::{SharedQuota, quota_on, shared_quota};
 pub use auth::{
     AUDIT_HEALTH_FILE, AUDIT_LOG_FILE, AuditHealth, AuditWriterReport, AuthRefusal, AuthStoreUnavailable,
     audit_writer_report,
@@ -521,7 +523,7 @@ pub struct HubCrown {
     pub held_by_session: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct HubSession {
     pub name: String,
@@ -560,6 +562,13 @@ pub struct HubSession {
     /// Legacy registrations without a proven selector remain unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_email: Option<String>,
+    /// The supervisor's account as `GET /v1/accounts` keys it, e.g. `claude:main`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// That account's usage from the sources `cas limits` reads (the home
+    /// gateway's quota when this machine has one), reused for seconds. Absent when the account is unknown or the session is stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<SessionUsage>,
     /// Canonical project identity, falling back to the main project's folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -895,6 +904,8 @@ impl LocalSessionReadModel {
                 effort: identity.effort,
                 agents: identity.agents,
                 account_email: identity.account_email,
+                account: None,
+                usage: None,
                 project,
                 project_name,
                 machine_online: Some(false),
@@ -1040,7 +1051,16 @@ pub(crate) fn activity_label(source: &str, target: &str) -> String {
 /// this metadata is read from carries an empty `workers[]` even for a session
 /// running five of them, which made every session report "0 workers".
 fn hub_session(session: &SessionInfo) -> HubSession {
-    let (harness, account_email) = session_account(session);
+    let account = supervisor_account(session);
+    let home = dirs::home_dir();
+    let selector = account.as_ref().and_then(|account| account.selector.as_deref());
+    let harness = account.as_ref().map(|account| account.cli.backend().name().to_owned());
+    let account_email = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| {
+        session_account::provider(account.cli)?.login_email(home, account.selector.as_deref()?)
+    });
+    let account_key = account.as_ref().zip(home.as_deref()).and_then(|(account, home)| session_account::key(account.cli, home, selector));
+    let usage = account.as_ref().zip(home.as_deref()).filter(|_| session.is_running)
+        .and_then(|(account, home)| session_account::usage(account.cli, home, selector));
     let agents = session_agent_models(session);
     let supervisor = agents.iter().find(|agent| agent.role == "supervisor" && agent.name == session.metadata.supervisor.name);
     let model = supervisor.and_then(|agent| agent.model.clone());
@@ -1059,6 +1079,8 @@ fn hub_session(session: &SessionInfo) -> HubSession {
         effort,
         agents,
         account_email,
+        account: account_key,
+        usage,
         project: None,
         project_name: None,
         machine_online: Some(true),
@@ -1106,9 +1128,15 @@ fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::AgentM
         .iter().map(crate::agent_model::AgentModel::from_agent).collect()
 }
 
-/// Read only this session's registered supervisor. Neither names/prompts nor
-/// the hub process's provider variables establish the account of another pane.
-fn session_account(session: &SessionInfo) -> (Option<String>, Option<String>) {
+/// The supervisor's harness, and the account folder its registration proves
+/// for it. Neither names/prompts nor the hub process's provider variables
+/// establish the account of another pane.
+struct SupervisorAccount {
+    cli: cas_mux::SupervisorCli,
+    selector: Option<std::path::PathBuf>,
+}
+
+fn supervisor_account(session: &SessionInfo) -> Option<SupervisorAccount> {
     let agent = session_cas_root(session)
         .and_then(|root| open_agent_store(&root).ok())
         .and_then(|store| store.list(None).ok())
@@ -1121,36 +1149,22 @@ fn session_account(session: &SessionInfo) -> (Option<String>, Option<String>) {
                         && agent.name == session.metadata.supervisor.name
                 })
                 .max_by_key(|agent| (agent.last_heartbeat, agent.registered_at))
-        });
-    let Some(agent) = agent else {
-        return (None, None);
-    };
-    let Some(harness) = agent
+        })?;
+    let cli = agent
         .metadata
         .get("supervisor_cli")
-        .and_then(|cli| crate::harness_policy::parse_harness(cli))
-    else {
-        return (None, None);
-    };
-    let provider = match harness {
-        cas_mux::SupervisorCli::Claude => Some(crate::accounts::Provider::Claude),
-        cas_mux::SupervisorCli::Codex => Some(crate::accounts::Provider::Codex),
-        _ => None,
-    };
-    let email = provider.and_then(|provider| {
-        // Older registrations wrote CODEX_HOME here even for Claude. Require
-        // the provider binding captured alongside the corrected selector.
+        .and_then(|cli| crate::harness_policy::parse_harness(cli))?;
+    // Older registrations wrote CODEX_HOME here even for Claude. Require
+    // the provider binding captured alongside the corrected selector.
+    let selector = session_account::provider(cli).and_then(|_| {
         let recorded = agent.metadata.get("supervisor_account_harness")?;
-        if crate::harness_policy::parse_harness(recorded) != Some(harness) {
+        if crate::harness_policy::parse_harness(recorded) != Some(cli) {
             return None;
         }
         let selector = std::path::Path::new(agent.metadata.get("supervisor_account_dir")?);
-        if !selector.is_absolute() {
-            return None;
-        }
-        provider.login_email(&dirs::home_dir()?, selector)
+        selector.is_absolute().then(|| selector.to_path_buf())
     });
-    (Some(harness.backend().name().to_owned()), email)
+    Some(SupervisorAccount { cli, selector })
 }
 
 /// A session's metadata names the supervisor, but does not prove that the
@@ -1391,6 +1405,8 @@ pub fn fixture_session(name: &str) -> HubSession {
         effort: None,
         agents: Vec::new(),
         account_email: None,
+        account: None,
+        usage: None,
         project: None,
         project_name: None,
         machine_online: None,

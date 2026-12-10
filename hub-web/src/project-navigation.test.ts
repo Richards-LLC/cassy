@@ -42,7 +42,7 @@ describe("project-first navigation", () => {
     const reload = vi.fn();
     const open = vi.fn();
     // The row reads the Reload entry the supervisor's own command list carries, whatever its harness.
-    const entry = (harness: string): CommandEntry => ({ id: "mcp", label: "Reload Cassy", available: true, destructive: harness !== "claude", ...(harness === "claude" ? {} : { confirm: `${harness} restarts its supervisor on the installed build.` }) });
+    const entry = (harness: string): CommandEntry => ({ id: "mcp", label: "Reload Cassy", available: true, destructive: harness !== "claude", ...(harness === "claude" ? {} : { confirm: `restart:${harness}` }) });
     for (const harness of ["claude", "codex", "grok", "agy"] as const) {
       const supervisor = row("reload", { harness, machine_online: true, mcp_version: "4.0.0", installed_version: "4.1.0", reloadCommand: entry(harness) });
       navigation.render(nav, [supervisor], open, undefined, { reload });
@@ -61,7 +61,7 @@ describe("project-first navigation", () => {
         action.click();
         expect(reload).not.toHaveBeenCalled();
         expect(nav.querySelector(".conversation-reload")!.classList.contains("confirming")).toBe(true);
-        expect(nav.querySelector(".conversation-reload-receipt")!.textContent).toBe(`${harness} restarts its supervisor on the installed build.`);
+        expect(nav.querySelector(".conversation-reload-receipt")!.textContent).toBe(entry(harness).confirm);
         expect(nav.querySelector('[data-reload-cassy="confirm"]')!.classList.contains("primary"), "the confirming action is the primary one").toBe(true);
         nav.querySelector<HTMLButtonElement>('[data-reload-cassy="confirm"]')!.click();
         expect(reload).toHaveBeenCalledTimes(1);
@@ -74,9 +74,9 @@ describe("project-first navigation", () => {
     nav.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!.click();
     expect(reload).toHaveBeenCalledTimes(1);
     // What the supervisor's list marks unavailable stays disabled, with its reason.
-    navigation.render(nav, [row("reload", { harness: "grok", machine_online: true, mcp_version: "4.0.0", installed_version: "4.1.0", reloadCommand: { ...entry("grok"), available: false, reason: "Reload Cassy is not available for Grok." } })], open, undefined, { reload });
+    navigation.render(nav, [row("reload", { harness: "grok", machine_online: true, mcp_version: "4.0.0", installed_version: "4.1.0", reloadCommand: { ...entry("grok"), available: false, reason: "unavailable:grok" } })], open, undefined, { reload });
     expect(nav.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!.disabled).toBe(true);
-    expect(nav.querySelector(".conversation-reload-receipt")!.textContent).toBe("Reload Cassy is not available for Grok.");
+    expect(nav.querySelector(".conversation-reload-receipt")!.textContent).toBe("unavailable:grok");
     const current = row("reload", { harness: "claude", machine_online: true, mcp_version: "4.1.0", installed_version: "4.1.0", reloadReceipt: { client_ref: "r", command: "mcp", phase: "observed", detail: "Cassy reloaded: PID 2202, version 4.1.0", output: "", interactive: false } });
     navigation.render(nav, [current], open, undefined, { reload });
     expect(nav.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!.hidden).toBe(true);

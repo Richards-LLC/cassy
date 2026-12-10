@@ -507,8 +507,8 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
           await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
           await expect(card.getByRole("button", { name: `Copy path for ${file.name}` })).toBeVisible();
           if (file.mime.startsWith("image/")) await expect.poll(() => card.getByRole("img", { name: file.name }).evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
-          await card.screenshot({ path: testInfo.outputPath(`file-card-${variant.name}-${file.name}.png`) });
-          if (process.env.REPLY_FILE_QA) await card.screenshot({ path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}.png` });
+          await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}.png`) });
+          if (process.env.REPLY_FILE_QA) await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}.png` });
         }
         const html = log.locator('iframe[title="report.html preview"]');
         await expect(html).toHaveAttribute("sandbox", "");
@@ -536,8 +536,8 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
           else if (file.mime === "application/pdf") await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
           else if (file.mime === "text/html") await expect(viewer.locator("iframe").contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
           else await expect(viewer.getByRole("heading", { name: "Markdown report ready" })).toBeVisible();
-          await page.screenshot({ path: testInfo.outputPath(`file-card-${variant.name}-${file.name}-open.png`) });
-          if (process.env.REPLY_FILE_QA) await page.screenshot({ path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}-open.png` });
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}-open.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}-open.png` });
           await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
         }
       });

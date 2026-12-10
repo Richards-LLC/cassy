@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
-use crate::ui::factory::supervisor_commands::{ShellInput, SupervisorCommandRequest as Request};
+use crate::ui::factory::model_catalog::{ModelOption, model_list};
+use crate::ui::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
 
@@ -194,6 +195,12 @@ fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, b
 }
 
 impl FactoryDaemon {
+    /// The command list every Welcome frame carries for this session's supervisor.
+    pub(super) fn supervisor_command_entries(&self) -> Vec<SupervisorCommandEntry> {
+        let harness = self.app.mux.supervisor().map_or_else(|| self.app.harness_for(self.app.supervisor_name()), |pane| pane.harness());
+        Command::entries(harness)
+    }
+
     fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
         if self.supervisor_commands.restored { return Ok(()); }
         let rows = durable::load(self.app.cas_dir(), &self.session_name, self.app.supervisor_name())?;
@@ -444,19 +451,82 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
 }
 
 /// Codex's native info cell, emitted after the model selection succeeds.
-/// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs.
+/// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs; the argument form
+/// prints `for this session only` and, on the priority tier, a trailing `fast`.
 fn codex_model_selection(before: &str, current: &str) -> Option<(String, Option<String>)> {
     current.lines().filter(|line| !before.lines().any(|old| old == *line)).find_map(|line| {
         let line = line.trim().strip_prefix("• ")?;
         let selected = line.strip_prefix("Model changed to ")?;
-        let selected = selected.strip_suffix(" for this conversation").unwrap_or(selected);
-        let mut words = selected.split_whitespace();
+        let selected = selected.strip_suffix(" for this session only").or_else(|| selected.strip_suffix(" for this conversation")).unwrap_or(selected);
+        let mut words = selected.split_whitespace().peekable();
         let model = words.next()?;
         if !model.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/' | ':')) { return None; }
-        let effort = words.next().filter(|level| matches!(*level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"));
+        let effort = words.next_if(|level| matches!(*level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"));
+        let _ = words.next_if_eq(&"fast");
         if words.next().is_some() { return None; }
         Some((model.to_owned(), effort.map(str::to_owned)))
     })
+}
+
+/// What a harness said to a typed model line. `output` is what the pane emitted since it was
+/// typed: a repeated pick leaves the screen unchanged, so a line printed again is fresh.
+fn model_outcome(cli: cas_mux::SupervisorCli, before: &str, current: &str, output: &str) -> Option<(Phase, String)> {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    let (confirmed, refused): (&[&str], &[&str]) = match cli {
+        Claude => (&["set model to ", "set effort level to "], &["model not changed"]),
+        Codex => (&["• model changed to "], &["■ "]),
+        Grok => (&["switched to "], &["unknown model:", "unknown effort level"]),
+        Agy => (&["model set to ", "effort set to "], &["invalid model \"", "invalid effort \""]),
+        _ => return None,
+    };
+    let (before, lower, output) = (before.to_lowercase(), current.to_lowercase(), output.to_lowercase());
+    let fresh = |marker: &str| lower.contains(marker) && (!before.contains(marker) || output.contains(marker));
+    let (phase, marker) = refused.iter().copied().find(|marker| fresh(marker)).map(|marker| (Phase::Rejected, marker))
+        .or_else(|| confirmed.iter().copied().find(|marker| fresh(marker)).map(|marker| (Phase::Observed, marker)))?;
+    let line = current.lines().rev().find(|line| line.to_lowercase().contains(marker))?;
+    let line = line.trim_matches(|ch: char| ch.is_whitespace() || matches!(ch, '⎿' | '•' | '■' | '✓'));
+    Some((phase, super::work_events::redact(line).chars().take(240).collect()))
+}
+
+/// The one line a Model pick types. The id, effort and speed are checked against the served
+/// list and the list's own id is typed, so no caller text reaches the pane.
+fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOption]) -> Result<String, String> {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    let effort = pick.effort.map(ModelEffort::as_str);
+    let speed = pick.speed.map(ModelSpeed::as_str);
+    let name = cli.backend().name();
+    if speed.is_some() && cli != Codex { return Err(format!("A speed applies only to Codex, not {name}.")); }
+    let listed = |id: &str| models.iter()
+        .find(|model| model.id == id && model.id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':' | '/' | '[' | ']')))
+        .ok_or_else(|| format!("{:?} is not in the {name} model list.", id.chars().take(64).collect::<String>()));
+    if cli == Claude {
+        return match (pick.id.as_deref(), effort) {
+            (Some(id), None) => Ok(format!("/model {}", listed(id)?.id)),
+            (None, Some(effort)) if models.iter().any(|model| model.efforts.iter().any(|listed| listed == effort)) => Ok(format!("/effort {effort}")),
+            (None, Some(effort)) => Err(format!("No {name} model lists the {effort} effort.")),
+            _ => Err("A Claude change is a model or an effort, one at a time.".into()),
+        };
+    }
+    if !matches!(cli, Codex | Grok | Agy) { return Err(format!("A model change is not available for {name}.")); }
+    let model = listed(pick.id.as_deref().ok_or_else(|| format!("A {name} change needs the model."))?)?;
+    if let Some(effort) = effort && !model.efforts.iter().any(|listed| listed == effort) {
+        return Err(format!("{} does not list the {effort} effort.", model.id));
+    }
+    match (cli, effort) {
+        (Codex, _) => {
+            let mut line = format!("/model {}", model.id);
+            if let Some(effort) = effort { line.push_str(&format!(" --reasoning={effort}")); }
+            if let Some(speed) = speed {
+                if !model.speeds.iter().any(|listed| listed.id == speed) { return Err(format!("{} does not list the {speed} speed.", model.id)); }
+                line.push_str(&format!(" --speed={speed}"));
+            }
+            Ok(line)
+        }
+        (Grok, Some(effort)) => Ok(format!("/model {} {effort}", model.id)),
+        (Agy, Some(effort)) => Ok(format!("/model {}-{effort}", model.id)),
+        (Agy, None) if !model.efforts.is_empty() => Err(format!("{} needs an effort: {}.", model.id, model.efforts.join(", "))),
+        _ => Ok(format!("/model {}", model.id)),
+    }
 }
 
 fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &str, model: &str, effort: Option<&str>) {
@@ -905,6 +975,17 @@ impl FactoryDaemon {
             "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into())
             .map(ReloadAdmission::Answered)
     }
+    /// Check a Model pick against the supervisor account's served list; an unreadable list types nothing.
+    async fn checked_model_line(&self, pick: ModelPick) -> anyhow::Result<String> {
+        let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+        let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+        tokio::task::spawn_blocking(move || {
+            let account = registered_supervisor(&root, &session, &supervisor)
+                .and_then(|agent| agent.metadata.get("supervisor_account_dir").map(std::path::PathBuf::from));
+            let list = model_list(cli, account.as_deref()).ok_or_else(|| "The model list could not be read, so nothing was typed.".to_owned())?;
+            model_line(cli, &pick, &list.models)
+        }).await?.map_err(|reason| anyhow::anyhow!(reason))
+    }
     pub(super) async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         anyhow::ensure!(attribution.operator_verified, "Commands require an authenticated hub relay.");
         self.restore_supervisor_commands()?;
@@ -925,6 +1006,7 @@ impl FactoryDaemon {
         let run = match &request {
             Request::Run { command, confirmed } => Some((*command, *confirmed)),
             Request::Shell { .. } => Some((Command::Shell, false)),
+            Request::Model { .. } => Some((Command::Model, false)),
             _ => None,
         };
         if let Some((command, confirmed)) = &run {
@@ -960,6 +1042,12 @@ impl FactoryDaemon {
             }
             let shell_input = match &request { Request::Shell { input } => Some(input.clone()), _ => None };
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
+            let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
+            anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
+            let model_text = match pick {
+                Some(pick) => Some(self.checked_model_line(pick).await?),
+                None => None,
+            };
             if shell_input.is_some() {
                 // Typed into Claude Code's bash mode; no other harness has one.
                 let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
@@ -981,15 +1069,16 @@ impl FactoryDaemon {
             if reload_before.is_none() {
                 match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
                     .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
-                    // A queued `!` line would sit in the store; the operator resends it instead.
-                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() => return self.queue_command(owner, *command, None),
+                    // A queued `!` line or model pick would sit in the store; the operator resends it instead.
+                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && model_text.is_none() => return self.queue_command(owner, *command, None),
                     ready => ready?,
                 }
             }
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-            let text = match &shell_input {
-                Some(input) => format!("!{}", input.as_str()),
-                None => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
+            let text = match (&shell_input, model_text) {
+                (Some(input), _) => format!("!{}", input.as_str()),
+                (None, Some(line)) => line,
+                (None, None) => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
             };
             let before = screen(pane);
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
@@ -1034,12 +1123,10 @@ impl FactoryDaemon {
         if let Request::Step { key } = request {
             // A timeout is uncertain execution, not evidence that Usage closed.
             // Recovery only permits Close, and still checks the live view below.
-            let recover_usage = record.receipt.command == Command::Usage
-                && record.receipt.phase == Phase::Unconfirmed && key == Key::Cancel;
-            anyhow::ensure!((record.receipt.interactive || recover_usage) && matches!(record.receipt.command, Command::Model | Command::Usage), "No native command chooser is open.");
-            anyhow::ensure!(record.receipt.command == Command::Model || key == Key::Cancel, "Usage only supports Close.");
-            // Navigation remains scoped to the observed native dialog. A stale
-            // browser cannot send a key after that dialog disappeared.
+            let recover_usage = record.receipt.command == Command::Usage && record.receipt.phase == Phase::Unconfirmed;
+            anyhow::ensure!((record.receipt.interactive || recover_usage) && record.receipt.command == Command::Usage, "No native command chooser is open.");
+            // Close remains scoped to the observed native panel. A stale
+            // browser cannot send a key after that panel disappeared.
             let current = screen(pane);
             if !native_observation(record.receipt.command, "", &current, "").is_some_and(|(_, open)| open) {
                 record.receipt.phase = Phase::Observed;

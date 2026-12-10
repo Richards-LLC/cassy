@@ -1615,6 +1615,7 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             capabilities: daemon_capabilities(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
         let json = serde_json::to_value(&current).unwrap();
         assert_eq!(
@@ -1795,6 +1796,7 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             capabilities: daemon_capabilities(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
         let json = serde_json::to_string(&current).unwrap();
         let legacy: LegacyDaemonMessage = serde_json::from_str(&json).unwrap();

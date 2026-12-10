@@ -175,6 +175,7 @@ mod tests {
             protocol_version: 3,
             capabilities: Vec::new(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         })
     }
 

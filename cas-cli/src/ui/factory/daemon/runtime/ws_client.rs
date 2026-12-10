@@ -158,6 +158,7 @@ impl FactoryDaemon {
                 protocol_version: crate::ui::factory::protocol::PROTOCOL_VERSION,
                 capabilities: crate::ui::factory::protocol::daemon_capabilities(),
                 pane_bootstrap,
+                supervisor_commands: self.supervisor_command_entries(),
             };
 
             if let Some(frame) = ws_encode(&welcome) {
@@ -491,6 +492,7 @@ impl FactoryDaemon {
                     protocol_version: crate::ui::factory::protocol::PROTOCOL_VERSION,
                     capabilities: crate::ui::factory::protocol::daemon_capabilities(),
                     pane_bootstrap,
+                    supervisor_commands: self.supervisor_command_entries(),
                 };
                 if let Some(frame) = ws_encode(&welcome) {
                     if let Some(client) = self.ws_clients.get_mut(&client_id) {

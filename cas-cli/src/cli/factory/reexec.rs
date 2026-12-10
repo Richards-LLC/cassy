@@ -453,6 +453,7 @@ mod tests {
                 protocol_version: 1,
                 capabilities: vec![],
                 pane_bootstrap: vec![],
+                supervisor_commands: Vec::new(),
             };
             stream
                 .write_all(&encode_message(&welcome).unwrap())

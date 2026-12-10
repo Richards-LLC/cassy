@@ -485,6 +485,31 @@ mod tests {
     }
 
     #[test]
+    fn agy_reset_is_confirmed_only_by_a_new_conversation_naming_the_workspace() {
+        let state = tempfile::TempDir::new().unwrap();
+        let workspace = "/work/clone-a";
+        std::fs::create_dir_all(state.path().join("brain/old")).unwrap();
+        std::fs::create_dir_all(state.path().join("conversations")).unwrap();
+        let before = snapshot_agy_conversations(state.path());
+        assert_eq!(detect_agy_reset(state.path(), workspace, &before), None);
+
+        let start = |id: &str, cwd: &str| {
+            std::fs::create_dir_all(state.path().join("brain").join(id)).unwrap();
+            let mut db = b"\x01junk".to_vec();
+            db.extend(protobuf_length_prefixed(&format!("file://{cwd}")));
+            std::fs::write(state.path().join("conversations").join(format!("{id}.db")), db).unwrap();
+        };
+        start("other", "/work/clone-b");
+        start("longer", "/work/clone-a2");
+        assert_eq!(detect_agy_reset(state.path(), workspace, &before), None);
+
+        start("fresh", workspace);
+        let evidence = detect_agy_reset(state.path(), workspace, &before).expect("reset must be confirmed");
+        assert_eq!(evidence.session_id, "fresh");
+        assert_eq!(evidence.transcript, state.path().join("conversations/fresh.db"));
+    }
+
+    #[test]
     fn confirmation_timeout_is_overridable() {
         let _env = crate::test_support::TestEnvGuard::with_vars(&[(
             "CAS_CONTEXT_RESET_TIMEOUT_SECS",

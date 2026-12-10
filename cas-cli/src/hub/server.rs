@@ -37,6 +37,8 @@ pub(super) mod gateway_accounts;
 pub(crate) mod artifact_proxy;
 #[path = "command_receipts.rs"]
 mod command_receipts;
+#[path = "session_models.rs"]
+mod session_models;
 #[path = "local_image.rs"]
 mod local_image;
 
@@ -291,6 +293,10 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route(
             "/v1/sessions/{session}/commands/{client_ref}",
             get(command_receipts::read::<R>).options(preflight::<R>),
+        )
+        .route(
+            "/v1/sessions/{session}/models",
+            get(session_models::models::<R>).options(preflight::<R>),
         )
         .route(
             "/v1/sessions/{session}/lease",
@@ -783,6 +789,7 @@ async fn machine<R: SessionReadModel>(
                 "cloud_device_suggestions",
                 "supervisor_commands",
                 "retained_command_receipts",
+                "session_models",
                 "operator_pairing",
             ],
             transport: metadata.transport,

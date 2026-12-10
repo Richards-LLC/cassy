@@ -18,7 +18,9 @@ use crate::account_registry::UsageSource;
 use crate::cli::Cli;
 
 mod antigravity;
+mod grok;
 pub(crate) use antigravity::{models_text as agy_models_text, state as antigravity_state, usage as antigravity_usage};
+pub(crate) use grok::usage as grok_usage;
 
 // An observation without a known reset cannot establish capacity indefinitely.
 // Known future windows remain useful after an idle session, with their age shown.
@@ -367,10 +369,10 @@ pub(crate) fn account_usage(provider: crate::accounts::Provider, dir: &Path) -> 
 #[derive(Serialize)]
 pub(crate) struct CheckedAccountUsage {
     checked_at: DateTime<Utc>,
-    observed_at: Option<DateTime<Utc>>,
-    source: String,
-    windows: Vec<crate::account_registry::UsageWindow>,
-    reason: Option<String>,
+    pub(crate) observed_at: Option<DateTime<Utc>>,
+    pub(crate) source: String,
+    pub(crate) windows: Vec<crate::account_registry::UsageWindow>,
+    pub(crate) reason: Option<String>,
     /// `hub`, `not_on_hub` or `hub_unreachable`; absent when the gateway is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     usage_source: Option<&'static str>,

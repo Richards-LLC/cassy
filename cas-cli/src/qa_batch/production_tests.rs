@@ -587,9 +587,16 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     git(repo, &["add", "hub-web/src/index.html"]);
     git(repo, &["commit", "-qm", "feat(cas-rendered): ranking"]);
     let anchor = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "factory/gated", &base]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/gated.html"), "<h1>Fireworks</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/gated.html"]);
+    git(repo, &["commit", "-qm", "fix(cas-gated): the show waits"]);
+    let gated_anchor = git(repo, &["rev-parse", "HEAD"]);
     // The delivery merged with no walk of its own; the release candidate extends production.
     git(repo, &["checkout", "-q", "main"]);
     git(repo, &["merge", "-q", "--no-ff", "-m", "land the ranking panel", "factory/worker"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land the fireworks", "factory/gated"]);
     git(repo, &["push", "-q", "origin", "main"]);
     let landed = git(repo, &["rev-parse", "HEAD"]);
     git(repo, &["checkout", "-qb", "release"]);
@@ -615,9 +622,28 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     owner.execution_note = Some("no-code".into());
     tasks.add(&owner).unwrap();
     cas_store::defer_qa_batch_evidence(&root, &task.id, &anchor).unwrap();
+    let mut gated = Task::new("cas-gated".into(), "Fireworks wait".into());
+    gated.status = TaskStatus::AwaitingMerge;
+    gated.assignee = Some("worker".into());
+    gated.origin_project = task.origin_project.clone();
+    gated.deliverables.record_park(Some("factory/gated"), Some(&gated_anchor), Some("worker"));
+    tasks.add(&gated).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &gated.id, &gated_anchor).unwrap();
     let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
     let admit = || production::admit_tip(&root, repo, "main", &landed, &source, None);
     let code = |error: String| error.split_ascii_whitespace().next().unwrap().to_owned();
+    let owed = || {
+        let mut owed: Vec<_> = production::release_deliveries(&root, repo, "main", &landed, &source).unwrap().into_iter().map(|(id, _)| id).collect();
+        owed.sort();
+        owed
+    };
+
+    assert_eq!(owed(), ["cas-gated", "cas-rendered"]);
+    cas_store::waive_qa_pass(&root, &gated.id, "supervisor", "worker", "factory/gated", &base, "wrong tip", chrono::Utc::now()).unwrap();
+    assert_eq!(owed(), ["cas-gated", "cas-rendered"]);
+    cas_store::waive_qa_pass(&root, &gated.id, "supervisor", "worker", "factory/gated", &gated_anchor,
+        "verifier approved and the journey is green", chrono::Utc::now()).unwrap();
+    assert_eq!(owed(), ["cas-rendered"]);
 
     // No tag yet: the first release owes the walk.
     assert_eq!(code(admit().unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
@@ -765,6 +791,8 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     std::fs::write(repo.join("hub-web/src/index.html"), "<h1>Connection log</h1>\n<p>more</p>\n").unwrap();
     git(repo, &["commit", "-qam", "more"]);
     let extended = git(repo, &["rev-parse", "HEAD"]);
+    task.deliverables.factory_branch_anchor = Some(extended.clone());
+    tasks.update(&task).unwrap();
     assert_eq!(code(admit(&moved, &extended).unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
 }
 

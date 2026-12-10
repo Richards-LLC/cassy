@@ -33,6 +33,7 @@ cas                   # launch the factory TUI (supervisor only)
 cas -w 3              # launch with 3 workers, each in its own worktree
 cas codex             # Codex as the supervisor
 cas grok              # Grok as the supervisor
+cas agy               # Antigravity (agy) as the supervisor
 cas claude alt        # Claude supervisor signed in as the ~/.claude-alt account
 cas claude login alt  # sign in only the alt profile without changing main
 cas codex alt         # Codex supervisor signed in as the ~/.codex-alt account

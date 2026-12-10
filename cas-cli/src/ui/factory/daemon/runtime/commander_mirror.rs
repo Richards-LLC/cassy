@@ -1,5 +1,5 @@
 //! Capture supervisor terminal input and completed answers in the durable Commander lane.
-//! The daemon observes Claude, Codex and Grok transcripts; native harness
+//! The daemon observes Claude, Codex, Grok and agy transcripts; native harness
 //! completions reach Commander even without a Claude Stop hook.
 
 use std::cell::RefCell;
@@ -44,7 +44,8 @@ struct ClaudeInput {
 }
 
 fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
-    let at = value.get("timestamp")?;
+    // agy's step log stamps rows `created_at`.
+    let at = value.get("timestamp").or_else(|| value.get("created_at"))?;
     at.as_str().and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
         .map(|at| at.with_timezone(&Utc))
         .or_else(|| at.as_i64().and_then(|seconds| DateTime::from_timestamp(seconds, 0)))
@@ -260,6 +261,32 @@ fn grok_prompt(value: &Value) -> Option<String> {
     update.pointer("/content/text").and_then(Value::as_str).map(str::to_owned)
 }
 
+/// An agy operator input: a `USER_INPUT` step whose `<USER_REQUEST>` wrapper
+/// holds the prompt. `step_index` restarts in every conversation, so the key
+/// carries the step's time as well; the scanner adds the conversation.
+/// Returns `(key, prompt)`.
+fn agy_user_input(value: &Value) -> Option<(String, String)> {
+    if value.get("type").and_then(Value::as_str) != Some("USER_INPUT")
+        || value.get("source").and_then(Value::as_str) != Some("USER_EXPLICIT") {
+        return None;
+    }
+    let content = value.get("content")?.as_str()?;
+    let body = content.split_once("<USER_REQUEST>").map_or(content, |(_, rest)| rest);
+    let prompt = body.split_once("</USER_REQUEST>").map_or(body, |(text, _)| text);
+    Some((format!("{}@{}", value.get("step_index")?, value.get("created_at")?.as_str()?), prompt.to_owned()))
+}
+
+/// agy's final answer: a finished model reply with text and no tool calls.
+/// A reply that lists tool calls is progress, and the turn goes on.
+fn agy_answer(value: &Value) -> Option<&str> {
+    (value.get("type").and_then(Value::as_str) == Some("PLANNER_RESPONSE")
+        && value.get("status").and_then(Value::as_str) == Some("DONE")
+        && value.get("tool_calls").and_then(Value::as_array).is_none_or(Vec::is_empty))
+        .then(|| value.get("content")?.as_str())
+        .flatten()
+        .filter(|text| !text.trim().is_empty())
+}
+
 struct TerminalInput {
     key: String,
     at: DateTime<Utc>,
@@ -300,8 +327,12 @@ fn terminal_inputs(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<Termina
                 let Some(key) = value.pointer("/params/_meta/eventId").and_then(Value::as_str) else { continue };
                 (key.to_owned(), prompt)
             }
-            // No Commander mirror reader for these transcripts yet.
-            cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => continue,
+            cas_mux::SupervisorCli::Agy => match agy_user_input(value) {
+                Some(input) => input,
+                None => continue,
+            },
+            // No Commander mirror reader for this transcript yet.
+            cas_mux::SupervisorCli::OpenCode => continue,
         };
         let prompt = prompt.trim().to_owned();
         if prompt.is_empty() || !human_provenance(value)
@@ -596,7 +627,21 @@ fn completed_turns(values: &[Value], cli: cas_mux::SupervisorCli) -> Vec<Complet
                     _ => {}
                 }
             }
-            cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => {}
+            cas_mux::SupervisorCli::Agy => {
+                if let Some((key, prompt)) = agy_user_input(value) {
+                    started = Some((key, at, None));
+                    started_prompt = Some(prompt);
+                } else if let Some(text) = agy_answer(value)
+                    && let Some((key, begun, _)) = started.take() {
+                    let ids = started_prompt.as_deref().map(commander_markers).unwrap_or_default();
+                    turns.push(CompletedTurn {
+                        key, started_at: begun, completed_at: at, text: text.to_owned(),
+                        commander_id: ids.last().copied(), commander_ids: ids,
+                        prompt: started_prompt.take(),
+                    });
+                }
+            }
+            cas_mux::SupervisorCli::OpenCode => {}
         }
     }
     turns
@@ -921,6 +966,10 @@ pub(super) fn scan_supervisor_replies(
             prior == &source && *floor == startup_id && now < *next
         });
         let path = cached
+            // agy's `/clear` starts a new conversation under the same Cassy
+            // session; only the record its hooks keep names it, so read that
+            // each poll instead of holding the first conversation's path.
+            .filter(|_| cli != cas_mux::SupervisorCli::Agy)
             .map(|cursor| cursor.path.clone())
             .or_else(|| {
                 if miss_held { return None; }
@@ -1004,11 +1053,19 @@ pub(super) fn scan_supervisor_replies(
             continue;
         };
         let mut written = true;
+        // agy numbers its steps per conversation, so a turn is also named by
+        // the conversation whose log this is: after `/clear` two conversations
+        // of one session must never share a durable key.
+        let scoped = |key: &str| match path.ancestors().nth(3).and_then(Path::file_name)
+            .filter(|_| cli == cas_mux::SupervisorCli::Agy) {
+            Some(conversation) => format!("{}:{key}", conversation.to_string_lossy()),
+            None => key.to_owned(),
+        };
         for input in terminal_inputs(&values, cli) {
             if input.at < active_since || resumed_since.is_some_and(|floor| input.at < floor) {
                 continue;
             }
-            match queue.record_terminal_transcript_turn(session, session_id, &input.key, &input.prompt, input.at) {
+            match queue.record_terminal_transcript_turn(session, session_id, &scoped(&input.key), &input.prompt, input.at) {
                 Ok(id) if !state.published_inputs.contains(&id) => {
                     // Hook-created rows also need their first live broadcast.
                     // Read on this job's store lane, just like QueueStamp.
@@ -1115,7 +1172,7 @@ pub(super) fn scan_supervisor_replies(
             let Ok(payload) = serde_json::to_string(&payload) else {
                 continue;
             };
-            let key = format!("commander-mirror:{}:{}:{}", session, agent.id, turn.key);
+            let key = format!("commander-mirror:{}:{}:{}", session, agent.id, scoped(&turn.key));
             // gate[N-34 notice]: Commander supervisor-turn mirror
             if let Err(error) = queue.mirror_supervisor_turn(
                 session,
@@ -2769,6 +2826,76 @@ mod tests {
             .filter(|row| row.target == "operator")
             .map(|row| serde_json::from_str(&row.prompt).unwrap())
             .collect()
+    }
+
+    /// cas-1e46: agy writes a step log, not a Claude, Codex or Grok transcript.
+    /// An agy supervisor's answer to a Commander prompt must reach Commander
+    /// once, bound to that prompt, also after `/clear` starts a new
+    /// conversation under the same Cassy session. The fixture is a trimmed
+    /// real conversation.
+    #[test]
+    fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let (temp, root, queue) = terminal_session(vec![]);
+        let store = SqliteAgentStore::open(&root).unwrap();
+        let mut agent = store.get("supervisor-id").unwrap();
+        agent.cc_session_id = Some("agy-supervisor-1".into());
+        agent.metadata.insert("supervisor_cli".into(), "agy".into());
+        store.update(&agent).unwrap();
+        let send = || queue.enqueue_operator_message(
+            "commander:Alice@phone", "supervisor", "hello", Some("factory-1"),
+            None, None, false, None,
+            &OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),
+                device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true },
+        ).unwrap().id();
+        // agy mints its own conversation id; its hooks record which one this
+        // Cassy session runs. The fixture's operator prompt is `#6274`; its
+        // step is moved to just after now.
+        let state_dir = env.home().join(".gemini/antigravity-cli");
+        let now = Utc::now() + chrono::Duration::seconds(1);
+        let converse = |conversation: &str, prompt_id: i64| {
+            let rows: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/agy-commander-transcript.jsonl"))
+                .replace("#6274 ", &format!("#{prompt_id} "))
+                .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+            let created = |row: &Value| DateTime::parse_from_rfc3339(row["created_at"].as_str().unwrap()).unwrap();
+            let prompt_at = created(rows.iter().find(|row| row["step_index"] == 47).unwrap());
+            let transcript = rows.iter().map(|row| {
+                let mut row = row.clone();
+                row["created_at"] = (now + (created(&row) - prompt_at))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true).into();
+                row.to_string() + "\n"
+            }).collect::<String>();
+            let logs = state_dir.join("brain").join(conversation).join(".system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
+            cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", conversation).unwrap();
+        };
+        let scan = |state: &mut MirrorScanState| scan_supervisor_replies(
+            &root, temp.path(), "factory-1", &queue, std::slice::from_ref(&agent), state);
+        let bound = || {
+            let replies = operator_replies(&queue);
+            assert!(replies.iter().all(|reply| reply.kind == crate::ui::factory::OperatorTurnKind::Answer
+                && reply.device_id == "phone"), "only answers mirror; boot and tool steps do not");
+            let mut ids: Vec<_> = replies.iter().map(|reply| reply.reply_to).collect();
+            ids.sort();
+            ids
+        };
+
+        let first = send();
+        converse("conv-1", first);
+        let mut state = MirrorScanState::default();
+        scan(&mut state);
+        assert_eq!(bound(), [Some(first)]);
+        scan(&mut MirrorScanState::default());
+        assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
+
+        // `/clear`: a new conversation under the same Cassy session, with the
+        // same step indexes and stamps: its answer is still its own turn.
+        let second = send();
+        converse("conv-2", second);
+        scan(&mut state);
+        assert_eq!(bound(), [Some(first), Some(second)]);
     }
 
     #[test]

@@ -934,6 +934,9 @@ pub(super) fn live_factory_worker_harness(pid: u32, starttime: Option<u64>) -> b
 pub(super) fn release_agent_tasks(cas_root: &std::path::Path, agent_id: &str, reason: &str) -> anyhow::Result<()> {
     crate::supervisor_continuity::record_end(cas_root, agent_id, Some(reason))?;
     let agent_store = open_agent_store(cas_root)?;
+    if let Ok(agent) = agent_store.get(agent_id) {
+        crate::cloud::shutdown::enqueue_supervisor_exit(cas_root, &agent);
+    }
     agent_store.graceful_shutdown(agent_id)?;
     agent_store.clear_working_epics(agent_id)?;
     agent_store.unregister(agent_id)?;

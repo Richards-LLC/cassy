@@ -4438,12 +4438,6 @@ invariants:
     statement: A supervisor reply's `![alt](artifact:<id>)` or `![alt](<path>)` image renders inline only when its machine re-proves it through the session media ticket (a PNG, JPEG, WebP or GIF under the project's artifacts directory, at most 10 MiB, no symlinks or traversal); remote URLs and refused references stay the reply's text, and a tap enlarges it.
     check: Run the HUB-J22 inline reply images cases at 1280x800 and 390x844 in light and dark; confirm the decoded inline image, the literal outside-root and remote references, the image viewer and focus return, and the local_image allow-list unit test.
     bug: {task: cas-85bfb}
-  HUB-J22-REPLY-FILES:
-    statement: Bare, inline-code and Markdown-link file paths become cards only after machine admission inside write roots. Images, PDF, HTML and Markdown preview inline, Open stays in Commander on desktop and phone, Copy path preserves the absolute path, and refused files retain their original text. HTML cannot run scripts, navigate or access Commander's origin.
-    check: Run the HUB-J22 reply paths cases at 1280x800 and 390x844, markdown-renderer path/fallback coverage, file_cards_gate_real_targets_by_write_root_type_and_registered_checkout and file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing. Set REPLY_FILE_QA to the task artifacts directory for screenshots.
-  HUB-J22-REPLY-COMPARE:
-    statement: Consecutive Before/After Markdown images share a fixed comparison viewport before loading. Different sizes fit without stretching; mouse, touch and keyboard operate the divider, side-by-side preserves height, and tapping opens the existing viewer with focus return. Other alt text, intervening prose and refused images preserve the usual presentation.
-    check: Run the HUB-J22 before and after screenshots cases at 1280x800 and 390x844 plus markdown-renderer pairing and refusal coverage. Set REPLY_COMPARE_QA to the task artifacts directory for swipe and side-by-side captures. The desktop case covers project screenshot and artifact references; the touch case covers admitted absolute file paths.
   HUB-J22-SYNTAX-SOURCE:
     statement: Tagged code loads color after plain source, preserves selection across coloring and message repaint, and remains readable and copyable when the color chunk fails or source exceeds its budget. Rust lifetimes stay plain beside colored characters; JSX word apostrophes and script single-quoted strings never color subsequent lines as strings; shell single quotes retain entire multi-line programs and literal backslashes. Uncacheable source preserves existing cache entries.
     check: Run the code-frame stage and unavailable syntax color part of rich-content.journey.ts in the production snapshot; prove no syntax request before tagged source, delayed-load selection, safe token text, light/dark and forced-color readability, exact Copy/Wrap and visible fallback. Named markdown-renderer.test.ts regressions cover oversized input, Rust lifetimes and characters, JSX apostrophes, script single-string line bounds, multi-line awk/jq shell quotes and cache preservation.
@@ -4553,6 +4547,12 @@ invariants:
   HUB-J3-SUPERVISOR-SHOW:
     statement: A firework show a supervisor fires plays on every open Commander within two seconds, takes no clicks, and plays nothing under reduced motion, in a hidden tab, or when the hub replays it to a page opened later.
     check: Run the live-show part of release-firework.journey.ts and the firework-pattern, firework-paint and firework-show tests in hub-web, then the Rust show, ops and hub tests for celebrate. Inspect docs/design/commander/2026-12-07-firework-shows/ for every shape and knob.
+  HUB-J22-REPLY-COMPARE:
+    statement: Consecutive Before/After Markdown images share a fixed comparison viewport before loading. Different sizes fit without stretching; mouse, touch and keyboard operate the divider, side-by-side preserves height, and tapping opens the existing viewer with focus return. Other alt text, intervening prose and refused images preserve the usual presentation.
+    check: Run the HUB-J22 before and after screenshots cases at 1280x800 and 390x844 plus markdown-renderer pairing and refusal coverage. Set REPLY_COMPARE_QA to the task artifacts directory for swipe and side-by-side captures. The desktop case covers project screenshot and artifact references; the touch case covers admitted absolute file paths.
+  HUB-J22-REPLY-FILES:
+    statement: Bare, inline-code and Markdown-link file paths become cards only after machine admission inside write roots. Images, PDF, HTML and Markdown preview inline, Open stays in Commander on desktop and phone, Copy path preserves the absolute path, and refused files retain their original text. HTML cannot run scripts, navigate or access Commander's origin.
+    check: Run the HUB-J22 reply paths cases at 1280x800 and 390x844, markdown-renderer path/fallback coverage, file_cards_gate_real_targets_by_write_root_type_and_registered_checkout and file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing. Set REPLY_FILE_QA to the task artifacts directory for screenshots.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -5025,6 +5025,7 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/block_hold.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/supervisor_push.rs
   - hub-web/src/composer-markup.ts
+  - hub-web/src/composer-history.ts
   - hub-web/src/supervisor-message.ts
   - hub-web/src/conversation-view.ts
   - hub-web/src/live-regions.ts

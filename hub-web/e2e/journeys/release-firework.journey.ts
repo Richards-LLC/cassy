@@ -56,7 +56,15 @@ test("HUB-J3 the first visit and later releases each celebrate once", journeyPar
     await expect(row.getByTestId("paired-machine-runtime")).toContainText(versions[machine]);
     await page.evaluate(() => navigator.locks.request("commander.release-firework", () => {}));
   };
-  const upgrade = async (machine: keyof typeof versions, version: string) => {
+  const settle = async () => {
+    await page.clock.fastForward(30_000);
+    await page.evaluate(() => navigator.locks.request("commander.release-firework", () => {}));
+  };
+  const finish = async () => {
+    await page.clock.fastForward(8_000);
+    await expect(page.getByTestId("firework-show")).toHaveCount(0);
+  };
+  const report = async (machine: keyof typeof versions, version: string) => {
     await connected();
     versions[machine] = version;
     await page.evaluate((host) => {
@@ -64,32 +72,47 @@ test("HUB-J3 the first visit and later releases each celebrate once", journeyPar
     }, `${machine}.test`);
     await readVersion(machine);
   };
+  const upgrade = async (machine: keyof typeof versions, version: string) => {
+    await report(machine, version);
+    await settle();
+  };
 
   await journey.open();
   await openMachines();
   await readVersion("atlas");
   await readVersion("studio");
+  expect(await seen()).toBe(0);
+  await settle();
   expect(await seen()).toBe(1);
-  await expect(page.getByTestId("firework-show")).toHaveCount(0);
+  await finish();
 
   await page.reload();
   await openMachines();
   await readVersion("atlas");
   await readVersion("studio");
+  await settle();
   expect(await seen()).toBe(0);
 
   await upgrade("atlas", "3.88.0");
   expect(await seen()).toBe(1);
+  await finish();
   await upgrade("studio", "3.88.0");
   expect(await seen()).toBe(1);
 
-  await upgrade("studio", "3.89.0");
-  expect(await seen()).toBe(2);
-  await expect(page.getByTestId("firework-show")).toHaveCount(0);
+  await report("studio", "3.89.0");
+  await page.clock.fastForward(10_000);
+  expect(await seen()).toBe(1);
+  await page.reload();
+  await openMachines();
+  await readVersion("studio");
+  expect(await seen()).toBe(0);
+  await settle();
+  expect(await seen()).toBe(1);
+  await finish();
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await upgrade("atlas", "3.90.0");
-  expect(await seen()).toBe(2);
+  expect(await seen()).toBe(1);
 });
 
 test("HUB-J3 the firework demo follows the active theme on desktop and phone", journeyPart, async ({ page, journey }, testInfo) => {

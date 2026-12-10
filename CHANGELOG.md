@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.89.1] - 2026-12-10
+
+### Fixed — Release
+
+- **A delivery that already passed its own visual gate is not walked again at release** — Was: a rendered delivery with a QA pass or a logged waiver at its tip still owed the release walk, and the waiver suggested for one already on main could never take effect, so the release was refused. Now: a rendered delivery whose tip carries a passed or waived QA round owes no release walk, whether or not it has landed; only a rendered delivery with neither does.
+- **Every delivery tip the production QA gate lists takes a supervisor waiver at that tip** — Was: `qa_waive` at a tip the gate listed was refused with `PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED` when the delivery did not merge cleanly into production alone, or with "head_sha must equal the pushed tip" when the worker branch had moved on or been deleted, so the release could not be waived. Now: `qa_waive` accepts the delivery tip the gate lists, records the waiver even when no standalone production candidate resolves, and a refusal names both the pushed tip and the listed tip.
+- **A release reuses the macOS binary the merge push builds** — Was: the merge push only seeded caches and uploaded no macOS archive, so every release's macOS lookup waited out the Linux prebuild (11–16 min), found nothing and then built macOS from scratch after it; the lookup's decline said only that no copy was live. Now: a main push that moves the cas-cli version compiles and uploads the macOS archive, the release lookup adopts it and the fallback build is skipped; when nothing is found the decline names the missing archive and how many runs were checked.
+
+### Fixed — Antigravity
+
+- **Antigravity conformance receipt validates after live daemon spawn** — Was: `spawn_workers_via_factory_daemon` stayed `not_covered` in the embedded Antigravity 1.5.26 receipt, leaving `validates_pin()` false until a real factory daemon spawned an `agy` worker. Now: the live daemon spawn of worker `eager-dolphin-55` passes `spawn_workers_via_factory_daemon` and marks the receipt `pass`.
+
+### Fixed — CI
+
+- **A release PR runs one job on the self-hosted slot, never the pipeline** — Was: a release PR ran the classifier, the script suites and the Fast Validation rollup on hosted runners, so with GitHub Free's 20-job cap one release PR sat 15+ minutes queued and `release.sh` gave up after 10. Now: a same-repository `release/v*` PR into `main` runs only Fast Validation, on the `cas-ci-32core` slot, and `CI_RUNNER_ROUTE=hosted` runs that one job hosted instead.
+
 ## [4.89.0] - 2026-12-10
 
 ### Fixed — Factory

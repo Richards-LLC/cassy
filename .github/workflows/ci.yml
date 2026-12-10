@@ -84,6 +84,11 @@ jobs:
   # cheap docs check.
   ci-diff:
     name: Classify CI diff
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name != github.repository
+      || github.base_ref != github.event.repository.default_branch
+      || !startsWith(github.head_ref, 'release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # actions: write dispatches and cancels the Mac slot probe (mac-route).
@@ -1769,7 +1774,14 @@ jobs:
       issues: write
       actions: read
       statuses: write
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ github.event_name == 'pull_request'
+      && github.repository == 'Richards-LLC/cassy'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.base_ref == github.event.repository.default_branch
+      && startsWith(github.head_ref, 'release/v')
+      && vars.CI_RUNNER_ROUTE != 'hosted'
+      && fromJSON('["self-hosted","Linux","X64","cas-ci-32core"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
       FACTORY_TREE_RECEIPT: >-
@@ -1856,7 +1868,7 @@ jobs:
       # cas-3169: no merge queue validates a pull request's tree, so nothing
       # vouches for an ordinary PR before it lands; main's own run does after.
       - name: Admit a pull request that is not a release PR
-        if: (github.event_name == 'pull_request' && env.RELEASE_PR != 'true') || needs.ci-diff.result != 'success'
+        if: env.RELEASE_PR != 'true' && (github.event_name == 'pull_request' || needs.ci-diff.result != 'success')
         env:
           CI_DIFF: ${{ needs.ci-diff.result }}
         run: |
@@ -1868,14 +1880,14 @@ jobs:
       # push built and tested green; it never rebuilds the same code. The
       # script comes from the base revision, not the PR head.
       - name: Check out main for the release PR admission
-        if: env.RELEASE_PR == 'true' && needs.ci-diff.result == 'success'
+        if: env.RELEASE_PR == 'true'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Admit a release PR whose main base is validated
-        if: env.RELEASE_PR == 'true' && needs.ci-diff.result == 'success'
+        if: env.RELEASE_PR == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}

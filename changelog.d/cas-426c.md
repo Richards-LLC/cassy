@@ -1,3 +1,0 @@
-### Fixed — Release
-
-- **Every delivery tip the production QA gate lists takes a supervisor waiver at that tip** — Was: `qa_waive` at a tip the gate listed was refused with `PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED` when the delivery did not merge cleanly into production alone, or with "head_sha must equal the pushed tip" when the worker branch had moved on or been deleted, so the release could not be waived. Now: `qa_waive` accepts the delivery tip the gate lists, records the waiver even when no standalone production candidate resolves, and a refusal names both the pushed tip and the listed tip.

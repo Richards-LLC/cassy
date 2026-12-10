@@ -238,6 +238,17 @@ class PolicyTests(unittest.TestCase):
                            'github.event.repository.default_branch': 'main', 'needs.ci-diff.result': 'success'}
                 context['env.RELEASE_PR'] = str(self.gh_expr(fan_in['env']['RELEASE_PR'], context)).lower()
                 self.assertEqual(context['env.RELEASE_PR'], str(release).lower())
+                # A release PR runs one job, on the heavy slot, and never the classifier or the pipeline behind it.
+                self.assertEqual(self.gh_expr(jobs['ci-diff']['if'], context), not release)
+                slot = ['self-hosted', 'Linux', 'X64', 'cas-ci-32core']
+                self.assertEqual(self.gh_value(fan_in['runs-on'], context), slot if release else 'ubuntu-latest')
+                for route, runner in (('local', slot), ('', slot), ('hosted', 'ubuntu-latest')):
+                    self.assertEqual(self.gh_value(fan_in['runs-on'], {**context, 'vars.CI_RUNNER_ROUTE': route}),
+                                     runner if release else 'ubuntu-latest', route)
+                self.assertEqual(self.gh_value(fan_in['runs-on'], {**context, 'github.repository': 'someone/cassy',
+                                 'github.event.pull_request.head.repo.full_name': 'someone/cassy'}), 'ubuntu-latest')
+                if release:
+                    context['needs.ci-diff.result'] = 'skipped'
                 admit = steps['Admit a release PR whose main base is validated']
                 self.assertEqual(self.gh_expr(admit['if'], context), release)
                 self.assertEqual(self.gh_expr(steps['Check out main for the release PR admission']['if'], context), release)
@@ -251,10 +262,9 @@ class PolicyTests(unittest.TestCase):
                 for diff_class in ('rust-touched', 'docs-only'):
                     self.assertEqual(self.gh_expr(refuse['if'], {**context, 'needs.ci-diff.outputs.class': diff_class}),
                                      fork and diff_class != 'docs-only', diff_class)
-                # A failed ci-diff fails the check whatever the PR is.
-                self.assertTrue(self.gh_expr(steps['Admit a pull request that is not a release PR']['if'],
-                                             {**context, 'needs.ci-diff.result': 'failure'}))
-                self.assertFalse(self.gh_expr(admit['if'], {**context, 'needs.ci-diff.result': 'failure'}))
+                # A failed ci-diff fails the check of any PR that is not a release PR.
+                self.assertEqual(self.gh_expr(steps['Admit a pull request that is not a release PR']['if'],
+                                              {**context, 'needs.ci-diff.result': 'failure'}), not release)
         # The script comes from the base revision with no credentials; it never rebuilds the PR.
         checkout = steps['Check out main for the release PR admission']
         self.assertEqual((checkout['with']['ref'], checkout['with']['persist-credentials']),
@@ -713,9 +723,9 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
             step = next(s for s in ci['jobs']['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertTrue(self.gh_expr(step['if'], {**context, 'github.ref': 'refs/heads/factory/w',
                                                       'steps.classify-diff.outputs.class': 'rust-touched'}), step_id)
-        # cas-4d76, cas-2759: only the suite archive and the suite shards use a heavy slot.
+        # cas-4d76, cas-2759: only the suite archive, the suite shards and a release PR's one Fast Validation job use a heavy slot.
         for name, job in ci['jobs'].items():
-            if name not in ('suite-archive-heavy', 'fast-validation-suite-shards'):
+            if name not in ('suite-archive-heavy', 'fast-validation-suite-shards', 'fast-validation'):
                 self.assertNotIn('cas-ci-32core', json.dumps(job.get('runs-on', '')), name)
 
     def test_main_and_factory_pushes_compile_cas_once_on_one_warm_incremental_heavy_slot_cas_4d76_cas_ceca(self):
@@ -1399,7 +1409,7 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
         self.assertTrue(jobs['suite-archive-heavy']['continue-on-error'])
         self.assertLessEqual(jobs['suite-archive-heavy']['timeout-minutes'], 10)
         self.assertEqual([name for name, job in jobs.items() if 'cas-ci-32core' in json.dumps(job.get('runs-on'))],
-                         ['suite-archive-heavy', 'fast-validation-suite-shards'])
+                         ['suite-archive-heavy', 'fast-validation-suite-shards', 'fast-validation'])
         archive = jobs['fast-validation-suite-build']
         adopt = next(s for s in archive['steps'] if s.get('id') == 'heavy')
         upload = next(s for s in archive['steps'] if s.get('uses', '').startswith('actions/upload-artifact@'))
@@ -1654,6 +1664,33 @@ done
         for event, platform in [('push', 'all'), ('merge_group', ''), ('workflow_dispatch', 'macos')]:
             self.assertNotEqual(release_group(event, platform, 'self-hosted', 1), release_group(event, platform, 'self-hosted', 2))
         self.assertNotEqual(release_group('push', '', 'self-hosted', 1), release_group('push', 'all', 'self-hosted', 1))
+
+    def test_a_release_push_compiles_the_macos_archive_release_adopts_cas_aaee(self):
+        # Run 48611899978 seeded on a release merge push (Upload artifact skipped), so release.yml's
+        # lookup (run 48611899817) waited 11 min, found no macOS archive and rebuilt it.
+        workflow = policy.load(self.root / '.github/workflows/release-prebuild.yml')
+        build = workflow['jobs']['build-macos']
+        seed = next(s for s in build['steps'] if s.get('id') == 'compile')['env']['SEED_ONLY']
+        for release, seeds in [('true', False), ('', True)]:
+            with self.subTest(release=release):
+                push = {'github.event_name': 'push', 'inputs.platform': '', 'needs.macos-route.outputs.release': release}
+                self.assertIs(bool(self.gh_value(seed, push)), seeds)
+                groups = {self.gh_value(build['concurrency']['group'], dict(push, **{'github.run_id': run})) for run in (1, 2)}
+                self.assertEqual(len(groups), 1 if seeds else 2, 'a release build must not share the cancelled seed group')
+
+        detect = next(s for s in workflow['jobs']['macos-route']['steps'] if s.get('id') == 'release')
+        commands = self.root / 'bin'; commands.mkdir(exist_ok=True)
+        gh = commands / 'gh'
+        gh.write_text('#!/bin/bash\ncase "$*" in *ref=old*) echo \'version = "0.0.1"\' ;; *ref=new*) echo \'version = "0.0.2"\' ;; *) exit 1 ;; esac\n')
+        gh.chmod(0o755)
+        output = self.root / 'release.output'
+        for before, after, expected in [('old', 'new', 'release=true\n'), ('new', 'new', ''), ('gone', 'new', 'release=true\n'), ('gone', 'gone', '')]:
+            with self.subTest(before=before, after=after):
+                output.write_text('')
+                result = self.run_body(detect['run'], dict(PATH=f'{commands}:/usr/bin:/bin', GITHUB_OUTPUT=str(output), REPO='Richards-LLC/cassy',
+                                                           BEFORE=before, GITHUB_SHA=after))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), expected)
 
     def test_mac_route_runs_the_base_revision_script_whatever_the_pr_head_holds_cas_4bfa(self):
         step = next(s for s in self.ci()['jobs']['ci-diff']['steps'] if s.get('id') == 'mac-route')

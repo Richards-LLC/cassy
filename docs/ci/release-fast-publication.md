@@ -45,14 +45,16 @@ release PR branch (pushed by release.sh)
         |  the merge commit has the tip's tree and lands as main
         v
 push to main touching cas-cli/Cargo.toml
-        |
+        |  release-prebuild.yml's push run seeds caches; when the push moves the
+        |  cas-cli version it compiles and uploads the macOS archive instead
+        |  (macos-route probes the Mac release runner, build-macos runs there,
+        |  else hosted)
         v
 release.yml
   detect        version changed against the previous main? tag absent?
-  lookup        the dispatched run's archive, by commit or tree id (waits <= 30 min)
+  lookup        each platform's archive, by commit or tree id (waits <= 30 min):
+                Linux from the dispatched run, macOS from the push run above
   build         calls release-prebuild.yml for each platform with nothing to adopt
-                (macOS usually: macos-route probes the Mac release runner,
-                build-macos runs there, else hosted)
   audit-linux   audited-digest check + operator launch smoke on the packaged archive
   audit-macos   codesign verify + operator launch smoke on the packaged archive
   release       annotated tag, GitHub release, install-path proof dispatch

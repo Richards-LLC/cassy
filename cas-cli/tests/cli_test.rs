@@ -3010,6 +3010,37 @@ fn cas_root_override_of_a_differing_cwd_root_is_announced_on_stderr() {
     assert!(copy_config.contains("min_helpful = 9"), "copy config: {copy_config}");
     assert!(!live_config.contains("min_helpful = 9"), "live config: {live_config}");
 
+    let agy_hook_stderr = |factory: bool| {
+        let mut hook = cas_cmd(temp.path());
+        hook.current_dir(&copy)
+            .env("CAS_ROOT", &live_root)
+            .env("CAS_HOOK_HARNESS", "agy")
+            .args(["hook", "PostToolUse"])
+            .write_stdin(
+                serde_json::json!({
+                    "hookEventName": "PostToolUse",
+                    "conversationId": "c-1",
+                    "cwd": copy,
+                    "toolCall": {"id": "t-1", "name": "run_command", "args": {"CommandLine": "ls"}},
+                })
+                .to_string(),
+            );
+        if factory {
+            hook.env("CAS_FACTORY_MODE", "1");
+        }
+        let output = hook.output().expect("cas hook must run");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    assert!(
+        agy_hook_stderr(false).contains(&live_root.display().to_string()),
+        "a non-factory agy hook must still name the CAS_ROOT override"
+    );
+    assert!(
+        !agy_hook_stderr(true).contains(&live_root.display().to_string()),
+        "a factory agy hook runs from $HOME, so the factory-set CAS_ROOT must not warn"
+    );
+
     // cas-db72 (GH #1918): `factory worker-check --cas-root B` under CAS_ROOT=A
     // runs a permitted named check in a fixture worktree of B, writes its receipt
     // under B and none under A, and prints no CAS_ROOT-override notice (which

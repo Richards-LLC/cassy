@@ -3,8 +3,8 @@ import { bindComposerHistory } from "./composer-history";
 import { StatusRefresh } from "./status-refresh";
 import { SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
 import { ControlsPanel, usagePillText } from "./supervisor-controls";
-import { avatarLetters, providerAvatarMarkup } from "./provider-mark";
-import { sessionEndSummary, syncEndedComposer } from "./conversation-shell";
+import { avatarLetters, modelLabel, providerAvatarMarkup } from "./provider-mark";
+import { sessionEndSummary, syncEndedComposer, syncModelControls } from "./conversation-shell";
 import { openInstallationInventory } from "./installation-inventory";
 import { closeAppSwitcherAfterFollow, explorerOrigin, explorerUrl } from "./app-switcher";
 import { InstallationAccess, watchInstallations } from "./installation-access";
@@ -299,14 +299,29 @@ const controlsPanel = new ControlsPanel({
 });
 /** The pills' and phone rows' usage words change with every catalog read; redraw them and any open card without rebuilding the shell. */
 function syncControls(): void {
-  const text = usagePillText(selectedSupervisorSession()?.usage);
-  for (const [id, part] of [["conversation-usage-pill", ".pill-text"], ["conversation-usage-row", ".control-value"]] as const) {
-    const control = document.getElementById(id);
-    if (!control) continue;
-    control.querySelector(part)!.textContent = text;
-    control.setAttribute("aria-label", `Usage: ${text}`);
+  const item = selectedSupervisorSession();
+  const controls = selectedMachineId && selectedSession ? supervisorControlState(selectedMachineId, selectedSession, item) : undefined;
+  if (syncModelControls(document, { harness: item?.harness, model: item?.model, effort: item?.effort, controls })) {
+    bindControls();
+    fitConversationHost(document);
+  }
+  const words = { model: modelLabel(item?.harness, item?.model, item?.effort), usage: usagePillText(item?.usage) };
+  for (const [kind, text] of Object.entries(words)) {
+    for (const [id, part] of [[`conversation-${kind}-pill`, ".pill-text"], [`conversation-${kind}-row`, ".control-value"]] as const) {
+      const control = document.getElementById(id);
+      if (!control || !text) continue;
+      control.querySelector(part)!.textContent = text;
+      control.setAttribute("aria-label", `${kind === "model" ? "Model" : "Usage"}: ${text}`);
+    }
   }
   controlsPanel.reconcile();
+}
+function bindControls(): void {
+  for (const view of ["model", "usage"] as const) {
+    for (const control of document.querySelectorAll<HTMLElement>(`#conversation-${view}-pill, #conversation-${view}-row`)) {
+      menuButton(control, false, (enter, forceOpen) => controlsPanel.toggle(view, enter, forceOpen), "dialog");
+    }
+  }
 }
 function bindSlashCommands(input: HTMLTextAreaElement): void {
   const machineId = selectedMachineId; const session = selectedSession;
@@ -4915,7 +4930,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
     pairingView,
   };
   const controls = selected && selectedSession ? supervisorControlState(selected.id, selectedSession, selectedHubSession) : undefined;
-  const signatureTail = JSON.stringify([selectedHubSession?.project_dir, selectedHubSession?.harness, selectedHubSession?.model, selectedHubSession?.effort, infoItems.length > 0, launchAvailability(), controls?.model, controls?.usage]);
+  const signatureTail = JSON.stringify([selectedHubSession?.project_dir, selectedHubSession?.harness, selectedHubSession?.model, selectedHubSession?.effort, infoItems.length > 0, launchAvailability()]);
   const signature = shellSignature(signatureParts) + signatureTail;
   const active = document.activeElement;
   // Focus anywhere inside the open palette counts as composing too: a rebuild
@@ -6469,11 +6484,7 @@ function bindEvents(): void {
     }, { capture: true });
   }
   if (commands) menuButton(commands, false, showCommands);
-  for (const view of ["model", "usage"] as const) {
-    for (const control of document.querySelectorAll<HTMLElement>(`#conversation-${view}-pill, #conversation-${view}-row`)) {
-      menuButton(control, false, (enter, forceOpen) => controlsPanel.toggle(view, enter, forceOpen), "dialog");
-    }
-  }
+  bindControls();
   const interrupt = document.querySelector<HTMLButtonElement>("#conversation-interrupt");
   if (interrupt) interrupt.onclick = () => { void interruptSupervisor(); };
   const rawOutputToggle = document.querySelector<HTMLButtonElement>("#conversation-raw-output");

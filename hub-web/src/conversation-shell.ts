@@ -157,12 +157,35 @@ function controlRowMarkup(kind: "model" | "usage", name: string, value: string |
 }
 
 /** The model label, as a pill that opens the picker once the harness's controls are measured, then the usage pill. */
-function modelControlsMarkup(model: ConversationShellModel): string {
+function modelControlsMarkup(model: ControlsHeader): string {
   const label = modelLabel(model.harness, model.model, model.effort);
   if (!label) return "";
   if (!model.controls?.model) return `<span class="conversation-model">${escapeHtml(label)}</span>`;
   const pill = (kind: "model" | "usage", text: string, spoken: string) => `<button id="conversation-${kind}-pill" class="conversation-pill" type="button" aria-controls="supervisor-controls-panel" aria-label="${escapeHtml(spoken)}"><span class="pill-text">${escapeHtml(text)}</span><span class="pill-chevron" aria-hidden="true">▾</span></button>`;
   return `<span class="conversation-model">${pill("model", label, `Model: ${label}`)}${model.controls.usage ? pill("usage", model.controls.usageText, `Usage: ${model.controls.usageText}`) : ""}</span>`;
+}
+
+type ControlsHeader = Pick<ConversationShellModel, "harness" | "model" | "effort" | "controls">;
+function controlRows(model: ControlsHeader): { model?: string; usage?: string } | undefined {
+  return model.controls?.model ? { model: modelLabel(model.harness, model.model, model.effort) ?? "", ...(model.controls.usage ? { usage: model.controls.usageText } : {}) } : undefined;
+}
+
+/** Bring an open header's pills and phone rows to what the supervisor's command list now allows, without rebuilding the shell. True when it changed them. */
+export function syncModelControls(root: ParentNode, model: ControlsHeader): boolean {
+  const host = root.querySelector<HTMLElement>(".conversation-host");
+  const menu = root.querySelector<HTMLElement>("#conversation-more-menu");
+  if (!host || !menu) return false;
+  const rows = controlRows(model);
+  const shown = (kind: string) => host.querySelector(`#conversation-${kind}-pill`) !== null;
+  if (shown("model") === Boolean(rows) && shown("usage") === (rows?.usage !== undefined)) return false;
+  const template = host.ownerDocument.createElement("template");
+  template.innerHTML = `${modelControlsMarkup(model)}<span>${controlRowMarkup("model", "Model", rows?.model)}${controlRowMarkup("usage", "Usage", rows?.usage)}</span>`;
+  const [label, rowNodes] = [template.content.firstElementChild, template.content.lastElementChild];
+  host.querySelector(":scope > .conversation-model")?.remove();
+  for (const row of menu.querySelectorAll(".conversation-control-row")) row.remove();
+  if (label?.classList.contains("conversation-model")) host.prepend(label);
+  if (rowNodes) menu.prepend(...rowNodes.children);
+  return true;
 }
 
 export function conversationHeaderMarkup(model: ConversationShellModel): string {
@@ -171,7 +194,7 @@ export function conversationHeaderMarkup(model: ConversationShellModel): string 
   const project = projectTitle(model.projectDir);
   const supervisor = model.supervisor || "Supervisor unavailable";
   const title = project ?? supervisor;
-  return `<header class="conversation-heading thead" data-testid="conversation-heading"><div class="conversation-topline"><button id="conversation-back" type="button"><span class="back-glyph" aria-hidden="true">‹</span><span class="back-label sr-only"> Conversations</span></button>${cloudBrand()}<div class="conversation-identity" data-testid="conversation-identity">${providerAvatarMarkup({ harness: model.harness, fallback: machineMonogram(host || model.supervisor || "?"), className: "conversation-avatar" })}<div class="id"><div class="conversation-title-line"><h1><b title="${escapeHtml(title)}"${project ? "" : ' class="codename"'}>${escapeHtml(title)}</b></h1><span id="conversation-connection" class="conversation-state status-chip" role="status" aria-label="Connection"${model.ended || model.connectionLabel ? "" : " hidden"}>${escapeHtml(model.ended ? "Ended" : model.connectionLabel ?? "")}</span></div><span class="conversation-host">${modelControlsMarkup(model)}<span class="host-where" title="${escapeHtml(project ? [host, supervisor].filter(Boolean).join(" · ") : host)}">${project ? `${host ? `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span><span class="host-sep"> · </span>` : ""}<span class="codename" data-testid="codename">${escapeHtml(supervisor)}</span>` : `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span>`}</span></span></div></div>${conversationActionsMarkup(project, model.controls?.model ? { model: modelLabel(model.harness, model.model, model.effort) ?? "", ...(model.controls.usage ? { usage: model.controls.usageText } : {}) } : undefined)}</div></header>`;
+  return `<header class="conversation-heading thead" data-testid="conversation-heading"><div class="conversation-topline"><button id="conversation-back" type="button"><span class="back-glyph" aria-hidden="true">‹</span><span class="back-label sr-only"> Conversations</span></button>${cloudBrand()}<div class="conversation-identity" data-testid="conversation-identity">${providerAvatarMarkup({ harness: model.harness, fallback: machineMonogram(host || model.supervisor || "?"), className: "conversation-avatar" })}<div class="id"><div class="conversation-title-line"><h1><b title="${escapeHtml(title)}"${project ? "" : ' class="codename"'}>${escapeHtml(title)}</b></h1><span id="conversation-connection" class="conversation-state status-chip" role="status" aria-label="Connection"${model.ended || model.connectionLabel ? "" : " hidden"}>${escapeHtml(model.ended ? "Ended" : model.connectionLabel ?? "")}</span></div><span class="conversation-host">${modelControlsMarkup(model)}<span class="host-where" title="${escapeHtml(project ? [host, supervisor].filter(Boolean).join(" · ") : host)}">${project ? `${host ? `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span><span class="host-sep"> · </span>` : ""}<span class="codename" data-testid="codename">${escapeHtml(supervisor)}</span>` : `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span>`}</span></span></div></div>${conversationActionsMarkup(project, controlRows(model))}</div></header>`;
 }
 
 /** Attachments use the authenticated hub upload API before the durable message send. */

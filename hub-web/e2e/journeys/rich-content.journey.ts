@@ -503,9 +503,12 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
       await journey.stage("Read one comparison while different-sized screenshots load without moving the reply", async () => {
         await journey.open(); await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live"); await hub.socketOpen(PELICAN);
+        // Initial history can rebuild a just-arrived reply between geometry reads.
+        await expect(readingThread(page).getByTestId("empty")).toHaveAttribute("data-state", "empty");
         hub.supervisorSays(PELICAN, `Review the change.\n\n![Before: conversation](${refs[0]})\n\n![After: conversation](${refs[1]})\n\nThe next line stays in place.`);
         await expect(compare).toBeVisible();
         const following = log.getByText("The next line stays in place.", { exact: true });
+        await expect(following).toBeVisible();
         const top = (await following.boundingBox())!.y;
         releaseBytes();
         for (const name of ["Before: conversation", "After: conversation"]) await expect(compare.getByRole("button", { name: `${name}. Enlarge image` })).toHaveAttribute("data-state", "ready");

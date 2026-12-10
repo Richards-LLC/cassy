@@ -891,6 +891,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           await expect(region.locator(".meter")).toHaveCount(harness.windows);
           await expect(region.locator(".meter").first()).toContainText(/resets .* ET/);
           await expect(region.locator(".controls-read")).toContainText(/^Read .* ET from /);
+          const [note, action, card] = await Promise.all([region.locator(".controls-read").boundingBox(), region.locator(".controls-action").boundingBox(), region.boundingBox()]);
+          expect(note!.width, "the source note reads as lines, not a word a line").toBeGreaterThanOrEqual(160);
+          expect(action!.x, "the footer button stays inside the card padding").toBeGreaterThanOrEqual(card!.x + 12 - 1);
+          expect(action!.x + action!.width).toBeLessThanOrEqual(card!.x + card!.width - 12 + 1);
           await captureReload(page, `controls-${harness.harness}-usage`, viewport.width);
           const count = mutations().length;
           if (harness.harness === "grok") {

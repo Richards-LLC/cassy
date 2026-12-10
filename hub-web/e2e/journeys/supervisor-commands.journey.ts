@@ -450,6 +450,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       await journey.stage("The Codex card names the restart before anything is sent", async () => {
         await journey.open();
+        // The card asks in the words its supervisor's own command list carries, so that list has to have arrived (cas-fdec).
+        await conversationRow(page).click();
+        await hub.waitFor(() => hub.attaches.includes(PELICAN));
+        await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
+        if (phone) await page.getByRole("button", { name: "Conversations", exact: true }).click();
         await conversationList(page).getByRole("button", { name: "Reload Cassy", exact: true }).click();
         await expect(conversationList(page).getByRole("button", { name: "Restart and reload", exact: true })).toBeVisible();
         expect(mutations()).toHaveLength(0);

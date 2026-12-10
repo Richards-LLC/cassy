@@ -33,7 +33,7 @@
 //! assumed — and a reset that cannot be confirmed is reported as a failure
 //! instead of a cheerful "queued".
 //!
-//! A harness with no verified in-place reset command (Codex, Grok) returns
+//! A harness with no verified in-place reset command (OpenCode) returns
 //! `None` from [`context_reset_command`]: the caller must say so rather than
 //! claim a success it cannot deliver.
 
@@ -99,12 +99,7 @@ pub fn is_context_reset_control(prompt: &str) -> bool {
 /// `clear_context` refuse rather than pretend (GH #145 AC2).
 pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
     match cli {
-        SupervisorCli::Claude | SupervisorCli::Agy => Some("/clear"),
-        // No in-place reset command has been verified for these harnesses.
-        // `codex` and `grok` each have their own new-conversation affordances,
-        // but neither has been measured here, and an unverified guess typed
-        // into a pane is exactly the silent-failure mode this task removes.
-        SupervisorCli::Codex | SupervisorCli::Grok => None,
+        SupervisorCli::Claude | SupervisorCli::Codex | SupervisorCli::Grok | SupervisorCli::Agy => Some("/clear"),
         // cas-a5da owns initial OpenCode factory policy; no reset is measured.
         SupervisorCli::OpenCode => None,
     }
@@ -333,10 +328,40 @@ pub fn detect_agy_reset(
         })
 }
 
+pub fn grok_sessions_dir_for(sessions: &Path, clone_path: &str) -> PathBuf {
+    sessions.join(urlencoding::encode(clone_path).as_ref())
+}
+
+pub fn snapshot_grok_sessions(dir: &Path) -> BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+pub fn detect_grok_reset(dir: &Path, before: &BTreeSet<String>) -> Option<ContextResetEvidence> {
+    snapshot_grok_sessions(dir)
+        .into_iter()
+        .rev()
+        .find(|id| !before.contains(id))
+        .map(|id| ContextResetEvidence {
+            transcript: dir.join(&id).join("updates.jsonl"),
+            session_id: id,
+        })
+}
+
 pub enum ResetWatch {
     Claude {
         dirs: Vec<PathBuf>,
         before: BTreeSet<PathBuf>,
+    },
+    Grok {
+        dir: PathBuf,
+        before: BTreeSet<String>,
     },
     Agy {
         state: PathBuf,
@@ -351,6 +376,11 @@ impl ResetWatch {
         Self::Claude { dirs, before }
     }
 
+    pub fn grok(dir: PathBuf) -> Self {
+        let before = snapshot_grok_sessions(&dir);
+        Self::Grok { dir, before }
+    }
+
     pub fn agy(state: PathBuf, workspace: String) -> Self {
         let before = snapshot_agy_conversations(&state);
         Self::Agy {
@@ -363,6 +393,7 @@ impl ResetWatch {
     pub fn detect(&self) -> Option<ContextResetEvidence> {
         match self {
             Self::Claude { dirs, before } => detect_context_reset(dirs, before),
+            Self::Grok { dir, before } => detect_grok_reset(dir, before),
             Self::Agy {
                 state,
                 workspace,
@@ -379,6 +410,10 @@ impl ResetWatch {
                     .map(|dir| dir.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+            Self::Grok { dir, .. } => format!(
+                "new Grok session directory appeared under {}",
+                dir.display()
             ),
             Self::Agy {
                 state, workspace, ..
@@ -424,14 +459,14 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_and_agy_have_a_verified_reset_command() {
-        assert_eq!(context_reset_command(SupervisorCli::Claude), Some("/clear"));
-        assert_eq!(context_reset_command(SupervisorCli::Agy), Some("/clear"));
-        assert_eq!(context_reset_command(SupervisorCli::Codex), None);
-        assert_eq!(context_reset_command(SupervisorCli::Grok), None);
+    fn every_measured_harness_has_a_reset_command_and_opencode_is_refused() {
+        for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok, SupervisorCli::Agy] {
+            assert_eq!(context_reset_command(cli), Some("/clear"));
+        }
+        assert_eq!(context_reset_command(SupervisorCli::OpenCode), None);
         // The refusal must name the harness and the alternative.
-        let reason = unsupported_reason(SupervisorCli::Codex);
-        assert!(reason.contains("codex"), "{reason}");
+        let reason = unsupported_reason(SupervisorCli::OpenCode);
+        assert!(reason.contains("opencode"), "{reason}");
         assert!(reason.contains("shutdown_workers"), "{reason}");
     }
 
@@ -507,6 +542,24 @@ mod tests {
         let evidence = detect_agy_reset(state.path(), workspace, &before).expect("reset must be confirmed");
         assert_eq!(evidence.session_id, "fresh");
         assert_eq!(evidence.transcript, state.path().join("conversations/fresh.db"));
+    }
+
+    #[test]
+    fn grok_reset_is_confirmed_only_by_a_new_session_directory_for_the_clone() {
+        let sessions = tempfile::TempDir::new().unwrap();
+        let dir = grok_sessions_dir_for(sessions.path(), "/work/clone a");
+        assert_eq!(dir, sessions.path().join("%2Fwork%2Fclone%20a"));
+        std::fs::create_dir_all(dir.join("launch-id")).unwrap();
+        let watch = ResetWatch::grok(dir.clone());
+        assert_eq!(watch.detect(), None);
+
+        std::fs::write(dir.join("stray-file"), "").unwrap();
+        assert_eq!(watch.detect(), None);
+
+        std::fs::create_dir_all(dir.join("fresh-id")).unwrap();
+        let evidence = watch.detect().expect("reset must be confirmed");
+        assert_eq!(evidence.session_id, "fresh-id");
+        assert_eq!(evidence.transcript, dir.join("fresh-id/updates.jsonl"));
     }
 
     #[test]

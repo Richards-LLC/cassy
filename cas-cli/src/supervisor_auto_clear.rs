@@ -1,7 +1,7 @@
 //! Clear a supervisor at an idle boundary under live context pressure.
 //! GH #1665: cumulative cached re-reads are billing, not prompt occupancy.
 //! The latest call's input is compared with 80% of the reported model window
-//! (Codex rollouts; Claude's statusline input, see [`record_harness_window`]),
+//! (Codex rollouts, Grok's `signals.json`; Claude's statusline input, see [`record_harness_window`]),
 //! capped by `factory.supervisor_wake_input_budget`. A turn at or above
 //! [`NEAR_BUDGET_PERCENT`] of that budget clears too: a supervisor that stops
 //! just short of the line would otherwise sleep there until something pushes it over.
@@ -429,7 +429,10 @@ pub(crate) fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &Turn
         None => {
             if !matches!(
                 turn.cli,
-                cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Agy
+                cas_mux::SupervisorCli::Claude
+                    | cas_mux::SupervisorCli::Codex
+                    | cas_mux::SupervisorCli::Grok
+                    | cas_mux::SupervisorCli::Agy
             ) {
                 return Ok(false);
             }

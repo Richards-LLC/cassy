@@ -7287,11 +7287,10 @@ impl CasService {
             ));
         }
 
-        // Codex has no verified in-place reset command. Recycle the worker in
-        // place instead of fabricating a `/clear` control message that its
-        // harness would not interpret. Mixed `all_workers` calls retain the
-        // existing fail-closed behavior below; supervisors can recycle the
-        // named Codex worker explicitly and reset Claude recipients together.
+        // Codex's `/clear` resets in place but leaves no record Cassy can
+        // attribute to a worker until its next turn (cas-c3f3), so a lone Codex
+        // worker is recycled, which Cassy can confirm. Mixed `all_workers`
+        // calls refuse their Codex recipients below.
         // cas-24f3: resolve the harness exactly as the recycle recipe does, so
         // a Codex row misrecorded as Claude is not sent down the Claude path.
         if recipients.len() == 1
@@ -7341,6 +7340,15 @@ impl CasService {
                 ));
                 continue;
             }
+            if cli == cas_mux::SupervisorCli::Codex {
+                refusals.push(format!(
+                    "{}: a Codex worker is reset by recycling it, because its in-place /clear leaves \
+                     nothing Cassy can attribute to the worker until its next turn. Name it \
+                     (clear_context target={}) to recycle it.",
+                    agent.name, agent.name
+                ));
+                continue;
+            }
             let Some(clone_path) = agent.metadata.get("clone_path").cloned() else {
                 refusals.push(format!(
                     "{}: no clone_path recorded for this worker, so Cassy cannot locate its session \
@@ -7361,6 +7369,19 @@ impl CasService {
                     continue;
                 };
                 reset::ResetWatch::agy(state, clone_path)
+            } else if cli == cas_mux::SupervisorCli::Grok {
+                let Some(dir) = default_grok_sessions_dir()
+                    .map(|sessions| reset::grok_sessions_dir_for(&sessions, &clone_path))
+                    .filter(|dir| dir.is_dir())
+                else {
+                    refusals.push(format!(
+                        "{}: no Grok session directory found for {clone_path}, so Cassy could not \
+                         verify a reset and did not attempt one.",
+                        agent.name
+                    ));
+                    continue;
+                };
+                reset::ResetWatch::grok(dir)
             } else {
                 let dirs = reset::transcript_dirs_for(&clone_path);
                 if dirs.is_empty() {
@@ -7453,7 +7474,7 @@ impl CasService {
                                     Err(error) => ResetRegistration::Unrecorded(error.to_string()),
                                 }
                             }
-                            reset::ResetWatch::Claude { .. } => {
+                            reset::ResetWatch::Claude { .. } | reset::ResetWatch::Grok { .. } => {
                                 record_reset_registration(agent_store.as_ref(), &item.agent, &evidence.session_id)
                             }
                         };
@@ -13924,7 +13945,8 @@ pub(crate) fn read_context_usage_from_tail(path: &std::path::Path) -> Option<u64
 /// Harness-aware live-context reader. Without a reported window, observed
 /// input is deliberately not classified as remaining capacity. Codex
 /// reports both the latest prompt occupancy and its actual context window in
-/// each rollout `token_count` event. Grok has no equivalent parser yet.
+/// each rollout `token_count` event. Grok rows carry the running context size;
+/// its window comes from the `signals.json` beside the transcript.
 pub(crate) fn read_context_usage_from_tail_for_cli(
     path: &std::path::Path,
     cli: cas_mux::SupervisorCli,
@@ -13935,12 +13957,20 @@ pub(crate) fn read_context_usage_from_tail_for_cli(
 
     for line in buf.lines().rev() {
         if let Ok(value) = serde_json::from_str(line)
-            && let Some(usage) = context_usage(&value, cli)
+            && let Some(mut usage) = context_usage(&value, cli)
         {
+            if cli == cas_mux::SupervisorCli::Grok {
+                usage.model_context_window = grok_context_window(path);
+            }
             return Some(usage);
         }
     }
     None
+}
+
+pub(crate) fn grok_context_window(updates: &std::path::Path) -> Option<u64> {
+    let signals = std::fs::read_to_string(updates.with_file_name("signals.json")).ok()?;
+    serde_json::from_str::<serde_json::Value>(&signals).ok()?["contextWindowTokens"].as_u64()
 }
 
 pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorCli) -> Option<ContextUsage> {
@@ -13956,6 +13986,12 @@ pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorC
             model_context_window: value
                 .pointer("/payload/info/model_context_window")
                 .and_then(|v| v.as_u64()),
+        });
+    }
+    if cli == cas_mux::SupervisorCli::Grok {
+        return Some(ContextUsage {
+            input_tokens: value.pointer("/params/_meta/totalTokens")?.as_u64()?,
+            model_context_window: None,
         });
     }
     if cli == cas_mux::SupervisorCli::Agy {
@@ -22396,6 +22432,21 @@ effort = "high"
             context_band(usage.input_tokens, usage.model_context_window.unwrap()),
             "ok"
         );
+    }
+
+    #[test]
+    fn read_context_usage_from_grok_updates_pairs_running_total_with_signals_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let updates = dir.path().join("updates.jsonl");
+        let row = |tokens: u64| serde_json::json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"},"_meta":{"totalTokens":tokens}}});
+        let done = serde_json::json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"turn_completed"}}});
+        std::fs::write(&updates, format!("{}\n{}\n{done}\n", row(1_000), row(46_693))).unwrap();
+        let usage = read_context_usage_from_tail_for_cli(&updates, cas_mux::SupervisorCli::Grok)
+            .expect("Grok rows carry the running context total");
+        assert_eq!((usage.input_tokens, usage.model_context_window), (46_693, None));
+        std::fs::write(dir.path().join("signals.json"), r#"{"contextTokensUsed":46693,"contextWindowTokens":256000}"#).unwrap();
+        let usage = read_context_usage_from_tail_for_cli(&updates, cas_mux::SupervisorCli::Grok).unwrap();
+        assert_eq!((usage.input_tokens, usage.model_context_window), (46_693, Some(256_000)));
     }
 
     #[test]

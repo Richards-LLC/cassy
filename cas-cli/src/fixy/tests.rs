@@ -341,6 +341,22 @@ impl Board {
     }
 }
 
+/// The content types Fixy takes for an item attachment (its integration guide).
+const ATTACHMENT_TYPES: [&str; 12] = [
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/x-icon",
+    "text/plain",
+    "application/json",
+    "text/csv",
+    "application/xml",
+    "text/xml",
+];
+
 fn board_fake(board: &Arc<Mutex<Board>>) -> Fake {
     let board = board.clone();
     Fake::start(move |request| {
@@ -407,6 +423,12 @@ fn board_fake(board: &Arc<Mutex<Board>>) -> Fake {
             }
             ("GET", path) if path == format!("{item}/attachments") => (200, json!({"data": b.attachments, "nextOffset": null})),
             ("POST", path) if path == format!("{item}/attachments/upload-url") => {
+                let mime = body["mimeType"].as_str().unwrap_or_default();
+                if !ATTACHMENT_TYPES.contains(&mime) {
+                    // Fixy's own 400 body (fixyrs `FileValidationService`).
+                    return (400, json!({"message": format!("Content type {mime} is not allowed for context item-attachment. Allowed types: {}", ATTACHMENT_TYPES.join(", ")),
+                                        "error": "Bad Request", "statusCode": 400}));
+                }
                 let storage = format!("/storage/{}", b.grants.len() + 1);
                 let file_path = format!("items/a1/{}-{}", b.grants.len() + 1, body["fileName"].as_str().unwrap());
                 if b.grants.is_empty() && b.first_url_expired {
@@ -1029,6 +1051,11 @@ fn a_worker_reaches_its_tickets_attachments_by_task_id_and_a_delete_asks_first()
     let id = task.id.as_str();
 
     cas(&["attachment", "upload", id, brief.as_str()], &unasked).unwrap();
+    // Fixy refuses a video with HTTP 400; the error names the type and the url-asset route.
+    let clip = file("clip.mp4", "not really a video");
+    let refused = format!("{:#}", cas(&["attachment", "upload", id, clip.as_str()], &unasked).unwrap_err());
+    assert!(refused.contains("clip.mp4 (application/octet-stream)") && refused.contains("--set kind=url"), "{refused}");
+    assert_eq!(board.lock().unwrap().attachments.len(), 1, "a refused file attaches nothing");
     cas(&["attachment", "replace", id, "r1", sheet.as_str()], &unasked).unwrap();
     cas(&["attachment", "rename", id, "r1", "data.csv"], &unasked).unwrap();
     let download = ["attachment", "download", id, "r1", "--output", saved.as_str()];

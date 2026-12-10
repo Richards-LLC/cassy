@@ -1556,7 +1556,10 @@ fn assert_health_status_and_stop(home: &Path, path: &OsStr, record: &Value) -> V
         "the documented plaintext listener ignores client-spoofed TLS headers"
     );
     let health: Value = health_response.into_json().expect("health JSON");
-    assert_eq!(health, serde_json::json!({"schema_version":1,"ready":true}));
+    assert_eq!(
+        health,
+        serde_json::json!({"schema_version":1,"ready":true,"build":env!("CARGO_PKG_VERSION")})
+    );
 
     let status = cas_command(home, path)
         .args(["--json", "hub", "status"])

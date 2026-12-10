@@ -197,11 +197,13 @@ pub fn validate_control_bind(addr: SocketAddr, transport: TransportSecurity) -> 
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-// Public health keeps its two-key readiness contract. Installation capability
-// discovery requires an invitation commitment at /v1/auth/pairing/protocol.
+// Public health stays readiness plus the running build, so a page can tell its
+// hub was replaced. Installation capability discovery requires an invitation
+// commitment at /v1/auth/pairing/protocol.
 pub struct HealthResponse {
     pub schema_version: u32,
     pub ready: bool,
+    pub build: String,
 }
 
 impl HealthResponse {
@@ -209,6 +211,7 @@ impl HealthResponse {
         Self {
             schema_version: HUB_SCHEMA_VERSION,
             ready: true,
+            build: env!("CARGO_PKG_VERSION").into(),
         }
     }
 }

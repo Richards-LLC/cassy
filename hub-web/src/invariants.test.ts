@@ -58,7 +58,7 @@ describe("binding Cassy Cloud browser invariants", () => {
     } satisfies HubCallbacks;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       if (new URL(String(input)).pathname === "/v1/health") {
-        return { ok: true, status: 200 };
+        return Response.json({});
       }
       throw new TypeError("Failed to fetch");
     });

@@ -4850,6 +4850,7 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
+  - hub-web/src/hub-build-reload.ts
   - hub-web/src/firework-pattern.ts
   - hub-web/src/firework-paint.ts
   - hub-web/src/firework-show.ts

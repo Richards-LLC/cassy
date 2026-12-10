@@ -468,7 +468,8 @@ fn h1_origin_01_pre_auth_exposes_health_only_and_rejects_mutations() {
     let json = serde_json::to_value(health).unwrap();
     assert_eq!(json["schema_version"], 1);
     assert_eq!(json["ready"], true);
-    assert_eq!(json.as_object().unwrap().len(), 2);
+    assert_eq!(json["build"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(json.as_object().unwrap().len(), 3);
 }
 
 #[test]
@@ -820,7 +821,7 @@ async fn h1_http_surface_is_real_and_origin_authorized() {
         serde_json::from_slice(&to_bytes(health.into_body(), usize::MAX).await.unwrap()).unwrap();
     assert_eq!(
         health,
-        serde_json::json!({"schema_version": 1, "ready": true})
+        serde_json::json!({"schema_version": 1, "ready": true, "build": env!("CARGO_PKG_VERSION")})
     );
 
     let favicon = app

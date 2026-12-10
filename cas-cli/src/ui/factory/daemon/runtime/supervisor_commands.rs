@@ -1897,7 +1897,7 @@ mod tests {
         codex.app.mux.get_mut(&name).unwrap().feed(changed.as_bytes()).unwrap();
         codex.buffer_pane_output(&name, changed.as_bytes());
         let settled = codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
-        assert!(matches!(settled, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed), "{settled:?}");
+        assert!(matches!(settled, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Observed), "{settled:?}");
         let observed = store.get("single-sup").unwrap();
         assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some("gpt-6.1-sol"));
         assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), Some("xhigh"));

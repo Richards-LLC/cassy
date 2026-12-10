@@ -1071,6 +1071,14 @@ pub enum DirectorEvent {
 }
 
 impl DirectorEvent {
+    /// cas-979c: the supervisor-stall wake for ready work nobody has staffed.
+    pub(crate) fn is_idle_factory_wake(&self) -> bool {
+        matches!(
+            self,
+            Self::SupervisorStalled { next_step: SupervisorActionableState::IdleFactoryReadyWork { .. }, .. }
+        )
+    }
+
     /// Get the worker/agent this event targets (for prompt injection)
     pub fn target(&self) -> Option<&str> {
         match self {

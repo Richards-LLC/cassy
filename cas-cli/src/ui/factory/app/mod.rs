@@ -1877,13 +1877,7 @@ impl FactoryApp {
 
         // cas-979c: an idle-factory wake that did not survive delivery never
         // reached the supervisor, so it must not keep its ready-set key.
-        let is_idle_wake = |event: &DirectorEvent| matches!(
-            event,
-            DirectorEvent::SupervisorStalled {
-                next_step: super::director::SupervisorActionableState::IdleFactoryReadyWork { .. },
-                ..
-            }
-        );
+        let is_idle_wake = DirectorEvent::is_idle_factory_wake;
         if events.iter().any(is_idle_wake) && !delivery_events.iter().any(is_idle_wake) {
             self.release_undelivered_idle_wake();
         }
@@ -2197,7 +2191,7 @@ impl FactoryApp {
 
     /// cas-979c: forget the ready-set key of an idle-factory wake that was
     /// dropped before delivery, and queue the tracker for the session file.
-    fn release_undelivered_idle_wake(&mut self) {
+    pub(crate) fn release_undelivered_idle_wake(&mut self) {
         let (Some(tracker), Some(session)) =
             (self.supervisor_stall_tracker.as_mut(), self.factory_session.as_deref())
         else {

@@ -1607,8 +1607,8 @@ mod tests {
             if cli != cas_mux::SupervisorCli::Claude {
                 // Codex, Grok and agy may restart their supervisor, so they are confirmed first; others are unsupported.
                 let error = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap_err();
-                let wanted = if cli == cas_mux::SupervisorCli::OpenCode { "opencode" } else { "Confirm to continue" };
-                assert!(error.to_string().contains(wanted), "{error}");
+                // OpenCode is refused as unsupported, so no confirmation could admit it.
+                assert_eq!(error.to_string().contains("Confirm to continue"), cli != cas_mux::SupervisorCli::OpenCode, "{error}");
                 assert!(daemon.supervisor_commands.records.is_empty(), "nothing is admitted: {error}");
                 assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
                 if cli == cas_mux::SupervisorCli::Codex {

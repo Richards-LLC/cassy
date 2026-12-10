@@ -1,0 +1,32 @@
+# 2026-12-10 08:31:08 AM EST grok compact
+
+  /m/r/c/s/0e24c/grok                                                                                                       32k / 256k │ [Dashboard]
+
+     Switched to Grok 4.6 (high effort)
+
+     unknown effort level 'xhigh'; use one of: high, medium, low
+
+     Unknown model: not-a-model
+
+     Switched to Grok 4.5 (low effort)
+
+     Switched to Grok 4.5 (high effort)
+
+     ❯ Reply with the single word: ok                                                                                                      8:30 AM
+
+     ◆ Thought for 2.5s
+
+     ok                                                                                                                                    8:30 AM
+
+     Worked for 5.4s
+
+     Compacting conversation…
+
+     Compaction completed in 5.5s.
+
+  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                                              │
+  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.5 (high) · always-approve ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts
+

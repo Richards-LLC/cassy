@@ -171,7 +171,19 @@ export class SlashCommands {
     this.panel.style.top = `${top}px`;
     this.panel.style.maxHeight = `${Math.max(0, window.innerHeight - top - gap)}px`;
   }
+  /** A shell rebuild replaces the header and its Commands button; the open panel follows the new one. */
+  private followAnchor(): void {
+    const stale = this.anchor;
+    if (!stale || stale.isConnected) return;
+    const next = document.getElementById(stale.id);
+    if (!next) { this.hide(); this.mountAtComposer(); return; }
+    this.mountAtAnchor(next);
+    if (this.panel.hidden) return;
+    next.setAttribute("aria-expanded", "true");
+    this.stopWatching?.(); this.watch();
+  }
   reconcile(): void {
+    this.followAnchor();
     const intent = this.options.session.intent;
     if (!intent) {
       this.closeConfirmation();

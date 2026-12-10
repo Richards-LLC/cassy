@@ -796,6 +796,91 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     assert_eq!(code(admit(&moved, &extended).unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
 }
 
+/// GH #2879: each tip G-173 lists for a waiver is one `qa_waive` takes and records, for a delivery
+/// whose merge with production conflicts, whose branch moved on, and that already landed.
+#[test]
+fn every_tip_the_production_gate_lists_takes_a_waiver_at_that_tip() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let directory = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/page.html"), "<h1>Ranking</h1>\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    let deliver = |branch: &str, file: &str, text: &str| {
+        git(repo, &["checkout", "-qb", branch, &base]);
+        std::fs::write(repo.join("hub-web/src").join(file), text).unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-qm", &format!("fix({branch}): {file}")]);
+        git(repo, &["rev-parse", "HEAD"])
+    };
+    let conflicting = deliver("factory/conflicting", "page.html", "<h1>Ranking list</h1>\n");
+    let moved = deliver("factory/moved", "moved.html", "<h1>Moved</h1>\n");
+    std::fs::write(repo.join("hub-web/src/next.html"), "<h1>Next</h1>\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "the lane's next task"]);
+    let landed = deliver("factory/landed", "landed.html", "<h1>Landed</h1>\n");
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land the panel", "factory/landed"]);
+    std::fs::write(repo.join("hub-web/src/page.html"), "<h1>Ranking board</h1>\n").unwrap();
+    git(repo, &["commit", "-qam", "hotfix"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    git(repo, &["branch", "-qD", "factory/landed"]);
+    let main_tip = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "release"]);
+    let merge = Command::new("git").arg("-C").arg(repo).args(["merge", "--no-ff", "--no-commit", conflicting.as_str()]).output().unwrap();
+    assert!(!merge.status.success());
+    std::fs::write(repo.join("hub-web/src/page.html"), "<h1>Ranking list board</h1>\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "merge the conflicting panel"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "merge the moved panel", moved.as_str()]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n").unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    agents.register(&Agent::new_with_role("supervisor".into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
+    agents.register(&Agent::new_with_role("worker".into(), "worker".into(), AgentRole::Worker)).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    for (id, status, branch, tip) in [
+        ("cas-conflicting", TaskStatus::AwaitingMerge, "factory/conflicting", &conflicting),
+        ("cas-moved", TaskStatus::Closed, "factory/moved", &moved),
+        ("cas-landed", TaskStatus::Closed, "factory/landed", &landed),
+    ] {
+        let mut task = Task::new(id.into(), id.into());
+        task.status = status;
+        task.assignee = Some("worker".into());
+        task.origin_project = Some("candidate-fixture".into());
+        task.deliverables.record_park(Some(branch), Some(tip), Some("worker"));
+        tasks.add(&task).unwrap();
+        cas_store::defer_qa_batch_evidence(&root, id, tip).unwrap();
+    }
+    assert_ne!(git(repo, &["rev-parse", "factory/moved"]), moved);
+
+    let listed = production::release_deliveries(&root, repo, "main", &main_tip, &source).unwrap();
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    for (id, tip) in &listed {
+        let task = tasks.get(id).unwrap();
+        assert_eq!(production::listed_tip(&root, repo, &task).as_ref(), Some(tip), "{id}");
+        for target in ["main", "epic/release"] {
+            assert!(production::candidate_for_waiver(&root, repo, &task, target, tip).is_ok(), "{id} into {target}");
+        }
+        cas_store::waive_qa_pass(&root, id, "supervisor", "worker", "factory/worker", tip, "reviewed in person", chrono::Utc::now()).unwrap();
+    }
+    assert!(production::release_deliveries(&root, repo, "main", &main_tip, &source).unwrap().is_empty());
+    production::admit_tip(&root, repo, "main", &main_tip, &source, None).unwrap();
+}
+
 /// The ledger body and parsed rows of a walk of `head` whose PASS rows are `(id, cell, capture)`.
 fn walk_ledger(head: &str, rows: &[(&str, &str, &str)]) -> (String, crate::qa_ledger::Report) {
     let matrix: String = rows.iter().map(|(id, cell, capture)| format!(

@@ -191,7 +191,8 @@ export class ControlsPanel {
       if (ticket !== this.requests) return;
       this.loaded = { error: error instanceof Error && error.message ? error.message : "The model list could not be read." };
     }
-    const hadFocus = this.panel.contains(document.activeElement) || document.activeElement === document.body;
+    const active = document.activeElement;
+    const hadFocus = this.panel.contains(active) || active === document.body || active === this.anchor;
     this.render();
     this.place();
     if (hadFocus) this.focusIn();

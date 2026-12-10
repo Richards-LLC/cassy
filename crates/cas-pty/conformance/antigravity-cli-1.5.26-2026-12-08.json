@@ -5,7 +5,7 @@
   "harness_version": "1.5.26",
   "observed_default_harness_version": "1.5.26",
   "validated_at": "2026-12-08",
-  "result": "not_covered",
+  "result": "pass",
   "checklist": [
     {
       "id": "cli_version",
@@ -59,9 +59,9 @@
     {
       "id": "spawn_workers_via_factory_daemon",
       "required": true,
-      "status": "not_covered",
-      "evidence_refs": ["live-contract-test"],
-      "detail": "Not run: cas factory refuses inside an agent session, so a factory daemon had to be launched by the operator. The live contract test drives the same PtyConfig::agy, hook installer and MCP server directly, not the daemon's spawn_workers path. Owner: cas-576c."
+      "status": "pass",
+      "evidence_refs": ["live-daemon-spawn", "live-contract-test"],
+      "detail": "The installed factory daemon (release commit 10de487) spawned agy worker eager-dolphin-55 (agy 1.5.28, model gemini-4-neon-xhigh through the home gateway; no browser or Google sign-in) via spawn_workers cli=agy. The worker reached Cassy MCP through call_mcp_tool (coordination whoami, task mine/show/start/notes/close), recorded its SessionStart conversation id under ~/.gemini/antigravity-cli/cas-conversations/ for transcript resolution, was refused a live /tmp write by the installed fail-closed PreToolUse wrapper (H-29 FACTORY WORKSPACE CONTRACT), and committed, pushed and parked cas-576c."
     },
     {
       "id": "liveness_from_agy_transcript",
@@ -86,6 +86,12 @@
     }
   ],
   "evidence": [
+    {
+      "id": "live-daemon-spawn",
+      "kind": "live_test",
+      "reference": "task:cas-576c#eager-dolphin-55",
+      "summary": "Live factory daemon (release commit 10de487) spawned worker eager-dolphin-55 on soundwave via spawn_workers cli=agy (agy 1.5.28, --model gemini-4-neon-xhigh via home gateway, bwrap worktree). Worker called Cassy MCP tools (whoami, task mine/show/start/notes/close), recorded session agy-eager-dolphin-55-46b23a36-1fde-4030-9441-8dc9b956d072 -> conversation 0eb4bafc-7142-4bdf-9190-857cdaa62180 under ~/.gemini/antigravity-cli/cas-conversations/, was denied a live /tmp write by the fail-closed PreToolUse wrapper (H-29, target absent), and committed, pushed and parked cas-576c."
+    },
     {
       "id": "live-contract-test",
       "kind": "live_test",

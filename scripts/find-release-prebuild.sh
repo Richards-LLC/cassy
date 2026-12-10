@@ -393,4 +393,5 @@ if has_pending_run "$runs_json" || [[ "$artifacts_query_failed" == true ]]; then
     fi
 fi
 
-decline "prebuild runs for $sha have no live copy of every release asset"
+run_count="$(jq '[.workflow_runs[]?] | length' <<<"$runs_json" 2>/dev/null || echo 0)"
+decline "none of the $run_count Release Prebuild run(s) for $sha or its tree uploaded a live ${required_artifacts[*]}"

@@ -38,8 +38,9 @@ pub(crate) fn replay_conflict(reason: &str) -> bool {
 pub(crate) fn refusal_brief(reason: &str) -> String {
     let next = if replay_conflict(reason) {
         "The target moved and the delivery conflicts with it, so carry the delivery by hand: \
-         `git fetch origin`, `git reset --hard` to the delivery sha above, `git merge` the target sha above, \
-         resolve the conflicts and commit, then `git push -u origin HEAD`. Message the supervisor to run \
+         `git fetch origin`, `git merge` the delivery sha above, then `git merge` the target sha above, \
+         resolve the conflicts and commit, then `git push -u origin HEAD`. Never reset: your branch may hold \
+         commits of its own. Message the supervisor to run \
          `task action=rebind_branch` for your branch, and `task action=start` once it confirms."
     } else {
         "Do not edit: block the task and send the supervisor this reason as a blocker so it can adopt the delivery."

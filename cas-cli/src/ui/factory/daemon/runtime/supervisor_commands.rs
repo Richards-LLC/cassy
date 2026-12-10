@@ -879,31 +879,62 @@ impl FactoryDaemon {
             .and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
         let Some(pane) = self.app.mux.supervisor() else { return };
         let command = self.supervisor_commands.records[&owner].receipt.command;
-        let restart = command == Command::ReloadCassy && pane.harness() == cas_mux::SupervisorCli::Codex;
+        let rerun = self.supervisor_commands.records[&owner].reload_restart;
+        let reload = command == Command::ReloadCassy;
+        let restart = reload && (pane.harness() == cas_mux::SupervisorCli::Codex || rerun);
+        let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart { return; }
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), true) { return; }
+            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), true) {
+            if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
+            return;
+        }
+        if walks && let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
+            self.refuse_queued(&owner, format!("Reload Cassy was not sent: the supervisor could not be restarted if its own reload fails ({error}). Nothing was typed."));
+            return;
+        }
+        if reload && !restart {
+            match self.supervisor_commands.reload_pid.take() {
+                None => {
+                    let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+                    self.supervisor_commands.reload_pid = Some(tokio::task::spawn_blocking(move || registered_cassy_server(&root, &session, &supervisor).map(|server| server.pid)));
+                    return;
+                }
+                Some(job) if !job.is_finished() => { self.supervisor_commands.reload_pid = Some(job); return; }
+                Some(job) => match futures_util::FutureExt::now_or_never(job).and_then(Result::ok).flatten() {
+                    Some(pid) => self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned").reload_before = Some(pid),
+                    None => {
+                        self.refuse_queued(&owner, "Reload Cassy was not sent: the supervisor's live Cassy MCP PID is unavailable. Nothing was typed.".into());
+                        return;
+                    }
+                },
+            }
+        }
         let before = screen(pane);
         let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
         // Commit the one-way claim before writing any bytes. Failure to acquire
-        // the store leaves the queue untouched for the next pass.
-        let record = &self.supervisor_commands.records[&owner];
-        let mut claimed = record.saved().expect("serializable command receipt");
-        claimed["receipt"]["phase"] = serde_json::json!(Phase::Submitted);
-        claimed["at"] = serde_json::json!(Utc::now());
-        match durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &claimed, durable::Write::Claim) {
-            Ok(true) => {},
-            Ok(false) => {
-                let record = self.supervisor_commands.records.get_mut(&owner).unwrap();
-                record.receipt.phase = Phase::Unconfirmed;
-                record.receipt.detail = "Command was already claimed; execution is uncertain. Do not resend automatically.".into();
-                return;
-            },
-            Err(error) => { tracing::warn!(%error, "command claim deferred"); return; },
+        // the store leaves the queue untouched for the next pass. A restart that
+        // follows a walk was claimed when its slash command was typed.
+        if !rerun {
+            let record = &self.supervisor_commands.records[&owner];
+            let mut claimed = record.saved().expect("serializable command receipt");
+            claimed["receipt"]["phase"] = serde_json::json!(Phase::Submitted);
+            claimed["at"] = serde_json::json!(Utc::now());
+            match durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &claimed, durable::Write::Claim) {
+                Ok(true) => {},
+                Ok(false) => {
+                    let record = self.supervisor_commands.records.get_mut(&owner).unwrap();
+                    record.receipt.phase = Phase::Unconfirmed;
+                    record.receipt.detail = "Command was already claimed; execution is uncertain. Do not resend automatically.".into();
+                    return;
+                },
+                Err(error) => { tracing::warn!(%error, "command claim deferred"); return; },
+            }
         }
         if restart {
-            self.restart_to_reload(&owner, "Restarting the Codex supervisor on the installed build; workers keep running.");
+            self.restart_to_reload(&owner, if rerun { "The harness's own reload did not start a new Cassy process. Restarting the supervisor on the installed build; workers keep running." }
+                else { "Restarting the Codex supervisor on the installed build; workers keep running." });
             return;
         }
         let Some(text) = text else { return };
@@ -917,7 +948,8 @@ impl FactoryDaemon {
                 record.write = Box::new(move || write.result());
                 record.receipt.phase = Phase::Submitted;
                 record.receipt.detail = "Command submitted; harness execution is not confirmed yet.".into();
-                record.menu = (command == Command::ReloadCassy && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy)).then(Menu::new);
+                record.menu = walks.then(|| Menu::new(pane));
+                if walks { pane.hold_for_panel_walk(true); }
             }
             Err(error) => {
                 record.receipt.phase = Phase::Unconfirmed;
@@ -930,7 +962,7 @@ impl FactoryDaemon {
     fn restart_to_reload(&mut self, owner: &Owner, detail: &str) {
         let restarted = self.begin_supervisor_restart("Commander Reload Cassy");
         let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
-        record.at = Utc::now(); record.started = Instant::now(); record.menu = None;
+        record.at = Utc::now(); record.started = Instant::now(); record.menu = None; record.reload_restart = false;
         match restarted {
             Ok(true) => { record.receipt.phase = Phase::Submitted; record.receipt.detail = detail.to_owned(); }
             Ok(false) => {
@@ -941,47 +973,113 @@ impl FactoryDaemon {
         }
         if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
     }
-    /// Walk Grok's or agy's MCP panel for a submitted Reload Cassy, a key at a time; a panel that
-    /// does not behave, or a restart the registry never shows, ends in the supervisor restart.
+    /// A queued command that cannot be typed ends here, with nothing typed.
+    fn refuse_queued(&mut self, owner: &Owner, detail: String) {
+        let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
+        record.receipt.phase = Phase::Refused; record.receipt.detail = detail; record.menu = None;
+        record.at = Utc::now(); record.started = Instant::now();
+        if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// The harness's own reload did not start a new Cassy: the supervisor restarts at the next quiet
+    /// moment any queued command waits for. The store keeps its submitted row, so a daemon restart
+    /// reads it as uncertain rather than typing again.
+    fn queue_reload_restart(&mut self, owner: &Owner) {
+        let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
+        record.menu = None; record.reload_restart = true;
+        record.receipt.phase = Phase::Queued;
+        record.receipt.detail = "The harness's own reload did not start a new Cassy process. The supervisor restarts on the installed build once its prompt is empty and its turn has ended; nothing is closed before then, and workers keep running.".into();
+        record.at = Utc::now(); record.started = Instant::now();
+        self.supervisor_commands.readiness_polled = None;
+        if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// Walk Grok's or agy's MCP panel for a submitted Reload Cassy, a key at a time. The walk owns
+    /// the pane only while `Menu::lost` says so; the moment it does not, it sends nothing more.
+    /// A panel that does not behave, or a restart the registry never shows, queues the supervisor
+    /// restart behind the same idle gate as any command and never kills at once.
     pub(super) async fn advance_reload_menu(&mut self) {
-        for record in self.supervisor_commands.records.values_mut().filter(|record| record.receipt.phase != Phase::Submitted) { record.menu = None; }
+        enum Then { Wait, Save, Queue }
+        let walking = self.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying));
+        let Some(pane) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()) else {
+            for record in self.supervisor_commands.records.values_mut() { record.menu = None; }
+            return;
+        };
+        pane.hold_for_panel_walk(walking);
         let Some(owner) = self.supervisor_commands.records.iter().find(|(_, record)| record.menu.is_some()).map(|(owner, _)| owner.clone()) else { return };
-        let Some(pane) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()) else { return };
+        let text = screen(pane);
+        let seen = Seen { cli: pane.harness(), pane: (pane.id(), pane.spawned_at()), seq: pane.input_seq(),
+            inject_pending: self.app.mux.inject_pending(pane.id()), restarting: self.supervisor_commands.restart.is_some(), screen: &text };
         let record = self.supervisor_commands.records.get_mut(&owner).expect("menu owner found");
+        let detached = record.receipt.phase != Phase::Submitted;
         let menu = record.menu.as_mut().expect("menu owner found");
-        let failed = if menu.stage == Stage::Verifying {
-            if let Some(job) = menu.check.take_if(|job| job.is_finished()) {
-                match futures_util::FutureExt::now_or_never(job).and_then(Result::ok) {
-                    Some(true) => { record.menu = None; return; }
-                    _ => menu.entered.elapsed() >= reload_menu::VERIFY_WAIT,
+        if menu.pane.is_none() { menu.pane = Some((seen.pane.0.to_owned(), seen.pane.1)); menu.seq = seen.seq; }
+        menu.opened |= reload_menu::panel_visible(seen.cli, &text);
+        if let Some(reason) = menu.lost(&seen) {
+            if !detached {
+                record.receipt.phase = Phase::Cancelled;
+                record.receipt.detail = format!("Reload Cassy stopped because {reason}. No further key was sent and nothing was restarted. Check the supervisor pane, then Reload Cassy again.");
+                record.at = Utc::now(); record.started = Instant::now();
+            }
+            record.menu = None;
+            if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+            return;
+        }
+        let then = 'walk: {
+            if menu.stage == Stage::Verifying {
+                if detached { record.menu = None; break 'walk Then::Save; }
+                if let Some(job) = menu.check.take_if(|job| job.is_finished()) {
+                    break 'walk match futures_util::FutureExt::now_or_never(job).and_then(Result::ok) {
+                        Some(true) => { record.menu = None; Then::Wait }
+                        _ if menu.entered.elapsed() >= reload_menu::VERIFY_WAIT => Then::Queue,
+                        _ => Then::Wait,
+                    };
                 }
-            } else {
                 if menu.check.is_none() && menu.acted.elapsed() >= reload_menu::VERIFY_POLL {
                     menu.acted = Instant::now();
                     let (root, session, supervisor, before) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned(), record.reload_before);
                     menu.check = Some(tokio::task::spawn_blocking(move || before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)).is_some_and(|(phase, _)| phase == Phase::Observed)));
                 }
-                return;
+                break 'walk Then::Wait;
             }
-        } else {
-            if menu.acted.elapsed() < reload_menu::KEY_PACE { return; }
-            let text = screen(pane);
+            if menu.acted.elapsed() < reload_menu::KEY_PACE { break 'walk Then::Wait; }
+            if detached { menu.end = menu.end.or(Some(End::Detached)); }
             let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
-            let step = if menu.started.elapsed() > reload_menu::MENU_DEADLINE { Move::Fail }
-                else { reload_menu::next(pane.harness(), menu.stage, &text, &output, idle_prompt(&text), menu.entered.elapsed()) };
+            let step = if menu.stage != Stage::Closing && (detached || menu.started.elapsed() > reload_menu::MENU_DEADLINE) { Move::Fail }
+                else { reload_menu::next(seen.cli, menu.stage, &text, &output, menu.entered.elapsed(), menu.acted.elapsed()) };
             match step {
-                Move::Wait => return,
+                Move::Wait => Then::Wait,
                 Move::Press(keys, stage) => {
-                    if let Err(error) = pane.deliver_user_input(keys, cas_mux::UserInputKind::KeyStream).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
+                    if let Err(error) = pane.deliver_panel_key(keys).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
                     menu.stage = stage; menu.entered = Instant::now(); menu.acted = Instant::now();
-                    return;
+                    Then::Wait
                 }
-                Move::Done => { menu.stage = Stage::Verifying; menu.entered = Instant::now(); menu.acted = Instant::now().checked_sub(reload_menu::VERIFY_POLL).unwrap_or_else(Instant::now); return; }
-                Move::Fail => true,
+                Move::Again(keys) => {
+                    if let Err(error) = pane.deliver_panel_key(keys).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
+                    menu.acted = Instant::now();
+                    Then::Wait
+                }
+                Move::Fail if menu.stage != Stage::Closing => {
+                    menu.end = menu.end.or(Some(End::Restart));
+                    if reload_menu::panel_visible(seen.cli, &text) {
+                        if let Err(error) = pane.deliver_panel_key(reload_menu::ESC).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
+                    }
+                    menu.stage = Stage::Closing; menu.entered = Instant::now(); menu.acted = Instant::now();
+                    Then::Wait
+                }
+                Move::Done | Move::Fail => match (menu.end, step == Move::Done) {
+                    (None, true) => {
+                        menu.stage = Stage::Verifying; menu.entered = Instant::now();
+                        menu.acted = Instant::now().checked_sub(reload_menu::VERIFY_POLL).unwrap_or_else(Instant::now);
+                        Then::Save
+                    }
+                    (Some(End::Detached), _) => { record.menu = None; Then::Save }
+                    (Some(End::Restart), _) | (None, false) => Then::Queue,
+                },
             }
         };
-        if failed {
-            self.restart_to_reload(&owner, "The harness's own reload did not start a new Cassy process. Restarting the supervisor on the installed build; workers keep running.");
+        match then {
+            Then::Wait => {}
+            Then::Save => if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); },
+            Then::Queue => self.queue_reload_restart(&owner),
         }
     }
     /// The poll loop's silence clock, plus no bytes it has not yet sampled.
@@ -1188,15 +1286,19 @@ impl FactoryDaemon {
             let record = self.supervisor_commands.records.get_mut(&owner).expect("command owner checked");
             anyhow::ensure!(record.receipt.phase != Phase::Submitted, "This command has already been submitted. Wait for its outcome; Dismiss cannot cancel it.");
             if record.receipt.phase == Phase::Queued || record.receipt.interactive {
-                record.receipt.detail = if record.receipt.phase == Phase::Queued {
+                record.receipt.detail = if record.reload_restart {
+                    "Queued restart cancelled. The supervisor was not restarted and Cassy was not reloaded."
+                } else if record.receipt.phase == Phase::Queued {
                     "Queued command cancelled. Nothing was typed."
                 } else { "Chooser tracking cancelled. Nothing was typed; close the native chooser before sending another command." }.into();
+                record.reload_restart = false;
                 record.receipt.phase = Phase::Cancelled;
                 record.receipt.interactive = false;
                 record.started = Instant::now();
                 record.at = Utc::now();
                 if let Some(job) = record.hook.take() { job.abort(); }
                 if let Some(job) = self.supervisor_commands.readiness.take() { job.abort(); }
+                if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
                 self.supervisor_commands.readiness_polled = None;
             }
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
@@ -1680,13 +1782,15 @@ mod tests {
                 "the same-version replacement on the old build does not prove the reload");
         }
     }
-    /// Grok reloads Cassy from its own MCP panel; a refresh that starts no new Cassy process
-    /// ends in the supervisor restart. The clocks are aged instead of waited out.
+    /// Grok reloads Cassy from its own MCP panel. The walk owns the pane only while nobody typed, no
+    /// turn started and its panel is up: each way of losing it ends with no further key and no kill.
+    /// A refresh that starts no new Cassy process queues the supervisor restart behind the idle gate.
+    /// The clocks are aged instead of waited out.
     #[tokio::test(flavor = "current_thread")]
     async fn grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
         if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart") { return; }
-        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
         *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
         async fn wrote(root: &std::path::Path, tail: &[u8]) {
@@ -1698,29 +1802,57 @@ mod tests {
             let menu = daemon.supervisor_commands.records.values_mut().find_map(|record| record.menu.as_mut()).expect("a panel walk is in flight");
             menu.acted -= by; menu.entered -= by;
         }
-        async fn type_reload(daemon: &mut FactoryDaemon, root: &std::path::Path, reference: &str, owner: &MessageAttribution, sent: usize) {
-            let queued = daemon.dispatch_supervisor_command(Request::Run { command: Command::ReloadCassy, confirmed: true }, reference.into(), owner.clone()).await.unwrap();
-            assert!(matches!(queued, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
-            // This fixture has no Grok turn record, so the quiet-moment read is the one the loop would make.
+        /// Each pass is one the loop would make: a fresh quiet-moment read (this fixture has no Grok turn record), then the Cassy PID read it takes a second pass to finish.
+        async fn pass_until(daemon: &mut FactoryDaemon, done: impl Fn(&FactoryDaemon) -> bool) {
             daemon.supervisor_commands.readiness = Some(tokio::spawn(async { Some(true) }));
             tokio::time::timeout(Duration::from_secs(5), async {
-                while String::from_utf8_lossy(&std::fs::read(root.join("input")).unwrap()).matches("/mcps").count() < sent {
+                while !done(daemon) {
+                    if daemon.supervisor_commands.readiness.is_none() { daemon.supervisor_commands.readiness = Some(tokio::spawn(async { Some(true) })); }
                     daemon.advance_queued_command();
                     tokio::task::yield_now().await;
                 }
-            }).await.expect("Reload Cassy types /mcps once the turn is over");
+            }).await.expect("the queued Reload Cassy reached its end");
+        }
+        async fn queue_reload(daemon: &mut FactoryDaemon, reference: &str, owner: &MessageAttribution) {
+            let queued = daemon.dispatch_supervisor_command(Request::Run { command: Command::ReloadCassy, confirmed: true }, reference.into(), owner.clone()).await.unwrap();
+            assert!(matches!(queued, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
+        }
+        async fn type_reload(daemon: &mut FactoryDaemon, root: &std::path::Path, reference: &str, owner: &MessageAttribution, sent: usize) {
+            queue_reload(daemon, reference, owner).await;
+            let root_for_check = root.to_path_buf();
+            pass_until(daemon, move |_| String::from_utf8_lossy(&std::fs::read(root_for_check.join("input")).unwrap()).matches("/mcps").count() >= sent).await;
             wrote(root, b"\r").await;
+        }
+        async fn status(daemon: &mut FactoryDaemon, reference: &str, owner: &MessageAttribution) -> Receipt {
+            let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, reference.into(), owner.clone()).await.unwrap()
+                else { panic!("status returns a receipt") };
+            receipt
         }
         let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
         let name = daemon.app.supervisor_name().to_owned();
         let (idle, panel) = ("\x1bc\x1b[20;1H│ ❯ │", "\x1bc\x1b[2;1H  MCP Servers\x1b[18;1H  Tab tabs  |  r refresh  |  Esc close\x1b[20;1H│ ❯ │");
+        let busy = format!("{panel}\x1b[19;1H✢ Working… (esc to interrupt)");
         let old = process();
         record(&daemon, old.0.id(), Some("9.99.1"));
         daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
 
+        // A supervisor that could not be restarted if the panel fails is never sent into the panel.
+        queue_reload(&mut daemon, "grok-no-recipe", &owner).await;
+        pass_until(&mut daemon, |daemon| daemon.supervisor_commands.records.values().all(|record| record.receipt.phase != Phase::Queued)).await;
+        let refused = status(&mut daemon, "grok-no-recipe", &owner).await;
+        assert!(refused.phase == Phase::Refused && refused.detail.contains("Nothing was typed"), "{refused:?}");
+        assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing typed without a restart recipe");
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::write(bin.join("grok"), "").unwrap();
+        env.set("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()));
+        daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch { name: name.clone(), cwd: root.path().to_path_buf(), cas_root: None,
+            cli: cas_mux::SupervisorCli::Grok, worker_cli: cas_mux::SupervisorCli::Grok, model: None, effort: None, teams: None });
+
         type_reload(&mut daemon, root.path(), "grok-reload", &owner, 1).await;
+        assert!(daemon.app.mux.supervisor().unwrap().is_composer_dirty(), "a walk holds the pane against every other inject");
         daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
         age(&mut daemon, reload_menu::KEY_PACE);
         daemon.advance_reload_menu().await;
@@ -1741,32 +1873,81 @@ mod tests {
             }
         }).await.expect("the registry shows the replacement Cassy process");
         tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-reload".into(), owner.clone()).await.unwrap()
-                    else { panic!("status returns a receipt") };
-                if receipt.phase == Phase::Observed { break; }
-                tokio::task::yield_now().await;
-            }
+            while status(&mut daemon, "grok-reload", &owner).await.phase != Phase::Observed { tokio::task::yield_now().await; }
         }).await.expect("the registry replacement completes the receipt");
         assert!(daemon.supervisor_commands.restart.is_none(), "a refresh that worked leaves the supervisor alone");
+        assert!(!daemon.app.mux.supervisor().unwrap().is_composer_dirty(), "the pane is released once the walk ends");
 
-        // A panel that never opens, on a build that is not yet installed, restarts the supervisor instead.
+        // A build that is not yet installed keeps every following reload queued. Each way of losing the pane ends the walk
+        // with a receipt that says why, no further key, no restart, and the pane released.
         *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some("another-build".into());
+        let mut sent = 1;
+        for (reference, phase, why) in [("grok-typed", Phase::Cancelled, "typed"), ("grok-turn", Phase::Cancelled, "turn started"), ("grok-closed", Phase::Cancelled, "panel was closed"), ("grok-verify", Phase::Queued, "did not start a new Cassy")] {
+            sent += 1;
+            daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+            type_reload(&mut daemon, root.path(), reference, &owner, sent).await;
+            daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+            age(&mut daemon, reload_menu::KEY_PACE);
+            daemon.advance_reload_menu().await;
+            wrote(root.path(), b"r").await;
+            match reference {
+                "grok-typed" => {
+                    daemon.app.mux.get_mut(&name).unwrap().deliver_user_input(b"x\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
+                    wrote(root.path(), b"\x7f").await;
+                }
+                "grok-turn" => daemon.app.mux.get_mut(&name).unwrap().feed(busy.as_bytes()).unwrap(),
+                "grok-closed" => daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap(),
+                _ => {
+                    age(&mut daemon, Duration::from_secs(4));
+                    daemon.advance_reload_menu().await;
+                    wrote(root.path(), b"\x1b").await;
+                    daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+                    age(&mut daemon, reload_menu::KEY_PACE);
+                    daemon.advance_reload_menu().await;
+                    age(&mut daemon, reload_menu::VERIFY_WAIT + Duration::from_secs(1));
+                }
+            }
+            let typed = std::fs::read(root.path().join("input")).unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()) {
+                    daemon.advance_reload_menu().await;
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("the walk ended");
+            daemon.advance_reload_menu().await;
+            let receipt = status(&mut daemon, reference, &owner).await;
+            assert!(receipt.phase == phase && receipt.detail.contains(why), "{reference}: {receipt:?}");
+            let pane = daemon.app.mux.supervisor().unwrap();
+            assert!(!pane.has_exited() && !pane.is_composer_dirty(), "{reference}: the pane is alive and released");
+            assert!(daemon.supervisor_commands.restart.is_none(), "{reference}: nothing was killed");
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert_eq!(std::fs::read(root.path().join("input")).unwrap(), typed, "{reference}: no key after the walk lost the pane");
+            if phase == Phase::Queued {
+                assert!(daemon.supervisor_commands.records.values().any(|record| record.reload_restart), "the restart waits behind the idle gate");
+                let dismissed = daemon.dispatch_supervisor_command(Request::Cancel, reference.into(), owner.clone()).await.unwrap();
+                assert!(matches!(dismissed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Cancelled && receipt.detail.contains("not restarted")));
+                assert!(daemon.supervisor_commands.records.values().all(|record| !record.reload_restart) && daemon.supervisor_commands.restart.is_none());
+            }
+        }
+
+        // A panel that never opens ends the same way, and the restart follows only at the next quiet prompt.
+        sent += 1;
         daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
-        type_reload(&mut daemon, root.path(), "grok-restart", &owner, 2).await;
+        type_reload(&mut daemon, root.path(), "grok-restart", &owner, sent).await;
         age(&mut daemon, reload_menu::KEY_PACE);
         daemon.advance_reload_menu().await;
         assert!(daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()), "one quiet tick is not yet a failure");
         age(&mut daemon, Duration::from_secs(9));
         daemon.advance_reload_menu().await;
-        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-restart".into(), owner.clone()).await.unwrap()
-            else { panic!("status returns a receipt") };
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        let queued = status(&mut daemon, "grok-restart", &owner).await;
+        assert!(queued.phase == Phase::Queued && daemon.supervisor_commands.restart.is_none(), "{queued:?}");
         assert!(daemon.supervisor_commands.records.values().all(|record| record.menu.is_none()));
-        match receipt.phase {
-            Phase::Submitted => assert!(daemon.supervisor_commands.restart.is_some(), "{}", receipt.detail),
-            Phase::Refused => assert!(daemon.supervisor_commands.restart.is_none(), "{}", receipt.detail),
-            phase => panic!("unexpected Grok reload phase {phase:?}: {}", receipt.detail),
-        }
+        daemon.advance_reload_menu().await;
+        pass_until(&mut daemon, |daemon| daemon.supervisor_commands.restart.is_some()).await;
+        let restarting = status(&mut daemon, "grok-restart", &owner).await;
+        assert!(restarting.phase == Phase::Submitted && restarting.detail.contains("Restarting the supervisor"), "{restarting:?}");
     }
     /// Grok prints plan usage only in its `/usage` panel: Commander types it, reads the panel,
     /// records the snapshot, and closes the panel itself.

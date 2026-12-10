@@ -18,7 +18,7 @@ pub(super) const MENU_DEADLINE: Duration = Duration::from_secs(60);
 /// A restart the registry never shows is replaced by the supervisor restart after this long.
 pub(super) const VERIFY_WAIT: Duration = Duration::from_secs(15);
 pub(super) const VERIFY_POLL: Duration = Duration::from_secs(1);
-const ESC: &[u8] = b"\x1b";
+pub(super) const ESC: &[u8] = b"\x1b";
 const ENTER: &[u8] = b"\r";
 const DOWN: &[u8] = b"\x1b[B";
 const UP: &[u8] = b"\x1b[A";

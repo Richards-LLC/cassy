@@ -10,6 +10,30 @@ const turn = (page: Page, text: string) => turns(page).filter({ hasText: text })
 // A turn's delivery line (Delivered or Queued for supervisor).
 const deliveryLine = (page: Page, text: string) => turn(page, text).getByTestId("conversation-delivered");
 
+test("HUB-J5 recall sent messages with Up and Down and return to my empty draft (cas-a298)", journeyPart, async ({ page, journey }) => {
+  const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
+  const composer = page.getByRole("textbox", { name: "Your message" });
+  await journey.stage("Send two messages in this supervisor thread", async () => {
+    await journey.open();
+    await conversationRow(page).click();
+    for (const text of ["Check the build.", "Show the result."]) {
+      await composer.fill(text);
+      const outbound = hub.nextSend();
+      await page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true }).click();
+      expect((await outbound).text).toBe(text);
+      hub.deliverLatest(PELICAN);
+      await expect(composer).toHaveValue("");
+    }
+  });
+  await journey.stage("Up twice and Down twice restores the original draft", async () => {
+    await composer.focus();
+    for (const [key, text] of [["ArrowUp", "Show the result."], ["ArrowUp", "Check the build."], ["ArrowDown", "Show the result."], ["ArrowDown", ""]]) {
+      await composer.press(key);
+      await expect(composer).toHaveValue(text);
+    }
+  });
+});
+
 test("HUB-J5 message-only pairing sends without taking pane control (cas-d402)", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], scopes: { atlas: ["machine-read", "session-read", "pane-read", "message-send"] } });
   const composer = page.getByRole("textbox", { name: "Your message" });

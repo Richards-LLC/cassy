@@ -154,10 +154,10 @@ impl SupervisorCommand {
 
     /// Resolves from the daemon-owned pane's harness, never a client hint.
     pub fn mapping(self, harness: cas_mux::SupervisorCli) -> Option<&'static str> {
-        use cas_mux::SupervisorCli::{Claude, Codex};
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
         match (harness, self) {
             (Claude | Codex, Self::Compact) => Some("/compact"),
-            (Claude | Codex, Self::Clear) => Some("/clear"),
+            (Claude | Codex | Grok | Agy, Self::Clear) => Some("/clear"),
             (Claude, Self::Usage) => Some("/usage"),
             // Healthy-server reconnect verified in Claude Code 2.1.311, 2.1.316
             // and 2.1.318. The managed

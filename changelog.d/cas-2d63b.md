@@ -1,0 +1,3 @@
+### Fixed — Antigravity (agy) factory
+
+- **An agy factory pane no longer prints a store warning on every hook, and its startup context names agy's own tools** — Was: agy runs hooks from `$HOME`, so each hook printed the eight-line `CAS_ROOT default` store-mismatch warning (85 times in six minutes), and the startup context queued for an agy, Grok or OpenCode supervisor told it to call `mcp__cas__task`, `mcp__cas__memory` and `mcp__cas__search`. Now: a factory agy hook treats the factory-set `CAS_ROOT` as the store and stays quiet, and the queued startup context names the supervisor's own tool prefix (`mcp_cas_` for agy).

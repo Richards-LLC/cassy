@@ -3,6 +3,7 @@ import type { FireworkShows } from "./firework-show";
 import { isNewerRelease, stableReleaseVersion } from "./machine-version";
 
 const STORAGE_PREFIX = "commander.release-firework";
+const SETTLE_MS = 30_000;
 
 export class ReleaseFirework {
   private memory = new Map<string, string>();
@@ -31,9 +32,11 @@ export class ReleaseFirework {
     };
 
     // Paired machines and open tabs share one receipt for each release.
-    const locks = navigator.locks;
-    if (locks) void locks.request(STORAGE_PREFIX, record).catch(record);
-    else record();
+    setTimeout(() => {
+      const locks = navigator.locks;
+      if (locks) void locks.request(STORAGE_PREFIX, record).catch(record);
+      else record();
+    }, SETTLE_MS);
   }
 
   private read(key: string): string | undefined {

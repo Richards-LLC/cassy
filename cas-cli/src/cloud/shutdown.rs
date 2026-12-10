@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{CloudCoordinator, rate_limit};
-use crate::types::Agent;
+use crate::types::{Agent, AgentRole};
 
 const DIR: &str = "cloud_shutdown";
 const TTL_HOURS: i64 = 24;
@@ -92,6 +92,17 @@ pub(crate) fn enqueue(
         },
         true,
     )
+}
+
+pub(crate) fn enqueue_supervisor_exit(root: &Path, agent: &Agent) {
+    if agent.role != AgentRole::Supervisor {
+        return;
+    }
+    let Some(coordinator) = super::presence::project_coordinator(root) else { return };
+    let session = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
+    if let Err(error) = enqueue(root, agent, session, &coordinator.cloud_config().endpoint) {
+        tracing::warn!(agent_id = %agent.id, %error, "could not queue the supervisor's cloud shutdown");
+    }
 }
 
 fn supersedes(intent: &Intent, agent: &Agent) -> bool {

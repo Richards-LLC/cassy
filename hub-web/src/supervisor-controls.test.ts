@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { ControlsPanel, effortPick, modelPick, speedPick, usagePillText, type ModelOption, type SessionModels } from "./supervisor-controls";
+import { ControlsPanel, effortPick, modelPick, scopeSentence, speedPick, usagePillText, type ModelOption, type SessionModels } from "./supervisor-controls";
 
 const option = (id: string, efforts: string[] = [], speeds: string[] = []): ModelOption => ({ id, label: id.toUpperCase(), efforts, speeds: speeds.map(speed => ({ id: speed, label: speed })) });
 const catalog = (harness: string, current: SessionModels["current"], models: ModelOption[], pick_scope?: SessionModels["pick_scope"]): SessionModels =>
@@ -45,7 +45,7 @@ describe("the model panel", () => {
     const panel = panelFor(models, picked);
     panel.show("model");
     await vi.waitFor(() => expect(panel.panel.querySelector('[data-value="b"]')?.getAttribute("aria-current")).toBe("true"));
-    expect(panel.panel.textContent).toContain("This session only. Clear returns Codex to its default model.");
+    expect(panel.panel.querySelector(".controls-scope")?.textContent).toBe(scopeSentence(models));
     expect(panel.panel.querySelectorAll('[data-pick="model"][aria-current]')).toHaveLength(1);
     const focused = () => document.activeElement as HTMLElement;
     expect(focused().dataset.value).toBe("b");

@@ -475,6 +475,89 @@ for (const variant of variants) {
 }
 
 for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+  test.describe(`reply screenshot comparison ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, hasTouch: variant.name === "phone" });
+    test(`HUB-J22 before and after screenshots compare by drag, keyboard and side by side · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: new URL(baseURL!).origin } });
+      const before = readFileSync(new URL("../media/evidence.png", import.meta.url));
+      const after = Buffer.from(await page.evaluate(async data => {
+        const image = new Image(); image.src = data; await image.decode();
+        const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 360;
+        canvas.getContext("2d")!.drawImage(image, 0, 0, 320, 360);
+        return canvas.toDataURL("image/png").split(",")[1]!;
+      }, `data:image/png;base64,${before.toString("base64")}`), "base64");
+      const refs = variant.name === "phone" ? ["/repo/before.png", "/repo/after.png"] : ["cas-d7e6/before.png", "artifact:art-compare-after"];
+      const ids = refs.map(ref => ref.startsWith("artifact:") ? ref.slice(9) : `${ref.startsWith("/") ? "file" : "local"}-${Buffer.from(ref).toString("base64url")}`);
+      let releaseBytes!: () => void;
+      const held = new Promise<void>(resolve => { releaseBytes = resolve; });
+      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+        return ids.includes(id) ? route.fulfill({ json: { ticket: "compare-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: id === ids[0] ? "Before.png" : "After.png", mime: "image/png" } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+      });
+      for (let index = 0; index < ids.length; index++) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${ids[index]}/content?*`, async route => {
+        await held; await route.fulfill({ contentType: "image/png", body: index === 0 ? before : after });
+      });
+      const log = page.getByRole("log");
+      const compare = log.getByRole("group", { name: "Before and after screenshots" });
+      const slider = compare.getByRole("slider", { name: "Before and after divider" });
+      await journey.stage("Read one comparison while different-sized screenshots load without moving the reply", async () => {
+        await journey.open(); await conversationRow(page).click();
+        await expect(connection(page)).toHaveAttribute("data-phase", "live"); await hub.socketOpen(PELICAN);
+        hub.supervisorSays(PELICAN, `Review the change.\n\n![Before: conversation](${refs[0]})\n\n![After: conversation](${refs[1]})\n\nThe next line stays in place.`);
+        await expect(compare).toBeVisible();
+        const following = log.getByText("The next line stays in place.", { exact: true });
+        const top = (await following.boundingBox())!.y;
+        releaseBytes();
+        for (const name of ["Before: conversation", "After: conversation"]) await expect(compare.getByRole("button", { name: `${name}. Enlarge image` })).toHaveAttribute("data-state", "ready");
+        expect(Math.abs((await following.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
+        expect(await compare.getByRole("img", { name: "Before: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([640, 360]);
+        expect(await compare.getByRole("img", { name: "After: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([320, 360]);
+      });
+      await journey.stage("Drag the divider with mouse or touch, then use the keyboard", async () => {
+        const handle = compare.locator(".image-compare-handle");
+        const stage = (await compare.locator(".image-compare-stage").boundingBox())!;
+        const start = (await handle.boundingBox())!;
+        const x = stage.x + stage.width * 0.75, y = start.y + start.height / 2;
+        if (variant.name === "phone") {
+          const touch = await page.context().newCDPSession(page);
+          await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start.x + start.width / 2, y }] });
+          await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await touch.detach();
+        } else {
+          await page.mouse.move(start.x + start.width / 2, y); await page.mouse.down();
+          await page.mouse.move(x, y); await page.mouse.up();
+        }
+        await expect(slider).toHaveValue("75");
+        await slider.focus(); await page.keyboard.press("Home"); await expect(slider).toHaveValue("0");
+        await page.keyboard.press("End"); await expect(slider).toHaveValue("100");
+        await page.keyboard.press("ArrowLeft"); await expect(slider).toHaveValue("99");
+        await page.keyboard.press("Home");
+        for (let step = 0; step < 5; step++) await page.keyboard.press("PageUp");
+        await expect(slider).toHaveValue("50");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-swipe.png`) });
+        if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-swipe.png` });
+      });
+      await journey.stage("Choose side by side, tap an image, and close the existing viewer", async () => {
+        const toggle = compare.getByRole("button", { name: "Side by side", exact: true });
+        const height = (await compare.boundingBox())!.height;
+        await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        expect((await compare.boundingBox())!.height).toBe(height);
+        await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-side.png`) });
+        if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-side.png` });
+        const opener = compare.getByRole("button", { name: "After: conversation. Enlarge image" });
+        if (variant.name === "phone") await opener.tap(); else await opener.click();
+        const viewer = page.getByRole("dialog", { name: "Image viewer" });
+        await expect(viewer).toBeVisible(); await expect(viewer.getByRole("img", { name: "After: conversation" })).toBeVisible();
+        await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
+        await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "false"); await expect(slider).toBeEnabled();
+      });
+    });
+  });
+}
+
+for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
   test.describe(`reply file cards ${variant.name}`, () => {
     test.use({ viewport: { width: variant.width, height: variant.height } });
     test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {

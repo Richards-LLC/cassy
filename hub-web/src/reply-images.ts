@@ -10,6 +10,7 @@
  */
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
+import { imageCompare } from "./image-compare";
 
 const IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -35,9 +36,10 @@ export function imageReference(url: string): string | undefined {
  * Every reply image is created here, and its `.markdown-image` class reserves the
  * box, so the thread below never moves when the bytes arrive.
  */
-export function imagePlaceholder(document: Document, alt: string, reference: string, source: string): HTMLElement {
+export function imagePlaceholder(document: Document, alt: string, reference: string, source: string, compareReference?: string): HTMLElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "markdown-image"; button.dataset.imageRef = reference; button.dataset.imageSource = source;
+  if (compareReference) button.dataset.compareRef = compareReference;
   button.setAttribute("aria-label", alt ? `${alt}. Enlarge image` : "Enlarge image");
   const image = document.createElement("img");
   image.alt = alt; image.setAttribute("loading", "lazy"); image.setAttribute("decoding", "async"); image.referrerPolicy = "no-referrer"; image.draggable = false;
@@ -45,10 +47,44 @@ export function imagePlaceholder(document: Document, alt: string, reference: str
   return button;
 }
 
+/** Only whitespace may separate a Before image from its After image. */
+export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
+  const imageOnly = (node: HTMLElement) => node.tagName === "P" && [...node.childNodes].every(child =>
+    child.nodeType === 3 ? !child.textContent?.trim() : child instanceof HTMLElement && child.matches(".markdown-image"));
+  // Blank Markdown lines create separate paragraphs; join only image-only runs.
+  const grouped: HTMLElement[] = [];
+  for (const node of nodes) {
+    const previous = grouped.at(-1);
+    if (previous && imageOnly(previous) && imageOnly(node)
+      && /^before/i.test(previous.lastElementChild?.querySelector("img")?.alt ?? "")
+      && /^after/i.test(node.firstElementChild?.querySelector("img")?.alt ?? "")) previous.append(...node.childNodes);
+    else grouped.push(node);
+  }
+  const pair = (parent: HTMLElement) => {
+    for (const before of [...parent.children]) {
+      if (!(before instanceof HTMLElement) || !before.matches(".markdown-image") || !/^before/i.test(before.querySelector("img")?.alt ?? "")) continue;
+      let next = before.nextSibling;
+      while (next?.nodeType === 3 && !next.textContent?.trim()) next = next.nextSibling;
+      if (!(next instanceof HTMLElement) || !next.matches(".markdown-image") || !/^after/i.test(next.querySelector("img")?.alt ?? "")) continue;
+      const marker = before.ownerDocument.createTextNode(""); before.before(marker);
+      for (const image of [before, next]) if (image.dataset.compareRef) image.dataset.imageRef = image.dataset.compareRef;
+      marker.replaceWith(imageCompare(before, next));
+    }
+  };
+  for (const node of grouped) {
+    for (const parent of [node, ...node.querySelectorAll<HTMLElement>("p, li")]) pair(parent);
+  }
+  return grouped;
+}
+
 /** Point each placeholder at its machine-issued URL; a refusal becomes the reply's own text. */
 export function hydrateReplyImages(nodes: readonly HTMLElement[], resolve: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
   const buttons = nodes.flatMap(node => [...(node.matches(".markdown-image") ? [node] : []), ...node.querySelectorAll<HTMLButtonElement>(".markdown-image")]);
-  const asText = (button: HTMLElement) => button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
+  const asText = (button: HTMLElement) => {
+    const compare = button.closest(".image-compare");
+    if (compare) compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
+    button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
+  };
   for (const button of buttons) {
     const reference = button.dataset.imageRef!;
     const image = button.querySelector("img")!;

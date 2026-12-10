@@ -50,3 +50,14 @@ gh run list --branch "main" --limit 3
 ## Showing a UI delivery
 
 Show a visual delivery as images in the reply, not as paths. Use the task's QA screenshots (`<artifacts_root>/<project-key>/<task-id>/…`), one image per size or scheme the operator must judge, each with alt text naming what it shows. Pair before and after when the delivery changes an existing screen. Commander loads each image from this machine, with the operator's session permission. A path outside the project's artifacts directory, a non-image file or a remote URL stays text, so copy evidence into the artifacts directory first. wl-copy cannot carry images.
+
+Put the two images consecutively, with alt text starting with `Before` then `After` (case-insensitive). Commander shows one swipe comparison with a draggable, keyboard-operable divider and a **Side by side** toggle. Tap either image to enlarge it in the image viewer. Different sizes fit without stretching. Separate pairs by viewport or scheme with a short caption:
+
+```markdown
+Phone, light scheme:
+
+![Before: phone conversation](cas-task/before/phone.png)
+![After: phone conversation](cas-task/after/phone.png)
+```
+
+Published `artifact:<id>` images and absolute image paths admitted by file cards can also form a pair. A single image, other alt text, or intervening prose keeps the usual separate images.

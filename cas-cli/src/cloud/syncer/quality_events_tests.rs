@@ -23,6 +23,7 @@ struct CloudState {
     max_batch: Option<usize>,
     reject_turns: bool,
     rejected_turn_id: Option<String>,
+    reject_spend: bool,
     reject_estimates: bool,
     turn_error: Option<(u16, serde_json::Value)>,
 }
@@ -90,6 +91,13 @@ impl Respond for MockCloud {
             );
             if state.reject_turns && event["kind"] == "turn" {
                 rejected.push(serde_json::json!({"id": event["id"], "reason":"unknown kind"}));
+                continue;
+            }
+            if state.reject_spend && event["payload"].get("spend").is_some() {
+                rejected.push(serde_json::json!({
+                    "id": event["id"],
+                    "reason": "payload must contain only valid turn metrics",
+                }));
                 continue;
             }
             if state
@@ -162,6 +170,10 @@ fn emit(root: &Path, key: &str) {
 }
 
 fn emit_turn(root: &Path, key: &str) {
+    emit_turn_with_spend(root, key, None);
+}
+
+fn emit_turn_with_spend(root: &Path, key: &str, spend: Option<cas_store::TurnSpend>) {
     let turn = NewQualityEvent::new(
         key,
         QualityPayload::Turn {
@@ -173,7 +185,7 @@ fn emit_turn(root: &Path, key: &str) {
             input_tokens: Some(30),
             output_tokens: Some(5),
             minutes: Some(0.05),
-            spend: None,
+            spend,
         },
     );
     assert!(cas_store::record_quality_event(root, &turn).unwrap());
@@ -282,6 +294,56 @@ async fn route_not_live_holds_the_cursor_and_413_splits_the_batch() {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turn_spend_is_stored_by_cloud_or_resent_without_it_once() {
+    for refuses_spend in [false, true] {
+        let server = MockServer::start().await;
+        let cloud = MockCloud::default();
+        Mock::given(TeamRoute).respond_with(cloud.clone()).mount(&server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let endpoint = server.uri();
+        tokio::task::spawn_blocking(move || {
+            let syncer = machine(&root, &endpoint, "acme/this");
+            cloud.0.lock().unwrap().reject_spend = refuses_spend;
+            emit_turn_with_spend(&root, "spend turn", Some(cas_store::TurnSpend {
+                harness: Some("codex".into()),
+                model: Some("gpt-6.1-sol".into()),
+                effort: Some("high".into()),
+                cached_input_tokens: Some(4),
+                ..Default::default()
+            }));
+            emit_turn(&root, "plain turn");
+
+            let summary = syncer.sync_quality_events(true).unwrap();
+            assert_eq!((summary.pushed, summary.refused), (2, 0));
+            let local = cas_store::quality_events_after(&root, 0, 10).unwrap();
+            let spend = {
+                let state = cloud.0.lock().unwrap();
+                assert_eq!(state.posts, if refuses_spend { vec![2, 1] } else { vec![2] });
+                assert_eq!(state.rows.len(), 2);
+                let stored = state.rows.iter().find(|row| row["id"] == local[0].id).unwrap();
+                stored["payload"].get("spend").cloned()
+            };
+            assert_eq!(
+                spend,
+                (!refuses_spend).then(|| serde_json::json!({
+                    "harness": "codex", "model": "gpt-6.1-sol", "effort": "high", "cached_input_tokens": 4,
+                }))
+            );
+            assert_eq!(
+                syncer.queue().get_metadata(super::TURN_PUSH_CURSOR_KEY).unwrap(),
+                Some(local.last().unwrap().seq.to_string())
+            );
+            assert!(syncer.queue().get_metadata(super::TURN_ABSENT_UNTIL_KEY).unwrap().is_none());
+            assert_eq!(syncer.sync_quality_events(true).unwrap().pushed, 0);
+            assert_eq!(cloud.0.lock().unwrap().posts.len(), if refuses_spend { 2 } else { 1 });
+        })
+        .await
+        .unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

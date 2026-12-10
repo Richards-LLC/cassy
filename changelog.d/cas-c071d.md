@@ -1,0 +1,3 @@
+### Fixed — Factory
+
+- **An Antigravity (agy) pane resets, auto-clears and scrolls like the others** — Was: `clear_context` refused agy panes, a long agy supervisor never reached the automatic context clear, and the mouse wheel sent nothing when agy ran full-screen (`altScreenMode: always`). Now: a reset types `/clear`, which starts a new conversation in the same agy process (measured on agy 1.5.28) and is confirmed by the new conversation naming the pane's workspace; an agy supervisor's prompt size is read from its transcript so the automatic clear applies at the configured threshold; one wheel tick sends one SGR wheel event, which agy scrolls by three lines.

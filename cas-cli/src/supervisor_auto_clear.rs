@@ -427,7 +427,10 @@ pub(crate) fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &Turn
     let mut state = match state {
         Some(state) => state,
         None => {
-            if !matches!(turn.cli, cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex) {
+            if !matches!(
+                turn.cli,
+                cas_mux::SupervisorCli::Claude | cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Agy
+            ) {
                 return Ok(false);
             }
             let cap = crate::config::Config::load(root)?.factory().supervisor_wake_input_budget;

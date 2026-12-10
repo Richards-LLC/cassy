@@ -70,9 +70,15 @@ pub fn alt_screen_wheel_bytes(cli: cas_mux::SupervisorCli, up: bool) -> Vec<u8> 
                 SCROLL_DOWN_ARROWS.to_vec()
             }
         }
+        cas_mux::SupervisorCli::Agy => {
+            if up {
+                SCROLL_UP_SGR.to_vec()
+            } else {
+                SCROLL_DOWN_SGR.to_vec()
+            }
+        }
         // cas-a5da owns OpenCode factory interaction; no wheel bytes measured.
-        // agy's wheel handling is likewise unmeasured.
-        cas_mux::SupervisorCli::OpenCode | cas_mux::SupervisorCli::Agy => Vec::new(),
+        cas_mux::SupervisorCli::OpenCode => Vec::new(),
     }
 }
 
@@ -1496,6 +1502,15 @@ mod tests {
         assert_eq!(
             alt_screen_wheel_bytes(cas_mux::SupervisorCli::Codex, false),
             SCROLL_DOWN_ARROWS
+        );
+
+        assert_eq!(
+            alt_screen_wheel_bytes(cas_mux::SupervisorCli::Agy, true),
+            SCROLL_UP_SGR
+        );
+        assert_eq!(
+            alt_screen_wheel_bytes(cas_mux::SupervisorCli::Agy, false),
+            SCROLL_DOWN_SGR
         );
     }
 

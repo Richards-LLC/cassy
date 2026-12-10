@@ -170,6 +170,30 @@ fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
 }
 
 #[test]
+fn agy_over_budget_turn_hands_off_and_clears_once() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut lane = Lane::new();
+    lane.agents[0].metadata.insert("supervisor_cli".into(), "agy".into());
+    lane.agents[0].metadata.remove("supervisor_account_dir");
+    crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
+    let logs = cas_pty::agy_state_dir().unwrap().join("brain/native-5f67/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let steps = [
+        json!({"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":at,"content":"status?"}),
+        json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":at,
+            "input_tokens":900_000,"cache_read_tokens":400_000,"output_tokens":5,"content":"Done."}),
+    ];
+    std::fs::write(logs.join("transcript.jsonl"), steps.iter().map(|step| format!("{step}\n")).collect::<String>()).unwrap();
+    lane.scan();
+    assert_eq!(lane.handoffs().len(), 1);
+    let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
+    assert_eq!(request.requester, SOURCE);
+    lane.scan();
+    assert!(!lane.restart_path().exists());
+}
+
+#[test]
 fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();

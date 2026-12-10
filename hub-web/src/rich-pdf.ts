@@ -12,7 +12,7 @@ export async function pdfPreview(viewport: HTMLElement, url: string, name: strin
   }
   const data = new Uint8Array(await response.arrayBuffer());
   if (!viewport.isConnected) return;
-  const task = getDocument({ data, useWasm: false, useSystemFonts: true, disableFontFace: true, isEvalSupported: false });
+  const task = getDocument({ data, useWasm: false, useSystemFonts: true, disableFontFace: true });
   try {
     const pdf = await task.promise;
     if (fullDocument) viewport.replaceChildren();

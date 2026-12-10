@@ -7,7 +7,7 @@ import "./image-viewer.css";
 export async function openReplyFile(opener: HTMLElement, file: ArtifactRef, fetchView: () => Promise<ArtifactViewResult | undefined>): Promise<void> {
   if (file.mime.startsWith("image/")) {
     const { openImageViewer } = await import("./image-viewer");
-    openImageViewer(opener, [{ file, fetchView }]);
+    openImageViewer(opener, [{ file, fetchView }], 0);
     return;
   }
   const document = opener.ownerDocument;

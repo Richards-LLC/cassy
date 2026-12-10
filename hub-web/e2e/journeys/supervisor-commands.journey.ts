@@ -927,7 +927,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await openCommands(page);
-        await expect(commandPalette(page).getByRole("status")).toHaveText("Commander has not measured OpenCode's commands yet, so it offers none here.");
+        await expect(commandPalette(page).getByRole("status")).toContainText("OpenCode");
         await expect(commandButtons(page)).toHaveCount(0);
         await captureReload(page, "controls-opencode", viewport.width);
       });

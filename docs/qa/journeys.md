@@ -889,10 +889,10 @@ The opt-in `hub-web/playwright.rich-content-hub.config.ts` repeats this named jo
 
 #### Steps
 
-1. Choose Usage from the slash palette with the keyboard
+1. Choose Compact from the slash palette with the keyboard
 2. Read the observed native result without resending the command
 3. Send pasted paths and unknown slash text as messages (cas-62ea)
-4. Submit an exact Usage token from the composer (cas-62ea)
+4. Open Usage from its typed token, then submit an exact Compact token (cas-62ea)
 5. Finish keeps polling after a refused Cancel, then its reply reaches the conversation (cas-5b23)
 6. Cancel Clear, then confirm Exit for the named supervisor
 7. Remove the stopped session after Exit without claiming an unobserved command result

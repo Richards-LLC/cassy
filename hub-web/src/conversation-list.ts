@@ -8,7 +8,8 @@ import { plainTextMarkdown } from "./markdown-renderer";
 import { providerAvatarMarkup } from "./provider-mark";
 import { cassyLoadedBadge, supervisorVersion } from "./machine-version";
 import type { BuildWord } from "./project-lanes";
-import { CODEX_RELOAD_CONFIRM, reloadWaitNode, type CommandReceipt } from "./supervisor-commands";
+import { confirmText, reloadWaitNode, type CommandReceipt } from "./supervisor-commands";
+import type { CommandEntry } from "./supervisor-controls";
 import type { ProjectStatusLine } from "./progress-model";
 
 export interface ConversationRow {
@@ -78,6 +79,8 @@ export interface ConversationRow {
   reloadReceipt?: CommandReceipt;
   reloadPending?: boolean;
   reloadUnavailable?: string;
+  /** Reload Cassy as this supervisor's own command list names it; absent until that supervisor has been opened. */
+  reloadCommand?: CommandEntry;
   workerCount?: number;
   needsYou?: boolean;
   operatorReason?: string;
@@ -518,10 +521,12 @@ export class ConversationList {
         });
         const receipt = row.reloadReceipt;
         const pending = row.reloadPending || receipt?.phase === "queued" || receipt?.phase === "submitted";
-        const unavailable = row.harness !== "claude" && row.harness !== "codex" ? `Reload Cassy requires Claude Code or Codex; this supervisor uses ${row.harness ?? "an unknown harness"}.`
+        const command = row.reloadCommand;
+        const asks = command ? confirmText(command, row.harness) : undefined;
+        const unavailable = command && !command.available ? command.reason ?? "Reload Cassy is not available for this supervisor."
           : row.reloadUnavailable ?? (row.machine_online === false ? "Reconnect this machine to reload Cassy." : undefined);
-        // Codex reloads by restarting its supervisor: say so before it happens (cas-8c4f).
-        const confirming = row.harness === "codex" && this.reloadConfirming.has(row.key) && !pending && !unavailable;
+        // A supervisor whose Reload restarts it asks first, in the words its own command list carries (cas-8c4f).
+        const confirming = Boolean(asks) && this.reloadConfirming.has(row.key) && !pending && !unavailable;
         if (!confirming) this.reloadConfirming.delete(row.key);
         const direct = control.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!;
         const confirm = control.querySelector<HTMLButtonElement>('[data-reload-cassy="confirm"]')!;
@@ -532,13 +537,13 @@ export class ConversationList {
         for (const action of [direct, confirm]) action.disabled = Boolean(unavailable || pending);
         direct.onclick = () => {
           if (confirming) { this.reloadConfirming.delete(row.key); this.repaint(); return; }
-          if (row.harness === "codex") { this.reloadConfirming.add(row.key); this.repaint(); return; }
+          if (asks) { this.reloadConfirming.add(row.key); this.repaint(); return; }
           reload(row);
         };
         confirm.onclick = () => { this.reloadConfirming.delete(row.key); reload(row); };
         control.setAttribute("aria-label", `Cassy controls for ${row.supervisor} on ${machineName(row.host)}`);
         const status = control.querySelector<HTMLElement>(".conversation-reload-receipt")!;
-        status.textContent = confirming ? CODEX_RELOAD_CONFIRM
+        status.textContent = confirming ? asks!
           : receipt ? `${receipt.phase === "observed" ? "" : `${receipt.phase}: `}${receipt.detail}` : row.reloadPending ? "Connecting to reload Cassy…" : !direct.hidden ? unavailable ?? "" : "";
         if (pending) status.prepend(reloadWaitNode(document));
         status.hidden = !status.textContent;

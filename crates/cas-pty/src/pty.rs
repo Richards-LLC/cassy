@@ -2078,14 +2078,18 @@ impl PtyConfig {
         push_local_bin_path_env(&mut env);
         push_worker_build_cache_env(&mut env, role);
 
+        const TIERS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+        let (model, effort) = match (model.map(str::trim).filter(|m| !matches!(*m, "" | "default")), effort) {
+            (Some(m), _) if TIERS.iter().any(|t| m.ends_with(&format!("-{t}"))) => (Some(m.to_string()), None),
+            (Some(m), Some(e)) if TIERS.contains(&e) => (Some(format!("{m}-{e}")), None),
+            (m, e) => (m.map(str::to_string), e.map(str::to_string)),
+        };
         let mut args = vec!["--dangerously-skip-permissions".to_string()];
-        if let Some(m) = model.filter(|m| !matches!(m.trim(), "" | "default")) {
-            args.push("--model".to_string());
-            args.push(m.to_string());
+        if let Some(m) = model {
+            args.extend(["--model".to_string(), m]);
         }
         if let Some(e) = effort {
-            args.push("--effort".to_string());
-            args.push(e.to_string());
+            args.extend(["--effort".to_string(), e]);
         }
 
         let (command, args) = maybe_wrap_with_nice("agy", args, role);
@@ -5214,6 +5218,25 @@ echo SMOKE_DONE
             let (environment, argv) = seen.split_once('\n').unwrap();
             assert_eq!(environment, expected);
             assert!(!argv.contains("fixture-gateway-key"), "the key must never reach argv");
+        }
+    }
+
+    #[test]
+    fn agy_launch_never_pairs_a_model_with_an_effort_flag() {
+        let cases = [
+            (Some("gemini-4-neon-xhigh"), Some("xhigh"), vec!["--model", "gemini-4-neon-xhigh"]),
+            (Some("gemini-4-neon-xhigh"), Some("low"), vec!["--model", "gemini-4-neon-xhigh"]),
+            (Some("gemini-4-neon"), Some("high"), vec!["--model", "gemini-4-neon-high"]),
+            (Some("gemini-4-neon"), None, vec!["--model", "gemini-4-neon"]),
+            (Some("default"), Some("high"), vec!["--effort", "high"]),
+        ];
+        for (model, effort, expected) in cases {
+            let config = PtyConfig::agy(
+                "agy-args", "supervisor", std::env::temp_dir(), None, None, None, model, effort, None,
+            );
+            let mut want = vec!["--dangerously-skip-permissions"];
+            want.extend(expected);
+            assert_eq!(config.args, want, "{model:?} {effort:?}");
         }
     }
 

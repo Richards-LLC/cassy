@@ -1,6 +1,7 @@
 import type { SessionEndOutcome } from "./types";
 import { appSwitcherMarkup, projectExplorerLinkMarkup } from "./app-switcher";
 import { cloudBrand, cloudBrandSwitcher, escapeHtml, projectTitle } from "./cloud-brand";
+import { setHtml, trustedHtml } from "./html";
 import { machineMonogram } from "./machine-accent";
 import { menuButtonAttributes } from "./menu";
 import { modelLabel, providerAvatarMarkup } from "./provider-mark";
@@ -15,6 +16,8 @@ export interface ConversationShellModel {
   /** The supervisor's model and effort (cas-2dcc), when the hub reports them. */
   model?: string;
   effort?: string;
+  /** Which supervisor controls this harness has measured; with none, the header keeps its plain model label. */
+  controls?: { model: boolean; usage: boolean; usageText: string };
   /** Observed connection state, when the caller has one. */
   connectionLabel?: string;
   selected: boolean;
@@ -145,8 +148,45 @@ export function interruptLabel(project: string | undefined): string {
  * supervisor is doing. Each names its reason when it is unavailable, in a
  * description beside it (applyActionAvailability), instead of disappearing.
  */
-export function conversationActionsMarkup(project: string | undefined): string {
-  return `<span class="conversation-header-actions" data-testid="conversation-header-actions"><button id="conversation-raw-output" class="conversation-action btn btn-secondary" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Raw output">${RAW_OUTPUT_ICON}<span class="action-label">Raw output</span></button><button id="conversation-interrupt" class="conversation-action btn btn-destructive" type="button" aria-label="${escapeHtml(interruptLabel(project))}">${INTERRUPT_ICON}<span class="action-label">Interrupt</span></button><button id="conversation-more" class="conversation-action conversation-more-toggle btn btn-secondary btn-icon" type="button" ${menuButtonAttributes} aria-controls="conversation-more-menu" aria-label="More conversation actions">⋯<span class="conversation-more-count" hidden></span></button><span id="conversation-more-menu" class="conversation-more-menu" popover="auto" role="group" aria-label="Conversation actions"><button id="conversation-commands" class="conversation-action btn btn-secondary btn-icon" type="button" aria-label="Supervisor commands" ${menuButtonAttributes} aria-controls="supervisor-command-palette"><svg class="action-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="4" width="16" height="12" rx="2"/><path d="M5 8h1m3 0h1m3 0h1M5 11h1m3 0h1m3 0h1M6 14h8"/></svg><span class="action-label">Commands</span></button><button id="conversation-show-work" class="conversation-action btn btn-secondary" type="button" aria-pressed="false" aria-label="Show work">${SHOW_WORK_ICON}<span class="action-label">Show work</span></button>${CONVERSATION_ATTENTION_BUTTON}<button id="conversation-fleet" class="conversation-fleet conversation-action btn btn-secondary" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Tasks &amp; progress">Tasks &amp; progress</button></span><span id="conversation-show-work-reason" hidden></span><span id="conversation-raw-output-reason" hidden></span><span id="conversation-interrupt-reason" hidden></span></span>`;
+export function conversationActionsMarkup(project: string | undefined, rows?: { model?: string; usage?: string }): string {
+  return `<span class="conversation-header-actions" data-testid="conversation-header-actions"><button id="conversation-raw-output" class="conversation-action btn btn-secondary" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Raw output">${RAW_OUTPUT_ICON}<span class="action-label">Raw output</span></button><button id="conversation-interrupt" class="conversation-action btn btn-destructive" type="button" aria-label="${escapeHtml(interruptLabel(project))}">${INTERRUPT_ICON}<span class="action-label">Interrupt</span></button><button id="conversation-more" class="conversation-action conversation-more-toggle btn btn-secondary btn-icon" type="button" ${menuButtonAttributes} aria-controls="conversation-more-menu" aria-label="More conversation actions">⋯<span class="conversation-more-count" hidden></span></button><span id="conversation-more-menu" class="conversation-more-menu" popover="auto" role="group" aria-label="Conversation actions">${controlRowMarkup("model", "Model", rows?.model)}${controlRowMarkup("usage", "Usage", rows?.usage)}<button id="conversation-commands" class="conversation-action btn btn-secondary btn-icon" type="button" aria-label="Supervisor commands" ${menuButtonAttributes} aria-controls="supervisor-command-palette"><svg class="action-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="4" width="16" height="12" rx="2"/><path d="M5 8h1m3 0h1m3 0h1M5 11h1m3 0h1m3 0h1M6 14h8"/></svg><span class="action-label">Commands</span></button><button id="conversation-show-work" class="conversation-action btn btn-secondary" type="button" aria-pressed="false" aria-label="Show work">${SHOW_WORK_ICON}<span class="action-label">Show work</span></button>${CONVERSATION_ATTENTION_BUTTON}<button id="conversation-fleet" class="conversation-fleet conversation-action btn btn-secondary" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Tasks &amp; progress">Tasks &amp; progress</button></span><span id="conversation-show-work-reason" hidden></span><span id="conversation-raw-output-reason" hidden></span><span id="conversation-interrupt-reason" hidden></span></span>`;
+}
+
+/** A phone's way to a control: the first rows of the ⋯ sheet, each with its current value. Hidden on a desktop, where the header pill is the way. */
+function controlRowMarkup(kind: "model" | "usage", name: string, value: string | undefined): string {
+  return value === undefined ? "" : `<button id="conversation-${kind}-row" class="conversation-action conversation-control-row btn btn-secondary" type="button" aria-label="${escapeHtml(`${name}: ${value}`)}" aria-controls="supervisor-controls-panel"><span class="action-label">${name}</span><span class="control-value">${escapeHtml(value)}</span><span class="control-chevron" aria-hidden="true">›</span></button>`;
+}
+
+/** The model label, as a pill that opens the picker once the harness's controls are measured, then the usage pill. */
+function modelControlsMarkup(model: ControlsHeader): string {
+  const label = modelLabel(model.harness, model.model, model.effort);
+  if (!label) return "";
+  if (!model.controls?.model) return `<span class="conversation-model">${escapeHtml(label)}</span>`;
+  const pill = (kind: "model" | "usage", text: string, spoken: string) => `<button id="conversation-${kind}-pill" class="conversation-pill" type="button" aria-controls="supervisor-controls-panel" aria-label="${escapeHtml(spoken)}"><span class="pill-text">${escapeHtml(text)}</span><span class="pill-chevron" aria-hidden="true">▾</span></button>`;
+  return `<span class="conversation-model">${pill("model", label, `Model: ${label}`)}${model.controls.usage ? pill("usage", model.controls.usageText, `Usage: ${model.controls.usageText}`) : ""}</span>`;
+}
+
+type ControlsHeader = Pick<ConversationShellModel, "harness" | "model" | "effort" | "controls">;
+function controlRows(model: ControlsHeader): { model?: string; usage?: string } | undefined {
+  return model.controls?.model ? { model: modelLabel(model.harness, model.model, model.effort) ?? "", ...(model.controls.usage ? { usage: model.controls.usageText } : {}) } : undefined;
+}
+
+/** Bring an open header's pills and phone rows to what the supervisor's command list now allows, without rebuilding the shell. True when it changed them. */
+export function syncModelControls(root: ParentNode, model: ControlsHeader): boolean {
+  const host = root.querySelector<HTMLElement>(".conversation-host");
+  const menu = root.querySelector<HTMLElement>("#conversation-more-menu");
+  if (!host || !menu) return false;
+  const rows = controlRows(model);
+  const shown = (kind: string) => host.querySelector(`#conversation-${kind}-pill`) !== null;
+  if (shown("model") === Boolean(rows) && shown("usage") === (rows?.usage !== undefined)) return false;
+  const template = host.ownerDocument.createElement("template");
+  setHtml(template, trustedHtml(`${modelControlsMarkup(model)}<span>${controlRowMarkup("model", "Model", rows?.model)}${controlRowMarkup("usage", "Usage", rows?.usage)}</span>`));
+  const [label, rowNodes] = [template.content.firstElementChild, template.content.lastElementChild];
+  host.querySelector(":scope > .conversation-model")?.remove();
+  for (const row of menu.querySelectorAll(".conversation-control-row")) row.remove();
+  if (label?.classList.contains("conversation-model")) host.prepend(label);
+  if (rowNodes) menu.prepend(...rowNodes.children);
+  return true;
 }
 
 export function conversationHeaderMarkup(model: ConversationShellModel): string {
@@ -155,7 +195,7 @@ export function conversationHeaderMarkup(model: ConversationShellModel): string 
   const project = projectTitle(model.projectDir);
   const supervisor = model.supervisor || "Supervisor unavailable";
   const title = project ?? supervisor;
-  return `<header class="conversation-heading thead" data-testid="conversation-heading"><div class="conversation-topline"><button id="conversation-back" type="button"><span class="back-glyph" aria-hidden="true">‹</span><span class="back-label sr-only"> Conversations</span></button>${cloudBrand()}<div class="conversation-identity" data-testid="conversation-identity">${providerAvatarMarkup({ harness: model.harness, fallback: machineMonogram(host || model.supervisor || "?"), className: "conversation-avatar" })}<div class="id"><div class="conversation-title-line"><h1><b title="${escapeHtml(title)}"${project ? "" : ' class="codename"'}>${escapeHtml(title)}</b></h1><span id="conversation-connection" class="conversation-state status-chip" role="status" aria-label="Connection"${model.ended || model.connectionLabel ? "" : " hidden"}>${escapeHtml(model.ended ? "Ended" : model.connectionLabel ?? "")}</span></div><span class="conversation-host">${modelLabel(model.harness, model.model, model.effort) ? `<span class="conversation-model">${escapeHtml(modelLabel(model.harness, model.model, model.effort)!)}</span>` : ""}<span class="host-where" title="${escapeHtml(project ? [host, supervisor].filter(Boolean).join(" · ") : host)}">${project ? `${host ? `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span><span class="host-sep"> · </span>` : ""}<span class="codename" data-testid="codename">${escapeHtml(supervisor)}</span>` : `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span>`}</span></span></div></div>${conversationActionsMarkup(project)}</div></header>`;
+  return `<header class="conversation-heading thead" data-testid="conversation-heading"><div class="conversation-topline"><button id="conversation-back" type="button"><span class="back-glyph" aria-hidden="true">‹</span><span class="back-label sr-only"> Conversations</span></button>${cloudBrand()}<div class="conversation-identity" data-testid="conversation-identity">${providerAvatarMarkup({ harness: model.harness, fallback: machineMonogram(host || model.supervisor || "?"), className: "conversation-avatar" })}<div class="id"><div class="conversation-title-line"><h1><b title="${escapeHtml(title)}"${project ? "" : ' class="codename"'}>${escapeHtml(title)}</b></h1><span id="conversation-connection" class="conversation-state status-chip" role="status" aria-label="Connection"${model.ended || model.connectionLabel ? "" : " hidden"}>${escapeHtml(model.ended ? "Ended" : model.connectionLabel ?? "")}</span></div><span class="conversation-host">${modelControlsMarkup(model)}<span class="host-where" title="${escapeHtml(project ? [host, supervisor].filter(Boolean).join(" · ") : host)}">${project ? `${host ? `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span><span class="host-sep"> · </span>` : ""}<span class="codename" data-testid="codename">${escapeHtml(supervisor)}</span>` : `<span class="host-machine" data-testid="host-machine">${hostMarkup(host)}</span>`}</span></span></div></div>${conversationActionsMarkup(project, controlRows(model))}</div></header>`;
 }
 
 /** Attachments use the authenticated hub upload API before the durable message send. */
@@ -463,7 +503,7 @@ export function fitConversationHost(root: ParentNode): void {
   // steps aside, never as a cut slot beside the machine.
   const phoneHeader = identity.ownerDocument.defaultView?.matchMedia?.("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)").matches === true;
   // Measured whole: a label already stepped aside would read as no width and stay aside for good.
-  host.classList.remove("badge-brief", "model-aside");
+  host.classList.remove("badge-brief", "model-aside", "controls-wrap");
   const harnessWidth = harness?.getBoundingClientRect().width ?? 0;
   let modelRoom = harnessWidth > 1 ? harnessWidth + 8 : 0;
   const where = host.querySelector<HTMLElement>(":scope > .host-where");
@@ -489,7 +529,8 @@ export function fitConversationHost(root: ParentNode): void {
   // It outranks the model label too, once the machine is left less than it keeps beside a codename.
   const keep = machine ? Math.min(machine.scrollWidth, MACHINE_KEEP_CH * parseFloat(getComputedStyle(host).fontSize) * 0.6) : 0;
   if (modelRoom > 0 && hostRoom < keep) {
-    host.classList.add("model-aside");
+    // The pills are controls, not a label: with no room beside the machine they take their own line, never step aside.
+    host.classList.add(!phoneHeader && harness?.querySelector(".conversation-pill") ? "controls-wrap" : "model-aside");
     modelRoom = 0;
     fit();
   }

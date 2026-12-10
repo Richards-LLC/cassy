@@ -1,6 +1,7 @@
 import { renderAttentionNoticeFixture } from "./attention-notice";
 import { renderFleetOpsFixture } from "./fleet-ops";
 import { renderConversationFixture } from "./conversations";
+import { isControlsFixture, openControlsFixture } from "./supervisor-controls";
 import { pairingDialogCancellationActive } from "../src/pairing-dialog";
 import { pairingExchangeFailure } from "../src/pairing-messages";
 import { pairDialogMarkup } from "../src/pair-dialog-markup";
@@ -251,6 +252,7 @@ export async function renderFixtureView(app: HTMLDivElement, name: ViewName): Pr
   else if (name.startsWith("fleet-ops-")) renderFleetOpsFixture(app, name as FixtureName);
   else if (/^(?:pairing|launch|accounts|appearance)/.test(name)) await renderDialogFixture(app, name as FixtureName);
   else renderConversationFixture(app, name as FixtureName);
+  if (isControlsFixture(name)) openControlsFixture(name);
   await markProbes(document.documentElement, params, document.body);
   document.documentElement.dataset.themeSpecimen = "ready";
 }

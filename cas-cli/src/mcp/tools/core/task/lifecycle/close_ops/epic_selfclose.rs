@@ -14,28 +14,19 @@ enum EpicSelfClose {
 }
 
 impl CasCore {
-    pub(super) fn claimed_handoff_evidence(
+    pub(super) fn ended_owner_evidence(
         &self,
-        successor: &cas_types::Agent,
+        caller: &cas_types::Agent,
         owner: &str,
     ) -> Option<String> {
-        let owner = owner.trim();
-        cas_store::SqliteAgentStore::open(&self.cas_root)
+        let end = cas_store::SqliteAgentStore::open(&self.cas_root)
             .ok()?
-            .supervisor_handoffs_claimed_by(successor)
-            .ok()?
-            .into_iter()
-            .find(|end| {
-                end.agent_id.trim() == owner
-                    || end.name.trim() == owner
-                    || end.factory_session.as_deref().is_some_and(|session| session.trim() == owner)
-            })
-            .map(|end| {
-                format!(
-                    "`{}` ({}) ended its session ({}) and `{}` claimed its restart handoff",
-                    end.name, end.agent_id, end.reason, successor.name
-                )
-            })
+            .ended_supervisor_session(owner.trim(), caller.machine_id.as_deref())
+            .ok()??;
+        Some(format!(
+            "`{}` ({}) ended its session ({}) and no live supervisor answers to it",
+            end.name, end.agent_id, end.reason
+        ))
     }
 
     pub(super) fn acting_supervisor(&self) -> Option<cas_types::Agent> {

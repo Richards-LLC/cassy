@@ -5461,7 +5461,7 @@ impl CasCore {
             chrono::Utc::now(),
             epic_autoclose::owner_process,
         )
-        .or_else(|| self.claimed_handoff_evidence(&caller, owner)) else {
+        .or_else(|| self.ended_owner_evidence(&caller, owner)) else {
             return false;
         };
         task.epic_verification_owner = Some(caller.id.clone());

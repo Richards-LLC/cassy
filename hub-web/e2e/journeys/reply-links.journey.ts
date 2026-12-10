@@ -33,6 +33,7 @@ for (const [zone, clock] of [["America/New_York", "10:30 AM"], ["America/Los_Ang
         const sent = hub.nextSend();
         await activate(page, log.getByRole("button", { name: "Ship", exact: true }));
         expect(await sent).toMatchObject({ target: PELICAN, text: "Ship it & watch", in_reply_to: question });
+        hub.queueLatest(PELICAN);
         await expect(options).toHaveCount(3);
         for (const option of await options.all()) {
           await expect(option).toBeDisabled();

@@ -699,7 +699,20 @@ pub(crate) fn merge_tree_candidate(repo: &Path, base: &str, source: &str) -> Res
     Ok(ProductionCandidate { base_sha: base.into(), source_sha: source.into(), tree })
 }
 
+pub(crate) fn listed_tip(root: &Path, repo: &Path, task: &Task) -> Option<String> {
+    super::resolved_delivery_anchor(repo, task, &branch(root, repo)?)
+}
+
 pub(crate) fn candidate_for_waiver(
+    root: &Path, repo: &Path, task: &Task, target: &str, source: &str,
+) -> Result<Option<ProductionCandidate>, String> {
+    match standalone_candidate(root, repo, task, target, source) {
+        Err(_) if listed_tip(root, repo, task).as_deref() == Some(source) => Ok(None),
+        result => result,
+    }
+}
+
+fn standalone_candidate(
     root: &Path, repo: &Path, task: &Task, target: &str, source: &str,
 ) -> Result<Option<ProductionCandidate>, String> {
     let Some(production) = branch(root, repo) else { return Ok(None) };

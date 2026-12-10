@@ -264,20 +264,23 @@ impl CasService {
             .map(|target| target.target_branch.clone())
             .filter(|target| !target.trim().is_empty())
             .unwrap_or_else(|| "main".to_string());
-        let chosen = if let Some(requested) = req.head_sha.as_deref() {
-            let pushed = pushed_tip.ok_or_else(|| {
-                Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-119", format!(
-                    "qa_waive: cannot validate head_sha: {branch} has no readable pushed tip on origin; push the delivery branch and retry"
-                )))
-            })?;
-            if requested.trim() != pushed {
+        let listed = crate::qa_batch::production::listed_tip(&self.inner.cas_root, &repo, &task);
+        let chosen = if let Some(requested) = req.head_sha.as_deref().map(str::trim) {
+            let accepted: Vec<&str> = [pushed_tip.as_deref(), listed.as_deref()].into_iter().flatten().collect();
+            if accepted.is_empty() {
+                return Err(Self::error(ErrorCode::INVALID_PARAMS, crate::gates::tag("G-119", format!(
+                    "qa_waive: cannot validate head_sha: {branch} has no readable pushed tip on origin and the task lists no delivery tip; push the delivery branch and retry"
+                ))));
+            }
+            if !accepted.contains(&requested) {
                 return Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
-                    crate::gates::tag("G-119", format!("qa_waive: head_sha must equal {branch}'s pushed tip {pushed}")),
+                    crate::gates::tag("G-119", format!(
+                        "qa_waive: head_sha must equal {branch}'s pushed tip or the delivery tip the gate lists: {}", accepted.join(" or "))),
                 ));
             }
             Some(crate::qa_pass::WaiverHead {
-                head: pushed,
+                head: requested.to_string(),
                 advanced_from: None,
                 why: None,
             })

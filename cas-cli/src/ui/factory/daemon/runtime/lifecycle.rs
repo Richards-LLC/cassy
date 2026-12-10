@@ -6993,9 +6993,6 @@ done
         assert_eq!(remaining, 0, "an idle daemon must adopt the intent within three control ticks");
     }
 
-    /// cas-e14c: agy runs no SessionEnd hook, so the factory teardown deletes its
-    /// supervisor with no end reason, and Cloud kept the crown until its lease ran
-    /// out. Teardown must queue the supervisor's Cloud shutdown, which frees it.
     #[tokio::test]
     async fn factory_teardown_queues_the_supervisors_cloud_shutdown_cas_e14c() {
         let _env = crate::test_support::TestEnvGuard::temp_home();

@@ -66,7 +66,23 @@ describe("long supervisor reply disclosure", () => {
     expect(control(reloaded, 1)!.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("folds the reply when only its embedded preview contains code or a warning", () => {
+    measuredBlocks();
+    const history = new ConversationHistory();
+    history.reply(reply(1, "answer", long), at(9, 0));
+    const view = mount(history);
+    const preview = document.createElement("div");
+    preview.innerHTML = '<div class="code-frame">Preview code</div><aside class="markdown-callout" data-kind="warning">Preview warning</aside><div class="evi">Preview evidence</div>';
+    bubble(view, 1).querySelector("p")!.append(preview);
+    history.reply(reply(2, "answer", "Latest."), at(9, 1));
+    view.update();
+    expect(control(view, 1)?.getAttribute("aria-expanded")).toBe("false");
+    expect(bubble(view, 1).contains(preview)).toBe(true);
+  });
+
   it.each([
+    ["code", `${long}\n\n\`\`\`ts\nconst own = true;\n\`\`\``, "answer"],
+    ["table", `${long}\n\n| Check | State |\n| --- | --- |\n| CI | Passed |`, "answer"],
     ["short", "A short answer.", "answer"],
     ["warning", `> [!WARNING]\n> Check the deployment.\n\n${long}`, "answer"],
     ["caution", `> [!CAUTION]\n> Check the deployment.\n\n${long}`, "answer"],

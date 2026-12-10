@@ -587,7 +587,7 @@ export class ConversationHistory {
     return undefined;
   }
   private answeredDirectly(notificationId: number): ConversationSend | undefined {
-    for (const event of this.events) if (event.kind === "send" && event.value.replyTo === notificationId && event.value.state !== "error" && event.value.state !== "unconfirmed") return event.value;
+    for (const event of this.events) if (event.kind === "send" && event.value.replyTo === notificationId && event.value.state !== "error") return event.value;
     return undefined;
   }
   /**

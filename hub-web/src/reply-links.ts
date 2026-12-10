@@ -36,6 +36,7 @@ export function replyLinkElement(document: Document, label: string, url: string)
   if (!link) return node;
   if (link.kind === "reply") {
     const button = node as HTMLButtonElement;
+    button.textContent = link.text;
     button.type = "button";
     button.className = "reply-option";
     button.dataset.replyText = link.text;

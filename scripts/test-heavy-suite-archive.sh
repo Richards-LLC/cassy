@@ -13,7 +13,16 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+echo "$*" >>"${FAKE_CALLS:-/dev/null}"
 case "$*" in
+    *'/workflows/mac-ci-runner-probe.yml/dispatches'*) [[ "${FAKE_DISPATCH:-ok}" == ok ]] && echo 88 || exit 1 ;;
+    *'/runs/88/jobs'*)
+        # FAKE_PROBE: one <runner id>:<seconds queued> per probe job, "-" while it is still queued.
+        for job in ${FAKE_PROBE:-}; do
+            if [[ "$job" == - ]]; then printf '{"runner_id":null,"created_at":"2020-01-01T00:00:00Z","started_at":null}\n'
+            else printf '{"runner_id":%s,"created_at":"2020-01-01T00:00:00Z","started_at":"2020-01-01T00:00:%02dZ"}\n' "${job%%:*}" "${job#*:}"; fi
+        done | jq -sc '{jobs: .}' | jq -r "$(for a in "$@"; do [[ "${prev:-}" == --jq ]] && echo "$a"; prev="$a"; done)" ;;
+    *'/runs/88/cancel'*) ;;
     *'/attempts/2/jobs'*)
         [[ -s "$FAKE_STATES" ]] || exit 1
         state="$(head -n 1 "$FAKE_STATES")"
@@ -90,6 +99,24 @@ expect 'a main push routes to a slot a factory build holds, with the yield grace
 expect 'a factory push routes hosted while another factory build holds the slot' 'archive-mode=hosted' \
     "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued' run build 0)"
+
+# cas-2759: the suite shards collapse onto the slots that started the probe run.
+slots() { FAKE_CALLS="$tmp/calls" HEAVY_PICKUP_SECONDS="${HEAVY_PICKUP_SECONDS:-1}" HEAVY_POLL_SECONDS="${HEAVY_POLL_SECONDS:-0}" SHARDS="${SHARDS:-[1, 2, 3, 4, 5, 6]}" run slots 0; }
+: >"$tmp/calls"
+expect 'two free slots take two shards, on a probe of the pushed branch' $'shards=[1,2]\nshard-slots=true' \
+    "$(REF=refs/heads/factory/y FAKE_PROBE='7:0 8:0' slots)"
+expect 'the probe run is dispatched for the Linux slots on the branch' 1 \
+    "$(grep -c 'mac-ci-runner-probe.yml/dispatches -f ref=factory/y -f inputs\[linux\]=true' "$tmp/calls")"
+expect 'one free slot takes one shard' $'shards=[1]\nshard-slots=true' "$(FAKE_PROBE='7:0 -' slots)"
+expect 'a selected single shard never takes two slots' $'shards=[1]\nshard-slots=true' "$(SHARDS='[1]' FAKE_PROBE='7:0 8:0' slots)"
+expect 'no free slot leaves the shards hosted' '' "$(FAKE_PROBE='- -' slots)"
+expect 'a failed probe dispatch leaves the shards hosted' '' "$(FAKE_DISPATCH=fail FAKE_PROBE='7:0 8:0' slots)"
+expect 'one slot running both probes is one free slot' $'shards=[1]\nshard-slots=true' "$(FAKE_PROBE='7:0 7:0' slots)"
+expect 'a probe picked up after the pickup grace is not a free slot' $'shards=[1]\nshard-slots=true' "$(FAKE_PROBE='7:0 8:5' slots)"
+began=$SECONDS
+expect 'a busy slot ends the wait at the pickup grace, not a poll later' '' \
+    "$(HEAVY_PICKUP_SECONDS=2 HEAVY_POLL_SECONDS=30 FAKE_PROBE='- -' slots)"
+expect 'the wait for a slot stayed within the pickup grace' 1 "$(( SECONDS - began < 10 ))"
 
 if [[ "$(uname -s)" == Linux ]]; then
     expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \

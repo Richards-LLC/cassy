@@ -17,6 +17,7 @@ pub enum SupervisorCommand {
     Standby,
     /// `! <command>`: the harness's own shell mode, typed as the operator would.
     Shell,
+    Rewind,
 }
 
 /// A reasoning level a harness accepts after its model. Closed, so no free text is typed.
@@ -109,10 +110,10 @@ pub struct SupervisorCommandEntry {
 }
 
 impl SupervisorCommand {
-    const ALL: [Self; 9] = [Self::Model, Self::Usage, Self::Compact, Self::ReloadCassy, Self::Clear, Self::Finish, Self::Standby, Self::Exit, Self::Shell];
+    const ALL: [Self; 10] = [Self::Model, Self::Usage, Self::Compact, Self::ReloadCassy, Self::Clear, Self::Rewind, Self::Finish, Self::Standby, Self::Exit, Self::Shell];
 
     pub fn needs_confirmation(self) -> bool {
-        matches!(self, Self::Clear | Self::Exit | Self::Finish | Self::Standby)
+        matches!(self, Self::Clear | Self::Rewind | Self::Exit | Self::Finish | Self::Standby)
     }
 
     fn label(self) -> &'static str {
@@ -126,28 +127,36 @@ impl SupervisorCommand {
             Self::Finish => "Finish",
             Self::Standby => "Standby",
             Self::Shell => "Shell",
+            Self::Rewind => "Rewind",
         }
     }
 
     fn supported(self, harness: cas_mux::SupervisorCli) -> bool {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
         match self {
-            Self::Model => matches!(harness, Claude | Codex | Grok | Agy),
-            Self::Shell => harness == Claude,
-            _ => self.mapping(harness).is_some() || (self == Self::ReloadCassy && harness == Codex),
+            Self::Model | Self::Shell | Self::ReloadCassy => matches!(harness, Claude | Codex | Grok | Agy),
+            _ => self.mapping(harness).is_some(),
         }
+    }
+
+    pub fn unavailable(self, harness: cas_mux::SupervisorCli) -> Option<String> {
+        (!self.supported(harness)).then(|| format!("{} is not available for {}.", self.label(), harness.backend().name()))
+    }
+
+    pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {
+        matches!(harness, cas_mux::SupervisorCli::Codex | cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy)
     }
 
     /// The command list for a supervisor on `harness`: a command it lacks stays listed, with its reason.
     pub fn entries(harness: cas_mux::SupervisorCli) -> Vec<SupervisorCommandEntry> {
         Self::ALL.into_iter().map(|id| {
-            let available = id.supported(harness);
+            let reason = id.unavailable(harness);
             SupervisorCommandEntry {
                 id,
                 label: id.label().to_owned(),
-                destructive: id.needs_confirmation() || (id == Self::ReloadCassy && harness == cas_mux::SupervisorCli::Codex),
-                available,
-                reason: (!available).then(|| format!("{} is not available for {}.", id.label(), harness.backend().name())),
+                destructive: id.needs_confirmation() || (id == Self::ReloadCassy && Self::restarts_on_reload(harness)),
+                available: reason.is_none(),
+                reason,
             }
         }).collect()
     }
@@ -156,29 +165,31 @@ impl SupervisorCommand {
     pub fn mapping(self, harness: cas_mux::SupervisorCli) -> Option<&'static str> {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
         match (harness, self) {
-            (Claude | Codex, Self::Compact) => Some("/compact"),
+            (Claude | Codex | Grok | Agy, Self::Compact) => Some("/compact"),
             (Claude | Codex | Grok | Agy, Self::Clear) => Some("/clear"),
-            (Claude, Self::Usage) => Some("/usage"),
+            (Claude | Codex | Grok | Agy, Self::Exit) => Some("/exit"),
+            (Claude | Grok | Agy, Self::Rewind) => Some("/rewind"),
+            (Grok, Self::Usage) => Some("/usage"),
             // Healthy-server reconnect verified in Claude Code 2.1.311, 2.1.316
             // and 2.1.318. The managed
             // Claude integration names this MCP server `cas` (config_gen).
             (Claude, Self::ReloadCassy) => Some("/mcp reconnect cas"),
-            (Codex, Self::Usage) => Some("/status"),
-            (Claude | Codex, Self::Exit) => Some("/exit"),
-            (Claude, Self::Finish) => Some("/finish"),
+            (Grok, Self::ReloadCassy) => Some("/mcps"),
+            (Agy, Self::ReloadCassy) => Some("/mcp"),
+            (Claude | Grok | Agy, Self::Finish) => Some("/finish"),
             // The native $skill picker consumes Enter; the supported spoken
             // invocation goes through the normal prompt path without a picker.
             (Codex, Self::Finish) => Some("finish"),
             // Same skill-invocation split as Finish: /standby runs the finish
             // flow by reference, then parks the session (cas-94a0).
-            (Claude, Self::Standby) => Some("/standby"),
+            (Claude | Grok | Agy, Self::Standby) => Some("/standby"),
             (Codex, Self::Standby) => Some("standby"),
             _ => None,
         }
     }
 }
 
-/// Closes the one native panel Commander still opens (Usage); never a general keyboard.
+/// Closes the one native picker Commander still opens (Rewind); never a general keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SupervisorCommandKey { Cancel }
@@ -249,14 +260,17 @@ mod tests {
             assert_eq!(entries(cli).len(), SupervisorCommand::ALL.len(), "{cli:?}");
             assert!(entries(cli).iter().all(|entry| entry.available == entry.reason.is_none()), "{cli:?}: a missing command carries its reason");
         }
-        assert_eq!(offered(Claude).len(), SupervisorCommand::ALL.len());
-        assert!(offered(Claude).contains(&SupervisorCommand::Shell) && !offered(Codex).contains(&SupervisorCommand::Shell));
-        assert!(offered(Codex).contains(&SupervisorCommand::Exit));
-        assert_eq!(offered(Grok), [SupervisorCommand::Model]);
-        assert_eq!(offered(Agy), [SupervisorCommand::Model]);
+        let missing = |cli| entries(cli).into_iter().filter(|entry| !entry.available).map(|entry| entry.id).collect::<Vec<_>>();
+        assert_eq!(missing(Claude), [SupervisorCommand::Usage]);
+        assert_eq!(missing(Codex), [SupervisorCommand::Usage, SupervisorCommand::Rewind]);
+        assert!(missing(Grok).is_empty());
+        assert_eq!(missing(Agy), [SupervisorCommand::Usage]);
         assert!(offered(OpenCode).is_empty());
-        let reload = |cli| entries(cli).into_iter().find(|entry| entry.id == SupervisorCommand::ReloadCassy).unwrap();
-        assert!(reload(Codex).available && reload(Codex).destructive, "Codex reloads by restarting its supervisor");
-        assert!(reload(Claude).available && !reload(Claude).destructive);
+        let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
+        for cli in [Codex, Grok, Agy] {
+            assert!(entry(cli, SupervisorCommand::ReloadCassy).destructive, "{cli:?} may restart its supervisor to reload");
+        }
+        assert!(!entry(Claude, SupervisorCommand::ReloadCassy).destructive);
+        assert!([Claude, Grok, Agy].into_iter().all(|cli| entry(cli, SupervisorCommand::Rewind).destructive));
     }
 }

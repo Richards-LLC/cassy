@@ -7370,18 +7370,29 @@ impl CasService {
                 };
                 reset::ResetWatch::agy(state, clone_path)
             } else if cli == cas_mux::SupervisorCli::Grok {
-                let Some(dir) = default_grok_sessions_dir()
-                    .map(|sessions| reset::grok_sessions_dir_for(&sessions, &clone_path))
-                    .filter(|dir| dir.is_dir())
-                else {
+                let Some(sessions) = default_grok_sessions_dir() else {
                     refusals.push(format!(
-                        "{}: no Grok session directory found for {clone_path}, so Cassy could not \
-                         verify a reset and did not attempt one.",
+                        "{}: no Grok home directory found, so Cassy could not verify a reset and \
+                         did not attempt one.",
                         agent.name
                     ));
                     continue;
                 };
-                reset::ResetWatch::grok(dir)
+                let dir = reset::grok_sessions_dir_for(&sessions, &clone_path);
+                let Some(pid) = crate::cli::factory::wedged::find_worker_pid(
+                    &crate::cli::factory::wedged::RealProcessTable,
+                    &agent.name,
+                )
+                .or(agent.ppid)
+                .filter(|_| dir.is_dir()) else {
+                    refusals.push(format!(
+                        "{}: no Grok process or session directory found for {clone_path}, so Cassy \
+                         could not attribute a new session to this worker and did not attempt a reset.",
+                        agent.name
+                    ));
+                    continue;
+                };
+                reset::ResetWatch::grok(dir, sessions.with_file_name("active_sessions.json"), pid)
             } else {
                 let dirs = reset::transcript_dirs_for(&clone_path);
                 if dirs.is_empty() {

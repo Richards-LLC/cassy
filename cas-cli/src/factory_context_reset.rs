@@ -332,22 +332,29 @@ pub fn grok_sessions_dir_for(sessions: &Path, clone_path: &str) -> PathBuf {
     sessions.join(urlencoding::encode(clone_path).into_owned())
 }
 
-pub fn snapshot_grok_sessions(dir: &Path) -> BTreeSet<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+pub fn snapshot_grok_sessions(active: &Path, pid: u32) -> BTreeSet<String> {
+    let Some(rows) = std::fs::read_to_string(active)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(&raw).ok())
+    else {
         return BTreeSet::new();
     };
-    entries
-        .flatten()
-        .filter(|entry| entry.path().is_dir())
-        .filter_map(|entry| entry.file_name().into_string().ok())
+    rows.iter()
+        .filter(|row| row["pid"].as_u64() == Some(u64::from(pid)))
+        .filter_map(|row| row["session_id"].as_str().map(str::to_owned))
         .collect()
 }
 
-pub fn detect_grok_reset(dir: &Path, before: &BTreeSet<String>) -> Option<ContextResetEvidence> {
-    snapshot_grok_sessions(dir)
+pub fn detect_grok_reset(
+    dir: &Path,
+    active: &Path,
+    pid: u32,
+    before: &BTreeSet<String>,
+) -> Option<ContextResetEvidence> {
+    snapshot_grok_sessions(active, pid)
         .into_iter()
         .rev()
-        .find(|id| !before.contains(id))
+        .find(|id| !before.contains(id) && dir.join(id).is_dir())
         .map(|id| ContextResetEvidence {
             transcript: dir.join(&id).join("updates.jsonl"),
             session_id: id,
@@ -361,6 +368,8 @@ pub enum ResetWatch {
     },
     Grok {
         dir: PathBuf,
+        active: PathBuf,
+        pid: u32,
         before: BTreeSet<String>,
     },
     Agy {
@@ -376,9 +385,14 @@ impl ResetWatch {
         Self::Claude { dirs, before }
     }
 
-    pub fn grok(dir: PathBuf) -> Self {
-        let before = snapshot_grok_sessions(&dir);
-        Self::Grok { dir, before }
+    pub fn grok(dir: PathBuf, active: PathBuf, pid: u32) -> Self {
+        let before = snapshot_grok_sessions(&active, pid);
+        Self::Grok {
+            dir,
+            active,
+            pid,
+            before,
+        }
     }
 
     pub fn agy(state: PathBuf, workspace: String) -> Self {
@@ -393,7 +407,12 @@ impl ResetWatch {
     pub fn detect(&self) -> Option<ContextResetEvidence> {
         match self {
             Self::Claude { dirs, before } => detect_context_reset(dirs, before),
-            Self::Grok { dir, before } => detect_grok_reset(dir, before),
+            Self::Grok {
+                dir,
+                active,
+                pid,
+                before,
+            } => detect_grok_reset(dir, active, *pid, before),
             Self::Agy {
                 state,
                 workspace,
@@ -411,8 +430,9 @@ impl ResetWatch {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Self::Grok { dir, .. } => format!(
-                "new Grok session directory appeared under {}",
+            Self::Grok { dir, active, pid, .. } => format!(
+                "Grok process {pid} opened a new session listed in {} with a directory under {}",
+                active.display(),
                 dir.display()
             ),
             Self::Agy {
@@ -541,18 +561,36 @@ mod tests {
     }
 
     #[test]
-    fn grok_reset_is_confirmed_only_by_a_new_session_directory_for_the_clone() {
-        let sessions = tempfile::TempDir::new().unwrap();
-        let dir = grok_sessions_dir_for(sessions.path(), "/work/clone a");
-        assert_eq!(dir, sessions.path().join("%2Fwork%2Fclone%20a"));
+    fn grok_reset_is_confirmed_only_by_a_new_session_of_the_target_process() {
+        let home = tempfile::TempDir::new().unwrap();
+        let sessions = home.path().join("sessions");
+        let dir = grok_sessions_dir_for(&sessions, "/work/clone a");
+        assert_eq!(dir, sessions.join("%2Fwork%2Fclone%20a"));
+        let active = home.path().join("active_sessions.json");
+        let open = |rows: &[(&str, u32)]| {
+            let rows = rows
+                .iter()
+                .map(|(id, pid)| serde_json::json!({"session_id": id, "pid": pid, "cwd": "/work/clone a", "opened_at": 1}))
+                .collect::<Vec<_>>();
+            std::fs::write(&active, serde_json::to_string(&rows).unwrap()).unwrap();
+        };
         std::fs::create_dir_all(dir.join("launch-id")).unwrap();
-        let watch = ResetWatch::grok(dir.clone());
+        open(&[("launch-id", 4242)]);
+        let watch = ResetWatch::grok(dir.clone(), active.clone(), 4242);
         assert_eq!(watch.detect(), None);
 
-        std::fs::write(dir.join("stray-file"), "").unwrap();
+        std::fs::create_dir_all(dir.join("stray-id")).unwrap();
+        assert_eq!(watch.detect(), None);
+
+        std::fs::create_dir_all(dir.join("other-id")).unwrap();
+        open(&[("launch-id", 4242), ("other-id", 5151)]);
+        assert_eq!(watch.detect(), None);
+
+        open(&[("launch-id", 4242), ("other-id", 5151), ("pending-id", 4242)]);
         assert_eq!(watch.detect(), None);
 
         std::fs::create_dir_all(dir.join("fresh-id")).unwrap();
+        open(&[("launch-id", 4242), ("other-id", 5151), ("pending-id", 4242), ("fresh-id", 4242)]);
         let evidence = watch.detect().expect("reset must be confirmed");
         assert_eq!(evidence.session_id, "fresh-id");
         assert_eq!(evidence.transcript, dir.join("fresh-id/updates.jsonl"));

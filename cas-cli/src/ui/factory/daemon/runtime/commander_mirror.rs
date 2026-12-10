@@ -2843,14 +2843,14 @@ mod tests {
         // Cassy session runs. The fixture's operator prompt is `#6274`; its
         // step is moved to just after now.
         let state_dir = env.home().join(".gemini/antigravity-cli");
-        let converse = |conversation: &str, prompt_id: i64| {
+        let converse = |conversation: &str, prompt_id: i64, seconds_later: i64| {
             let rows: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/agy-commander-transcript.jsonl"))
                 .replace("#6274 ", &format!("#{prompt_id} "))
                 .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
             let created = |row: &Value| DateTime::parse_from_rfc3339(row["created_at"].as_str().unwrap()).unwrap();
             let prompt_at = created(rows.iter().find(|row| row["step_index"] == 47).unwrap());
-            let now = Utc::now() + chrono::Duration::seconds(1);
+            let now = Utc::now() + chrono::Duration::seconds(1 + seconds_later);
             let transcript = rows.iter().map(|row| {
                 let mut row = row.clone();
                 row["created_at"] = (now + (created(&row) - prompt_at))
@@ -2874,16 +2874,17 @@ mod tests {
         };
 
         let first = send();
-        converse("conv-1", first);
+        converse("conv-1", first, 0);
         let mut state = MirrorScanState::default();
         scan(&mut state);
         assert_eq!(bound(), [Some(first)]);
         scan(&mut MirrorScanState::default());
         assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
-        // `/clear`: a new conversation under the same Cassy session.
+        // `/clear`: a new conversation under the same Cassy session. Its steps
+        // are stamped seconds later: a turn's key is its input's step and time.
         let second = send();
-        converse("conv-2", second);
+        converse("conv-2", second, 10);
         scan(&mut state);
         assert_eq!(bound(), [Some(first), Some(second)]);
     }

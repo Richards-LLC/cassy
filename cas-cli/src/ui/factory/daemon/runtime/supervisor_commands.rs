@@ -398,29 +398,36 @@ fn idle_prompt(text: &str) -> bool {
     command_prompt(text, false)
 }
 
-/// A native picker is up when the prompt is gone. Grok keeps its prompt drawn under an overlay, so
-/// a Rewind picker is also told by its own name appearing on a screen that did not have it. A
-/// history line echoing the typed `/rewind` is not that name.
+/// A harness is mid-turn: its interrupt hint, or a spinner line with its ellipsis.
+fn turn_running(text: &str) -> bool {
+    text.to_lowercase().contains("esc to interrupt") || text.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with(['✢', '✻', '✽', '✶', '✳', '✣', '·', '*']) && (line.contains('…') || line.contains("..."))
+    })
+}
+
+/// A native picker is up only when its own screen says so: Rewind names itself on a screen that
+/// did not have the word, and Usage shows Grok's panel tabs. A running turn, a typed draft and a
+/// history line echoing `/rewind` are never a picker, so none of them is sent a key.
 fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
     let names_rewind = |text: &str| text.lines().any(|line| {
         let line = line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()).to_lowercase();
-        line.contains("rewind") && !line.trim_start_matches(['❯', '›', '>', ' ']).starts_with("/rewind")
+        line.contains("rewind") && !line.starts_with(['❯', '›', '>', '/'])
     });
-    !idle_prompt(screen) || command == Command::Rewind && names_rewind(screen) && !names_rewind(baseline)
+    !turn_running(screen) && match command {
+        Command::Rewind => names_rewind(screen) && !names_rewind(baseline),
+        Command::Usage => screen.to_lowercase().contains("usage limit"),
+        _ => false,
+    }
 }
 
 fn command_prompt(text: &str, native_idle: bool) -> bool {
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
     let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
-    (native_idle || !lower.contains("esc to interrupt")) && !lower.contains("select model")
+    (native_idle || !turn_running(text)) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
         && !compacting && !lower.contains("esc to cancel")
-        && (native_idle || !text.lines().any(|line| {
-            let line = line.trim_start();
-            line.starts_with(['✢', '✻', '✽', '✶', '✳', '✣', '·', '*'])
-                && (line.contains('…') || line.contains("..."))
-        }))
         && text.lines().rev().take(12).any(|line| {
             let line = line.trim();
             // Grok draws its prompt inside a box.
@@ -1341,6 +1348,18 @@ mod tests {
             assert_eq!(idle("factory-a"), Some(expected));
         }
         assert_eq!(idle("factory-b"), None);
+    }
+
+    #[test]
+    fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let (updates, events) = (dir.path().join("updates.jsonl"), dir.path().join("events.jsonl"));
+        let row = |kind: &str, time: &str| format!("{{\"type\":\"{kind}\",\"timestamp\":\"2026-12-10T{time}:00Z\"}}\n");
+        std::fs::write(&updates, row("turn_started", "13:00") + &row("turn_started", "13:02")).unwrap();
+        std::fs::write(&events, row("turn_ended", "13:01")).unwrap();
+        assert_eq!(native_turn_idle(&updates, cas_mux::SupervisorCli::Grok), Some(false));
+        std::fs::write(&events, row("turn_ended", "13:01") + &row("turn_ended", "13:03")).unwrap();
+        assert_eq!(native_turn_idle(&updates, cas_mux::SupervisorCli::Grok), Some(true));
     }
 
     /// Claude Code's rewind menu as its docs list the options: an open native picker with no prompt.
@@ -2410,10 +2429,14 @@ mod tests {
         assert!(matches!(closed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && !receipt.interactive));
         let input = std::fs::read(root.path().join("input")).unwrap();
         assert_eq!(String::from_utf8_lossy(&input).matches("/rewind").count(), 1, "Close must not replay the uncertain command");
-        // A stale recovery control must not send Escape to the idle prompt.
-        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap().receipt.phase = Phase::Unconfirmed;
-        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "rewind-capture".into(), owner.clone()).await.unwrap();
-        assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input);
+        // A stale recovery control must not send Escape to the idle prompt, nor into a turn the
+        // operator started after the picker closed.
+        for stale in ["\x1bc\x1b[10;1H✢ Working… (esc to interrupt)\x1b[20;1H❯", "\x1bc\x1b[20;1H❯"] {
+            daemon.app.mux.get_mut(&name).unwrap().feed(stale.as_bytes()).unwrap();
+            daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap().receipt.phase = Phase::Unconfirmed;
+            daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "rewind-capture".into(), owner.clone()).await.unwrap();
+            assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "{stale:?}");
+        }
         daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "rewind-next".into(), owner).await.unwrap();
     }
     #[tokio::test(flavor = "current_thread")]

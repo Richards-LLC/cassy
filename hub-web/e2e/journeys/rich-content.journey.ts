@@ -529,6 +529,8 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
           await page.mouse.move(x, y); await page.mouse.up();
         }
         await expect(slider).toHaveValue("75");
+        const moved = (await handle.boundingBox())!;
+        expect(Math.abs(moved.x + moved.width / 2 - x)).toBeLessThanOrEqual(1);
         await slider.focus(); await page.keyboard.press("Home"); await expect(slider).toHaveValue("0");
         await page.keyboard.press("End"); await expect(slider).toHaveValue("100");
         await page.keyboard.press("ArrowLeft"); await expect(slider).toHaveValue("99");
@@ -544,6 +546,10 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         const height = (await compare.boundingBox())!.height;
         await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "true");
         expect((await compare.boundingBox())!.height).toBe(height);
+        const left = (await compare.getByRole("img", { name: "Before: conversation" }).boundingBox())!;
+        const right = (await compare.getByRole("img", { name: "After: conversation" }).boundingBox())!;
+        expect(Math.abs(left.x + left.width - right.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(left.width - right.width)).toBeLessThanOrEqual(1);
         await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-side.png`) });
         if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-side.png` });
         const opener = compare.getByRole("button", { name: "After: conversation. Enlarge image" });

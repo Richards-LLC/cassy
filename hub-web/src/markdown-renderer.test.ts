@@ -338,9 +338,12 @@ it("pairs only consecutive Before/After image alt text, including admitted file-
   for (const [source, count] of [
     ["![Before desktop](artifact:art-before)\n\n![aFtEr desktop](artifact:art-after)", 1],
     ["See ![BEFORE](cas-d7e6/before.png) ![After](cas-d7e6/after.png)", 1],
+    ["See ![Before](artifact:art-before)\n\n![After](artifact:art-after) caption", 1],
+    ["> [!NOTE]\n> ![Before](artifact:art-before)\n>\n> ![After](artifact:art-after)", 1],
     ["![Before](/repo/before.png)\n![After](/repo/after.png)", 1],
     ["![Before](artifact:art-before)\n\nIntervening explanation\n\n![After](artifact:art-after)", 0],
     ["![Before](artifact:art-before) intervening text ![After](artifact:art-after)", 0],
+    ["- ![Before](artifact:art-before)\n- ![After](artifact:art-after)", 0],
     ["![After](artifact:art-after) ![Before](artifact:art-before)", 0],
     ["![Before](artifact:art-before) ![Desktop](artifact:art-after)", 0],
     ["![Before](artifact:art-before)", 0],

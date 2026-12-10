@@ -6,7 +6,7 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
   root.dataset.layout = "swipe";
   const toolbar = document.createElement("span"); toolbar.className = "image-compare-toolbar";
   const labels = document.createElement("span"); labels.textContent = "Before / After";
-  const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "btn";
+  const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "btn btn-secondary";
   toggle.textContent = "Side by side"; toggle.setAttribute("aria-pressed", "false");
   toolbar.append(labels, toggle);
   const stage = document.createElement("span"); stage.className = "image-compare-stage";

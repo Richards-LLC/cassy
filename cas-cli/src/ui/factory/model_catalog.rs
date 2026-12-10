@@ -54,10 +54,6 @@ pub fn pick_is_session_only(cli: SupervisorCli) -> bool {
     cli == SupervisorCli::Codex
 }
 
-pub fn served_models(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Vec<ModelOption>> {
-    model_list(cli, account_dir).map(|list| list.models)
-}
-
 pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<ModelList> {
     let home = dirs::home_dir()?;
     let dir = account_dir.map(Path::to_path_buf).unwrap_or_else(|| {

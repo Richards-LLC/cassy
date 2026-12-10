@@ -43,3 +43,26 @@ pub(crate) fn usage(home: &Path) -> AccountUsage {
         }).collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_future_snapshot_is_unknown_and_an_expired_window_loses_its_percent() {
+        let home = tempfile::tempdir().unwrap();
+        let missing = usage(home.path());
+        assert!(missing.windows.is_empty() && missing.observed_at.is_none() && missing.note.is_some());
+
+        let file = home.path().join(".grok").join(SNAPSHOT_FILE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, r#"{"observed_at":"2999-01-01T00:00:00Z","windows":[{"name":"weekly","used_percent":1.0,"reset_at":null}]}"#).unwrap();
+        assert!(usage(home.path()).windows.is_empty());
+
+        std::fs::write(&file, r#"{"observed_at":"2026-01-01T00:00:00Z","windows":[{"name":"weekly","used_percent":40.0,"reset_at":"2026-01-02T00:00:00Z"},{"name":"credits","used_percent":3.5,"reset_at":"2999-01-01T00:00:00Z"}]}"#).unwrap();
+        let read = usage(home.path());
+        let rows: Vec<_> = read.windows.iter().map(|window| (window.name.as_str(), window.used_percent, window.resets_at.is_some())).collect();
+        assert_eq!(rows, [("weekly", None, true), ("credits", Some(3.5), true)]);
+        assert!(read.observed_at.is_some() && read.note.is_none());
+    }
+}

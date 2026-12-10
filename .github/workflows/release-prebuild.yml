@@ -254,9 +254,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: write
+      contents: read
     outputs:
       runner: ${{ steps.route.outputs.runner }}
       mode: ${{ steps.route.outputs.mode }}
+      release: ${{ steps.release.outputs.release }}
     steps:
       - id: route
         env:
@@ -297,6 +299,25 @@ jobs:
           echo "::warning::No Mac release runner started the probe; building on hosted macOS"
           route "$hosted" hosted
 
+      # cas-aaee: a push that moves the cas-cli version is a release merge.
+      # release.yml adopts this run's macOS archive, so the build below
+      # compiles and uploads it instead of seeding. Any failure here reads as
+      # "not a release": the seed path, and release.yml builds macOS itself.
+      - id: release
+        if: github.event_name == 'push' && inputs.platform == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version() {
+            gh api "repos/$REPO/contents/cas-cli/Cargo.toml?ref=$1" -H 'Accept: application/vnd.github.raw' \
+              | sed -n 's/^version = "\([^"]*\)"/\1/p' | head -n 1
+          }
+          if [[ "$(version "$BEFORE")" != "$(version "$GITHUB_SHA")" ]]; then
+            echo 'release=true' >> "$GITHUB_OUTPUT"
+          fi
+
   # Started at the self-hosted runner's assignment, a no-op proving it is online.
   mac-runner-probe:
     name: Mac release runner probe
@@ -319,10 +340,11 @@ jobs:
     runs-on: ${{ fromJSON(needs.macos-route.outputs.runner) }}
     # cas-3167: never the Commander journeys' group, so a release build starts
     # at once. Only main seeds share a group, and a newer main push cancels the
-    # superseded seed; every other run has its own group and is never cancelled.
+    # superseded seed; every other run, a release push included (cas-aaee), has
+    # its own group and is never cancelled.
     concurrency:
       group: >-
-        ${{ format('release-deps-macos-{0}', github.event_name == 'push' && inputs.platform == '' && 'seed-main' || github.run_id) }}
+        ${{ format('release-deps-macos-{0}', github.event_name == 'push' && inputs.platform == '' && needs.macos-route.outputs.release != 'true' && 'seed-main' || github.run_id) }}
       cancel-in-progress: true
     env:
       DEVELOPER_DIR: ${{ needs.macos-route.outputs.mode == 'self-hosted' && '/Applications/Xcode-26.3.0.app/Contents/Developer' || '/Applications/Xcode_26.3.app/Contents/Developer' }}
@@ -392,7 +414,7 @@ jobs:
       - name: Decide whether compilation is needed
         id: compile
         env:
-          SEED_ONLY: ${{ (github.event_name == 'push' && inputs.platform == '') || inputs.seed_only }}
+          SEED_ONLY: ${{ (github.event_name == 'push' && inputs.platform == '' && needs.macos-route.outputs.release != 'true') || inputs.seed_only }}
           CACHE_HIT: ${{ steps.cache-lookup.outputs.cache-hit || steps.target-lookup.outputs.cache-hit }}
         run: |
           if [[ "$SEED_ONLY" == true && "$CACHE_HIT" == true ]]; then

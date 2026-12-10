@@ -202,8 +202,7 @@ pub fn grok_01106_conformance_receipt() -> Result<HarnessConformanceReceipt, ser
     serde_json::from_str(GROK_01106_RECEIPT)
 }
 
-/// Embedded Antigravity CLI 1.5.26 worker conformance receipt. Its result is
-/// `not_covered` until `spawn_workers` has run through a real factory daemon.
+/// Embedded Antigravity CLI 1.5.26 worker conformance receipt.
 pub fn agy_1526_conformance_receipt() -> Result<HarnessConformanceReceipt, serde_json::Error> {
     serde_json::from_str(AGY_1526_RECEIPT)
 }
@@ -727,17 +726,13 @@ mod tests {
             "pretooluse_deny_live",
             "guard_fail_closed_wrapper",
             "hooks_fire_live",
+            "spawn_workers_via_factory_daemon",
         ] {
             assert!(status(id).required, "{id}");
             assert_eq!(status(id).status, ConformanceStatus::Pass, "{id}");
         }
-        // A factory daemon has not spawned an agy worker, and the receipt must
-        // not claim a pin it has not earned.
-        let spawn = status("spawn_workers_via_factory_daemon");
-        assert!(spawn.required);
-        assert_eq!(spawn.status, ConformanceStatus::NotCovered);
-        assert_eq!(receipt.result, ConformanceStatus::NotCovered);
-        assert!(!receipt.validates_pin());
+        assert_eq!(receipt.result, ConformanceStatus::Pass);
+        assert!(receipt.validates_pin());
         assert!(!status("liveness_from_agy_transcript").required);
         assert_eq!(
             status("liveness_from_agy_transcript").status,

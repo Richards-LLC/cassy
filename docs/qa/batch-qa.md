@@ -18,7 +18,8 @@ A logged supervisor waiver can waive the park requirement. That paragraph descri
 `qa.visual_gate = "delivery"`. Under the default `qa.visual_gate = "release"`,
 park, review and merge do not require visual evidence, a walk or a waiver. The
 release batch walk is the only visual check, and it holds the release when it
-fails. A delivery whose own sweep fails, with no base sweep showing that the
+fails. A rendered delivery whose tip carries a passed or waived QA round, landed
+or not, owes no release walk. A delivery whose own sweep fails, with no base sweep showing that the
 findings came before it, is still held at park. Cassy defers the
 journey walk, not the visual sweep, and does
 not automatically dispatch a per-task QA pass. Resolved batch mode owns park

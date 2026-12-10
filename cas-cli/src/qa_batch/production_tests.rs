@@ -587,9 +587,16 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     git(repo, &["add", "hub-web/src/index.html"]);
     git(repo, &["commit", "-qm", "feat(cas-rendered): ranking"]);
     let anchor = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "factory/gated", &base]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/gated.html"), "<h1>Fireworks</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/gated.html"]);
+    git(repo, &["commit", "-qm", "fix(cas-gated): the show waits"]);
+    let gated_anchor = git(repo, &["rev-parse", "HEAD"]);
     // The delivery merged with no walk of its own; the release candidate extends production.
     git(repo, &["checkout", "-q", "main"]);
     git(repo, &["merge", "-q", "--no-ff", "-m", "land the ranking panel", "factory/worker"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land the fireworks", "factory/gated"]);
     git(repo, &["push", "-q", "origin", "main"]);
     let landed = git(repo, &["rev-parse", "HEAD"]);
     git(repo, &["checkout", "-qb", "release"]);
@@ -615,9 +622,28 @@ fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names
     owner.execution_note = Some("no-code".into());
     tasks.add(&owner).unwrap();
     cas_store::defer_qa_batch_evidence(&root, &task.id, &anchor).unwrap();
+    let mut gated = Task::new("cas-gated".into(), "Fireworks wait".into());
+    gated.status = TaskStatus::AwaitingMerge;
+    gated.assignee = Some("worker".into());
+    gated.origin_project = task.origin_project.clone();
+    gated.deliverables.record_park(Some("factory/gated"), Some(&gated_anchor), Some("worker"));
+    tasks.add(&gated).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &gated.id, &gated_anchor).unwrap();
     let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
     let admit = || production::admit_tip(&root, repo, "main", &landed, &source, None);
     let code = |error: String| error.split_ascii_whitespace().next().unwrap().to_owned();
+    let owed = || {
+        let mut owed: Vec<_> = production::release_deliveries(&root, repo, "main", &landed, &source).unwrap().into_iter().map(|(id, _)| id).collect();
+        owed.sort();
+        owed
+    };
+
+    assert_eq!(owed(), ["cas-gated", "cas-rendered"]);
+    cas_store::waive_qa_pass(&root, &gated.id, "supervisor", "worker", "factory/gated", &base, "wrong tip", chrono::Utc::now()).unwrap();
+    assert_eq!(owed(), ["cas-gated", "cas-rendered"]);
+    cas_store::waive_qa_pass(&root, &gated.id, "supervisor", "worker", "factory/gated", &gated_anchor,
+        "verifier approved and the journey is green", chrono::Utc::now()).unwrap();
+    assert_eq!(owed(), ["cas-rendered"]);
 
     // No tag yet: the first release owes the walk.
     assert_eq!(code(admit().unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
@@ -765,7 +791,94 @@ fn a_logged_waiver_carries_to_the_merge_candidate_until_the_delivery_changes() {
     std::fs::write(repo.join("hub-web/src/index.html"), "<h1>Connection log</h1>\n<p>more</p>\n").unwrap();
     git(repo, &["commit", "-qam", "more"]);
     let extended = git(repo, &["rev-parse", "HEAD"]);
+    task.deliverables.factory_branch_anchor = Some(extended.clone());
+    tasks.update(&task).unwrap();
     assert_eq!(code(admit(&moved, &extended).unwrap_err()), "PRODUCTION_BATCH_QA_REQUIRED");
+}
+
+/// GH #2879: each tip G-173 lists for a waiver is one `qa_waive` takes and records, for a delivery
+/// whose merge with production conflicts, whose branch moved on, and that already landed.
+#[test]
+fn every_tip_the_production_gate_lists_takes_a_waiver_at_that_tip() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let directory = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/page.html"), "<h1>Ranking</h1>\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    let deliver = |branch: &str, file: &str, text: &str| {
+        git(repo, &["checkout", "-qb", branch, &base]);
+        std::fs::write(repo.join("hub-web/src").join(file), text).unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-qm", &format!("fix({branch}): {file}")]);
+        git(repo, &["rev-parse", "HEAD"])
+    };
+    let conflicting = deliver("factory/conflicting", "page.html", "<h1>Ranking list</h1>\n");
+    let moved = deliver("factory/moved", "moved.html", "<h1>Moved</h1>\n");
+    std::fs::write(repo.join("hub-web/src/next.html"), "<h1>Next</h1>\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "the lane's next task"]);
+    let landed = deliver("factory/landed", "landed.html", "<h1>Landed</h1>\n");
+    git(repo, &["checkout", "-q", "main"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "land the panel", "factory/landed"]);
+    std::fs::write(repo.join("hub-web/src/page.html"), "<h1>Ranking board</h1>\n").unwrap();
+    git(repo, &["commit", "-qam", "hotfix"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    git(repo, &["branch", "-qD", "factory/landed"]);
+    let main_tip = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "release"]);
+    let merge = Command::new("git").arg("-C").arg(repo).args(["merge", "--no-ff", "--no-commit", conflicting.as_str()]).output().unwrap();
+    assert!(!merge.status.success());
+    std::fs::write(repo.join("hub-web/src/page.html"), "<h1>Ranking list board</h1>\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "merge the conflicting panel"]);
+    git(repo, &["merge", "-q", "--no-ff", "-m", "merge the moved panel", moved.as_str()]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n").unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    agents.register(&Agent::new_with_role("supervisor".into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
+    agents.register(&Agent::new_with_role("worker".into(), "worker".into(), AgentRole::Worker)).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    for (id, status, branch, tip) in [
+        ("cas-conflicting", TaskStatus::AwaitingMerge, "factory/conflicting", &conflicting),
+        ("cas-moved", TaskStatus::Closed, "factory/moved", &moved),
+        ("cas-landed", TaskStatus::Closed, "factory/landed", &landed),
+    ] {
+        let mut task = Task::new(id.into(), id.into());
+        task.status = status;
+        task.assignee = Some("worker".into());
+        task.origin_project = Some("candidate-fixture".into());
+        task.deliverables.record_park(Some(branch), Some(tip), Some("worker"));
+        tasks.add(&task).unwrap();
+        cas_store::defer_qa_batch_evidence(&root, id, tip).unwrap();
+    }
+    assert_ne!(git(repo, &["rev-parse", "factory/moved"]), moved);
+
+    let listed = production::release_deliveries(&root, repo, "main", &main_tip, &source).unwrap();
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    for (id, tip) in &listed {
+        let task = tasks.get(id).unwrap();
+        assert_eq!(production::listed_tip(&root, repo, &task).as_ref(), Some(tip), "{id}");
+        for target in ["main", "epic/release"] {
+            assert!(production::candidate_for_waiver(&root, repo, &task, target, tip).is_ok(), "{id} into {target}");
+        }
+        cas_store::waive_qa_pass(&root, id, "supervisor", "worker", "factory/worker", tip, "reviewed in person", chrono::Utc::now()).unwrap();
+    }
+    assert!(production::release_deliveries(&root, repo, "main", &main_tip, &source).unwrap().is_empty());
+    production::admit_tip(&root, repo, "main", &main_tip, &source, None).unwrap();
 }
 
 /// The ledger body and parsed rows of a walk of `head` whose PASS rows are `(id, cell, capture)`.

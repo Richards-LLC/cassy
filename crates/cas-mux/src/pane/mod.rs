@@ -522,6 +522,7 @@ impl Pane {
             teams,
             active_workers,
         );
+        crate::gateway::ensure_served(&config, cli.backend().name())?;
         if let Some(prompt) = startup_prompt {
             config.set_worker_startup_prompt(cli.backend().name(), prompt);
         }
@@ -592,6 +593,7 @@ impl Pane {
             effort,
             teams,
         );
+        crate::gateway::ensure_served(&config, cli.backend().name())?;
         push_factory_session_env(&mut config, cli, factory_session);
         record_runtime_capabilities(cli, &config);
         let session_id = cas_session_id_from_config(&config);

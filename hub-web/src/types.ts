@@ -39,6 +39,15 @@ export interface SessionEndOutcome {
   unverified?: string[];
 }
 
+export interface SessionUsage {
+  /** Where the windows were read, in the words the card prints after "from". */
+  source: string;
+  windows: import("./accounts-model").AccountWindow[];
+  read_at?: string;
+  /** Why there are no windows, when the reader knows. */
+  reason?: string;
+}
+
 export interface HubSession {
   ended?: SessionEndOutcome;
   /** Hub-persisted dismissal for this session generation, shared by paired devices. */
@@ -73,6 +82,9 @@ export interface HubSession {
   model?: string;
   effort?: string;
   account_email?: string;
+  /** The supervisor's account and its usage windows as Cassy last read them; older hubs omit both. */
+  account?: string;
+  usage?: SessionUsage;
   project?: string;
   /** The project's human name (cas-6f79): its configured display name, else its
    * folder; never the canonical id. Older hubs omit it. */

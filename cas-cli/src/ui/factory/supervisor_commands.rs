@@ -252,8 +252,8 @@ mod tests {
         assert_eq!(offered(Claude).len(), SupervisorCommand::ALL.len());
         assert!(offered(Claude).contains(&SupervisorCommand::Shell) && !offered(Codex).contains(&SupervisorCommand::Shell));
         assert!(offered(Codex).contains(&SupervisorCommand::Exit));
-        assert_eq!(offered(Grok), [SupervisorCommand::Model]);
-        assert_eq!(offered(Agy), [SupervisorCommand::Model]);
+        assert_eq!(offered(Grok), [SupervisorCommand::Model, SupervisorCommand::Clear]);
+        assert_eq!(offered(Agy), [SupervisorCommand::Model, SupervisorCommand::Clear]);
         assert!(offered(OpenCode).is_empty());
         let reload = |cli| entries(cli).into_iter().find(|entry| entry.id == SupervisorCommand::ReloadCassy).unwrap();
         assert!(reload(Codex).available && reload(Codex).destructive, "Codex reloads by restarting its supervisor");

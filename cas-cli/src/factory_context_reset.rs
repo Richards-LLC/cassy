@@ -33,7 +33,7 @@
 //! assumed — and a reset that cannot be confirmed is reported as a failure
 //! instead of a cheerful "queued".
 //!
-//! A harness with no verified in-place reset command (Codex, Grok) returns
+//! A harness with no verified in-place reset command (OpenCode) returns
 //! `None` from [`context_reset_command`]: the caller must say so rather than
 //! claim a success it cannot deliver.
 
@@ -99,12 +99,7 @@ pub fn is_context_reset_control(prompt: &str) -> bool {
 /// `clear_context` refuse rather than pretend (GH #145 AC2).
 pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
     match cli {
-        SupervisorCli::Claude | SupervisorCli::Agy => Some("/clear"),
-        // No in-place reset command has been verified for these harnesses.
-        // `codex` and `grok` each have their own new-conversation affordances,
-        // but neither has been measured here, and an unverified guess typed
-        // into a pane is exactly the silent-failure mode this task removes.
-        SupervisorCli::Codex | SupervisorCli::Grok => None,
+        SupervisorCli::Claude | SupervisorCli::Codex | SupervisorCli::Grok | SupervisorCli::Agy => Some("/clear"),
         // cas-a5da owns initial OpenCode factory policy; no reset is measured.
         SupervisorCli::OpenCode => None,
     }
@@ -333,10 +328,84 @@ pub fn detect_agy_reset(
         })
 }
 
+pub fn grok_sessions_dir_for(sessions: &Path, clone_path: &str) -> PathBuf {
+    sessions.join(urlencoding::encode(clone_path).into_owned())
+}
+
+pub struct GrokBaseline {
+    pid_rows: BTreeSet<String>,
+    session_dirs: BTreeSet<String>,
+}
+
+fn grok_pid_rows(active: &Path, pid: u32) -> Option<BTreeSet<String>> {
+    let rows = serde_json::from_str::<Vec<serde_json::Value>>(&std::fs::read_to_string(active).ok()?).ok()?;
+    Some(
+        rows.iter()
+            .filter(|row| row["pid"].as_u64() == Some(u64::from(pid)))
+            .filter_map(|row| row["session_id"].as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+fn grok_session_dirs(dir: &Path) -> Option<BTreeSet<String>> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .map(|entry| entry.ok())
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+pub fn grok_baseline(
+    dir: &Path,
+    active: &Path,
+    pid: u32,
+    session_id: &str,
+) -> Result<GrokBaseline, String> {
+    let pid_rows = grok_pid_rows(active, pid)
+        .ok_or_else(|| format!("the open-session list {} is unreadable", active.display()))?;
+    if !pid_rows.contains(session_id) {
+        return Err(format!(
+            "process {pid} is not listed in {} as holding this worker's session '{session_id}'",
+            active.display()
+        ));
+    }
+    let session_dirs = grok_session_dirs(dir)
+        .ok_or_else(|| format!("the session folder {} cannot be listed", dir.display()))?;
+    Ok(GrokBaseline { pid_rows, session_dirs })
+}
+
+pub fn detect_grok_reset(
+    dir: &Path,
+    active: &Path,
+    pid: u32,
+    before: &GrokBaseline,
+    injected: bool,
+) -> Option<ContextResetEvidence> {
+    if !injected {
+        return None;
+    }
+    let mut fresh = grok_pid_rows(active, pid)?;
+    fresh.retain(|id| !before.pid_rows.contains(id));
+    let [id] = <[String; 1]>::try_from(fresh.into_iter().collect::<Vec<_>>()).ok()?;
+    (!before.session_dirs.contains(&id) && dir.join(&id).is_dir()).then(|| ContextResetEvidence {
+        transcript: dir.join(&id).join("updates.jsonl"),
+        session_id: id,
+    })
+}
+
 pub enum ResetWatch {
     Claude {
         dirs: Vec<PathBuf>,
         before: BTreeSet<PathBuf>,
+    },
+    Grok {
+        dir: PathBuf,
+        active: PathBuf,
+        pid: u32,
+        before: GrokBaseline,
     },
     Agy {
         state: PathBuf,
@@ -351,6 +420,16 @@ impl ResetWatch {
         Self::Claude { dirs, before }
     }
 
+    pub fn grok(dir: PathBuf, active: PathBuf, pid: u32, session_id: &str) -> Result<Self, String> {
+        let before = grok_baseline(&dir, &active, pid, session_id)?;
+        Ok(Self::Grok {
+            dir,
+            active,
+            pid,
+            before,
+        })
+    }
+
     pub fn agy(state: PathBuf, workspace: String) -> Self {
         let before = snapshot_agy_conversations(&state);
         Self::Agy {
@@ -360,9 +439,15 @@ impl ResetWatch {
         }
     }
 
-    pub fn detect(&self) -> Option<ContextResetEvidence> {
+    pub fn detect(&self, injected: bool) -> Option<ContextResetEvidence> {
         match self {
             Self::Claude { dirs, before } => detect_context_reset(dirs, before),
+            Self::Grok {
+                dir,
+                active,
+                pid,
+                before,
+            } => detect_grok_reset(dir, active, *pid, before, injected),
             Self::Agy {
                 state,
                 workspace,
@@ -379,6 +464,11 @@ impl ResetWatch {
                     .map(|dir| dir.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+            Self::Grok { dir, active, pid, .. } => format!(
+                "Grok process {pid} opened a new session listed in {} with a directory under {}",
+                active.display(),
+                dir.display()
             ),
             Self::Agy {
                 state, workspace, ..
@@ -424,15 +514,11 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_and_agy_have_a_verified_reset_command() {
-        assert_eq!(context_reset_command(SupervisorCli::Claude), Some("/clear"));
-        assert_eq!(context_reset_command(SupervisorCli::Agy), Some("/clear"));
-        assert_eq!(context_reset_command(SupervisorCli::Codex), None);
-        assert_eq!(context_reset_command(SupervisorCli::Grok), None);
-        // The refusal must name the harness and the alternative.
-        let reason = unsupported_reason(SupervisorCli::Codex);
-        assert!(reason.contains("codex"), "{reason}");
-        assert!(reason.contains("shutdown_workers"), "{reason}");
+    fn every_measured_harness_has_a_reset_command_and_opencode_is_refused() {
+        for cli in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok, SupervisorCli::Agy] {
+            assert_eq!(context_reset_command(cli), Some("/clear"));
+        }
+        assert_eq!(context_reset_command(SupervisorCli::OpenCode), None);
     }
 
     #[test]
@@ -507,6 +593,64 @@ mod tests {
         let evidence = detect_agy_reset(state.path(), workspace, &before).expect("reset must be confirmed");
         assert_eq!(evidence.session_id, "fresh");
         assert_eq!(evidence.transcript, state.path().join("conversations/fresh.db"));
+    }
+
+    #[test]
+    fn grok_reset_is_confirmed_only_by_a_new_session_of_the_target_process() {
+        let home = tempfile::TempDir::new().unwrap();
+        let sessions = home.path().join("sessions");
+        let dir = grok_sessions_dir_for(&sessions, "/work/clone a");
+        assert_eq!(dir, sessions.join("%2Fwork%2Fclone%20a"));
+        let active = home.path().join("active_sessions.json");
+        let open = |rows: &[(&str, u32)]| {
+            let rows = rows
+                .iter()
+                .map(|(id, pid)| serde_json::json!({"session_id": id, "pid": pid, "cwd": "/work/clone a", "opened_at": 1}))
+                .collect::<Vec<_>>();
+            std::fs::write(&active, serde_json::to_string(&rows).unwrap()).unwrap();
+        };
+        let watch_for = |pid: u32, session: &str| ResetWatch::grok(dir.clone(), active.clone(), pid, session);
+        std::fs::create_dir_all(dir.join("launch-id")).unwrap();
+        std::fs::create_dir_all(dir.join("older-id")).unwrap();
+
+        assert!(watch_for(4242, "launch-id").is_err(), "no session list");
+        std::fs::write(&active, r#"[{"session_id":"launch-id","pid":42"#).unwrap();
+        assert!(watch_for(4242, "launch-id").is_err(), "torn session list");
+        open(&[("launch-id", 5151)]);
+        assert!(watch_for(4242, "launch-id").is_err(), "the pid has no rows");
+        open(&[("older-id", 4242)]);
+        assert!(watch_for(4242, "launch-id").is_err(), "the pid's rows lack the registered session");
+        open(&[("launch-id", 4242)]);
+        assert!(ResetWatch::grok(dir.join("missing"), active.clone(), 4242, "launch-id").is_err(), "unlistable folder");
+
+        let watch = watch_for(4242, "launch-id").unwrap();
+        assert_eq!(watch.detect(true), None);
+
+        std::fs::create_dir_all(dir.join("stray-id")).unwrap();
+        assert_eq!(watch.detect(true), None, "a folder with no row");
+
+        std::fs::create_dir_all(dir.join("other-id")).unwrap();
+        open(&[("launch-id", 4242), ("other-id", 5151)]);
+        assert_eq!(watch.detect(true), None, "another process's session");
+
+        open(&[("launch-id", 4242), ("older-id", 4242)]);
+        assert_eq!(watch.detect(true), None, "a session whose folder predates the baseline");
+
+        open(&[("launch-id", 4242), ("ghost-id", 4242)]);
+        assert_eq!(watch.detect(true), None, "a row without its folder");
+
+        std::fs::write(&active, "[").unwrap();
+        assert_eq!(watch.detect(true), None, "an unreadable list");
+
+        std::fs::create_dir_all(dir.join("fresh-id")).unwrap();
+        open(&[("launch-id", 4242), ("ghost-id", 4242), ("fresh-id", 4242)]);
+        assert_eq!(watch.detect(true), None, "two new sessions are ambiguous");
+
+        open(&[("launch-id", 4242), ("fresh-id", 4242)]);
+        assert_eq!(watch.detect(false), None, "the reset was never typed");
+        let evidence = watch.detect(true).expect("reset must be confirmed");
+        assert_eq!(evidence.session_id, "fresh-id");
+        assert_eq!(evidence.transcript, dir.join("fresh-id/updates.jsonl"));
     }
 
     #[test]

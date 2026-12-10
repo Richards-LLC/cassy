@@ -20,7 +20,7 @@ use super::commander_mirror::{RolloutOwnership, codex_rollout_owns_recipient, no
 use super::work_events::{
     SupervisorSource, WorkEventScope, codex_call, published_success, result_facts,
 };
-use crate::mcp::tools::service::factory_ops::{ContextUsage, context_usage};
+use crate::mcp::tools::service::factory_ops::{ContextUsage, context_usage, grok_context_window};
 use crate::mcp::tools::service::harness_observation::{
     AgyStep, agy_step, agy_step_time, context_limit_exceeded,
 };
@@ -705,7 +705,12 @@ impl Cursor {
             && let Some(mut usage) = context_usage(value, self.source.cli)
         {
             usage.model_context_window = usage.model_context_window
-                .or(self.context_usage.and_then(|previous| previous.model_context_window));
+                .or(self.context_usage.and_then(|previous| previous.model_context_window))
+                .or_else(|| {
+                    (self.source.cli == cas_mux::SupervisorCli::Grok)
+                        .then(|| grok_context_window(&self.path))
+                        .flatten()
+                });
             self.context_usage = Some(usage);
         }
         self.context_exhausted |= hard_limit;

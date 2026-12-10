@@ -1,3 +1,5 @@
+## Core Concepts
+
 Commander renders Cassy Markdown links in supervisor replies: `reply:` choices
 send an exact answer on tap and settle after an operator message, `task:` chips
 show the conversation's reported task state and open Tasks & progress, and

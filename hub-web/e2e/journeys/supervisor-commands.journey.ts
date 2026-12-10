@@ -768,7 +768,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         const dialog = page.getByRole("alertdialog");
         await expect(dialog).toContainText("cas-src");
         const clearConsequence = await dialog.getByRole("paragraph").innerText();
-        expect(clearConsequence).toMatch(/\S/);
+        expect(clearConsequence).toMatch(/default model/);
         await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
         expect(mutations()).toHaveLength(3);
         // Cancel hands focus back to the control that opened the confirmation.

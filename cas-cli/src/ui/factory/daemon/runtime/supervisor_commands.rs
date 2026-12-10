@@ -399,9 +399,14 @@ fn idle_prompt(text: &str) -> bool {
 }
 
 /// A native picker is up when the prompt is gone. Grok keeps its prompt drawn under an overlay, so
-/// a Rewind picker is also told by its own name appearing on a screen that did not have it.
+/// a Rewind picker is also told by its own name appearing on a screen that did not have it. A
+/// history line echoing the typed `/rewind` is not that name.
 fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
-    !idle_prompt(screen) || command == Command::Rewind && screen.to_lowercase().contains("rewind") && !baseline.to_lowercase().contains("rewind")
+    let names_rewind = |text: &str| text.lines().any(|line| {
+        let line = line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()).to_lowercase();
+        line.contains("rewind") && !line.trim_start_matches(['❯', '›', '>', ' ']).starts_with("/rewind")
+    });
+    !idle_prompt(screen) || command == Command::Rewind && names_rewind(screen) && !names_rewind(baseline)
 }
 
 fn command_prompt(text: &str, native_idle: bool) -> bool {
@@ -2334,6 +2339,7 @@ mod tests {
         assert!(native_observation(Command::Rewind, "❯", "Rewind\nRestore conversation\nNever mind", "").is_some_and(|(_, open)| open));
         assert!(native_observation(Command::Rewind, "│ ❯ │", "│ ❯ │\nSelect a message to rewind to", "").is_some_and(|(_, open)| open), "Grok keeps its prompt drawn under an overlay");
         assert!(native_observation(Command::Rewind, "❯", "❯", "").is_none(), "an unchanged idle prompt opened nothing");
+        assert!(native_observation(Command::Rewind, ">", "> /rewind\n>", "").is_none(), "agy echoes the typed line, which is not a picker");
         for (cli, capture) in [
             (cas_mux::SupervisorCli::Codex, include_str!("fixtures/native-models/codex-082842-shell.txt")),
             (cas_mux::SupervisorCli::Grok, include_str!("fixtures/native-models/grok-083113-shell.txt")),

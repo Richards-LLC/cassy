@@ -625,6 +625,8 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
       });
       await journey.stage("Scroll an unfetched file into view without losing its Copy path control", async () => {
         const firstCopy = log.getByRole("button", { name: `Copy path for ${files[0]!.name}`, exact: true });
+        await readingThread(page).hover();
+        await page.mouse.wheel(0, -1200);
         await firstCopy.scrollIntoViewIfNeeded();
         await expect(firstCopy).toBeInViewport();
         hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);

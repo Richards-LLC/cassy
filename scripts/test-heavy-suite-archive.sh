@@ -13,7 +13,11 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+echo "$*" >>"${FAKE_CALLS:-/dev/null}"
 case "$*" in
+    *'/workflows/mac-ci-runner-probe.yml/dispatches'*) [[ "${FAKE_DISPATCH:-ok}" == ok ]] && echo 88 || exit 1 ;;
+    *'/runs/88/jobs'*) echo "${FAKE_PROBE:-0}" ;;
+    *'/runs/88/cancel'*) ;;
     *'/attempts/2/jobs'*)
         [[ -s "$FAKE_STATES" ]] || exit 1
         state="$(head -n 1 "$FAKE_STATES")"
@@ -90,6 +94,18 @@ expect 'a main push routes to a slot a factory build holds, with the yield grace
 expect 'a factory push routes hosted while another factory build holds the slot' 'archive-mode=hosted' \
     "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued' run build 0)"
+
+# cas-2759: the suite shards collapse onto the slots that started the probe run.
+slots() { FAKE_CALLS="$tmp/calls" HEAVY_PICKUP_SECONDS=1 HEAVY_POLL_SECONDS=0 SHARDS="${SHARDS:-[1, 2, 3, 4, 5, 6]}" run slots 0; }
+: >"$tmp/calls"
+expect 'two free slots take two shards, on a probe of the pushed branch' $'shards=[1,2]\nshard-slots=true' \
+    "$(REF=refs/heads/factory/y FAKE_PROBE=2 slots)"
+expect 'the probe run is dispatched for the Linux slots on the branch' 1 \
+    "$(grep -c 'mac-ci-runner-probe.yml/dispatches -f ref=factory/y -f inputs\[linux\]=true' "$tmp/calls")"
+expect 'one free slot takes one shard' $'shards=[1]\nshard-slots=true' "$(FAKE_PROBE=1 slots)"
+expect 'a selected single shard never takes two slots' $'shards=[1]\nshard-slots=true' "$(SHARDS='[1]' FAKE_PROBE=2 slots)"
+expect 'no free slot leaves the shards hosted' '' "$(FAKE_PROBE=0 slots)"
+expect 'a failed probe dispatch leaves the shards hosted' '' "$(FAKE_DISPATCH=fail FAKE_PROBE=2 slots)"
 
 if [[ "$(uname -s)" == Linux ]]; then
     expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \

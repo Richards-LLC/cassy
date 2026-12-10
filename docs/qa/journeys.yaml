@@ -5214,6 +5214,7 @@ journeys:
   - hub-web/src/launch-dropped.ts
   - hub-web/src/machine-accent.ts
   - hub-web/src/markdown-renderer.ts
+  - hub-web/src/reply-links.ts
   - hub-web/src/pairing-exchange.ts
   - hub-web/src/pairing-messages.ts
   - hub-web/src/pairing-scopes.ts

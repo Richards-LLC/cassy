@@ -1,12 +1,24 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { COMMAND_ERROR_PREFIX, SlashCommands, SupervisorCommandSession, commandsForHarness, commandReceiptNode, updateCommandReceipts, type CommandReceipt } from "./supervisor-commands";
+import { COMMAND_ERROR_PREFIX, SlashCommands, SupervisorCommandSession, commandReceiptNode, updateCommandReceipts, type CommandReceipt } from "./supervisor-commands";
+import type { CommandEntry } from "./supervisor-controls";
 import { sendsOnEnter } from "./supervisor-message";
+
+const COMMAND_LIST = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
+const DESTRUCTIVE = new Set(["clear", "exit", "finish", "standby"]);
+function entriesFor(harness: string | undefined): CommandEntry[] {
+  const offered = (id: string) => harness === "claude" || (harness === "codex" && id !== "shell") || ((harness === "grok" || harness === "agy") && id === "model");
+  return COMMAND_LIST.map(([id, label]) => ({
+    id, label, destructive: DESTRUCTIVE.has(id) || (harness === "codex" && id === "mcp"), available: offered(id),
+    ...(offered(id) ? {} : { reason: "this CLI has no such command" }),
+  }));
+}
 
 function commandComposer(harness: string | undefined, send: (message: unknown) => void, options: {
   unavailable?: () => string | undefined;
   control?: () => Promise<void>;
   birth?: () => string;
+  openControl?: (view: "model" | "usage") => void;
 } = {}) {
   let input: HTMLTextAreaElement;
   let palette: SlashCommands | undefined;
@@ -27,13 +39,14 @@ function commandComposer(harness: string | undefined, send: (message: unknown) =
     },
     completed: origin => palette?.returnFocus(origin),
   });
+  session.entries = entriesFor(harness);
   return {
     session,
     get draft() { return storedDraft; },
     mount(next: HTMLTextAreaElement) {
       input = next;
       input.addEventListener("input", () => { storedDraft = input.value; });
-      palette = new SlashCommands(input, { harness: () => harness, unavailable, label: () => "test supervisor", session });
+      palette = new SlashCommands(input, { harness: () => harness, unavailable, label: () => "test supervisor", session, openControl: options.openControl ?? (() => {}) });
       return palette;
     },
   };
@@ -55,12 +68,27 @@ function holdControl() {
 }
 
 describe("supervisor slash commands", () => {
-  it("offers Standby with one confirmation on every supported harness", () => {
+  it("draws the daemon's list: Standby asks first, an unavailable command keeps its row and reason, an unmeasured harness gets one sentence", () => {
+    const rows = (harness: string | undefined) => {
+      document.body.innerHTML = '<section><textarea></textarea></section>';
+      const commands = commandComposer(harness, vi.fn()).mount(document.querySelector("textarea")!);
+      commands.show();
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-supervisor-command]")];
+      return { buttons, text: document.querySelector("#supervisor-command-palette")!.textContent ?? "", commands };
+    };
     for (const harness of ["claude", "codex"]) {
-      const standby = commandsForHarness(harness).find(command => command.id === "standby");
-      expect(standby?.confirm).toBeTruthy();
+      const { buttons, commands } = rows(harness);
+      expect(buttons.map(button => button.dataset.supervisorCommand)).toEqual(COMMAND_LIST.map(([id]) => id));
+      commands.dispose();
     }
-    expect(commandsForHarness("grok")).toEqual([]);
+    const grok = rows("grok");
+    expect(grok.buttons.find(button => button.dataset.supervisorCommand === "compact")?.getAttribute("aria-disabled")).toBe("true");
+    expect(grok.text).toContain("Unavailable · this CLI has no such command");
+    grok.commands.dispose();
+    const other = rows("opencode");
+    expect(other.buttons).toEqual([]);
+    expect(other.text).toContain("has not measured");
+    other.commands.dispose();
   });
   it("routes /mcp to Reload Cassy for Claude, confirms Codex's supervisor restart, and names unsupported harnesses", async () => {
     for (const [harness, typed] of [["claude", " /mcp \n"], ["claude", "/reload-cassy"], ["codex", "/mcp"], ["codex", " /reload-cassy\n"], ["grok", "/mcp"], ["other", "/mcp"], [undefined, "/mcp"]] as const) {
@@ -105,8 +133,8 @@ describe("supervisor slash commands", () => {
         await vi.waitFor(() => expect(input.value).toBe(""));
       } else {
         expect(run).not.toHaveBeenCalled();
-        if (harness) expect(document.querySelector('[role="status"]')?.textContent).toContain(harness);
-        else expect(document.querySelector('[role="status"]')?.textContent).toBeTruthy();
+        const panel = document.querySelector("#supervisor-command-palette")!.textContent;
+        expect(panel).toMatch(/Unavailable|has not measured/);
       }
       commands.dispose();
     }
@@ -162,37 +190,23 @@ describe("supervisor slash commands", () => {
     document.body.innerHTML = '<section><textarea aria-label="Message"></textarea></section>';
     const input = document.querySelector("textarea")!;
     const run = vi.fn();
-    const { mount, session } = commandComposer("codex", run);
-    const commands = mount(input);
+    const openControl = vi.fn();
+    const commands = commandComposer("codex", run, { openControl }).mount(input);
     input.value = "/us"; input.dispatchEvent(new Event("input"));
     expect(document.querySelectorAll("[data-supervisor-command]")).toHaveLength(1);
-    expect(document.querySelector("[data-supervisor-command]")?.textContent).toBeTruthy();
     const partial = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
     input.dispatchEvent(partial);
     expect(partial.defaultPrevented).toBe(false);
-    expect(run).not.toHaveBeenCalled();
+    expect(openControl).not.toHaveBeenCalled();
     document.querySelector<HTMLButtonElement>("[data-supervisor-command]")!.click();
-    await Promise.resolve();
-    expect(run).toHaveBeenCalledWith({ SupervisorCommand: { client_ref: expect.any(String), command: "usage", confirmed: false } });
-    await vi.waitFor(() => {
-      expect(input.value).toBe("");
-      expect(document.querySelector<HTMLElement>("#supervisor-command-palette")!.hidden).toBe(true);
-    });
-    const { client_ref } = run.mock.calls[0][0].SupervisorCommand;
-    const receipt = {
-      device_id: "journey-device", client_ref, command: "usage", phase: "observed", detail: "Usage displayed by the supervisor's harness.",
-      output: "• Model: gpt-6.1-sol (reasoning high)\n• Context window: 72% left\n› Ask Codex to do anything",
-      interactive: false,
-    } satisfies CommandReceipt & { device_id: string };
-    session.receive(receipt);
-    run.mockClear();
-    input.value = "/usage"; input.dispatchEvent(new Event("input"));
+    expect(openControl).toHaveBeenLastCalledWith("usage");
+    expect(input.value).toBe("");
+    input.value = "/model"; input.dispatchEvent(new Event("input"));
     const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
     input.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(true);
-    await Promise.resolve();
-    expect(run).toHaveBeenCalledWith({ SupervisorCommand: { client_ref: expect.any(String), command: "usage", confirmed: false } });
-    expect(commandsForHarness("grok")).toEqual([]);
+    expect(openControl).toHaveBeenLastCalledWith("model");
+    expect(run).not.toHaveBeenCalled();
     commands.dispose();
   });
 
@@ -457,7 +471,7 @@ describe("supervisor command receipts", () => {
         const receipt: CommandReceipt = { client_ref: ref, command: interactive ? "model" : "finish", phase: interactive ? "observed" : "queued", detail: "Pending", output: "", interactive };
         commands.receive(receipt);
         const row = commandReceiptNode(receipt, () => {}, () => {});
-        expect(row.querySelectorAll("button")).toHaveLength(interactive ? 5 : 1);
+        expect(row.querySelectorAll("button")).toHaveLength(interactive ? 2 : 1);
         send.mockReturnValueOnce(false);
         await expect(Promise.resolve().then(() => commands.dismiss(ref))).rejects.toThrow(Error);
         expect(commands.visibleReceipts).toHaveLength(1);
@@ -674,6 +688,22 @@ describe("supervisor command receipts", () => {
       commands.reject(accepted, `${COMMAND_ERROR_PREFIX} The original command receipt is unavailable.`);
       expect(commands.receipts.get(accepted)?.phase).toBe("unconfirmed");
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
+  });
+
+  it("sends a model pick as one command, shows the CLI's own refusal as Not changed, and clears it on the next pick", async () => {
+    const send = vi.fn().mockReturnValue(true);
+    const session = new SupervisorCommandSession({ unavailable: () => undefined, control: async () => {}, send, changed: () => {} });
+    session.choose("model", false, "header", { pick: { id: "gpt-6-sol", effort: "high" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const ref = [...session.receipts.keys()][0]!;
+    expect(send).toHaveBeenCalledWith({ SupervisorCommand: { client_ref: ref, command: "model", confirmed: false, model: { id: "gpt-6-sol", effort: "high" } } });
+    const rejected: CommandReceipt = { client_ref: ref, command: "model", phase: "rejected", detail: "Model 'gpt-6-sol' is unavailable for this account.", output: "", interactive: false };
+    session.receive(rejected);
+    expect(commandReceiptNode(rejected).querySelector("strong")?.textContent).toBe("/model · Not changed");
+    expect(session.visibleReceipts).toEqual([rejected]);
+    session.choose("model", false, "header", { pick: { id: "gpt-6" } });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect([...session.receipts.values()].map(receipt => receipt.phase)).toEqual(["submitted"]);
   });
 
   it("polls only the outcome and stops after observation, without replaying a mutation", async () => {

@@ -10,7 +10,7 @@ use crate::ui::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
 mod reload_menu;
-use reload_menu::{Menu, Move, Stage};
+use reload_menu::{End, Menu, Move, Seen, Stage};
 
 type Owner = (String, String);
 /// Reload admission either answered the caller or found an idle prompt to type into.
@@ -35,6 +35,8 @@ pub(crate) struct CommandState {
     badge_polled: Option<Instant>,
     /// Reload Cassy without a click once an install leaves the supervisor behind (cas-cc14).
     auto_reload: AutoReload,
+    /// The supervisor's Cassy PID, read off-loop right before a queued reload types its command.
+    reload_pid: Option<tokio::task::JoinHandle<Option<u32>>>,
 }
 /// How often the daemon asks whether its supervisor's Cassy MCP still runs an older build than the installed one.
 const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
@@ -106,6 +108,8 @@ struct Record {
     shell: Option<ShellInput>,
     /// Reload Cassy's walk through Grok's or agy's MCP panel.
     menu: Option<Menu>,
+    /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
+    reload_restart: bool,
 }
 
 /// A daemon process: same-PID reexec keeps both fields; a new launch under a
@@ -139,11 +143,15 @@ pub(crate) struct SavedRecord {
     before_command: String,
     reload_before: Option<u32>,
     pub(crate) birth: Birth,
+    /// A panel walk was in flight, so a restarted daemon closes the panel if it is still up.
+    #[serde(default)]
+    panel: bool,
 }
 impl Record {
     fn saved(&self) -> anyhow::Result<serde_json::Value> {
         Ok(serde_json::to_value(SavedRecord { receipt: self.receipt.clone(), at: self.at,
-            before: self.before.clone(), before_command: self.before_command.clone(), reload_before: self.reload_before, birth: self.birth })?)
+            before: self.before.clone(), before_command: self.before_command.clone(), reload_before: self.reload_before, birth: self.birth,
+            panel: self.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying) })?)
     }
 }
 
@@ -225,11 +233,12 @@ impl FactoryDaemon {
                 saved.receipt.detail = "The daemon restarted after command submission; execution is uncertain. Do not resend automatically.".into();
             }
             let elapsed = (Utc::now() - saved.at).to_std().unwrap_or_default();
+            let panel = saved.panel && saved.receipt.command == Command::ReloadCassy;
             let owner = (saved.receipt.device_id.clone(), saved.receipt.client_ref.clone());
             self.supervisor_commands.records.insert(owner, Record { receipt: saved.receipt,
                 started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now), at: saved.at,
                 before: saved.before, before_command: saved.before_command, reload_before: saved.reload_before, birth: saved.birth,
-                write: Box::new(|| None), hook: None, last_key: None, output_from: 0, shell: None, menu: None });
+                write: Box::new(|| None), hook: None, last_key: None, output_from: 0, shell: None, menu: panel.then(Menu::restored), reload_restart: false });
         }
         self.persist_supervisor_commands()?;
         self.supervisor_commands.restored = true;
@@ -355,10 +364,12 @@ impl FactoryDaemon {
                 self.pane_buffers.remove(&name);
                 self.forget_probe_pane(&name);
                 for record in self.supervisor_commands.records.values_mut() {
-                    // A Codex reload is this restart; the replacement's MCP process proves it.
-                    if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Submitted { continue; }
+                    // A Codex reload is this restart; the replacement's MCP process proves it. A panel walk belonged to the pane that is gone.
+                    if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Submitted && record.menu.is_none() { continue; }
+                    record.menu = None;
                     if matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive {
-                        let queued = record.receipt.phase == Phase::Queued;
+                        let queued = record.receipt.phase == Phase::Queued && !record.reload_restart;
+                        record.reload_restart = false;
                         record.receipt.phase = if queued { Phase::Refused } else { Phase::Unconfirmed };
                         record.receipt.interactive = false;
                         record.receipt.detail = if queued { "Command not sent: the supervisor restarted before it could be typed." }
@@ -1016,7 +1027,7 @@ impl FactoryDaemon {
     fn record_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, phase: Phase, detail: String) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
-        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current(), shell: None, menu: None };
+        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current(), shell: None, menu: None, reload_restart: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         self.supervisor_commands.records.insert(owner.clone(), record);
         if queued {
@@ -1164,10 +1175,10 @@ impl FactoryDaemon {
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
             let receipt = Receipt { device_id: device.to_owned(), client_ref: client_ref.clone(), command: *command, phase: Phase::Submitted,
                 detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
-            let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: Birth::current() })?;
+            let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: Birth::current(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
             let write = pane.inject_prompt_tracked(&text)?;
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current(), shell: shell_input, menu: None });
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current(), shell: shell_input, menu: None, reload_restart: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");

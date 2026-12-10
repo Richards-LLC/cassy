@@ -1,8 +1,9 @@
 //! The account a session's supervisor runs on, as the session catalog and the
 //! models route name it. The key is the one `GET /v1/accounts` gives the same
 //! login, so no path leaves the machine. A usage reading comes from the
-//! providers `cas limits` already reads, when the catalog is read, and is
-//! reused for [`READING_TTL`]; nothing here runs on a timer.
+//! machine's own sources `cas limits` already reads (never the home gateway),
+//! when the catalog is read, and is reused for [`READING_TTL`]; nothing here
+//! runs on a timer.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ use crate::account_registry::UsageWindow;
 use crate::accounts::Provider;
 use crate::cli::limits::AccountUsage;
 
-const READING_TTL: Duration = Duration::from_secs(60);
+const READING_TTL: Duration = Duration::from_secs(10);
 
 /// One account's windows with where and when they were read. Windows are
 /// whatever the provider reports, one to four; none is a sentence in `reason`.
@@ -88,13 +89,25 @@ pub(super) fn usage(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Opti
 }
 
 fn native(home: &Path, provider: Provider, dir: &Path) -> SessionUsage {
-    let checked = crate::cli::limits::check_account_usage(home, provider, dir);
-    let known = checked.windows.iter().any(|window| window.used_percent.is_some());
+    if super::quota_on(home) {
+        return SessionUsage {
+            source: "Home gateway".into(),
+            read_at: None,
+            windows: Vec::new(),
+            reason: Some("The home gateway is this machine's usage source; its reading is on the Accounts panel.".into()),
+        };
+    }
+    let usage = crate::cli::limits::account_usage(provider, dir);
+    let known = usage.windows.iter().any(|window| window.used_percent.is_some());
     SessionUsage {
-        source: checked.source,
-        read_at: checked.observed_at,
-        reason: checked.reason.filter(|_| !known),
-        windows: checked.windows,
+        source: match provider {
+            Provider::Claude => "Claude Code statusline snapshot",
+            Provider::Codex => "Codex session snapshot",
+        }
+        .into(),
+        read_at: usage.observed_at,
+        reason: usage.note.or_else(|| (!known).then(|| "No usage reading yet. Open a session on this account to refresh.".into())),
+        windows: usage.windows,
     }
 }
 

@@ -369,10 +369,10 @@ pub(crate) fn account_usage(provider: crate::accounts::Provider, dir: &Path) -> 
 #[derive(Serialize)]
 pub(crate) struct CheckedAccountUsage {
     checked_at: DateTime<Utc>,
-    pub(crate) observed_at: Option<DateTime<Utc>>,
-    pub(crate) source: String,
-    pub(crate) windows: Vec<crate::account_registry::UsageWindow>,
-    pub(crate) reason: Option<String>,
+    observed_at: Option<DateTime<Utc>>,
+    source: String,
+    windows: Vec<crate::account_registry::UsageWindow>,
+    reason: Option<String>,
     /// `hub`, `not_on_hub` or `hub_unreachable`; absent when the gateway is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     usage_source: Option<&'static str>,

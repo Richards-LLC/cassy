@@ -565,8 +565,8 @@ pub struct HubSession {
     /// The supervisor's account as `GET /v1/accounts` keys it, e.g. `claude:main`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// That account's usage from the providers `cas limits` reads, reused for a
-    /// minute. Absent when the account is unknown or the session is stopped.
+    /// That account's usage from this machine's own sources `cas limits` reads,
+    /// reused for seconds. Absent when the account is unknown or the session is stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<SessionUsage>,
     /// Canonical project identity, falling back to the main project's folder.

@@ -1136,9 +1136,9 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         }
       }
     },
-    onHubBuild: (build) => { if (new URL(machine.baseUrl).origin === location.origin) reloadForHubBuild?.(build); },
+    onHubBuild: (build) => { if (new URL(machine.baseUrl).origin === location.origin) reloadForHubBuild?.observe(build); },
     onMachineInfo: (info) => {
-      releaseFirework.observe(machine.id, info?.version);
+      if (!reloadForHubBuild?.pending()) releaseFirework.observe(machine.id, info?.version);
       machineInfo.set(machine.id, info);
       render();
     },
@@ -3415,7 +3415,7 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
 
 function composerHoldsWords(): boolean {
   const composer = document.querySelector<HTMLTextAreaElement>("#message-text");
-  return !!composer?.value.trim() && (document.activeElement === composer || draftsNotKept.has(composer.dataset.threadKey ?? ""));
+  return draftsNotKept.size > 0 || (!!composer?.value.trim() && document.activeElement === composer);
 }
 
 /** The composer's text, stored as its thread's draft. */

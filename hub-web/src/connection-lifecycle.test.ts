@@ -1121,21 +1121,25 @@ describe("Commander live connection lifecycle", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const onMachineInfo = vi.fn();
+    const onHubBuild = vi.fn();
     const connection = new HubConnectionSupervisor(await storedMachine("hub-replaced"), {
       onState: () => {}, onSessions: () => {}, onMachineEvent: () => {}, onSessionState: () => {},
-      onOutput: () => {}, onSocketError: () => {}, onMachineInfo,
+      onOutput: () => {}, onSocketError: () => {}, onMachineInfo, onHubBuild,
     });
     supervisors.push(connection);
     connection.start();
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     expect(onMachineInfo.mock.calls.at(-1)?.[0]?.version).toBe("4.0.0");
     // `cas update` restarted the hub on the newly installed binary.
+    const probes = hub.requests.filter(request => request.path === "/v1/health").length;
     hub.hubVersion("4.0.2");
     hub.endEvents();
     await waitFor(() => expect(connection.snapshot().phase).toBe("backoff"));
     await vi.advanceTimersByTimeAsync(1_000);
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     await waitFor(() => expect(onMachineInfo.mock.calls.at(-1)?.[0]?.version).toBe("4.0.2"));
+    expect(onHubBuild).toHaveBeenLastCalledWith("4.0.2");
+    expect(hub.requests.filter(request => request.path === "/v1/health")).toHaveLength(probes);
   });
 
   it.each([false, true])("fences sends during event recovery by current ready transport reads (multiplex=%s, cas-49cc, cas-bcf50)", async (multiplex) => {

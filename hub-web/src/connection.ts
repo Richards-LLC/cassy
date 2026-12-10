@@ -790,7 +790,7 @@ export class HubConnectionSupervisor {
   private async refreshMachineInfo(signal?: AbortSignal): Promise<void> {
     try {
       const info = await this.request<HubMachineInfo>("GET", "/v1/machine", undefined, signal);
-      if (typeof info.version === "string") this.diagnostics.build(info.version);
+      if (typeof info.version === "string") { this.diagnostics.build(info.version); this.callbacks.onHubBuild?.(info.version); }
       this.acceptMachineInfo(info);
     } catch (error) {
       if (error instanceof AuthenticationError || error instanceof TransientAuthError) throw error;

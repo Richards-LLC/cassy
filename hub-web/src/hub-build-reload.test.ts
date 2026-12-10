@@ -11,12 +11,14 @@ it("reloads once on a new hub build, waits out typing, and never loops on the sa
   const reload = vi.fn();
   const page = () => watchHubBuild({ loaded: "4.88.0", session, composerBusy: () => typing, reload });
 
-  const observe = page();
+  const { observe, pending } = page();
+  expect(pending()).toBe(false);
   observe("4.88.0");
   vi.advanceTimersByTime(60_000);
   expect(reload).not.toHaveBeenCalled();
 
   observe("4.89.0");
+  expect(pending()).toBe(true);
   vi.advanceTimersByTime(60_000);
   expect(reload).not.toHaveBeenCalled();
 
@@ -27,6 +29,8 @@ it("reloads once on a new hub build, waits out typing, and never loops on the sa
   vi.advanceTimersByTime(60_000);
   expect(reload).toHaveBeenCalledTimes(1);
 
-  page()("4.89.0");
+  const next = page();
+  next.observe("4.89.0");
+  expect(next.pending()).toBe(false);
   expect(reload).toHaveBeenCalledTimes(1);
 });

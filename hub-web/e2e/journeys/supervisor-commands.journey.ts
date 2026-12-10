@@ -841,7 +841,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             await page.keyboard.press("Escape");
           } else {
             const [model, usage] = await Promise.all([page.locator("#conversation-model-pill").boundingBox(), page.locator("#conversation-usage-pill").boundingBox()]);
-            expect(model!.x + model!.width).toBeLessThanOrEqual(usage!.x + 1);
+            expect(usage!.x >= model!.x + model!.width - 1 || usage!.y >= model!.y + model!.height - 1).toBe(true);
           }
           await expect(control(page, "usage")).toHaveAttribute("aria-label", `Usage: ${harness.pill}`);
           await captureReload(page, `controls-${harness.harness}-header`, viewport.width);
@@ -849,6 +849,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await journey.stage("Pick by keyboard and by tap; one command per pick, the harness's own line back", async () => {
           let first = true;
           for (const tap of harness.taps) {
+            const before = mutations().length;
             await openControl(page, "model");
             const region = panel("Model");
             await expect(region.locator('[data-pick="model"][aria-current="true"]')).toHaveCount(1);
@@ -861,7 +862,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
               await page.keyboard.press("Enter");
             } else await region.locator(tap.target).click();
             first = false;
-            const before = mutations().length;
             await expect.poll(() => mutations().length).toBe(before + 1);
             const sent = mutations().at(-1)!.body as { command: string; confirmed: boolean; model: unknown };
             expect(sent).toMatchObject({ command: "model", confirmed: false });

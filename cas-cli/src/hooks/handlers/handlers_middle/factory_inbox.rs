@@ -650,10 +650,12 @@ fn surface_factory_inbox_with_transport_delivery(
                     continue;
                 }
                 // cas-7aca: so is a row whose typed wake line started it.
-                // cas-582dd: except a peer supervisor's message, whose body
-                // no wake line carries and no unnamed inbox_poll would show.
+                // cas-582dd, cas-eb1d: except a peer supervisor's message or a
+                // fired reminder, whose body no wake line carries and no
+                // unnamed inbox_poll would show.
                 if turn_prompt.is_some_and(|prompt| prompt.contains(&crate::state_snapshot::wake_line(&row)))
                     && crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_none()
+                    && !crate::state_snapshot::fired_reminder(&row)
                 {
                     carried.push(row);
                     continue;

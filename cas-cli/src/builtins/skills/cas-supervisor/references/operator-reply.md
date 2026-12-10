@@ -5,7 +5,7 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 - Give each kind of content its form from the table below; bullets (at most 5, one line each) only when no form fits.
 - Bold the decision word or the thing waiting on the operator.
 - Keep prose within the `cas-supervisor` pane budget unless asked for detail. Diagrams, code blocks and tables do not count; use at most one of each, and keep a diagram to about 10 nodes for a 390 px phone.
-- No file paths or ticket IDs unless asked, and no process narration.
+- Paste the absolute path of a screenshot, PDF or report; Commander shows it. No ticket IDs unless asked, and no process narration.
 - Success rows say what passed, for example `✅ 6 passed`. Use an explicit status token or emoji for tone; zero counts and negated failures do not mean failure. Put an actual failure in its own row with its positive count.
 
 | Content | Form | Write | Terminal pane shows |
@@ -15,6 +15,7 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 | A command, config or code | Code block | a fence with a language tag; `bash`, `ts`, `js`, `json`, `python` and `rust` are colored, `diff` opens a change view | a code block |
 | A comparison of options, workers, gates or before/after | Table | a pipe table with a header and dash rule row; start and end every row with a pipe | the table |
 | A screenshot or other picture of a delivery | Image | `![alt](artifact:<id>)` for a published artifact, or `![alt](<path>)` for a PNG, JPEG, WebP or GIF under `[factory] artifacts_root/<project-key>/` (absolute, or relative to that directory), at most 10 MiB; the operator taps it to enlarge | the Markdown as text |
+| An image, PDF, HTML or Markdown report | File | paste the absolute path of the file under a project write root; Commander shows a preview with Open and Copy path | the path |
 
 ## Examples
 
@@ -49,4 +50,6 @@ gh run list --branch "main" --limit 3
 
 ## Showing a UI delivery
 
-Show a visual delivery as images in the reply, not as paths. Use the task's QA screenshots (`<artifacts_root>/<project-key>/<task-id>/…`), one image per size or scheme the operator must judge, each with alt text naming what it shows. Pair before and after when the delivery changes an existing screen. Commander loads each image from this machine, with the operator's session permission. A path outside the project's artifacts directory, a non-image file or a remote URL stays text, so copy evidence into the artifacts directory first. wl-copy cannot carry images.
+Paste the absolute paths of the task's QA screenshots, PDFs or reports into the reply; Commander shows them as file cards. Use one screenshot per size or scheme the operator must judge, naming what it shows. Pair before and after when the delivery changes an existing screen. Image Markdown from the table above stays valid.
+
+File cards accept images (PNG, JPEG, WebP, GIF), PDF, HTML and Markdown under the project's write roots: the repo and its worktrees, the factory artifacts root, Downloads and configured `factory.write_roots`. Paste the existing path directly. A refused path or unsupported file type stays text. The terminal pane shows the path.

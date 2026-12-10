@@ -9,6 +9,7 @@ import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-rend
 import { hydrateReplyImages } from "./reply-images";
 import { hydrateReplyLinks, replyLinksAnswered } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
+import { syncReplyFold } from "./reply-fold";
 import type { ArtifactViewResult } from "./artifact-open";
 import { refusal } from "./refusal";
 import { shouldFollowTail } from "./transcript";
@@ -504,6 +505,7 @@ export class ConversationView {
   private windowFrame?: number;
   private windowUp = false;
   private model?: readonly ThreadItem[];
+  private foldReplies = new Map<string, { key: string; eligible: boolean }>();
   private earlierIntent = false;
   /** Coalesced status lines the operator opened with "Show full update"; survives repaints. */
   private expanded = new Set<string>();
@@ -744,6 +746,7 @@ export class ConversationView {
     if (typeof ResizeObserver !== "undefined") {
       this.resize = new ResizeObserver(() => {
         for (const node of this.msgs.querySelectorAll<HTMLElement>(".coalesce-turn")) syncClampPill(node);
+        this.syncReplyFolds();
         this.lastHeight = this.element.clientHeight;
         this.fitEmptyMeta();
         this.noticeReset();
@@ -814,6 +817,17 @@ export class ConversationView {
     const work = this.options.work?.();
     if (!reuseModel || !this.model) {
       const events = this.history.visibleEvents();
+      const replies = events.filter(event => event.kind === "reply");
+      const newest = replies.at(-1);
+      this.foldReplies = new Map(replies.map(event => {
+        const reply = event.value;
+        const kind = reply.kind ?? "answer";
+        const pending = /\]\(reply:/i.test(reply.message) && !replyLinksAnswered(this.history.events, reply.notification_id);
+        return [`reply:${reply.notification_id}`, {
+          key: `commander.reply-expanded:${JSON.stringify([reply.device_id, event.session ?? this.history.currentSession, reply.notification_id])}`,
+          eligible: event !== newest && (kind === "answer" || kind === "status") && !pending && !/^\s*>\s*\[!(?:WARNING|CAUTION)\]/im.test(reply.message),
+        }];
+      }));
       const pairing = this.options.pairing?.();
       const modelOptions = { working, historyEnd: this.options.historyEnd?.() === true, session: this.history.currentSession, ...(work ? { work } : {}), ...(pairing ? { pairing } : {}) };
       // A visual chunk boundary must not split a logical unconfirmed run.
@@ -851,6 +865,7 @@ export class ConversationView {
     // scroll position and selection.
     const same = this.msgs.children.length === children.length && children.every((node, index) => this.msgs.children[index] === node);
     if (!same || window.above > 0 || window.below > 0) reconcileChildren(this.msgs, [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])]);
+    this.syncReplyFolds();
     this.renderPinned(document);
     this.renderUnsent();
     const historyError = this.options.historyError?.();
@@ -1979,6 +1994,26 @@ export class ConversationView {
     // only names what it answers; the earlier session itself is read-only.
     if (reply.reply_to_session) bubble.prepend(earlierReplyQuote(document, reply.reply_to_session, this.earlierQuestion(reply)));
     return { bubble, sheets };
+  }
+
+  private syncReplyFolds(): void {
+    for (const bubble of this.msgs.querySelectorAll<HTMLElement>(".bub.conversation-turn[data-key]")) {
+      const rule = this.foldReplies.get(bubble.dataset.key!);
+      if (!rule) continue;
+      const caution = bubble.querySelector('.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"]');
+      syncReplyFold(bubble, rule.key, rule.eligible && !caution, () => {
+        this.following = false;
+        this.placePending = false;
+        const top = this.element.scrollTop;
+        return () => {
+          this.element.scrollTop = top;
+          this.scrolledTo = this.element.scrollTop;
+          this.lastContentHeight = this.element.scrollHeight;
+          this.jump.hidden = false;
+          this.notePlace();
+        };
+      });
+    }
   }
 
   /**

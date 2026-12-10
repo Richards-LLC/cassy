@@ -916,16 +916,22 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             await expect(region.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
             expect(mutations()).toHaveLength(count);
           }
-          if (harness.harness === "claude") {
-            await page.keyboard.press("Escape");
-            await openCommands(page);
-            const usage = commandButton(page, "usage");
-            await expect(usage).toHaveAttribute("aria-disabled", "true");
-            await expect(usage).toContainText("Unavailable · Usage is not available for Claude Code.");
-            await usage.click({ force: true });
-            expect(mutations()).toHaveLength(count);
-            await captureReload(page, "controls-claude-unavailable", viewport.width);
-          }
+        });
+        await journey.stage("The Commands menu lists Usage beside the pill's numbers and opens the same card", async () => {
+          const region = panel("Usage");
+          if (await region.isVisible()) await page.keyboard.press("Escape");
+          await expect(region).toBeHidden();
+          const count = mutations().length;
+          await openCommands(page);
+          const usage = commandButton(page, "usage");
+          await expect(usage).not.toHaveAttribute("aria-disabled", "true");
+          await expect(usage).not.toContainText("Unavailable");
+          await captureReload(page, `controls-${harness.harness}-commands`, viewport.width);
+          await usage.click();
+          await expect(region).toBeVisible();
+          await expect(region.locator(".meter")).toHaveCount(harness.windows);
+          await expect(control(page, "usage")).toHaveAttribute("aria-label", `Usage: ${harness.pill}`);
+          expect(mutations()).toHaveLength(count);
         });
       });
     }

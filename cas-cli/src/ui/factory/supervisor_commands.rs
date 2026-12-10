@@ -137,7 +137,9 @@ impl SupervisorCommand {
     fn supported(self, harness: cas_mux::SupervisorCli) -> bool {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
         match self {
-            Self::Model | Self::Shell | Self::ReloadCassy => matches!(harness, Claude | Codex | Grok | Agy),
+            // Usage is Commander's own card, shown under the header pill for every measured harness;
+            // only Grok also has a `/usage` to type (`mapping`).
+            Self::Model | Self::Usage | Self::Shell | Self::ReloadCassy => matches!(harness, Claude | Codex | Grok | Agy),
             _ => self.mapping(harness).is_some(),
         }
     }
@@ -279,10 +281,12 @@ mod tests {
             assert!(entries(cli).iter().all(|entry| entry.available == entry.reason.is_none()), "{cli:?}: a missing command carries its reason");
         }
         let missing = |cli| entries(cli).into_iter().filter(|entry| !entry.available).map(|entry| entry.id).collect::<Vec<_>>();
-        assert_eq!(missing(Claude), [SupervisorCommand::Usage]);
-        assert_eq!(missing(Codex), [SupervisorCommand::Usage, SupervisorCommand::Rewind]);
+        assert!(missing(Claude).is_empty());
+        assert_eq!(missing(Codex), [SupervisorCommand::Rewind]);
         assert!(missing(Grok).is_empty());
-        assert_eq!(missing(Agy), [SupervisorCommand::Usage]);
+        assert!(missing(Agy).is_empty());
+        // The header's usage pill is offered on all four, so the Usage row never reads Unavailable beside it.
+        assert!([Claude, Codex, Grok, Agy].into_iter().all(|cli| offered(cli).contains(&SupervisorCommand::Usage)));
         assert!(offered(OpenCode).is_empty());
         let entry = |cli, id| entries(cli).into_iter().find(|entry| entry.id == id).unwrap();
         for cli in [Codex, Grok, Agy] {

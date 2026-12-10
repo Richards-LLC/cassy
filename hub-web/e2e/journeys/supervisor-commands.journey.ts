@@ -624,6 +624,17 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           stamp("attached");
         };
         requestAnimationFrame(attach);
+        let last = "";
+        const loop = () => {
+          const t = document.querySelector<HTMLElement>('[data-testid="conversation-thread"]');
+          const cv = ((window as unknown as { __cv?: { following: boolean; lastHeight: number; scrolledTo: number; pinPending: boolean }[] }).__cv ?? []).at(-1);
+          if (t) {
+            const now = `top=${t.scrollTop} sh=${t.scrollHeight} ch=${t.clientHeight} following=${cv?.following} lastHeight=${cv?.lastHeight} scrolledTo=${cv?.scrolledTo} pinPending=${cv?.pinPending}`;
+            if (now !== last) { last = now; log.push(`${Math.round(performance.now() - t0)} FRAME ${now}`); }
+          }
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
       });
       await journey.stage("Send ! echo hi as one shell command, not as a message", async () => {
         await journey.open();

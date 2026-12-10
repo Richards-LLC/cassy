@@ -602,10 +602,18 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await page.addInitScript(() => {
         const log: string[] = (window as unknown as { __log: string[] }).__log = [];
         const t0 = performance.now();
+        const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
+        Object.defineProperty(Element.prototype, "scrollTop", { configurable: true, get: desc.get, set(this: Element, value: number) {
+          if ((this as HTMLElement).dataset?.testid === "conversation-thread") {
+            const frames = (new Error().stack ?? "").split("\n").slice(2, 7).map(line => /at (?:async )?([\w.$<>]+)/.exec(line)?.[1] ?? "?").join("<");
+            log.push(`${Math.round(performance.now() - t0)} SET scrollTop=${Math.round(value)} from ${frames}`);
+          }
+          desc.set!.call(this, value);
+        } });
         const stamp = (what: string) => {
           const t = document.querySelector<HTMLElement>('[data-testid="conversation-thread"]');
           const jump = document.querySelector<HTMLElement>(".conversation-jump");
-          log.push(`${Math.round(performance.now() - t0)} ${what} top=${t?.scrollTop} sh=${t?.scrollHeight} ch=${t?.clientHeight} jumpHidden=${jump?.hidden} active=${document.activeElement?.tagName}.${(document.activeElement as HTMLElement | null)?.id ?? ""}`);
+          log.push(`${Math.round(performance.now() - t0)} ${what} top=${t?.scrollTop} sh=${t?.scrollHeight} ch=${t?.clientHeight} jumpHidden=${jump?.hidden} following=${JSON.stringify((((window as unknown as { __cv?: { following: boolean; pinPending: boolean; placePending: boolean }[] }).__cv ?? []).at(-1)) ? [(window as unknown as { __cv: { following: boolean; pinPending: boolean; placePending: boolean }[] }).__cv.at(-1)!.following, (window as unknown as { __cv: { following: boolean; pinPending: boolean; placePending: boolean }[] }).__cv.at(-1)!.placePending] : null)} active=${document.activeElement?.tagName}.${(document.activeElement as HTMLElement | null)?.id ?? ""}`);
         };
         const attach = () => {
           const t = document.querySelector<HTMLElement>('[data-testid="conversation-thread"]');

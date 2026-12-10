@@ -250,6 +250,10 @@ pub(crate) struct DirectorRefresh {
     /// cas-1be6: each worker-assigned blocked task's last reconcile, by id:
     /// the task's `updated_at` and assignee then, and when it ran.
     blocked_reconciled: HashMap<String, (BlockedTaskState, Instant)>,
+    /// cas-979c: the supervisor-attention relay, which runs on the store
+    /// worker, dropped an idle-factory wake the loop already recorded; the
+    /// loop forgets that wake's ready-set key.
+    idle_wake_relay_dropped: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A snapshot was asked for while one, or a delivery read and its
     /// liveness job, was in flight. It runs as soon as they finish; several
     /// such requests coalesce into one (cas-4491f, C2b review L4).
@@ -309,6 +313,18 @@ impl DirectorRefresh {
         due
     }
 
+    /// cas-979c: the flag the store-worker relay raises for a dropped
+    /// idle-factory wake.
+    pub(crate) fn idle_wake_relay_dropped_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        std::sync::Arc::clone(&self.idle_wake_relay_dropped)
+    }
+
+    /// cas-979c: whether the relay dropped an idle-factory wake since the
+    /// last call.
+    pub(crate) fn take_idle_wake_relay_dropped(&self) -> bool {
+        self.idle_wake_relay_dropped.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             generation: 0,
@@ -326,6 +342,7 @@ impl DirectorRefresh {
             ci_status: Slot::default(),
             failed_delivery_reads: 0,
             blocked_reconciled: HashMap::new(),
+            idle_wake_relay_dropped: Default::default(),
             refresh_requested: false,
             #[cfg(test)]
             timeout_override: None,

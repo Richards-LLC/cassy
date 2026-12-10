@@ -1875,6 +1875,13 @@ impl FactoryApp {
             })
             .collect();
 
+        // cas-979c: an idle-factory wake that did not survive delivery never
+        // reached the supervisor, so it must not keep its ready-set key.
+        let is_idle_wake = DirectorEvent::is_idle_factory_wake;
+        if events.iter().any(is_idle_wake) && !delivery_events.iter().any(is_idle_wake) {
+            self.release_undelivered_idle_wake();
+        }
+
         // cas-09d0: tasks that are Open but have an unmet `Blocks` dependency
         // must not be counted as "dispatchable" — see `compute_gated_task_ids`.
         let non_closed_ids = non_closed_task_ids(&unfiltered_data);
@@ -2182,6 +2189,20 @@ impl FactoryApp {
         })
     }
 
+    /// cas-979c: forget the ready-set key of an idle-factory wake that was
+    /// dropped before delivery, and queue the tracker for the session file.
+    pub(crate) fn release_undelivered_idle_wake(&mut self) {
+        let (Some(tracker), Some(session)) =
+            (self.supervisor_stall_tracker.as_mut(), self.factory_session.as_deref())
+        else {
+            return;
+        };
+        if tracker.release_undelivered_idle_wake() {
+            let path = crate::ui::factory::session::metadata_path(session);
+            self.pending_supervisor_stall_write = Some((path, tracker.clone()));
+        }
+    }
+
     fn supervisor_stall_event_is_current(
         &self,
         event: &DirectorEvent,
@@ -2202,6 +2223,12 @@ impl FactoryApp {
             || *actionable_idle_secs < self.supervisor_stall_after_secs.max(60) {
             return false;
         }
+        // cas-979c: the relay would drop it; the caller releases its key.
+        if session_progress.idle_wake_blocked
+            && matches!(next_step, super::director::SupervisorActionableState::IdleFactoryReadyWork { .. })
+        {
+            return false;
+        }
         // cas-3b16: read with the fresh delivery read, off the loop.
         let Some((last_call, _)) = session_progress.progress.clone() else {
             return false;
@@ -2213,8 +2240,7 @@ impl FactoryApp {
             return false;
         }
         self.supervisor_actionable_from_evidence(data, evidence, session_progress)
-            .as_ref()
-            == Some(next_step)
+            .is_some_and(|fresh| fresh.same_step(next_step))
     }
 
     /// The supervisor's next action over `data`, classifying parked
@@ -2242,7 +2268,7 @@ impl FactoryApp {
         .filter(|state| {
             use super::director::SupervisorActionableState;
             match state {
-                SupervisorActionableState::IdleFactoryReadyWork => !session_progress.peer_holds_crown,
+                SupervisorActionableState::IdleFactoryReadyWork { .. } => !session_progress.peer_holds_crown,
                 SupervisorActionableState::AssembleGatePipeline { epic_id } => {
                     session_progress.assembled_epic.as_deref() != Some(epic_id.as_str())
                 }
@@ -4076,6 +4102,10 @@ pub(crate) struct SessionProgressRead {
     pub(crate) awaiting_operator: bool,
     /// Another supervisor holds the live crown, so the idle staffing nudge waits.
     pub(crate) peer_holds_crown: bool,
+    /// The idle-factory wake could not land right now: the project is held or
+    /// no worker slot is free (cas-979c). Read with the delivery, never the
+    /// snapshot, so it costs a machine census only when a wake is due.
+    pub(crate) idle_wake_blocked: bool,
     /// The focused epic, when its notes already carry a passing
     /// `ASSEMBLY_PROOF` (GH #2825): its integration gate has run, so "assemble
     /// the epic" is no next step however long its close stays held.
@@ -4095,6 +4125,7 @@ pub(crate) fn session_progress_named(session: &str) -> SessionProgressRead {
         held_workers: Some(metadata.held_workers.into_iter().collect()),
         awaiting_operator: false,
         peer_holds_crown: false,
+        idle_wake_blocked: false,
         assembled_epic: None,
     }
 }
@@ -6232,7 +6263,7 @@ mod tests {
         queue.record_terminal_operator_turn(session, &format!(
             "[CAS reply: explicitly acknowledges notification_id={ask}]\nStaff it",
         )).unwrap();
-        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork]);
+        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()] }]);
 
         let mut supervisor = cas_types::Agent::new_with_role(
             "local-supervisor".into(), "supervisor".into(), cas_types::AgentRole::Supervisor,
@@ -6248,7 +6279,7 @@ mod tests {
         assert!(stalls(&mut app).is_empty());
         holder.expires_at = now - chrono::Duration::seconds(1);
         crate::cloud::crown::record(&cas, "fixture", &holder, now).unwrap();
-        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork]);
+        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-backlog".into()] }]);
 
         let lane = "epic/retired-train";
         let mut retired = Task::new("cas-retired".into(), "Retired release train".into());
@@ -6263,7 +6294,23 @@ mod tests {
         stores.task_store.update(&backlog).unwrap();
         assert!(stalls(&mut app).is_empty());
         stores.task_store.add(&Task::new("cas-live".into(), "Ready on the default branch".into())).unwrap();
-        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork]);
+        assert_eq!(stalls(&mut app), vec![SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()] }]);
+
+        // cas-979c: a wake the relay would drop (a full machine, a held
+        // project) fails delivery revalidation, so it keeps no key.
+        let event = DirectorEvent::SupervisorStalled {
+            next_step: SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-live".into()] },
+            occurrence: chrono::Utc::now().to_rfc3339(), actionable_idle_secs: 600,
+            operator_page_episode: None,
+        };
+        let mut progress = super::stall_session_progress_named(&cas, session, None);
+        assert!(app.supervisor_stall_event_is_current(
+            &event, &app.unfiltered_director_data, &Default::default(), &progress,
+        ));
+        progress.idle_wake_blocked = true;
+        assert!(!app.supervisor_stall_event_is_current(
+            &event, &app.unfiltered_director_data, &Default::default(), &progress,
+        ));
     }
 
     #[test]

@@ -147,6 +147,7 @@ impl DirectorRefreshRequest {
                 project_id,
             ).map(|mut data| {
                 crate::pinned_lane::gate_unstaffable(&self.cas_dir, &mut data);
+                crate::decision_wait::gate_awaiting_decision(&self.cas_dir, &mut data);
                 data
             }))
         } else if self.git_due {
@@ -387,6 +388,7 @@ impl DeliveryRequest {
         )
         .map(|mut data| {
             crate::pinned_lane::gate_unstaffable(&self.cas_dir, &mut data);
+            crate::decision_wait::gate_awaiting_decision(&self.cas_dir, &mut data);
             data
         });
         let blocks_deps = stores
@@ -410,7 +412,11 @@ impl DeliveryRequest {
         let session = match (&self.session, &facts) {
             (Some(session), Some(_)) => {
                 let epic = self.stall.as_ref().and_then(|stall| stall.epic_id());
-                Some(stall_session_progress_named(&self.cas_dir, session, epic))
+                let mut progress = stall_session_progress_named(&self.cas_dir, session, epic);
+                // cas-979c: asked only here, where a wake is about to be delivered.
+                progress.idle_wake_blocked =
+                    crate::ui::factory::daemon::runtime::lifecycle::idle_wake_blocked(&self.cas_dir);
+                Some(progress)
             }
             _ => None,
         };

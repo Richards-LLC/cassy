@@ -552,6 +552,48 @@ fn pr_ci_refusal(cwd: &Path, merge: &GithubMerge) -> Option<String> {
     )))
 }
 
+fn verifier_hold_warning(cas_root: &Path, cwd: &Path, merge: &GithubMerge) -> Option<String> {
+    use cas_types::{VerificationDispatchState as State, VerificationStatus};
+    let selector = match &merge.selector {
+        MergeSelector::Number(number) => Some(number.to_string()),
+        MergeSelector::Branch(branch) => Some(branch.clone()),
+        MergeSelector::CurrentBranch => None,
+        MergeSelector::Unresolvable(_) => return None,
+    };
+    let head = gh_pr_head(cwd, merge.repo.as_deref(), selector.as_deref()).ok()?;
+    let subject = crate::peer_ask_gate::MergeSubject {
+        pr: match merge.selector {
+            MergeSelector::Number(number) => Some(number),
+            _ => None,
+        },
+        branch: Some(head.branch),
+        repo: merge_target_slug(cwd, merge),
+        ..Default::default()
+    };
+    crate::peer_ask_gate::merged_deliveries(cas_root, &subject).iter().find_map(|task| {
+        let dispatch = cas_store::get_latest_verification_dispatch(cas_root, &task.id).ok()??;
+        let repository = dispatch.repository.as_ref()?;
+        if repository.head_commit != head.sha && !repository.anchor_commits.contains(&head.sha) {
+            return None;
+        }
+        let state = match dispatch.state {
+            State::Pending | State::Claimed => dispatch.state.to_string(),
+            State::Resolved => {
+                let verdict = cas_store::get_verification_for_dispatch(cas_root, &dispatch.id).ok()??;
+                if verdict.status != VerificationStatus::Rejected {
+                    return None;
+                }
+                "rejected".to_string()
+            }
+            State::TimedOut | State::Invalidated => return None,
+        };
+        Some(format!(
+            "VERIFIER_{}: task {} dispatch {} is {state} at PR head {}. The independent verifier has not approved this head, and a raw merge skips its hold. Wait for an approved verdict, or merge through worktree_merge.",
+            state.to_ascii_uppercase(), task.id, dispatch.id, head.sha,
+        ))
+    })
+}
+
 /// A pull request's base branch, base commit and head commit, as GitHub reports them now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PrBase {
@@ -697,6 +739,11 @@ pub fn github_merge_refusal(cas_root: &Path, cwd: &Path, command: &str) -> Optio
         return None;
     }
     let ci = merges.iter().find_map(|merge| pr_ci_refusal(cwd, merge));
+    let hold = merges.iter().find_map(|merge| verifier_hold_warning(cas_root, cwd, merge));
+    let ci = match (ci, hold) {
+        (Some(ci), Some(hold)) => Some(format!("{ci}\n\n{hold}")),
+        (ci, hold) => ci.or(hold),
+    };
     // The CI refusal only warns, so a production refusal travels with it, not behind it.
     if let Some(production) = merges
         .iter()
@@ -1139,6 +1186,76 @@ mod tests {
             repo_slug("Richards-LLC/petra-stella-cloud"),
             repo_slug("Richards-LLC/cassy")
         );
+    }
+
+    #[test]
+    fn raw_merge_warns_while_the_verifier_has_not_approved_the_pr_head_gh2461() {
+        use cas_types::{VerificationDispatchState, VerificationProofBoundary, VerificationStatus};
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(dir.path()).unwrap();
+        let head = "a".repeat(40);
+        let gh = dir.path().join("gh");
+        crate::test_paths::warm_stub(
+            &gh,
+            &format!("#!/bin/sh\nprintf '{{\"headRefName\":\"factory/w-%s\",\"headRefOid\":\"{head}\",\"statusCheckRollup\":[]}}' \"$3\"\n"),
+        );
+        env.set(GH_BIN_ENV, &gh);
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        for (pr, verdict, expected) in [
+            (71, None, Some("pending")),
+            (72, Some(VerificationStatus::Rejected), Some("rejected")),
+            (73, Some(VerificationStatus::Approved), None),
+        ] {
+            let mut task = Task::new(format!("cas-gh2461-{pr}"), "Delivery".into());
+            task.assignee = Some(format!("factory/w-{pr}"));
+            task.status = cas_types::TaskStatus::AwaitingMerge;
+            task.deliverables.delivery_pr_number = Some(pr);
+            tasks.add(&task).unwrap();
+            let dispatch = cas_store::create_verification_dispatch_bound(
+                &root,
+                &task.id,
+                "worker",
+                "supervisor",
+                &VerificationProofBoundary::task_at(cas_types::RepositoryProofBoundary {
+                    peer_premerge: None,
+                    repository_root: dir.path().display().to_string(),
+                    worktree_root: dir.path().display().to_string(),
+                    head_commit: head.clone(),
+                    state_digest: String::new(),
+                    target_branch: None,
+                    anchor_commits: vec![head.clone()],
+                }),
+                chrono::Utc::now() + chrono::Duration::minutes(10),
+                false,
+            )
+            .unwrap();
+            if let Some(status) = verdict {
+                let mut review = cas_types::Verification::new(format!("ver-{pr}"), task.id.clone());
+                review.status = status;
+                review.dispatch_id = Some(dispatch.id.clone());
+                review.provenance = cas_types::VerificationProvenance::System;
+                cas_store::add_system_verification(&root, &review).unwrap();
+                db.execute(
+                    "UPDATE verification_dispatches SET state = ?1 WHERE id = ?2",
+                    rusqlite::params![VerificationDispatchState::Resolved.to_string(), dispatch.id],
+                )
+                .unwrap();
+            }
+            let command = format!("gh pr merge {pr} --squash");
+            let warning = github_merge_refusal(&root, dir.path(), &command);
+            match expected {
+                Some(state) => {
+                    let warning = warning.unwrap_or_else(|| panic!("{state}: no warning"));
+                    for part in [task.id.as_str(), dispatch.id.as_str(), state, head.as_str()] {
+                        assert!(warning.contains(part), "{state}: {part} missing from {warning}");
+                    }
+                }
+                None => assert_eq!(warning, None, "approved verdict"),
+            }
+        }
+        assert_eq!(github_merge_refusal(&root, dir.path(), "gh pr merge 74 --squash"), None, "not a delivery");
     }
 
     #[cfg(unix)]

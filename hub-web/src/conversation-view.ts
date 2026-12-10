@@ -7,7 +7,7 @@ import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyImages } from "./reply-images";
-import { hydrateReplyLinks, replyLinksAnswered } from "./reply-links";
+import { hydrateReplyLinks, parseReplyLink, replyLinksAnswered } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
 import type { ArtifactViewResult } from "./artifact-open";
@@ -1312,7 +1312,7 @@ export class ConversationView {
 
   private replyLinkPending(notificationId: number): boolean {
     return this.pendingReplyLinks.has(notificationId) || this.history.events.some(event => event.kind === "send"
-      && event.value.replyTo === notificationId && event.value.state === "sending");
+      && event.value.replyTo === notificationId && (event.value.state === "sending" || event.value.state === "unconfirmed"));
   }
 
   private context(document: Document, turn: ThreadTurn, reply: OperatorReply, pinned = false): TurnRenderContext {
@@ -1361,7 +1361,15 @@ export class ConversationView {
     // cas-97d58 F18: a live send repaints when its confirmation cue is due.
     const confirming = turn.event.kind === "send" && turn.event.value.state === "sending" ? this.history.awaitsConfirmation(turn.event.value) : undefined;
     const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswered(this.history.events, reply.notification_id) : undefined;
-    const linkTasks = reply && /task:/i.test(reply.message) ? this.options.tasks?.() : undefined;
+    const taskIds = reply ? [...reply.message.matchAll(/\]\((task:[^\n)]+)\)/gi)].flatMap(match => {
+      const link = parseReplyLink(match[1]!);
+      return link?.kind === "task" ? [link.id] : [];
+    }) : [];
+    const tasks = taskIds.length ? this.options.tasks?.() : undefined;
+    const linkTasks = [...new Set(taskIds)].map(id => {
+      const task = tasks?.find(task => task.id === id);
+      return [id, task?.status, task?.delivery_state];
+    });
     return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming, linkAnswer, linkTasks, reply && this.replyLinkPending(reply.notification_id)]);
   }
 
@@ -2009,7 +2017,8 @@ export class ConversationView {
     for (const bubble of this.msgs.querySelectorAll<HTMLElement>(".bub.conversation-turn[data-key]")) {
       const rule = this.foldReplies.get(bubble.dataset.key!);
       if (!rule) continue;
-      const keepVisible = bubble.querySelector('.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi');
+      const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
+      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node));
       syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
         this.following = false;
         this.placePending = false;
@@ -2132,6 +2141,8 @@ function paragraphs(document: Document, text: string): HTMLElement[] {
   });
 }
 
+const markdownKeepsVisible = new WeakSet<Element>();
+
 /**
  * Prose paragraphs plus evidence tables. Attachments follow: as sheets when a
  * renderer is registered, as link rows otherwise, or not at all when the
@@ -2201,6 +2212,10 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     }
     table.append(scroll, actions, status);
     nodes.push(table);
+  }
+  for (const node of nodes) {
+    const selector = '.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi';
+    if (node.matches(selector) || node.querySelector(selector)) markdownKeepsVisible.add(node);
   }
   hydrateReplyLinks(nodes, {
     answered: () => context?.history ? replyLinksAnswered(context.history.events, reply.notification_id) : false,

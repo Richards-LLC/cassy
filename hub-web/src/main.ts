@@ -677,7 +677,7 @@ function mountConversation(key: string, mount: HTMLElement): void {
       },
       tasks: () => {
         const status = statuses.get(threadKey);
-        return [...((status?.tasks_in_progress as ProgressTask[]) ?? []), ...((status?.tasks_ready as ProgressTask[]) ?? [])];
+        return [...((status?.tasks_in_progress as ProgressTask[]) ?? []), ...((status?.tasks_ready as ProgressTask[]) ?? []), ...((status?.epics as ProgressTask[]) ?? [])];
       },
       openTask: id => {
         if (selectedMachineId !== threadMachineId || selectedSession !== threadSession) return;

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ConversationHistory } from "./conversation-history";
+import { ConversationHistory, RECEIPT_TIMEOUT_MS } from "./conversation-history";
 import { ConversationView } from "./conversation-view";
 import { renderMarkdown } from "./markdown-renderer";
 import type { ProgressTask } from "./progress-model";
@@ -53,6 +53,7 @@ describe("Cassy links in supervisor replies", () => {
     const view = mount(history, options);
     const buttons = () => [...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")];
     expect(buttons()).toHaveLength(3);
+    expect(buttons().map(button => button.textContent)).toEqual(["Ship it & watch", "Hold", "Review"]);
     expect(respond).not.toHaveBeenCalled();
     expect(view.element.querySelector(".reply-task")?.textContent).toBe("Docs · In progress");
     buttons()[0]!.click(); buttons()[1]!.click(); buttons()[0]!.click();
@@ -66,17 +67,33 @@ describe("Cassy links in supervisor replies", () => {
     expect(buttons().every(button => button.disabled && button.dataset.answered === "false")).toBe(true);
     buttons()[1]!.click();
     expect(respond).toHaveBeenCalledTimes(1);
+    expect(history.unconfirmSilent(200 + RECEIPT_TIMEOUT_MS)).toEqual(["answer"]);
+    view.update();
+    expect(buttons().every(button => button.disabled && button.dataset.answered === "false")).toBe(true);
+    buttons()[1]!.click();
+    expect(respond).toHaveBeenCalledTimes(1);
     history.reject("answer", "Not sent");
     view.update();
     expect(buttons().every(button => !button.disabled && button.dataset.answered === "false")).toBe(true);
     history.acknowledge({ client_ref: "answer", notification_id: 11, target: "sup", stamped: true });
     view.update();
     expect(buttons().every(button => button.disabled && button.dataset.answered === "true")).toBe(true);
+    const originalBubble = view.element.querySelector('.conversation-turn[data-key="reply:10"]');
+    tasks = [{ ...tasks[0]!, title: "New title", updated_at: "later" }, { id: "cas-9999", title: "Unrelated", status: "blocked" }];
+    view.update();
+    expect(view.element.querySelector('.conversation-turn[data-key="reply:10"]')).toBe(originalBubble);
     tasks = [{ ...tasks[0]!, status: "awaiting_merge" }];
     view.update();
     const task = view.element.querySelector<HTMLButtonElement>(".reply-task")!;
     expect(task.textContent).toBe("Docs · Awaiting merge");
     task.click(); expect(openTask).toHaveBeenCalledExactlyOnceWith("cas-1234");
+    for (const [status, delivery_state, label] of [
+      ["blocked", undefined, "Blocked"], ["closed", undefined, "Closed"], ["closed", "merged", "Merged"],
+    ] as const) {
+      tasks = [{ ...tasks[0]!, status, delivery_state }];
+      view.update();
+      expect(view.element.querySelector(".reply-task")?.textContent).toBe(`Docs · ${label}`);
+    }
     tasks = [];
     view.update();
     expect(view.element.querySelector("[data-reply-task]")?.textContent).toBe("Docs");
@@ -105,7 +122,7 @@ describe("Cassy links in supervisor replies", () => {
     for (const event of history.events) if (event.kind === "send") event.value.state = state;
     const view = mount(history, { supervisor: "sup", respond: vi.fn() });
     expect(view.element.querySelectorAll(".reply-option")).toHaveLength(3);
-    const pending = state === "sending" && replyTo === question.notification_id;
+    const pending = (state === "sending" || state === "unconfirmed") && replyTo === question.notification_id;
     expect([...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")].every(button => button.disabled === (answered || pending) && button.dataset.answered === String(answered))).toBe(true);
   });
 });

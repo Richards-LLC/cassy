@@ -360,7 +360,7 @@ function renderBlocks(document: Document, source: string, allowCallouts: boolean
       if (index < lines.length) index += 1;
       const { frame, pre } = createCodeFrame(document, { source: literal, language: tag, filename });
       nodes.push(frame);
-      if (["mermaid", "diff", "patch"].includes(language)) {
+      if (["mermaid", "diff", "patch", "chart"].includes(language)) {
         void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, language)).catch(() => { pre.dataset.richState = "fallback"; });
       }
       continue;

@@ -509,10 +509,14 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         await expect(compare).toBeVisible();
         const following = log.getByText("The next line stays in place.", { exact: true });
         await expect(following).toBeVisible();
-        const top = (await following.boundingBox())!.y;
+        let top: number | undefined;
+        await expect.poll(async () => top = (await following.boundingBox())?.y).toBeDefined();
         releaseBytes();
         for (const name of ["Before: conversation", "After: conversation"]) await expect(compare.getByRole("button", { name: `${name}. Enlarge image` })).toHaveAttribute("data-state", "ready");
-        expect(Math.abs((await following.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
+        await expect.poll(async () => {
+          const box = await following.boundingBox();
+          return box ? Math.abs(box.y - top!) : Infinity;
+        }).toBeLessThanOrEqual(1);
         expect(await compare.getByRole("img", { name: "Before: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([640, 360]);
         expect(await compare.getByRole("img", { name: "After: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([320, 360]);
       });

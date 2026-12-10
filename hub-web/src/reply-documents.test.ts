@@ -28,12 +28,12 @@ it("bounds a thousand-page PDF viewer and tells the reader how many pages are sh
 
 it("keeps images inside a Markdown preview as readable source rather than unresolved placeholders", async () => {
   const viewport = document.createElement("div"); document.body.append(viewport);
-  const source = "# Review\n\n![Evidence](artifact:art-1)\n\n![Local](cas-1/shot.png)";
+  const source = "# Review\n\n![Before evidence](artifact:art-1)\n\n![After local](cas-1/shot.png)";
   const fetch = vi.fn(async () => new Response(source)); vi.stubGlobal("fetch", fetch);
   await documentPreview(viewport, { artifact_id: "file-notes", name: "notes.md", mime: "text/markdown", size_bytes: 0, sha256: "" }, "https://machine.test/content");
   expect(viewport.querySelector(".markdown-heading")?.textContent).toBe("Review");
-  expect(viewport.textContent).toContain("![Evidence](artifact:art-1)");
-  expect(viewport.textContent).toContain("![Local](cas-1/shot.png)");
-  expect(viewport.querySelector(".markdown-image, img")).toBeNull();
+  expect(viewport.textContent).toContain("![Before evidence](artifact:art-1)");
+  expect(viewport.textContent).toContain("![After local](cas-1/shot.png)");
+  expect(viewport.querySelector(".markdown-image, .image-compare, img, button, input")).toBeNull();
   expect(fetch).toHaveBeenCalledOnce();
 });

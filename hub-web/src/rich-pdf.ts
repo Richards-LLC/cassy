@@ -27,7 +27,7 @@ export async function pdfPreview(viewport: HTMLElement, url: string, name: strin
       if (viewport.isConnected) {
         const image = viewport.ownerDocument.createElement("img");
         image.width = canvas.width; image.height = canvas.height;
-        image.alt = fullDocument ? `${name} · Page ${number} of ${pdf.numPages}` : `${name} · PDF preview, page 1 of ${pdf.numPages}. Open the file below to read all pages.`;
+        image.alt = fullDocument ? `${name} · Page ${number} of ${pdf.numPages}` : `${name} · PDF preview, page 1 of ${pdf.numPages}. Open the file below for a larger view.`;
         image.src = canvas.toDataURL("image/png");
         if (fullDocument) viewport.append(image); else viewport.replaceChildren(image);
       }

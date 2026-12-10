@@ -15,6 +15,9 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
     body.append(...renderMarkdown(document, source));
     // A document has no session image resolver: preserve the source instead
     // of leaving image placeholders that can never finish loading.
+    for (const compare of body.querySelectorAll(".image-compare")) {
+      compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
+    }
     for (const image of body.querySelectorAll<HTMLElement>(".markdown-image")) {
       image.replaceWith(document.createTextNode(image.dataset.imageSource ?? ""));
     }

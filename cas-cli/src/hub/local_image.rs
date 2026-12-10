@@ -291,6 +291,8 @@ mod tests {
             downloads.join("sibling/.git/config.md"),
             checkout.join(".cas/private.md"),
             checkout.join("nested/.git/private.md"),
+            project_artifacts.join(".cas/private.md"),
+            project_artifacts.join(".git/private.md"),
             artifacts.join("other-project/notes.md"),
             artifacts.join("notes.md"),
         ] {

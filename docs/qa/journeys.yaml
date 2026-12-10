@@ -5022,6 +5022,7 @@ journeys:
   - cas-cli/src/mcp/tools/core/task/block_hold.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/supervisor_push.rs
   - hub-web/src/composer-markup.ts
+  - hub-web/src/composer-history.ts
   - hub-web/src/supervisor-message.ts
   - hub-web/src/conversation-view.ts
   - hub-web/src/live-regions.ts

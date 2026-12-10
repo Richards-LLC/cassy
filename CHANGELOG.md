@@ -7,6 +7,46 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.89.0] - 2026-12-10
+
+### Fixed — Factory
+
+- **An agy supervisor's pane answer reaches Commander** — Was: the Commander mirror skipped agy, so a supervisor running on Antigravity answered an operator prompt in its pane and Commander showed no reply. Now: the mirror reads the agy supervisor's conversation log and mirrors the finished answer once, bound to the prompt it answers; a question typed in the pane is captured like Claude, Codex and Grok. Tool-call steps are progress and never mirror, and a `/clear` that starts a new conversation keeps mirroring.
+- **An Antigravity (agy) pane resets, auto-clears and scrolls like the others** — Was: `clear_context` refused agy panes, a long agy supervisor never reached the automatic context clear, and the mouse wheel sent nothing when agy ran full-screen (`altScreenMode: always`). Now: a reset types `/clear`, which starts a new conversation in the same agy process (measured on agy 1.5.28) and is confirmed by the new conversation naming the pane's workspace; an agy supervisor's prompt size is read from its transcript so the automatic clear applies at the configured threshold; one wheel tick sends one SGR wheel event, which agy scrolls by three lines.
+- **A Grok supervisor or worker resets and auto-clears like Claude** — Was: `clear_context` refused Grok panes, Commander's Clear did nothing for Grok, and a long Grok supervisor never reached the automatic context clear because its prompt size was not read. Now: a reset types `/clear`, which starts a new Grok session in the same process (measured on Grok 1.0.106) and is confirmed only after the reset was typed into the pane, when the pane's own Grok process lists exactly one new session whose folder did not exist before (another Grok session in the same clone, an old session listed again, or an unreadable session list cannot confirm it, and a worker whose Grok process Cassy cannot identify is refused rather than guessed); a Grok supervisor's prompt size and 256000-token window are read from its session transcript and `signals.json`, so the automatic clear applies at the configured threshold; Commander's Clear works for Grok and Agy panes. A lone Codex worker is still reset by recycling it (its in-place `/clear` leaves nothing attributable to the worker until its next turn); naming Codex workers in an `all_workers` reset now says to name each one.
+
+### Fixed — Antigravity (agy) factory
+
+- **An agy factory pane no longer prints a store warning on every hook, and its startup context names agy's own tools** — Was: agy runs hooks from `$HOME`, so each hook printed the eight-line `CAS_ROOT default` store-mismatch warning (85 times in six minutes), and the startup context queued for an agy, Grok or OpenCode supervisor told it to call `mcp__cas__task`, `mcp__cas__memory` and `mcp__cas__search`. Now: a factory agy hook treats the factory-set `CAS_ROOT` as the store and stays quiet, and the queued startup context names the supervisor's own tool prefix (`mcp_cas_` for agy).
+
+### Fixed — Epics
+
+- **A live supervisor can close an epic whose owner's session has ended** — Was: closing an epic owned by a supervisor session that had ended was refused as an owner mismatch unless the closing supervisor had claimed that session's restart handoff, so a supervisor that started earlier, or lost the claim, needed a crown update first. Now: the ended session's recorded end is proof it is gone, so the live supervisor on the same machine adopts the epic with a decision note naming the evidence; a live session under the owner's id or name still keeps it.
+
+### Fixed — Antigravity (agy)
+
+- **An agy launch keeps the model Cassy picked** — Was: Cassy passed both `--model gemini-4-neon-xhigh` and `--effort xhigh`, agy refused the override, and the session ran on agy's default model (or the bare `gemini-4-neon`, which the gateway rejects). Now: a tiered model id is passed alone, and a bare model plus an effort becomes the matching tiered id; `--effort` is sent only when no model is chosen.
+
+### Added — CLI
+
+- **`cas agy` launches a factory with Antigravity as supervisor** — Was: only `cas claude`, `cas codex` and `cas grok` had a launcher, so agy needed `cas factory --supervisor-cli=agy`. Now: `cas agy` takes every `cas factory` flag, and `--default` persists agy.
+
+### Added — Commander
+
+- **Recall previous messages** — In a supervisor conversation, use Up and Down in the message field to recall your sent messages and return to your draft. Multiline caret movement, emoji picking and menus keep their arrow keys.
+
+### Fixed — Factory spawn
+
+- **A worker spawned onto a conflicting delivery now knows how to carry it** — Was: when spawn could not replay a parked delivery onto its moved target because of a merge conflict, the worker was told "do not edit" and blocked, costing the supervisor a round trip to adopt it. Now: the worker is told to fetch, merge the delivery and the target into its branch without resetting it, push, and ask the supervisor for `rebind_branch`; the supervisor's notice says so. Other adoption refusals still block.
+
+### Fixed — Commander
+
+- **The new-version fireworks wait for the update to settle** — Was: the release show started the moment a machine first reported a newer version, while Commander was still reconnecting to the new build, so a single shell played over the churn and skipped. Now: the show starts about 30 seconds after the version is first reported, a reload inside the wait still plays it once, and it is a full show of eight shells over about six seconds.
+
+### Fixed — Cloud sync
+
+- **The project crown is freed when an agy supervisor exits** — Was: agy runs no SessionEnd hook, and the factory teardown and the MCP server's exit deleted its supervisor without telling Cloud, so the crown stayed with the exited supervisor until its 15-minute lease ran out and the next supervisor was refused every lead-only action meanwhile. Now: both deletions queue the supervisor's Cloud shutdown whatever the end reason, Cloud releases its locks, and the next live supervisor takes the crown on its next heartbeat.
+
 ## [4.88.3] - 2026-12-10
 
 ### Fixed — Fixy

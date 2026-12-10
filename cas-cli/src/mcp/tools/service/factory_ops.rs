@@ -7287,11 +7287,10 @@ impl CasService {
             ));
         }
 
-        // Codex has no verified in-place reset command. Recycle the worker in
-        // place instead of fabricating a `/clear` control message that its
-        // harness would not interpret. Mixed `all_workers` calls retain the
-        // existing fail-closed behavior below; supervisors can recycle the
-        // named Codex worker explicitly and reset Claude recipients together.
+        // Codex's `/clear` resets in place but leaves no record Cassy can
+        // attribute to a worker until its next turn (cas-c3f3), so a lone Codex
+        // worker is recycled, which Cassy can confirm. Mixed `all_workers`
+        // calls refuse their Codex recipients below.
         // cas-24f3: resolve the harness exactly as the recycle recipe does, so
         // a Codex row misrecorded as Claude is not sent down the Claude path.
         if recipients.len() == 1
@@ -7326,8 +7325,8 @@ impl CasService {
         // confirm the reset, so it must not claim one.
         struct PendingReset {
             agent: cas_types::Agent,
-            dirs: Vec<std::path::PathBuf>,
-            before: std::collections::BTreeSet<std::path::PathBuf>,
+            watch: reset::ResetWatch,
+            row: i64,
         }
         let mut pending: Vec<PendingReset> = Vec::new();
         let mut refusals: Vec<String> = Vec::new();
@@ -7342,6 +7341,15 @@ impl CasService {
                 ));
                 continue;
             }
+            if cli == cas_mux::SupervisorCli::Codex {
+                refusals.push(format!(
+                    "{}: a Codex worker is reset by recycling it, because its in-place /clear leaves \
+                     nothing Cassy can attribute to the worker until its next turn. Name it \
+                     (clear_context target={}) to recycle it.",
+                    agent.name, agent.name
+                ));
+                continue;
+            }
             let Some(clone_path) = agent.metadata.get("clone_path").cloned() else {
                 refusals.push(format!(
                     "{}: no clone_path recorded for this worker, so Cassy cannot locate its session \
@@ -7351,34 +7359,79 @@ impl CasService {
                 ));
                 continue;
             };
-            let dirs = reset::transcript_dirs_for(&clone_path);
-            if dirs.is_empty() {
-                refusals.push(format!(
-                    "{}: no Claude project directory found for {clone_path} under {}. Cassy could \
-                     not verify a reset, so it did not attempt one.",
-                    agent.name,
-                    reset::claude_config_roots()
-                        .iter()
-                        .map(|root| root.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-                continue;
-            }
-            if let Some(evidence) = reset::prompt_overflow_failure_evidence(&dirs) {
-                refusals.push(format!(
-                    "{}: refusing clear_context because the Claude harness is in a terminal prompt-overflow failure loop ({}). Use shutdown_workers + spawn_workers to recycle it; retrying /clear would add another failed prompt.",
-                    agent.name,
-                    evidence.display()
-                ));
-                continue;
-            }
-            let before = reset::snapshot_transcripts(&dirs);
-            pending.push(PendingReset {
-                agent,
-                dirs,
-                before,
-            });
+            let watch = if cli == cas_mux::SupervisorCli::Agy {
+                let Some(state) = cas_pty::agy_state_dir().filter(|state| state.join("brain").is_dir())
+                else {
+                    refusals.push(format!(
+                        "{}: no agy state directory with a brain folder found, so Cassy could not \
+                         verify a reset and did not attempt one.",
+                        agent.name
+                    ));
+                    continue;
+                };
+                reset::ResetWatch::agy(state, clone_path)
+            } else if cli == cas_mux::SupervisorCli::Grok {
+                let Some(sessions) = default_grok_sessions_dir() else {
+                    refusals.push(format!(
+                        "{}: no Grok home directory found, so Cassy could not verify a reset and \
+                         did not attempt one.",
+                        agent.name
+                    ));
+                    continue;
+                };
+                let Some(pid) = crate::cli::factory::wedged::find_worker_pid(
+                    &crate::cli::factory::wedged::RealProcessTable,
+                    &agent.name,
+                ) else {
+                    refusals.push(format!(
+                        "{}: no running Grok process found for this worker, so Cassy could not \
+                         attribute a new session to it and did not attempt a reset.",
+                        agent.name
+                    ));
+                    continue;
+                };
+                let session = agent.cc_session_id.clone().unwrap_or_default();
+                match reset::ResetWatch::grok(
+                    reset::grok_sessions_dir_for(&sessions, &clone_path),
+                    sessions.with_file_name("active_sessions.json"),
+                    pid,
+                    &session,
+                ) {
+                    Ok(watch) => watch,
+                    Err(reason) => {
+                        refusals.push(format!(
+                            "{}: {reason}, so Cassy could not verify a reset and did not attempt one.",
+                            agent.name
+                        ));
+                        continue;
+                    }
+                }
+            } else {
+                let dirs = reset::transcript_dirs_for(&clone_path);
+                if dirs.is_empty() {
+                    refusals.push(format!(
+                        "{}: no Claude project directory found for {clone_path} under {}. Cassy could \
+                         not verify a reset, so it did not attempt one.",
+                        agent.name,
+                        reset::claude_config_roots()
+                            .iter()
+                            .map(|root| root.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                    continue;
+                }
+                if let Some(evidence) = reset::prompt_overflow_failure_evidence(&dirs) {
+                    refusals.push(format!(
+                        "{}: refusing clear_context because the Claude harness is in a terminal prompt-overflow failure loop ({}). Use shutdown_workers + spawn_workers to recycle it; retrying /clear would add another failed prompt.",
+                        agent.name,
+                        evidence.display()
+                    ));
+                    continue;
+                }
+                reset::ResetWatch::claude(dirs)
+            };
+            pending.push(PendingReset { agent, watch, row: 0 });
         }
 
         if pending.is_empty() {
@@ -7391,8 +7444,8 @@ impl CasService {
             ));
         }
 
-        for item in &pending {
-            queue
+        for item in &mut pending {
+            item.row = queue
                 .enqueue_urgent_with_outcome(
                     &source,
                     &item.agent.name,
@@ -7412,7 +7465,8 @@ impl CasService {
                         ErrorCode::INTERNAL_ERROR,
                         format!("Failed to queue context reset for {}: {e}", item.agent.name),
                     )
-                })?;
+                })?
+                .id();
         }
 
         // Wait for the post-condition. Polling the filesystem is what makes the
@@ -7425,10 +7479,15 @@ impl CasService {
         // appeared, and whether Cassy could restore the registration.
         let mut lost: Vec<(String, reset::ContextResetEvidence, Result<(), String>)> = Vec::new();
         let mut outstanding: Vec<PendingReset> = pending;
-        while !outstanding.is_empty() && std::time::Instant::now() < deadline {
+        loop {
             tokio::time::sleep(reset::CONFIRMATION_POLL).await;
             outstanding.retain(|item| {
-                match reset::detect_context_reset(&item.dirs, &item.before) {
+                let injected = queue
+                    .message_delivery_report(item.row)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|report| report.delivered_at.is_some());
+                match item.watch.detect(injected) {
                     Some(evidence) => {
                         let previous = item
                             .agent
@@ -7438,7 +7497,18 @@ impl CasService {
                         // Point Cassy's transcript resolution at the live session
                         // so worker_status/worker_activity/is-wedged stop
                         // reading the pre-reset file (AC4).
-                        match record_reset_registration(agent_store.as_ref(), &item.agent, &evidence.session_id) {
+                        let registration = match &item.watch {
+                            reset::ResetWatch::Agy { state, .. } => {
+                                match cas_pty::record_agy_conversation_in(state, &previous, &evidence.session_id) {
+                                    Ok(_) => ResetRegistration::Recorded,
+                                    Err(error) => ResetRegistration::Unrecorded(error.to_string()),
+                                }
+                            }
+                            reset::ResetWatch::Claude { .. } | reset::ResetWatch::Grok { .. } => {
+                                record_reset_registration(agent_store.as_ref(), &item.agent, &evidence.session_id)
+                            }
+                        };
+                        match registration {
                             ResetRegistration::Recorded => {
                                 confirmed.push((item.agent.name.clone(), evidence, previous));
                             }
@@ -7463,6 +7533,9 @@ impl CasService {
                     None => true,
                 }
             });
+            if outstanding.is_empty() || std::time::Instant::now() >= deadline {
+                break;
+            }
         }
 
         let mut output = String::new();
@@ -7478,17 +7551,12 @@ impl CasService {
         }
         for item in &outstanding {
             output.push_str(&format!(
-                "❌ {}: reset UNCONFIRMED after {}s — no new session transcript recording a \
-                 /clear appeared under {}. The command is still queued and may yet land; verify \
-                 with worker_status, and if the worker is wedged use shutdown_workers + \
+                "❌ {}: reset UNCONFIRMED after {}s — no {}. The command is still queued and may yet \
+                 land; verify with worker_status, and if the worker is wedged use shutdown_workers + \
                  spawn_workers (same name/worktree).\n",
                 item.agent.name,
                 reset::confirmation_timeout().as_secs(),
-                item.dirs
-                    .iter()
-                    .map(|dir| dir.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                item.watch.expected(),
             ));
         }
         for (name, evidence, outcome) in &lost {
@@ -13910,7 +13978,8 @@ pub(crate) fn read_context_usage_from_tail(path: &std::path::Path) -> Option<u64
 /// Harness-aware live-context reader. Without a reported window, observed
 /// input is deliberately not classified as remaining capacity. Codex
 /// reports both the latest prompt occupancy and its actual context window in
-/// each rollout `token_count` event. Grok has no equivalent parser yet.
+/// each rollout `token_count` event. Grok rows carry the running context size;
+/// its window comes from the `signals.json` beside the transcript.
 pub(crate) fn read_context_usage_from_tail_for_cli(
     path: &std::path::Path,
     cli: cas_mux::SupervisorCli,
@@ -13921,12 +13990,20 @@ pub(crate) fn read_context_usage_from_tail_for_cli(
 
     for line in buf.lines().rev() {
         if let Ok(value) = serde_json::from_str(line)
-            && let Some(usage) = context_usage(&value, cli)
+            && let Some(mut usage) = context_usage(&value, cli)
         {
+            if cli == cas_mux::SupervisorCli::Grok {
+                usage.model_context_window = grok_context_window(path);
+            }
             return Some(usage);
         }
     }
     None
+}
+
+pub(crate) fn grok_context_window(updates: &std::path::Path) -> Option<u64> {
+    let signals = std::fs::read_to_string(updates.with_file_name("signals.json")).ok()?;
+    serde_json::from_str::<serde_json::Value>(&signals).ok()?["contextWindowTokens"].as_u64()
 }
 
 pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorCli) -> Option<ContextUsage> {
@@ -13942,6 +14019,22 @@ pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorC
             model_context_window: value
                 .pointer("/payload/info/model_context_window")
                 .and_then(|v| v.as_u64()),
+        });
+    }
+    if cli == cas_mux::SupervisorCli::Grok {
+        return Some(ContextUsage {
+            input_tokens: value.pointer("/params/_meta/totalTokens")?.as_u64()?,
+            model_context_window: None,
+        });
+    }
+    if cli == cas_mux::SupervisorCli::Agy {
+        if value["type"] != "PLANNER_RESPONSE" {
+            return None;
+        }
+        return Some(ContextUsage {
+            input_tokens: value["input_tokens"].as_u64()?
+                .saturating_add(value["cache_read_tokens"].as_u64().unwrap_or(0)),
+            model_context_window: None,
         });
     }
     if value["type"] != "assistant" || value["isApiErrorMessage"] == true {
@@ -22372,6 +22465,21 @@ effort = "high"
             context_band(usage.input_tokens, usage.model_context_window.unwrap()),
             "ok"
         );
+    }
+
+    #[test]
+    fn read_context_usage_from_grok_updates_pairs_running_total_with_signals_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let updates = dir.path().join("updates.jsonl");
+        let row = |tokens: u64| serde_json::json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk"},"_meta":{"totalTokens":tokens}}});
+        let done = serde_json::json!({"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"turn_completed"}}});
+        std::fs::write(&updates, format!("{}\n{}\n{done}\n", row(1_000), row(46_693))).unwrap();
+        let usage = read_context_usage_from_tail_for_cli(&updates, cas_mux::SupervisorCli::Grok)
+            .expect("Grok rows carry the running context total");
+        assert_eq!((usage.input_tokens, usage.model_context_window), (46_693, None));
+        std::fs::write(dir.path().join("signals.json"), r#"{"contextTokensUsed":46693,"contextWindowTokens":256000}"#).unwrap();
+        let usage = read_context_usage_from_tail_for_cli(&updates, cas_mux::SupervisorCli::Grok).unwrap();
+        assert_eq!((usage.input_tokens, usage.model_context_window), (46_693, Some(256_000)));
     }
 
     #[test]

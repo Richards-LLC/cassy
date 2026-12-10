@@ -485,11 +485,16 @@ fn scoped_deliveries(
             continue;
         }
         let owed = !reachability(base)? || (release && release_owes(root, repo, &project, &id, &anchor, since.as_deref())?);
-        if owed && rendered_paths(root, repo, &task, &anchor, target)?.is_some() {
+        if owed && rendered_paths(root, repo, &task, &anchor, target)?.is_some() && !gated_before_merge(root, repo, &id, &anchor)? {
             deliveries.push((id, anchor));
         }
     }
     Ok(deliveries)
+}
+
+fn gated_before_merge(root: &Path, repo: &Path, id: &str, anchor: &str) -> Result<bool, String> {
+    Ok(cas_store::satisfying_qa_passes(root, id).map_err(|error| error.to_string())?
+        .iter().any(|pass| commit(repo, &pass.bound_head).as_deref() == Some(anchor)))
 }
 
 pub(crate) fn admit(

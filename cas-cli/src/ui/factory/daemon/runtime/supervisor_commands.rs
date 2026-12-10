@@ -2015,6 +2015,10 @@ mod tests {
         for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
             assert_eq!(reload.mapping(cli), None);
         }
+        for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::Agy] {
+            assert_eq!(Command::Clear.mapping(cli), Some("/clear"));
+        }
+        assert_eq!(Command::Clear.mapping(cas_mux::SupervisorCli::OpenCode), None);
         assert!(native_observation(reload, "❯", "❯ /mcp reconnect cas\nSuccessfully reconnected to cas\n❯", "").is_none(), "only registry process/version evidence may confirm reload");
         assert!(native_observation(Command::Usage, "❯", "Current session\nCurrent week (all models)\nResets tomorrow", "").is_some_and(|(_, open)| open));
         assert!(native_observation(Command::Compact, "❯", "❯ /compact\n❯", "").is_none());

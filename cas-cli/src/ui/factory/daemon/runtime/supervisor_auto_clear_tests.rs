@@ -170,6 +170,65 @@ fn over_budget_wake_at_idle_boundary_hands_off_and_clears_once() {
 }
 
 #[test]
+fn agy_over_budget_turn_hands_off_and_clears_once() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut lane = Lane::new();
+    lane.agents[0].metadata.insert("supervisor_cli".into(), "agy".into());
+    lane.agents[0].metadata.remove("supervisor_account_dir");
+    crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
+    let logs = cas_pty::agy_state_dir().unwrap().join("brain/native-5f67/.system_generated/logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let steps = [
+        json!({"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":at,"content":"status?"}),
+        json!({"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":at,
+            "input_tokens":900_000,"cache_read_tokens":400_000,"output_tokens":5,"content":"Done."}),
+    ];
+    std::fs::write(logs.join("transcript.jsonl"), steps.iter().map(|step| format!("{step}\n")).collect::<String>()).unwrap();
+    lane.scan();
+    assert_eq!(lane.handoffs().len(), 1);
+    let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
+    assert_eq!(request.requester, SOURCE);
+    lane.scan();
+    assert!(!lane.restart_path().exists());
+}
+
+#[test]
+fn grok_prompt_size_over_the_clear_floor_hands_off_and_clears_once() {
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut lane = Lane::new();
+    lane.agents[0].metadata.insert("supervisor_cli".into(), "grok".into());
+    crate::store::open_agent_store(&lane.root).unwrap().update(&lane.agents[0]).unwrap();
+    let account = PathBuf::from(&lane.agents[0].metadata["supervisor_account_dir"]);
+    lane.transcript = account.join("sessions/project/native-5f67/updates.jsonl");
+    std::fs::create_dir_all(lane.transcript.parent().unwrap()).unwrap();
+    std::fs::write(lane.transcript.with_file_name("signals.json"), json!({"contextWindowTokens":256_000}).to_string()).unwrap();
+    std::fs::write(&lane.transcript, "").unwrap();
+    let append = |lane: &Lane, n: i64, total: u64| {
+        let at = chrono::Utc::now().timestamp() + n;
+        let meta = json!({"totalTokens":total,"promptId":format!("p{n}"),"turnStartMs":at * 1000});
+        let mut file = std::fs::OpenOptions::new().append(true).open(&lane.transcript).unwrap();
+        for (update, meta) in [
+            (json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"status?"}}), json!({"promptId":format!("p{n}")})),
+            (json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}), meta),
+            (json!({"sessionUpdate":"turn_completed","prompt_id":format!("p{n}"),"usage":{"inputTokens":total,"outputTokens":5}}), json!({})),
+        ] {
+            writeln!(file, "{}", json!({"timestamp":at,"method":"session/update","params":{"sessionId":"native-5f67","update":update,"_meta":meta}})).unwrap();
+        }
+    };
+    append(&lane, 1, 184_319);
+    lane.scan();
+    assert!(lane.handoffs().is_empty());
+    append(&lane, 2, 184_320);
+    lane.scan();
+    assert_eq!(lane.handoffs().len(), 1);
+    let request = crate::factory_daemon_health::take_supervisor_restart(&lane.root, SESSION, chrono::Utc::now()).unwrap();
+    assert_eq!(request.requester, SOURCE);
+    lane.scan();
+    assert!(!lane.restart_path().exists());
+}
+
+#[test]
 fn over_budget_wake_waits_for_idle_and_never_clears_mid_turn() {
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let mut lane = Lane::new();

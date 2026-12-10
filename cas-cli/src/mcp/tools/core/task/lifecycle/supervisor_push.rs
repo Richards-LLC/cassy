@@ -336,10 +336,12 @@ pub(crate) fn queue_approved_verification_close_recovery(
     if dispatch.task_id != task.id {
         return Err("close recovery dispatch belongs to another task".into());
     }
+    let held = super::merge_close::no_delivery_close_hold(&task.notes, dispatch_id);
     let eligible = match task.status {
         TaskStatus::InProgress | TaskStatus::AwaitingMerge => true,
         TaskStatus::Blocked => {
-            super::super::block_hold::blocked_only_by_verification_wait(cas_root, &task.id, dispatch_id)
+            held.is_some()
+                || super::super::block_hold::blocked_only_by_verification_wait(cas_root, &task.id, dispatch_id)
         }
         _ => false,
     };
@@ -360,11 +362,10 @@ pub(crate) fn queue_approved_verification_close_recovery(
     let head = dispatch.repository.as_ref()
         .map(|proof| format!(" Bound head: {}.", proof.head_commit))
         .unwrap_or_default();
-    let hold = super::merge_close::no_delivery_close_hold(&task.notes, dispatch_id)
-        .map(|gate| format!(" Automatic close held: {gate}"))
-        .unwrap_or_default();
+    let lead = if held.is_some() { "Approved, close stranded: " } else { "" };
+    let hold = held.map(|gate| format!(" Automatic close held: {gate}")).unwrap_or_default();
     let detail = format!(
-        "Verification approved for task {} (exact dispatch {dispatch_id}).{head}{hold} Supervisor recovery: inspect the live task and run {prefix}task action=close id={} through the ordinary gates, without supervisor_override. Resolve any independent hold first. {recovery}",
+        "{lead}Verification approved for task {} (exact dispatch {dispatch_id}).{head}{hold} Supervisor recovery: inspect the live task and run {prefix}task action=close id={} through the ordinary gates, without supervisor_override. Resolve any independent hold first. {recovery}",
         task.id, task.id,
         recovery = super::close_ops::gate_text::SUPERVISOR_CLOSE_RECOVERY,
     );

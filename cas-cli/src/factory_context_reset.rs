@@ -99,7 +99,7 @@ pub fn is_context_reset_control(prompt: &str) -> bool {
 /// `clear_context` refuse rather than pretend (GH #145 AC2).
 pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
     match cli {
-        SupervisorCli::Claude => Some("/clear"),
+        SupervisorCli::Claude | SupervisorCli::Agy => Some("/clear"),
         // No in-place reset command has been verified for these harnesses.
         // `codex` and `grok` each have their own new-conversation affordances,
         // but neither has been measured here, and an unverified guess typed
@@ -107,8 +107,6 @@ pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
         SupervisorCli::Codex | SupervisorCli::Grok => None,
         // cas-a5da owns initial OpenCode factory policy; no reset is measured.
         SupervisorCli::OpenCode => None,
-        // agy's in-place reset (`/clear`-style) has not been measured live.
-        SupervisorCli::Agy => None,
     }
 }
 
@@ -283,6 +281,115 @@ pub fn detect_context_reset(
         })
 }
 
+const AGY_DB_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+
+pub fn snapshot_agy_conversations(state: &Path) -> BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(state.join("brain")) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+fn protobuf_length_prefixed(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() + 2);
+    let mut len = text.len();
+    while len >= 0x80 {
+        bytes.push((len & 0x7f) as u8 | 0x80);
+        len >>= 7;
+    }
+    bytes.push(len as u8);
+    bytes.extend_from_slice(text.as_bytes());
+    bytes
+}
+
+fn agy_db_names_workspace(db: &Path, workspace: &str) -> bool {
+    use std::io::Read;
+
+    let needle = protobuf_length_prefixed(&format!("file://{workspace}"));
+    let mut bytes = Vec::new();
+    std::fs::File::open(db)
+        .and_then(|file| file.take(AGY_DB_SCAN_BYTES).read_to_end(&mut bytes))
+        .is_ok()
+        && bytes.windows(needle.len()).any(|window| window == needle)
+}
+
+pub fn detect_agy_reset(
+    state: &Path,
+    workspace: &str,
+    before: &BTreeSet<String>,
+) -> Option<ContextResetEvidence> {
+    snapshot_agy_conversations(state)
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .find_map(|id| {
+            let db = state.join("conversations").join(format!("{id}.db"));
+            agy_db_names_workspace(&db, workspace).then_some(ContextResetEvidence {
+                session_id: id,
+                transcript: db,
+            })
+        })
+}
+
+pub enum ResetWatch {
+    Claude {
+        dirs: Vec<PathBuf>,
+        before: BTreeSet<PathBuf>,
+    },
+    Agy {
+        state: PathBuf,
+        workspace: String,
+        before: BTreeSet<String>,
+    },
+}
+
+impl ResetWatch {
+    pub fn claude(dirs: Vec<PathBuf>) -> Self {
+        let before = snapshot_transcripts(&dirs);
+        Self::Claude { dirs, before }
+    }
+
+    pub fn agy(state: PathBuf, workspace: String) -> Self {
+        let before = snapshot_agy_conversations(&state);
+        Self::Agy {
+            state,
+            workspace,
+            before,
+        }
+    }
+
+    pub fn detect(&self) -> Option<ContextResetEvidence> {
+        match self {
+            Self::Claude { dirs, before } => detect_context_reset(dirs, before),
+            Self::Agy {
+                state,
+                workspace,
+                before,
+            } => detect_agy_reset(state, workspace, before),
+        }
+    }
+
+    pub fn expected(&self) -> String {
+        match self {
+            Self::Claude { dirs, .. } => format!(
+                "new session transcript recording a /clear appeared under {}",
+                dirs.iter()
+                    .map(|dir| dir.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::Agy {
+                state, workspace, ..
+            } => format!(
+                "new agy conversation for {workspace} appeared under {}",
+                state.join("brain").display()
+            ),
+        }
+    }
+}
+
 /// How long `clear_context` waits for the post-condition before declaring the
 /// reset unconfirmed. Overridable via `CAS_CONTEXT_RESET_TIMEOUT_SECS` (tests
 /// and impatient operators).
@@ -317,8 +424,9 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_has_a_verified_reset_command() {
+    fn only_claude_and_agy_have_a_verified_reset_command() {
         assert_eq!(context_reset_command(SupervisorCli::Claude), Some("/clear"));
+        assert_eq!(context_reset_command(SupervisorCli::Agy), Some("/clear"));
         assert_eq!(context_reset_command(SupervisorCli::Codex), None);
         assert_eq!(context_reset_command(SupervisorCli::Grok), None);
         // The refusal must name the harness and the alternative.
@@ -374,6 +482,31 @@ mod tests {
         let evidence = detect_context_reset(&dirs, &before).expect("reset must be confirmed");
         assert_eq!(evidence.transcript, expected);
         assert_eq!(evidence.session_id, "9f0d2b7e-post-clear");
+    }
+
+    #[test]
+    fn agy_reset_is_confirmed_only_by_a_new_conversation_naming_the_workspace() {
+        let state = tempfile::TempDir::new().unwrap();
+        let workspace = "/work/clone-a";
+        std::fs::create_dir_all(state.path().join("brain/old")).unwrap();
+        std::fs::create_dir_all(state.path().join("conversations")).unwrap();
+        let before = snapshot_agy_conversations(state.path());
+        assert_eq!(detect_agy_reset(state.path(), workspace, &before), None);
+
+        let start = |id: &str, cwd: &str| {
+            std::fs::create_dir_all(state.path().join("brain").join(id)).unwrap();
+            let mut db = b"\x01junk".to_vec();
+            db.extend(protobuf_length_prefixed(&format!("file://{cwd}")));
+            std::fs::write(state.path().join("conversations").join(format!("{id}.db")), db).unwrap();
+        };
+        start("other", "/work/clone-b");
+        start("longer", "/work/clone-a2");
+        assert_eq!(detect_agy_reset(state.path(), workspace, &before), None);
+
+        start("fresh", workspace);
+        let evidence = detect_agy_reset(state.path(), workspace, &before).expect("reset must be confirmed");
+        assert_eq!(evidence.session_id, "fresh");
+        assert_eq!(evidence.transcript, state.path().join("conversations/fresh.db"));
     }
 
     #[test]

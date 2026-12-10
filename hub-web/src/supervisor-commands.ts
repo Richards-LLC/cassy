@@ -39,7 +39,7 @@ export const CODEX_RELOAD_CONFIRM = "Reload Cassy? Codex reloads by restarting i
 const CODEX_CLEAR_CONFIRM = `${COMMAND_COPY.clear!.confirm} Codex also returns to its default model.`;
 
 /** What running this entry asks the operator first, in the running harness's terms. */
-function confirmText(entry: CommandEntry, harness: string | undefined): string | undefined {
+export function confirmText(entry: CommandEntry, harness: string | undefined): string | undefined {
   if (!entry.destructive) return undefined;
   if (entry.confirm) return entry.confirm;
   if (harness === "codex" && entry.id === "mcp") return CODEX_RELOAD_CONFIRM;

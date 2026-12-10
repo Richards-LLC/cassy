@@ -1,7 +1,7 @@
 import { bindEmojiComposer } from "./emoji-composer";
 import { bindComposerHistory } from "./composer-history";
 import { StatusRefresh } from "./status-refresh";
-import { SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
+import { confirmText, SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
 import { ControlsPanel, usagePillText } from "./supervisor-controls";
 import { avatarLetters, modelLabel, providerAvatarMarkup } from "./provider-mark";
 import { sessionEndSummary, syncEndedComposer, syncModelControls } from "./conversation-shell";
@@ -166,7 +166,8 @@ const pairingOperations = new PairingOperationCoordinator();
 const pairingCancellations = new PairingCancellationTracker();
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const supervisorCommands = new Map<string, SupervisorCommandSession>();
-let pendingReload: { machineId: string; session: string; birth?: string } | undefined;
+/** `asked`: the card already put this supervisor's own Reload question to the operator. */
+let pendingReload: { machineId: string; session: string; birth?: string; asked: boolean } | undefined;
 let slashCommands: { input: HTMLTextAreaElement; thread: string; palette: SlashCommands } | undefined;
 function supervisorCommandSession(machineId: string, session: string): SupervisorCommandSession {
   const key = sessionKey(machineId, session);
@@ -222,7 +223,7 @@ function supervisorCommandUnavailable(machineId: string, session: string): strin
 async function reloadCassy(row: ConversationRow): Promise<void> {
   const item = sessions.get(row.machineId)?.find(item => item.name === row.session);
   if (!item || item.ended) return;
-  pendingReload = { machineId: row.machineId, session: row.session, birth: item.started_at };
+  pendingReload = { machineId: row.machineId, session: row.session, birth: item.started_at, asked: row.reloadCommand !== undefined };
   renderConversationList();
   try {
     if (selectedMachineId !== row.machineId || selectedSession !== row.session || conversationConnection(row.machineId, row.session)?.phase !== "live") await openSession(row.machineId, row.session);
@@ -254,9 +255,19 @@ function runPendingReload(machineId: string, session: string): void {
   }
   if (conversationConnection(machineId, session)?.phase !== "live") return;
   pendingReload = undefined;
-  if (current.harness !== "claude" && current.harness !== "codex") { toast("Reload Cassy requires Claude Code or Codex."); renderConversationList(); return; }
-  // The row's Restart and reload button is the Codex confirmation (cas-8c4f).
-  void supervisorCommandSession(machineId, session).run("mcp", current.harness === "codex")
+  // The supervisor's own command list decides, as it does for the Commands menu.
+  const commands = supervisorCommandSession(machineId, session);
+  const entry = commands.entries.find(item => item.id === "mcp");
+  if (entry && !entry.available) { toast(entry.reason ?? "Reload Cassy is not available for this supervisor."); renderConversationList(); return; }
+  const asks = entry !== undefined && confirmText(entry, current.harness) !== undefined;
+  if (asks && !intent.asked) {
+    // The card could not know the question before this supervisor was opened: ask it as the Commands menu does.
+    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (input) bindSlashCommands(input);
+    commands.choose("mcp", true, "header");
+    return;
+  }
+  void commands.run("mcp", asks)
     .then(() => countUsage("supervisor.command"))
     .catch(error => { toast(String(error), { failure: true }); renderConversationList(); });
 }
@@ -5366,7 +5377,7 @@ function renderConversationList(): void {
       mcp_reload_needed: session.mcp_reload_needed,
       supervisor_build: session.supervisor_build,
       crown: projectCrown([session, { crown: bestowedCrowns.get(key) }]),
-      key, reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
+      key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
   }));
   conversationRows = rows;
   // cas-55a4: a project's live sessions on one machine sit together, most

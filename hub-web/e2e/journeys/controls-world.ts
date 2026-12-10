@@ -18,7 +18,7 @@ export function commandList(harness: string | undefined) {
   const offered = OFFERED[harness ?? ""] ?? [];
   return COMMANDS.map(([id, label]) => ({
     id, label,
-    destructive: ["clear", "exit", "finish", "standby"].includes(id) || (harness === "codex" && id === "mcp"),
+    destructive: ["clear", "exit", "finish", "standby"].includes(id) || (harness !== "claude" && id === "mcp"),
     available: offered.includes(id),
     ...(offered.includes(id) ? {} : { reason: `${label} is not available for ${HARNESS_NAME[harness ?? ""] ?? "this harness"}.` }),
   }));

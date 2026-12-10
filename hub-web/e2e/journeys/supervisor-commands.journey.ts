@@ -583,6 +583,45 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         expect(hub.sends).toHaveLength(0);
       });
     });
+    // cas-fdec: Grok and agy list Reload Cassy in the Commands menu, so the list row offers it too, asking the same question.
+    for (const harness of ["grok", "agy"] as const) {
+      test(`HUB-J27 reload Cassy from the list row of a ${harness} supervisor, asked as the Commands menu asks`, journeyPart, async ({ page, journey }) => {
+        const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness, mcp_version: "9.99.1", installed_version: "9.99.2", mcp_reload_needed: true })) };
+        const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
+        const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
+        const reload = conversationList(page).getByRole("button", { name: "Reload Cassy", exact: true });
+        const asked = () => page.getByRole("alertdialog").locator("p");
+        const cancel = () => page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true }).click();
+        let question = "";
+        await journey.stage("An unopened row offers Reload, and opening it asks the supervisor's own question", async () => {
+          await journey.open();
+          await expect(reload).toBeEnabled();
+          await expect(conversationList(page).getByText(/requires Claude Code or Codex/)).toHaveCount(0);
+          await reload.click();
+          await expect(asked()).toBeVisible();
+          question = (await asked().textContent())!;
+          expect(question).toMatch(/\S/);
+          expect(mutations()).toHaveLength(0);
+          await cancel();
+          await expect(asked()).toHaveCount(0);
+        });
+        await journey.stage("The Commands menu asks the same question", async () => {
+          await openCommands(page); await commandButton(page, "mcp").click();
+          await expect(asked()).toHaveText(question);
+          await cancel();
+        });
+        await journey.stage("Once opened, the row asks it itself and sends one confirmed reload", async () => {
+          if (phone) await page.getByRole("button", { name: "Conversations", exact: true }).click();
+          await reload.click();
+          await expect(conversationList(page).locator(".conversation-reload-receipt")).toHaveText(question);
+          expect(mutations()).toHaveLength(0);
+          await conversationList(page).getByRole("button", { name: "Restart and reload", exact: true }).click();
+          await expect.poll(() => mutations().length).toBe(1);
+          expect(mutations()[0].body).toMatchObject({ command: "mcp", confirmed: true });
+          expect(hub.sends).toHaveLength(0);
+        });
+      });
+    }
     test("HUB-J27 a ! line runs in Claude's shell mode and its output stays on a card (cas-4039)", journeyPart, async ({ page, journey }) => {
       const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const })) };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });

@@ -1310,6 +1310,11 @@ export class ConversationView {
     finish();
   }
 
+  private replyLinkPending(notificationId: number): boolean {
+    return this.pendingReplyLinks.has(notificationId) || this.history.events.some(event => event.kind === "send"
+      && event.value.replyTo === notificationId && event.value.state === "sending");
+  }
+
   private context(document: Document, turn: ThreadTurn, reply: OperatorReply, pinned = false): TurnRenderContext {
     const context: TurnRenderContext = {
       document, turn, reply, supervisor: this.speakerOf(turn.event.session), ...(this.options.project ? { spokenSupervisor: this.spokenSpeakerOf(turn.event.session).name } : {}),
@@ -1318,7 +1323,7 @@ export class ConversationView {
       respond: !this.options.respond || this.options.sessionEnd?.() || (turn.event.session !== undefined && this.history.currentSession !== undefined && turn.event.session !== this.history.currentSession) ? undefined : (reply, text) => this.respond(reply, text),
       tasks: this.options.tasks?.(),
       openTask: this.options.openTask,
-      replyLinkPending: () => this.pendingReplyLinks.has(reply.notification_id),
+      replyLinkPending: () => this.replyLinkPending(reply.notification_id),
       ...(this.options.answerSecret ? { answerSecret: (request: OperatorReply, answer: Parameters<SecretAnswerer>[1]) => this.answerSecret(request, answer) } : {}),
       ...(this.options.machine ? { machine: this.options.machine } : {}),
       pinned,
@@ -1357,7 +1362,7 @@ export class ConversationView {
     const confirming = turn.event.kind === "send" && turn.event.value.state === "sending" ? this.history.awaitsConfirmation(turn.event.value) : undefined;
     const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswered(this.history.events, reply.notification_id) : undefined;
     const linkTasks = reply && /task:/i.test(reply.message) ? this.options.tasks?.() : undefined;
-    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming, linkAnswer, linkTasks, reply && this.pendingReplyLinks.has(reply.notification_id)]);
+    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming, linkAnswer, linkTasks, reply && this.replyLinkPending(reply.notification_id)]);
   }
 
   /**

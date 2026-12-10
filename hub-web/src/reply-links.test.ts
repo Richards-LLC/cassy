@@ -48,7 +48,6 @@ describe("Cassy links in supervisor replies", () => {
     const respond = vi.fn(async (reply: OperatorReply, text: string) => {
       await submitting;
       history.submit("answer", "sup", text, 200, reply.notification_id, "sup");
-      history.acknowledge({ client_ref: "answer", notification_id: 11, target: "sup", stamped: true });
     });
     const options = { supervisor: "sup", respond, tasks: () => tasks, openTask };
     const view = mount(history, options);
@@ -63,6 +62,14 @@ describe("Cassy links in supervisor replies", () => {
     finish();
     await vi.waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ notification_id: 10 }), "Ship it & watch"));
     await vi.waitFor(() => expect(history.events.filter(event => event.kind === "send")).toHaveLength(1));
+    view.update();
+    expect(buttons().every(button => button.disabled && button.dataset.answered === "false")).toBe(true);
+    buttons()[1]!.click();
+    expect(respond).toHaveBeenCalledTimes(1);
+    history.reject("answer", "Not sent");
+    view.update();
+    expect(buttons().every(button => !button.disabled && button.dataset.answered === "false")).toBe(true);
+    history.acknowledge({ client_ref: "answer", notification_id: 11, target: "sup", stamped: true });
     view.update();
     expect(buttons().every(button => button.disabled && button.dataset.answered === "true")).toBe(true);
     tasks = [{ ...tasks[0]!, status: "awaiting_merge" }];
@@ -98,6 +105,7 @@ describe("Cassy links in supervisor replies", () => {
     for (const event of history.events) if (event.kind === "send") event.value.state = state;
     const view = mount(history, { supervisor: "sup", respond: vi.fn() });
     expect(view.element.querySelectorAll(".reply-option")).toHaveLength(3);
-    expect([...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")].every(button => button.disabled === answered && button.dataset.answered === String(answered))).toBe(true);
+    const pending = state === "sending" && replyTo === question.notification_id;
+    expect([...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")].every(button => button.disabled === (answered || pending) && button.dataset.answered === String(answered))).toBe(true);
   });
 });

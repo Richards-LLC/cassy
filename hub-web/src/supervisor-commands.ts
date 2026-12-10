@@ -1,46 +1,57 @@
 import { isComposingKey } from "./form-submit";
 import { menuList, watchMenu } from "./menu";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
+import { HARNESS_NAME, isHarness } from "./provider-mark";
+import type { CommandEntry, ModelPick } from "./supervisor-controls";
 
 /** Fixed semantic controls; the hub and daemon independently enforce this list. */
-export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp" | "shell";
-export type CommandKey = "previous" | "next" | "select" | "cancel";
+export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp" | "rewind" | "shell";
+export type CommandKey = "cancel";
 export interface CommandReceipt {
   client_ref: string;
   command: SupervisorCommand;
-  phase: "queued" | "submitted" | "observed" | "refused" | "unconfirmed" | "cancelled";
+  phase: "queued" | "submitted" | "observed" | "refused" | "rejected" | "unconfirmed" | "cancelled";
   detail: string;
   output: string;
   interactive: boolean;
 }
-const commands: { id: SupervisorCommand; label: string; effect: string; confirm?: string }[] = [
-  { id: "compact", label: "Compact", effect: "Summarize the supervisor's context" },
-  { id: "usage", label: "Usage", effect: "Read usage from the supervisor's harness" },
-  { id: "model", label: "Model", effect: "Open the harness's model chooser" },
-  { id: "mcp", label: "Reload Cassy", effect: "Load the installed Cassy build and show the version it loaded" },
-  { id: "clear", label: "Clear", effect: "Start a fresh conversation context", confirm: "Clear this supervisor's conversation context? Existing messages remain in Commander." },
-  { id: "finish", label: "Finish", effect: "Run the supervisor's Finish skill", confirm: "Run Finish? The supervisor will wrap up its work and may end this session." },
-  { id: "standby", label: "Standby", effect: "Finish, stop the workers and go quiet", confirm: "Go on standby? The supervisor will finish its wrap-up, stop its workers and go quiet. Resume brings them back." },
-  { id: "exit", label: "Exit", effect: "End the supervisor's harness", confirm: "Exit this supervisor? Its harness will end. Check its handoff before leaving." },
-];
+/** Commander's words for each command; which ones exist, and whether the CLI has them, is the daemon's list. */
+const COMMAND_COPY: Readonly<Record<string, { effect: string; confirm?: string }>> = {
+  compact: { effect: "Summarize the supervisor's context" },
+  usage: { effect: "Read the account's usage windows" },
+  model: { effect: "Pick the model and its reasoning" },
+  mcp: { effect: "Load the installed Cassy build and show the version it loaded" },
+  clear: { effect: "Start a fresh conversation context", confirm: "Clear this supervisor's conversation context? Existing messages remain in Commander." },
+  rewind: { effect: "Go back to an earlier point in the conversation", confirm: "Rewind? The harness opens its own list of earlier points; what you pick ends the conversation after it." },
+  finish: { effect: "Run the supervisor's Finish skill", confirm: "Run Finish? The supervisor will wrap up its work and may end this session." },
+  standby: { effect: "Finish, stop the workers and go quiet", confirm: "Go on standby? The supervisor will finish its wrap-up, stop its workers and go quiet. Resume brings them back." },
+  exit: { effect: "End the supervisor's harness", confirm: "Exit this supervisor? Its harness will end. Check its handoff before leaving." },
+  shell: { effect: "Type ! and a command in the message box" },
+};
 /** Typed names that mean the same semantic command. */
-const COMMAND_ALIASES: Readonly<Record<string, SupervisorCommand>> = { "reload-cassy": "mcp" };
-function commandMatches(id: SupervisorCommand, query: string): boolean {
+const COMMAND_ALIASES: Readonly<Record<string, string>> = { "reload-cassy": "mcp" };
+function commandMatches(id: string, query: string): boolean {
   return id.startsWith(query) || Object.entries(COMMAND_ALIASES).some(([alias, target]) => target === id && query.length > 0 && alias.startsWith(query));
 }
 
 /** Codex has no MCP reconnect, so its Reload Cassy restarts the supervisor (cas-8c4f). */
 export const CODEX_RELOAD_CONFIRM = "Reload Cassy? Codex reloads by restarting its supervisor on the installed build, with a fresh context. Workers keep running.";
+const CODEX_CLEAR_CONFIRM = `${COMMAND_COPY.clear!.confirm} Codex also returns to its default model.`;
 
-export function commandsForHarness(harness: string | undefined): typeof commands {
-  return harness === "claude" ? commands
-    : harness === "codex" ? commands.map(command => command.id === "mcp" ? { ...command, confirm: CODEX_RELOAD_CONFIRM } : command) : [];
+/** What running this entry asks the operator first, in the running harness's terms. */
+function confirmText(entry: CommandEntry, harness: string | undefined): string | undefined {
+  if (!entry.destructive) return undefined;
+  if (harness === "codex" && entry.id === "mcp") return CODEX_RELOAD_CONFIRM;
+  if (harness === "codex" && entry.id === "clear") return CODEX_CLEAR_CONFIRM;
+  return COMMAND_COPY[entry.id]?.confirm ?? `Run ${entry.label}?`;
 }
 interface Options {
   harness(): string | undefined;
   unavailable(): string | undefined;
   label(): string;
   session: SupervisorCommandSession;
+  /** Model and Usage open their own panel under the header control instead of typing a command. */
+  openControl(view: "model" | "usage"): void;
 }
 
 type CommandOrigin = "composer" | "header";
@@ -52,6 +63,8 @@ interface CommandIntent {
   draft?: string;
   /** The text after `!`: the one line a command carries. Never stored on a receipt. */
   input?: string;
+  /** The model, effort or speed a Model command asks for. */
+  pick?: ModelPick;
   focus?: "cancel" | "confirm";
   message?: string;
 }
@@ -171,12 +184,13 @@ export class SlashCommands {
     const anchor = intent.origin === "header" ? document.getElementById("conversation-commands") : null;
     if (anchor && anchor !== this.anchor) this.mountAtAnchor(anchor);
     this.stopWatching?.();
-    const command = commandsForHarness(this.options.harness()).find(item => item.id === intent.command);
-    if (command?.confirm && intent.phase !== "failed") {
+    const entry = this.options.session.entries.find(item => item.id === intent.command);
+    const confirm = entry && confirmText(entry, this.options.harness());
+    if (entry && confirm && intent.phase !== "failed") {
       this.panel.hidden = true; this.panel.dataset.intentPhase = intent.phase;
       (this.anchor ?? this.input).setAttribute("aria-expanded", "false");
       this.visibleAnchor()?.setAttribute("aria-expanded", "false");
-      this.showConfirmation(command, intent);
+      this.showConfirmation(entry, confirm, intent);
       return;
     }
     this.closeConfirmation();
@@ -197,7 +211,7 @@ export class SlashCommands {
     this.reconcile();
     if (this.options.session.intent) return;
     const query = !this.anchor && this.input.value.startsWith("/") ? this.input.value.slice(1).toLowerCase() : "";
-    const suggestion = this.input.value.startsWith("/") && commands.some(command => commandMatches(command.id, query));
+    const suggestion = this.input.value.startsWith("/") && Object.keys(COMMAND_COPY).some(id => commandMatches(id, query));
     this.panel.hidden = this.escaped || (!this.open && !suggestion);
     this.stopWatching?.();
     if (this.panel.hidden) return;
@@ -206,17 +220,26 @@ export class SlashCommands {
     const heading = document.createElement("strong"); heading.textContent = `Commands · ${this.options.label()}`; this.panel.append(heading);
     const unavailable = this.options.unavailable();
     if (unavailable) { this.notice(unavailable); return; }
-    const shown = commandsForHarness(this.options.harness()).filter(command => commandMatches(command.id, query));
-    if (!shown.length) this.notice(COMMAND_ALIASES[query] === "mcp" || query === "mcp"
-      ? `Reload Cassy is unavailable for ${this.options.harness() ?? "unknown"}. It requires Claude Code or Codex.`
-      : "No supported command. Choose a listed command without arguments.");
+    const entries = this.options.session.entries;
+    const harness = this.options.harness();
+    if (!entries.length) { this.notice("This supervisor did not send its command list. Restart its session on the installed build."); return; }
+    if (!entries.some(entry => entry.available)) {
+      this.notice(`Commander has not measured ${isHarness(harness) ? HARNESS_NAME[harness] : "this harness"}'s commands yet, so it offers none here.`);
+      return;
+    }
+    const shown = entries.filter(entry => commandMatches(entry.id, query));
+    if (!shown.length) this.notice("No supported command. Choose a listed command without arguments.");
     this.items.replaceChildren();
     if (shown.length) this.panel.append(this.items);
-    for (const command of shown) {
-      const button = document.createElement("button"); button.type = "button"; button.dataset.supervisorCommand = command.id;
-      const name = document.createElement("span"); name.textContent = `/${command.id} · ${command.label}`;
-      const effect = document.createElement("small"); effect.textContent = command.effect;
-      button.append(name, effect); button.onclick = () => this.choose(command); this.items.append(button);
+    for (const entry of shown) {
+      const button = document.createElement("button"); button.type = "button"; button.dataset.supervisorCommand = entry.id;
+      const name = document.createElement("span"); name.textContent = `/${entry.id} · ${entry.label}`;
+      const effect = document.createElement("small");
+      effect.textContent = entry.available ? COMMAND_COPY[entry.id]?.effect ?? "" : `Unavailable${entry.reason ? ` · ${entry.reason}` : ""}`;
+      button.append(name, effect);
+      if (!entry.available) button.setAttribute("aria-disabled", "true");
+      button.onclick = () => { if (entry.available) this.choose(entry); };
+      this.items.append(button);
     }
     this.navigation.refresh();
   }
@@ -228,15 +251,15 @@ export class SlashCommands {
     const trimmed = this.input.value.trim();
     const text = trimmed === "/mcp" || trimmed === "/reload-cassy" ? trimmed : this.input.value;
     const token = text.split(/\s/, 1)[0];
-    const command = commands.find(item => `/${item.id}` === token || (token.startsWith("/") && COMMAND_ALIASES[token.slice(1)] === item.id));
-    if (!command) return false;
+    const id = token.startsWith("/") ? COMMAND_ALIASES[token.slice(1)] ?? token.slice(1) : undefined;
+    if (!id || !(id in COMMAND_COPY) || id === "shell") return false;
     const intent = this.options.session.intent;
     if (intent && intent.phase !== "failed") return true;
     if (intent) this.close();
     this.mountAtComposer(); this.escaped = false; this.open = true; this.sync();
     if (this.options.unavailable()) return true;
-    const supported = commandsForHarness(this.options.harness()).find(item => item.id === command.id);
-    if (text.trimEnd() === token && supported) this.choose(supported);
+    const entry = this.options.session.entries.find(item => item.id === id);
+    if (text.trimEnd() === token && entry?.available) this.choose(entry);
     return true;
   }
   /** `! <command>` runs in the harness's own shell mode, as typed at the pane (cas-4039). */
@@ -248,11 +271,11 @@ export class SlashCommands {
     if (this.options.unavailable()) return true;
     const line = this.input.value.slice(1).trim();
     const harness = this.options.harness();
-    const refusal = harness !== "claude" ? `A ! command needs Claude Code's shell mode. This supervisor runs ${harness ?? "an unknown harness"}.`
+    const refusal = !this.options.session.entries.some(entry => entry.id === "shell" && entry.available) ? `A ! command needs Claude Code's shell mode. This supervisor runs ${harness ?? "an unknown harness"}.`
       : !line ? "Type a command after the !."
       : /[\r\n]/.test(line) ? "A ! command is one line." : undefined;
     if (refusal) { this.panel.replaceChildren(); this.notice(refusal); return true; }
-    this.options.session.choose("shell", false, "composer", this.input.value, line);
+    this.options.session.choose("shell", false, "composer", { draft: this.input.value, input: line });
     return true;
   }
   private watch(): void {
@@ -262,21 +285,32 @@ export class SlashCommands {
   private notice(text: string): void {
     const notice = document.createElement("p"); notice.setAttribute("role", "status"); notice.textContent = text; this.panel.append(notice);
   }
-  private choose(command: typeof commands[number]): void {
+  private choose(entry: CommandEntry): void {
     const unavailable = this.options.unavailable();
     if (unavailable) { this.panel.replaceChildren(); this.notice(unavailable); return; }
+    if (entry.id === "model" || entry.id === "usage") {
+      this.close();
+      if (this.input.value.trim().startsWith("/")) { this.input.value = ""; this.input.dispatchEvent(new Event("input", { bubbles: true })); }
+      this.options.openControl(entry.id);
+      return;
+    }
+    if (entry.id === "shell") {
+      this.close();
+      this.input.value = "! "; this.input.dispatchEvent(new Event("input", { bubbles: true })); this.input.focus();
+      return;
+    }
     const original = this.input.value.trim();
-    const draft = !this.anchor && original.startsWith("/") && commandMatches(command.id, original.slice(1)) ? this.input.value : undefined;
-    this.options.session.choose(command.id, !!command.confirm, this.anchor ? "header" : "composer", draft);
+    const draft = !this.anchor && original.startsWith("/") && commandMatches(entry.id, original.slice(1)) ? this.input.value : undefined;
+    this.options.session.choose(entry.id as SupervisorCommand, !!confirmText(entry, this.options.harness()), this.anchor ? "header" : "composer", { draft });
   }
   /** Open the confirmation, or update it in place: it never closes and reopens between phases. */
-  private showConfirmation(command: typeof commands[number], intent: CommandIntent): void {
+  private showConfirmation(command: CommandEntry, question: string, intent: CommandIntent): void {
     const sending = intent.phase === "sending";
     if (this.confirmation) { for (const button of this.confirmation.buttons) button.disabled = sending; return; }
     const dialog = document.createElement("dialog"); dialog.className = "supervisor-command-confirmation"; dialog.setAttribute("role", "alertdialog");
     const subject = document.createElement("h2"); subject.textContent = this.options.label();
     subject.id = `${this.panel.id}-subject`; dialog.setAttribute("aria-labelledby", subject.id);
-    const consequence = document.createElement("p"); consequence.textContent = command.confirm ?? null;
+    const consequence = document.createElement("p"); consequence.textContent = question;
     consequence.id = `${this.panel.id}-consequence`; dialog.setAttribute("aria-describedby", consequence.id);
     // cas-c009: content-width actions, Cancel first and the command last.
     const actions = document.createElement("div"); actions.className = "supervisor-command-actions";
@@ -320,10 +354,12 @@ function canCloseUnconfirmedUsage(receipt: CommandReceipt): boolean {
   return receipt.command === "usage" && receipt.phase === "unconfirmed";
 }
 
+const PHASE_TITLE: Readonly<Record<CommandReceipt["phase"], string>> = { queued: "Queued", submitted: "Requested", observed: "Observed", refused: "Not sent", rejected: "Not changed", unconfirmed: "Unconfirmed", cancelled: "Cancelled" };
+
 export function commandReceiptNode(receipt: CommandReceipt, step?: (key: CommandKey) => void, dismiss?: () => void): HTMLElement {
   const row = document.createElement("article"); row.className = "supervisor-command-receipt"; row.dataset.phase = receipt.phase;
   if (!receipt.interactive && !receipt.output && !canCloseUnconfirmedUsage(receipt)) row.classList.add("command-status");
-  const title = document.createElement("strong"); title.textContent = `${receipt.command === "shell" ? "! command" : `/${receipt.command}`} · ${{ queued: "Queued", submitted: "Requested", observed: "Observed", refused: "Not sent", unconfirmed: "Unconfirmed", cancelled: "Cancelled" }[receipt.phase]}`;
+  const title = document.createElement("strong"); title.textContent = `${receipt.command === "shell" ? "! command" : `/${receipt.command}`} · ${PHASE_TITLE[receipt.phase]}`;
   const detail = document.createElement("p"); detail.textContent = receipt.detail;
   row.append(title, detail);
   if (receipt.command === "mcp" && (receipt.phase === "queued" || receipt.phase === "submitted")) title.prepend(reloadWaitNode(row.ownerDocument));
@@ -333,12 +369,9 @@ export function commandReceiptNode(receipt: CommandReceipt, step?: (key: Command
     details.open = receipt.command === "shell"; details.append(summary, output); row.append(details);
   }
   if ((receipt.interactive || canCloseUnconfirmedUsage(receipt)) && step) {
-    const actions = receipt.command === "model" ? ["previous", "next", "select", "cancel"] as const : ["cancel"] as const;
-    for (const key of actions) {
-      const button = document.createElement("button"); button.type = "button";
-      button.textContent = ({ previous: "Previous", next: "Next", select: "Choose", cancel: "Close chooser" })[key];
-      button.onclick = () => step(key); row.append(button);
-    }
+    const button = document.createElement("button"); button.type = "button";
+    button.textContent = "Close chooser";
+    button.onclick = () => step("cancel"); row.append(button);
   }
   if (dismiss) {
     const button = document.createElement("button"); button.type = "button";
@@ -411,9 +444,9 @@ export class SupervisorCommandSession {
     if (this.currentIntent && this.currentIntent.birth !== this.options.birth?.()) this.currentIntent = undefined;
     return this.currentIntent;
   }
-  choose(command: SupervisorCommand, needsConfirmation: boolean, origin: CommandOrigin, draft?: string, input?: string): void {
+  choose(command: SupervisorCommand, needsConfirmation: boolean, origin: CommandOrigin, extra: { draft?: string; input?: string; pick?: ModelPick } = {}): void {
     if (this.intent) return;
-    const intent: CommandIntent = { birth: this.options.birth?.(), origin, command, draft, input, phase: "confirming" };
+    const intent: CommandIntent = { birth: this.options.birth?.(), origin, command, ...extra, phase: "confirming" };
     this.currentIntent = intent;
     if (needsConfirmation) this.options.changed();
     else void this.sendIntent(intent, false);
@@ -465,6 +498,8 @@ export class SupervisorCommandSession {
     this.dismissed.add(ref); this.options.changed();
   }
   supported = false;
+  /** The commands this supervisor's CLI takes, from its Welcome frame; empty before one arrives. */
+  entries: readonly CommandEntry[] = [];
   private readonly polls = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly endedCommands = new Map<string, string>();
   /** A queued receipt can predate typing. Retain that uncertainty through
@@ -496,10 +531,11 @@ export class SupervisorCommandSession {
     const changed = this.options.unavailable(); if (changed) throw new Error(changed);
     const ref = `cmd-${crypto.randomUUID()}`;
     this.receipts.set(ref, { client_ref: ref, command, phase: "submitted", detail: "Command requested; harness execution is not confirmed yet.", output: "", interactive: false });
-    if (!this.options.send({ SupervisorCommand: { client_ref: ref, command, confirmed, ...(command === "shell" ? { input: intent?.input } : {}) } })) {
+    if (!this.options.send({ SupervisorCommand: { client_ref: ref, command, confirmed, ...(command === "shell" ? { input: intent?.input } : {}), ...(command === "model" && intent?.pick ? { model: intent.pick } : {}) } })) {
       this.receipts.delete(ref); throw new Error("The command was not sent. Try again once connected.");
     }
     this.clearRefusals(command, false);
+    for (const [other, card] of this.receipts) if (card.command === command && card.phase === "rejected") this.receipts.delete(other);
     if (command === "exit") this.exitSentAt.set(ref, Date.now());
     this.options.changed(); this.poll(ref);
   }
@@ -572,7 +608,7 @@ export class SupervisorCommandSession {
       // outcome, including when it advanced before the cancellation arrived.
       receipt.detail = detail; this.poll(ref); this.options.changed(); return true;
     }
-    if (receipt.phase === "observed" || receipt.phase === "refused" || receipt.phase === "cancelled") return true;
+    if (receipt.phase === "observed" || receipt.phase === "refused" || receipt.phase === "rejected" || receipt.phase === "cancelled") return true;
     // cas-6b21: a status read that met a reconnecting daemon link says nothing
     // about a command the daemon already holds (a Codex reload restarts the
     // supervisor meanwhile). Keep its own status and keep reading.
@@ -604,12 +640,12 @@ export class SupervisorCommandSession {
   }
   async step(ref: string, key: CommandKey): Promise<void> {
     const receipt = this.receipts.get(ref);
-    if (!receipt || (!receipt.interactive && !(canCloseUnconfirmedUsage(receipt) && key === "cancel"))) return;
+    if (!receipt || (!receipt.interactive && !canCloseUnconfirmedUsage(receipt))) return;
     const reason = this.options.unavailable(); if (reason) throw new Error(reason);
     await this.options.control();
     const changed = this.options.unavailable(); if (changed) throw new Error(changed);
-    if (!this.options.send({ SupervisorCommandStep: { client_ref: ref, key } })) throw new Error("The selection was not sent. Check the connection.");
-    receipt.phase = "submitted"; receipt.interactive = false; receipt.detail = "Selection requested; awaiting the harness's response.";
+    if (!this.options.send({ SupervisorCommandStep: { client_ref: ref, key } })) throw new Error("Closing the chooser was not sent. Check the connection.");
+    receipt.phase = "submitted"; receipt.interactive = false; receipt.detail = "Closing requested; awaiting the harness's response.";
     this.options.changed(); this.poll(ref);
   }
   private stopPoll(ref: string): void { clearTimeout(this.polls.get(ref)); this.polls.delete(ref); }

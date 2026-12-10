@@ -38,6 +38,7 @@ import { sessionRunning, sessionStopped, sessionsPath } from "./worker-visibilit
 import { dormantRevealed } from "./dormant-visibility";
 import type { PaneBootstrap, ScrollbackPage } from "./raw-output";
 import { workEventDetail, workEventSupport, workEventsPage, type WorkEventDetail, type WorkEventsPage, type WorkEventSupport } from "./work-events";
+import { commandEntries } from "./supervisor-controls";
 
 export type ConnectionState = ConnectionSnapshot;
 
@@ -88,7 +89,7 @@ export function messageRejection(error: unknown, envelope?: Record<string, unkno
 }
 
 export interface HubCallbacks {
-  onSupervisorCommandSupport?(session: string, supported: boolean): void;
+  onSupervisorCommandSupport?(session: string, supported: boolean, entries: import("./supervisor-controls").CommandEntry[]): void;
   onSupervisorCommandReceipt?(session: string, receipt: CommandReceipt): void;
   onState(state: ConnectionState): void;
   onAttachState?(session: string, state: AttachSnapshot): void;
@@ -1055,6 +1056,11 @@ export class HubConnectionSupervisor {
   /** The session project's friction ledger per release, for Commander's Quality sheet (cas-3dd7). */
   async quality(session: string): Promise<import("./quality-model").QualityReport> {
     return this.request("GET", `/v1/sessions/${encodeURIComponent(session)}/quality`);
+  }
+
+  /** The models this supervisor's harness offers and the one it runs, for the Model picker. */
+  async sessionModels(session: string): Promise<import("./supervisor-controls").SessionModels> {
+    return this.request("GET", `/v1/sessions/${encodeURIComponent(session)}/models`);
   }
 
   /** A command's retained outcome after its daemon is gone (cas-b521). */
@@ -2319,7 +2325,7 @@ export class HubConnectionSupervisor {
     if (message.Welcome) {
       // Before the attach turns live: its listeners read what the daemon offers.
       this.workEventSupport.set(session, workEventSupport(message.Welcome.capabilities));
-      this.callbacks.onSupervisorCommandSupport?.(session, Array.isArray(message.Welcome.capabilities) && message.Welcome.capabilities.includes("supervisor_commands"));
+      this.callbacks.onSupervisorCommandSupport?.(session, Array.isArray(message.Welcome.capabilities) && message.Welcome.capabilities.includes("supervisor_commands"), commandEntries(message.Welcome.supervisor_commands));
       const socket = this.sockets.get(session);
       if (socket) {
         this.readySockets.add(socket);

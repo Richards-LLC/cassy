@@ -2,6 +2,7 @@ import { bindEmojiComposer } from "./emoji-composer";
 import { bindComposerHistory } from "./composer-history";
 import { StatusRefresh } from "./status-refresh";
 import { SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
+import { ControlsPanel, usagePillText } from "./supervisor-controls";
 import { avatarLetters, providerAvatarMarkup } from "./provider-mark";
 import { sessionEndSummary, syncEndedComposer } from "./conversation-shell";
 import { openInstallationInventory } from "./installation-inventory";
@@ -46,7 +47,7 @@ import { clearTransientAttachmentNotes, installAttachmentSheet, isVisualPage, re
 import { inlineAttachment, retryAttachmentPreviews } from "./rich-attachment";
 import { sentAttachments } from "./sent-attachments";
 import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
-import { focusConversationAction, applyActionAvailability, arrangeConversationShell, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
+import { focusConversationAction, applyActionAvailability, arrangeConversationShell, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
 import { clockLabel } from "./thread-model";
 import { syncContextRail, waitingOnOperator } from "./context-rail";
 import { applyScheme, colourwayPreference, COLOURWAYS, markAppearanceCommands, schemePreference, setScheme, type Colourway, type SchemePreference } from "./scheme";
@@ -259,6 +260,54 @@ function runPendingReload(machineId: string, session: string): void {
     .then(() => countUsage("supervisor.command"))
     .catch(error => { toast(String(error), { failure: true }); renderConversationList(); });
 }
+function selectedSupervisorSession(): HubSession | undefined {
+  return selectedMachineId && selectedSession ? sessions.get(selectedMachineId)?.find(item => item.name === selectedSession) : undefined;
+}
+/** Which header controls this supervisor's harness has measured, from the command list its daemon sent. */
+function supervisorControlState(machineId: string, session: string, item: HubSession | undefined): ConversationShellModel["controls"] {
+  const entries = supervisorCommands.get(sessionKey(machineId, session))?.entries ?? [];
+  if (!entries.some(entry => entry.available)) return undefined;
+  return { model: entries.some(entry => entry.id === "model" && entry.available), usage: true, usageText: usagePillText(item?.usage) };
+}
+const controlsPanel = new ControlsPanel({
+  harness: () => selectedSupervisorSession()?.harness,
+  models: async () => {
+    const machineId = selectedMachineId; const session = selectedSession;
+    const connection = machineId && session ? connections.get(machineId) : undefined;
+    if (!connection || !session) throw new Error("Open a conversation to read its models.");
+    return connection.sessionModels(session);
+  },
+  usage: () => selectedSupervisorSession()?.usage,
+  unavailable: () => selectedMachineId && selectedSession ? supervisorCommandUnavailable(selectedMachineId, selectedSession) : "Open a conversation to pick a model.",
+  sheet: phoneLayout,
+  pick: pick => {
+    const machineId = selectedMachineId; const session = selectedSession;
+    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (!machineId || !session || !input) return;
+    bindSlashCommands(input);
+    controlsPanel.close();
+    supervisorCommandSession(machineId, session).choose("model", false, "header", { pick });
+  },
+  readFromHarness: () => {
+    const machineId = selectedMachineId; const session = selectedSession;
+    const commands = machineId && session ? supervisorCommands.get(sessionKey(machineId, session)) : undefined;
+    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (!machineId || !session || !commands || !input || selectedSupervisorSession()?.harness !== "grok" || !commands.entries.some(entry => entry.id === "usage" && entry.available)) return undefined;
+    return () => { bindSlashCommands(input); commands.choose("usage", false, "header"); };
+  },
+  refreshUsage: () => { if (selectedMachineId) void connections.get(selectedMachineId)?.refreshSessions(); },
+});
+/** The pills' and phone rows' usage words change with every catalog read; redraw them and any open card without rebuilding the shell. */
+function syncControls(): void {
+  const text = usagePillText(selectedSupervisorSession()?.usage);
+  for (const [id, part] of [["conversation-usage-pill", ".pill-text"], ["conversation-usage-row", ".control-value"]] as const) {
+    const control = document.getElementById(id);
+    if (!control) continue;
+    control.querySelector(part)!.textContent = text;
+    control.setAttribute("aria-label", `Usage: ${text}`);
+  }
+  controlsPanel.reconcile();
+}
 function bindSlashCommands(input: HTMLTextAreaElement): void {
   const machineId = selectedMachineId; const session = selectedSession;
   if (!machineId || !session) return;
@@ -270,6 +319,7 @@ function bindSlashCommands(input: HTMLTextAreaElement): void {
     unavailable: () => supervisorCommandUnavailable(machineId, session),
     label: () => supervisorPhrase(machineId, session),
     session: supervisorCommandSession(machineId, session),
+    openControl: view => controlsPanel.show(view),
   });
   slashCommands = { input, thread, palette };
 }
@@ -1275,7 +1325,13 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       }
       updateConversationViews(); renderConversationList();
     },
-    onSupervisorCommandSupport: (session, supported) => { supervisorCommandSession(machine.id, session).supported = supported; slashCommands?.palette.sync(); },
+    onSupervisorCommandSupport: (session, supported, entries) => {
+      const commands = supervisorCommandSession(machine.id, session);
+      const changed = JSON.stringify(commands.entries) !== JSON.stringify(entries);
+      commands.supported = supported; commands.entries = entries;
+      slashCommands?.palette.sync();
+      if (changed && selectedMachineId === machine.id && selectedSession === session) render();
+    },
     onSupervisorCommandReceipt: (session, receipt) => {
       const commands = supervisorCommandSession(machine.id, session);
       const requested = commands.receipts.get(receipt.client_ref)?.command;
@@ -4858,7 +4914,8 @@ function render(captureDraft = true, stoppedSelection = false): void {
     commandPaletteOpen,
     pairingView,
   };
-  const signatureTail = JSON.stringify([selectedHubSession?.project_dir, selectedHubSession?.harness, selectedHubSession?.model, selectedHubSession?.effort, infoItems.length > 0, launchAvailability()]);
+  const controls = selected && selectedSession ? supervisorControlState(selected.id, selectedSession, selectedHubSession) : undefined;
+  const signatureTail = JSON.stringify([selectedHubSession?.project_dir, selectedHubSession?.harness, selectedHubSession?.model, selectedHubSession?.effort, infoItems.length > 0, launchAvailability(), controls?.model, controls?.usage]);
   const signature = shellSignature(signatureParts) + signatureTail;
   const active = document.activeElement;
   // Focus anywhere inside the open palette counts as composing too: a rebuild
@@ -4876,6 +4933,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
   const confirming = commandSession?.intent?.phase === "confirming";
   if (decision !== "shell" || (!stoppedSelection && confirming && deferredRender.deferDuringGesture())) {
     slashCommands?.palette.reconcile();
+    syncControls();
     // A deferred rebuild is owed to a structural change that arrived while the
     // operator was mid-sentence; it runs the moment the field is left.
     if (decision === "defer") deferredRender.defer();
@@ -4939,7 +4997,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
   // Only what the conversation shell shows is built (cas-0546): the thread's
   // grid, the composer, the session's status and its own attention.
   const regions = selectedSession ? conversationRegions(preservedGrid, selectedThreadKey, supervisor) : {};
-  app.querySelector("#conversation-shell-anchor")!.replaceWith(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
+  app.querySelector("#conversation-shell-anchor")!.replaceWith(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
   if (preservedAttention) document.querySelector<HTMLElement>("#attention-panel")?.replaceWith(preservedAttention);
   // A toast raised before the shell changed (a conversation opening while
   // "connected" is up) follows the new layout rather than covering a heading.
@@ -4977,6 +5035,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
     if (restored?.closest("#conversation-more, #conversation-more-menu")) restored.focus({ preventScroll: true });
   }
   slashCommands?.palette.reconcile();
+  syncControls();
   if (attentionFocus?.isConnected && document.activeElement === document.body) attentionFocus.focus({ preventScroll: true });
   // After the regions, not before: a control can be hidden in fresh shell
   // markup until its region shows it (the phone Attention badge, cas-a5c6),
@@ -6410,6 +6469,11 @@ function bindEvents(): void {
     }, { capture: true });
   }
   if (commands) menuButton(commands, false, showCommands);
+  for (const view of ["model", "usage"] as const) {
+    for (const control of document.querySelectorAll<HTMLElement>(`#conversation-${view}-pill, #conversation-${view}-row`)) {
+      menuButton(control, false, (enter, forceOpen) => controlsPanel.toggle(view, enter, forceOpen), "dialog");
+    }
+  }
   const interrupt = document.querySelector<HTMLButtonElement>("#conversation-interrupt");
   if (interrupt) interrupt.onclick = () => { void interruptSupervisor(); };
   const rawOutputToggle = document.querySelector<HTMLButtonElement>("#conversation-raw-output");

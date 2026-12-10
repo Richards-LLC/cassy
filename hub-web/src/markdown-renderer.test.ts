@@ -334,6 +334,31 @@ it("renders unified diff lines literally and collapses long changes", async () =
   expect(root.querySelector("script")).toBeNull(); root.remove();
 });
 
+it("pairs only consecutive Before/After image alt text, including admitted file-card paths", () => {
+  for (const [source, count] of [
+    ["![Before desktop](artifact:art-before)\n\n![aFtEr desktop](artifact:art-after)", 1],
+    ["See ![BEFORE](cas-d7e6/before.png) ![After](cas-d7e6/after.png)", 1],
+    ["See ![Before](artifact:art-before)\n\n![After](artifact:art-after) caption", 1],
+    ["> [!NOTE]\n> ![Before](artifact:art-before)\n>\n> ![After](artifact:art-after)", 1],
+    ["![Before](/repo/before.png)\n![After](/repo/after.png)", 1],
+    ["![Before](artifact:art-before)\n\nIntervening explanation\n\n![After](artifact:art-after)", 0],
+    ["![Before](artifact:art-before) intervening text ![After](artifact:art-after)", 0],
+    ["- ![Before](artifact:art-before)\n- ![After](artifact:art-after)", 0],
+    ["![After](artifact:art-after) ![Before](artifact:art-before)", 0],
+    ["![Before](artifact:art-before) ![Desktop](artifact:art-after)", 0],
+    ["![Before](artifact:art-before)", 0],
+    ["![Before](https://example.com/before.png) ![After](artifact:art-after)", 0],
+    ["~~~md\n![Before](artifact:art-before) ![After](artifact:art-after)\n~~~", 0],
+  ] as const) {
+    const root = document.createElement("div"); root.append(...renderMarkdown(document, source));
+    expect(root.querySelectorAll(".image-compare"), source).toHaveLength(count);
+    if (count) expect(root.querySelectorAll(".image-compare .markdown-image")).toHaveLength(2);
+    if (source.includes("/repo/")) expect([...root.querySelectorAll<HTMLElement>(".markdown-image")].map(node => node.dataset.imageRef)).toEqual([
+      `file-${btoa("/repo/before.png").replace(/=+$/, "")}`, `file-${btoa("/repo/after.png").replace(/=+$/, "")}`,
+    ]);
+  }
+});
+
 it("renders only artifact and artifacts-directory images, and falls back to the reply's text when the machine refuses (cas-85bfb)", async () => {
   const { hydrateReplyImages } = await import("./reply-images");
   const lines = ["![After](artifact:art-1)", "![Phone](cas-1/after/phone.png)", "![Remote](https://example.com/x.png)", "![Data](data:image/png;base64,AA)", "![Script](javascript:alert(1))", "![Text](notes.txt)", "![Refused](/etc/shadow.png)"];
@@ -353,6 +378,13 @@ it("renders only artifact and artifacts-directory images, and falls back to the 
   expect(root.textContent).toContain("![Refused](/etc/shadow.png)");
   expect(root.textContent).toContain("![Phone](cas-1/after/phone.png)");
   expect(plainTextMarkdown("Ready.\n\n![Desktop after](cas-1/after/desktop.png)")).toBe("Ready. Desktop after");
+  const pair = document.createElement("div");
+  pair.append(...renderMarkdown(document, "![Before](artifact:art-1)\n\n![After](cas-1/refused.png)"));
+  expect(pair.querySelectorAll(".image-compare")).toHaveLength(1);
+  hydrateReplyImages([pair], resolve);
+  await vi.waitFor(() => expect(pair.querySelector(".image-compare")).toBeNull());
+  expect(pair.querySelectorAll(".markdown-image")).toHaveLength(1);
+  expect(pair.textContent).toBe("![After](cas-1/refused.png)");
 });
 
 it("upgrades admitted bare, code and link paths while preserving refused markup and fenced source", async () => {

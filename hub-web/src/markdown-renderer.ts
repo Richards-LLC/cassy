@@ -6,7 +6,7 @@ import { appendEmojiText } from "./emoji-text";
  * innerHTML, which keeps tags, entities, and unsupported link schemes literal.
  */
 import { createCodeFrame } from "./code-frame";
-import { bareFilePathAt, filePlaceholder, imagePlaceholder, imageReference } from "./reply-images";
+import { bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference, pairReplyImages } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
 
 interface ListMarker {
@@ -175,7 +175,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         const text = source.slice(index, urlEnd + 1);
         const reference = imageReference(source.slice(labelEnd + 2, urlEnd));
         flush(index);
-        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text) : document.createTextNode(text));
+        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text, fileReference(source.slice(labelEnd + 2, urlEnd))) : document.createTextNode(text));
         index = urlEnd + 1;
         plainStart = index;
         continue;
@@ -343,7 +343,7 @@ function renderList(document: Document, lines: string[], start: number, baseInde
 
 /** Render the supported reply subset as safe DOM nodes. */
 export function renderMarkdown(document: Document, source: string): HTMLElement[] {
-  return renderBlocks(document, source, true);
+  return pairReplyImages(renderBlocks(document, source, true));
 }
 
 function renderBlocks(document: Document, source: string, allowCallouts: boolean): HTMLElement[] {

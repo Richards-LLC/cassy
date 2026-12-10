@@ -10,6 +10,7 @@
  */
 import type { ArtifactViewResult } from "./artifact-open";
 import type { ArtifactRef } from "./types";
+import { imageCompare } from "./image-compare";
 
 const IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -35,9 +36,10 @@ export function imageReference(url: string): string | undefined {
  * Every reply image is created here, and its `.markdown-image` class reserves the
  * box, so the thread below never moves when the bytes arrive.
  */
-export function imagePlaceholder(document: Document, alt: string, reference: string, source: string): HTMLElement {
+export function imagePlaceholder(document: Document, alt: string, reference: string, source: string, compareReference?: string): HTMLElement {
   const button = document.createElement("button");
   button.type = "button"; button.className = "markdown-image"; button.dataset.imageRef = reference; button.dataset.imageSource = source;
+  if (compareReference) button.dataset.compareRef = compareReference;
   button.setAttribute("aria-label", alt ? `${alt}. Enlarge image` : "Enlarge image");
   const image = document.createElement("img");
   image.alt = alt; image.setAttribute("loading", "lazy"); image.setAttribute("decoding", "async"); image.referrerPolicy = "no-referrer"; image.draggable = false;
@@ -45,10 +47,37 @@ export function imagePlaceholder(document: Document, alt: string, reference: str
   return button;
 }
 
+/** Only whitespace may separate a Before image from its After image. */
+export function pairReplyImages(nodes: HTMLElement[]): HTMLElement[] {
+  const document = nodes[0]?.ownerDocument;
+  if (!document) return nodes;
+  const fragment = document.createDocumentFragment(); fragment.append(...nodes);
+  const images = [...fragment.querySelectorAll<HTMLElement>(".markdown-image")];
+  for (let index = 0; index + 1 < images.length; index++) {
+    const before = images[index]!, after = images[index + 1]!;
+    if (!/^before/i.test(before.querySelector("img")!.alt) || !/^after/i.test(after.querySelector("img")!.alt)) continue;
+    const gap = document.createRange(); gap.setStartAfter(before); gap.setEndBefore(after);
+    const between = gap.cloneContents();
+    // A blank line may cross paragraphs, but never prose, code or list boundaries.
+    if (between.textContent?.trim() || [...between.querySelectorAll("*")].some(node => node.tagName !== "P")) continue;
+    const oldParent = after.parentElement!;
+    const marker = document.createTextNode(""); before.before(marker);
+    for (const image of [before, after]) if (image.dataset.compareRef) image.dataset.imageRef = image.dataset.compareRef;
+    marker.replaceWith(imageCompare(before, after));
+    if (oldParent.tagName === "P" && !oldParent.children.length && !oldParent.textContent?.trim()) oldParent.remove();
+    index++;
+  }
+  return [...fragment.children] as HTMLElement[];
+}
+
 /** Point each placeholder at its machine-issued URL; a refusal becomes the reply's own text. */
 export function hydrateReplyImages(nodes: readonly HTMLElement[], resolve: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
   const buttons = nodes.flatMap(node => [...(node.matches(".markdown-image") ? [node] : []), ...node.querySelectorAll<HTMLButtonElement>(".markdown-image")]);
-  const asText = (button: HTMLElement) => button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
+  const asText = (button: HTMLElement) => {
+    const compare = button.closest(".image-compare");
+    if (compare) compare.replaceWith(...compare.querySelectorAll(".markdown-image"));
+    button.replaceWith(button.ownerDocument.createTextNode(button.dataset.imageSource ?? ""));
+  };
   for (const button of buttons) {
     const reference = button.dataset.imageRef!;
     const image = button.querySelector("img")!;

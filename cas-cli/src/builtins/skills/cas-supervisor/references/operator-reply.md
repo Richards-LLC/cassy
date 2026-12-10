@@ -53,3 +53,14 @@ gh run list --branch "main" --limit 3
 Paste the absolute paths of the task's QA screenshots, PDFs or reports into the reply; Commander shows them as file cards. Use one screenshot per size or scheme the operator must judge, naming what it shows. Pair before and after when the delivery changes an existing screen. Image Markdown from the table above stays valid.
 
 File cards accept images (PNG, JPEG, WebP, GIF), PDF, HTML and Markdown under the project's write roots: the repo and its worktrees, the factory artifacts root, Downloads and configured `factory.write_roots`. Paste the existing path directly. A refused path or unsupported file type stays text. The terminal pane shows the path.
+
+For a before/after comparison, use image Markdown and put the two images consecutively, with alt text starting with `Before` then `After` (case-insensitive). Commander shows one swipe comparison with a draggable, keyboard-operable divider and a **Side by side** toggle. Tap either image to enlarge it in the image viewer. Different sizes fit without stretching. Separate pairs by viewport or scheme with a short caption:
+
+```markdown
+Phone, light scheme:
+
+![Before: phone conversation](cas-task/before/phone.png)
+![After: phone conversation](cas-task/after/phone.png)
+```
+
+Published `artifact:<id>` images and absolute image paths admitted by file cards can also form a pair. A single image, other alt text, or intervening prose keeps the usual separate images.

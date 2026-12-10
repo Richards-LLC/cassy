@@ -125,7 +125,8 @@ export function filePlaceholder(document: Document, path: string, fallback: Node
 /** Upgrade only after the owning machine admits the path; refusals keep the original DOM. */
 export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
   const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
-  for (const holder of holders) {
+  if (!holders.length) return;
+  const hydrate = (holder: HTMLElement) => {
     const reference = holder.dataset.fileRef!;
     const fallback = () => holder.replaceWith(...holder.childNodes);
     void resolve(reference).then(async result => {
@@ -164,5 +165,17 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       actions.append(open, copy); preview.append(actions);
       holder.replaceWith(preview);
     }).catch(fallback);
-  }
+  };
+  const Observer = nodes[0]?.ownerDocument.defaultView?.IntersectionObserver;
+  if (!Observer) { holders.forEach(hydrate); return; }
+  let remaining = holders.length;
+  const observer = new Observer(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      if (--remaining === 0) observer.disconnect();
+      hydrate(entry.target as HTMLElement);
+    }
+  }, { rootMargin: "400px" });
+  holders.forEach(holder => observer.observe(holder));
 }

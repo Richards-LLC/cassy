@@ -509,10 +509,14 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         await expect(compare).toBeVisible();
         const following = log.getByText("The next line stays in place.", { exact: true });
         await expect(following).toBeVisible();
-        const top = (await following.boundingBox())!.y;
+        let top: number | undefined;
+        await expect.poll(async () => top = (await following.boundingBox())?.y).toBeDefined();
         releaseBytes();
         for (const name of ["Before: conversation", "After: conversation"]) await expect(compare.getByRole("button", { name: `${name}. Enlarge image` })).toHaveAttribute("data-state", "ready");
-        expect(Math.abs((await following.boundingBox())!.y - top)).toBeLessThanOrEqual(1);
+        await expect.poll(async () => {
+          const box = await following.boundingBox();
+          return box ? Math.abs(box.y - top!) : Infinity;
+        }).toBeLessThanOrEqual(1);
         expect(await compare.getByRole("img", { name: "Before: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([640, 360]);
         expect(await compare.getByRole("img", { name: "After: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([320, 360]);
       });
@@ -578,14 +582,18 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from('<h1>HTML report ready</h1><script>window.fileScriptRan = true; parent.document.body.dataset.fileScriptRan = "yes"; fetch("/file-card-script-ran")</script><img src="/file-card-image-ran"><a href="/file-card-link-ran">Hostile link</a>') },
         { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.") },
       ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+      const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
+      const previews = [...files, later];
+      const tickets: string[] = [];
       const forbiddenRequests: string[] = [];
       page.on("request", request => { if (/file-card-(script|image|link)-ran/.test(request.url())) forbiddenRequests.push(request.url()); });
       await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
         const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
-        const file = files.find(file => file.id === id);
+        tickets.push(id);
+        const file = previews.find(file => file.id === id);
         return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
       });
-      for (const file of files) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+      for (const file of previews) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
       const log = page.getByRole("log");
       await journey.stage("Read four admitted path previews; refused paths remain text", async () => {
         await journey.open(); await conversationRow(page).click();
@@ -614,6 +622,27 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         await expect(log).toContainText("/outside/refused.png");
         await expect(log).toContainText("/repo/.env");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      });
+      await journey.stage("Scroll an unfetched file into view without losing its Copy path control", async () => {
+        const firstCopy = log.getByRole("button", { name: `Copy path for ${files[0]!.name}`, exact: true });
+        await readingThread(page).hover();
+        await page.mouse.wheel(0, -1200);
+        await firstCopy.scrollIntoViewIfNeeded();
+        await expect(firstCopy).toBeInViewport();
+        hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
+        await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
+        const pending = log.getByText(later.path, { exact: true });
+        await expect(pending).not.toBeInViewport();
+        expect(tickets.filter(id => id === later.id)).toHaveLength(0);
+        await pending.evaluate(node => node.scrollIntoView({ block: "center" }));
+        const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${later.name}`, exact: true }) });
+        await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
+        await expect.poll(() => card.getByRole("img", { name: later.name }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        const copy = card.getByRole("button", { name: `Copy path for ${later.name}`, exact: true });
+        await expect(copy).toBeInViewport();
+        await copy.click();
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(later.path);
+        expect(tickets.filter(id => id === later.id)).toHaveLength(1);
       });
       await journey.stage("Copy the machine path and open every type full-screen", async () => {
         for (const file of files) {

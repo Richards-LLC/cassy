@@ -368,6 +368,29 @@ fn worker_slot_free(cas_dir: &std::path::Path) -> bool {
         .map_or(true, |live| live.remaining(&config) > 0)
 }
 
+/// cas-979c: whether the relay below would drop an idle-factory wake now, for
+/// a held project or a full machine. The delivery read asks first, so a wake
+/// that cannot land is dropped before its ready-set key is spent.
+pub(crate) fn idle_wake_blocked(cas_dir: &std::path::Path) -> bool {
+    cas_store::project_hold::is_held(cas_dir) || !worker_slot_free(cas_dir)
+}
+
+/// cas-979c: relay the delivered events, in order. An idle-factory wake the
+/// relay drops (a held project, a full machine) never reached the supervisor,
+/// so `dropped_idle_wake` tells the loop to forget its ready-set key.
+fn relay_delivery_events(
+    cas_dir: &std::path::Path,
+    events: &[(crate::ui::factory::director::DirectorEvent, Option<chrono::DateTime<chrono::Utc>>)],
+    dropped_idle_wake: &std::sync::atomic::AtomicBool,
+) {
+    for (event, episode_start) in events {
+        let outcome = enqueue_worker_attention_relay_for_episode(cas_dir, event, *episode_start);
+        if outcome == WorkerAttentionRelayOutcome::NotApplicable && event.is_idle_factory_wake() {
+            dropped_idle_wake.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
 fn enqueue_worker_attention_relay_for_episode(
     cas_dir: &std::path::Path,
     event: &crate::ui::factory::director::DirectorEvent,
@@ -383,7 +406,7 @@ fn enqueue_worker_attention_relay_for_episode(
         if cas_store::project_hold::is_held(cas_dir) {
             return WorkerAttentionRelayOutcome::NotApplicable;
         }
-        if matches!(next_step, crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork)
+        if matches!(next_step, crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork { .. })
             && !worker_slot_free(cas_dir)
         {
             return WorkerAttentionRelayOutcome::NotApplicable;
@@ -2253,7 +2276,7 @@ pub(super) mod worker_attention_tests {
             config.save(&cas_dir).unwrap();
         };
         let event = crate::ui::factory::director::DirectorEvent::SupervisorStalled {
-            next_step: crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork,
+            next_step: crate::ui::factory::director::SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] },
             occurrence: chrono::Utc::now().to_rfc3339(),
             actionable_idle_secs: 600,
             operator_page_episode: None,
@@ -2264,6 +2287,33 @@ pub(super) mod worker_attention_tests {
         assert_eq!(relay(), WorkerAttentionRelayOutcome::NotApplicable);
         set_project_cap(2);
         assert!(matches!(relay(), WorkerAttentionRelayOutcome::Persisted { .. }));
+
+        // cas-979c: the store-worker relay is the last place a wake can drop.
+        // A dropped one raises the flag the loop drains to release the key the
+        // tracker recorded, so the set wakes again one interval later; a
+        // delivered one raises nothing and keeps its key.
+        use crate::ui::factory::director::{SupervisorActionableState, SupervisorStallTracker};
+        let now = chrono::Utc::now();
+        let silent = Some(now - chrono::Duration::seconds(3600));
+        let wake = |tracker: &mut SupervisorStallTracker, at: i64| {
+            let idle = SupervisorActionableState::IdleFactoryReadyWork { tasks: vec!["cas-ready".into()] };
+            tracker.observe(Some(idle), silent, false, now + chrono::Duration::seconds(at), 600).wake.is_some()
+        };
+        let dropped = std::sync::atomic::AtomicBool::new(false);
+        let relayed = [(event.clone(), Some(now))];
+        let mut tracker = SupervisorStallTracker::default();
+        assert!(!wake(&mut tracker, 0));
+        assert!(wake(&mut tracker, 600));
+        set_project_cap(1);
+        relay_delivery_events(&cas_dir, &relayed, &dropped);
+        assert!(dropped.swap(false, std::sync::atomic::Ordering::AcqRel), "the relay dropped the wake");
+        assert!(tracker.release_undelivered_idle_wake());
+        assert!(!wake(&mut tracker, 700), "the retry waits one interval");
+        assert!(wake(&mut tracker, 1200), "the dropped wake is retried");
+        set_project_cap(2);
+        relay_delivery_events(&cas_dir, &relayed, &dropped);
+        assert!(!dropped.load(std::sync::atomic::Ordering::Acquire), "a delivered wake raises nothing");
+        assert!(!wake(&mut tracker, 1800), "a delivered wake keeps its key");
     }
 
     #[test]
@@ -6028,6 +6078,11 @@ impl FactoryDaemon {
         if let Some(evidence) = refresh.take_ci_status(&mut self.queue_jobs) {
             self.app.apply_ci_status(evidence);
         }
+        // cas-979c: the relay dropped an idle-factory wake after the loop
+        // recorded it; forget its key before the next observation.
+        if refresh.take_idle_wake_relay_dropped() {
+            self.app.release_undelivered_idle_wake();
+        }
         let mut refreshed = false;
         // cas-4491f review L1: a finished snapshot is applied before a due one
         // starts, so a pending result does not defer the due one into a
@@ -6239,6 +6294,7 @@ impl FactoryDaemon {
                 .iter()
                 .map(|event| (event.clone(), self.app.worker_attention_episode_start(event)))
                 .collect::<Vec<_>>();
+            let dropped_idle_wake = refresh.idle_wake_relay_dropped_flag();
             store_worker.submit("worker attention relays", move || {
                 // Reconcile even on a quiet refresh: an owned dispatch can
                 // expire without another worker turn or a status transition,
@@ -6251,9 +6307,7 @@ impl FactoryDaemon {
                         tracing::warn!(task_id = %task, %error, "blocked lifecycle reconciliation failed");
                     }
                 }
-                for (event, episode_start) in &events {
-                    enqueue_worker_attention_relay_for_episode(&cas_dir, event, *episode_start);
-                }
+                relay_delivery_events(&cas_dir, &events, &dropped_idle_wake);
             });
         }
 

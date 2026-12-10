@@ -331,7 +331,14 @@ fn store_file(client: &FixyClient, item: &ItemRef, name: &str, mime: &str, bytes
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let grant = client.write("POST", &path, &json!({"fileName": name, "mimeType": mime, "fileSize": bytes.len()}))?;
+        let grant = match client.write("POST", &path, &json!({"fileName": name, "mimeType": mime, "fileSize": bytes.len()})) {
+            Err(FixyError::Status { status: 400, body }) if body.contains("is not allowed for context") => anyhow::bail!(
+                "Fixy refused {name} ({mime}) with HTTP 400: attachments take only PDF, Word, JPEG, PNG, WebP, ICO, text, JSON, CSV and XML files, \
+                 so video, zip and other types are refused. Host the file elsewhere and attach its https link as a url asset: \
+                 cas fixy asset create <item> --set kind=url --set storageKey=<https URL>"
+            ),
+            grant => grant?,
+        };
         let url = grant["uploadUrl"].as_str().context("Fixy sent no uploadUrl")?;
         let file_path = grant["filePath"].as_str().context("Fixy sent no filePath")?;
         match client.put_upload(url, mime, bytes) {

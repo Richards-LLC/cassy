@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.88.3] - 2026-12-10
+
+### Fixed — Fixy
+
+- **A video or zip upload to Fixy now says why it failed and what to do** — Was: `cas fixy attachment upload` of a video or zip ended in "Fixy returned HTTP 400" followed by a clipped JSON body, and the next agent had to work out that Fixy takes only PDF, Word, image, text, JSON, CSV and XML attachments. Now: the error names the file and its type, says Fixy refuses the type, and gives the route, `cas fixy asset create <item> --set kind=url --set storageKey=<https URL>`.
+
+### Fixed — Factory
+
+- **An approved no-code close no longer stays stranded when its worker was interrupted** — Was: if the worker that saved a no-code close was respawned before the verifier approved, the new session held the task claim, Cassy refused the close with "the saved close no longer owns the task claim", and nothing told the supervisor until the work had sat unclosed for hours. Now: a claim held by the same worker's lineage (its own session, a sub-agent it spawned, or its same-name respawn) still lets the approved verdict close the task, and any close Cassy cannot finish wakes the supervisor once with "approved, close stranded" naming the task and the close to run.
+- **An idle supervisor is no longer told it stalled every ten minutes while the only ready work waits on someone's decision** — Was: with no workers running, every ready task counted as work to staff, including tasks whose notes hold an unanswered blocker or hold decision and tasks under a blocked or backlog-labelled epic, and the stall wake repeated every ten minutes even after the supervisor acknowledged it (18 wakes in three hours on one project). Now: those tasks are not counted, and a progress, question or proof note does not release them; only a decision that lifts the hold does. The idle-factory wake fires once per set of ready tasks and again only when that set changes, with one operator page after two silent hours. A wake dropped before delivery, because the machine has no free worker slot or the project is on hold, keeps no record and is retried ten minutes later. A task's title never decides.
+- **A task that ends or leaves its park no longer leaves an automatic CI merge retry armed** — Was: closing, cancelling or reopening a parked task by any route but the retry's own landing left its `merge-ci-retries` record behind, so a dead factory session's record sat armed for days and could show "held, continues automatically" again if the task was parked anew. Now: the task store retires the record when the status change commits, and the retry runner drops an unclaimed record whose task is no longer awaiting merge at the recorded commit, without merging or notifying.
+
 ## [4.88.2] - 2026-12-09
 
 ### Fixed — Process spawn accounting

@@ -22,6 +22,9 @@ pub(crate) const SUPERVISOR_STALL_REFIRE_SECS: i64 = 10 * 60;
 /// idled 11–12 h overnight while the page re-fired into a pane nobody read.
 pub(crate) const SUPERVISOR_IDLE_OPERATOR_PAGE_SECS: i64 = 2 * 60 * 60;
 
+/// cas-979c: prefix of the wake-once key an idle factory's ready-task set gets.
+const IDLE_READY_WORK_KEY_PREFIX: &str = "idle-ready-work:";
+
 /// Concrete next action the supervisor owns while a focused epic is stalled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SupervisorActionableState {
@@ -46,9 +49,11 @@ pub enum SupervisorActionableState {
         epic_id: String,
     },
     /// cas-47d4: the supervisor is the only agent left and ready work waits.
-    /// It carries no task list so a ready queue that shifts between detection
-    /// and delivery cannot fail the delivery re-check.
-    IdleFactoryReadyWork,
+    /// `tasks` names that work, sorted, so the wake repeats only when the set
+    /// changes (cas-979c). It is not part of the delivery re-check
+    /// ([`Self::same_step`]): a queue that shifts between detection and
+    /// delivery must not drop the wake.
+    IdleFactoryReadyWork { tasks: Vec<String> },
 }
 
 impl SupervisorActionableState {
@@ -91,7 +96,7 @@ impl SupervisorActionableState {
             Self::AssembleGatePipeline { epic_id } => format!(
                 "Drive to the exit: all children of {epic_id} are terminal -> assemble the epic branch, run the integration gate, and queue the release/PR pipeline."
             ),
-            Self::IdleFactoryReadyWork => format!(
+            Self::IdleFactoryReadyWork { .. } => format!(
                 "Drive to the exit: no workers are running and ready work waits. Read `{tool_prefix}task action=ready` and spawn a worker per task, or ask the operator what should run."
             ),
         }
@@ -163,7 +168,18 @@ impl SupervisorActionableState {
     fn wake_once_key(&self) -> Option<String> {
         match self {
             Self::MergeCloseBlocked { .. } => self.merged_close_blocked_relay_key(),
+            // cas-979c: ready work wakes again only when the set of tasks changes.
+            Self::IdleFactoryReadyWork { tasks } => Some(format!("{IDLE_READY_WORK_KEY_PREFIX}{}", tasks.join(","))),
             _ => None,
+        }
+    }
+
+    /// Whether `fresh` asks the supervisor for the same step as `self`. The
+    /// idle-factory step is the same whichever tasks wait (cas-979c).
+    pub(crate) fn same_step(&self, fresh: &Self) -> bool {
+        match (self, fresh) {
+            (Self::IdleFactoryReadyWork { .. }, Self::IdleFactoryReadyWork { .. }) => true,
+            _ => self == fresh,
         }
     }
 
@@ -210,10 +226,11 @@ pub struct SupervisorStallTracker {
     /// remains actionable in the next snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_supervisor_activity_at: Option<DateTime<Utc>>,
-    /// Stable merged-delivery state most recently delivered. A changed anchor
-    /// may wake after the rate limit, while an unchanged merged
-    /// delivery must not refire the same close demand every ten minutes.
-    /// A due release verdict shares this one-wake record.
+    /// Stable key of the wake-once state most recently delivered: a merged
+    /// delivery or an idle factory's ready-task set. A changed anchor or set
+    /// may wake after the rate limit, while an unchanged one must not refire
+    /// the same demand every ten minutes. A due release verdict shares this
+    /// one-wake record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_merged_close_blocked_key: Option<String>,
 }
@@ -270,7 +287,17 @@ impl SupervisorStallTracker {
             .map(|last| (now - last).num_seconds() >= SUPERVISOR_STALL_REFIRE_SECS)
             .unwrap_or(true);
         let merged_key = actionable.as_ref().and_then(SupervisorActionableState::wake_once_key);
-        let merged_state_repeated = merged_key.as_ref().is_some_and(|key| {
+        // cas-979c: ready work that nobody staffed is not re-announced on a
+        // timer, but the operator page for a supervisor left silent that long
+        // (GH #1302 D) is still one more wake.
+        let page_due = matches!(actionable, Some(SupervisorActionableState::IdleFactoryReadyWork { .. }))
+            && last_supervisor_mcp_call_at.is_some_and(|last| {
+                (now - last).num_seconds() >= SUPERVISOR_IDLE_OPERATOR_PAGE_SECS
+                    && self.last_wake_at.is_none_or(|woke| {
+                        (woke - last).num_seconds() < SUPERVISOR_IDLE_OPERATOR_PAGE_SECS
+                    })
+            });
+        let merged_state_repeated = !page_due && merged_key.as_ref().is_some_and(|key| {
             self.last_merged_close_blocked_key.as_ref() == Some(key)
         });
         // gate[W-03 watchdog]: Director SupervisorStalled actionable-idle wake
@@ -298,6 +325,22 @@ impl SupervisorStallTracker {
             actionable_idle_secs: current_secs,
             operator_page_episode,
         }
+    }
+
+    /// cas-979c: the idle-factory wake [`Self::observe`] just recorded was
+    /// dropped before it reached the supervisor (a held project, no free
+    /// worker slot, a supervisor that acted first). Only a delivered wake
+    /// keeps its ready-set key, so forget it: the same set wakes again one
+    /// refire interval after the dropped wake. Returns whether a key was held.
+    pub(crate) fn release_undelivered_idle_wake(&mut self) -> bool {
+        let idle_key = self
+            .last_merged_close_blocked_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with(IDLE_READY_WORK_KEY_PREFIX));
+        if idle_key {
+            self.last_merged_close_blocked_key = None;
+        }
+        idle_key
     }
 
     pub fn actionable_idle_minutes_at(&self, now: DateTime<Utc>) -> u64 {
@@ -554,6 +597,45 @@ pub(crate) fn hold_decision_after_park(notes: &str) -> bool {
     held
 }
 
+/// cas-979c: whether a task's notes leave it waiting on someone's decision.
+/// A blocker note starts the wait, and so does a decision that holds the work
+/// ([`decision_holds_merge`], the hold test parked deliveries use). Only a
+/// decision that lifts the hold ends it ([`decision_lifts_hold`]). Every other
+/// entry (progress, discovery, question and proof notes, gate snapshots, a
+/// ruling-style decision) neither starts nor ends it: bookkeeping around an
+/// unanswered question does not answer it.
+pub(crate) fn notes_await_decision(notes: &str) -> bool {
+    let mut awaiting = false;
+    let mut settle = |entry: &str| {
+        if !entry.lines().next().is_some_and(opens_note_entry) {
+            return;
+        }
+        let Some(body) = entry.get(18..).map(str::trim_start) else { return };
+        if body.starts_with(BLOCKER_NOTE_MARKER) {
+            awaiting = true;
+        } else if body.starts_with(DECISION_NOTE_MARKER) {
+            if decision_lifts_hold(entry) {
+                awaiting = false;
+            } else if decision_holds_merge(entry) {
+                awaiting = true;
+            }
+        }
+    };
+    let mut entry = String::new();
+    for line in notes.lines() {
+        if opens_note_entry(line) && !entry.is_empty() {
+            settle(&entry);
+            entry.clear();
+        }
+        entry.push_str(line);
+        entry.push('\n');
+    }
+    if !entry.is_empty() {
+        settle(&entry);
+    }
+    awaiting
+}
+
 /// cas-58d3: the branch and commit a merge-now alert names for a parked task.
 ///
 /// The worker's own `factory/<worker>` branch is only a fallback: a worker
@@ -732,14 +814,20 @@ fn idle_factory_ready_work_state(
             *retired &= terminal;
         }
     }
-    let ready_work = data.ready_tasks.iter().any(|task| {
-        task.status == TaskStatus::Open
-            && task.task_type != cas_types::TaskType::Gate
-            && task.assignee.is_none()
-            && !data.start_gated_task_ids.contains(&task.id)
-            && !task.branch.as_deref().map(normalize).is_some_and(|lane| epic_lanes.get(lane) == Some(&true))
-    });
-    ready_work.then_some(SupervisorActionableState::IdleFactoryReadyWork)
+    let mut tasks: Vec<String> = data
+        .ready_tasks
+        .iter()
+        .filter(|task| {
+            task.status == TaskStatus::Open
+                && task.task_type != cas_types::TaskType::Gate
+                && task.assignee.is_none()
+                && !data.start_gated_task_ids.contains(&task.id)
+                && !task.branch.as_deref().map(normalize).is_some_and(|lane| epic_lanes.get(lane) == Some(&true))
+        })
+        .map(|task| task.id.clone())
+        .collect();
+    tasks.sort();
+    (!tasks.is_empty()).then_some(SupervisorActionableState::IdleFactoryReadyWork { tasks })
 }
 
 /// The focused epic's own exit steps, in priority order: its parked
@@ -983,6 +1071,14 @@ pub enum DirectorEvent {
 }
 
 impl DirectorEvent {
+    /// cas-979c: the supervisor-stall wake for ready work nobody has staffed.
+    pub(crate) fn is_idle_factory_wake(&self) -> bool {
+        matches!(
+            self,
+            Self::SupervisorStalled { next_step: SupervisorActionableState::IdleFactoryReadyWork { .. }, .. }
+        )
+    }
+
     /// Get the worker/agent this event targets (for prompt injection)
     pub fn target(&self) -> Option<&str> {
         match self {

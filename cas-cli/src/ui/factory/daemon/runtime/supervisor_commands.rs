@@ -2179,7 +2179,7 @@ mod tests {
         let DaemonMessage::SupervisorCommandReceipt { receipt } = codex.dispatch_supervisor_command(Request::Status, "bang-codex".into(), owner.clone()).await.unwrap()
             else { panic!("status returns a receipt") };
         assert!(receipt.phase == Phase::Observed && receipt.output == "a<b>&c\none\ntwo", "{}", receipt.detail);
-        assert!(!receipt.detail.contains("model turn"), "only Claude takes a turn on a ! line");
+        assert_eq!(receipt.detail, shell_detail(&receipt.output, false));
 
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2227,7 +2227,8 @@ mod tests {
         }).await.expect("the shell run is read back from the harness transcript");
         assert_eq!(receipt.phase, Phase::Observed, "{}", receipt.detail);
         assert_eq!(receipt.output, "a<b>&c\none\ntwo");
-        assert!(receipt.detail.contains("model turn"), "{}", receipt.detail);
+        assert_eq!(receipt.detail, shell_detail(&receipt.output, true));
+        assert_ne!(shell_detail(&receipt.output, true), shell_detail(&receipt.output, false));
     }
     #[tokio::test(flavor = "current_thread")]
     async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a() {

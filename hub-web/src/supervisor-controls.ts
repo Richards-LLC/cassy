@@ -18,12 +18,12 @@ export interface SessionModels {
   stale?: boolean;
 }
 /** One command the running supervisor's CLI can take, as its daemon listed it on Welcome. */
-export interface CommandEntry { id: string; label: string; destructive: boolean; available: boolean; reason?: string }
+export interface CommandEntry { id: string; label: string; destructive: boolean; available: boolean; reason?: string; confirm?: string }
 
 export function commandEntries(value: unknown): CommandEntry[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(item => item && typeof item.id === "string" && typeof item.label === "string"
-    ? [{ id: item.id, label: item.label, destructive: item.destructive === true, available: item.available === true, ...(typeof item.reason === "string" ? { reason: item.reason } : {}) }]
+    ? [{ id: item.id, label: item.label, destructive: item.destructive === true, available: item.available === true, ...(typeof item.reason === "string" ? { reason: item.reason } : {}), ...(typeof item.confirm === "string" ? { confirm: item.confirm } : {}) }]
     : []);
 }
 

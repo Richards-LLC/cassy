@@ -41,6 +41,7 @@ const CODEX_CLEAR_CONFIRM = `${COMMAND_COPY.clear!.confirm} Codex also returns t
 /** What running this entry asks the operator first, in the running harness's terms. */
 function confirmText(entry: CommandEntry, harness: string | undefined): string | undefined {
   if (!entry.destructive) return undefined;
+  if (entry.confirm) return entry.confirm;
   if (harness === "codex" && entry.id === "mcp") return CODEX_RELOAD_CONFIRM;
   if (harness === "codex" && entry.id === "clear") return CODEX_CLEAR_CONFIRM;
   return COMMAND_COPY[entry.id]?.confirm ?? `Run ${entry.label}?`;

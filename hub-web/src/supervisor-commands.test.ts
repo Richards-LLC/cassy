@@ -276,6 +276,18 @@ describe("supervisor slash commands", () => {
     commands.dispose();
   });
 
+  it("asks with the line the daemon sent for the running harness", () => {
+    document.body.innerHTML = '<section><textarea></textarea></section>';
+    const input = document.querySelector("textarea")!;
+    const composer = commandComposer("grok", vi.fn());
+    composer.session.entries = composer.session.entries.map(entry => entry.id === "mcp" ? { ...entry, destructive: true, confirm: "Grok restarts its supervisor on the installed build." } : entry);
+    const commands = composer.mount(input);
+    input.value = "/mcp";
+    commands.submit();
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Grok restarts its supervisor on the installed build.");
+    commands.dispose();
+  });
+
   it("opens the confirmation as a modal on Cancel, and Escape returns to the composer (cas-c009, cas-eb70)", () => {
     document.body.innerHTML = '<section><textarea></textarea></section>';
     const input = document.querySelector("textarea")!;

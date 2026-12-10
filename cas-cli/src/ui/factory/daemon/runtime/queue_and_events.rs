@@ -9304,7 +9304,22 @@ impl FactoryDaemon {
         row: i64,
         target: &str,
         outcome: super::delivery::ContextResetDelivery,
+        claim_token: Option<cas_store::ClaimToken>,
     ) {
+        if let Some(claim_token) = claim_token
+            && !matches!(
+                outcome,
+                super::delivery::ContextResetDelivery::Injected
+                    | super::delivery::ContextResetDelivery::Started(_)
+            )
+        {
+            self.queue_jobs.stamp(
+                self.app.cas_dir(),
+                row,
+                target,
+                super::prompt_queue_jobs::QueueStamp::ReleaseClaim { claim_token },
+            );
+        }
         match outcome {
             super::delivery::ContextResetDelivery::Injected => {
                 // cas-786a6: a QueueStamp on the writer, never the loop.
@@ -9313,6 +9328,12 @@ impl FactoryDaemon {
                     row,
                     target,
                     super::prompt_queue_jobs::QueueStamp::TransportDelivered,
+                );
+                self.queue_jobs.stamp(
+                    self.app.cas_dir(),
+                    row,
+                    target,
+                    super::prompt_queue_jobs::QueueStamp::TransportReceipt,
                 );
                 tracing::info!(
                     target: "cas::coordination",
@@ -9847,6 +9868,25 @@ impl FactoryDaemon {
             // own reset command into the pane, or refuse and say why.
             if crate::factory_context_reset::is_context_reset_control(&queued.prompt) {
                 let target = target.clone();
+                if let Err(outcome) = self.context_reset_preflight(&target) {
+                    self.finish_context_reset(queued.id, &queued.target, outcome, None);
+                    continue;
+                }
+                let claim_token = match self.queue_jobs.claim_for_inject(
+                    self.app.cas_dir(),
+                    &self.session_name,
+                    queued.id,
+                    &queued.target,
+                    &queued.target,
+                ) {
+                    super::prompt_queue_jobs::ClaimStep::Claimed(token) => token,
+                    super::prompt_queue_jobs::ClaimStep::Waiting => {
+                        self.queue_jobs.carry_claimed_row(queued.clone(), facts.clone());
+                        continue;
+                    }
+                    super::prompt_queue_jobs::ClaimStep::HandedOff
+                    | super::prompt_queue_jobs::ClaimStep::NotClaimed => continue,
+                };
                 match self.deliver_context_reset(&target).await {
                     super::delivery::ContextResetDelivery::Started(ticket) => {
                         // cas-786a6: the command is typed after the settle,
@@ -9856,10 +9896,16 @@ impl FactoryDaemon {
                             super::inject_commands::UrgentInject::ContextReset {
                                 row: queued.id,
                                 target: queued.target.clone(),
+                                claim_token,
                             },
                         );
                     }
-                    outcome => self.finish_context_reset(queued.id, &queued.target, outcome),
+                    outcome => self.finish_context_reset(
+                        queued.id,
+                        &queued.target,
+                        outcome,
+                        Some(claim_token),
+                    ),
                 }
                 continue;
             }

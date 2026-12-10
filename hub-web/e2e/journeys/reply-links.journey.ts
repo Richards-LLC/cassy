@@ -20,6 +20,7 @@ for (const [zone, clock] of [["America/New_York", "10:30 AM"], ["America/Los_Ang
       await journey.stage("A reply offers choices, live work and the phone's local time", async () => {
         await journey.open();
         await openConversation(page, "cas-src");
+        await expect.poll(() => hub.hasSocket(PELICAN), { timeout: 15_000 }).toBe(true);
         question = hub.supervisorSays(PELICAN, "Choose the next step.\n\n[Ship](reply:Ship%20it%20%26%20watch) [Hold](reply:Hold) [Review](reply:Review)\n\n[Docs lane](task:cas-1234) · [Release](time:2026-12-10T15:30:00Z)\n\n[Unknown](task:cas-dead) [Bad time](time:tomorrow) [Bad answer](reply:%ZZ)");
         await expect(options).toHaveCount(3);
         await expect(log.getByRole("button", { name: "Docs lane · In progress", exact: true })).toBeVisible();

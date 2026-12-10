@@ -14,9 +14,6 @@ enum EpicSelfClose {
 }
 
 impl CasCore {
-    /// Why `owner` is gone: its supervisor session ended on the caller's
-    /// machine and nothing registered answers to it now. The registry drops an
-    /// ended session's row, so `dead_owner_adoption` cannot see it (cas-3472).
     pub(super) fn ended_owner_evidence(
         &self,
         caller: &cas_types::Agent,

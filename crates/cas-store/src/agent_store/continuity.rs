@@ -381,10 +381,6 @@ impl SqliteAgentStore {
             .collect()
     }
 
-    /// The retained end of the newest supervisor session answering to `identity`
-    /// (agent id, name or factory session) on `machine_id`: proof it is gone.
-    /// None while a session answering to it is still registered live, so a
-    /// reused name or a reconnect never reads as an end.
     pub fn ended_supervisor_session(
         &self,
         identity: &str,

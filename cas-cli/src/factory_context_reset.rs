@@ -329,7 +329,7 @@ pub fn detect_agy_reset(
 }
 
 pub fn grok_sessions_dir_for(sessions: &Path, clone_path: &str) -> PathBuf {
-    sessions.join(urlencoding::encode(clone_path).as_ref())
+    sessions.join(urlencoding::encode(clone_path).into_owned())
 }
 
 pub fn snapshot_grok_sessions(dir: &Path) -> BTreeSet<String> {

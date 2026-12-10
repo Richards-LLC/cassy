@@ -8501,7 +8501,7 @@ mod tests {
         let artifacts = env.home().join("artifacts");
         std::fs::write(
             cas_dir.join("config.toml"),
-            format!("[factory]\nartifacts_root = {:?}\n", artifacts),
+            format!("[factory]\nartifacts_root = {:?}\nspawn_min_free_gib = 0\n", artifacts),
         )
         .unwrap();
         let git = |args: &[&str]| {

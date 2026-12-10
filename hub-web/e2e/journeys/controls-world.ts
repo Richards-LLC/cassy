@@ -1,9 +1,9 @@
-import { HARNESS_NAME, isHarness } from "../../src/provider-mark";
 import type { SessionModels } from "../../src/supervisor-controls";
 import type { SessionUsage } from "../../src/types";
 import { journeyStamp } from "./clock";
 
 const HOUR = 3_600_000;
+const HARNESS_NAME: Record<string, string> = { claude: "Claude Code", codex: "Codex", grok: "Grok", agy: "Antigravity", opencode: "OpenCode" };
 const COMMANDS = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
 const OFFERED: Record<string, readonly string[]> = {
   claude: COMMANDS.map(([id]) => id),
@@ -19,7 +19,7 @@ export function commandList(harness: string | undefined) {
     id, label,
     destructive: ["clear", "exit", "finish", "standby"].includes(id) || (harness === "codex" && id === "mcp"),
     available: offered.includes(id),
-    ...(offered.includes(id) ? {} : { reason: `${label} is not available for ${isHarness(harness) ? HARNESS_NAME[harness] : "this harness"}.` }),
+    ...(offered.includes(id) ? {} : { reason: `${label} is not available for ${HARNESS_NAME[harness ?? ""] ?? "this harness"}.` }),
   }));
 }
 

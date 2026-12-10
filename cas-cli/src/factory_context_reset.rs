@@ -99,7 +99,7 @@ pub fn is_context_reset_control(prompt: &str) -> bool {
 /// `clear_context` refuse rather than pretend (GH #145 AC2).
 pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
     match cli {
-        SupervisorCli::Claude => Some("/clear"),
+        SupervisorCli::Claude | SupervisorCli::Agy => Some("/clear"),
         // No in-place reset command has been verified for these harnesses.
         // `codex` and `grok` each have their own new-conversation affordances,
         // but neither has been measured here, and an unverified guess typed
@@ -107,8 +107,6 @@ pub fn context_reset_command(cli: SupervisorCli) -> Option<&'static str> {
         SupervisorCli::Codex | SupervisorCli::Grok => None,
         // cas-a5da owns initial OpenCode factory policy; no reset is measured.
         SupervisorCli::OpenCode => None,
-        // agy's in-place reset (`/clear`-style) has not been measured live.
-        SupervisorCli::Agy => None,
     }
 }
 
@@ -317,8 +315,9 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_has_a_verified_reset_command() {
+    fn only_claude_and_agy_have_a_verified_reset_command() {
         assert_eq!(context_reset_command(SupervisorCli::Claude), Some("/clear"));
+        assert_eq!(context_reset_command(SupervisorCli::Agy), Some("/clear"));
         assert_eq!(context_reset_command(SupervisorCli::Codex), None);
         assert_eq!(context_reset_command(SupervisorCli::Grok), None);
         // The refusal must name the harness and the alternative.

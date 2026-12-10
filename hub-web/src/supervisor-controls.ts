@@ -27,10 +27,10 @@ export function commandEntries(value: unknown): CommandEntry[] {
     : []);
 }
 
-export function listedModels(models: SessionModels): ModelOption[] { return models.groups.flatMap(group => group.models); }
+function listedModels(models: SessionModels): ModelOption[] { return models.groups.flatMap(group => group.models); }
 
 /** The list row the supervisor is on: its id exactly, or its id with the effort the harness appends. */
-export function currentOption(models: SessionModels): ModelOption | undefined {
+function currentOption(models: SessionModels): ModelOption | undefined {
   const model = models.current.model;
   if (!model) return undefined;
   return listedModels(models).find(option => option.id === model)
@@ -38,7 +38,7 @@ export function currentOption(models: SessionModels): ModelOption | undefined {
 }
 
 /** Reasoning levels offered: the current model's, or for Claude (whose effort is its own command) every level any model lists. */
-export function effortChoices(models: SessionModels): string[] {
+function effortChoices(models: SessionModels): string[] {
   const current = currentOption(models);
   if (current) return current.efforts;
   return models.harness === "claude" ? [...new Set(listedModels(models).flatMap(option => option.efforts))] : [];

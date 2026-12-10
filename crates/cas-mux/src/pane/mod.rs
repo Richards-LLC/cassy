@@ -514,6 +514,9 @@ impl Pane {
             teams,
             active_workers,
         );
+        if let Some(reason) = crate::gateway::refusal(&config) {
+            return Err(Error::pty(format!("refusing to launch {}: {reason}", cli.backend().name())));
+        }
         if let Some(prompt) = startup_prompt {
             config.set_worker_startup_prompt(cli.backend().name(), prompt);
         }

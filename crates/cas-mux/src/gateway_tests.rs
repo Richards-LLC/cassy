@@ -199,9 +199,9 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
 
 /// agy has no Google sign-in under the hub, and its catalogue there is the hub's whole
 /// listing, so an unpinned launch must land on a Gemini model; a hub with none is not
-/// an agy route.
+/// an agy route, and a pinned model the hub does not serve (tier suffix aside) is refused.
 #[test]
-fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_has_none() {
+fn agy_routes_through_the_hub_on_a_gemini_model_and_refuses_one_the_hub_does_not_serve() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -227,7 +227,12 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_h
     assert_eq!(env(GATEWAY_KEY_FILE_ENV), Some(key.to_str().unwrap()));
     assert_eq!(model_args(&routed), ["gemini-3-flash"], "not the image model, not gpt");
     assert!(!routed.env.iter().any(|(_, v)| v.contains(KEY)) && !routed.args.iter().any(|a| a.contains(KEY)));
-    assert_eq!(model_args(&route(hub_serving(gemini), Some("gemini-3.8-flash-tiered"))), ["gemini-3.8-flash-tiered"]);
+    assert_eq!(model_args(&route(hub_serving(gemini), Some("gemini-3-flash-xhigh"))), ["gemini-3-flash-xhigh"]);
+    assert_eq!(refusal(&routed), None);
+
+    let unserved = route(hub_serving(gemini), Some("gemini-4-neon-xhigh"));
+    assert_eq!(refusal(&unserved), Some("hub does not serve agy model gemini-4-neon; it serves gemini-3-flash"));
+    assert!(!unserved.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL"));
 
     let direct = route(hub(), None);
     assert!(transport(&direct).unwrap().starts_with("direct"), "{:?}", transport(&direct));

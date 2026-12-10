@@ -39,12 +39,14 @@ pub fn pinned_route() -> Option<String> {
     std::env::var(ROUTE_ENV).ok().or_else(|| STARTUP_ROUTE.get().map(|route| route.to_string()))
 }
 const CODEX_PROVIDER: &str = "cas_gateway";
+const REFUSED: &str = "refused: ";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Plan {
     Off,
     Gateway { endpoint: String, key_file: PathBuf },
     Fallback(String),
+    Refused(String),
 }
 
 /// Route a Claude, Codex or agy worker through the hub when its project opted in.
@@ -62,14 +64,39 @@ pub(crate) fn apply(config: &mut PtyConfig, cas_root: Option<&PathBuf>, worker: 
         *listed.borrow_mut() = ids;
         Ok(())
     });
-    apply_plan(config, &cli, worker, planned, &listed.into_inner());
+    let listed = listed.into_inner();
+    let unserved = (cli == "agy" && matches!(planned, Plan::Gateway { .. }))
+        .then(|| unserved_agy_model(&config.args, &listed))
+        .flatten();
+    apply_plan(config, &cli, worker, unserved.map_or(planned, Plan::Refused), &listed);
+}
+
+pub(crate) fn refusal(config: &PtyConfig) -> Option<&str> {
+    config.env.iter().rev().find(|(key, _)| key == TRANSPORT_ENV)?.1.strip_prefix(REFUSED)
+}
+
+fn unserved_agy_model(args: &[String], listed: &[String]) -> Option<String> {
+    let model = args.windows(2).find(|pair| pair[0] == "--model").map(|pair| agy_base_model(&pair[1]))?;
+    (!listed.iter().any(|id| id == model))
+        .then(|| format!("hub does not serve agy model {model}; it serves {}", agy_models(listed).join(", ")))
 }
 
 /// Under the hub agy's catalogue is the hub's whole listing in no fixed
 /// order, so a launch without `--model` would land on an arbitrary Claude,
 /// GPT or Grok model. Default to the first Gemini text model by id.
 fn agy_default_model(listed: &[String]) -> Option<String> {
-    listed.iter().filter(|id| id.starts_with("gemini-") && !id.contains("image")).min().cloned()
+    agy_models(listed).first().copied().map(str::to_string)
+}
+
+fn agy_models(listed: &[String]) -> Vec<&str> {
+    let mut gemini: Vec<&str> =
+        listed.iter().map(String::as_str).filter(|id| id.starts_with("gemini-") && !id.contains("image")).collect();
+    gemini.sort_unstable();
+    gemini
+}
+
+fn agy_base_model(model: &str) -> &str {
+    ["low", "medium", "high", "xhigh"].iter().find_map(|tier| model.strip_suffix(&format!("-{tier}"))).unwrap_or(model)
 }
 
 fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, listed: &[String]) {
@@ -79,6 +106,7 @@ fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, liste
             tracing::warn!(worker, cli, %reason, "factory worker gateway fallback: starting direct");
             format!("direct (gateway fallback: {reason})")
         }
+        Plan::Refused(reason) => format!("{REFUSED}{reason}"),
         Plan::Gateway { endpoint, key_file } => {
             // The hub's address stays in the request config only: never logged or recorded (operator, 6:46 PM).
             tracing::info!(worker, cli, "factory worker gateway transport");

@@ -299,6 +299,13 @@ pub enum Commands {
     /// Grok Build CLI (see https://x.ai) to be installed.
     Grok(FactoryArgs),
 
+    /// Launch factory with Antigravity as the supervisor (shortcut for `cas factory --supervisor-cli=agy`)
+    ///
+    /// All `cas factory` flags pass through. Use `--default` to also persist
+    /// agy as the default supervisor for future sessions. Requires the
+    /// Antigravity CLI (`agy`) to be installed.
+    Agy(FactoryArgs),
+
     /// Set the default supervisor provider without launching (persist only)
     ///
     /// `cas default codex` persists `[llm.supervisor] harness = "codex"` to
@@ -566,6 +573,7 @@ fn auth_requirement(command: &Option<Commands>) -> AuthRequirement {
         | Commands::Claude(_)
         | Commands::Codex(_)
         | Commands::Grok(_)
+        | Commands::Agy(_)
         | Commands::Default(_)
         | Commands::Attach(_)
         | Commands::List(_)
@@ -781,6 +789,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Some(Commands::Factory(_))
             | Some(Commands::Codex(_))
             | Some(Commands::Grok(_))
+            | Some(Commands::Agy(_))
             | Some(Commands::Claude(_))
             | None
     ) {
@@ -910,6 +919,7 @@ fn get_command_name(cmd: &Option<Commands>) -> String {
         Commands::Claude(_) => "claude".to_string(),
         Commands::Codex(_) => "codex".to_string(),
         Commands::Grok(_) => "grok".to_string(),
+        Commands::Agy(_) => "agy".to_string(),
         Commands::Default(_) => "default".to_string(),
         Commands::Bridge(_) => "bridge".to_string(),
         Commands::Hub(_) => "hub".to_string(),
@@ -1076,6 +1086,12 @@ fn run_command(cli: &Cli, cas_root: Option<&Path>) -> anyhow::Result<()> {
         Commands::Grok(args) => {
             let mut a = args.clone();
             a.supervisor_cli = "grok".to_string();
+            a.supervisor_cli_explicit = true;
+            factory::execute(&a, cli, cas_root)
+        }
+        Commands::Agy(args) => {
+            let mut a = args.clone();
+            a.supervisor_cli = "agy".to_string();
             a.supervisor_cli_explicit = true;
             factory::execute(&a, cli, cas_root)
         }

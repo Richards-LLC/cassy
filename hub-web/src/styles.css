@@ -2164,6 +2164,24 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
 .thread .markdown-inline-code, .pinned-ask .markdown-inline-code { padding: 1px calc(5 * var(--space-unit)); border-radius: var(--radius-tag); background: color-mix(in srgb, currentColor 11%, transparent); font: var(--weight-medium) 0.9em/1.35 var(--font-mono); overflow-wrap: anywhere; }
 .thread .markdown-code, .pinned-ask .markdown-code { max-width: 100%; margin: calc(10 * var(--space-unit)) 0 0; padding: calc(10 * var(--space-unit)) var(--space-3); border-radius: var(--radius-control); background: var(--sheet-bg); color: var(--ink); font: var(--weight-regular) calc(12.5 * var(--type-unit))/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .thread .markdown-link, .pinned-ask .markdown-link { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.reply-option, .reply-task {
+  display: inline-block;
+  max-inline-size: 100%;
+  min-block-size: var(--rail-item-min);
+  margin-block: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--ink);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.reply-option:focus-visible, .reply-task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: var(--space-1); }
+.reply-option:disabled, .reply-task:disabled { cursor: default; color: var(--ink-mid); }
+.reply-option[data-answered="true"]::after { content: " · Answered"; }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }
 .thread .bub.receipt .receipt-text { min-width: 0; }
 .thread .tick { width: 15px; height: 15px; margin-top: var(--space-1); color: var(--state-ok); flex: none; display: block; }

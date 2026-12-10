@@ -215,6 +215,7 @@ export function statusAsks(message: string): boolean {
  */
 export function foldsAsStatus(message: string): boolean {
   return message.trim().length <= STATUS_FOLD_LIMIT && !statusAsks(message) && !hasBlockMarkdown(message)
+    && !/\[[^\]\n]+\]\((?:reply|task|time):/i.test(message)
     && !messageBlocks(message).some(block => block.type === "table");
 }
 

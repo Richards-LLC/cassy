@@ -7,6 +7,8 @@ import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyImages } from "./reply-images";
+import { hydrateReplyLinks, replyLinksAnswered } from "./reply-links";
+import type { ProgressTask } from "./progress-model";
 import type { ArtifactViewResult } from "./artifact-open";
 import { refusal } from "./refusal";
 import { shouldFollowTail } from "./transcript";
@@ -72,7 +74,10 @@ export interface TurnRenderContext {
   /** The thread's history: lets an ask read the send that answered it. */
   readonly history?: ConversationHistory;
   /** Sends `text` as the operator's reply to `reply` (in_reply_to = its notification_id). Absent when this view cannot send. */
-  readonly respond?: (reply: OperatorReply, text: string) => void;
+  readonly respond?: (reply: OperatorReply, text: string) => void | Promise<void>;
+  readonly tasks?: readonly ProgressTask[];
+  readonly openTask?: (id: string) => void;
+  readonly replyLinkPending?: () => boolean;
   /** Answers a secret request over the hub's secrets route, never as a message (cas-1996). Absent when this view cannot send. */
   readonly answerSecret?: SecretAnswerer;
   /** The machine this thread's session runs on, as the operator knows it. */
@@ -191,7 +196,10 @@ export interface ConversationViewOptions {
    * sends with in_reply_to = the ask's notification_id and records the send
    * in the history with the same replyTo, which is what marks the ask answered.
    */
-  respond?: (ask: OperatorReply, text: string) => void;
+  respond?: (ask: OperatorReply, text: string) => void | Promise<void>;
+  /** Current task snapshot for inline task links, scoped to this conversation. */
+  tasks?: () => readonly ProgressTask[];
+  openTask?: (id: string) => void;
   /**
    * A secret request's Save securely / Decline (cas-1996). The caller POSTs
    * to the hub's secrets route; the value never enters a send, the journal
@@ -506,6 +514,7 @@ export class ConversationView {
    * expanded, and dismissing one message keeps the rest of its run open.
    */
   private readonly reviewedRuns = new Set<string>();
+  private readonly pendingReplyLinks = new Set<number>();
   private unconfirmedByKey = new Map<string, UnconfirmedRun>();
   private following = true;
   /**
@@ -1275,12 +1284,22 @@ export class ConversationView {
     return { name: spokenSupervisor(this.options.project, codename), ...(description ? { description } : {}) };
   }
 
+  private async respond(reply: OperatorReply, text: string): Promise<void> {
+    if (!this.options.respond || this.pendingReplyLinks.has(reply.notification_id)) return;
+    this.pendingReplyLinks.add(reply.notification_id);
+    try { await this.options.respond(reply, text); }
+    finally { this.pendingReplyLinks.delete(reply.notification_id); if (!this.disposed) this.update(); }
+  }
+
   private context(document: Document, turn: ThreadTurn, reply: OperatorReply, pinned = false): TurnRenderContext {
     const context: TurnRenderContext = {
       document, turn, reply, supervisor: this.speakerOf(turn.event.session), ...(this.options.project ? { spokenSupervisor: this.spokenSpeakerOf(turn.event.session).name } : {}),
       body: () => renderBody(document, reply, context),
       history: this.history,
-      respond: this.options.respond,
+      respond: !this.options.respond || this.options.sessionEnd?.() || (turn.event.session !== undefined && this.history.currentSession !== undefined && turn.event.session !== this.history.currentSession) ? undefined : (reply, text) => this.respond(reply, text),
+      tasks: this.options.tasks?.(),
+      openTask: this.options.openTask,
+      replyLinkPending: () => this.pendingReplyLinks.has(reply.notification_id),
       ...(this.options.answerSecret ? { answerSecret: (request: OperatorReply, answer: Parameters<SecretAnswerer>[1]) => this.answerSecret(request, answer) } : {}),
       ...(this.options.machine ? { machine: this.options.machine } : {}),
       pinned,
@@ -1317,7 +1336,9 @@ export class ConversationView {
     const earlierQuestion = reply?.reply_to_session ? this.earlierQuestion(reply) : undefined;
     // cas-97d58 F18: a live send repaints when its confirmation cue is due.
     const confirming = turn.event.kind === "send" && turn.event.value.state === "sending" ? this.history.awaitsConfirmation(turn.event.value) : undefined;
-    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming]);
+    const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswered(this.history.events, reply.notification_id) : undefined;
+    const linkTasks = reply && /task:/i.test(reply.message) ? this.options.tasks?.() : undefined;
+    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming, linkAnswer, linkTasks, reply && this.pendingReplyLinks.has(reply.notification_id)]);
   }
 
   /**
@@ -2137,6 +2158,13 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     table.append(scroll, actions, status);
     nodes.push(table);
   }
+  hydrateReplyLinks(nodes, {
+    answered: () => context?.history ? replyLinksAnswered(context.history.events, reply.notification_id) : false,
+    pending: context?.replyLinkPending,
+    respond: context?.respond ? text => context.respond!(reply, text) : undefined,
+    tasks: context?.tasks,
+    openTask: context?.openTask,
+  });
   if (options.attachments === "none") return withReplyImages(nodes, context);
   const sheet = turnRenderers.get("attachment");
   for (const attachment of reply.attachments ?? []) {

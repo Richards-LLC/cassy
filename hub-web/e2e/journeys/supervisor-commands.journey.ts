@@ -122,19 +122,27 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await trigger.focus();
         await page.keyboard.press("Enter");
         if (phone) {
-          const commands = page.locator("#conversation-commands");
-          await expect(commands).toBeFocused();
+          // Model and Usage lead the sheet, then Commands: the first rows the thumb reaches.
+          const [model, usage, commands] = ["model-row", "usage-row", "commands"].map(id => page.locator(`#conversation-${id}`));
+          await expect(model).toBeFocused();
           // Commands is an icon button in the desktop header and a labelled row here: every row shares one type size.
           expect(new Set(await page.locator("#conversation-more-menu button:visible").evaluateAll((rows) => rows.map((row) => getComputedStyle(row).fontSize))).size).toBe(1);
           await page.keyboard.press("End");
           await expect(page.locator("#conversation-fleet")).toBeFocused();
           await page.keyboard.press("Home");
+          await expect(model).toBeFocused();
+          await page.keyboard.press("ArrowDown");
+          await expect(usage).toBeFocused();
+          await page.keyboard.press("ArrowDown");
+          await expect(commands).toBeFocused();
           await page.keyboard.press("ArrowDown");
           await expect(page.getByRole("menuitemcheckbox")).toBeFocused();
           await page.keyboard.press("Home");
-          await expect(commands).toBeFocused();
+          await expect(model).toBeFocused();
           await page.keyboard.press("Escape");
           await expect(trigger).toBeFocused();
+          await page.keyboard.press("ArrowDown");
+          await page.keyboard.press("ArrowDown");
           await page.keyboard.press("ArrowDown");
           await page.keyboard.press("Enter");
         }
@@ -152,7 +160,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(trigger).toBeFocused();
         await expect(trigger).toHaveAttribute("aria-expanded", "false");
         await trigger.press("ArrowDown");
-        if (phone) await page.keyboard.press("Enter");
+        if (phone) { await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); }
         else {
           await page.keyboard.press("Shift+Tab");
           await expect(trigger).toBeFocused();
@@ -367,7 +375,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         // A phone restores the open conversation over the list; a desktop shows both.
         if (await conversationRow(page).isVisible()) await conversationRow(page).click();
         await expect(page.getByTestId("conversation-cassy")).toContainText("9.99.2");
-        console.log("DBG", JSON.stringify(await page.evaluate(() => { const r = (sel: string) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right), Math.round(b.top), Math.round(b.bottom), (e as HTMLElement).className]; }; return { host: r(".conversation-host"), model: r(".conversation-model"), mpill: r("#conversation-model-pill"), upill: r("#conversation-usage-pill"), where: r(".host-where"), cassy: r("[data-testid=conversation-cassy]"), actions: r("[data-testid=conversation-header-actions]"), identity: r(".conversation-identity"), hostClass: document.querySelector(".conversation-host")!.className, rows: [...document.querySelectorAll("[data-testid=conversation-header-actions] > *, #conversation-more-menu > *")].map(e => [e.id, getComputedStyle(e).display, Math.round(e.getBoundingClientRect().width)]) }; })));
         // cas-0d58: the badges stay in their own columns, clear of the label and actions.
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")).toBe(false);
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=host-machine]")).toBe(false);

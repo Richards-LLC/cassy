@@ -113,6 +113,16 @@ fn test_grok_accepts_factory_flags() {
         .success();
 }
 
+#[test]
+fn test_agy_accepts_factory_flags() {
+    cas_cmd()
+        .args(["agy", "--workers", "0", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--supervisor-cli=agy"))
+        .stdout(predicate::str::contains("--default"));
+}
+
 // ── `cas default` round-trip ──────────────────────────────────────────────────
 
 /// Helper: run `cas default <provider>` with HOME pointed at a TempDir

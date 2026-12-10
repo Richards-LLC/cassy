@@ -1,4 +1,5 @@
 import { bindEmojiComposer } from "./emoji-composer";
+import { bindComposerHistory } from "./composer-history";
 import { StatusRefresh } from "./status-refresh";
 import { SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
 import { avatarLetters, providerAvatarMarkup } from "./provider-mark";
@@ -3698,6 +3699,7 @@ function bindSpeechComposer(): void {
   const emojiTrigger = document.querySelector<HTMLButtonElement>("#message-emoji");
   if (emojiTrigger) bindEmojiComposer(composer, emojiTrigger);
   bindSlashCommands(composer);
+  bindComposerHistory(composer, thread => conversationHistories.get(thread));
   syncSpeechComposer();
   if (speechDetectionStarted) return;
   speechDetectionStarted = true;

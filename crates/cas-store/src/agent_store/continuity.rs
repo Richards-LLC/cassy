@@ -381,6 +381,30 @@ impl SqliteAgentStore {
             .collect()
     }
 
+    pub fn ended_supervisor_session(
+        &self,
+        identity: &str,
+        machine_id: Option<&str>,
+    ) -> Result<Option<SessionEnd>> {
+        let conn = self.lock_conn()?;
+        if !table_exists(&conn, "agent_session_ends")? {
+            return Ok(None);
+        }
+        conn.query_row(
+            "SELECT payload,reason FROM agent_session_ends e
+             WHERE e.role='supervisor' AND e.machine_id IS ?2
+               AND (e.agent_id=?1 OR json_extract(e.payload,'$.name')=?1 OR json_extract(e.payload,'$.factory_session')=?1)
+               AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.role='supervisor' AND a.status IN ('active','idle')
+                               AND (a.id=?1 OR a.name=?1 OR a.factory_session=?1))
+             ORDER BY e.ended_at DESC LIMIT 1",
+            params![identity, machine_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?
+        .map(|(payload, reason)| decode(payload, reason))
+        .transpose()
+    }
+
     pub fn mark_supervisor_handoff_queued(&self, id: &str, successor: &Agent) -> Result<()> {
         let conn = self.lock_conn()?;
         conn.execute("UPDATE agent_session_ends SET queued_at=? WHERE id=? AND claimed_by=? AND claimed_epoch=?", params![Utc::now().to_rfc3339(),id,successor.id,successor.registered_at.to_rfc3339()])?;

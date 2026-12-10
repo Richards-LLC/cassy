@@ -78,8 +78,43 @@
       "name": "release",
       "shells": [
         {
-          "shape": "peony", "x": 0.56, "y": 0.34, "delay": 0, "size": 1, "sparks": 32,
-          "spread": 360, "rotation": 0, "gravity": 1, "trail": 0.5, "fade": 1500,
+          "shape": "peony", "x": 0.5, "y": 0.3, "delay": 0, "size": 1.2, "sparks": 48,
+          "spread": 360, "rotation": 0, "gravity": 1, "trail": 0.45, "fade": 1500,
+          "colours": ["action", "#f5a623", "#f14b78", "#12aeb6", "ok"]
+        },
+        {
+          "shape": "ring", "x": 0.28, "y": 0.44, "delay": 500, "size": 0.9, "sparks": 36,
+          "spread": 360, "rotation": 0, "gravity": 0.6, "trail": 0.25, "fade": 1400,
+          "colours": ["link", "action"]
+        },
+        {
+          "shape": "star", "x": 0.72, "y": 0.42, "delay": 800, "size": 0.95, "sparks": 48,
+          "spread": 360, "rotation": 0, "gravity": 0.5, "trail": 0.2, "fade": 1500,
+          "colours": ["#f5a623", "action"]
+        },
+        {
+          "shape": "willow", "x": 0.2, "y": 0.26, "delay": 1600, "size": 1, "sparks": 48,
+          "spread": 360, "rotation": 0, "gravity": 1.6, "trail": 1, "fade": 2600,
+          "colours": ["#f5a623", "#ffd27a"]
+        },
+        {
+          "shape": "willow", "x": 0.8, "y": 0.26, "delay": 1800, "size": 1, "sparks": 48,
+          "spread": 360, "rotation": 0, "gravity": 1.6, "trail": 1, "fade": 2600,
+          "colours": ["#f5a623", "#ffd27a"]
+        },
+        {
+          "shape": "crossette", "x": 0.5, "y": 0.24, "delay": 2300, "size": 1.15, "sparks": 10,
+          "spread": 360, "rotation": 0, "gravity": 0.8, "trail": 0.5, "fade": 1700,
+          "colours": ["action", "#f14b78"]
+        },
+        {
+          "shape": "spiral", "x": 0.5, "y": 0.46, "delay": 2800, "size": 0.9, "sparks": 60,
+          "spread": 360, "rotation": 0, "gravity": 0.6, "trail": 0.3, "fade": 1700,
+          "colours": ["link", "action", "#12aeb6"]
+        },
+        {
+          "shape": "peony", "x": 0.5, "y": 0.32, "delay": 3300, "size": 1.5, "sparks": 72,
+          "spread": 360, "rotation": 0, "gravity": 1, "trail": 0.5, "fade": 1800,
           "colours": ["action", "#f5a623", "#f14b78", "#12aeb6", "ok"]
         }
       ]

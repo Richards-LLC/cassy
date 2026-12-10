@@ -232,12 +232,21 @@ fn a_restarted_supervisor_keeps_the_epics_its_predecessor_owned_cas_fe25() {
     let mut next = cas_types::Agent::new_with_role("next-id".into(), "next-sup".into(), cas_types::AgentRole::Supervisor);
     next.machine_id = old.machine_id.clone();
     agents.register(&next).unwrap();
-    agents.claim_supervisor_handoffs(&next).unwrap();
 
+    // cas-3472: the successor never claimed the handoff; the ended session is
+    // evidence by itself, on this machine, while nothing live answers to it.
     let core = CasCore::with_daemon(dir.path().to_path_buf(), None, None);
-    let evidence = core.claimed_handoff_evidence(&next, "old-id").expect("the claimed predecessor");
-    assert!(evidence.contains("old-sup") && evidence.contains("next-sup"), "{evidence}");
-    assert!(core.claimed_handoff_evidence(&next, "elsewhere-id").is_none());
+    let evidence = core.ended_owner_evidence(&next, "old-id").expect("the ended predecessor");
+    assert!(evidence.contains("old-sup"), "{evidence}");
+    assert!(core.ended_owner_evidence(&next, "old-sup").is_some(), "by name");
+    assert!(core.ended_owner_evidence(&next, "elsewhere-id").is_none());
+    let mut abroad = next.clone();
+    abroad.machine_id = Some("another-machine".into());
+    assert!(core.ended_owner_evidence(&abroad, "old-id").is_none(), "another machine's session");
+    let mut reborn = cas_types::Agent::new_with_role("reborn-id".into(), "old-sup".into(), cas_types::AgentRole::Supervisor);
+    reborn.machine_id = old.machine_id.clone();
+    agents.register(&reborn).unwrap();
+    assert!(core.ended_owner_evidence(&next, "old-sup").is_none(), "a live session answers to the name");
 }
 
 struct HandlerClose {
@@ -283,7 +292,7 @@ async fn close_finished_epic_with_spec(
 ) -> HandlerClose {
     use crate::mcp::CasService;
     use crate::store::{open_agent_store, open_rule_store, open_skill_store, open_store, open_task_store};
-    use cas_types::{Agent, AgentRole, AgentStatus, Dependency, DependencyType};
+    use cas_types::{Agent, AgentRole, Dependency, DependencyType};
 
     let mut env = crate::test_support::TestEnvGuard::temp_home();
     let bare = tempfile::tempdir().unwrap();
@@ -356,10 +365,12 @@ esac
     store.init().unwrap();
     let agents = open_agent_store(&cas_dir).unwrap();
     agents.init().unwrap();
-    let mut dead = Agent::new_with_role("old-sup-id".into(), "old-sup".into(), AgentRole::Supervisor);
-    dead.status = AgentStatus::Shutdown;
-    dead.last_heartbeat = Utc::now() - chrono::Duration::hours(3);
+    // cas-3472: the owner's session ended, so the registry dropped its row and
+    // left only the session-end receipt. The live supervisor never claimed it.
+    let dead = Agent::new_with_role("old-sup-id".into(), "old-sup".into(), AgentRole::Supervisor);
     agents.register(&dead).unwrap();
+    cas_store::SqliteAgentStore::open(&cas_dir).unwrap().record_session_end(&dead.id, Some("exit")).unwrap();
+    agents.unregister(&dead.id).unwrap();
     let actor = "cas-7f60-supervisor";
     agents
         .register(&Agent::new_with_role(actor.into(), "live-sup".into(), AgentRole::Supervisor))

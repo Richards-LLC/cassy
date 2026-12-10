@@ -19,6 +19,90 @@
         }
       }
     },
+    "agy": {
+      "subcommands": {
+        "activity": {},
+        "agents": {},
+        "approve": {
+          "args": true
+        },
+        "check-staleness": {},
+        "ci-watch-dry-run": {
+          "hidden": true
+        },
+        "crown": {
+          "subcommands": {
+            "require": {
+              "args": true
+            }
+          }
+        },
+        "daemon": {
+          "hidden": true
+        },
+        "debug": {
+          "args": true
+        },
+        "deny": {
+          "args": true
+        },
+        "design-review-lift": {
+          "args": true
+        },
+        "doctor": {},
+        "gc": {
+          "subcommands": {
+            "cleanup": {},
+            "report": {}
+          }
+        },
+        "handoff-check": {
+          "hidden": true
+        },
+        "hold": {
+          "subcommands": {
+            "lift": {},
+            "set": {},
+            "status": {}
+          }
+        },
+        "is-wedged": {
+          "args": true
+        },
+        "kill": {
+          "args": true
+        },
+        "message": {},
+        "parity": {},
+        "preflight": {},
+        "probe-comm": {},
+        "record-test-receipt": {},
+        "recover-branch": {},
+        "reexec": {},
+        "scratch-checkout": {},
+        "sessions": {},
+        "shadow-review": {
+          "hidden": true
+        },
+        "status": {},
+        "sync": {},
+        "targets": {},
+        "verifier-test": {
+          "args": true
+        },
+        "worker-check": {
+          "args": true,
+          "hidden": true
+        },
+        "worker-run-begin": {
+          "hidden": true
+        },
+        "worker-run-end": {
+          "hidden": true
+        },
+        "worker-status": {}
+      }
+    },
     "artifact": {
       "subcommands": {
         "fetch": {

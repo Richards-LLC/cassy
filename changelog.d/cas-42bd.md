@@ -1,3 +1,0 @@
-### Fixed — Factory
-
-- **An approved no-code close no longer stays stranded when its worker was interrupted** — Was: if the worker that saved a no-code close was respawned before the verifier approved, the new session held the task claim, Cassy refused the close with "the saved close no longer owns the task claim", and nothing told the supervisor until the work had sat unclosed for hours. Now: a claim held by the same worker's lineage (its own session, a sub-agent it spawned, or its same-name respawn) still lets the approved verdict close the task, and any close Cassy cannot finish wakes the supervisor once with "approved, close stranded" naming the task and the close to run.

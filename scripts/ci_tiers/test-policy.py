@@ -1644,6 +1644,33 @@ done
             self.assertNotEqual(release_group(event, platform, 'self-hosted', 1), release_group(event, platform, 'self-hosted', 2))
         self.assertNotEqual(release_group('push', '', 'self-hosted', 1), release_group('push', 'all', 'self-hosted', 1))
 
+    def test_a_release_push_compiles_the_macos_archive_release_adopts_cas_aaee(self):
+        # Run 48611899978 seeded on a release merge push (Upload artifact skipped), so release.yml's
+        # lookup (run 48611899817) waited 11 min, found no macOS archive and rebuilt it.
+        workflow = policy.load(self.root / '.github/workflows/release-prebuild.yml')
+        build = workflow['jobs']['build-macos']
+        seed = next(s for s in build['steps'] if s.get('id') == 'compile')['env']['SEED_ONLY']
+        for release, seeds in [('true', False), ('', True)]:
+            with self.subTest(release=release):
+                push = {'github.event_name': 'push', 'inputs.platform': '', 'needs.macos-route.outputs.release': release}
+                self.assertIs(bool(self.gh_value(seed, push)), seeds)
+                groups = {self.gh_value(build['concurrency']['group'], dict(push, **{'github.run_id': run})) for run in (1, 2)}
+                self.assertEqual(len(groups), 1 if seeds else 2, 'a release build must not share the cancelled seed group')
+
+        detect = next(s for s in workflow['jobs']['macos-route']['steps'] if s.get('id') == 'release')
+        commands = self.root / 'bin'; commands.mkdir(exist_ok=True)
+        gh = commands / 'gh'
+        gh.write_text('#!/bin/bash\ncase "$*" in *ref=old*) echo \'version = "0.0.1"\' ;; *ref=new*) echo \'version = "0.0.2"\' ;; *) exit 1 ;; esac\n')
+        gh.chmod(0o755)
+        output = self.root / 'release.output'
+        for before, after, expected in [('old', 'new', 'release=true\n'), ('new', 'new', ''), ('gone', 'new', 'release=true\n'), ('gone', 'gone', '')]:
+            with self.subTest(before=before, after=after):
+                output.write_text('')
+                result = self.run_body(detect['run'], dict(PATH=f'{commands}:/usr/bin:/bin', GITHUB_OUTPUT=str(output), REPO='Richards-LLC/cassy',
+                                                           BEFORE=before, GITHUB_SHA=after))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(output.read_text(), expected)
+
     def test_mac_route_runs_the_base_revision_script_whatever_the_pr_head_holds_cas_4bfa(self):
         step = next(s for s in self.ci()['jobs']['ci-diff']['steps'] if s.get('id') == 'mac-route')
         repo = self.root / 'repo'; repo.mkdir()

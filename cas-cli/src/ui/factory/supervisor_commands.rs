@@ -235,3 +235,28 @@ pub enum SupervisorCommandRequest {
     Cancel,
     Step { key: SupervisorCommandKey },
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+
+    #[test]
+    fn a_session_lists_every_command_and_names_why_its_harness_lacks_one() {
+        let entries = |cli| SupervisorCommand::entries(cli);
+        let offered = |cli| entries(cli).into_iter().filter(|entry| entry.available).map(|entry| entry.id).collect::<Vec<_>>();
+        for cli in [Claude, Codex, Grok, Agy, OpenCode] {
+            assert_eq!(entries(cli).len(), SupervisorCommand::ALL.len(), "{cli:?}");
+            assert!(entries(cli).iter().all(|entry| entry.available == entry.reason.is_none()), "{cli:?}: a missing command carries its reason");
+        }
+        assert_eq!(offered(Claude).len(), SupervisorCommand::ALL.len());
+        assert!(offered(Claude).contains(&SupervisorCommand::Shell) && !offered(Codex).contains(&SupervisorCommand::Shell));
+        assert!(offered(Codex).contains(&SupervisorCommand::Exit));
+        assert_eq!(offered(Grok), [SupervisorCommand::Model]);
+        assert_eq!(offered(Agy), [SupervisorCommand::Model]);
+        assert!(offered(OpenCode).is_empty());
+        let reload = |cli| entries(cli).into_iter().find(|entry| entry.id == SupervisorCommand::ReloadCassy).unwrap();
+        assert!(reload(Codex).available && reload(Codex).destructive, "Codex reloads by restarting its supervisor");
+        assert!(reload(Claude).available && !reload(Claude).destructive);
+    }
+}

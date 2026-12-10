@@ -44,7 +44,7 @@ mod worker_gate;
 
 pub(crate) use attention::spawn_attention_enricher;
 pub(crate) use server::secret_request::{find_saved_secret, save_secret};
-pub(crate) use server::gateway_accounts::{quota_on, shared_quota};
+pub(crate) use server::gateway_accounts::{SharedQuota, quota_on, shared_quota};
 pub use auth::{
     AUDIT_HEALTH_FILE, AUDIT_LOG_FILE, AuditHealth, AuditWriterReport, AuthRefusal, AuthStoreUnavailable,
     audit_writer_report,
@@ -565,8 +565,8 @@ pub struct HubSession {
     /// The supervisor's account as `GET /v1/accounts` keys it, e.g. `claude:main`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    /// That account's usage from this machine's own sources `cas limits` reads,
-    /// reused for seconds. Absent when the account is unknown or the session is stopped.
+    /// That account's usage from the sources `cas limits` reads (the home
+    /// gateway's quota when this machine has one), reused for seconds. Absent when the account is unknown or the session is stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<SessionUsage>,
     /// Canonical project identity, falling back to the main project's folder.

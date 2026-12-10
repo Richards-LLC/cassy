@@ -190,6 +190,43 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             "windows":[{"name":"weekly","used_percent":12.5,"resets_at":"2099-01-01T00:00:00Z"}]}));
         assert!(row("opencode").get("usage").is_none() && row("legacy").get("usage").is_none());
     }
+
+    // With the home gateway on, Claude and Codex usage is the gateway's reading of each login,
+    // from one dashboard read shared by every session, not a read per session.
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dashboard = format!("http://{}", listener.local_addr().unwrap());
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_string();
+            let body = if line.starts_with("GET /v0/management/auth-files ") {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                serde_json::json!({"files": [{"provider": "claude", "email": "default-claude@example.test", "quota": {
+                    "observed_at": "2026-12-10T12:00:00Z", "signals": {
+                        "Anthropic-Ratelimit-Unified-5h-Utilization": "0.25", "Anthropic-Ratelimit-Unified-5h-Reset": "4102444800"}}}]})
+            } else {
+                serde_json::json!({"items": []})
+            }.to_string();
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    let key = home.join("admin.key");
+    std::fs::write(&key, "admin-key\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::create_dir_all(home.join(".cas")).unwrap();
+    std::fs::write(home.join(".cas/config.toml"), format!("[factory.gateway]\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n", key.display())).unwrap();
+    let on_gateway: std::collections::HashMap<_, _> = LocalSessionReadModel::default().project(&sessions).into_iter()
+        .map(|row| (row.name, serde_json::to_value(row.usage).unwrap())).collect();
+    assert_eq!(on_gateway["default-claude"], serde_json::json!({"source":"Home gateway","read_at":"2026-12-10T12:00:00Z",
+        "windows":[{"name":"5h","used_percent":25.0,"resets_at":"2100-01-01T00:00:00Z"}]}));
+    assert_eq!(on_gateway["default-codex"], serde_json::json!({"source":"Home gateway","windows":[],"reason":"Not on the home gateway: no usage reading."}));
+    assert_eq!(on_gateway["grok"]["source"], "Grok's usage panel", "Grok has no gateway");
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1, "one dashboard read for every session");
 }
 
 /// cas-5e53: an already-open SSE grant must end after another auth-store

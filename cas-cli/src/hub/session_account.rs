@@ -1,13 +1,14 @@
 //! The account a session's supervisor runs on, as the session catalog and the
 //! models route name it. The key is the one `GET /v1/accounts` gives the same
 //! login, so no path leaves the machine. A usage reading comes from the
-//! machine's own sources `cas limits` already reads (never the home gateway),
-//! when the catalog is read, and is reused for [`READING_TTL`]; nothing here
-//! runs on a timer.
+//! sources `cas limits` already reads (the home gateway's quota when this
+//! machine has one, else its own native snapshots), when the catalog is read,
+//! and is reused for [`READING_TTL`]; the gateway is asked once per
+//! [`GATEWAY_TTL`] for every session together. Nothing here runs on a timer.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use cas_mux::SupervisorCli;
@@ -16,9 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::account_registry::UsageWindow;
 use crate::accounts::Provider;
+use super::SharedQuota;
 use crate::cli::limits::AccountUsage;
 
 const READING_TTL: Duration = Duration::from_secs(10);
+const GATEWAY_TTL: Duration = Duration::from_secs(60);
 
 /// One account's windows with where and when they were read. Windows are
 /// whatever the provider reports, one to four; none is a sentence in `reason`.
@@ -65,19 +68,41 @@ pub(super) fn dir(home: &Path, key: &str) -> Option<PathBuf> {
     })
 }
 
-type Readings = Mutex<HashMap<(SupervisorCli, PathBuf), (Instant, Option<SessionUsage>)>>;
+type Readings = Mutex<HashMap<(SupervisorCli, PathBuf, bool), (Instant, Option<SessionUsage>)>>;
+
+/// The home gateway's quota for every login, read once per [`GATEWAY_TTL`] and
+/// shared by all sessions; `None` when this machine has no gateway dashboard.
+fn gateway_quota(home: &Path) -> Option<Arc<SharedQuota>> {
+    static READS: OnceLock<Mutex<HashMap<PathBuf, (Instant, Arc<SharedQuota>)>>> = OnceLock::new();
+    if !super::quota_on(home) {
+        return None;
+    }
+    let mut reads = READS.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, quota)) = reads.get(home)
+        && at.elapsed() < GATEWAY_TTL
+    {
+        return Some(quota.clone());
+    }
+    let quota = Arc::new(super::shared_quota(home));
+    reads.insert(home.to_path_buf(), (Instant::now(), quota.clone()));
+    Some(quota)
+}
 
 pub(super) fn usage(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Option<SessionUsage> {
     static READINGS: OnceLock<Readings> = OnceLock::new();
     let readings = READINGS.get_or_init(Default::default);
-    let slot = (cli, dir.unwrap_or(home).to_path_buf());
+    let quota = provider(cli).and_then(|_| gateway_quota(home));
+    let slot = (cli, dir.unwrap_or(home).to_path_buf(), quota.is_some());
     if let Some((at, reading)) = readings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&slot)
         && at.elapsed() < READING_TTL
     {
         return reading.clone();
     }
     let reading = match provider(cli) {
-        Some(provider) => dir.map(|dir| native(home, provider, dir)),
+        Some(provider) => dir.map(|dir| match &quota {
+            Some(quota) => gateway(quota, home, provider, dir),
+            None => native(provider, dir),
+        }),
         None => match cli {
             SupervisorCli::Grok => Some(read("Grok's usage panel", crate::cli::limits::grok_usage(home))),
             SupervisorCli::Agy => Some(read("agy usage", crate::cli::limits::antigravity_usage())),
@@ -88,15 +113,21 @@ pub(super) fn usage(cli: SupervisorCli, home: &Path, dir: Option<&Path>) -> Opti
     reading
 }
 
-fn native(home: &Path, provider: Provider, dir: &Path) -> SessionUsage {
-    if super::quota_on(home) {
-        return SessionUsage {
-            source: "Home gateway".into(),
-            read_at: None,
-            windows: Vec::new(),
-            reason: Some("The home gateway is this machine's usage source; its reading is on the Accounts panel.".into()),
-        };
+/// The gateway's number for this login, matched the way the Accounts panel
+/// matches it, or why the gateway has none.
+fn gateway(quota: &SharedQuota, home: &Path, provider: Provider, dir: &Path) -> SessionUsage {
+    let mut accounts = [crate::account_registry::account(provider, home, dir.to_path_buf())];
+    quota.apply(&mut accounts);
+    let [account] = accounts;
+    SessionUsage {
+        source: "Home gateway".into(),
+        read_at: account.usage_observed_at,
+        reason: crate::cli::limits::gateway_reason(&account.usage_source),
+        windows: account.windows,
     }
+}
+
+fn native(provider: Provider, dir: &Path) -> SessionUsage {
     let usage = crate::cli::limits::account_usage(provider, dir);
     let known = usage.windows.iter().any(|window| window.used_percent.is_some());
     SessionUsage {

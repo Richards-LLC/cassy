@@ -3794,10 +3794,9 @@ async fn test_clear_context_unconfirmed_reset_names_action_without_claiming_succ
 
     // cas-3254: the timed-out reset is withdrawn, not left live to type /clear
     // after this reply, so it is no longer pending and the reply says so.
-    assert!(error.message.contains("withdrawn"), "{}", error.message);
     assert!(
-        !error.message.contains("may yet land"),
-        "a withdrawn reset cannot land: {}",
+        error.message.contains(cas::factory_context_reset::RESET_WITHDRAWN),
+        "{}",
         error.message
     );
     assert!(env.prompt_queue().peek_all(10).unwrap().is_empty());

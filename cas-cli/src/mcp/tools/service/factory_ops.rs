@@ -7585,10 +7585,12 @@ impl CasService {
         }
         for item in &outstanding {
             let fate = match &item.withdrawal {
-                Some(Ok(())) => "The queued reset was withdrawn before it was delivered, so it \
-                     cannot land later; retry clear_context once the worker is at its prompt, or \
-                     if it is wedged use shutdown_workers + spawn_workers (same name/worktree)."
-                    .to_string(),
+                Some(Ok(())) => format!(
+                    "The queued reset was {}, so it cannot land later; retry clear_context once \
+                     the worker is at its prompt, or if it is wedged use shutdown_workers + \
+                     spawn_workers (same name/worktree).",
+                    reset::RESET_WITHDRAWN
+                ),
                 Some(Err(error)) => format!(
                     "The reset could not be withdrawn ({error}), so it may yet land; verify with \
                      worker_status, and if the worker is wedged use shutdown_workers + \

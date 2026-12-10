@@ -492,6 +492,10 @@ pub fn confirmation_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
+/// What the unconfirmed-reset reply says when it took the queued command back
+/// before it was delivered (cas-3254).
+pub const RESET_WITHDRAWN: &str = "withdrawn before it was delivered";
+
 /// Poll interval while waiting for the post-condition.
 pub const CONFIRMATION_POLL: std::time::Duration = std::time::Duration::from_millis(400);
 

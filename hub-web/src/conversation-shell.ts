@@ -480,6 +480,13 @@ export function loadedBadgeContent(doc: Document, parts: { version: string; time
  * heard), as the model already does on a phone.
  */
 export function fitConversationHost(root: ParentNode): void {
+  const thread = root.querySelector<HTMLElement>(".conversation-reading");
+  const top = thread?.scrollTop;
+  measureConversationHost(root);
+  if (thread && top !== undefined && thread.scrollTop !== top) thread.scrollTop = top;
+}
+
+function measureConversationHost(root: ParentNode): void {
   const identity = root.querySelector<HTMLElement>(".conversation-identity");
   const host = identity?.querySelector<HTMLElement>(".conversation-host");
   if (!identity || !host) return;

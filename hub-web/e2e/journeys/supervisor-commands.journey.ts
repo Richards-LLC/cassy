@@ -21,6 +21,13 @@ const commandReceipts = (page: Page) => receiptRegion(page).getByRole("article")
 const conversationLog = (page: Page) => page.getByRole("log");
 const toast = (page: Page, text: string) => page.getByRole("status").filter({ hasText: text });
 
+/** cas-9ad9: a command receipt card sits wholly inside the conversation's scroll box, not below its fold. */
+const receiptInView = (page: Page) => page.evaluate(() => {
+  const card = document.querySelector(".supervisor-command-receipts article")!.getBoundingClientRect();
+  const thread = document.querySelector('[data-testid="conversation-thread"]')!.getBoundingClientRect();
+  return card.top >= thread.top && card.bottom <= thread.bottom;
+});
+
 /** cas-0d58: an element's visible ink box. Text is measured by its own range,
  * clipped by every overflow-clipping box around it, so text that spills past a
  * shrunk box counts and text an ellipsis hides does not. */
@@ -628,8 +635,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
     }
     test("HUB-J27 a ! line runs in Claude's shell mode and its output stays on a card (cas-4039)", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const })) };
-      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
+      // cas-9ad9: the header's model and usage pills shorten the thread, and a dozen turns already scroll it, so
+      // the card lands under a thread that is following its tail.
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "claude" as const, ...currentModel("claude"), usage: sessionUsage("claude") })) };
+      const replies = Array.from({ length: 12 }, (_, index) => ({ notification_id: index + 1, reply_to: null, message: `Turn ${index + 1}: the build is green.`, summary: "", device_id: "journey-device", kind: "answer", at: journeyStamp((index - 12) * 60_000) }));
+      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN], history: { [PELICAN]: [{ has_earlier: false, messages: [], replies }] } });
       const input = composer(page);
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       let ref = "";
@@ -640,6 +650,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         // machine's Live, and only the session's welcome offers commands. Wait for the attach, then its Live.
         await hub.waitFor(() => hub.attaches.includes(PELICAN));
         await expect(page.getByRole("status", { name: "Connection", exact: true, includeHidden: true })).toHaveAttribute("data-phase", "live");
+        expect(await page.getByTestId("conversation-thread").evaluate(thread => thread.scrollHeight > thread.clientHeight)).toBe(true);
         await input.fill("! echo hi");
         await input.press("Enter");
         await expect.poll(() => mutations().length).toBe(1);
@@ -657,6 +668,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(receipt).toContainText("! command · Observed");
         await expect(receipt.getByRole("group")).toContainText("<untrusted>");
         await expect(receipt.locator("pre")).toBeVisible();
+        // cas-9ad9: the card follows the thread's tail like a new message does.
+        await expect.poll(() => receiptInView(page)).toBe(true);
+        await expect(page.getByRole("button", { name: "Jump to latest" })).toBeHidden();
         expect(mutations()).toHaveLength(1);
         expect(hub.sends).toHaveLength(0);
       });

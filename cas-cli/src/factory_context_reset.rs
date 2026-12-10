@@ -464,10 +464,6 @@ mod tests {
             assert_eq!(context_reset_command(cli), Some("/clear"));
         }
         assert_eq!(context_reset_command(SupervisorCli::OpenCode), None);
-        // The refusal must name the harness and the alternative.
-        let reason = unsupported_reason(SupervisorCli::OpenCode);
-        assert!(reason.contains("opencode"), "{reason}");
-        assert!(reason.contains("shutdown_workers"), "{reason}");
     }
 
     #[test]

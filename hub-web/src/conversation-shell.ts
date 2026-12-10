@@ -1,6 +1,7 @@
 import type { SessionEndOutcome } from "./types";
 import { appSwitcherMarkup, projectExplorerLinkMarkup } from "./app-switcher";
 import { cloudBrand, cloudBrandSwitcher, escapeHtml, projectTitle } from "./cloud-brand";
+import { setHtml, trustedHtml } from "./html";
 import { machineMonogram } from "./machine-accent";
 import { menuButtonAttributes } from "./menu";
 import { modelLabel, providerAvatarMarkup } from "./provider-mark";
@@ -179,7 +180,7 @@ export function syncModelControls(root: ParentNode, model: ControlsHeader): bool
   const shown = (kind: string) => host.querySelector(`#conversation-${kind}-pill`) !== null;
   if (shown("model") === Boolean(rows) && shown("usage") === (rows?.usage !== undefined)) return false;
   const template = host.ownerDocument.createElement("template");
-  template.innerHTML = `${modelControlsMarkup(model)}<span>${controlRowMarkup("model", "Model", rows?.model)}${controlRowMarkup("usage", "Usage", rows?.usage)}</span>`;
+  setHtml(template, trustedHtml(`${modelControlsMarkup(model)}<span>${controlRowMarkup("model", "Model", rows?.model)}${controlRowMarkup("usage", "Usage", rows?.usage)}</span>`));
   const [label, rowNodes] = [template.content.firstElementChild, template.content.lastElementChild];
   host.querySelector(":scope > .conversation-model")?.remove();
   for (const row of menu.querySelectorAll(".conversation-control-row")) row.remove();

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ConversationHistory, type ConversationSend } from "./conversation-history";
+import { ConversationHistory } from "./conversation-history";
 import { ConversationView } from "./conversation-view";
 import { renderMarkdown } from "./markdown-renderer";
 import type { ProgressTask } from "./progress-model";
@@ -82,13 +82,18 @@ describe("Cassy links in supervisor replies", () => {
   });
 
   it.each([
-    ["acknowledged", "sup", true], ["sending", "sup", true], ["error", "sup", false], ["unconfirmed", "sup", false], ["acknowledged", "other", false],
-  ] as const)("free-form %s send in %s leaves answered=%s", (state, session, answered) => {
+    ["acknowledged", "sup", "sup", undefined, true], ["sending", "sup", "sup", undefined, true],
+    ["error", "sup", "sup", undefined, false], ["unconfirmed", "sup", "sup", undefined, false],
+    ["acknowledged", "other", "sup", undefined, false],
+    ["sending", "sup", undefined, 10, true], ["acknowledged", "other", "sup", 10, true],
+    ["acknowledged", "sup", undefined, undefined, true],
+    ["error", "sup", undefined, 10, false], ["unconfirmed", "sup", undefined, 10, false],
+  ] as const)("%s send in %s for reply session %s, replyTo=%s leaves answered=%s", (state, session, replySession, replyTo, answered) => {
     const history = new ConversationHistory();
     history.currentSession = "sup";
-    history.reply(question, 100, "sup");
-    const send: ConversationSend = { id: "free", target: "sup", text: "Use my own answer", state };
-    history.events.push({ kind: "send", session, at: 200, value: send });
+    history.hydrateReply({ ...question, session: replySession }, 100);
+    history.submit("answer", "sup", "Ship", 200, replyTo, session);
+    for (const event of history.events) if (event.kind === "send") event.value.state = state;
     const view = mount(history, { supervisor: "sup", respond: vi.fn() });
     expect(view.element.querySelectorAll(".reply-option")).toHaveLength(3);
     expect([...view.element.querySelectorAll<HTMLButtonElement>(".reply-option")].every(button => button.disabled === answered && button.dataset.answered === String(answered))).toBe(true);

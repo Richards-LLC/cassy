@@ -56,9 +56,9 @@ export function replyLinksAnswered(events: readonly ConversationEvent[], notific
   const index = events.findIndex(event => event.kind === "reply" && event.value.notification_id === notificationId);
   if (index < 0) return false;
   const session = events[index]!.session;
-  return events.some((event, at) => event.kind === "send" && event.session === session
+  return events.some((event, at) => event.kind === "send"
     && event.value.state !== "error" && event.value.state !== "unconfirmed"
-    && (event.value.replyTo === notificationId || at > index));
+    && (event.value.replyTo === notificationId || (at > index && (session === undefined || event.session === session))));
 }
 
 export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {

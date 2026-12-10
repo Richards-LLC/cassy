@@ -5915,6 +5915,7 @@ impl FactoryDaemon {
                         a.name == *name
                             && a.factory_session.as_deref() == Some(self.session_name.as_str())
                     }) {
+                        crate::cloud::shutdown::enqueue_supervisor_exit(self.app.cas_dir(), agent);
                         if let Err(e) = agent_store.unregister(&agent.id) {
                             tracing::warn!("Failed to unregister agent {}: {}", name, e);
                         }
@@ -6990,6 +6991,42 @@ done
         let remaining = std::fs::read_dir(incoming).unwrap().count();
         daemon.app.join_worker_worktree_cleanups();
         assert_eq!(remaining, 0, "an idle daemon must adopt the intent within three control ticks");
+    }
+
+    /// cas-e14c: agy runs no SessionEnd hook, so the factory teardown deletes its
+    /// supervisor with no end reason, and Cloud kept the crown until its lease ran
+    /// out. Teardown must queue the supervisor's Cloud shutdown, which frees it.
+    #[tokio::test]
+    async fn factory_teardown_queues_the_supervisors_cloud_shutdown_cas_e14c() {
+        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let project = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(project.path()).unwrap();
+        let mut config = crate::cloud::CloudConfig::default();
+        config.endpoint = "http://127.0.0.1:9".into();
+        config.token = Some("synthetic-test-token".into());
+        config.save_to_cas_dir(&root).unwrap();
+        let mut daemon = super::super::provisioning_tests::daemon(&root);
+        let supervisor = daemon.app.supervisor_name().to_string();
+        let session = daemon.session_name.clone();
+        let metadata = crate::ui::factory::session::create_metadata(
+            &session, std::process::id(), &supervisor, &[], None, None, None,
+        );
+        daemon.session_manager.save_daemon_metadata(metadata, &root).unwrap();
+        let agents = crate::store::open_agent_store(&root).unwrap();
+        let register = |id: &str, factory_session: &str| {
+            let mut row = cas_types::Agent::new(id.into(), supervisor.clone());
+            row.role = cas_types::AgentRole::Supervisor;
+            row.factory_session = Some(factory_session.into());
+            agents.register(&row).unwrap();
+            agents.get(id).unwrap()
+        };
+        let ending = register("agy-supervisor", &session);
+        let elsewhere = register("other-factory-supervisor", "another-factory");
+        daemon.cleanup().await.unwrap();
+        assert!(agents.get(&ending.id).is_err(), "teardown unregisters the supervisor");
+        assert!(crate::cloud::shutdown::is_ended(&root, &ending).unwrap(), "its Cloud shutdown is queued");
+        assert!(agents.get(&elsewhere.id).is_ok(), "another factory's supervisor stays registered");
+        assert!(!crate::cloud::shutdown::is_ended(&root, &elsewhere).unwrap(), "and gets no shutdown");
     }
 
     #[tokio::test]

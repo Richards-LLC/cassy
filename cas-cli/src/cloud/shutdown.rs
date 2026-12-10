@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{CloudCoordinator, rate_limit};
-use crate::types::Agent;
+use crate::types::{Agent, AgentRole};
 
 const DIR: &str = "cloud_shutdown";
 const TTL_HOURS: i64 = 24;
@@ -92,6 +92,22 @@ pub(crate) fn enqueue(
         },
         true,
     )
+}
+
+/// Queue a supervisor's Cloud shutdown before its row is deleted by anything but
+/// its SessionEnd hook, which queues its own. Cloud's shutdown releases every lock
+/// the agent holds, so this is what frees the project crown for the next
+/// supervisor. agy runs no SessionEnd hook, and factory teardown unregisters
+/// with no end reason at all; neither may leave the crown to run out its lease.
+pub(crate) fn enqueue_supervisor_exit(root: &Path, agent: &Agent) {
+    if agent.role != AgentRole::Supervisor {
+        return;
+    }
+    let Some(coordinator) = super::presence::project_coordinator(root) else { return };
+    let session = agent.cc_session_id.as_deref().unwrap_or(&agent.id);
+    if let Err(error) = enqueue(root, agent, session, &coordinator.cloud_config().endpoint) {
+        tracing::warn!(agent_id = %agent.id, %error, "could not queue the supervisor's cloud shutdown");
+    }
 }
 
 fn supersedes(intent: &Intent, agent: &Agent) -> bool {

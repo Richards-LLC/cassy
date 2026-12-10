@@ -6567,6 +6567,31 @@ async fn paired_session_previews_only_its_intact_local_publication() {
 /// Media elements need reusable, narrowly scoped capabilities instead of a
 /// pairing credential in a URL (cas-1b35). One table drives the public router.
 #[tokio::test]
+async fn file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let f = ops_fixture([Scope::SessionRead].into_iter().collect());
+    let report = f.cas_dir.parent().unwrap().join("report.html");
+    let bytes = "<h1>Report</h1><script>parent.compromised=true</script>";
+    std::fs::write(&report, bytes).unwrap();
+    let id = format!("file-{}", URL_SAFE_NO_PAD.encode(report.to_str().unwrap()));
+    let route = format!("/v1/sessions/{OPS_SESSION}/artifacts/{id}");
+    let (status, ticket) = f.call("POST", &format!("{route}/ticket"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(ticket["name"], "report.html");
+    assert_eq!(ticket["mime"], "text/html");
+    let content = format!("{route}/content?t={}", ticket["ticket"].as_str().unwrap());
+    let get = || f.app.clone().oneshot(Request::get(&content).body(Body::empty()).unwrap());
+    let response = get().await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "text/plain; charset=utf-8");
+    assert!(response.headers().get_all("content-security-policy").iter().any(|policy| policy == "default-src 'none'; sandbox"));
+    assert_eq!(axum::body::to_bytes(response.into_body(), 1024).await.unwrap().as_ref(), bytes.as_bytes());
+    f.auth.revoke_device(&f.device_id, chrono::Utc::now()).unwrap();
+    assert_eq!(get().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn media_tickets_bind_thread_pairing_and_stream_ranges() {
     use cas_store::{NewArtifact, SqliteArtifactStore};
     let mut f = ops_fixture([Scope::SessionRead].into_iter().collect());

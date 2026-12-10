@@ -6,7 +6,7 @@ import { appendEmojiText } from "./emoji-text";
  * innerHTML, which keeps tags, entities, and unsupported link schemes literal.
  */
 import { createCodeFrame } from "./code-frame";
-import { imagePlaceholder, imageReference } from "./reply-images";
+import { bareFilePathAt, filePlaceholder, imagePlaceholder, imageReference } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
 
 interface ListMarker {
@@ -159,7 +159,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         const code = document.createElement("code");
         code.className = "markdown-inline-code";
         code.textContent = source.slice(index + 1, close);
-        parent.append(code);
+        parent.append(filePlaceholder(document, code.textContent, code) ?? code);
         index = close + 1;
         plainStart = index;
         continue;
@@ -196,12 +196,23 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         } else {
           // Unsupported schemes remain one literal text node, including the
           // markdown markers, rather than becoming a partially parsed link.
-          parent.append(document.createTextNode(source.slice(index, urlEnd + 1)));
+          const fallback = document.createTextNode(source.slice(index, urlEnd + 1));
+          const path = url.startsWith("<") && url.endsWith(">") ? url.slice(1, -1) : url;
+          parent.append(filePlaceholder(document, path, fallback) ?? fallback);
         }
         index = urlEnd + 1;
         plainStart = index;
         continue;
       }
+    }
+
+    const path = source[index] === "/" ? bareFilePathAt(source, index) : undefined;
+    if (path) {
+      flush(index);
+      parent.append(filePlaceholder(document, path, document.createTextNode(path))!);
+      index += path.length;
+      plainStart = index;
+      continue;
     }
 
     const bare = source[index] === "h" ? bareUrlAt(source, index) : undefined;

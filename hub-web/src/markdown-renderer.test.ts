@@ -354,3 +354,35 @@ it("renders only artifact and artifacts-directory images, and falls back to the 
   expect(root.textContent).toContain("![Phone](cas-1/after/phone.png)");
   expect(plainTextMarkdown("Ready.\n\n![Desktop after](cas-1/after/desktop.png)")).toBe("Ready. Desktop after");
 });
+
+it("upgrades admitted bare, code and link paths while preserving refused markup and fenced source", async () => {
+  const { hydrateReplyFiles } = await import("./reply-images");
+  const root = document.createElement("div");
+  const paths = ["/repo/shot.png", "/Downloads/Report with spaces.pdf", "/repo/docs/report.html", "/repo/notes.md"];
+  const source = `${paths[0]}\n\n\`${paths[1]}\`\n\n[Report](${paths[2]})\n\n${paths[3]}\n\n\`/repo/missing.png\`\n\n[Refused](/outside/secret.pdf)\n\n/repo/.env\n\n~~~txt\n/repo/fenced.png\n~~~`;
+  root.append(...renderMarkdown(document, source));
+  expect(root.querySelectorAll(".reply-file-pending")).toHaveLength(6);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const mime = ["image/png", "application/pdf", "text/html", "text/markdown"];
+  const resolve = vi.fn(async (reference: string) => {
+    const path = atob(reference.slice(5).replace(/-/g, "+").replace(/_/g, "/"));
+    const index = paths.indexOf(path);
+    return index >= 0 ? { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/content?t=opaque", name: path.split("/").at(-1)!, mime: mime[index]! } } : { ok: false as const, status: 404 };
+  });
+  hydrateReplyFiles([root], resolve);
+  await vi.waitFor(() => expect(root.querySelectorAll(".reply-file-card")).toHaveLength(4));
+  expect(root.querySelector(".reply-file-pending")).toBeNull();
+  expect(root.querySelector("code.markdown-inline-code")?.textContent).toBe("/repo/missing.png");
+  expect(root.textContent).toContain("[Refused](/outside/secret.pdf)");
+  expect(root.textContent).toContain("/repo/.env");
+  expect(root.querySelector("pre")?.textContent).toBe("/repo/fenced.png");
+  for (const path of paths) {
+    const name = path.split("/").at(-1)!;
+    root.querySelector<HTMLButtonElement>(`[aria-label="Copy path for ${name}"]`)!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(path));
+  }
+  expect(writeText).toHaveBeenCalledTimes(paths.length);
+  expect(root.querySelector('[aria-label="Open report.html"]')).not.toBeNull();
+  root.remove();
+});

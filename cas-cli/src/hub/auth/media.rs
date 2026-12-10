@@ -20,6 +20,10 @@ struct Claims {
 pub(crate) struct MediaTicket {
     pub ticket: String,
     pub expires_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
 }
 
 impl AuthStore {
@@ -62,6 +66,8 @@ impl AuthStore {
         Ok(MediaTicket {
             ticket: format!("v1.{payload}.{signature}"),
             expires_at,
+            name: None,
+            mime: None,
         })
     }
 

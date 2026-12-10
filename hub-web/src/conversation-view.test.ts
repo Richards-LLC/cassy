@@ -955,6 +955,28 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     view.element.dispatchEvent(new Event("scroll"));
   };
 
+  it("keeps the jump row while a reply control is focused, even when scrolling reaches the tail", () => {
+    const flush = frames();
+    const { history, view, jump } = longThread();
+    onTestFinished(() => view.dispose());
+    const content = { height: 1400 };
+    layout(view, content);
+    history.reply(reply(1, "answer", "~~~text\nRead this file\n~~~"), at(10, 0));
+    view.update(); flush(); flush();
+    readTop(view);
+    const control = view.element.querySelector<HTMLButtonElement>(".code-frame button")!;
+    control.focus();
+    view.element.scrollTop = 1200;
+    view.element.dispatchEvent(new Event("scroll"));
+    expect(jump.hidden, "hiding the row moves the control during its click").toBe(false);
+    content.height = 1500;
+    view.update(); flush(); flush();
+    expect(view.element.scrollTop).toBe(1200);
+    jump.click(); flush(); flush();
+    expect(jump.hidden).toBe(true);
+    expect(view.element.scrollTop).toBe(1300);
+  });
+
   it("requests older history when an upward reading gesture follows a queued tail scroll", () => {
     const flush = frames();
     const history = new ConversationHistory();

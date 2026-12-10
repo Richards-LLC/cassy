@@ -14,6 +14,7 @@ export function installMediaPreviews(document: Document): void {
     declare loadPreview?: () => Promise<void>;
     declare machineId?: string;
     declare available?: () => boolean;
+    declare loadEagerly?: boolean;
     private observer?: IntersectionObserver;
     private loading = false;
     private retryAfterLoad = false;
@@ -45,7 +46,7 @@ export function installMediaPreviews(document: Document): void {
           else if (this.isConnected && this.dataset.previewState === "loading") this.connectedCallback();
         }
       };
-      if (!view.IntersectionObserver) { void load(); return; }
+      if (this.loadEagerly || !view.IntersectionObserver) { void load(); return; }
       this.observer = new view.IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) void load(); });
       this.observer.observe(this);
     }
@@ -108,6 +109,14 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
       };
       if (expired()) { await failed(401); return; }
       const mime = file.mime.split(";")[0]!.trim().toLowerCase();
+      if (mime === "text/html" || mime === "text/markdown") {
+        try {
+          const { documentPreview } = await import("./reply-documents");
+          await documentPreview(viewport, file, url.href);
+          if (viewport.isConnected) viewport.dataset.previewState = "ready";
+        } catch { await failed(0); }
+        return;
+      }
       if (mime === "application/pdf") {
         try {
           const { pdfPreview } = await import("./rich-pdf");
@@ -117,7 +126,7 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
         return;
       }
       if (mime.startsWith("image/")) {
-        const image = document.createElement("img"); image.alt = file.name; image.width = 640; image.height = 360; image.loading = "lazy"; image.decoding = "async"; image.referrerPolicy = "no-referrer"; media = image;
+        const image = document.createElement("img"); image.alt = file.name; image.width = 640; image.height = 360; image.loading = file.artifact_id.startsWith("file-") ? "eager" : "lazy"; image.decoding = "async"; image.referrerPolicy = "no-referrer"; media = image;
       } else {
         const player = document.createElement(mime.startsWith("video/") ? "video" : "audio"); player.controls = true; player.preload = "none"; player.setAttribute("aria-label", file.name);
         player.addEventListener("play", () => { wantedPlayback = true; });

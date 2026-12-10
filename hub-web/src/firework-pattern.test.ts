@@ -28,7 +28,7 @@ describe("firework patterns", () => {
   it("takes the release preset and the hub's own limits, and refuses a show it cannot draw whole", () => {
     const release = PRESETS.release!;
     expect(checkedShow(release)).toBe(release);
-    expect(durationOf(release)).toBe(700 + 1500);
+    expect(durationOf(release)).toBe(3300 + 700 + 1800);
 
     const shell = release.shells[0]!;
     const refused = (mutated: unknown) => expect(checkedShow(mutated)).toBeUndefined();

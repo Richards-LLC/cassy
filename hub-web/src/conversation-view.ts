@@ -1299,11 +1299,15 @@ export class ConversationView {
     return { name: spokenSupervisor(this.options.project, codename), ...(description ? { description } : {}) };
   }
 
-  private async respond(reply: OperatorReply, text: string): Promise<void> {
+  private respond(reply: OperatorReply, text: string): void | Promise<void> {
     if (!this.options.respond || this.pendingReplyLinks.has(reply.notification_id)) return;
     this.pendingReplyLinks.add(reply.notification_id);
-    try { await this.options.respond(reply, text); }
-    finally { this.pendingReplyLinks.delete(reply.notification_id); if (!this.disposed) this.update(); }
+    const finish = () => { this.pendingReplyLinks.delete(reply.notification_id); if (!this.disposed) this.update(); };
+    let result: void | Promise<void>;
+    try { result = this.options.respond(reply, text); }
+    catch (error) { finish(); throw error; }
+    if (result) return result.finally(finish);
+    finish();
   }
 
   private context(document: Document, turn: ThreadTurn, reply: OperatorReply, pinned = false): TurnRenderContext {

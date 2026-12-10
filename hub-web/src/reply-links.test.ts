@@ -48,6 +48,7 @@ describe("Cassy links in supervisor replies", () => {
     const respond = vi.fn(async (reply: OperatorReply, text: string) => {
       await submitting;
       history.submit("answer", "sup", text, 200, reply.notification_id, "sup");
+      history.acknowledge({ client_ref: "answer", notification_id: 11, target: "sup", stamped: true });
     });
     const options = { supervisor: "sup", respond, tasks: () => tasks, openTask };
     const view = mount(history, options);
@@ -82,16 +83,17 @@ describe("Cassy links in supervisor replies", () => {
   });
 
   it.each([
-    ["acknowledged", "sup", "sup", undefined, true], ["sending", "sup", "sup", undefined, true],
+    ["acknowledged", "sup", "sup", undefined, true], ["sending", "sup", "sup", undefined, false],
     ["error", "sup", "sup", undefined, false], ["unconfirmed", "sup", "sup", undefined, false],
     ["acknowledged", "other", "sup", undefined, false],
-    ["sending", "sup", undefined, 10, true], ["acknowledged", "other", "sup", 10, true],
+    ["sending", "sup", undefined, 10, false], ["acknowledged", "other", "sup", 10, true],
+    ["delivered", "sup", "sup", 10, true], ["replied", "sup", "sup", 10, true],
     ["acknowledged", "sup", undefined, undefined, true],
     ["error", "sup", undefined, 10, false], ["unconfirmed", "sup", undefined, 10, false],
   ] as const)("%s send in %s for reply session %s, replyTo=%s leaves answered=%s", (state, session, replySession, replyTo, answered) => {
     const history = new ConversationHistory();
     history.currentSession = "sup";
-    history.hydrateReply({ ...question, session: replySession }, 100);
+    history.hydrateReply({ ...question, at: "2026-12-10T15:00:00Z", ...(replySession === undefined ? {} : { session: replySession }) }, 100);
     history.submit("answer", "sup", "Ship", 200, replyTo, session);
     for (const event of history.events) if (event.kind === "send") event.value.state = state;
     const view = mount(history, { supervisor: "sup", respond: vi.fn() });

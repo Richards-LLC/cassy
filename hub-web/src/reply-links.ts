@@ -57,7 +57,7 @@ export function replyLinksAnswered(events: readonly ConversationEvent[], notific
   if (index < 0) return false;
   const session = events[index]!.session;
   return events.some((event, at) => event.kind === "send"
-    && event.value.state !== "error" && event.value.state !== "unconfirmed"
+    && (event.value.state === "acknowledged" || event.value.state === "delivered" || event.value.state === "replied")
     && (event.value.replyTo === notificationId || (at > index && (session === undefined || event.session === session))));
 }
 

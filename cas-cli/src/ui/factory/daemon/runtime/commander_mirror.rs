@@ -965,6 +965,10 @@ pub(super) fn scan_supervisor_replies(
             prior == &source && *floor == startup_id && now < *next
         });
         let path = cached
+            // agy's `/clear` starts a new conversation under the same Cassy
+            // session; only the record its hooks keep names it, so read that
+            // each poll instead of holding the first conversation's path.
+            .filter(|_| cli != cas_mux::SupervisorCli::Agy)
             .map(|cursor| cursor.path.clone())
             .or_else(|| {
                 if miss_held { return None; }
@@ -2817,7 +2821,9 @@ mod tests {
 
     /// cas-1e46: agy writes a step log, not a Claude, Codex or Grok transcript.
     /// An agy supervisor's answer to a Commander prompt must reach Commander
-    /// once, bound to that prompt. The fixture is a trimmed real conversation.
+    /// once, bound to that prompt, also after `/clear` starts a new
+    /// conversation under the same Cassy session. The fixture is a trimmed
+    /// real conversation.
     #[test]
     fn agy_supervisor_answer_reaches_commander_once_cas_1e46() {
         let env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -2827,46 +2833,59 @@ mod tests {
         agent.cc_session_id = Some("agy-supervisor-1".into());
         agent.metadata.insert("supervisor_cli".into(), "agy".into());
         store.update(&agent).unwrap();
-        let send = queue.enqueue_operator_message(
+        let send = || queue.enqueue_operator_message(
             "commander:Alice@phone", "supervisor", "hello", Some("factory-1"),
             None, None, false, None,
             &OperatorStamp { operator: "Alice".into(), device_id: "phone".into(),
                 device_label: "phone".into(), scopes: vec!["message:send".into()], verified: true },
         ).unwrap().id();
-
-        // The fixture's operator prompt is `#6274`; its step is 1 s after now.
-        let rows: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/agy-commander-transcript.jsonl"))
-            .replace("#6274 ", &format!("#{send} "))
-            .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-        let created = |row: &Value| DateTime::parse_from_rfc3339(row["created_at"].as_str().unwrap()).unwrap();
-        let prompt_at = created(rows.iter().find(|row| row["step_index"] == 47).unwrap());
-        let now = Utc::now() + chrono::Duration::seconds(1);
-        let transcript = rows.iter().map(|row| {
-            let mut row = row.clone();
-            row["created_at"] = (now + (created(&row) - prompt_at))
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true).into();
-            row.to_string() + "\n"
-        }).collect::<String>();
-
         // agy mints its own conversation id; its hooks record which one this
-        // Cassy session runs.
-        let state = env.home().join(".gemini/antigravity-cli");
-        let logs = state.join("brain/conv-1/.system_generated/logs");
-        std::fs::create_dir_all(&logs).unwrap();
-        std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
-        cas_pty::record_agy_conversation_in(&state, "agy-supervisor-1", "conv-1").unwrap();
+        // Cassy session runs. The fixture's operator prompt is `#6274`; its
+        // step is moved to just after now.
+        let state_dir = env.home().join(".gemini/antigravity-cli");
+        let converse = |conversation: &str, prompt_id: i64| {
+            let rows: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/agy-commander-transcript.jsonl"))
+                .replace("#6274 ", &format!("#{prompt_id} "))
+                .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+            let created = |row: &Value| DateTime::parse_from_rfc3339(row["created_at"].as_str().unwrap()).unwrap();
+            let prompt_at = created(rows.iter().find(|row| row["step_index"] == 47).unwrap());
+            let now = Utc::now() + chrono::Duration::seconds(1);
+            let transcript = rows.iter().map(|row| {
+                let mut row = row.clone();
+                row["created_at"] = (now + (created(&row) - prompt_at))
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, true).into();
+                row.to_string() + "\n"
+            }).collect::<String>();
+            let logs = state_dir.join("brain").join(conversation).join(".system_generated/logs");
+            std::fs::create_dir_all(&logs).unwrap();
+            std::fs::write(logs.join("transcript.jsonl"), transcript).unwrap();
+            cas_pty::record_agy_conversation_in(&state_dir, "agy-supervisor-1", conversation).unwrap();
+        };
+        let scan = |state: &mut MirrorScanState| scan_supervisor_replies(
+            &root, temp.path(), "factory-1", &queue, std::slice::from_ref(&agent), state);
+        let bound = || {
+            let replies = operator_replies(&queue);
+            assert!(replies.iter().all(|reply| reply.kind == crate::ui::factory::OperatorTurnKind::Answer
+                && reply.device_id == "phone"), "only answers mirror; boot and tool steps do not");
+            let mut ids: Vec<_> = replies.iter().map(|reply| reply.reply_to).collect();
+            ids.sort();
+            ids
+        };
 
-        let scan = || scan_supervisor_replies(&root, temp.path(), "factory-1", &queue,
-            std::slice::from_ref(&agent), &mut MirrorScanState::default());
-        scan();
-        let replies = operator_replies(&queue);
-        assert_eq!(replies.len(), 1, "one completed turn mirrors; boot and tool steps do not");
-        assert_eq!(replies[0].kind, crate::ui::factory::OperatorTurnKind::Answer);
-        assert_eq!(replies[0].reply_to, Some(send));
-        assert_eq!(replies[0].device_id, "phone");
-        scan();
-        assert_eq!(operator_replies(&queue).len(), 1, "a daemon restart must not mirror it again");
+        let first = send();
+        converse("conv-1", first);
+        let mut state = MirrorScanState::default();
+        scan(&mut state);
+        assert_eq!(bound(), [Some(first)]);
+        scan(&mut MirrorScanState::default());
+        assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
+
+        // `/clear`: a new conversation under the same Cassy session.
+        let second = send();
+        converse("conv-2", second);
+        scan(&mut state);
+        assert_eq!(bound(), [Some(first), Some(second)]);
     }
 
     #[test]

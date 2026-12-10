@@ -1,5 +1,6 @@
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
+import { commandList, currentModel, modelReceipt, sessionUsage } from "./controls-world";
 import { SCOPES } from "./hub-double";
 import { journeyStamp } from "./clock";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -88,6 +89,15 @@ async function captureReload(page: Page, name: string, width: number): Promise<v
   writeFileSync(`${dir}/${name}-${width}.html`, "<!doctype html>" + html.replace("</head>", `<style>${css}</style></head>`));
   await page.screenshot({ path: `${dir}/${name}-${width}.png` });
 }
+
+
+const controlTap = (kind: "model" | "effort" | "speed", value: string, payload: Record<string, string>, refused = false) => ({ target: `[data-pick="${kind}"][data-value="${value}"]`, payload, refused });
+const CONTROL_CASES = [
+  { harness: "claude", pill: "53% left this week", windows: 2, scope: "Also becomes the default for new Claude Code sessions", taps: [controlTap("model", "claude-sonnet-5-5", { id: "claude-sonnet-5-5" }), controlTap("effort", "low", { effort: "low" })] },
+  { harness: "codex", pill: "88% left this week", windows: 2, scope: "This session only", taps: [controlTap("model", "gpt-6-luna", { id: "gpt-6-luna" }, true), controlTap("speed", "priority", { id: "gpt-6-sol", effort: "high", speed: "priority" })] },
+  { harness: "grok", pill: "100% left this week", windows: 1, scope: "Also becomes the default for new Grok sessions", taps: [controlTap("model", "grok-5-fast", { id: "grok-5-fast" })] },
+  { harness: "agy", pill: "39% left this week", windows: 4, scope: "Also becomes the default for new Antigravity sessions", taps: [controlTap("model", "gemini-4-helium", { id: "gemini-4-helium", effort: "medium" })] },
+] as const;
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
   test.describe(`${viewport.width}`, () => {
@@ -357,6 +367,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         // A phone restores the open conversation over the list; a desktop shows both.
         if (await conversationRow(page).isVisible()) await conversationRow(page).click();
         await expect(page.getByTestId("conversation-cassy")).toContainText("9.99.2");
+        console.log("DBG", JSON.stringify(await page.evaluate(() => { const r = (sel: string) => { const e = document.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right), Math.round(b.top), Math.round(b.bottom), (e as HTMLElement).className]; }; return { host: r(".conversation-host"), model: r(".conversation-model"), mpill: r("#conversation-model-pill"), upill: r("#conversation-usage-pill"), where: r(".host-where"), cassy: r("[data-testid=conversation-cassy]"), actions: r("[data-testid=conversation-header-actions]"), identity: r(".conversation-identity"), hostClass: document.querySelector(".conversation-host")!.className }; })));
         // cas-0d58: the badges stay in their own columns, clear of the label and actions.
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]")).toBe(false);
         expect(await inkOverlaps(page, "[data-testid=conversation-cassy]", "[data-testid=host-machine]")).toBe(false);
@@ -605,14 +616,14 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const input = composer(page);
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       let ref = "";
-      await journey.stage("Choose Usage from the slash palette with the keyboard", async () => {
+      await journey.stage("Choose Compact from the slash palette with the keyboard", async () => {
         // Type before the conversation's socket is live: the palette lists the
         // command the moment it connects, without the text changing.
         const releaseAttach = hub.holdAttach(PELICAN);
         await journey.open();
         await conversationRow(page).click();
         await expect(page.getByRole("button", { name: phone ? "More conversation actions" : "Supervisor commands", exact: true })).toBeVisible();
-        await input.fill("/us");
+        await input.fill("/com");
         await expect(commandPalette(page)).toBeVisible();
         await expect(commandButtons(page)).toHaveCount(0);
         releaseAttach();
@@ -623,13 +634,13 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(input).toBeFocused();
         await expect(input).toHaveAttribute("aria-expanded", "false");
         await input.press("Backspace");
-        await input.press("s");
+        await input.press("m");
         await input.press("ArrowDown");
-        await expect(commandButton(page, "usage")).toBeFocused();
+        await expect(commandButton(page, "compact")).toBeFocused();
         await page.keyboard.press("Enter");
         await expect.poll(() => mutations().length).toBe(1);
         const request = mutations()[0].body as { client_ref: string; command: string; confirmed: boolean };
-        expect(request.command).toBe("usage"); ref = request.client_ref;
+        expect(request.command).toBe("compact"); ref = request.client_ref;
         await expect(commandReceipts(page)).toHaveAttribute("data-phase", "submitted");
         expect(hub.sends).toHaveLength(0);
         await expect(input).toBeFocused();
@@ -639,12 +650,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         })).toBe(1);
       });
       await journey.stage("Read the observed native result without resending the command", async () => {
-        hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: ref, command: "usage", phase: "observed", detail: "Usage displayed by the supervisor's harness.", output: "Model: GPT-6.1-Sol\nContext window: 93% left\n<untrusted>", interactive: false } } });
-        const receipt = commandReceipts(page);
-        await expect(receipt).toHaveAttribute("data-phase", "observed");
-        await receipt.getByText("Harness output", { exact: true }).click();
-        // The literal tag is text: markup in harness output never becomes an element.
-        await expect(receipt.getByRole("group")).toContainText("<untrusted>");
+        hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: ref, command: "compact", phase: "observed", detail: "Compacted the conversation.", output: "", interactive: false } } });
+        await expect(toast(page, "Compacted the conversation.")).toBeVisible();
+        await expect(commandReceipts(page)).toHaveCount(0);
         expect(mutations()).toHaveLength(1);
       });
       await journey.stage("Refuse a ! line before sending, naming a harness with no shell mode (cas-4039)", async () => {
@@ -673,15 +681,20 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         }
         expect(mutations()).toHaveLength(1);
       });
-      await journey.stage("Submit an exact Usage token from the composer (cas-62ea)", async () => {
+      await journey.stage("Open Usage from its typed token, then submit an exact Compact token (cas-62ea)", async () => {
         await input.fill("/usage");
+        await sendButton(page).click();
+        await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
+        expect(mutations()).toHaveLength(1);
+        await page.keyboard.press("Escape");
+        await input.fill("/compact");
         await sendButton(page).click();
         await expect.poll(() => mutations().length).toBe(2);
         const request = mutations()[1].body as { client_ref: string; command: string };
-        expect(request.command).toBe("usage");
+        expect(request.command).toBe("compact");
         expect(hub.sends).toHaveLength(4);
-        hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "usage", phase: "observed", detail: "Usage displayed by the supervisor's harness.", output: "Usage", interactive: false } } });
-        await expect(commandReceipts(page).last()).toHaveAttribute("data-phase", "observed");
+        hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "compact", phase: "observed", detail: "Compacted again.", output: "", interactive: false } } });
+        await expect(toast(page, "Compacted again.")).toBeVisible();
       });
       await journey.stage("Cancel Finish by keyboard from a right-aligned confirmation (cas-c009)", async () => {
         await input.fill("/finish"); await input.press("Enter");
@@ -795,6 +808,121 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         // The catalog's stop removes navigation, without inferring harness
         // execution from a missing row or displaying an endless command retry.
         expect(mutations()).toHaveLength(4);
+      });
+    });
+    const control = (page: Page, kind: "model" | "usage") => page.locator(phone ? `#conversation-${kind}-row` : `#conversation-${kind}-pill`);
+    const openControl = async (page: Page, kind: "model" | "usage") => {
+      if (phone) await page.getByRole("button", { name: "More conversation actions", exact: true }).click();
+      await control(page, kind).click();
+    };
+    for (const harness of CONTROL_CASES) {
+      test(`HUB-J27 ${harness.harness}: pick a model and read usage from the header`, journeyPart, async ({ page, journey }) => {
+        const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: harness.harness, ...currentModel(harness.harness), usage: sessionUsage(harness.harness) })) };
+        const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
+        const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
+        const panel = (name: "Model" | "Usage") => page.getByRole("region", { name, exact: true });
+        await journey.stage("Read the model and usage controls where the viewport keeps them", async () => {
+          await journey.open();
+          await conversationRow(page).click();
+          await expect(control(page, "model")).toBeAttached();
+          if (phone) {
+            await page.getByRole("button", { name: "More conversation actions", exact: true }).click();
+            const rows = page.locator("#conversation-more-menu button:visible");
+            await expect(rows.nth(0)).toHaveAttribute("id", "conversation-model-row");
+            await expect(rows.nth(1)).toHaveAttribute("id", "conversation-usage-row");
+            await expect(page.locator("#conversation-model-pill")).toBeHidden();
+            await page.keyboard.press("Escape");
+          } else {
+            const [model, usage] = await Promise.all([page.locator("#conversation-model-pill").boundingBox(), page.locator("#conversation-usage-pill").boundingBox()]);
+            expect(model!.x + model!.width).toBeLessThanOrEqual(usage!.x + 1);
+          }
+          await expect(control(page, "usage")).toHaveAttribute("aria-label", `Usage: ${harness.pill}`);
+          await captureReload(page, `controls-${harness.harness}-header`, viewport.width);
+        });
+        await journey.stage("Pick by keyboard and by tap; one command per pick, the harness's own line back", async () => {
+          let first = true;
+          for (const tap of harness.taps) {
+            await openControl(page, "model");
+            const region = panel("Model");
+            await expect(region.locator('[data-pick="model"][aria-current="true"]')).toHaveCount(1);
+            await expect(region.locator(".controls-scope")).toContainText(harness.scope);
+            if (first) {
+              await captureReload(page, `controls-${harness.harness}-model`, viewport.width);
+              await expect(region.locator('[aria-current="true"]').first()).toBeFocused();
+              await page.keyboard.press("ArrowDown");
+              await expect(region.locator(tap.target)).toBeFocused();
+              await page.keyboard.press("Enter");
+            } else await region.locator(tap.target).click();
+            first = false;
+            const before = mutations().length;
+            await expect.poll(() => mutations().length).toBe(before + 1);
+            const sent = mutations().at(-1)!.body as { command: string; confirmed: boolean; model: unknown };
+            expect(sent).toMatchObject({ command: "model", confirmed: false });
+            expect(sent.model).toEqual(tap.payload);
+            await expect(region).toBeHidden();
+            if (tap.refused) {
+              const receipt = commandReceipts(page).filter({ hasText: "Not changed" });
+              await expect(receipt).toHaveAttribute("data-phase", "rejected");
+              await expect(receipt).toContainText("unavailable");
+              await captureReload(page, `controls-${harness.harness}-not-changed`, viewport.width);
+              await receipt.getByRole("button", { name: "Dismiss command status" }).click();
+              await expect(receipt).toHaveCount(0);
+            } else await expect(toast(page, modelReceipt(harness.harness, tap.payload).detail)).toBeVisible();
+          }
+          expect(hub.sends).toHaveLength(0);
+        });
+        await journey.stage("Escape returns focus to the control that opened the picker", async () => {
+          await openControl(page, "model");
+          await expect(panel("Model")).toBeVisible();
+          await page.keyboard.press("Escape");
+          await expect(panel("Model")).toBeHidden();
+          await expect(page.locator(phone ? "#conversation-more" : "#conversation-model-pill")).toBeFocused();
+        });
+        await journey.stage("Read each usage window with its Eastern reset and source", async () => {
+          await openControl(page, "usage");
+          const region = panel("Usage");
+          await expect(region.locator(".meter")).toHaveCount(harness.windows);
+          await expect(region.locator(".meter").first()).toContainText(/resets .* ET/);
+          await expect(region.locator(".controls-read")).toContainText(/^Read .* ET from /);
+          await captureReload(page, `controls-${harness.harness}-usage`, viewport.width);
+          const count = mutations().length;
+          if (harness.harness === "grok") {
+            await region.getByRole("button", { name: "Read from Grok", exact: true }).click();
+            await expect.poll(() => mutations().length).toBe(count + 1);
+            const request = mutations().at(-1)!.body as { client_ref: string; command: string };
+            expect(request.command).toBe("usage");
+            hub.send(PELICAN, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "usage", phase: "observed", detail: "Usage displayed by the supervisor's harness.", output: "Weekly limit: 0% used\n<untrusted>", interactive: false } } });
+            const receipt = commandReceipts(page);
+            await expect(receipt).toHaveAttribute("data-phase", "observed");
+            await receipt.getByText("Harness output", { exact: true }).click();
+            await expect(receipt.getByRole("group")).toContainText("<untrusted>");
+            await openCommands(page);
+            const compact = commandButton(page, "compact");
+            await expect(compact).toHaveAttribute("aria-disabled", "true");
+            await expect(compact).toContainText("Unavailable · Compact is not available for Grok.");
+            await compact.click();
+            expect(mutations()).toHaveLength(count + 1);
+            await captureReload(page, "controls-grok-unavailable", viewport.width);
+          } else {
+            await expect(region.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
+            expect(mutations()).toHaveLength(count);
+          }
+        });
+      });
+    }
+    test("HUB-J27 a harness nobody measured keeps a plain model label and says so", journeyPart, async ({ page, journey }) => {
+      const machine = { ...ATLAS, sessions: ATLAS.sessions.map(session => ({ ...session, harness: "opencode" as const })) };
+      const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
+      await journey.stage("Read one sentence in place of commands and no pills", async () => {
+        await journey.open();
+        await conversationRow(page).click();
+        await expect(page.locator(".conversation-model")).toHaveText("OpenCode");
+        await expect(page.locator("#conversation-model-pill, #conversation-usage-pill, #conversation-model-row, #conversation-usage-row")).toHaveCount(0);
+        await hub.waitFor(() => hub.attaches.includes(PELICAN));
+        await openCommands(page);
+        await expect(commandPalette(page).getByRole("status")).toHaveText("Commander has not measured OpenCode's commands yet, so it offers none here.");
+        await expect(commandButtons(page)).toHaveCount(0);
+        await captureReload(page, "controls-opencode", viewport.width);
       });
     });
   });

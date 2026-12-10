@@ -10,6 +10,8 @@ export const FIXTURE_NAMES = [
   "conversation-needs-pairing",
   "conversation-interrupt-unavailable",
   "conversation-raw-output",
+  "supervisor-controls-model",
+  "supervisor-controls-usage",
   "conversation-show-work",
   "conversation-worker-timeline",
   "conversation-visual-page",

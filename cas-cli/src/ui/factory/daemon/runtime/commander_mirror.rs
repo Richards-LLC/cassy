@@ -263,7 +263,8 @@ fn grok_prompt(value: &Value) -> Option<String> {
 
 /// An agy operator input: a `USER_INPUT` step whose `<USER_REQUEST>` wrapper
 /// holds the prompt. `step_index` restarts in every conversation, so the key
-/// also carries the step's time. Returns `(key, prompt)`.
+/// carries the step's time as well; the scanner adds the conversation.
+/// Returns `(key, prompt)`.
 fn agy_user_input(value: &Value) -> Option<(String, String)> {
     if value.get("type").and_then(Value::as_str) != Some("USER_INPUT")
         || value.get("source").and_then(Value::as_str) != Some("USER_EXPLICIT") {
@@ -1052,11 +1053,19 @@ pub(super) fn scan_supervisor_replies(
             continue;
         };
         let mut written = true;
+        // agy numbers its steps per conversation, so a turn is also named by
+        // the conversation whose log this is: after `/clear` two conversations
+        // of one session must never share a durable key.
+        let scoped = |key: &str| match path.ancestors().nth(3).and_then(Path::file_name)
+            .filter(|_| cli == cas_mux::SupervisorCli::Agy) {
+            Some(conversation) => format!("{}:{key}", conversation.to_string_lossy()),
+            None => key.to_owned(),
+        };
         for input in terminal_inputs(&values, cli) {
             if input.at < active_since || resumed_since.is_some_and(|floor| input.at < floor) {
                 continue;
             }
-            match queue.record_terminal_transcript_turn(session, session_id, &input.key, &input.prompt, input.at) {
+            match queue.record_terminal_transcript_turn(session, session_id, &scoped(&input.key), &input.prompt, input.at) {
                 Ok(id) if !state.published_inputs.contains(&id) => {
                     // Hook-created rows also need their first live broadcast.
                     // Read on this job's store lane, just like QueueStamp.
@@ -1163,7 +1172,7 @@ pub(super) fn scan_supervisor_replies(
             let Ok(payload) = serde_json::to_string(&payload) else {
                 continue;
             };
-            let key = format!("commander-mirror:{}:{}:{}", session, agent.id, turn.key);
+            let key = format!("commander-mirror:{}:{}:{}", session, agent.id, scoped(&turn.key));
             // gate[N-34 notice]: Commander supervisor-turn mirror
             if let Err(error) = queue.mirror_supervisor_turn(
                 session,
@@ -2843,14 +2852,14 @@ mod tests {
         // Cassy session runs. The fixture's operator prompt is `#6274`; its
         // step is moved to just after now.
         let state_dir = env.home().join(".gemini/antigravity-cli");
-        let converse = |conversation: &str, prompt_id: i64, seconds_later: i64| {
+        let now = Utc::now() + chrono::Duration::seconds(1);
+        let converse = |conversation: &str, prompt_id: i64| {
             let rows: Vec<Value> = include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
                 "/tests/fixtures/agy-commander-transcript.jsonl"))
                 .replace("#6274 ", &format!("#{prompt_id} "))
                 .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
             let created = |row: &Value| DateTime::parse_from_rfc3339(row["created_at"].as_str().unwrap()).unwrap();
             let prompt_at = created(rows.iter().find(|row| row["step_index"] == 47).unwrap());
-            let now = Utc::now() + chrono::Duration::seconds(1 + seconds_later);
             let transcript = rows.iter().map(|row| {
                 let mut row = row.clone();
                 row["created_at"] = (now + (created(&row) - prompt_at))
@@ -2874,17 +2883,17 @@ mod tests {
         };
 
         let first = send();
-        converse("conv-1", first, 0);
+        converse("conv-1", first);
         let mut state = MirrorScanState::default();
         scan(&mut state);
         assert_eq!(bound(), [Some(first)]);
         scan(&mut MirrorScanState::default());
         assert_eq!(bound(), [Some(first)], "a daemon restart must not mirror it again");
 
-        // `/clear`: a new conversation under the same Cassy session. Its steps
-        // are stamped seconds later: a turn's key is its input's step and time.
+        // `/clear`: a new conversation under the same Cassy session, with the
+        // same step indexes and stamps: its answer is still its own turn.
         let second = send();
-        converse("conv-2", second, 10);
+        converse("conv-2", second);
         scan(&mut state);
         assert_eq!(bound(), [Some(first), Some(second)]);
     }

@@ -25,7 +25,8 @@ const INLINE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
 export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchView: () => Promise<ArtifactViewResult | undefined>, options: { machineId?: string; available?: () => boolean; gallery?: readonly ArtifactRef[]; fetchImage?: (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>; explain?: (refusal: Extract<ArtifactViewResult, { ok: false }>) => string } = {}): HTMLElement {
   const mime = file.mime.split(";")[0]!.trim().toLowerCase();
   const image = INLINE_IMAGE_MIME.test(mime);
-  if (!image && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
+  const textDocument = file.artifact_id.startsWith("file-") && /^text\/(html|markdown)$/.test(mime);
+  if (!image && !textDocument && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
   const document = sheet.ownerDocument;
   const note = document.createElement("span"); note.className = "preview-note"; note.setAttribute("role", "status"); note.setAttribute("aria-label", "Preview status");
   let viewerUnavailable = false, previewReason = "";

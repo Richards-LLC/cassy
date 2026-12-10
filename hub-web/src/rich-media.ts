@@ -108,6 +108,14 @@ export async function loadMedia(viewport: HTMLElement, file: ArtifactRef, fetchV
       };
       if (expired()) { await failed(401); return; }
       const mime = file.mime.split(";")[0]!.trim().toLowerCase();
+      if (mime === "text/html" || mime === "text/markdown") {
+        try {
+          const { documentPreview } = await import("./reply-documents");
+          await documentPreview(viewport, file, url.href);
+          if (viewport.isConnected) viewport.dataset.previewState = "ready";
+        } catch { await failed(0); }
+        return;
+      }
       if (mime === "application/pdf") {
         try {
           const { pdfPreview } = await import("./rich-pdf");

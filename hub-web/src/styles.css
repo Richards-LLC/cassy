@@ -4123,3 +4123,17 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
   .theme-chip { border: var(--line-width) var(--line-style) CanvasText; }
   .theme-chip-swatch { forced-color-adjust: none; }
 }
+
+/* Reply paths become sheets only after the owning machine admits them. */
+.reply-file-card { margin-block: var(--space-3); padding: var(--space-3); box-sizing: border-box; border: var(--line-width) var(--line-style) var(--line-subtle); border-radius: var(--radius-control); background: var(--bg-raised); color: var(--ink); }
+.reply-file-name { display: block; overflow-wrap: anywhere; font: var(--weight-semibold) var(--fs-md)/var(--line-ui) var(--font-ui); }
+.reply-file-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.reply-file-actions button { min-height: var(--rail-item-min); }
+.reply-file-card .rich-media { max-height: min(24rem, 60vh); }
+.reply-file-card iframe { width: 100%; height: 100%; border: 0; background: var(--bg-panel); }
+.reply-markdown-document { padding: var(--space-3); overflow: auto; max-height: 100%; box-sizing: border-box; }
+.reply-file-viewer[open] { display: flex; flex-direction: column; }
+.reply-file-viewer header h2 { flex: 1; }
+.reply-file-document { flex: 1; min-height: 0; overflow: auto; }
+.reply-file-document iframe { display: block; width: 100%; height: 100%; border: 0; }
+.reply-file-document > img { display: block; max-width: 100%; height: auto; margin: auto auto var(--space-3); }

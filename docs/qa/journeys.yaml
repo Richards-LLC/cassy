@@ -4438,6 +4438,9 @@ invariants:
     statement: A supervisor reply's `![alt](artifact:<id>)` or `![alt](<path>)` image renders inline only when its machine re-proves it through the session media ticket (a PNG, JPEG, WebP or GIF under the project's artifacts directory, at most 10 MiB, no symlinks or traversal); remote URLs and refused references stay the reply's text, and a tap enlarges it.
     check: Run the HUB-J22 inline reply images cases at 1280x800 and 390x844 in light and dark; confirm the decoded inline image, the literal outside-root and remote references, the image viewer and focus return, and the local_image allow-list unit test.
     bug: {task: cas-85bfb}
+  HUB-J22-REPLY-FILES:
+    statement: Bare, inline-code and Markdown-link file paths become cards only after machine admission inside write roots. Images, PDF, HTML and Markdown preview inline, Open stays in Commander on desktop and phone, Copy path preserves the absolute path, and refused files retain their original text. HTML cannot run scripts, navigate or access Commander's origin.
+    check: Run the HUB-J22 reply paths cases at 1280x800 and 390x844, markdown-renderer path/fallback coverage, file_cards_gate_real_targets_by_write_root_type_and_registered_checkout and file_card_tickets_stream_documents_only_as_inert_text_and_recheck_pairing. Set REPLY_FILE_QA to the task artifacts directory for screenshots.
   HUB-J22-SYNTAX-SOURCE:
     statement: Tagged code loads color after plain source, preserves selection across coloring and message repaint, and remains readable and copyable when the color chunk fails or source exceeds its budget. Rust lifetimes stay plain beside colored characters; JSX word apostrophes and script single-quoted strings never color subsequent lines as strings; shell single quotes retain entire multi-line programs and literal backslashes. Uncacheable source preserves existing cache entries.
     check: Run the code-frame stage and unavailable syntax color part of rich-content.journey.ts in the production snapshot; prove no syntax request before tagged source, delayed-load selection, safe token text, light/dark and forced-color readability, exact Copy/Wrap and visible fallback. Named markdown-renderer.test.ts regressions cover oversized input, Rust lifetimes and characters, JSX apostrophes, script single-string line bounds, multi-line awk/jq shell quotes and cache preservation.
@@ -6397,6 +6400,7 @@ journeys:
   - Expand a unified diff
   - Decode an inline image without moving its file caption
   - Read the real PDF first page inline
+  - Read approved reply paths as image, PDF, inert HTML and Markdown cards; copy paths and open full-screen
   - Play video and audio on demand; unavailable files keep Open
   - Scroll a failed thumbnail out of the DOM, reconnect while it is cached, and scroll back to the recovered image
   owner_groups: [commander_runtime, commander_dependencies]
@@ -6414,12 +6418,16 @@ journeys:
   - hub-web/src/rich-attachment.ts
   - hub-web/src/rich-media.ts
   - hub-web/src/rich-pdf.ts
+  - hub-web/src/reply-images.ts
+  - hub-web/src/reply-documents.ts
+  - hub-web/src/reply-file-viewer.ts
+  - cas-cli/src/hub/local_image.rs
   - hub-web/src/rich-content.css
   - hub-web/src/attachment-sheet.ts
   - hub-web/e2e/journeys/rich-content.journey.ts
   - hub-web/playwright.rich-content-hub.config.ts
   - hub-web/scripts/rich-content-visual-qa.mjs
-  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES]
+  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-FILES]
   traffic:
     share_pct: null
     basis: New evidence-reading journey; no per-journey usage instrumentation.

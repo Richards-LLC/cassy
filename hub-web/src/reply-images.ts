@@ -9,6 +9,7 @@
  * falls back to that same text.
  */
 import type { ArtifactViewResult } from "./artifact-open";
+import type { ArtifactRef } from "./types";
 
 const IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i;
 
@@ -66,5 +67,73 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolve: (refe
         fetchView: () => resolve(item.dataset.imageRef!),
       })), gallery.indexOf(button)));
     };
+  }
+}
+
+/** File cards accept absolute machine paths; the machine decides roots and type. */
+export function fileReference(path: string): string | undefined {
+  return path.startsWith("/") && !path.startsWith("//") && path.length <= 2_048
+    && !/[\x00-\x1f<>]/.test(path) && /\.(png|jpe?g|webp|gif|pdf|html?|md|markdown)$/i.test(path)
+    ? `file-${base64Url(path)}` : undefined;
+}
+
+/** Bare paths stop at whitespace; spaces belong in inline code or a link target. */
+export function bareFilePathAt(source: string, index: number): string | undefined {
+  if (index > 0 && !/[\s(]/.test(source[index - 1]!)) return undefined;
+  const path = /^\/[^\s<>"`\[\]]+/.exec(source.slice(index))?.[0]?.replace(/[.,;:!?)*]+$/, "");
+  return path && fileReference(path) ? path : undefined;
+}
+
+export function filePlaceholder(document: Document, path: string, fallback: Node): HTMLElement | undefined {
+  const reference = fileReference(path);
+  if (!reference) return undefined;
+  const holder = document.createElement("span"); holder.className = "reply-file-pending";
+  holder.dataset.fileRef = reference; holder.dataset.filePath = path;
+  holder.append(fallback);
+  return holder;
+}
+
+/** Upgrade only after the owning machine admits the path; refusals keep the original DOM. */
+export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (reference: string) => Promise<ArtifactViewResult | undefined>): void {
+  const holders = nodes.flatMap(node => [...(node.matches(".reply-file-pending") ? [node] : []), ...node.querySelectorAll<HTMLElement>(".reply-file-pending")]);
+  for (const holder of holders) {
+    const reference = holder.dataset.fileRef!;
+    const fallback = () => holder.replaceWith(...holder.childNodes);
+    void resolve(reference).then(async result => {
+      if (!result?.ok || result.view.artifact_id !== reference || !result.view.name || !result.view.mime) { fallback(); return; }
+      const file: ArtifactRef = { artifact_id: reference, name: result.view.name, mime: result.view.mime, size_bytes: 0, sha256: "" };
+      if (!/^(image\/(png|jpeg|webp|gif)|application\/pdf|text\/(html|markdown))$/.test(file.mime)) { fallback(); return; }
+      const { inlineAttachment } = await import("./rich-attachment");
+      const document = holder.ownerDocument;
+      const name = document.createElement("span"); name.className = "reply-file-name"; name.textContent = file.name;
+      // An offscreen preview may start after the admission ticket expired.
+      let initial: ArtifactViewResult | undefined = result;
+      const fetchView = () => {
+        const current = initial; initial = undefined;
+        return current?.ok && (!current.view.expires_at || Date.parse(current.view.expires_at) > Date.now())
+          ? Promise.resolve(current) : resolve(reference);
+      };
+      const preview = inlineAttachment(name, file, fetchView);
+      preview.classList.add("reply-file-card");
+      const original = [...holder.childNodes];
+      const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
+      if (viewport) {
+        const update = viewport.previewStateChanged;
+        viewport.previewStateChanged = state => {
+          if (state === "failed" || state === "waiting") preview.replaceWith(...original);
+          else update?.(state);
+        };
+      }
+      const actions = document.createElement("span"); actions.className = "reply-file-actions";
+      const open = document.createElement("button"); open.type = "button"; open.className = "btn"; open.textContent = "Open"; open.setAttribute("aria-label", `Open ${file.name}`);
+      const copy = document.createElement("button"); copy.type = "button"; copy.className = "btn"; copy.textContent = "Copy path"; copy.setAttribute("aria-label", `Copy path for ${file.name}`);
+      open.onclick = () => { void import("./reply-file-viewer").then(({ openReplyFile }) => openReplyFile(open, file, () => resolve(reference))).catch(() => { open.textContent = "Try Open again"; }); };
+      copy.onclick = () => {
+        const clipboard = document.defaultView?.navigator.clipboard;
+        void (clipboard ? clipboard.writeText(holder.dataset.filePath!) : Promise.reject()).then(() => { copy.textContent = "Copied"; }, () => { copy.textContent = "Copy failed · retry"; });
+      };
+      actions.append(open, copy); preview.append(actions);
+      holder.replaceWith(preview);
+    }).catch(fallback);
   }
 }

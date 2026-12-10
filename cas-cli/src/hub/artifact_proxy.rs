@@ -44,7 +44,7 @@ fn mime_allowed(mime: &str, allowlist: &'static [&'static str]) -> bool {
 enum ArtifactSource {
     Cloud(std::path::PathBuf),
     Composer(std::fs::File),
-    /// An image a reply names by path, already proven by `local_image`.
+    /// A previewable file a reply names by path, proven by `local_image`.
     Local(std::fs::File),
     PublishedImage(Vec<u8>),
 }
@@ -55,8 +55,8 @@ struct ScopedArtifact {
 }
 
 impl ScopedArtifact {
-    /// `Some(false)` admits by the route's allowlist; `Some(true)` only as a
-    /// session's own upload, which the caller must serve as a non-document.
+    /// `Some(false)` admits by the route's allowlist; `Some(true)` admits
+    /// local text or own uploads, which must be served as non-documents.
     fn admission(
         &self,
         allowlist: &'static [&'static str],
@@ -64,6 +64,12 @@ impl ScopedArtifact {
     ) -> Option<bool> {
         if mime_allowed(&self.record.mime, allowlist) {
             Some(false)
+        } else if matches!(self.source, ArtifactSource::Local(_))
+            && self.record.id.starts_with(super::local_image::LOCAL_FILE_PREFIX)
+            && matches!(self.record.mime.as_str(), "text/html" | "text/markdown")
+            && allowlist == MEDIA_MIME_ALLOWLIST
+        {
+            Some(true)
         } else if matches!(self.source, ArtifactSource::Composer(_))
             && mime_allowed(&self.record.mime, own_uploads)
         {
@@ -93,7 +99,7 @@ async fn scoped<R: SessionReadModel>(
     let session = session.to_owned();
     tokio::task::spawn_blocking(move || {
         let root = crate::store::find_cas_root_ignoring_env(std::path::Path::new(&project)).ok()?;
-        if artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) {
+        if artifact.starts_with(super::local_image::LOCAL_IMAGE_PREFIX) || artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX) {
             let (record, file) = super::local_image::open_local_image(&root, &artifact).ok()?;
             return Some(ScopedArtifact { record, source: ArtifactSource::Local(file) });
         }
@@ -179,15 +185,17 @@ async fn issue_ticket<R: SessionReadModel>(
     }
     auth.ensure_active_context(context, chrono::Utc::now())
         .map_err(|error| refusal(&error))?;
-    if scoped(state, session, artifact)
-        .await?
-        .admission(allowlist, own_uploads)
-        .is_none()
-    {
+    let found = scoped(state, session, artifact).await?;
+    if found.admission(allowlist, own_uploads).is_none() {
         return Err(generic_not_found());
     }
-    auth.issue_media_ticket(context, session, artifact, chrono::Utc::now())
-        .map_err(|error| refusal(&error))
+    let mut ticket = auth.issue_media_ticket(context, session, artifact, chrono::Utc::now())
+        .map_err(|error| refusal(&error))?;
+    if artifact.starts_with(super::local_image::LOCAL_FILE_PREFIX) {
+        ticket.name = Some(found.record.name);
+        ticket.mime = Some(found.record.mime);
+    }
+    Ok(ticket)
 }
 
 /// The opaque URL itself supplies the bound session after HMAC, expiry and
@@ -588,8 +596,9 @@ async fn fetch_artifact<R: SessionReadModel>(
             "content-type",
             HeaderValue::from_str(&mime).expect("validated media MIME"),
         );
-    } else if mime == "text/plain" {
-        // The upload sniffer admitted only UTF-8 text without control bytes.
+    } else if matches!(mime.as_str(), "text/plain" | "text/html" | "text/markdown") {
+        // Both the upload sniffer and local file resolver prove UTF-8 text.
+        // HTML source never becomes an executable document at the hub origin.
         out.insert(
             "content-type",
             HeaderValue::from_static("text/plain; charset=utf-8"),

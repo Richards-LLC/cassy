@@ -473,3 +473,74 @@ for (const variant of variants) {
     });
   });
 }
+
+for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+  test.describe(`reply file cards ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height } });
+    test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      const files = [
+        { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
+        { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+        { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from('<h1>HTML report ready</h1><script>window.fileScriptRan = true; parent.document.body.dataset.fileScriptRan = "yes"; fetch("/file-card-script-ran")</script><img src="/file-card-image-ran"><a href="/file-card-link-ran">Hostile link</a>') },
+        { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.") },
+      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+      const forbiddenRequests: string[] = [];
+      page.on("request", request => { if (/file-card-(script|image|link)-ran/.test(request.url())) forbiddenRequests.push(request.url()); });
+      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+        const file = files.find(file => file.id === id);
+        return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+      });
+      for (const file of files) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+      const log = page.getByRole("log");
+      await journey.stage("Read four admitted path previews; refused paths remain text", async () => {
+        await journey.open(); await conversationRow(page).click();
+        await expect(connection(page)).toHaveAttribute("data-phase", "live");
+        await hub.socketOpen(PELICAN);
+        hub.supervisorSays(PELICAN, `Files ready to review.\n\n\`${files[0]!.path}\`\n\n${files[1]!.path}\n\n[HTML report](${files[2]!.path})\n\n${files[3]!.path}\n\n\`/outside/refused.png\`\n\n/repo/.env`);
+        await expect(log.locator(".reply-file-card")).toHaveCount(4);
+        for (const file of files) {
+          const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${file.name}`, exact: true }) });
+          await card.scrollIntoViewIfNeeded();
+          await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
+          await expect(card.getByRole("button", { name: `Copy path for ${file.name}` })).toBeVisible();
+          if (file.mime.startsWith("image/")) await expect.poll(() => card.getByRole("img", { name: file.name }).evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+          await card.screenshot({ path: testInfo.outputPath(`file-card-${variant.name}-${file.name}.png`) });
+          if (process.env.REPLY_FILE_QA) await card.screenshot({ path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}.png` });
+        }
+        const html = log.locator('iframe[title="report.html preview"]');
+        await expect(html).toHaveAttribute("sandbox", "");
+        await expect(html.contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+        await expect(html.contentFrame().locator("script, a[href]")).toHaveCount(0);
+        const frame = page.frames().find(frame => frame.url() === "about:srcdoc")!;
+        expect(await frame.evaluate(() => (window as unknown as { fileScriptRan?: boolean }).fileScriptRan)).toBeUndefined();
+        expect(await frame.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
+        expect(await page.locator("body").getAttribute("data-file-script-ran")).toBeNull();
+        expect(forbiddenRequests).toEqual([]);
+        await expect(log).toContainText("/outside/refused.png");
+        await expect(log).toContainText("/repo/.env");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      });
+      await journey.stage("Copy the machine path and open every type full-screen", async () => {
+        for (const file of files) {
+          const copy = log.getByRole("button", { name: `Copy path for ${file.name}`, exact: true });
+          await copy.click();
+          await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(file.path);
+          const opener = log.getByRole("button", { name: `Open ${file.name}`, exact: true });
+          await opener.click();
+          const viewer = page.getByRole("dialog", { name: file.mime.startsWith("image/") ? "Image viewer" : file.name, exact: true });
+          await expect(viewer).toBeVisible();
+          if (file.mime.startsWith("image/")) await expect(viewer.getByRole("img", { name: file.name })).toBeVisible();
+          else if (file.mime === "application/pdf") await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+          else if (file.mime === "text/html") await expect(viewer.locator("iframe").contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+          else await expect(viewer.getByRole("heading", { name: "Markdown report ready" })).toBeVisible();
+          await page.screenshot({ path: testInfo.outputPath(`file-card-${variant.name}-${file.name}-open.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}-open.png` });
+          await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
+        }
+      });
+    });
+  });
+}

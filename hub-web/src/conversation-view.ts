@@ -6,7 +6,7 @@ import { joinSpoken, spokenSupervisor, supervisorDescription } from "./spoken-na
 import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
-import { hydrateReplyImages } from "./reply-images";
+import { hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
 import type { ArtifactViewResult } from "./artifact-open";
 import { refusal } from "./refusal";
 import { shouldFollowTail } from "./transcript";
@@ -2151,7 +2151,9 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
 /** Without a machine to ask, an inline image stays the reply's own text. */
 function withReplyImages(nodes: HTMLElement[], context: TurnRenderContext | undefined): HTMLElement[] {
   const resolve = replyImageResolver;
-  hydrateReplyImages(nodes, reference => context && resolve ? resolve(reference, context) : Promise.resolve(undefined));
+  const resolveMedia = (reference: string) => context && resolve ? resolve(reference, context) : Promise.resolve(undefined);
+  hydrateReplyImages(nodes, resolveMedia);
+  hydrateReplyFiles(nodes, resolveMedia);
   return nodes;
 }
 

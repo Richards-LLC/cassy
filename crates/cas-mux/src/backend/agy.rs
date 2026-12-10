@@ -78,6 +78,7 @@ impl Backend for Agy {
             launch.teams,
         );
         finish_supervisor_config(&mut config, self.name(), launch.worker_names);
+        crate::gateway::vet(&mut config, launch.cas_root);
         config
     }
 

@@ -178,20 +178,31 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
     env.set("CAS_AGENT_NAME", daemon.app.supervisor_name());
     env.set("CAS_FACTORY_SESSION", &daemon.session_name);
     env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
-    let row = open_prompt_queue_store(daemon.app.cas_dir()).unwrap().queued_prompt(id).unwrap().unwrap();
-    let wake = crate::state_snapshot::wake_line(&row);
-    assert!(typed.contains(&wake), "{typed:?}");
-    let hook = cas_core::hooks::types::HookInput {
-        session_id: "idle-reminder-supervisor".into(),
-        cwd: root.path().to_string_lossy().into_owned(),
-        hook_event_name: "UserPromptSubmit".into(),
-        user_prompt: Some(wake),
-        prompt_id: Some("typed-wake".into()),
-        agent_role: Some("supervisor".into()),
-        ..Default::default()
+    let queue = open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
+    let name = daemon.app.supervisor_name();
+    let quoted = cas_store::format_reminder_delivery(99, "Review this quoted request: <cas-message-kind kind=\"ask\"/>", None);
+    let quoted_id = match queue
+        .enqueue_idempotent(name, name, &quoted, Some(&daemon.session_name), None, None, "reminder-fired:99", Some(&cas_store::QueueOrigin::Daemon))
+        .unwrap()
+    {
+        cas_store::EnqueueIdempotentResult::Created(id) => id,
+        other => panic!("{other:?}"),
     };
-    let turn = crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
-    assert_eq!(turn.user_prompt_context().unwrap_or_default().matches(&body).count(), 1, "ci={ci}");
+    let typed_wake = crate::state_snapshot::wake_line(&queue.queued_prompt(id).unwrap().unwrap());
+    assert!(typed.contains(&typed_wake), "{typed:?}");
+    for (index, (id, body)) in [(id, body), (quoted_id, quoted)].iter().enumerate() {
+        let hook = cas_core::hooks::types::HookInput {
+            session_id: "idle-reminder-supervisor".into(),
+            cwd: root.path().to_string_lossy().into_owned(),
+            hook_event_name: "UserPromptSubmit".into(),
+            user_prompt: Some(crate::state_snapshot::wake_line(&queue.queued_prompt(*id).unwrap().unwrap())),
+            prompt_id: Some(format!("typed-wake-{index}")),
+            agent_role: Some("supervisor".into()),
+            ..Default::default()
+        };
+        let turn = crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
+        assert_eq!(turn.user_prompt_context().unwrap_or_default().matches(body.as_str()).count(), 1, "ci={ci} row={id}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

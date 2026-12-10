@@ -655,8 +655,7 @@ fn surface_factory_inbox_with_transport_delivery(
                 // unnamed inbox_poll would show.
                 if turn_prompt.is_some_and(|prompt| prompt.contains(&crate::state_snapshot::wake_line(&row)))
                     && crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_none()
-                    && !(row.origin == Some(cas_store::QueueOrigin::Daemon)
-                        && cas_store::parse_reminder_delivery_id(&row.prompt).is_some())
+                    && !crate::state_snapshot::fired_reminder(&row)
                 {
                     carried.push(row);
                     continue;

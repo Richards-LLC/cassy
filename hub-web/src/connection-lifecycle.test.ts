@@ -52,7 +52,7 @@ function transport(multiplex = false) {
     const authorization = new Headers(init?.headers).get("Authorization");
     requests.push({ path, authorization, ...(path === "/v1/auth/websocket-ticket" ? { at: Date.now() } : {}) });
     if (blocked) throw new TypeError("Failed to fetch");
-    if (path === "/v1/health") { clock += 24; return new Response("{}"); }
+    if (path === "/v1/health") { clock += 24; return Response.json({ build: hubVersion }); }
     if (refused || authorization?.includes("opaque-needs-pairing")) {
       // Only an explicit refusal can end a pairing.
       return Response.json({ reason: "revoked", retryable: false }, { status: 401 });
@@ -269,6 +269,19 @@ describe("Commander live connection lifecycle", () => {
     await waitFor(() => expect(hub.requests.some(read => read.path === "/v1/sessions")).toBe(true));
     expect(hub.streams).toHaveLength(1);
     expect(connection.snapshot().phase).toBe("live");
+  });
+
+  it("reports the build the hub's health names", async () => {
+    transport().hubVersion("4.9.0");
+    const onHubBuild = vi.fn();
+    const connection = new HubConnectionSupervisor(await storedMachine("health-build"), {
+      onState: () => {}, onSessions: () => {}, onMachineEvent: () => {}, onSessionState: () => {},
+      onOutput: () => {}, onSocketError: () => {}, onHubBuild,
+    });
+    supervisors.push(connection);
+    connection.start();
+    await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
+    expect(onHubBuild).toHaveBeenCalledWith("4.9.0");
   });
 
   it("retains known hub capabilities when a reconnect's capability read is temporarily unavailable", async () => {
@@ -1108,21 +1121,25 @@ describe("Commander live connection lifecycle", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
     const onMachineInfo = vi.fn();
+    const onHubBuild = vi.fn();
     const connection = new HubConnectionSupervisor(await storedMachine("hub-replaced"), {
       onState: () => {}, onSessions: () => {}, onMachineEvent: () => {}, onSessionState: () => {},
-      onOutput: () => {}, onSocketError: () => {}, onMachineInfo,
+      onOutput: () => {}, onSocketError: () => {}, onMachineInfo, onHubBuild,
     });
     supervisors.push(connection);
     connection.start();
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     expect(onMachineInfo.mock.calls.at(-1)?.[0]?.version).toBe("4.0.0");
     // `cas update` restarted the hub on the newly installed binary.
+    const probes = hub.requests.filter(request => request.path === "/v1/health").length;
     hub.hubVersion("4.0.2");
     hub.endEvents();
     await waitFor(() => expect(connection.snapshot().phase).toBe("backoff"));
     await vi.advanceTimersByTimeAsync(1_000);
     await waitFor(() => expect(connection.snapshot().phase).toBe("live"));
     await waitFor(() => expect(onMachineInfo.mock.calls.at(-1)?.[0]?.version).toBe("4.0.2"));
+    expect(onHubBuild).toHaveBeenLastCalledWith("4.0.2");
+    expect(hub.requests.filter(request => request.path === "/v1/health")).toHaveLength(probes);
   });
 
   it.each([false, true])("fences sends during event recovery by current ready transport reads (multiplex=%s, cas-49cc, cas-bcf50)", async (multiplex) => {

@@ -3921,15 +3921,6 @@ invariants:
   HUB-J27-GOAL:
     statement: The operator chooses curated supervisor controls from slash input or the header on desktop and phone, confirms destructive commands, and reads a truthful outcome.
     check: Run HUB-J27 in supervisor-commands.journey.ts at desktop and 390 px; read exact semantic command frames, confirmation flags and mutation counts from the double, and retain real native acceptance evidence separately.
-  HUB-J27-MODEL-PICK:
-    statement: One tap on a model, effort or speed sends exactly one supervisor command whose payload fits the harness (Claude model or effort alone, Codex id with effort and speed, Grok id, Antigravity id with an effort); the current row is aria-current, arrows move, Enter picks, Escape returns focus to the pill, and the receipt is the harness's own line or Not changed when the CLI refuses.
-    check: Run supervisor-controls.test.ts, then the HUB-J27 model stages for Claude, Codex, Grok and Antigravity at desktop and 390 px; read the one SupervisorCommand frame per tap from the double and the receipt title, including the refused pick.
-  HUB-J27-USAGE-CARD:
-    statement: The usage card draws every window the account reports with its reset in Eastern 12-hour time, the source and read time; an unknown reading is one sentence, never a coloured pill, and Grok reads its panel only on demand.
-    check: Run supervisor-controls.test.ts and the HUB-J27 usage stages at desktop and 390 px; read the windows, reset text and source line, the no-reading sentence, and the one usage frame from Read from Grok.
-  HUB-J27-DAEMON-COMMAND-LIST:
-    statement: The command menu is drawn from the list the running supervisor reports, with no client-side list per harness; a command the CLI lacks stays as an Unavailable row with its reason, and a harness nobody measured shows one sentence and a plain model label.
-    check: Run supervisor-commands.test.ts and the HUB-J27 command-list stages for all four harnesses and OpenCode at desktop and 390 px; read the rows, the Unavailable reason and the absence of pills for the unmeasured harness.
   HUB-J28-GOAL:
     statement: One project card shows one crown on its holder, a countdown once the holder is silent, and Bestow on every other supervisor only for a pairing with factory:manage; one confirmation naming both supervisors moves the crown through a single bestow_crown operation.
     check: Run HUB-J28 in project-crown.journey.ts; read the crown count per card, the countdown state under the faked clock, the absence of Bestow without factory:manage, hit-tested Bestow targets at desktop and 390 px, and the one bestow_crown operation with its status from the double.
@@ -4556,6 +4547,15 @@ invariants:
   HUB-J3-SUPERVISOR-SHOW:
     statement: A firework show a supervisor fires plays on every open Commander within two seconds, takes no clicks, and plays nothing under reduced motion, in a hidden tab, or when the hub replays it to a page opened later.
     check: Run the live-show part of release-firework.journey.ts and the firework-pattern, firework-paint and firework-show tests in hub-web, then the Rust show, ops and hub tests for celebrate. Inspect docs/design/commander/2026-12-07-firework-shows/ for every shape and knob.
+  HUB-J27-DAEMON-COMMAND-LIST:
+    statement: The command menu is drawn from the list the running supervisor reports, with no client-side list per harness; a command the CLI lacks stays as an Unavailable row with its reason, and a harness nobody measured shows one sentence and a plain model label.
+    check: Run supervisor-commands.test.ts and the HUB-J27 command-list stages for all four harnesses and OpenCode at desktop and 390 px; read the rows, the Unavailable reason and the absence of pills for the unmeasured harness.
+  HUB-J27-MODEL-PICK:
+    statement: One tap on a model, effort or speed sends exactly one supervisor command whose payload fits the harness (Claude model or effort alone, Codex id with effort and speed, Grok id, Antigravity id with an effort); the current row is aria-current, arrows move, Enter picks, Escape returns focus to the pill, and the receipt is the harness's own line or Not changed when the CLI refuses.
+    check: Run supervisor-controls.test.ts, then the HUB-J27 model stages for Claude, Codex, Grok and Antigravity at desktop and 390 px; read the one SupervisorCommand frame per tap from the double and the receipt title, including the refused pick.
+  HUB-J27-USAGE-CARD:
+    statement: The usage card draws every window the account reports with its reset in Eastern 12-hour time, the source and read time; an unknown reading is one sentence, never a coloured pill, and Grok reads its panel only on demand.
+    check: Run supervisor-controls.test.ts and the HUB-J27 usage stages at desktop and 390 px; read the windows, reset text and source line, the no-reading sentence, and the one usage frame from Read from Grok.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -4859,6 +4859,7 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
+  - hub-web/src/hub-build-reload.ts
   - hub-web/src/firework-pattern.ts
   - hub-web/src/firework-paint.ts
   - hub-web/src/firework-show.ts

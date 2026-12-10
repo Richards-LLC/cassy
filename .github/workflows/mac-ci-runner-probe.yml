@@ -7,13 +7,29 @@ name: Mac CI runner probe
 # those lanes stay hosted.
 on:
   workflow_dispatch:
+    inputs:
+      linux:
+        type: string
+        default: ""
 
 permissions: {}
 
 jobs:
   probe:
     name: Mac CI runner probe
+    if: inputs.linux != 'true'
     runs-on: [self-hosted, macOS, ARM64, cas-mac-runner]
     timeout-minutes: 1
     steps:
       - run: echo "Mac CI runner $RUNNER_NAME is online"
+
+  linux-probe:
+    name: Linux CI slot probe ${{ matrix.slot }}
+    if: inputs.linux == 'true'
+    runs-on: [self-hosted, Linux, X64, cas-ci-32core]
+    timeout-minutes: 1
+    strategy:
+      matrix:
+        slot: [1, 2]
+    steps:
+      - run: echo "Linux CI runner $RUNNER_NAME is online"

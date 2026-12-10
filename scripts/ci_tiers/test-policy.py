@@ -723,9 +723,9 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
             step = next(s for s in ci['jobs']['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertTrue(self.gh_expr(step['if'], {**context, 'github.ref': 'refs/heads/factory/w',
                                                       'steps.classify-diff.outputs.class': 'rust-touched'}), step_id)
-        # cas-4d76: only the suite archive and a release PR's one Fast Validation job use a heavy slot.
+        # cas-4d76, cas-2759: only the suite archive, the suite shards and a release PR's one Fast Validation job use a heavy slot.
         for name, job in ci['jobs'].items():
-            if name not in ('suite-archive-heavy', 'fast-validation'):
+            if name not in ('suite-archive-heavy', 'fast-validation-suite-shards', 'fast-validation'):
                 self.assertNotIn('cas-ci-32core', json.dumps(job.get('runs-on', '')), name)
 
     def test_main_and_factory_pushes_compile_cas_once_on_one_warm_incremental_heavy_slot_cas_4d76_cas_ceca(self):
@@ -1361,6 +1361,15 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
         shutil.copyfile(policy.ROOT / guard_script.relative_to(self.root), guard_script); guard_script.chmod(0o755)
         local = ['self-hosted','Linux','X64','cas-ci-32core']
         self.assertEqual(heavy['runs-on'], local)
+        probe = next(s for s in jobs['fast-validation-suite-build']['steps'] if s.get('id') == 'slots')
+        fresh = {'steps.job-receipt.outputs.reused': 'false', 'steps.classify-diff.outputs.rust-unaffected': 'false',
+                 'steps.suite-select.outputs.shards': ''}
+        factory = {'github.event_name': 'push', 'github.ref': 'refs/heads/factory/x', 'github.repository': 'Richards-LLC/cassy', **fresh}
+        self.assertTrue(self.gh_expr(probe['if'], factory))
+        self.assertFalse(self.gh_expr(probe['if'], {**factory, 'steps.suite-select.outputs.shards': '[]'}))
+        shards = jobs['fast-validation-suite-shards']['runs-on']
+        self.assertEqual(self.gh_value(shards, {'needs.fast-validation-suite-build.outputs.shard-slots': 'true'}), local)
+        self.assertEqual(self.gh_value(shards, {'needs.fast-validation-suite-build.outputs.shard-slots': ''}), 'ubuntu-latest')
         events = [('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1'), ('push', 'refs/heads/main'),
                   ('pull_request', 'refs/pull/1/merge'), ('schedule', 'refs/heads/main'),
                   ('workflow_dispatch', 'refs/heads/epic/release-train-x'), ('workflow_dispatch', 'refs/heads/factory/x')]
@@ -1383,6 +1392,8 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
                            'needs.ci-diff.outputs.rust-unaffected': 'false',
                            'needs.ci-diff.outputs.run-fast-validation': 'true'}
                 self.assertEqual(self.gh_expr(heavy['if'], context), routed)
+                # cas-2759: only the routed trust boundary probes the slots for the suite shards.
+                self.assertEqual(self.gh_expr(probe['if'], {**context, **fresh, 'github.ref': ref}), routed)
                 # The archive job re-checks on the machine; it admits exactly the routed runs.
                 slot = dict(GITHUB_EVENT_NAME=event, GITHUB_REF=ref, GITHUB_REPOSITORY=repository,
                             SELF_HOSTED_ENABLED=queue,
@@ -1398,7 +1409,7 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
         self.assertTrue(jobs['suite-archive-heavy']['continue-on-error'])
         self.assertLessEqual(jobs['suite-archive-heavy']['timeout-minutes'], 10)
         self.assertEqual([name for name, job in jobs.items() if 'cas-ci-32core' in json.dumps(job.get('runs-on'))],
-                         ['suite-archive-heavy', 'fast-validation'])
+                         ['suite-archive-heavy', 'fast-validation-suite-shards', 'fast-validation'])
         archive = jobs['fast-validation-suite-build']
         adopt = next(s for s in archive['steps'] if s.get('id') == 'heavy')
         upload = next(s for s in archive['steps'] if s.get('uses', '').startswith('actions/upload-artifact@'))
@@ -1409,7 +1420,7 @@ sys.exit(17 if name == 'test-release-report-post.py' else 0)
         self.assertTrue(self.gh_expr(adopt['if'], base))
         self.assertFalse(self.gh_expr(adopt['if'], {**base, 'needs.ci-diff.outputs.archive-mode': 'hosted'}))
         after = archive['steps'][archive['steps'].index(adopt) + 1:]
-        work = [s for s in after if s.get('with', {}).get('phase') != 'save']
+        work = [s for s in after if s.get('with', {}).get('phase') != 'save' and s.get('id') != 'slots']
         self.assertTrue(work)
         # cas-9b47: each step runs for some suite selection; an adoption runs none.
         selections = [{}, {'steps.suite-select.outputs.scope': 'full', 'steps.suite-select.outputs.shards': '[1, 2, 3]'},

@@ -22,6 +22,7 @@ import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
 import { FireworkShows } from "./firework-show";
 import { ReleaseFirework } from "./release-firework";
+import { everyDraftKept, watchHubBuild } from "./hub-build-reload";
 import { setHtml, trustedHtml } from "./html";
 import { CANT_REACH_RETRYING, machineFooterMarkup, orderPairedMachines, pairedMachinesDialogMarkup, renderPairedMachines, type PairedMachineRow } from "./paired-machines";
 import { pendingSessionLabel, reconcileCatalog, sessionReachable, sessionRunning, sessionStopped, visibleCatalog } from "./worker-visibility";
@@ -462,6 +463,11 @@ const conversationList = new ProjectNavigation();
 const latestRelease = new LatestRelease();
 const fireworkShows = new FireworkShows();
 const releaseFirework = new ReleaseFirework(fireworkShows);
+const reloadForHubBuild = (() => {
+  try {
+    return watchHubBuild({ loaded: __HUB_VERSION__, session: window.sessionStorage, holdsWords: reloadWouldLoseWords, reload: () => location.reload() });
+  } catch { return undefined; }
+})();
 const pendingSubmissions = new Set<string>();
 /** cas-400a2 (GH #2321): the end of each thread's line of Sends; a Send made while one is held waits its turn. */
 const submissionTurns = new Map<string, Promise<void>>();
@@ -1206,8 +1212,9 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         }
       }
     },
+    onHubBuild: (build) => { if (new URL(machine.baseUrl).origin === location.origin) reloadForHubBuild?.observe(build); },
     onMachineInfo: (info) => {
-      releaseFirework.observe(machine.id, info?.version);
+      if (!reloadForHubBuild?.pending()) releaseFirework.observe(machine.id, info?.version);
       machineInfo.set(machine.id, info);
       render();
     },
@@ -3486,6 +3493,11 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
     for (const key of [...conversationDrafts.keys()]) if (key.startsWith(`${machineId}:`)) conversationDrafts.delete(key);
     for (const key of [...draftsNotKept.keys()]) if (key.startsWith(`${machineId}:`)) draftsNotKept.delete(key);
   }
+}
+
+function reloadWouldLoseWords(): boolean {
+  rememberComposerDraft();
+  return draftsNotKept.size > 0 || pendingSubmissions.size > 0 || acceptingUploads.size > 0 || !!composerUploads?.holdsFiles() || !everyDraftKept(conversationDrafts, drafts.load());
 }
 
 /** The composer's text, stored as its thread's draft. */

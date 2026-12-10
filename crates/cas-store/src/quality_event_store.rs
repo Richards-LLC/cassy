@@ -555,17 +555,18 @@ impl QualityEvent {
             actor: self.actor.clone(),
             title: self.title.clone(),
             link: self.link.clone(),
-            payload: self.wire_payload(),
+            payload: self.payload.clone(),
             project_id: None,
         }
     }
+}
 
-    fn wire_payload(&self) -> QualityPayload {
-        let mut payload = self.payload.clone();
-        if let QualityPayload::Turn { spend, .. } = &mut payload {
+impl QualityEventWire {
+    pub fn without_spend(mut self) -> Self {
+        if let QualityPayload::Turn { spend, .. } = &mut self.payload {
             *spend = None;
         }
-        payload
+        self
     }
 }
 
@@ -1137,10 +1138,11 @@ mod tests {
         assert!(record_quality_event(dir.path(), &code).is_err());
     }
     #[test]
-    fn cloud_turn_import_requires_spend_and_push_keeps_the_wire_whitelist() {
+    fn cloud_turn_import_requires_spend_and_push_stays_inside_the_wire_whitelist() {
         // Cloud's turn whitelist (quality-events.ts TURN_FIELDS).
-        const CLOUD_TURN_FIELDS: [&str; 9] = ["kind", "woken_by", "notice_kind", "supersedes", "actions", "no_op",
-            "input_tokens", "output_tokens", "minutes"];
+        const CLOUD_TURN_FIELDS: [&str; 10] = ["kind", "woken_by", "notice_kind", "supersedes", "actions", "no_op",
+            "input_tokens", "output_tokens", "minutes", "spend"];
+        const CLOUD_SPEND_FIELDS: [&str; 6] = ["harness", "model", "effort", "lane", "cached_input_tokens", "tool_windows_ms"];
         let root = tempfile::tempdir().unwrap();
         let turn = NewQualityEvent::new("spend-turn", QualityPayload::Turn {
             woken_by: WakeChannel::Worker, notice_kind: Some("merge_ready".into()), supersedes: None,
@@ -1151,19 +1153,22 @@ mod tests {
         });
         assert!(record_quality_event(root.path(), &turn).unwrap());
         let row = quality_events_after(root.path(), 0, 10).unwrap().pop().unwrap();
-        let mut stripped = row.to_wire();
-        stripped.project_id = Some("peer-project".into());
-        let wire = serde_json::to_value(&stripped).unwrap();
+        let mut full = row.to_wire();
+        full.project_id = Some("peer-project".into());
+        let wire = serde_json::to_value(&full).unwrap();
         let keys: Vec<_> = wire["payload"].as_object().unwrap().keys().filter(|k| !CLOUD_TURN_FIELDS.contains(&k.as_str())).collect();
         assert!(keys.is_empty(), "fields Cloud would refuse: {keys:?}");
+        let keys: Vec<_> = wire["payload"]["spend"].as_object().unwrap().keys().filter(|k| !CLOUD_SPEND_FIELDS.contains(&k.as_str())).collect();
+        assert!(keys.is_empty(), "spend fields Cloud would refuse: {keys:?}");
         assert_eq!(wire["payload"]["notice_kind"], "merge_ready");
+        let stripped = full.clone().without_spend();
+        assert!(serde_json::to_value(&stripped).unwrap()["payload"].get("spend").is_none());
 
         let peer = tempfile::tempdir().unwrap();
         assert_eq!(import_quality_events(peer.path(), std::slice::from_ref(&stripped), "this-project").unwrap(), (0, 0));
         assert!(quality_events_between(peer.path(), None, None).unwrap().is_empty());
 
-        let measured = QualityEventWire { payload: row.payload, ..stripped };
-        assert_eq!(import_quality_events(peer.path(), &[measured], "this-project").unwrap(), (1, 0));
+        assert_eq!(import_quality_events(peer.path(), &[full], "this-project").unwrap(), (1, 0));
         let stored = quality_events_between(peer.path(), None, None).unwrap().pop().unwrap();
         assert!(matches!(stored.payload, QualityPayload::Turn {
             spend: Some(TurnSpend { cached_input_tokens: Some(4), .. }), notice_kind: Some(kind), ..

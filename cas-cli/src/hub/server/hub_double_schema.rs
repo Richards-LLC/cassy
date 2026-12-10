@@ -31,7 +31,7 @@ fn serializer_fields(schema: &mut Schema) {
         }
         match name.as_str() {
             "enrichment_pending" => field["const"] = json!(true),
-            "agents" | "pane_bootstrap" => field["minItems"] = json!(1),
+            "agents" | "pane_bootstrap" | "supervisor_commands" => field["minItems"] = json!(1),
             _ => {}
         }
         if let Some(Value::Array(types)) = field.get_mut("type") {

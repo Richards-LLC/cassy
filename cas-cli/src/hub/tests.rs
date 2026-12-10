@@ -2001,6 +2001,7 @@ async fn h1_real_daemon_connector_transforms_welcome_preserves_output_and_one_up
             scrollback_start_row: 17,
             scrollback_end_row: 817,
         }],
+        supervisor_commands: Vec::new(),
     };
     let output = DaemonMessage::Output {
         pane_id: "worker-1".into(),
@@ -2659,6 +2660,7 @@ async fn h2_ws_04_cli_revocation_disconnects_a_running_hub_socket() {
             protocol_version: PROTOCOL_VERSION,
             capabilities: daemon_capabilities(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
         socket
             .send(WsMessage::Binary(serde_json::to_vec(&welcome).unwrap()))

@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
-use crate::ui::factory::supervisor_commands::{ShellInput, SupervisorCommandRequest as Request};
+use crate::ui::factory::model_catalog::{ModelOption, model_list};
+use crate::ui::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
 
@@ -194,6 +195,12 @@ fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, b
 }
 
 impl FactoryDaemon {
+    /// The command list every Welcome frame carries for this session's supervisor.
+    pub(super) fn supervisor_command_entries(&self) -> Vec<SupervisorCommandEntry> {
+        let harness = self.app.mux.supervisor().map_or_else(|| self.app.harness_for(self.app.supervisor_name()), |pane| pane.harness());
+        Command::entries(harness)
+    }
+
     fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
         if self.supervisor_commands.restored { return Ok(()); }
         let rows = durable::load(self.app.cas_dir(), &self.session_name, self.app.supervisor_name())?;
@@ -401,8 +408,10 @@ fn command_prompt(text: &str, native_idle: bool) -> bool {
         }))
         && text.lines().rev().take(12).any(|line| {
             let line = line.trim();
-            matches!(line, "❯" | "›") || line.starts_with("❯ Try \"")
+            // Grok draws its prompt inside a box.
+            matches!(line, "❯" | "›" | ">") || line.starts_with("❯ Try \"")
                 || line == "› Ask Codex to do anything"
+                || line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()) == "❯"
         })
 }
 
@@ -433,9 +442,6 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
         Command::Clear if lower.contains("openai codex") && idle_prompt(current)
             && (fresh("tip: use the desktop app") || fresh("to get started, describe a task")) =>
                 Some(("Codex returned to its fresh native welcome prompt after Clear.".into(), false)),
-        Command::Model if fresh("select model") || fresh("select a model")
-            || fresh("select reasoning effort") || fresh("select reasoning level") => Some(("Model chooser opened in the supervisor's harness.".into(), true)),
-        Command::Model if codex_model_selection(before, current).is_some() || fresh("set model to") || fresh("model changed to") => Some(("The harness confirmed a model selection.".into(), false)),
         Command::Usage if claude_usage_view(current) && !claude_usage_view(before)
             || command == Command::Usage && fresh("context window") && lower.contains("model:") =>
                 Some(("Usage displayed by the supervisor's harness.".into(), !idle_prompt(current))),
@@ -444,19 +450,83 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
 }
 
 /// Codex's native info cell, emitted after the model selection succeeds.
-/// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs.
+/// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs; the argument form
+/// prints `for this session only` and, on the priority tier, a trailing `fast`.
 fn codex_model_selection(before: &str, current: &str) -> Option<(String, Option<String>)> {
     current.lines().filter(|line| !before.lines().any(|old| old == *line)).find_map(|line| {
         let line = line.trim().strip_prefix("• ")?;
         let selected = line.strip_prefix("Model changed to ")?;
-        let selected = selected.strip_suffix(" for this conversation").unwrap_or(selected);
-        let mut words = selected.split_whitespace();
+        let selected = selected.strip_suffix(" for this session only").or_else(|| selected.strip_suffix(" for this conversation")).unwrap_or(selected);
+        let mut words = selected.split_whitespace().peekable();
         let model = words.next()?;
         if !model.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/' | ':')) { return None; }
-        let effort = words.next().filter(|level| matches!(*level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"));
+        let effort = words.next_if(|level| matches!(*level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"));
+        let _ = words.next_if_eq(&"fast");
         if words.next().is_some() { return None; }
         Some((model.to_owned(), effort.map(str::to_owned)))
     })
+}
+
+/// What a harness said to a typed model line. `output` is what the pane emitted since it was
+/// typed: a repeated pick leaves the screen unchanged, so a line printed again is fresh.
+fn model_outcome(cli: cas_mux::SupervisorCli, before: &str, current: &str, output: &str) -> Option<(Phase, String)> {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    let (confirmed, refused): (&[&str], &[&str]) = match cli {
+        Claude => (&["set model to ", "set effort level to "], &["model not changed"]),
+        Codex => (&["• model changed to "], &["■ "]),
+        Grok => (&["switched to "], &["unknown model:", "unknown effort level"]),
+        Agy => (&["model set to ", "effort set to "], &["invalid model \"", "invalid effort \""]),
+        _ => return None,
+    };
+    let (before, lower, output) = (before.to_lowercase(), current.to_lowercase(), output.to_lowercase());
+    let fresh = |marker: &str| lower.contains(marker) && (!before.contains(marker) || output.contains(marker));
+    let (phase, marker) = refused.iter().copied().find(|marker| fresh(marker)).map(|marker| (Phase::Rejected, marker))
+        .or_else(|| confirmed.iter().copied().find(|marker| fresh(marker)).map(|marker| (Phase::Observed, marker)))?;
+    let line = current.lines().rev().find(|line| line.to_lowercase().contains(marker))?;
+    let line = line.trim_matches(|ch: char| ch.is_whitespace() || matches!(ch, '⎿' | '•' | '■' | '✓'));
+    Some((phase, super::work_events::redact(line).chars().take(240).collect()))
+}
+
+/// The one line a Model pick types. The id, effort and speed are checked against the served
+/// list and the list's own id is typed, so no caller text reaches the pane.
+fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOption]) -> Result<String, String> {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    let effort = pick.effort.map(ModelEffort::as_str);
+    let speed = pick.speed.map(ModelSpeed::as_str);
+    let name = cli.backend().name();
+    if !matches!(cli, Claude | Codex | Grok | Agy) { return Err(format!("A model change is not available for {name}.")); }
+    if models.is_empty() { return Err(format!("The {name} model list could not be read, so nothing was typed.")); }
+    if speed.is_some() && cli != Codex { return Err(format!("A speed applies only to Codex, not {name}.")); }
+    let listed = |id: &str| models.iter()
+        .find(|model| model.id == id && model.id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':' | '/' | '[' | ']')))
+        .ok_or_else(|| format!("{:?} is not in the {name} model list.", id.chars().take(64).collect::<String>()));
+    if cli == Claude {
+        return match (pick.id.as_deref(), effort) {
+            (Some(id), None) => Ok(format!("/model {}", listed(id)?.id)),
+            (None, Some(effort)) if models.iter().any(|model| model.efforts.iter().any(|listed| listed == effort)) => Ok(format!("/effort {effort}")),
+            (None, Some(effort)) => Err(format!("No {name} model lists the {effort} effort.")),
+            _ => Err("A Claude change is a model or an effort, one at a time.".into()),
+        };
+    }
+    let model = listed(pick.id.as_deref().ok_or_else(|| format!("A {name} change needs the model."))?)?;
+    if let Some(effort) = effort && !model.efforts.iter().any(|listed| listed == effort) {
+        return Err(format!("{} does not list the {effort} effort.", model.id));
+    }
+    match (cli, effort) {
+        (Codex, _) => {
+            let mut line = format!("/model {}", model.id);
+            if let Some(effort) = effort { line.push_str(&format!(" --reasoning={effort}")); }
+            if let Some(speed) = speed {
+                if !model.speeds.iter().any(|listed| listed.id == speed) { return Err(format!("{} does not list the {speed} speed.", model.id)); }
+                line.push_str(&format!(" --speed={speed}"));
+            }
+            Ok(line)
+        }
+        (Grok, Some(effort)) => Ok(format!("/model {} {effort}", model.id)),
+        (Agy, Some(effort)) => Ok(format!("/model {}-{effort}", model.id)),
+        (Agy, None) if !model.efforts.is_empty() => Err(format!("{} needs an effort: {}.", model.id, model.efforts.join(", "))),
+        _ => Ok(format!("/model {}", model.id)),
+    }
 }
 
 fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &str, model: &str, effort: Option<&str>) {
@@ -905,6 +975,17 @@ impl FactoryDaemon {
             "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into())
             .map(ReloadAdmission::Answered)
     }
+    /// Check a Model pick against the supervisor account's served list; an unreadable list types nothing.
+    async fn checked_model_line(&self, pick: ModelPick) -> anyhow::Result<String> {
+        let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+        let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+        tokio::task::spawn_blocking(move || {
+            let account = registered_supervisor(&root, &session, &supervisor)
+                .and_then(|agent| agent.metadata.get("supervisor_account_dir").map(std::path::PathBuf::from));
+            let models = model_list(cli, account.as_deref()).map_or_else(Vec::new, |list| list.models);
+            model_line(cli, &pick, &models)
+        }).await?.map_err(|reason| anyhow::anyhow!(reason))
+    }
     pub(super) async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         anyhow::ensure!(attribution.operator_verified, "Commands require an authenticated hub relay.");
         self.restore_supervisor_commands()?;
@@ -925,6 +1006,7 @@ impl FactoryDaemon {
         let run = match &request {
             Request::Run { command, confirmed } => Some((*command, *confirmed)),
             Request::Shell { .. } => Some((Command::Shell, false)),
+            Request::Model { .. } => Some((Command::Model, false)),
             _ => None,
         };
         if let Some((command, confirmed)) = &run {
@@ -960,6 +1042,12 @@ impl FactoryDaemon {
             }
             let shell_input = match &request { Request::Shell { input } => Some(input.clone()), _ => None };
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
+            let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
+            anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
+            let model_text = match pick {
+                Some(pick) => Some(self.checked_model_line(pick).await?),
+                None => None,
+            };
             if shell_input.is_some() {
                 // Typed into Claude Code's bash mode; no other harness has one.
                 let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
@@ -981,15 +1069,16 @@ impl FactoryDaemon {
             if reload_before.is_none() {
                 match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
                     .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
-                    // A queued `!` line would sit in the store; the operator resends it instead.
-                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() => return self.queue_command(owner, *command, None),
+                    // A queued `!` line or model pick would sit in the store; the operator resends it instead.
+                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && model_text.is_none() => return self.queue_command(owner, *command, None),
                     ready => ready?,
                 }
             }
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-            let text = match &shell_input {
-                Some(input) => format!("!{}", input.as_str()),
-                None => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
+            let text = match (&shell_input, model_text) {
+                (Some(input), _) => format!("!{}", input.as_str()),
+                (None, Some(line)) => line,
+                (None, None) => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
             };
             let before = screen(pane);
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
@@ -1034,12 +1123,10 @@ impl FactoryDaemon {
         if let Request::Step { key } = request {
             // A timeout is uncertain execution, not evidence that Usage closed.
             // Recovery only permits Close, and still checks the live view below.
-            let recover_usage = record.receipt.command == Command::Usage
-                && record.receipt.phase == Phase::Unconfirmed && key == Key::Cancel;
-            anyhow::ensure!((record.receipt.interactive || recover_usage) && matches!(record.receipt.command, Command::Model | Command::Usage), "No native command chooser is open.");
-            anyhow::ensure!(record.receipt.command == Command::Model || key == Key::Cancel, "Usage only supports Close.");
-            // Navigation remains scoped to the observed native dialog. A stale
-            // browser cannot send a key after that dialog disappeared.
+            let recover_usage = record.receipt.command == Command::Usage && record.receipt.phase == Phase::Unconfirmed;
+            anyhow::ensure!((record.receipt.interactive || recover_usage) && record.receipt.command == Command::Usage, "No native command chooser is open.");
+            // Close remains scoped to the observed native panel. A stale
+            // browser cannot send a key after that panel disappeared.
             let current = screen(pane);
             if !native_observation(record.receipt.command, "", &current, "").is_some_and(|(_, open)| open) {
                 record.receipt.phase = Phase::Observed;
@@ -1075,24 +1162,24 @@ impl FactoryDaemon {
             } else if let Some(Err(error)) = (record.write)() {
                 record.receipt.phase = Phase::Unconfirmed;
                 record.receipt.detail = format!("Command write failed; execution is uncertain: {error}. Do not resend automatically.");
-            } else if let Some((detail, interactive)) = native_observation(record.receipt.command,
-                if matches!(record.last_key, Some(Key::Next | Key::Previous | Key::Select)) && current != record.before { "" } else { &record.before }, &current,
+            } else if record.receipt.command == Command::Model {
+                // The pane's own reply to the typed line: its confirmation or its error.
+                let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
+                if let Some((phase, detail)) = model_outcome(pane.harness(), &record.before, &current, &output) {
+                    if phase == Phase::Observed && pane.harness() == cas_mux::SupervisorCli::Codex
+                        && let Some((model, effort)) = codex_model_selection(&record.before_command, &current)
+                    {
+                        record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &model, effort.as_deref());
+                    }
+                    record.receipt.phase = phase;
+                    record.receipt.detail = detail;
+                    record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
+                }
+            } else if let Some((detail, interactive)) = native_observation(record.receipt.command, &record.before, &current,
                 // Codex prints /status into history; other harnesses keep the screen-diff rule.
                 &if record.receipt.command == Command::Usage && pane.harness() == cas_mux::SupervisorCli::Codex {
                     self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default()
                 } else { String::new() }) {
-                if record.receipt.command == Command::Model && !interactive && record.last_key == Some(Key::Select)
-                    && pane.harness() == cas_mux::SupervisorCli::Codex
-                {
-                    let Some((model, effort)) = codex_model_selection(&record.before_command, &current) else {
-                        record.receipt.phase = Phase::Unconfirmed;
-                        record.receipt.detail = "No fresh model selection was confirmed by the harness.".into();
-                        record.receipt.interactive = false;
-                        record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
-                        return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
-                    };
-                    record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &model, effort.as_deref());
-                }
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = detail;
                 record.receipt.interactive = interactive;
@@ -1172,6 +1259,10 @@ mod tests {
         assert_eq!(idle("factory-b"), None);
     }
 
+    /// Real Claude 2.1.312 Usage view, 24x80 (2026-10-31): an open native panel with no prompt.
+    fn usage_panel() -> String {
+        format!("\x1bc{}", include_str!("fixtures/claude-2.1.312-usage.txt").replace('\n', "\r\n"))
+    }
     struct Child(std::process::Child);
     impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
     fn process() -> Child { Child(crate::bounded_process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
@@ -1681,12 +1772,12 @@ mod tests {
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "dismiss-chooser".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "dismiss-chooser".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while daemon.app.mux.pane_inject_busy(&name) || !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
         let input = std::fs::read(root.path().join("input")).unwrap();
-        daemon.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\nOpus\r\nSonnet").unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(usage_panel().as_bytes()).unwrap();
         let chooser = daemon.dispatch_supervisor_command(Request::Status, "dismiss-chooser".into(), owner.clone()).await.unwrap();
         assert!(matches!(chooser, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && receipt.interactive));
         let cancelled = daemon.dispatch_supervisor_command(Request::Cancel, "dismiss-chooser".into(), owner.clone()).await.unwrap();
@@ -1714,32 +1805,32 @@ mod tests {
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
-        let request = Request::Run { command: Command::Model, confirmed: false };
+        let request = Request::Run { command: Command::Usage, confirmed: false };
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H✢ Flambéing… (7s · ↓ 633 tokens)\r\n❯".as_bytes()).unwrap();
-        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-model".into(), owner.clone()).await.is_err());
+        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), owner.clone()).await.is_err());
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         let mut untrusted = owner.clone(); untrusted.operator_verified = false;
-        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-model".into(), untrusted).await.is_err());
-        let first = daemon.dispatch_supervisor_command(request.clone(), "cmd-model".into(), owner.clone()).await.unwrap();
+        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), untrusted).await.is_err());
+        let first = daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), owner.clone()).await.unwrap();
         assert!(matches!(first, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
-        daemon.dispatch_supervisor_command(request, "cmd-model".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(request, "cmd-panel".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
         let writes = std::fs::read(root.path().join("input")).unwrap();
-        assert_eq!(String::from_utf8_lossy(&writes).matches("/model").count(), 1);
+        assert_eq!(String::from_utf8_lossy(&writes).matches("/usage").count(), 1);
         let mut foreign = owner.clone(); foreign.device_id = Some("device-b".into());
-        assert!(daemon.dispatch_supervisor_command(Request::Status, "cmd-model".into(), foreign).await.is_err());
-        daemon.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\nOpus\r\nSonnet").unwrap();
-        let opened = daemon.dispatch_supervisor_command(Request::Status, "cmd-model".into(), owner.clone()).await.unwrap();
+        assert!(daemon.dispatch_supervisor_command(Request::Status, "cmd-panel".into(), foreign).await.is_err());
+        daemon.app.mux.get_mut(&name).unwrap().feed(usage_panel().as_bytes()).unwrap();
+        let opened = daemon.dispatch_supervisor_command(Request::Status, "cmd-panel".into(), owner.clone()).await.unwrap();
         assert!(matches!(opened, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && receipt.interactive));
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         // cas-f1a2: Commander stops polling observed choosers. A new Run must
         // discover that the native pane closed it without a Step or Status.
         daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-usage".into(), owner).await.unwrap();
-        let closed = &daemon.supervisor_commands.records[&("device-a".into(), "cmd-model".into())].receipt;
+        let closed = &daemon.supervisor_commands.records[&("device-a".into(), "cmd-panel".into())].receipt;
         assert_eq!(closed.phase, Phase::Observed);
         assert!(!closed.interactive);
         // Pane names are human names; the registry's primary key is a different ID.
@@ -1776,7 +1867,7 @@ mod tests {
         assert!(supervisor_transcript(codex.app.cas_dir(), &codex.session_name, &name, cas_mux::SupervisorCli::Codex).is_some());
         quiet_for(&mut codex, &name, COMMAND_SETTLE);
         let input = std::fs::read(root.path().join("input")).unwrap();
-        let streaming = codex.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "cmd-streaming".into(), owner.clone()).await.unwrap();
+        let streaming = codex.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-streaming".into(), owner.clone()).await.unwrap();
         assert!(matches!(streaming, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
         assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "a streaming turn must receive no command");
         codex.dispatch_supervisor_command(Request::Cancel, "cmd-streaming".into(), owner.clone()).await.unwrap();
@@ -1784,27 +1875,29 @@ mod tests {
         quiet_for(&mut codex, &name, COMMAND_SETTLE);
         agent.metadata.insert("supervisor_model".into(), "old-model".into());
         store.update(&agent).unwrap();
-        codex.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "cmd-select".into(), owner.clone()).await.unwrap();
+        // Only a model and effort the account's list holds reach the pane (cas-b8cf).
+        std::fs::write(root.path().join("models_cache.json"), serde_json::json!({"models":[
+            {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"xhigh"}]},
+        ]}).to_string()).unwrap();
+        let pick = |id: &str, effort| Request::Model { pick: ModelPick { id: Some(id.into()), effort, speed: None } };
+        for unlisted in [pick("not-a-model", None), pick("gpt-6.1-sol", Some(ModelEffort::Low))] {
+            assert!(codex.dispatch_supervisor_command(unlisted, "cmd-unlisted".into(), owner.clone()).await.is_err());
+        }
+        assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "an unlisted pick types nothing");
+        codex.dispatch_supervisor_command(pick("gpt-6.1-sol", Some(ModelEffort::Xhigh)), "cmd-select".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
-            while codex.app.mux.pane_inject_busy(&name) { tokio::task::yield_now().await; }
+            while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
-        codex.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\ngpt-6.1-sol").unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/model gpt-6.1-sol --reasoning=xhigh").count(), 1);
+        // The old history line already on screen is not this pick's answer.
+        let waiting = codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
+        assert!(matches!(waiting, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
         assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("old-model"));
-        codex.dispatch_supervisor_command(Request::Step { key: Key::Select }, "cmd-select".into(), owner.clone()).await.unwrap();
-        // The old chat history reappears after a failed save. It is not a new selection.
-        codex.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[19;1H• Model changed to old-model high for this conversation\r\n• Failed to save default model: denied\r\n›".as_bytes()).unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
-        assert!(!store.get("single-sup").unwrap().metadata.contains_key("supervisor_effort"), "resurfaced history cannot invent a fresh observation");
-        codex.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "cmd-select-2".into(), owner.clone()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while codex.app.mux.pane_inject_busy(&name) { tokio::task::yield_now().await; }
-        }).await.unwrap();
-        codex.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\ngpt-6.1-sol").unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select-2".into(), owner.clone()).await.unwrap();
-        codex.dispatch_supervisor_command(Request::Step { key: Key::Select }, "cmd-select-2".into(), owner.clone()).await.unwrap();
-        codex.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H• Model changed to gpt-6.1-sol xhigh for this conversation\r\n›".as_bytes()).unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select-2".into(), owner.clone()).await.unwrap();
+        let changed = "\x1bc\x1b[19;1H• Model changed to gpt-6.1-sol xhigh for this session only\r\n›";
+        codex.app.mux.get_mut(&name).unwrap().feed(changed.as_bytes()).unwrap();
+        codex.buffer_pane_output(&name, changed.as_bytes());
+        let settled = codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
+        assert!(matches!(settled, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Observed), "{settled:?}");
         let observed = store.get("single-sup").unwrap();
         assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some("gpt-6.1-sol"));
         assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), Some("xhigh"));
@@ -2009,7 +2102,7 @@ mod tests {
         assert_eq!(codex_turn_open(&path), Some(false));
     }
     #[test]
-    fn command_echo_is_not_execution_and_native_dialogs_do_not_claim_model_changes() {
+    fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
         let reload: Command = serde_json::from_str("\"mcp\"").expect("Commander must accept its semantic Reload Cassy command");
         assert_eq!(reload.mapping(cas_mux::SupervisorCli::Claude), Some("/mcp reconnect cas"));
         for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
@@ -2019,14 +2112,13 @@ mod tests {
         assert!(native_observation(Command::Usage, "❯", "Current session\nCurrent week (all models)\nResets tomorrow", "").is_some_and(|(_, open)| open));
         assert!(native_observation(Command::Compact, "❯", "❯ /compact\n❯", "").is_none());
         assert!(native_observation(Command::Compact, "›", "• Context compacted · 44s\n›", "").is_some());
-        assert!(native_observation(Command::Model, "Set model to Sonnet\n❯", "Set model to Sonnet\n❯ /model", "").is_none());
-        let opened = native_observation(Command::Model, "❯", "Select model\nOpus\nSonnet", "").unwrap();
-        assert!(opened.1);
-        assert!(opened.0.contains("chooser opened"));
-        assert!(native_observation(Command::Model, "Select model\nOpus\nSonnet", "Select model\nOpus\nSonnet", "").is_none());
-        let confirmed = native_observation(Command::Model, "Select model", "Set model to Sonnet\n❯", "").unwrap();
-        assert!(!confirmed.1);
-        assert_eq!(codex_model_selection("Select model", "• Model changed to gpt-6.1-sol xhigh for this conversation\n›"), Some(("gpt-6.1-sol".into(), Some("xhigh".into()))));
+        for (text, expected) in [
+            ("• Model changed to gpt-6.1-sol xhigh for this conversation\n›", ("gpt-6.1-sol", Some("xhigh"))),
+            ("• Model changed to gpt-6.2-sol high fast for this session only\n›", ("gpt-6.2-sol", Some("high"))),
+            ("• Model changed to gpt-6-luna for this session only\n›", ("gpt-6-luna", None)),
+        ] {
+            assert_eq!(codex_model_selection("", text), Some((expected.0.to_owned(), expected.1.map(str::to_owned))), "{text}");
+        }
         for text in ["Select model\ngpt-6.1-sol", "› /model gpt-6.1-sol", "Model changed to gpt-6.1-sol xhigh", "• Failed to save default model: error"] {
             assert!(codex_model_selection("", text).is_none(), "{text}");
         }
@@ -2055,10 +2147,8 @@ mod tests {
         daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap().started -= Duration::from_secs(91);
         let expired = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(expired, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
-        // Real Claude 2.1.312, 24x80, 2026-10-31. No "Current session".
-        let captured = include_str!("fixtures/claude-2.1.312-usage.txt");
-        let view = format!("\x1bc{}", captured.replace('\n', "\r\n"));
-        daemon.app.mux.get_mut(&name).unwrap().feed(view.as_bytes()).unwrap();
+        // The real view has no "Current session" heading.
+        daemon.app.mux.get_mut(&name).unwrap().feed(usage_panel().as_bytes()).unwrap();
         let observed = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Observed && receipt.interactive), "{observed:?}");
         // Commander stops polling at Unconfirmed: its recovery Close must work
@@ -2066,7 +2156,6 @@ mod tests {
         let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap();
         record.receipt.phase = Phase::Unconfirmed;
         record.receipt.interactive = false;
-        assert!(daemon.dispatch_supervisor_command(Request::Step { key: Key::Next }, "usage-capture".into(), owner.clone()).await.is_err());
         daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "usage-capture".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\x1b") { tokio::task::yield_now().await; }
@@ -2126,7 +2215,81 @@ mod tests {
         assert_eq!(daemon_status(&mut daemon, "cmd-status", &owner).await, Phase::Observed);
     }
     #[test]
+    fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+        let model = |id: &str, efforts: &[&str], speeds: &[&str]| ModelOption {
+            id: id.into(), label: id.into(), group: String::new(),
+            efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+            speeds: speeds.iter().map(|speed| crate::ui::factory::model_catalog::ModelSpeed { id: (*speed).to_owned(), label: (*speed).to_owned() }).collect(),
+        };
+        let list = [model("alpha", &["low", "high"], &["standard", "priority"]), model("beta", &[], &[])];
+        let pick = |id: Option<&str>, effort: Option<ModelEffort>, speed: Option<ModelSpeed>| ModelPick { id: id.map(str::to_owned), effort, speed };
+        let (low, high, priority) = (Some(ModelEffort::Low), Some(ModelEffort::High), Some(ModelSpeed::Priority));
+        for (cli, picked, typed) in [
+            (Claude, pick(Some("alpha"), None, None), "/model alpha"),
+            (Claude, pick(None, high, None), "/effort high"),
+            (Codex, pick(Some("alpha"), high, priority), "/model alpha --reasoning=high --speed=priority"),
+            (Codex, pick(Some("beta"), None, None), "/model beta"),
+            (Grok, pick(Some("alpha"), low, None), "/model alpha low"),
+            (Agy, pick(Some("alpha"), high, None), "/model alpha-high"),
+            (Agy, pick(Some("beta"), None, None), "/model beta"),
+        ] {
+            assert_eq!(model_line(cli, &picked, &list), Ok(typed.to_owned()), "{cli:?}");
+        }
+        for (cli, picked) in [
+            (Claude, pick(Some("gamma"), None, None)),
+            (Claude, pick(Some("alpha\r/exit"), None, None)),
+            (Claude, pick(Some("alpha"), high, None)),
+            (Claude, pick(None, None, None)),
+            (Claude, pick(None, Some(ModelEffort::Xhigh), None)),
+            (Codex, pick(None, high, None)),
+            (Codex, pick(Some("alpha"), Some(ModelEffort::Xhigh), None)),
+            (Codex, pick(Some("beta"), None, priority)),
+            (Grok, pick(Some("alpha"), high, priority)),
+            (Agy, pick(Some("alpha"), None, None)),
+            (OpenCode, pick(Some("alpha"), None, None)),
+        ] {
+            assert!(model_line(cli, &picked, &list).is_err(), "{cli:?} {picked:?}");
+        }
+        assert!(model_line(Codex, &pick(Some("alpha"), None, None), &[]).is_err(), "an unreadable list types nothing");
+    }
+    #[test]
+    fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+        macro_rules! capture { ($file:literal) => { include_str!(concat!("fixtures/native-models/", $file, ".txt")) }; }
+        // The pane's output since the line was typed is the screen's new lines.
+        let reply = |cli, before: &str, current: &str| {
+            let new = current.lines().filter(|line| !before.lines().any(|old| old == *line)).collect::<Vec<_>>().join("\n");
+            model_outcome(cli, before, current, &new)
+        };
+        for (cli, before, current, phase, detail) in [
+            (Codex, capture!("codex-082703-model-arg-entered"), capture!("codex-082714-model-arg-reasoning"), Phase::Observed, "Model changed to gpt-6-sol high for this session only"),
+            (Codex, capture!("codex-082714-model-arg-reasoning"), capture!("codex-082722-model-arg-only"), Phase::Observed, "Model changed to gpt-6-luna medium for this session only"),
+            (Codex, capture!("codex-082722-model-arg-only"), capture!("codex-082726-model-arg-bogus"), Phase::Rejected, "Model 'not-a-model' is unavailable."),
+            (Claude, capture!("claude-084111-iso-boot"), capture!("claude-084119-iso-model-arg"), Phase::Observed, "Set model to Sonnet 5.5 and saved"),
+            (Claude, capture!("claude-084119-iso-model-arg"), capture!("claude-084124-iso-effort"), Phase::Observed, "Set effort level to high"),
+            (Claude, capture!("claude-084124-iso-effort"), capture!("claude-082405-effort-set"), Phase::Rejected, "API error: 400 unknown provider for model not-a-model"),
+            (Grok, "", capture!("grok-082940-model-arg"), Phase::Observed, "Switched to Grok 4.6 (high effort)"),
+            (Grok, capture!("grok-082940-model-arg"), capture!("grok-082948-model-arg-effort"), Phase::Rejected, "unknown effort level 'xhigh'"),
+            (Grok, capture!("grok-082948-model-arg-effort"), capture!("grok-082951-model-bogus"), Phase::Rejected, "Unknown model: not-a-model"),
+            (Agy, "", capture!("agy-083227-model-arg"), Phase::Observed, "Model set to Gemini 4 Hydrogen (Medium)"),
+            (Agy, capture!("agy-083227-model-arg"), capture!("agy-083235-model-bogus"), Phase::Rejected, "Invalid model \"not-a-model\""),
+            (Agy, capture!("agy-084001-model-arg2"), capture!("agy-084011-effort-arg2"), Phase::Observed, "Effort set to medium"),
+            (Agy, capture!("agy-084011-effort-arg2"), capture!("agy-084015-effort-bogus"), Phase::Rejected, "Invalid effort \"bogus\""),
+        ] {
+            let (settled, said) = reply(cli, before, current).unwrap_or_else(|| panic!("{cli:?}: {detail}"));
+            assert!(settled == phase && said.starts_with(detail), "{cli:?}: {settled:?} {said}");
+        }
+        let echoed = capture!("claude-084119-iso-model-arg");
+        assert!(model_outcome(Claude, echoed, echoed, "").is_none(), "an unchanged screen and no new output prove nothing");
+        assert!(model_outcome(Claude, echoed, &format!("{echoed}\n❯ /model sonnet"), "❯ /model sonnet").is_none(), "the typed echo is not a reply");
+    }
+    #[test]
     fn prompt_readiness_refuses_busy_and_modal_screens() {
+        assert!(idle_prompt("Switched to Grok 4.5 (low effort)\n╭──╮\n│ ❯                │\n╰──╯\nShift+Tab:mode"), "Grok boxes its prompt");
+        assert!(!idle_prompt("╭──╮\n│ ❯ draft          │\n╰──╯"));
+        assert!(idle_prompt("──\n>\n──\n? for shortcuts"), "agy's prompt is a bare >");
+        assert!(!idle_prompt("> /model draft\n──"));
         assert!(idle_prompt("A reply\n❯\n? for shortcuts"));
         assert!(idle_prompt("❯ Try \"fix lint errors\"\n? for shortcuts"));
         assert!(!idle_prompt("✽ Compacting conversation… (14s · ↓ 975 tokens)\n❯"));

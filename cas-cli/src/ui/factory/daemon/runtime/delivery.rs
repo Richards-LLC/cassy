@@ -954,6 +954,7 @@ pub(super) fn commander_control_from_message(
             use crate::ui::factory::supervisor_commands::{SupervisorCommand, SupervisorCommandRequest as Request};
             let request = match message {
                 ClientMessage::SupervisorCommand { command: SupervisorCommand::Shell, input: Some(input), .. } => Request::Shell { input: input.clone() },
+                ClientMessage::SupervisorCommand { command: SupervisorCommand::Model, model: Some(pick), .. } => Request::Model { pick: pick.clone() },
                 ClientMessage::SupervisorCommand { command, confirmed, .. } => Request::Run { command: *command, confirmed: *confirmed },
                 ClientMessage::SupervisorCommandStep { key, .. } => Request::Step { key: *key },
                 ClientMessage::SupervisorCommandCancel { .. } => Request::Cancel,
@@ -2349,7 +2350,7 @@ mod tests {
 
         let command = ClientMessage::SupervisorCommand {
             command: crate::ui::factory::supervisor_commands::SupervisorCommand::Finish,
-            client_ref: "cmd-finish".into(), confirmed: true, input: None, attribution: commander_attribution(),
+            client_ref: "cmd-finish".into(), confirmed: true, input: None, model: None, attribution: commander_attribution(),
         };
         for relay in [false, true] {
             let Some(CommanderControl::SupervisorCommand { attribution, .. }) = commander_control_from_message(&command, relay) else { panic!("command control expected") };

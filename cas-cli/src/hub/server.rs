@@ -4311,14 +4311,7 @@ pub(crate) fn admit_correlated_daemon_frame(
         if context.device_id != receipt.device_id { return false; }
         if pending.get(&(session.to_owned(), receipt.client_ref.clone())) != Some(&PendingRefKind::SupervisorCommand) { return false; }
         let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase}).to_string();
-        if store.audit_operation(context, match receipt.phase {
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Queued => "queued",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Submitted => "submitted",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Observed => "observed",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Refused => "denied",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Unconfirmed => "unconfirmed",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Cancelled => "cancelled",
-        }, "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
+        if store.audit_operation(context, receipt.phase.audit_outcome(), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
     }
     match correlate_daemon_frame(pending, session, bytes) {
         Correlation::Refused => false,

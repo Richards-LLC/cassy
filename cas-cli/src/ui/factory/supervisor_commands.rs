@@ -19,6 +19,54 @@ pub enum SupervisorCommand {
     Shell,
 }
 
+/// A reasoning level a harness accepts after its model. Closed, so no free text is typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum ModelEffort { Minimal, Low, Medium, High, Xhigh, Max, Ultra }
+
+impl ModelEffort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+            Self::Ultra => "ultra",
+        }
+    }
+}
+
+/// Codex's service tier; the only harness with one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum ModelSpeed { Standard, Priority }
+
+impl ModelSpeed {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Priority => "priority",
+        }
+    }
+}
+
+/// What a model tap or an effort tap asks for. The daemon checks it against the served
+/// model list and types the id the list holds, never this text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPick {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<ModelEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<ModelSpeed>,
+}
+
 /// Longest `!` line Commander will type, in bytes.
 const SHELL_INPUT_MAX: usize = 4096;
 
@@ -48,9 +96,60 @@ impl std::fmt::Debug for ShellInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("ShellInput(<redacted>)") }
 }
 
+/// One row of a session's command list: what Commander may offer for its supervisor's harness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
+pub struct SupervisorCommandEntry {
+    pub id: SupervisorCommand,
+    pub label: String,
+    pub destructive: bool,
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 impl SupervisorCommand {
+    const ALL: [Self; 9] = [Self::Model, Self::Usage, Self::Compact, Self::ReloadCassy, Self::Clear, Self::Finish, Self::Standby, Self::Exit, Self::Shell];
+
     pub fn needs_confirmation(self) -> bool {
         matches!(self, Self::Clear | Self::Exit | Self::Finish | Self::Standby)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Clear => "Clear",
+            Self::Model => "Model",
+            Self::Usage => "Usage",
+            Self::ReloadCassy => "Reload Cassy",
+            Self::Exit => "Exit",
+            Self::Finish => "Finish",
+            Self::Standby => "Standby",
+            Self::Shell => "Shell",
+        }
+    }
+
+    fn supported(self, harness: cas_mux::SupervisorCli) -> bool {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+        match self {
+            Self::Model => matches!(harness, Claude | Codex | Grok | Agy),
+            Self::Shell => harness == Claude,
+            _ => self.mapping(harness).is_some() || (self == Self::ReloadCassy && harness == Codex),
+        }
+    }
+
+    /// The command list for a supervisor on `harness`: a command it lacks stays listed, with its reason.
+    pub fn entries(harness: cas_mux::SupervisorCli) -> Vec<SupervisorCommandEntry> {
+        Self::ALL.into_iter().map(|id| {
+            let available = id.supported(harness);
+            SupervisorCommandEntry {
+                id,
+                label: id.label().to_owned(),
+                destructive: id.needs_confirmation() || (id == Self::ReloadCassy && harness == cas_mux::SupervisorCli::Codex),
+                available,
+                reason: (!available).then(|| format!("{} is not available for {}.", id.label(), harness.backend().name())),
+            }
+        }).collect()
     }
 
     /// Resolves from the daemon-owned pane's harness, never a client hint.
@@ -59,7 +158,6 @@ impl SupervisorCommand {
         match (harness, self) {
             (Claude | Codex, Self::Compact) => Some("/compact"),
             (Claude | Codex, Self::Clear) => Some("/clear"),
-            (Claude | Codex, Self::Model) => Some("/model"),
             (Claude, Self::Usage) => Some("/usage"),
             // Healthy-server reconnect verified in Claude Code 2.1.311, 2.1.316
             // and 2.1.318. The managed
@@ -80,17 +178,14 @@ impl SupervisorCommand {
     }
 }
 
-/// Fixed navigation for a native command's own chooser, never a general keyboard.
+/// Closes the one native panel Commander still opens (Usage); never a general keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum SupervisorCommandKey { Previous, Next, Select, Cancel }
+pub enum SupervisorCommandKey { Cancel }
 
 impl SupervisorCommandKey {
     pub fn bytes(self) -> &'static [u8] {
         match self {
-            Self::Previous => b"\x1b[A",
-            Self::Next => b"\x1b[B",
-            Self::Select => b"\r",
             Self::Cancel => b"\x1b",
         }
     }
@@ -99,7 +194,21 @@ impl SupervisorCommandKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-pub enum SupervisorCommandPhase { Queued, Submitted, Observed, Refused, Unconfirmed, Cancelled }
+pub enum SupervisorCommandPhase { Queued, Submitted, Observed, Refused, Unconfirmed, Cancelled, Rejected }
+
+impl SupervisorCommandPhase {
+    pub fn audit_outcome(&self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Submitted => "submitted",
+            Self::Observed => "observed",
+            Self::Refused => "denied",
+            Self::Unconfirmed => "unconfirmed",
+            Self::Cancelled => "cancelled",
+            Self::Rejected => "rejected",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
@@ -119,6 +228,8 @@ pub enum SupervisorCommandRequest {
     Run { command: SupervisorCommand, confirmed: bool },
     /// `Run` for `Shell`, which alone carries the operator's text.
     Shell { input: ShellInput },
+    /// `Run` for `Model`, which alone carries a pick from the served model list.
+    Model { pick: ModelPick },
     Status,
     /// Cancel queued work or release chooser tracking without writing to the PTY.
     Cancel,

@@ -86,6 +86,10 @@ export function menuList(list: HTMLElement, options: MenuListOptions = {}) {
 type DismissMenu = (restore: boolean) => void;
 const openMenus = new WeakMap<Document, DismissMenu>();
 
+export function hasOpenMenu(document: Document): boolean {
+  return openMenus.has(document);
+}
+
 export function watchMenu(surface: HTMLElement, trigger: HTMLElement, close: DismissMenu, focusOwner = trigger): () => void {
   const document = surface.ownerDocument;
   openMenus.get(document)?.(false);

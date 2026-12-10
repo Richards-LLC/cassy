@@ -1,11 +1,11 @@
 const ATTEMPTED = "commander.build-reload";
 const RETRY_MS = 5_000;
 
-export function watchHubBuild(page: { loaded: string; session: Pick<Storage, "getItem" | "setItem">; composerBusy(): boolean; reload(): void }): { observe(build: string): void; pending(): boolean } {
+export function watchHubBuild(page: { loaded: string; session: Pick<Storage, "getItem" | "setItem">; holdsWords(): boolean; reload(): void }): { observe(build: string): void; pending(): boolean } {
   let target: string | undefined;
   let retry: ReturnType<typeof setInterval> | undefined;
   const attempt = (): boolean => {
-    if (!target || page.composerBusy()) return false;
+    if (!target || page.holdsWords()) return false;
     clearInterval(retry);
     page.session.setItem(ATTEMPTED, target);
     page.reload();
@@ -19,4 +19,8 @@ export function watchHubBuild(page: { loaded: string; session: Pick<Storage, "ge
     },
     pending: () => target !== undefined,
   };
+}
+
+export function everyDraftKept(memory: ReadonlyMap<string, { text: string }>, disk: ReadonlyMap<string, { text: string }>): boolean {
+  return [...memory].every(([key, draft]) => !draft.text.trim() || disk.get(key)?.text === draft.text);
 }

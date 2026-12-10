@@ -21,7 +21,7 @@ import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
 import { FireworkShows } from "./firework-show";
 import { ReleaseFirework } from "./release-firework";
-import { watchHubBuild } from "./hub-build-reload";
+import { everyDraftKept, watchHubBuild } from "./hub-build-reload";
 import { setHtml, trustedHtml } from "./html";
 import { CANT_REACH_RETRYING, machineFooterMarkup, orderPairedMachines, pairedMachinesDialogMarkup, renderPairedMachines, type PairedMachineRow } from "./paired-machines";
 import { pendingSessionLabel, reconcileCatalog, sessionReachable, sessionRunning, sessionStopped, visibleCatalog } from "./worker-visibility";
@@ -389,7 +389,7 @@ const fireworkShows = new FireworkShows();
 const releaseFirework = new ReleaseFirework(fireworkShows);
 const reloadForHubBuild = (() => {
   try {
-    return watchHubBuild({ loaded: __HUB_VERSION__, session: window.sessionStorage, composerBusy: composerHoldsWords, reload: () => location.reload() });
+    return watchHubBuild({ loaded: __HUB_VERSION__, session: window.sessionStorage, holdsWords: reloadWouldLoseWords, reload: () => location.reload() });
   } catch { return undefined; }
 })();
 const pendingSubmissions = new Set<string>();
@@ -3413,9 +3413,9 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
   }
 }
 
-function composerHoldsWords(): boolean {
-  const composer = document.querySelector<HTMLTextAreaElement>("#message-text");
-  return draftsNotKept.size > 0 || (!!composer?.value.trim() && document.activeElement === composer);
+function reloadWouldLoseWords(): boolean {
+  rememberComposerDraft();
+  return draftsNotKept.size > 0 || pendingSubmissions.size > 0 || acceptingUploads.size > 0 || !!composerUploads?.holdsFiles() || !everyDraftKept(conversationDrafts, drafts.load());
 }
 
 /** The composer's text, stored as its thread's draft. */

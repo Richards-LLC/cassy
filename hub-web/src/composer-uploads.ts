@@ -148,3 +148,4 @@ export function draftFor(thread: string): ComposerUploads {
   if (!draft) { draft = new ComposerUploads(); drafts.set(thread, draft); }
   return draft;
 }
+export const holdsFiles = (): boolean => [...drafts.values()].some(draft => draft.hasFiles());

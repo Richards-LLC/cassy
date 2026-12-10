@@ -1595,6 +1595,7 @@ jobs:
           ./scripts/setup-cassy-actions-rust.sh
           bash scripts/install-cassy-actions-nextest.sh
           echo 'RUSTC_WRAPPER=' >> "$GITHUB_ENV"
+          echo 'NEXTEST_TEST_THREADS=12' >> "$GITHUB_ENV"
 
       - name: Download full suite archive
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') }}"

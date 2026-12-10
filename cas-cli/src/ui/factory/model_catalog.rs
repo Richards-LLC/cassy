@@ -71,7 +71,7 @@ pub fn model_list(cli: SupervisorCli, account_dir: Option<&Path>) -> Option<Mode
         return Some(held);
     }
     let read = match cli {
-        SupervisorCli::Claude => Some((claude_models(&home, &key.1), "Cassy lane registry and the account's saved options")),
+        SupervisorCli::Claude => claude_models(&home, &key.1).map(|models| (models, "Cassy lane registry and the account's saved options")),
         SupervisorCli::Codex => read_json(&key.1.join("models_cache.json")).map(|json| (codex_models(&json), "Codex models cache")),
         SupervisorCli::Grok => read_json(&key.1.join("models_cache.json")).map(|json| (grok_models(&json), "Grok models cache")),
         SupervisorCli::Agy => crate::cli::limits::agy_models_text().map(|text| (agy_models(&text), "agy models")),
@@ -150,21 +150,23 @@ fn claude_label(id: &str) -> String {
     if version.is_empty() { name } else { format!("{name} {}", version.join(".")) }
 }
 
-fn claude_models(home: &Path, dir: &Path) -> Vec<ModelOption> {
-    let mut models = baseline(SupervisorCli::Claude).map(|list| list.models).unwrap_or_default();
-    let efforts = models.iter().flat_map(|model| model.efforts.clone()).collect::<Vec<_>>();
+/// The registry's models plus the account's saved options; `None` when the
+/// account's `.claude.json` cannot be read, so the caller keeps the last list.
+fn claude_models(home: &Path, dir: &Path) -> Option<Vec<ModelOption>> {
     let saved = (dir == home.join(".claude"))
         .then(|| read_json(&home.join(".claude.json")))
         .flatten()
-        .or_else(|| read_json(&dir.join(".claude.json")));
-    for option in saved.as_ref().and_then(|json| json["additionalModelOptionsCache"].as_array()).into_iter().flatten() {
+        .or_else(|| read_json(&dir.join(".claude.json")))?;
+    let mut models = baseline(SupervisorCli::Claude).map(|list| list.models).unwrap_or_default();
+    let efforts = models.iter().flat_map(|model| model.efforts.clone()).collect::<Vec<_>>();
+    for option in saved["additionalModelOptionsCache"].as_array().into_iter().flatten() {
         let (Some(id), Some(label)) = (text(option, "/value"), text(option, "/label")) else { continue };
         if id.to_lowercase().contains("haiku") || models.iter().any(|model| model.id == id) {
             continue;
         }
         models.push(ModelOption { id, label, group: String::new(), efforts: ordered(efforts.clone()), speeds: Vec::new() });
     }
-    models
+    Some(models)
 }
 
 fn codex_models(json: &Value) -> Vec<ModelOption> {
@@ -278,6 +280,9 @@ mod tests {
         std::fs::write(codex.join("models_cache.json"), "{not json").unwrap();
         let kept = model_list(SupervisorCli::Codex, None).unwrap();
         assert!(kept.stale && kept.models == codex_list.models && kept.read_at == codex_list.read_at);
+        std::fs::write(home.join(".claude.json"), "{not json").unwrap();
+        let kept = model_list(SupervisorCli::Claude, None).unwrap();
+        assert!(kept.stale && kept.models == claude_list.models && kept.read_at == claude_list.read_at, "an unreadable account file keeps its saved options");
         std::fs::remove_file(grok.join("models_cache.json")).unwrap();
         std::fs::remove_file(codex.join("models_cache.json")).unwrap();
         let never_read = model_list(SupervisorCli::Codex, Some(&home.join(".codex-spare"))).unwrap();

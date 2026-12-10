@@ -697,7 +697,7 @@ export class ConversationView {
       const grew = this.lastContentHeight !== undefined && contentHeight !== this.lastContentHeight;
       this.lastContentHeight = contentHeight;
       if (grew && this.following) { this.pin(); return; }
-      this.following = shouldFollowTail(this.element);
+      this.following = !this.focusHeld() && shouldFollowTail(this.element);
       this.jump.hidden = this.following;
       this.scrolledTo = this.element.scrollTop;
       // The reader scrolled their focused control away: their scroll is the place now.

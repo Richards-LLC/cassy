@@ -478,14 +478,6 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
   test.describe(`reply file cards ${variant.name}`, () => {
     test.use({ viewport: { width: variant.width, height: variant.height } });
     test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
-      page.on("console", message => { if (message.text().startsWith("[DEBUG-2ff5]")) console.log(message.text()); });
-      await page.addInitScript(() => {
-        for (const type of ["pointerdown", "pointerup", "click", "focusin"]) document.addEventListener(type, event => {
-          const target = event.target as HTMLElement;
-          if (!target.closest?.(".reply-file-actions")) return;
-          console.log("[DEBUG-2ff5]", JSON.stringify({ type, target: target.getAttribute("aria-label"), cards: [...document.querySelectorAll(".reply-file-card")].map(card => ({ name: card.querySelector(".reply-file-name")?.textContent, top: card.getBoundingClientRect().top, height: card.getBoundingClientRect().height, copy: card.querySelector(".reply-file-actions button:last-child")?.getBoundingClientRect().toJSON() })) }));
-        }, true);
-      });
       const origin = new URL(baseURL!).origin;
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
       const files = [

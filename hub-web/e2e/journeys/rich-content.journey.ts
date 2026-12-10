@@ -570,9 +570,9 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
   });
 }
 
-for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+for (const variant of variants) {
   test.describe(`reply file cards ${variant.name}`, () => {
-    test.use({ viewport: { width: variant.width, height: variant.height } });
+    test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
     test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
       const origin = new URL(baseURL!).origin;
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
@@ -603,7 +603,7 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         await expect(log.locator(".reply-file-card")).toHaveCount(4);
         for (const file of files) {
           const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${file.name}`, exact: true }) });
-          await card.scrollIntoViewIfNeeded();
+          await card.evaluate(node => node.scrollIntoView({ block: "center" }));
           await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
           await expect(card.getByRole("button", { name: `Copy path for ${file.name}` })).toBeVisible();
           if (file.mime.startsWith("image/")) await expect.poll(() => card.getByRole("img", { name: file.name }).evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
@@ -623,7 +623,7 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         await expect(log).toContainText("/repo/.env");
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       });
-      await journey.stage("Scroll an unfetched file into view without losing its Copy path control", async () => {
+      await journey.stage("Scroll an eagerly loaded file into view without losing its Copy path control", async () => {
         const firstCopy = log.getByRole("button", { name: `Copy path for ${files[0]!.name}`, exact: true });
         await readingThread(page).hover();
         await page.mouse.wheel(0, -1200);
@@ -631,12 +631,11 @@ for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "p
         await expect(firstCopy).toBeInViewport();
         hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
         await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
-        const pending = log.getByText(later.path, { exact: true });
-        await expect(pending).not.toBeInViewport();
-        expect(tickets.filter(id => id === later.id)).toHaveLength(0);
-        await pending.evaluate(node => node.scrollIntoView({ block: "center" }));
         const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${later.name}`, exact: true }) });
         await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
+        await expect(card).not.toBeInViewport();
+        expect(tickets.filter(id => id === later.id)).toHaveLength(1);
+        await card.evaluate(node => node.scrollIntoView({ block: "center" }));
         await expect.poll(() => card.getByRole("img", { name: later.name }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
         const copy = card.getByRole("button", { name: `Copy path for ${later.name}`, exact: true });
         await expect(copy).toBeInViewport();

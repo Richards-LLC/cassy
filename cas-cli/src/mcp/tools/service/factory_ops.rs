@@ -7326,8 +7326,7 @@ impl CasService {
         // confirm the reset, so it must not claim one.
         struct PendingReset {
             agent: cas_types::Agent,
-            dirs: Vec<std::path::PathBuf>,
-            before: std::collections::BTreeSet<std::path::PathBuf>,
+            watch: reset::ResetWatch,
         }
         let mut pending: Vec<PendingReset> = Vec::new();
         let mut refusals: Vec<String> = Vec::new();
@@ -7351,34 +7350,43 @@ impl CasService {
                 ));
                 continue;
             };
-            let dirs = reset::transcript_dirs_for(&clone_path);
-            if dirs.is_empty() {
-                refusals.push(format!(
-                    "{}: no Claude project directory found for {clone_path} under {}. Cassy could \
-                     not verify a reset, so it did not attempt one.",
-                    agent.name,
-                    reset::claude_config_roots()
-                        .iter()
-                        .map(|root| root.display().to_string())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-                continue;
-            }
-            if let Some(evidence) = reset::prompt_overflow_failure_evidence(&dirs) {
-                refusals.push(format!(
-                    "{}: refusing clear_context because the Claude harness is in a terminal prompt-overflow failure loop ({}). Use shutdown_workers + spawn_workers to recycle it; retrying /clear would add another failed prompt.",
-                    agent.name,
-                    evidence.display()
-                ));
-                continue;
-            }
-            let before = reset::snapshot_transcripts(&dirs);
-            pending.push(PendingReset {
-                agent,
-                dirs,
-                before,
-            });
+            let watch = if cli == cas_mux::SupervisorCli::Agy {
+                let Some(state) = cas_pty::agy_state_dir().filter(|state| state.join("brain").is_dir())
+                else {
+                    refusals.push(format!(
+                        "{}: no agy state directory with a brain folder found, so Cassy could not \
+                         verify a reset and did not attempt one.",
+                        agent.name
+                    ));
+                    continue;
+                };
+                reset::ResetWatch::agy(state, clone_path)
+            } else {
+                let dirs = reset::transcript_dirs_for(&clone_path);
+                if dirs.is_empty() {
+                    refusals.push(format!(
+                        "{}: no Claude project directory found for {clone_path} under {}. Cassy could \
+                         not verify a reset, so it did not attempt one.",
+                        agent.name,
+                        reset::claude_config_roots()
+                            .iter()
+                            .map(|root| root.display().to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                    continue;
+                }
+                if let Some(evidence) = reset::prompt_overflow_failure_evidence(&dirs) {
+                    refusals.push(format!(
+                        "{}: refusing clear_context because the Claude harness is in a terminal prompt-overflow failure loop ({}). Use shutdown_workers + spawn_workers to recycle it; retrying /clear would add another failed prompt.",
+                        agent.name,
+                        evidence.display()
+                    ));
+                    continue;
+                }
+                reset::ResetWatch::claude(dirs)
+            };
+            pending.push(PendingReset { agent, watch });
         }
 
         if pending.is_empty() {
@@ -7428,7 +7436,7 @@ impl CasService {
         while !outstanding.is_empty() && std::time::Instant::now() < deadline {
             tokio::time::sleep(reset::CONFIRMATION_POLL).await;
             outstanding.retain(|item| {
-                match reset::detect_context_reset(&item.dirs, &item.before) {
+                match item.watch.detect() {
                     Some(evidence) => {
                         let previous = item
                             .agent
@@ -7438,7 +7446,18 @@ impl CasService {
                         // Point Cassy's transcript resolution at the live session
                         // so worker_status/worker_activity/is-wedged stop
                         // reading the pre-reset file (AC4).
-                        match record_reset_registration(agent_store.as_ref(), &item.agent, &evidence.session_id) {
+                        let registration = match &item.watch {
+                            reset::ResetWatch::Agy { state, .. } => {
+                                match cas_pty::record_agy_conversation_in(state, &previous, &evidence.session_id) {
+                                    Ok(_) => ResetRegistration::Recorded,
+                                    Err(error) => ResetRegistration::Unrecorded(error.to_string()),
+                                }
+                            }
+                            reset::ResetWatch::Claude { .. } => {
+                                record_reset_registration(agent_store.as_ref(), &item.agent, &evidence.session_id)
+                            }
+                        };
+                        match registration {
                             ResetRegistration::Recorded => {
                                 confirmed.push((item.agent.name.clone(), evidence, previous));
                             }
@@ -7478,17 +7497,12 @@ impl CasService {
         }
         for item in &outstanding {
             output.push_str(&format!(
-                "❌ {}: reset UNCONFIRMED after {}s — no new session transcript recording a \
-                 /clear appeared under {}. The command is still queued and may yet land; verify \
-                 with worker_status, and if the worker is wedged use shutdown_workers + \
+                "❌ {}: reset UNCONFIRMED after {}s — no {}. The command is still queued and may yet \
+                 land; verify with worker_status, and if the worker is wedged use shutdown_workers + \
                  spawn_workers (same name/worktree).\n",
                 item.agent.name,
                 reset::confirmation_timeout().as_secs(),
-                item.dirs
-                    .iter()
-                    .map(|dir| dir.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                item.watch.expected(),
             ));
         }
         for (name, evidence, outcome) in &lost {
@@ -13942,6 +13956,16 @@ pub(crate) fn context_usage(value: &serde_json::Value, cli: cas_mux::SupervisorC
             model_context_window: value
                 .pointer("/payload/info/model_context_window")
                 .and_then(|v| v.as_u64()),
+        });
+    }
+    if cli == cas_mux::SupervisorCli::Agy {
+        if value["type"] != "PLANNER_RESPONSE" {
+            return None;
+        }
+        return Some(ContextUsage {
+            input_tokens: value["input_tokens"].as_u64()?
+                .saturating_add(value["cache_read_tokens"].as_u64().unwrap_or(0)),
+            model_context_window: None,
         });
     }
     if value["type"] != "assistant" || value["isApiErrorMessage"] == true {

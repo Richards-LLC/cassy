@@ -281,6 +281,115 @@ pub fn detect_context_reset(
         })
 }
 
+const AGY_DB_SCAN_BYTES: u64 = 4 * 1024 * 1024;
+
+pub fn snapshot_agy_conversations(state: &Path) -> BTreeSet<String> {
+    let Ok(entries) = std::fs::read_dir(state.join("brain")) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect()
+}
+
+fn protobuf_length_prefixed(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len() + 2);
+    let mut len = text.len();
+    while len >= 0x80 {
+        bytes.push((len & 0x7f) as u8 | 0x80);
+        len >>= 7;
+    }
+    bytes.push(len as u8);
+    bytes.extend_from_slice(text.as_bytes());
+    bytes
+}
+
+fn agy_db_names_workspace(db: &Path, workspace: &str) -> bool {
+    use std::io::Read;
+
+    let needle = protobuf_length_prefixed(&format!("file://{workspace}"));
+    let mut bytes = Vec::new();
+    std::fs::File::open(db)
+        .and_then(|file| file.take(AGY_DB_SCAN_BYTES).read_to_end(&mut bytes))
+        .is_ok()
+        && bytes.windows(needle.len()).any(|window| window == needle)
+}
+
+pub fn detect_agy_reset(
+    state: &Path,
+    workspace: &str,
+    before: &BTreeSet<String>,
+) -> Option<ContextResetEvidence> {
+    snapshot_agy_conversations(state)
+        .into_iter()
+        .filter(|id| !before.contains(id))
+        .find_map(|id| {
+            let db = state.join("conversations").join(format!("{id}.db"));
+            agy_db_names_workspace(&db, workspace).then_some(ContextResetEvidence {
+                session_id: id,
+                transcript: db,
+            })
+        })
+}
+
+pub enum ResetWatch {
+    Claude {
+        dirs: Vec<PathBuf>,
+        before: BTreeSet<PathBuf>,
+    },
+    Agy {
+        state: PathBuf,
+        workspace: String,
+        before: BTreeSet<String>,
+    },
+}
+
+impl ResetWatch {
+    pub fn claude(dirs: Vec<PathBuf>) -> Self {
+        let before = snapshot_transcripts(&dirs);
+        Self::Claude { dirs, before }
+    }
+
+    pub fn agy(state: PathBuf, workspace: String) -> Self {
+        let before = snapshot_agy_conversations(&state);
+        Self::Agy {
+            state,
+            workspace,
+            before,
+        }
+    }
+
+    pub fn detect(&self) -> Option<ContextResetEvidence> {
+        match self {
+            Self::Claude { dirs, before } => detect_context_reset(dirs, before),
+            Self::Agy {
+                state,
+                workspace,
+                before,
+            } => detect_agy_reset(state, workspace, before),
+        }
+    }
+
+    pub fn expected(&self) -> String {
+        match self {
+            Self::Claude { dirs, .. } => format!(
+                "new session transcript recording a /clear appeared under {}",
+                dirs.iter()
+                    .map(|dir| dir.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::Agy {
+                state, workspace, ..
+            } => format!(
+                "new agy conversation for {workspace} appeared under {}",
+                state.join("brain").display()
+            ),
+        }
+    }
+}
+
 /// How long `clear_context` waits for the post-condition before declaring the
 /// reset unconfirmed. Overridable via `CAS_CONTEXT_RESET_TIMEOUT_SECS` (tests
 /// and impatient operators).

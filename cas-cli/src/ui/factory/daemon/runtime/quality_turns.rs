@@ -21,7 +21,9 @@ use super::work_events::{
     SupervisorSource, WorkEventScope, codex_call, published_success, result_facts,
 };
 use crate::mcp::tools::service::factory_ops::{ContextUsage, context_usage};
-use crate::mcp::tools::service::harness_observation::context_limit_exceeded;
+use crate::mcp::tools::service::harness_observation::{
+    AgyStep, agy_step, agy_step_time, context_limit_exceeded,
+};
 
 #[derive(Default)]
 pub(super) struct Scanner {
@@ -597,7 +599,11 @@ impl Cursor {
             return;
         };
         self.clear_boundary = Some(at);
-        if self.since.is_some_and(|since| at < since) { return }
+        if self.source.cli == cas_mux::SupervisorCli::Agy
+            || self.since.is_some_and(|since| at < since)
+        {
+            return;
+        }
         let usage = if turn.messages.is_empty() {
             turn.usage
         } else {
@@ -688,7 +694,11 @@ impl Cursor {
         {
             return;
         }
-        let at = timestamp(value);
+        let at = if self.source.cli == cas_mux::SupervisorCli::Agy {
+            agy_step_time(value)
+        } else {
+            timestamp(value)
+        };
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         let hard_limit = agent.role == AgentRole::Supervisor && context_limit_exceeded(value, self.source.cli);
         if agent.role == AgentRole::Supervisor
@@ -801,6 +811,17 @@ impl Cursor {
         }
         if self.source.cli == cas_mux::SupervisorCli::Grok {
             self.grok(value, at, root, agent, session, queue, agents);
+            return;
+        }
+        if self.source.cli == cas_mux::SupervisorCli::Agy {
+            match agy_step(value) {
+                AgyStep::TurnStart => {
+                    let id = value["step_index"].as_u64().unwrap_or_default().to_string();
+                    self.pending = Some(Pending::new(&id, at, self.usage));
+                }
+                AgyStep::TurnEnd => self.complete(at, root),
+                _ => {}
+            }
             return;
         }
         if self.source.cli != cas_mux::SupervisorCli::Codex {
@@ -1126,16 +1147,28 @@ impl Scanner {
                 cas_mux::SupervisorCli::Claude
                     | cas_mux::SupervisorCli::Codex
                     | cas_mux::SupervisorCli::Grok
+                    | cas_mux::SupervisorCli::Agy
             ) {
                 continue;
             }
             let Some(agent) = agents.iter().find(|a| a.id == source.agent_id) else {
                 continue;
             };
-            if self
-                .cursors
-                .get(&key)
-                .is_some_and(|c| !c.path.is_file())
+            if source.cli == cas_mux::SupervisorCli::Agy && agent.role != AgentRole::Supervisor {
+                continue;
+            }
+            let moved = source.cli == cas_mux::SupervisorCli::Agy
+                && self.cursors.get(&key).is_some_and(|cursor| {
+                    crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
+                        None, &source.harness_session, source.cli, None,
+                    )
+                    .is_some_and(|path| path != cursor.path)
+                });
+            if moved
+                || self
+                    .cursors
+                    .get(&key)
+                    .is_some_and(|c| !c.path.is_file())
             {
                 self.cursors.remove(&key);
             }

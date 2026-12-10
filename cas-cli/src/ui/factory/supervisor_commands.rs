@@ -143,7 +143,7 @@ impl SupervisorCommand {
     }
 
     pub fn unavailable(self, harness: cas_mux::SupervisorCli) -> Option<String> {
-        (!self.supported(harness)).then(|| format!("{} is not available for {}.", self.label(), harness.backend().name()))
+        (!self.supported(harness)).then(|| format!("{} is not available for {}.", self.label(), harness.display_name()))
     }
 
     pub fn restarts_on_reload(harness: cas_mux::SupervisorCli) -> bool {
@@ -151,17 +151,18 @@ impl SupervisorCommand {
     }
 
     /// What the operator is told before confirming, where it differs by harness.
-    pub fn consequence(self, harness: cas_mux::SupervisorCli) -> Option<&'static str> {
+    pub fn consequence(self, harness: cas_mux::SupervisorCli) -> Option<String> {
         use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
-        match (self, harness) {
-            (Self::ReloadCassy, Codex) => Some("Codex reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
-            (Self::ReloadCassy, Grok) => Some("Grok reloads Cassy by refreshing its MCP servers. If that starts no new Cassy process, its supervisor restarts on the installed build with a fresh context; workers keep running."),
-            (Self::ReloadCassy, Agy) => Some("agy reloads Cassy by restarting its Cassy server from the MCP panel. If that row cannot be selected, its supervisor restarts on the installed build with a fresh context; workers keep running."),
-            (Self::Rewind, Claude) => Some("Rewind opens Claude Code's rewind menu. Its options choose whether the conversation, the code or both go back to the message you pick."),
-            (Self::Rewind, Grok) => Some("Rewind opens Grok's rewind picker and rolls the conversation back to the message you choose."),
-            (Self::Rewind, Agy) => Some("Rewind opens agy's rewind picker. Rewinding to a message also reverts the file changes made after it."),
-            _ => None,
-        }
+        let name = harness.display_name();
+        Some(match (self, harness) {
+            (Self::ReloadCassy, Codex) => format!("{name} reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running."),
+            (Self::ReloadCassy, Grok) => format!("{name} reloads Cassy by refreshing its MCP servers. If that starts no new Cassy process, its supervisor restarts on the installed build with a fresh context; workers keep running."),
+            (Self::ReloadCassy, Agy) => format!("{name} reloads Cassy by restarting its Cassy server from the MCP panel. If that row cannot be selected, its supervisor restarts on the installed build with a fresh context; workers keep running."),
+            (Self::Rewind, Claude) => format!("Rewind opens {name}'s rewind menu. Its options choose whether the conversation, the code or both go back to the message you pick."),
+            (Self::Rewind, Grok) => format!("Rewind opens {name}'s rewind picker and rolls the conversation back to the message you choose."),
+            (Self::Rewind, Agy) => format!("Rewind opens {name}'s rewind picker. Rewinding to a message also reverts the file changes made after it."),
+            _ => return None,
+        })
     }
 
     /// The command list for a supervisor on `harness`: a command it lacks stays listed, with its reason.
@@ -173,7 +174,7 @@ impl SupervisorCommand {
                 label: id.label().to_owned(),
                 destructive: id.needs_confirmation() || (id == Self::ReloadCassy && Self::restarts_on_reload(harness)),
                 available: reason.is_none(),
-                confirm: id.consequence(harness).map(str::to_owned),
+                confirm: id.consequence(harness),
                 reason,
             }
         }).collect()
@@ -292,5 +293,18 @@ mod tests {
         assert!([Claude, Grok, Agy].into_iter().all(|cli| entry(cli, SupervisorCommand::Rewind).destructive));
         assert!(entry(Agy, SupervisorCommand::Rewind).confirm.is_some_and(|text| text.contains("reverts the file changes")));
         assert!(entry(Grok, SupervisorCommand::Rewind).confirm.is_some_and(|text| !text.contains("file")));
+    }
+
+    #[test]
+    fn command_text_names_each_harness_by_its_display_name_never_its_internal_id() {
+        for (cli, name) in [(Claude, "Claude Code"), (Codex, "Codex"), (Grok, "Grok"), (Agy, "Antigravity"), (OpenCode, "OpenCode")] {
+            assert_eq!(cli.display_name(), name);
+            let id = cli.backend().name();
+            for entry in SupervisorCommand::entries(cli) {
+                for text in [&entry.reason, &entry.confirm].into_iter().flatten() {
+                    assert!(text.contains(name) && !text.contains(id), "{cli:?} {:?}: {text}", entry.id);
+                }
+            }
+        }
     }
 }

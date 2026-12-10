@@ -688,10 +688,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         }
         expect(mutations()).toHaveLength(1);
       });
-      await journey.stage("Open Usage from its typed token, then submit an exact Compact token (cas-62ea)", async () => {
-        await input.fill("/usage");
+      await journey.stage("Open Model from its typed token, then submit an exact Compact token (cas-62ea)", async () => {
+        await input.fill("/model");
         await sendButton(page).click();
-        await expect(page.getByRole("region", { name: "Usage", exact: true })).toBeVisible();
+        await expect(page.getByRole("region", { name: "Model", exact: true })).toBeVisible();
         expect(mutations()).toHaveLength(1);
         await page.keyboard.press("Escape");
         await input.fill("/compact");
@@ -903,16 +903,19 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             await expect(receipt).toHaveAttribute("data-phase", "observed");
             await receipt.getByText("Harness output", { exact: true }).click();
             await expect(receipt.getByRole("group")).toContainText("<untrusted>");
-            await openCommands(page);
-            const compact = commandButton(page, "compact");
-            await expect(compact).toHaveAttribute("aria-disabled", "true");
-            await expect(compact).toContainText("Unavailable · Compact is not available for Grok.");
-            await compact.click({ force: true });
-            expect(mutations()).toHaveLength(count + 1);
-            await captureReload(page, "controls-grok-unavailable", viewport.width);
           } else {
             await expect(region.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
             expect(mutations()).toHaveLength(count);
+          }
+          if (harness.harness === "claude") {
+            await page.keyboard.press("Escape");
+            await openCommands(page);
+            const usage = commandButton(page, "usage");
+            await expect(usage).toHaveAttribute("aria-disabled", "true");
+            await expect(usage).toContainText("Unavailable · Usage is not available for Claude Code.");
+            await usage.click({ force: true });
+            expect(mutations()).toHaveLength(count);
+            await captureReload(page, "controls-claude-unavailable", viewport.width);
           }
         });
       });

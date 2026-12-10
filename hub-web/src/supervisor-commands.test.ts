@@ -7,7 +7,8 @@ import { sendsOnEnter } from "./supervisor-message";
 const COMMAND_LIST = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
 const DESTRUCTIVE = new Set(["clear", "exit", "finish", "standby"]);
 function entriesFor(harness: string | undefined): CommandEntry[] {
-  const offered = (id: string) => harness === "claude" || (harness === "codex" && id !== "shell") || ((harness === "grok" || harness === "agy") && id === "model");
+  const lacks: Record<string, string[]> = { claude: ["usage"], codex: ["usage", "shell"], grok: [], agy: ["usage", "shell"] };
+  const offered = (id: string) => harness !== undefined && harness in lacks && !lacks[harness]!.includes(id);
   return COMMAND_LIST.map(([id, label]) => ({
     id, label, destructive: DESTRUCTIVE.has(id) || (harness === "codex" && id === "mcp"), available: offered(id),
     ...(offered(id) ? {} : { reason: "this CLI has no such command" }),
@@ -81,17 +82,17 @@ describe("supervisor slash commands", () => {
       expect(buttons.map(button => button.dataset.supervisorCommand)).toEqual(COMMAND_LIST.map(([id]) => id));
       commands.dispose();
     }
-    const grok = rows("grok");
-    expect(grok.buttons.find(button => button.dataset.supervisorCommand === "compact")?.getAttribute("aria-disabled")).toBe("true");
-    expect(grok.text).toContain("Unavailable · this CLI has no such command");
-    grok.commands.dispose();
+    const claude = rows("claude");
+    expect(claude.buttons.find(button => button.dataset.supervisorCommand === "usage")?.getAttribute("aria-disabled")).toBe("true");
+    expect(claude.text).toContain("Unavailable · this CLI has no such command");
+    claude.commands.dispose();
     const other = rows("opencode");
     expect(other.buttons).toEqual([]);
     expect(other.text).toContain("has not measured");
     other.commands.dispose();
   });
   it("routes /mcp to Reload Cassy for Claude, confirms Codex's supervisor restart, and names unsupported harnesses", async () => {
-    for (const [harness, typed] of [["claude", " /mcp \n"], ["claude", "/reload-cassy"], ["codex", "/mcp"], ["codex", " /reload-cassy\n"], ["grok", "/mcp"], ["other", "/mcp"], [undefined, "/mcp"]] as const) {
+    for (const [harness, typed] of [["claude", " /mcp \n"], ["claude", "/reload-cassy"], ["codex", "/mcp"], ["codex", " /reload-cassy\n"], ["other", "/mcp"], [undefined, "/mcp"]] as const) {
       document.body.innerHTML = '<section><textarea></textarea></section>';
       const input = document.querySelector("textarea")!;
       const run = vi.fn();
@@ -191,7 +192,7 @@ describe("supervisor slash commands", () => {
     const input = document.querySelector("textarea")!;
     const run = vi.fn();
     const openControl = vi.fn();
-    const commands = commandComposer("codex", run, { openControl }).mount(input);
+    const commands = commandComposer("grok", run, { openControl }).mount(input);
     input.value = "/us"; input.dispatchEvent(new Event("input"));
     expect(document.querySelectorAll("[data-supervisor-command]")).toHaveLength(1);
     const partial = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });

@@ -603,7 +603,7 @@ for (const variant of variants) {
         await expect(log.locator(".reply-file-card")).toHaveCount(4);
         for (const file of files) {
           const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${file.name}`, exact: true }) });
-          await card.scrollIntoViewIfNeeded();
+          await card.evaluate(node => node.scrollIntoView({ block: "center" }));
           await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
           await expect(card.getByRole("button", { name: `Copy path for ${file.name}` })).toBeVisible();
           if (file.mime.startsWith("image/")) await expect.poll(() => card.getByRole("img", { name: file.name }).evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);

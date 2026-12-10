@@ -2170,7 +2170,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
   min-block-size: var(--rail-item-min);
   margin-block: var(--space-1);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-strong);
+  border: var(--line-width) var(--line-style) var(--line-strong);
   border-radius: var(--radius-pill);
   background: var(--bg-raised);
   color: var(--ink);
@@ -2179,7 +2179,7 @@ dialog form:not(.fleet-ops-panel, .operator-inbox-composer, [method="dialog"]) >
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.reply-option:focus-visible, .reply-task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: var(--space-1); }
+.reply-option:focus-visible, .reply-task:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--space-1); }
 .reply-option:disabled, .reply-task:disabled { cursor: default; color: var(--ink-mid); }
 .reply-option[data-answered="true"]::after { content: " · Answered"; }
 .thread .bub.receipt { display: flex; gap: calc(9 * var(--space-unit)); }

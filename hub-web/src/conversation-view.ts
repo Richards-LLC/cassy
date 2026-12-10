@@ -2000,8 +2000,8 @@ export class ConversationView {
     for (const bubble of this.msgs.querySelectorAll<HTMLElement>(".bub.conversation-turn[data-key]")) {
       const rule = this.foldReplies.get(bubble.dataset.key!);
       if (!rule) continue;
-      const caution = bubble.querySelector('.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"]');
-      syncReplyFold(bubble, rule.key, rule.eligible && !caution, () => {
+      const keepVisible = bubble.querySelector('.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi');
+      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
         this.following = false;
         this.placePending = false;
         const top = this.element.scrollTop;

@@ -3504,6 +3504,11 @@ fn queue_supervisor_startup_prompt(
             | cas_mux::SupervisorCli::OpenCode
             | cas_mux::SupervisorCli::Agy
     ) {
+        let reader_harness_env = std::sync::Arc::new(
+            cas_core::env_overlay::HookEnvironment::new()
+                .with_var("CAS_FACTORY_WORKER_CLI", supervisor_cli.backend().name()),
+        );
+        let _scope = reader_harness_env.scope();
         if let Some(context) = queued_supervisor_session_start_context(
             cas_dir,
             session_id.unwrap_or(supervisor_name),
@@ -4599,6 +4604,37 @@ mod tests {
                 "Grok's SessionStart payload must load {skill}: {prompt}"
             );
         }
+    }
+
+    #[test]
+    fn agy_supervisor_queued_context_names_the_agy_tool_prefix() {
+        use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_dir = init_cas_dir(project.path()).unwrap();
+        let _env = TestEnvGuard::with_optional_vars(&[
+            (crate::internal_llm::INTERNAL_LLM_ENV, None),
+            ("CAS_AGENT_ROLE", None),
+            ("CAS_FACTORY_WORKER_CLI", None),
+        ]);
+
+        queue_supervisor_intro_prompt(
+            &cas_dir,
+            "agy-sup",
+            cas_mux::SupervisorCli::Agy,
+            &[],
+            Some("agy-session-start"),
+            Some("agy-factory-session"),
+        );
+
+        let rows = open_prompt_queue_store(&cas_dir)
+            .unwrap()
+            .peek_for_targets(&["agy-sup"], Some("agy-factory-session"), 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let (_, context) = rows[0].prompt.split_once("<cas-queued-session-start>").unwrap();
+        assert!(context.contains("`mcp_cas_task`"), "{context}");
+        assert!(!context.contains("mcp__cas__"), "{context}");
     }
 
     fn data_with_changes(git_loaded: bool, changes: Vec<SourceChangesInfo>) -> DirectorData {

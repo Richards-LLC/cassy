@@ -7,10 +7,10 @@ const HARNESS_NAME: Record<string, string> = { claude: "Claude Code", codex: "Co
 const COMMANDS = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
 const ALL: readonly string[] = COMMANDS.map(([id]) => id);
 const OFFERED: Record<string, readonly string[]> = {
-  claude: ALL.filter(id => id !== "usage"),
-  codex: ALL.filter(id => id !== "usage" && id !== "shell"),
+  claude: ALL,
+  codex: ALL.filter(id => id !== "shell"),
   grok: ALL,
-  agy: ALL.filter(id => id !== "usage" && id !== "shell"),
+  agy: ALL.filter(id => id !== "shell"),
 };
 
 /** The list a daemon puts on its Welcome frame: every command, each marked available or given its reason. */

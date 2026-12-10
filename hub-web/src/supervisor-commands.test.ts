@@ -7,7 +7,7 @@ import { sendsOnEnter } from "./supervisor-message";
 const COMMAND_LIST = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;
 const DESTRUCTIVE = new Set(["clear", "exit", "finish", "standby"]);
 function entriesFor(harness: string | undefined): CommandEntry[] {
-  const lacks: Record<string, string[]> = { claude: ["usage"], codex: ["usage", "shell"], grok: [], agy: ["usage", "shell"] };
+  const lacks: Record<string, string[]> = { claude: [], codex: ["shell"], grok: [], agy: ["shell"] };
   const offered = (id: string) => harness !== undefined && harness in lacks && !lacks[harness]!.includes(id);
   return COMMAND_LIST.map(([id, label]) => ({
     id, label, destructive: DESTRUCTIVE.has(id) || (harness === "codex" && id === "mcp"), available: offered(id),
@@ -82,10 +82,11 @@ describe("supervisor slash commands", () => {
       expect(buttons.map(button => button.dataset.supervisorCommand)).toEqual(COMMAND_LIST.map(([id]) => id));
       commands.dispose();
     }
-    const claude = rows("claude");
-    expect(claude.buttons.find(button => button.dataset.supervisorCommand === "usage")?.getAttribute("aria-disabled")).toBe("true");
-    expect(claude.text).toContain("Unavailable · this CLI has no such command");
-    claude.commands.dispose();
+    const codex = rows("codex");
+    expect(codex.buttons.find(button => button.dataset.supervisorCommand === "shell")?.getAttribute("aria-disabled")).toBe("true");
+    expect(codex.buttons.find(button => button.dataset.supervisorCommand === "usage")?.hasAttribute("aria-disabled")).toBe(false);
+    expect(codex.text).toContain("Unavailable · this CLI has no such command");
+    codex.commands.dispose();
     const other = rows("opencode");
     expect(other.buttons).toEqual([]);
     expect(other.text).toContain("has not measured");

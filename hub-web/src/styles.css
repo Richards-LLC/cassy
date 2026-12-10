@@ -3712,7 +3712,7 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 .conversation-pill .pill-chevron, .control-chevron { color: var(--ink-mid); }
 .conversation-pill[aria-expanded="true"] { background: var(--bg-hover); }
 .conversation-identity .conversation-host.model-aside .conversation-pill { display: none; }
-.conversation-more-menu .conversation-control-row { display: none; }
+:root .conversation-more-menu .conversation-control-row { display: none; }
 .supervisor-controls-panel { position: fixed; z-index: 40; box-sizing: border-box; width: min(22rem, calc(100vw - var(--space-4))); overflow: auto; padding: var(--space-3); border-radius: var(--radius-container); background: var(--bg-raised); color: var(--ink); box-shadow: var(--shadow-overlay); }
 .supervisor-controls-panel[hidden] { display: none; }
 .supervisor-controls-panel[data-sheet="true"] { inset: auto 0 0 0; width: auto; max-height: 80dvh; padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); border-end-start-radius: 0; border-end-end-radius: 0; }
@@ -3738,7 +3738,7 @@ dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit;
 .controls-action.primary { border-color: transparent; background: var(--you-bg); color: var(--you-fg); font-weight: var(--weight-semibold); }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   .conversation-model .conversation-pill { display: none; }
-  .conversation-more-menu .conversation-control-row { display: flex; align-items: center; gap: var(--space-3); }
+  :root .conversation-more-menu .conversation-control-row { display: flex; align-items: center; gap: var(--space-3); }
   .conversation-control-row .action-label { display: inline; flex: none; }
   .conversation-control-row .control-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mid); text-align: end; white-space: nowrap; }
 }

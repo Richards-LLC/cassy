@@ -558,7 +558,6 @@ export class ConversationView {
   constructor(document: Document, private history: ConversationHistory, options: ConversationViewOptions | string, editMessage?: (text: string) => void) {
     this.options = typeof options === "string" ? { supervisor: options, editMessage } : options;
     const { supervisor } = this.options;
-    ((window as unknown as { __cv?: unknown[] }).__cv ??= []).push(this);
     this.element = document.createElement("div");
     this.element.className = "conversation-reading thread";
     this.element.dataset.testid = "conversation-thread";

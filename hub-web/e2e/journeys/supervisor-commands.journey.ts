@@ -599,43 +599,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       const input = composer(page);
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       let ref = "";
-      await page.addInitScript(() => {
-        const log: string[] = (window as unknown as { __log: string[] }).__log = [];
-        const t0 = performance.now();
-        const desc = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
-        Object.defineProperty(Element.prototype, "scrollTop", { configurable: true, get: desc.get, set(this: Element, value: number) {
-          if ((this as HTMLElement).dataset?.testid === "conversation-thread") {
-            const frames = (new Error().stack ?? "").split("\n").slice(2, 7).map(line => /at (?:async )?([\w.$<>]+)/.exec(line)?.[1] ?? "?").join("<");
-            log.push(`${Math.round(performance.now() - t0)} SET scrollTop=${Math.round(value)} from ${frames}`);
-          }
-          desc.set!.call(this, value);
-        } });
-        const stamp = (what: string) => {
-          const t = document.querySelector<HTMLElement>('[data-testid="conversation-thread"]');
-          const jump = document.querySelector<HTMLElement>(".conversation-jump");
-          log.push(`${Math.round(performance.now() - t0)} ${what} top=${t?.scrollTop} sh=${t?.scrollHeight} ch=${t?.clientHeight} jumpHidden=${jump?.hidden} following=${JSON.stringify((((window as unknown as { __cv?: { following: boolean; pinPending: boolean; placePending: boolean }[] }).__cv ?? []).at(-1)) ? [(window as unknown as { __cv: { following: boolean; pinPending: boolean; placePending: boolean }[] }).__cv.at(-1)!.following, (window as unknown as { __cv: { following: boolean; pinPending: boolean; placePending: boolean }[] }).__cv.at(-1)!.placePending] : null)} active=${document.activeElement?.tagName}.${(document.activeElement as HTMLElement | null)?.id ?? ""}`);
-        };
-        const attach = () => {
-          const t = document.querySelector<HTMLElement>('[data-testid="conversation-thread"]');
-          if (!t) { requestAnimationFrame(attach); return; }
-          t.addEventListener("scroll", () => stamp("scroll"));
-          new MutationObserver(() => stamp("mutation")).observe(t, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "data-phase"] });
-          new ResizeObserver(() => stamp("resize")).observe(t);
-          stamp("attached");
-        };
-        requestAnimationFrame(attach);
-        let last = "";
-        const loop = () => {
-          const t = document.querySelector<HTMLElement>('[data-testid="conversation-thread"]');
-          const cv = ((window as unknown as { __cv?: { following: boolean; lastHeight: number; scrolledTo: number; pinPending: boolean }[] }).__cv ?? []).at(-1);
-          if (t) {
-            const now = `top=${t.scrollTop} sh=${t.scrollHeight} ch=${t.clientHeight} following=${cv?.following} lastHeight=${cv?.lastHeight} scrolledTo=${cv?.scrolledTo} pinPending=${cv?.pinPending}`;
-            if (now !== last) { last = now; log.push(`${Math.round(performance.now() - t0)} FRAME ${now}`); }
-          }
-          requestAnimationFrame(loop);
-        };
-        requestAnimationFrame(loop);
-      });
       await journey.stage("Send ! echo hi as one shell command, not as a message", async () => {
         await journey.open();
         await conversationRow(page).click();
@@ -662,8 +625,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(receipt.getByRole("group")).toContainText("<untrusted>");
         await expect(receipt.locator("pre")).toBeVisible();
         // cas-9ad9: the card follows the thread's tail like a new message does.
-        await page.waitForTimeout(800);
-        console.log("PROBE\n" + (await page.evaluate(() => (window as unknown as { __log: string[] }).__log.join("\n"))));
         await expect.poll(() => receiptInView(page)).toBe(true);
         await expect(page.getByRole("button", { name: "Jump to latest" })).toBeHidden();
         expect(mutations()).toHaveLength(1);

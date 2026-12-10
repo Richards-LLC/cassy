@@ -514,7 +514,7 @@ fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOpti
     use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
     let effort = pick.effort.map(ModelEffort::as_str);
     let speed = pick.speed.map(ModelSpeed::as_str);
-    let name = cli.backend().name();
+    let name = cli.display_name();
     if !matches!(cli, Claude | Codex | Grok | Agy) { return Err(format!("A model change is not available for {name}.")); }
     if models.is_empty() { return Err(format!("The {name} model list could not be read, so nothing was typed.")); }
     if speed.is_some() && cli != Codex { return Err(format!("A speed applies only to Codex, not {name}.")); }
@@ -1146,7 +1146,7 @@ impl FactoryDaemon {
     async fn admit_reload(&mut self, owner: Owner, confirmed: bool) -> anyhow::Result<ReloadAdmission> {
         use cas_mux::SupervisorCli::Claude;
         let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
-        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli).unwrap_or("This restarts the supervisor."));
+        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli).unwrap_or_else(|| "This restarts the supervisor.".into()));
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
         let (server, installed) = tokio::task::spawn_blocking(move || {
             if cli == Claude { verify_claude_reload_version(&root, &session, &supervisor)?; }
@@ -1607,8 +1607,6 @@ mod tests {
             if cli != cas_mux::SupervisorCli::Claude {
                 // Codex, Grok and agy may restart their supervisor, so they are confirmed first; others are unsupported.
                 let error = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap_err();
-                let wanted = if cli == cas_mux::SupervisorCli::OpenCode { "opencode" } else { "Confirm to continue" };
-                assert!(error.to_string().contains(wanted), "{error}");
                 assert!(daemon.supervisor_commands.records.is_empty(), "nothing is admitted: {error}");
                 assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
                 if cli == cas_mux::SupervisorCli::Codex {

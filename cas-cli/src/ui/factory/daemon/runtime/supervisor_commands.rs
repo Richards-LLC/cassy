@@ -398,9 +398,11 @@ fn idle_prompt(text: &str) -> bool {
 
 fn command_prompt(text: &str, native_idle: bool) -> bool {
     let lower = text.to_lowercase();
+    // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
+    let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
     (native_idle || !lower.contains("esc to interrupt")) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
-        && !lower.contains("compacting conversation") && !lower.contains("esc to cancel")
+        && !compacting && !lower.contains("esc to cancel")
         && (native_idle || !text.lines().any(|line| {
             let line = line.trim_start();
             line.starts_with(['✢', '✻', '✽', '✶', '✳', '✣', '·', '*'])
@@ -415,36 +417,24 @@ fn command_prompt(text: &str, native_idle: bool) -> bool {
         })
 }
 
-/// Claude's Usage tab varies with account/quota state. Recognize either the
-/// quota sections or the session-cost table, using several native fields and
-/// whole heading lines rather than requiring one account-dependent label.
-fn claude_usage_view(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let heading = |label: &str| lower.lines().any(|line| line.trim() == label);
-    let field = |label: &str| lower.lines().any(|line| line.trim_start().starts_with(label));
-    let quotas = heading("current session") && (field("current week") || field("resets "));
-    let costs = (heading("session") || heading("current session"))
-        && field("total cost:") && field("total duration (") && field("usage by model:");
-    !idle_prompt(text) && (quotas || costs)
-}
-
-/// `output` is what the pane emitted since the command was typed. A repeat
-/// Codex /status can leave the screen unchanged while its old copy scrolls
-/// away, so a marker it printed again is fresh even when the screen had it.
+/// `output` is what the pane emitted since the command was typed. A repeat command can leave the
+/// screen unchanged while its old reply scrolls away, so a marker printed again is fresh even
+/// when the screen already had it.
 fn native_observation(command: Command, before: &str, current: &str, output: &str) -> Option<(String, bool)> {
     if before == current && output.is_empty() { return None; }
     let lower = current.to_lowercase();
     let output = output.to_lowercase();
     let fresh = |marker: &str| lower.contains(marker) && (!before.to_lowercase().contains(marker) || output.contains(marker));
     match command {
-        Command::Compact if fresh("compacted (ctrl+o") || fresh("context compacted ·") =>
+        Command::Compact if ["compacted (ctrl+o", "context compacted ·", "compaction completed in", "conversation compacted"].into_iter().any(fresh) =>
             Some(("Context compaction confirmed by the supervisor's harness.".into(), false)),
         Command::Clear if lower.contains("openai codex") && idle_prompt(current)
             && (fresh("tip: use the desktop app") || fresh("to get started, describe a task")) =>
                 Some(("Codex returned to its fresh native welcome prompt after Clear.".into(), false)),
-        Command::Usage if claude_usage_view(current) && !claude_usage_view(before)
-            || command == Command::Usage && fresh("context window") && lower.contains("model:") =>
-                Some(("Usage displayed by the supervisor's harness.".into(), !idle_prompt(current))),
+        Command::Clear if (fresh("use /dashboard to switch between sessions") || fresh("antigravity cli")) && idle_prompt(current) =>
+            Some(("The harness started a fresh conversation after Clear.".into(), false)),
+        Command::Rewind if current != before && !idle_prompt(current) =>
+            Some(("The harness opened its rewind picker. Choose a message in the pane, or close the picker here.".into(), true)),
         _ => None,
     }
 }

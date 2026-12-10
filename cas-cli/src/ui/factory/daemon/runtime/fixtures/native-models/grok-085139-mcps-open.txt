@@ -1,0 +1,46 @@
+# 2026-12-10 08:51:39 AM EST grok mcps-open
+
+  /m/r/c/s/0e24c/grok                                                                                                      1.8k / 256k │ [Dashboard]
+
+     Switched to Grok 4.5 ┌───────────────────────────────────────────────────────────────────────────────────────── [✗] ─┐
+                          │  Hooks  Plugins  Marketplace  Skills  Workflows  MCP Servers                                  │
+     Switched to Grok 4.5 │───────────────────────────────────────────────────────────────────────────────────────────────│
+                          │   / to search                                                                f filter: All    │
+                          │───────────────────────────────────────────────────────────────────────────────────────────────│
+                          │  ⌄ Hosted connectors from grok.com (2 ready)                                                  │
+                          │      Add, remove, or manage connectors. Ctrl+O to open or go to:                              │
+                          │      grok.com/connectors?teamId=a316d34e-7751-4a1f-999b-1972368cafbf                          │
+                          │    › Automations [ready]                                                           (hosted)   │
+                          │    › Cursor (user-Gmail) [ready]                                                   (hosted)   │
+                          │  ⌄ Local (4 ready, 9 total)                                                                   │
+                          │    › context7 [ready]                                                               (local)   │
+                          │    › playwright [ready]                                                             (local)   │
+                          │    › violet [ready]                                                                 (local)   │
+                          │    › voicemode [ready]                                                              (local)   │
+                          │    › cas [unavailable]                                                              (local)   │
+                          │    › curl [unavailable]                                                             (local)   │
+                          │    › github [unavailable]                                                           (local)   │
+                          │    › memory-lane [unavailable]                                                      (local)   │
+                          │    › posthog [unavailable]                                                          (local)   │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │                                                                                               │
+                          │       Tab tabs  |  r refresh  |  a add  |  i auth  |  Space enable/disable  |  x remove       │
+                          │                                   Ctrl+O open  |  Esc close                                   │
+                          └───────────────────────────────────────────────────────────────────────────────────────────────┘
+  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                                              │
+  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.5 (high) · always-approve ─╯
+
+  Shift+Tab:mode  │  Ctrl+x:shortcuts
+

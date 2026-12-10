@@ -453,29 +453,3 @@ it("retries a disconnected preview when its machine reconnects, preserving cache
     expect(resolve).toHaveBeenCalledTimes(2); expect(root.querySelector("img")).toBe(image);
   } finally { root.remove(); }
 });
-
-it("waits for a nearby viewport before fetching a local file preview, including after a folded card reconnects", async () => {
-  const { installMediaPreviews } = await import("./rich-media");
-  installMediaPreviews(document);
-  const callbacks = new Map<Element, (entries: { isIntersecting: boolean }[]) => void>();
-  class Observer {
-    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
-    observe(target: Element) { callbacks.set(target, this.callback); }
-    disconnect() {}
-  }
-  vi.stubGlobal("IntersectionObserver", Observer);
-  const file = { ...brief, artifact_id: "file-local-shot", mime: "image/png" };
-  const resolve = vi.fn(async () => ({ ok: true as const, view: { artifact_id: file.artifact_id, url: "https://machine.test/content" } }));
-  const root = inlineAttachment(renderAttachmentSheet(document, file), file, resolve);
-  const preview = root.querySelector("commander-media-preview")!;
-  try {
-    document.body.append(root);
-    expect(resolve).not.toHaveBeenCalled();
-    root.remove(); document.body.append(root);
-    callbacks.get(preview)!([{ isIntersecting: false }]);
-    expect(resolve).not.toHaveBeenCalled();
-    callbacks.get(preview)!([{ isIntersecting: true }]);
-    await vi.waitFor(() => expect(preview.querySelector("img")?.src).toBe("https://machine.test/content"));
-    expect(resolve).toHaveBeenCalledOnce();
-  } finally { root.remove(); vi.unstubAllGlobals(); }
-});

@@ -190,9 +190,12 @@ case "$mode" in
             deadline=$((SECONDS + pickup_seconds))
             while :; do
                 free="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
-                    --jq '[.jobs[] | select(.status == "in_progress" or .conclusion == "success")] | length')" || free=0
-                (( free >= want || SECONDS >= deadline )) && break
-                sleep "$poll_seconds"
+                    --jq "[.jobs[] | select(.runner_id != null and .started_at != null
+                        and ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601)) < $pickup_seconds)
+                        | .runner_id] | unique | length")" || free=0
+                left=$((deadline - SECONDS))
+                (( free >= want || left <= 0 )) && break
+                sleep $(( poll_seconds < left ? poll_seconds : left ))
             done
             (( free >= 2 )) || gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" >/dev/null || true
         fi

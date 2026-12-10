@@ -156,8 +156,8 @@ build and the suite shards may use the box.
 
 The shards (cas-2759) use it only when a free slot proves itself at the archive
 build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe run
-(`mac-ci-runner-probe.yml`, `linux=true`), counts the probe jobs a slot starts
-within 15 seconds, and cancels the rest. The shard matrix then shrinks to that
+(`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that
+start a probe job within 15 seconds of its queueing, and cancels the rest. The shard matrix then shrinks to that
 many shards (at most two), each on a `cas-ci-32core` slot; with no free slot the
 six hosted shards run as before. Only canonical `main` and `factory/**` pushes,
 and merge-queue entries while `CI_RUNNER_ROUTE=local`, probe.

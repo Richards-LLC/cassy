@@ -502,7 +502,7 @@ export function fitConversationHost(root: ParentNode): void {
   // steps aside, never as a cut slot beside the machine.
   const phoneHeader = identity.ownerDocument.defaultView?.matchMedia?.("(max-width: 53rem), (max-height: 30rem) and (pointer: coarse)").matches === true;
   // Measured whole: a label already stepped aside would read as no width and stay aside for good.
-  host.classList.remove("badge-brief", "model-aside");
+  host.classList.remove("badge-brief", "model-aside", "controls-wrap");
   const harnessWidth = harness?.getBoundingClientRect().width ?? 0;
   let modelRoom = harnessWidth > 1 ? harnessWidth + 8 : 0;
   const where = host.querySelector<HTMLElement>(":scope > .host-where");
@@ -528,7 +528,8 @@ export function fitConversationHost(root: ParentNode): void {
   // It outranks the model label too, once the machine is left less than it keeps beside a codename.
   const keep = machine ? Math.min(machine.scrollWidth, MACHINE_KEEP_CH * parseFloat(getComputedStyle(host).fontSize) * 0.6) : 0;
   if (modelRoom > 0 && hostRoom < keep) {
-    host.classList.add("model-aside");
+    // The pills are controls, not a label: with no room beside the machine they take their own line, never step aside.
+    host.classList.add(!phoneHeader && harness?.querySelector(".conversation-pill") ? "controls-wrap" : "model-aside");
     modelRoom = 0;
     fit();
   }

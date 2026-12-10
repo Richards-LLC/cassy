@@ -1788,9 +1788,9 @@ mod tests {
     /// The clocks are aged instead of waited out.
     #[tokio::test(flavor = "current_thread")]
     async fn grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart() {
-        use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart") { return; }
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
+        use super::super::supervisor_single_turn_tests::{fixture_child_with, fixture_for};
+        if !fixture_child_with("ui::factory::daemon::runtime::supervisor_commands::tests::grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart", &["grok"]) { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
         *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
         async fn wrote(root: &std::path::Path, tail: &[u8]) {
@@ -1844,10 +1844,6 @@ mod tests {
         let refused = status(&mut daemon, "grok-no-recipe", &owner).await;
         assert_eq!(refused.phase, Phase::Refused);
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing typed without a restart recipe");
-        let bin = root.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::fs::write(bin.join("grok"), "").unwrap();
-        env.set("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()));
         daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch { name: name.clone(), cwd: root.path().to_path_buf(), cas_root: None,
             cli: cas_mux::SupervisorCli::Grok, worker_cli: cas_mux::SupervisorCli::Grok, model: None, effort: None, teams: None });
 

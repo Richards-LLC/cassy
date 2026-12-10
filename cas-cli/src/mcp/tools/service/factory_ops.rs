@@ -7326,6 +7326,7 @@ impl CasService {
         struct PendingReset {
             agent: cas_types::Agent,
             watch: reset::ResetWatch,
+            row: i64,
         }
         let mut pending: Vec<PendingReset> = Vec::new();
         let mut refusals: Vec<String> = Vec::new();
@@ -7378,21 +7379,33 @@ impl CasService {
                     ));
                     continue;
                 };
-                let dir = reset::grok_sessions_dir_for(&sessions, &clone_path);
                 let Some(pid) = crate::cli::factory::wedged::find_worker_pid(
                     &crate::cli::factory::wedged::RealProcessTable,
                     &agent.name,
-                )
-                .or(agent.ppid)
-                .filter(|_| dir.is_dir()) else {
+                ) else {
                     refusals.push(format!(
-                        "{}: no Grok process or session directory found for {clone_path}, so Cassy \
-                         could not attribute a new session to this worker and did not attempt a reset.",
+                        "{}: no running Grok process found for this worker, so Cassy could not \
+                         attribute a new session to it and did not attempt a reset.",
                         agent.name
                     ));
                     continue;
                 };
-                reset::ResetWatch::grok(dir, sessions.with_file_name("active_sessions.json"), pid)
+                let session = agent.cc_session_id.clone().unwrap_or_default();
+                match reset::ResetWatch::grok(
+                    reset::grok_sessions_dir_for(&sessions, &clone_path),
+                    sessions.with_file_name("active_sessions.json"),
+                    pid,
+                    &session,
+                ) {
+                    Ok(watch) => watch,
+                    Err(reason) => {
+                        refusals.push(format!(
+                            "{}: {reason}, so Cassy could not verify a reset and did not attempt one.",
+                            agent.name
+                        ));
+                        continue;
+                    }
+                }
             } else {
                 let dirs = reset::transcript_dirs_for(&clone_path);
                 if dirs.is_empty() {
@@ -7418,7 +7431,7 @@ impl CasService {
                 }
                 reset::ResetWatch::claude(dirs)
             };
-            pending.push(PendingReset { agent, watch });
+            pending.push(PendingReset { agent, watch, row: 0 });
         }
 
         if pending.is_empty() {
@@ -7431,8 +7444,8 @@ impl CasService {
             ));
         }
 
-        for item in &pending {
-            queue
+        for item in &mut pending {
+            item.row = queue
                 .enqueue_urgent_with_outcome(
                     &source,
                     &item.agent.name,
@@ -7452,7 +7465,8 @@ impl CasService {
                         ErrorCode::INTERNAL_ERROR,
                         format!("Failed to queue context reset for {}: {e}", item.agent.name),
                     )
-                })?;
+                })?
+                .id();
         }
 
         // Wait for the post-condition. Polling the filesystem is what makes the
@@ -7465,10 +7479,15 @@ impl CasService {
         // appeared, and whether Cassy could restore the registration.
         let mut lost: Vec<(String, reset::ContextResetEvidence, Result<(), String>)> = Vec::new();
         let mut outstanding: Vec<PendingReset> = pending;
-        while !outstanding.is_empty() && std::time::Instant::now() < deadline {
+        loop {
             tokio::time::sleep(reset::CONFIRMATION_POLL).await;
             outstanding.retain(|item| {
-                match item.watch.detect() {
+                let injected = queue
+                    .message_delivery_report(item.row)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|report| report.delivered_at.is_some());
+                match item.watch.detect(injected) {
                     Some(evidence) => {
                         let previous = item
                             .agent
@@ -7514,6 +7533,9 @@ impl CasService {
                     None => true,
                 }
             });
+            if outstanding.is_empty() || std::time::Instant::now() >= deadline {
+                break;
+            }
         }
 
         let mut output = String::new();

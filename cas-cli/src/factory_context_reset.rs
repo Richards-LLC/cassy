@@ -332,33 +332,68 @@ pub fn grok_sessions_dir_for(sessions: &Path, clone_path: &str) -> PathBuf {
     sessions.join(urlencoding::encode(clone_path).into_owned())
 }
 
-pub fn snapshot_grok_sessions(active: &Path, pid: u32) -> BTreeSet<String> {
-    let Some(rows) = std::fs::read_to_string(active)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<serde_json::Value>>(&raw).ok())
-    else {
-        return BTreeSet::new();
-    };
-    rows.iter()
-        .filter(|row| row["pid"].as_u64() == Some(u64::from(pid)))
-        .filter_map(|row| row["session_id"].as_str().map(str::to_owned))
+pub struct GrokBaseline {
+    pid_rows: BTreeSet<String>,
+    session_dirs: BTreeSet<String>,
+}
+
+fn grok_pid_rows(active: &Path, pid: u32) -> Option<BTreeSet<String>> {
+    let rows = serde_json::from_str::<Vec<serde_json::Value>>(&std::fs::read_to_string(active).ok()?).ok()?;
+    Some(
+        rows.iter()
+            .filter(|row| row["pid"].as_u64() == Some(u64::from(pid)))
+            .filter_map(|row| row["session_id"].as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+fn grok_session_dirs(dir: &Path) -> Option<BTreeSet<String>> {
+    std::fs::read_dir(dir)
+        .ok()?
+        .map(|entry| entry.ok())
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().into_string().ok())
         .collect()
+}
+
+pub fn grok_baseline(
+    dir: &Path,
+    active: &Path,
+    pid: u32,
+    session_id: &str,
+) -> Result<GrokBaseline, String> {
+    let pid_rows = grok_pid_rows(active, pid)
+        .ok_or_else(|| format!("the open-session list {} is unreadable", active.display()))?;
+    if !pid_rows.contains(session_id) {
+        return Err(format!(
+            "process {pid} is not listed in {} as holding this worker's session '{session_id}'",
+            active.display()
+        ));
+    }
+    let session_dirs = grok_session_dirs(dir)
+        .ok_or_else(|| format!("the session folder {} cannot be listed", dir.display()))?;
+    Ok(GrokBaseline { pid_rows, session_dirs })
 }
 
 pub fn detect_grok_reset(
     dir: &Path,
     active: &Path,
     pid: u32,
-    before: &BTreeSet<String>,
+    before: &GrokBaseline,
+    injected: bool,
 ) -> Option<ContextResetEvidence> {
-    snapshot_grok_sessions(active, pid)
-        .into_iter()
-        .rev()
-        .find(|id| !before.contains(id) && dir.join(id).is_dir())
-        .map(|id| ContextResetEvidence {
-            transcript: dir.join(&id).join("updates.jsonl"),
-            session_id: id,
-        })
+    if !injected {
+        return None;
+    }
+    let mut fresh = grok_pid_rows(active, pid)?;
+    fresh.retain(|id| !before.pid_rows.contains(id));
+    let [id] = <[String; 1]>::try_from(fresh.into_iter().collect::<Vec<_>>()).ok()?;
+    (!before.session_dirs.contains(&id) && dir.join(&id).is_dir()).then(|| ContextResetEvidence {
+        transcript: dir.join(&id).join("updates.jsonl"),
+        session_id: id,
+    })
 }
 
 pub enum ResetWatch {
@@ -370,7 +405,7 @@ pub enum ResetWatch {
         dir: PathBuf,
         active: PathBuf,
         pid: u32,
-        before: BTreeSet<String>,
+        before: GrokBaseline,
     },
     Agy {
         state: PathBuf,
@@ -385,14 +420,14 @@ impl ResetWatch {
         Self::Claude { dirs, before }
     }
 
-    pub fn grok(dir: PathBuf, active: PathBuf, pid: u32) -> Self {
-        let before = snapshot_grok_sessions(&active, pid);
-        Self::Grok {
+    pub fn grok(dir: PathBuf, active: PathBuf, pid: u32, session_id: &str) -> Result<Self, String> {
+        let before = grok_baseline(&dir, &active, pid, session_id)?;
+        Ok(Self::Grok {
             dir,
             active,
             pid,
             before,
-        }
+        })
     }
 
     pub fn agy(state: PathBuf, workspace: String) -> Self {
@@ -404,7 +439,7 @@ impl ResetWatch {
         }
     }
 
-    pub fn detect(&self) -> Option<ContextResetEvidence> {
+    pub fn detect(&self, injected: bool) -> Option<ContextResetEvidence> {
         match self {
             Self::Claude { dirs, before } => detect_context_reset(dirs, before),
             Self::Grok {
@@ -412,7 +447,7 @@ impl ResetWatch {
                 active,
                 pid,
                 before,
-            } => detect_grok_reset(dir, active, *pid, before),
+            } => detect_grok_reset(dir, active, *pid, before, injected),
             Self::Agy {
                 state,
                 workspace,
@@ -574,24 +609,46 @@ mod tests {
                 .collect::<Vec<_>>();
             std::fs::write(&active, serde_json::to_string(&rows).unwrap()).unwrap();
         };
+        let watch_for = |pid: u32, session: &str| ResetWatch::grok(dir.clone(), active.clone(), pid, session);
         std::fs::create_dir_all(dir.join("launch-id")).unwrap();
+        std::fs::create_dir_all(dir.join("older-id")).unwrap();
+
+        assert!(watch_for(4242, "launch-id").is_err(), "no session list");
+        std::fs::write(&active, r#"[{"session_id":"launch-id","pid":42"#).unwrap();
+        assert!(watch_for(4242, "launch-id").is_err(), "torn session list");
+        open(&[("launch-id", 5151)]);
+        assert!(watch_for(4242, "launch-id").is_err(), "the pid has no rows");
+        open(&[("older-id", 4242)]);
+        assert!(watch_for(4242, "launch-id").is_err(), "the pid's rows lack the registered session");
         open(&[("launch-id", 4242)]);
-        let watch = ResetWatch::grok(dir.clone(), active.clone(), 4242);
-        assert_eq!(watch.detect(), None);
+        assert!(ResetWatch::grok(dir.join("missing"), active.clone(), 4242, "launch-id").is_err(), "unlistable folder");
+
+        let watch = watch_for(4242, "launch-id").unwrap();
+        assert_eq!(watch.detect(true), None);
 
         std::fs::create_dir_all(dir.join("stray-id")).unwrap();
-        assert_eq!(watch.detect(), None);
+        assert_eq!(watch.detect(true), None, "a folder with no row");
 
         std::fs::create_dir_all(dir.join("other-id")).unwrap();
         open(&[("launch-id", 4242), ("other-id", 5151)]);
-        assert_eq!(watch.detect(), None);
+        assert_eq!(watch.detect(true), None, "another process's session");
 
-        open(&[("launch-id", 4242), ("other-id", 5151), ("pending-id", 4242)]);
-        assert_eq!(watch.detect(), None);
+        open(&[("launch-id", 4242), ("older-id", 4242)]);
+        assert_eq!(watch.detect(true), None, "a session whose folder predates the baseline");
+
+        open(&[("launch-id", 4242), ("ghost-id", 4242)]);
+        assert_eq!(watch.detect(true), None, "a row without its folder");
+
+        std::fs::write(&active, "[").unwrap();
+        assert_eq!(watch.detect(true), None, "an unreadable list");
 
         std::fs::create_dir_all(dir.join("fresh-id")).unwrap();
-        open(&[("launch-id", 4242), ("other-id", 5151), ("pending-id", 4242), ("fresh-id", 4242)]);
-        let evidence = watch.detect().expect("reset must be confirmed");
+        open(&[("launch-id", 4242), ("ghost-id", 4242), ("fresh-id", 4242)]);
+        assert_eq!(watch.detect(true), None, "two new sessions are ambiguous");
+
+        open(&[("launch-id", 4242), ("fresh-id", 4242)]);
+        assert_eq!(watch.detect(false), None, "the reset was never typed");
+        let evidence = watch.detect(true).expect("reset must be confirmed");
         assert_eq!(evidence.session_id, "fresh-id");
         assert_eq!(evidence.transcript, dir.join("fresh-id/updates.jsonl"));
     }

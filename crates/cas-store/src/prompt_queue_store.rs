@@ -3947,11 +3947,6 @@ pub trait PromptQueueStore: Send + Sync {
     /// bug hides in.
     fn mark_superseded(&self, prompt_id: i64, detail: &str) -> Result<()>;
 
-    /// [`Self::mark_superseded`] only while no transport claim or delivery
-    /// stands on the row; `Ok(false)` leaves it untouched. The check and the
-    /// write share one transaction, and a suppressed row refuses
-    /// [`Self::claim_recipient_transport_token`], so of a withdrawal and a
-    /// claim racing for one row exactly one wins.
     fn withdraw_unclaimed(&self, prompt_id: i64, detail: &str) -> Result<bool>;
 
     /// Unknown-target abandon: processed without transport success.

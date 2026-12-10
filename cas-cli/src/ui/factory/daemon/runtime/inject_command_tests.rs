@@ -606,9 +606,6 @@ async fn passes_until(
     echoed
 }
 
-/// cas-3254: the daemon takes a context reset's transport claim before it
-/// starts the turn break, so a withdrawal that arrives while the reset settles
-/// is refused and the reset is typed once.
 #[tokio::test]
 async fn a_context_reset_the_daemon_took_refuses_withdrawal_and_is_typed() {
     let (_root, cas_dir) = project_with_worker();

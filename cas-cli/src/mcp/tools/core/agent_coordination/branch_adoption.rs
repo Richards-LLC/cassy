@@ -24,17 +24,12 @@ pub(crate) struct AdoptedBranch {
     replayed: bool,
 }
 
-/// Opens the refusal for a delivery that conflicts with its moved target.
 const REPLAY_REFUSAL: &str = "cannot replay delivery";
 
-/// cas-d185: that refusal is the one a worker can resolve itself, by merging
-/// by hand and asking for `rebind_branch`; every other refusal needs the
-/// supervisor to adopt the delivery.
 pub(crate) fn replay_conflict(reason: &str) -> bool {
     reason.starts_with(REPLAY_REFUSAL)
 }
 
-/// The worker's next step after a refused spawn adoption.
 pub(crate) fn refusal_brief(reason: &str) -> String {
     let next = if replay_conflict(reason) {
         "The target moved and the delivery conflicts with it, so carry the delivery by hand: \
@@ -598,9 +593,6 @@ pub(crate) fn adopt_delivery_at_spawn(
 mod tests {
     use super::*;
 
-    /// cas-d185 (Dec 9: cas-7ba8, cas-e989): a delivery that conflicts with its
-    /// moved target sends the worker to `rebind_branch`; any other refusal
-    /// still blocks for the supervisor.
     #[test]
     fn replay_conflict_routes_the_worker_to_rebind_branch_cas_d185() {
         let conflict = format!(

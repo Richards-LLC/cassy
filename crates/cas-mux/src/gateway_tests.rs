@@ -199,9 +199,9 @@ fn ready_hub_routes_the_worker_and_failed_readiness_starts_direct_on_the_same_ac
 
 /// agy has no Google sign-in under the hub, and its catalogue there is the hub's whole
 /// listing, so an unpinned launch must land on a Gemini model; a hub with none is not
-/// an agy route, and a pinned model the hub does not serve (tier suffix aside) is refused.
+/// an agy route.
 #[test]
-fn agy_routes_through_the_hub_on_a_gemini_model_and_refuses_one_the_hub_does_not_serve() {
+fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_has_none() {
     let temp = tempfile::tempdir().unwrap();
     let cas_root = temp.path().join(".cas");
     std::fs::create_dir_all(&cas_root).unwrap();
@@ -233,6 +233,14 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_refuses_one_the_hub_does_not
     let unserved = route(hub_serving(gemini), Some("gemini-4-neon-xhigh"));
     assert_eq!(refusal(&unserved), Some("hub does not serve agy model gemini-4-neon; it serves gemini-3-flash"));
     assert!(!unserved.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL"));
+    let supervisor = Pane::build_supervisor_config(
+        "gw-probe", temp.path().to_path_buf(), Some(&cas_root), SupervisorCli::Agy, SupervisorCli::Agy, &[], Some("gemini-4-neon-xhigh"), None, None,
+    );
+    assert_eq!(refusal(&supervisor), refusal(&unserved));
+    assert_eq!(
+        refusal(&route(hub(), Some("gemini-4-neon-xhigh"))),
+        Some("hub does not serve agy model gemini-4-neon; it serves no Gemini model")
+    );
 
     let direct = route(hub(), None);
     assert!(transport(&direct).unwrap().starts_with("direct"), "{:?}", transport(&direct));

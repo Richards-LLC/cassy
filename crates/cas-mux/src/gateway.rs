@@ -52,33 +52,54 @@ enum Plan {
 /// Route a Claude, Codex or agy worker through the hub when its project opted in.
 pub(crate) fn apply(config: &mut PtyConfig, cas_root: Option<&PathBuf>, worker: &str) {
     let cli = config.effective_command().to_string();
-    let pin = pinned_route();
-    let settings = load(cas_root.map(PathBuf::as_path), pin.as_deref());
-    let listed = std::cell::RefCell::new(Vec::new());
-    let planned = plan(&settings, &cli, |endpoint, key| {
-        let ids = models(endpoint, key)?;
-        // agy runs Gemini; a hub with none leaves it on its own sign-in.
-        if cli == "agy" && agy_default_model(&ids).is_none() {
-            return Err("hub lists no Gemini model for agy".to_string());
-        }
-        *listed.borrow_mut() = ids;
-        Ok(())
-    });
-    let listed = listed.into_inner();
-    let unserved = (cli == "agy" && matches!(planned, Plan::Gateway { .. }))
-        .then(|| unserved_agy_model(&config.args, &listed))
-        .flatten();
-    apply_plan(config, &cli, worker, unserved.map_or(planned, Plan::Refused), &listed);
+    let (planned, listed) = decide(config, cas_root, &cli);
+    apply_plan(config, &cli, worker, planned, &listed);
 }
 
-pub(crate) fn refusal(config: &PtyConfig) -> Option<&str> {
+/// An agy supervisor is not routed here, but its pinned model is held to the same listing.
+pub(crate) fn vet(config: &mut PtyConfig, cas_root: Option<&PathBuf>) {
+    if let (Plan::Refused(reason), _) = decide(config, cas_root, "agy") {
+        config.env.push((TRANSPORT_ENV.into(), format!("{REFUSED}{reason}")));
+    }
+}
+
+pub(crate) fn ensure_served(config: &PtyConfig, harness: &str) -> crate::error::Result<()> {
+    match refusal(config) {
+        Some(reason) => Err(crate::error::Error::pty(format!("refusing to launch {harness}: {reason}"))),
+        None => Ok(()),
+    }
+}
+
+fn refusal(config: &PtyConfig) -> Option<&str> {
     config.env.iter().rev().find(|(key, _)| key == TRANSPORT_ENV)?.1.strip_prefix(REFUSED)
+}
+
+fn decide(config: &PtyConfig, cas_root: Option<&PathBuf>, cli: &str) -> (Plan, Vec<String>) {
+    let pin = pinned_route();
+    let settings = load(cas_root.map(PathBuf::as_path), pin.as_deref());
+    let listed = std::cell::RefCell::new(None);
+    let planned = plan(&settings, cli, |endpoint, key| {
+        let ids = models(endpoint, key)?;
+        let no_gemini = cli == "agy" && agy_default_model(&ids).is_none();
+        *listed.borrow_mut() = Some(ids);
+        // agy runs Gemini; a hub with none leaves it on its own sign-in.
+        if no_gemini {
+            return Err("hub lists no Gemini model for agy".to_string());
+        }
+        Ok(())
+    });
+    let listed: Option<Vec<String>> = listed.into_inner();
+    let unserved = (cli == "agy")
+        .then(|| listed.as_deref().and_then(|ids| unserved_agy_model(&config.args, ids)))
+        .flatten();
+    (unserved.map_or(planned, Plan::Refused), listed.unwrap_or_default())
 }
 
 fn unserved_agy_model(args: &[String], listed: &[String]) -> Option<String> {
     let model = args.windows(2).find(|pair| pair[0] == "--model").map(|pair| agy_base_model(&pair[1]))?;
-    (!listed.iter().any(|id| id == model))
-        .then(|| format!("hub does not serve agy model {model}; it serves {}", agy_models(listed).join(", ")))
+    let served = agy_models(listed);
+    let served = if served.is_empty() { "no Gemini model".to_string() } else { served.join(", ") };
+    (!listed.iter().any(|id| id == model)).then(|| format!("hub does not serve agy model {model}; it serves {served}"))
 }
 
 /// Under the hub agy's catalogue is the hub's whole listing in no fixed

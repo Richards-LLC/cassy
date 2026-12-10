@@ -907,7 +907,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
             const compact = commandButton(page, "compact");
             await expect(compact).toHaveAttribute("aria-disabled", "true");
             await expect(compact).toContainText("Unavailable · Compact is not available for Grok.");
-            await compact.click();
+            await compact.click({ force: true });
             expect(mutations()).toHaveLength(count + 1);
             await captureReload(page, "controls-grok-unavailable", viewport.width);
           } else {

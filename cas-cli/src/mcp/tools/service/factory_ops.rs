@@ -7178,9 +7178,7 @@ impl CasService {
     /// 4. Wait (bounded) for the post-condition: a NEW session transcript whose
     ///    head records the `/clear`. That is the "new conversation id" evidence
     ///    the supervisor could never get before, and it is measured, not
-    ///    assumed. At the deadline each reset still queued is withdrawn
-    ///    (superseded in the queue) before the last look, so a timed-out
-    ///    command cannot land later unrecorded or wipe a newer brief (cas-3254).
+    ///    assumed.
     /// 5. On confirmation, record the new session id on the agent so
     ///    `worker_status` follows the live transcript (its context band resets
     ///    with it) instead of reading the dead pre-reset file forever.
@@ -7329,8 +7327,6 @@ impl CasService {
             agent: cas_types::Agent,
             watch: reset::ResetWatch,
             row: i64,
-            /// Set at the deadline: whether the queued reset was withdrawn
-            /// before it was delivered (cas-3254).
             withdrawal: Option<Result<(), String>>,
         }
         let mut pending: Vec<PendingReset> = Vec::new();
@@ -7385,9 +7381,6 @@ impl CasService {
                     ));
                     continue;
                 };
-                // The worker's Grok writes under ITS GROK_HOME, which may differ
-                // from this (supervisor) process's, so read it from the worker's
-                // own environment rather than ours.
                 let Some(sessions) = RealProcessTable
                     .environ(pid)
                     .as_deref()
@@ -7494,12 +7487,6 @@ impl CasService {
             tokio::time::sleep(reset::CONFIRMATION_POLL).await;
             let expired = std::time::Instant::now() >= deadline;
             if expired {
-                // cas-3254: withdraw every reset still queued BEFORE the last
-                // look. The store only supersedes a row it has not delivered,
-                // so afterwards the command either can no longer be typed
-                // (withdrawn) or already was and the last look below sees it.
-                // Left queued, it could land after this reply: its new session
-                // never recorded, or wiping a brief sent in the meantime.
                 for item in &mut outstanding {
                     item.withdrawal = Some(
                         queue
@@ -7512,7 +7499,6 @@ impl CasService {
                 }
             }
             outstanding.retain(|item| {
-                // A withdrawn command can never produce this worker's evidence.
                 if matches!(item.withdrawal, Some(Ok(()))) {
                     return true;
                 }
@@ -12507,10 +12493,7 @@ pub(crate) fn default_grok_sessions_dir() -> Option<std::path::PathBuf> {
     dirs::home_dir().map(|h| h.join(".grok").join("sessions"))
 }
 
-/// A Grok worker's own sessions root, from its raw `/proc/<pid>/environ` bytes:
-/// `$GROK_HOME/sessions`, else `$HOME/.grok/sessions`. Unlike
-/// [`default_grok_sessions_dir`], never the calling (supervisor) process's
-/// environment, which names another account's tree on a multi-account host.
+/// A Grok worker's sessions root from its raw `/proc/<pid>/environ` bytes.
 fn grok_sessions_dir_from_environ(environ: &[u8]) -> Option<std::path::PathBuf> {
     let var = |name: &str| {
         environ.split(|byte| *byte == 0).find_map(|entry| {
@@ -20738,7 +20721,6 @@ effort = "high"
 
     #[test]
     fn grok_sessions_dir_comes_from_the_workers_environment_not_ours_cas_3254() {
-        // The supervisor process's own GROK_HOME names a different account.
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         env.set("GROK_HOME", "/supervisor/grok");
 

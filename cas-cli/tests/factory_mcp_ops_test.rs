@@ -3792,8 +3792,6 @@ async fn test_clear_context_unconfirmed_reset_names_action_without_claiming_succ
     );
     assert!(error.message.contains("UNCONFIRMED"), "{}", error.message);
 
-    // cas-3254: the timed-out reset is withdrawn, not left live to type /clear
-    // after this reply, so it is no longer pending and the reply says so.
     assert!(
         error.message.contains(cas::factory_context_reset::RESET_WITHDRAWN),
         "{}",
@@ -6133,8 +6131,6 @@ fn clear_context_fixture(
     )
 }
 
-/// Every context-reset control row queued in this test's store, whether still
-/// pending or already withdrawn (`peek_all` lists only pending rows).
 fn reset_control_rows(env: &FactoryTestEnv) -> Vec<cas_store::MessageDeliveryReport> {
     let queue = env.prompt_queue();
     (1..=10)
@@ -6200,7 +6196,6 @@ async fn test_clear_context_queues_a_control_command_not_message_text() {
         "failure must name the missing post-condition: {message}"
     );
 
-    // The timed-out reset is withdrawn (cas-3254), so read the row by id.
     let rows = reset_control_rows(&env);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].target, "wolf");

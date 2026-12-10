@@ -1,0 +1,97 @@
+import type { ConversationEvent } from "./conversation-history";
+import { statusLabel, type ProgressTask } from "./progress-model";
+
+type ReplyLink = { kind: "reply"; text: string } | { kind: "task"; id: string } | { kind: "time"; instant: string };
+
+/** Cassy links carry data, never a browser navigation destination. */
+export function parseReplyLink(url: string): ReplyLink | undefined {
+  const match = /^(reply|task|time):(.*)$/i.exec(url);
+  if (!match) return undefined;
+  let value: string;
+  try { value = decodeURIComponent(match[2]!); } catch { return undefined; }
+  if (!value.trim() || /[\u0000-\u001f\u007f]/.test(value)) return undefined;
+  switch (match[1]!.toLowerCase()) {
+    case "reply": return { kind: "reply", text: value };
+    case "task": return /^cas-[a-z0-9]+$/.test(value) ? { kind: "task", id: value } : undefined;
+    case "time": {
+      // A zone is mandatory: a zone-less wall clock is not an instant.
+      const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+      if (!parts || !Number.isFinite(Date.parse(value))) return undefined;
+      const [, year, month, day, hour, minute, second] = parts;
+      const calendar = new Date(`${year}-${month}-${day}T00:00:00Z`);
+      if (calendar.getUTCDate() !== Number(day) || Number(hour) > 23 || Number(minute) > 59 || Number(second ?? 0) > 59
+        || Number(parts[8] ?? 0) > 23 || Number(parts[9] ?? 0) > 59) return undefined;
+      return { kind: "time", instant: value };
+    }
+  }
+  return undefined;
+}
+
+/** Undefined means a normal URL; malformed Cassy links still consume their label. */
+export function replyLinkElement(document: Document, label: string, url: string): HTMLElement | undefined {
+  if (!/^(reply|task|time):/i.test(url)) return undefined;
+  const link = parseReplyLink(url);
+  const node = document.createElement(link?.kind === "reply" ? "button" : link?.kind === "time" ? "time" : "span");
+  node.textContent = label;
+  if (!link) return node;
+  if (link.kind === "reply") {
+    const button = node as HTMLButtonElement;
+    button.type = "button";
+    button.className = "reply-option";
+    button.dataset.replyText = link.text;
+    button.disabled = true;
+  } else if (link.kind === "task") {
+    node.dataset.replyTask = link.id;
+    node.dataset.label = label;
+  } else {
+    (node as HTMLTimeElement).dateTime = link.instant;
+    node.textContent = new Date(link.instant).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: true });
+    node.title = new Date(link.instant).toLocaleString();
+  }
+  return node;
+}
+
+/** Reconstructed from durable thread events, so free-form answers survive reload too. */
+export function replyLinksAnswered(events: readonly ConversationEvent[], notificationId: number): boolean {
+  const index = events.findIndex(event => event.kind === "reply" && event.value.notification_id === notificationId);
+  if (index < 0) return false;
+  const session = events[index]!.session;
+  return events.some((event, at) => event.kind === "send"
+    && (event.value.state === "acknowledged" || event.value.state === "delivered" || event.value.state === "replied")
+    && (event.value.replyTo === notificationId || (at > index && (session === undefined || event.session === session))));
+}
+
+export function hydrateReplyLinks(nodes: readonly HTMLElement[], options: {
+  answered: () => boolean;
+  pending?: () => boolean;
+  respond?: (text: string) => void | Promise<void>;
+  tasks?: readonly ProgressTask[];
+  openTask?: (id: string) => void;
+}): void {
+  const buttons = nodes.flatMap(node => [...node.querySelectorAll<HTMLButtonElement>("button[data-reply-text]")]);
+  const update = () => {
+    const answered = options.answered();
+    for (const button of buttons) {
+      button.disabled = answered || options.pending?.() === true || !options.respond;
+      button.dataset.answered = String(answered);
+      button.title = answered ? "Answered" : "Send this answer";
+    }
+  };
+  update();
+  for (const button of buttons) button.onclick = async () => {
+    if (button.disabled || options.answered() || options.pending?.() || !options.respond) return;
+    for (const option of buttons) option.disabled = true;
+    try { await options.respond(button.dataset.replyText!); } finally { update(); }
+  };
+  for (const node of nodes.flatMap(node => [...node.querySelectorAll<HTMLElement>("[data-reply-task]")])) {
+    const task = options.tasks?.find(task => task.id === node.dataset.replyTask);
+    if (!task) continue;
+    const button = node.ownerDocument.createElement("button");
+    button.type = "button";
+    button.className = "reply-task";
+    button.textContent = `${node.dataset.label} · ${task.delivery_state === "merged" ? "Merged" : statusLabel(task.status)}`;
+    button.disabled = !options.openTask;
+    button.onclick = () => options.openTask?.(task.id);
+    node.replaceChildren(button);
+  }
+}

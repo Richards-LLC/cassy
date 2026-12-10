@@ -16,6 +16,18 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 | A command, config or code | Code block | a fence with a language tag; `bash`, `ts`, `js`, `json`, `python` and `rust` are colored, `diff` opens a change view | a code block |
 | A comparison of options, workers, gates or before/after | Table | a pipe table with a header and dash rule row; start and end every row with a pipe | the table |
 | A screenshot or other picture of a delivery | Image | `![alt](artifact:<id>)` for a published artifact, or `![alt](<path>)` for a PNG, JPEG, WebP or GIF under `[factory] artifacts_root/<project-key>/` (absolute, or relative to that directory), at most 10 MiB; the operator taps it to enlarge | the Markdown as text |
+| A short choice | Reply chips | `[Ship](reply:Ship%20it) [Hold](reply:Hold)`; percent-encode the exact answer after `reply:` | readable labels and Markdown targets; the operator types their choice |
+| Current work | Live task chip | `[Docs lane](task:cas-1234)`; Commander adds the task's reported state and opens Tasks & progress on tap | the label and task ID |
+| A clock time | Device-local time | `[Release at 10:30 AM ET](time:2026-12-10T15:30:00Z)`; use an ISO instant with `Z` or an explicit offset | the descriptive fallback label and ISO instant |
+
+Reply chips send only on a tap, through the same message path as the composer.
+One answer retires all choices in that reply; a later free-form operator message
+also retires them, and history preserves that state after reload. A refused send
+leaves the choices available. Keep each set in one reply and offer short labels.
+Task chips refresh from the conversation's task snapshot; an unknown task stays
+as its label. Times use the viewing device's zone and a 12-hour clock, so always
+give the label enough context for a terminal reader. Invalid Cassy targets stay
+as labels and never become browser navigation links.
 
 ## Examples
 

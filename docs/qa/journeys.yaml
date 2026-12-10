@@ -4445,9 +4445,6 @@ invariants:
     statement: A transiently failed image keeps a compact note and recovers when its cached card scrolls back into the live conversation after an offscreen reconnect.
     check: Run the HUB-J22 cached failed thumbnail Chromium regression; prove the same node leaves the DOM during reconnect, returns, decodes the image and removes its note, with exactly one renewed ticket.
     bug: {task: cas-abb7}
-  HUB-J22-CHART-FENCES:
-    statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
-    check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
   HUB-J24-SENT-ATTACHMENT:
     statement: Sent uploads show an image thumbnail or named file sheet without host paths, including after reload and on another paired device; the supervisor retains the exact resolvable artifact reference.
     check: Run HUB-J24 at desktop and 390px in light/dark; read back exact uploaded paths from the sent wire text, decode the same stored image bytes, open the preview, reload, and hydrate the same durable text on a fresh paired phone context. The real-hub HUB-J24 walk must decode an uploaded PNG through actual ticket/content routes. hub::tests::composer_upload_is_authenticated_bounded_and_idempotent proves local ticket/content/range access and cross-session/symlink denial; the protocol double must refuse unknown or foreign uploads. The composer-uploads seam regression also covers a server-sniffed PNG with a non-image filename and legacy bare-path history. The sender's own notes.txt opens as sandboxed UTF-8 plain text, never HTML, and Edit on a refused send restores its file cards with no host path in the composer (composer-uploads.test.ts); hub::server::composer_upload::tests::open_preview_hashes_each_upload_once_per_change proves one hash per upload change.
@@ -4550,6 +4547,9 @@ invariants:
   HUB-J3-SUPERVISOR-SHOW:
     statement: A firework show a supervisor fires plays on every open Commander within two seconds, takes no clicks, and plays nothing under reduced motion, in a hidden tab, or when the hub replays it to a page opened later.
     check: Run the live-show part of release-firework.journey.ts and the firework-pattern, firework-paint and firework-show tests in hub-web, then the Rust show, ops and hub tests for celebrate. Inspect docs/design/commander/2026-12-07-firework-shows/ for every shape and knob.
+  HUB-J22-CHART-FENCES:
+    statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
+    check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -5217,6 +5217,7 @@ journeys:
   - hub-web/src/launch-dropped.ts
   - hub-web/src/machine-accent.ts
   - hub-web/src/markdown-renderer.ts
+  - hub-web/src/reply-links.ts
   - hub-web/src/pairing-exchange.ts
   - hub-web/src/pairing-messages.ts
   - hub-web/src/pairing-scopes.ts

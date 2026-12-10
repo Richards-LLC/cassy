@@ -671,7 +671,23 @@ function mountConversation(key: string, mount: HTMLElement): void {
       },
       // A quick-reply chip answers the ask through the same leased path as
       // the composer, with in_reply_to = the ask's notification id.
-      respond: (ask, text) => { void submitSupervisorMessage({ text, replyTo: ask.notification_id }); },
+      respond: (ask, text) => {
+        if (selectedMachineId !== threadMachineId || selectedSession !== threadSession) return;
+        return submitSupervisorMessage({ text, replyTo: ask.notification_id });
+      },
+      tasks: () => {
+        const status = statuses.get(threadKey);
+        return [...((status?.tasks_in_progress as ProgressTask[]) ?? []), ...((status?.tasks_ready as ProgressTask[]) ?? [])];
+      },
+      openTask: id => {
+        if (selectedMachineId !== threadMachineId || selectedSession !== threadSession) return;
+        allProgressTasks.add(`${threadMachineId}:${threadSession}`);
+        renderStatus(statuses.get(threadKey));
+        openProgressSheet();
+        const row = document.querySelector<HTMLElement>(`[data-progress-task="${CSS.escape(id)}"]`);
+        row?.scrollIntoView({ block: "center" });
+        row?.focus({ preventScroll: true });
+      },
       // cas-1996: a secret goes straight to the hub's secrets route, never
       // through submitSupervisorMessage, the journal or the history.
       answerSecret: async (request, answer) => {
@@ -2511,6 +2527,7 @@ async function loadStatus(machineId: string, session: string): Promise<void> {
     statusReceivedAt.set(key, performance.now());
     statusReceivedWall.set(key, Date.now());
     statusPending.delete(key);
+    for (const [viewKey, view] of conversationViews) if (viewKey === key || viewKey.startsWith(`${key}:`)) view.update();
     render();
   }, () => {
     // The connection supervisor owns transport/auth reporting; the rail stops
@@ -6218,6 +6235,8 @@ function renderStatus(status?: Record<string, unknown>): void {
     container.append(sectionLabel(group.label === "In progress" ? "Tasks in progress" : group.label, group.tasks.length));
     for (const task of group.tasks) {
       const row = document.createElement("article"); row.className = "status-row status-task"; row.dataset.testid = "status-task";
+      row.dataset.progressTask = task.id;
+      row.tabIndex = -1;
       const line = document.createElement("div"); line.className = "status-line";
       const taskChip = chip(task.delivery_state === "merged" ? "Merged, closing" : task.status);
       if (statusLabel(task.status) === "In progress" && task.delivery_state !== "merged") taskChip.textContent = "Task in progress";

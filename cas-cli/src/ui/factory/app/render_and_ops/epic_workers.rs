@@ -1,4 +1,4 @@
-use crate::mcp::tools::core::{Adoption, adopt_delivery_at_spawn};
+use crate::mcp::tools::core::{Adoption, adopt_delivery_at_spawn, refusal_brief, replay_conflict};
 use crate::store::{open_agent_store, open_task_store_cached};
 use crate::ui::factory::app::imports::*;
 use crate::worktree::{RemoveOutcome, RescuedWork};
@@ -3738,16 +3738,16 @@ impl FactoryApp {
                 "\n\nDelivery already landed: {delivery} is in {target}, so there is nothing to adopt. \
                  Check the task against {target} instead of redoing the delivery."
             ),
-            Err(reason) => format!(
-                "\n\nDelivery adoption REFUSED: {reason}. Your worktree does not hold this task's delivery. \
-                 Do not edit: block the task and send the supervisor this reason as a blocker so it can adopt the delivery."
-            ),
+            Err(reason) => refusal_brief(reason),
         });
         // The spawn's outcome, as the supervisor sees it.
         if let (Some(adoption), Some(session)) = (&adoption, self.factory_session()) {
             let notice = match adoption {
                 Ok(Adoption::Adopted(adopted)) => format!("DELIVERY ADOPTED: {} at {}", adopted.branch, adopted.tip),
                 Ok(Adoption::Landed { target, delivery }) => format!("DELIVERY ALREADY LANDED on {target} at {delivery}: nothing adopted"),
+                Err(reason) if replay_conflict(reason) => format!(
+                    "DELIVERY ADOPTION REFUSED: {reason}; the worker was told to merge it by hand and ask you for rebind_branch"
+                ),
                 Err(reason) => format!("DELIVERY ADOPTION REFUSED: {reason}; the worker was told to block"),
             };
             if let Err(error) = crate::ui::factory::daemon::runtime::queue_and_events::enqueue_spawn_warning_notice(

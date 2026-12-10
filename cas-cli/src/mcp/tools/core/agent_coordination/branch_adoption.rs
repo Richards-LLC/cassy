@@ -24,6 +24,25 @@ pub(crate) struct AdoptedBranch {
     replayed: bool,
 }
 
+const REPLAY_REFUSAL: &str = "cannot replay delivery";
+
+pub(crate) fn replay_conflict(reason: &str) -> bool {
+    reason.starts_with(REPLAY_REFUSAL)
+}
+
+pub(crate) fn refusal_brief(reason: &str) -> String {
+    let next = if replay_conflict(reason) {
+        "The target moved and the delivery conflicts with it, so carry the delivery by hand: \
+         `git fetch origin`, `git merge` the delivery sha above, then `git merge` the target sha above, \
+         resolve the conflicts and commit, then `git push -u origin HEAD`. Never reset: your branch may hold \
+         commits of its own. Message the supervisor to run \
+         `task action=rebind_branch` for your branch, and `task action=start` once it confirms."
+    } else {
+        "Do not edit: block the task and send the supervisor this reason as a blocker so it can adopt the delivery."
+    };
+    format!("\n\nDelivery adoption REFUSED: {reason}. Your worktree does not hold this task's delivery. {next}")
+}
+
 /// What a takeover did with the task's delivery.
 pub(crate) enum Adoption {
     Adopted(AdoptedBranch),
@@ -354,7 +373,7 @@ fn adopt_into(
                 "merge-tree", "--write-tree", &format!("--merge-base={old_base}"),
                 target_tip, &source_tip,
             ])
-            .map_err(|error| format!("cannot replay delivery {source_tip} onto {target_tip}: {error}"))?;
+            .map_err(|error| format!("{REPLAY_REFUSAL} {source_tip} onto {target_tip}: {error}"))?;
         git.run(&[
             "commit-tree", &tree, "-p", target_tip, "-m",
             &format!("fix({}): replay delivery onto its new target\n\nOriginal delivery: {source_tip}", task.id),
@@ -568,4 +587,26 @@ pub(crate) fn adopt_delivery_at_spawn(
         return Some(Err(format!("could not record the adoption on {task_id}: {error}")));
     }
     Some(adopted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_conflict_routes_the_worker_to_rebind_branch_cas_d185() {
+        let conflict = format!(
+            "{REPLAY_REFUSAL} {} onto {}: git [\"merge-tree\"]: CONFLICT", "a".repeat(40), "b".repeat(40),
+        );
+        assert!(replay_conflict(&conflict));
+        assert!(refusal_brief(&conflict).contains("rebind_branch"));
+        for reason in [
+            "cannot replay the retargeted delivery: its recorded start is outside its history",
+            "no factory delivery branch found for this task",
+            "receiver worktree has uncommitted work; stash it first",
+        ] {
+            assert!(!replay_conflict(reason), "{reason}");
+            assert!(!refusal_brief(reason).contains("rebind_branch"), "{reason}");
+        }
+    }
 }

@@ -3792,7 +3792,20 @@ async fn test_clear_context_unconfirmed_reset_names_action_without_claiming_succ
     );
     assert!(error.message.contains("UNCONFIRMED"), "{}", error.message);
 
-    assert_eq!(env.prompt_queue().peek_all(10).unwrap().len(), 1);
+    // cas-3254: the timed-out reset is withdrawn, not left live to type /clear
+    // after this reply, so it is no longer pending and the reply says so.
+    assert!(error.message.contains("withdrawn"), "{}", error.message);
+    assert!(
+        !error.message.contains("may yet land"),
+        "a withdrawn reset cannot land: {}",
+        error.message
+    );
+    assert!(env.prompt_queue().peek_all(10).unwrap().is_empty());
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].stage, cas_store::DeliveryStage::Suppressed);
+    assert_eq!(rows[0].pending_reason, Some(cas_store::PendingReason::SupersededStale));
+    assert!(rows[0].delivered_at.is_none());
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
 }
 
@@ -6121,6 +6134,16 @@ fn clear_context_fixture(
     )
 }
 
+/// Every context-reset control row queued in this test's store, whether still
+/// pending or already withdrawn (`peek_all` lists only pending rows).
+fn reset_control_rows(env: &FactoryTestEnv) -> Vec<cas_store::MessageDeliveryReport> {
+    let queue = env.prompt_queue();
+    (1..=10)
+        .filter_map(|id| queue.message_delivery_report(id).ok().flatten())
+        .filter(|row| row.prompt == cas::factory_context_reset::CONTEXT_RESET_CONTROL)
+        .collect()
+}
+
 /// A completed turn can leave the current registration Idle while an older
 /// same-name registration still says Active. Harness comes from the current
 /// row's metadata, not the UUID or the stale row's provider.
@@ -6178,19 +6201,16 @@ async fn test_clear_context_queues_a_control_command_not_message_text() {
         "failure must name the missing post-condition: {message}"
     );
 
-    let prompts = env.prompt_queue().peek_all(10).expect("peek");
-    assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0].target, "wolf");
+    // The timed-out reset is withdrawn (cas-3254), so read the row by id.
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].target, "wolf");
     assert_ne!(
-        prompts[0].prompt, "/clear",
+        rows[0].prompt, "/clear",
         "a context reset must never be queued as readable message text"
     );
-    assert_eq!(
-        prompts[0].prompt,
-        cas::factory_context_reset::CONTEXT_RESET_CONTROL
-    );
     assert!(
-        prompts[0].urgent,
+        rows[0].urgent,
         "the reset takes the interrupt-and-inject lane so a mid-turn worker is reset too"
     );
     drop(fixture);
@@ -6582,13 +6602,9 @@ async fn test_clear_context_all_workers_fans_out_to_live_workers() {
     // `all_workers` resolves to concrete recipients: a control command is
     // addressed to each worker's pane, never to the un-routable literal
     // "all_workers" target.
-    let prompts = env.prompt_queue().peek_all(10).expect("peek");
-    assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0].target, "wolf");
-    assert_eq!(
-        prompts[0].prompt,
-        cas::factory_context_reset::CONTEXT_RESET_CONTROL
-    );
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].target, "wolf");
 }
 
 // =============================================================================

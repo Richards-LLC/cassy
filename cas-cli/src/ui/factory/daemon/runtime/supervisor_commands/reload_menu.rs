@@ -67,7 +67,7 @@ pub(super) fn next(cli: SupervisorCli, stage: Stage, screen: &str, output: &str,
         (Grok | Agy, Stage::Working) if since < SETTLE => Move::Wait,
         (Grok, Stage::Working) => Move::Press(ESC, Stage::Closing),
         (Agy, Stage::Working) if lower.contains("restarted server: cas") || output.to_lowercase().contains("restarted server: cas") => Move::Press(ESC, Stage::Closing),
-        (_, Stage::Closing) if idle => Move::Done,
+        (_, Stage::Closing) if idle && !lower.contains("mcp servers") => Move::Done,
         (_, Stage::Closing) if since > Duration::from_secs(2) => Move::Press(ESC, Stage::Closing),
         _ => waiting(),
     }
@@ -88,6 +88,8 @@ mod tests {
         assert_eq!(next(Grok, Stage::Working, grok, "", false, KEY_PACE), Move::Wait);
         assert_eq!(next(Grok, Stage::Working, grok, "", false, SETTLE), Move::Press(ESC, Stage::Closing));
         assert_eq!(next(Grok, Stage::Closing, "", "", true, KEY_PACE), Move::Done);
+        assert_eq!(next(Grok, Stage::Closing, grok, "", true, KEY_PACE), Move::Wait, "Grok draws its prompt under the panel, so the panel itself must be gone");
+        assert_eq!(next(Grok, Stage::Closing, grok, "", true, STEP_DEADLINE), Move::Press(ESC, Stage::Closing));
 
         let (open, actions, restarted) = (capture!("agy-085216-mcp-open"), capture!("agy-085218-mcp-actions2"), capture!("agy-085224-mcp-restart"));
         assert_eq!(next(Agy, Stage::Opening, open, "", false, NOW), Move::Press(ENTER, Stage::Confirming));

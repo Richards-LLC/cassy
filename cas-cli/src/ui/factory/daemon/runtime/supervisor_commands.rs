@@ -398,6 +398,12 @@ fn idle_prompt(text: &str) -> bool {
     command_prompt(text, false)
 }
 
+/// A native picker is up when the prompt is gone. Grok keeps its prompt drawn under an overlay, so
+/// a Rewind picker is also told by its own name appearing on a screen that did not have it.
+fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
+    !idle_prompt(screen) || command == Command::Rewind && screen.to_lowercase().contains("rewind") && !baseline.to_lowercase().contains("rewind")
+}
+
 fn command_prompt(text: &str, native_idle: bool) -> bool {
     let lower = text.to_lowercase();
     // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
@@ -435,7 +441,7 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
                 Some(("Codex returned to its fresh native welcome prompt after Clear.".into(), false)),
         Command::Clear if (fresh("use /dashboard to switch between sessions") || fresh("antigravity cli")) && idle_prompt(current) =>
             Some(("The harness started a fresh conversation after Clear.".into(), false)),
-        Command::Rewind if current != before && !idle_prompt(current) =>
+        Command::Rewind if current != before && picker_open(command, before, current) =>
             Some(("The harness opened its rewind picker. Choose a message in the pane, or close the picker here.".into(), true)),
         _ => None,
     }
@@ -930,7 +936,7 @@ impl FactoryDaemon {
                 if menu.check.is_none() && menu.acted.elapsed() >= reload_menu::VERIFY_POLL {
                     menu.acted = Instant::now();
                     let (root, session, supervisor, before) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned(), record.reload_before);
-                    menu.check = Some(tokio::task::spawn_blocking(move || before.is_some_and(|pid| reload_observation(&root, &session, &supervisor, pid).is_some())));
+                    menu.check = Some(tokio::task::spawn_blocking(move || before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)).is_some_and(|(phase, _)| phase == Phase::Observed)));
                 }
                 return;
             }
@@ -1080,9 +1086,9 @@ impl FactoryDaemon {
         if let Some((command, confirmed)) = &run {
             // A chooser may have been closed in the native pane after Commander
             // stopped polling its observed receipt. Refresh it before admission.
-            let idle = self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited() && idle_prompt(&screen(pane)));
+            let live = self.app.mux.supervisor().filter(|pane| !pane.has_exited()).map(screen);
             for record in self.supervisor_commands.records.values_mut() {
-                if record.receipt.interactive && idle {
+                if record.receipt.interactive && live.as_deref().is_some_and(|text| !picker_open(record.receipt.command, &record.before_command, text)) {
                     record.receipt.phase = Phase::Observed;
                     record.receipt.interactive = false;
                     record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
@@ -1190,7 +1196,7 @@ impl FactoryDaemon {
             // Close remains scoped to a screen that is not the idle prompt. A stale
             // browser cannot send a key after that picker disappeared.
             let current = screen(pane);
-            if idle_prompt(&current) {
+            if !picker_open(record.receipt.command, &record.before_command, &current) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.interactive = false;
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
@@ -1207,7 +1213,7 @@ impl FactoryDaemon {
         if record.receipt.phase == Phase::Submitted || record.receipt.interactive
             // Finish may complete after the short confirmation deadline. A
             // caller-owned Status can still observe it without typing again.
-            || record.receipt.phase == Phase::Unconfirmed && matches!(record.receipt.command, Command::Usage | Command::Finish | Command::Standby | Command::Shell) {
+            || record.receipt.phase == Phase::Unconfirmed && matches!(record.receipt.command, Command::Usage | Command::Rewind | Command::Finish | Command::Standby | Command::Shell) {
             let current = screen(pane);
             if pane.has_exited() && matches!(record.receipt.command, Command::Exit | Command::Finish) {
                 record.receipt.phase = Phase::Observed;
@@ -1217,7 +1223,7 @@ impl FactoryDaemon {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = if record.receipt.command == Command::Usage && !record.receipt.output.is_empty() { "Grok usage read and recorded. The panel is closed." } else { "The native chooser closed." }.into();
                 record.receipt.interactive = false;
-            } else if record.receipt.interactive && idle_prompt(&current) {
+            } else if record.receipt.interactive && !picker_open(record.receipt.command, &record.before_command, &current) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
                 record.receipt.interactive = false;
@@ -1246,7 +1252,7 @@ impl FactoryDaemon {
                 record.last_key = Some(Key::Cancel);
                 record.receipt.output = reading;
                 record.receipt.detail = "Grok usage read and recorded; closing the panel.".into();
-            } else if record.receipt.command == Command::Shell && pane.harness() != cas_mux::SupervisorCli::Claude && idle_prompt(&current)
+            } else if record.receipt.command == Command::Shell && pane.harness() != cas_mux::SupervisorCli::Claude && current != record.before && idle_prompt(&current)
                 && let Some(output) = record.shell.as_ref().and_then(|input| shell_screen_output(pane.harness(), &current, input.as_str())) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = shell_detail(&output, false);
@@ -1332,9 +1338,9 @@ mod tests {
         assert_eq!(idle("factory-b"), None);
     }
 
-    /// Real Claude 2.1.312 Usage view, 24x80 (2026-10-31): an open native panel with no prompt.
-    fn usage_panel() -> String {
-        format!("\x1bc{}", include_str!("fixtures/claude-2.1.312-usage.txt").replace('\n', "\r\n"))
+    /// Claude Code's rewind menu as its docs list the options: an open native picker with no prompt.
+    fn rewind_picker() -> &'static str {
+        "\x1bc\x1b[8;1HRewind\r\n\r\n  Restore code and conversation\r\n  Restore conversation\r\n  Restore code\r\n  Summarize from here\r\n  Never mind"
     }
     struct Child(std::process::Child);
     impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
@@ -1462,9 +1468,10 @@ mod tests {
             quiet_for(&mut daemon, &name, COMMAND_SETTLE);
             let run = Request::Run { command, confirmed: false };
             if cli != cas_mux::SupervisorCli::Claude {
-                // Codex restarts its supervisor, so it must be confirmed; others are unsupported.
+                // Codex, Grok and agy may restart their supervisor, so they are confirmed first; others are unsupported.
                 let error = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap_err();
-                if cli != cas_mux::SupervisorCli::Codex { assert!(error.to_string().contains(&format!("{cli:?}").to_lowercase()), "{error}"); }
+                let wanted = if cli == cas_mux::SupervisorCli::OpenCode { "opencode" } else { "Confirm to continue" };
+                assert!(error.to_string().contains(wanted), "{error}");
                 assert!(daemon.supervisor_commands.records.is_empty(), "nothing is admitted: {error}");
                 assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
                 if cli == cas_mux::SupervisorCli::Codex {
@@ -1638,6 +1645,130 @@ mod tests {
                 "the same-version replacement on the old build does not prove the reload");
         }
     }
+    /// Grok reloads Cassy from its own MCP panel; a refresh that starts no new Cassy process
+    /// ends in the supervisor restart. The clocks are aged instead of waited out.
+    #[tokio::test(flavor = "current_thread")]
+    async fn grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart() {
+        use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart") { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        async fn wrote(root: &std::path::Path, tail: &[u8]) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !std::fs::read(root.join("input")).unwrap().ends_with(tail) { tokio::task::yield_now().await; }
+            }).await.expect("the key reached the pane");
+        }
+        fn age(daemon: &mut FactoryDaemon, by: Duration) {
+            let menu = daemon.supervisor_commands.records.values_mut().find_map(|record| record.menu.as_mut()).expect("a panel walk is in flight");
+            menu.acted -= by; menu.entered -= by;
+        }
+        async fn type_reload(daemon: &mut FactoryDaemon, root: &std::path::Path, reference: &str, owner: &MessageAttribution, sent: usize) {
+            let queued = daemon.dispatch_supervisor_command(Request::Run { command: Command::ReloadCassy, confirmed: true }, reference.into(), owner.clone()).await.unwrap();
+            assert!(matches!(queued, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
+            // This fixture has no Grok turn record, so the quiet-moment read is the one the loop would make.
+            daemon.supervisor_commands.readiness = Some(tokio::spawn(async { Some(true) }));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while String::from_utf8_lossy(&std::fs::read(root.join("input")).unwrap()).matches("/mcps").count() < sent {
+                    daemon.advance_queued_command();
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("Reload Cassy types /mcps once the turn is over");
+            wrote(root, b"\r").await;
+        }
+        let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
+        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
+        let name = daemon.app.supervisor_name().to_owned();
+        let (idle, panel) = ("\x1bc\x1b[20;1H│ ❯ │", "\x1bc\x1b[2;1H  MCP Servers\x1b[18;1H  Tab tabs  |  r refresh  |  Esc close\x1b[20;1H│ ❯ │");
+        let old = process();
+        record(&daemon, old.0.id(), Some("9.99.1"));
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+
+        type_reload(&mut daemon, root.path(), "grok-reload", &owner, 1).await;
+        daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        wrote(root.path(), b"r").await;
+        age(&mut daemon, Duration::from_secs(4));
+        daemon.advance_reload_menu().await;
+        wrote(root.path(), b"\x1b").await;
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        assert!(daemon.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage == Stage::Verifying)));
+        let replacement = process();
+        record(&daemon, replacement.0.id(), Some("9.99.2"));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()) {
+                daemon.advance_reload_menu().await;
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the registry shows the replacement Cassy process");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-reload".into(), owner.clone()).await.unwrap()
+                    else { panic!("status returns a receipt") };
+                if receipt.phase == Phase::Observed { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the registry replacement completes the receipt");
+        assert!(daemon.supervisor_commands.restart.is_none(), "a refresh that worked leaves the supervisor alone");
+
+        // A panel that never opens, on a build that is not yet installed, restarts the supervisor instead.
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some("another-build".into());
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        type_reload(&mut daemon, root.path(), "grok-restart", &owner, 2).await;
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        assert!(daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()), "one quiet tick is not yet a failure");
+        age(&mut daemon, Duration::from_secs(9));
+        daemon.advance_reload_menu().await;
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-restart".into(), owner.clone()).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(daemon.supervisor_commands.records.values().all(|record| record.menu.is_none()));
+        match receipt.phase {
+            Phase::Submitted => assert!(daemon.supervisor_commands.restart.is_some(), "{}", receipt.detail),
+            Phase::Refused => assert!(daemon.supervisor_commands.restart.is_none(), "{}", receipt.detail),
+            phase => panic!("unexpected Grok reload phase {phase:?}: {}", receipt.detail),
+        }
+    }
+    /// Grok prints plan usage only in its `/usage` panel: Commander types it, reads the panel,
+    /// records the snapshot, and closes the panel itself.
+    #[tokio::test(flavor = "current_thread")]
+    async fn grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed() {
+        use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed") { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
+        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
+        let name = daemon.app.supervisor_name().to_owned();
+        let idle = "\x1bc\x1b[20;1H│ ❯ │";
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+        let sent = daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "grok-usage".into(), owner.clone()).await.unwrap();
+        assert!(matches!(sent, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while daemon.app.mux.pane_inject_busy(&name) || !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/usage").count(), 1);
+        let panel = "\x1bc\x1b[3;1H  Weekly limit (X Premium+)\r\n\r\n  ░░░░░░░░  12%\r\n  Resets: December 17, 08:25\r\n\r\n  Credits: $100.00\x1b[20;1H│ ❯ │";
+        daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-usage".into(), owner.clone()).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(receipt.phase == Phase::Submitted && receipt.output.contains("12% used"), "{receipt:?}");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\x1b") { tokio::task::yield_now().await; }
+        }).await.expect("the panel is closed with Escape");
+        let home = dirs::home_dir().unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join(".grok/.cas-grok-usage.json")).unwrap()).unwrap();
+        assert_eq!(stored["windows"][0]["used_percent"].as_f64(), Some(12.0));
+        assert!(crate::cli::limits::grok_usage(&home).observed_at.is_some(), "the reader finds what the daemon wrote");
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-usage".into(), owner).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(receipt.phase == Phase::Observed && !receipt.interactive, "{receipt:?}");
+    }
     /// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
     /// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per
     /// installed build, at the turn boundary and never into an open turn.
@@ -1765,7 +1896,7 @@ mod tests {
                 assert!(daemon.dispatch_supervisor_command(Request::Status, "finish-background".into(), foreign).await.is_err());
                 // Waiting on a long turn cannot expire the not-yet-submitted command.
                 daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-background".into())).unwrap().started = Instant::now() - REPLAY_WINDOW - Duration::from_secs(1);
-                assert!(daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "another-command".into(), owner.clone()).await.is_err());
+                assert!(daemon.dispatch_supervisor_command(Request::Run { command: Command::Compact, confirmed: false }, "another-command".into(), owner.clone()).await.is_err());
                 // Replay is caller-owned and cannot create another queued mutation.
                 daemon.dispatch_supervisor_command(Request::Run { command: Command::Finish, confirmed: true }, "finish-background".into(), owner.clone()).await.unwrap();
                 std::fs::write(&transcript, format!("{start}\n{end}\n")).unwrap();
@@ -1845,12 +1976,12 @@ mod tests {
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "dismiss-chooser".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "dismiss-chooser".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while daemon.app.mux.pane_inject_busy(&name) || !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
         let input = std::fs::read(root.path().join("input")).unwrap();
-        daemon.app.mux.get_mut(&name).unwrap().feed(usage_panel().as_bytes()).unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(rewind_picker().as_bytes()).unwrap();
         let chooser = daemon.dispatch_supervisor_command(Request::Status, "dismiss-chooser".into(), owner.clone()).await.unwrap();
         assert!(matches!(chooser, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && receipt.interactive));
         let cancelled = daemon.dispatch_supervisor_command(Request::Cancel, "dismiss-chooser".into(), owner.clone()).await.unwrap();
@@ -1878,7 +2009,7 @@ mod tests {
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
-        let request = Request::Run { command: Command::Usage, confirmed: false };
+        let request = Request::Run { command: Command::Rewind, confirmed: true };
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H✢ Flambéing… (7s · ↓ 633 tokens)\r\n❯".as_bytes()).unwrap();
         assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), owner.clone()).await.is_err());
@@ -1893,16 +2024,16 @@ mod tests {
             while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
         let writes = std::fs::read(root.path().join("input")).unwrap();
-        assert_eq!(String::from_utf8_lossy(&writes).matches("/usage").count(), 1);
+        assert_eq!(String::from_utf8_lossy(&writes).matches("/rewind").count(), 1);
         let mut foreign = owner.clone(); foreign.device_id = Some("device-b".into());
         assert!(daemon.dispatch_supervisor_command(Request::Status, "cmd-panel".into(), foreign).await.is_err());
-        daemon.app.mux.get_mut(&name).unwrap().feed(usage_panel().as_bytes()).unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(rewind_picker().as_bytes()).unwrap();
         let opened = daemon.dispatch_supervisor_command(Request::Status, "cmd-panel".into(), owner.clone()).await.unwrap();
         assert!(matches!(opened, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && receipt.interactive));
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         // cas-f1a2: Commander stops polling observed choosers. A new Run must
         // discover that the native pane closed it without a Step or Status.
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-usage".into(), owner).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "cmd-rewind".into(), owner).await.unwrap();
         let closed = &daemon.supervisor_commands.records[&("device-a".into(), "cmd-panel".into())].receipt;
         assert_eq!(closed.phase, Phase::Observed);
         assert!(!closed.interactive);
@@ -1940,7 +2071,7 @@ mod tests {
         assert!(supervisor_transcript(codex.app.cas_dir(), &codex.session_name, &name, cas_mux::SupervisorCli::Codex).is_some());
         quiet_for(&mut codex, &name, COMMAND_SETTLE);
         let input = std::fs::read(root.path().join("input")).unwrap();
-        let streaming = codex.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-streaming".into(), owner.clone()).await.unwrap();
+        let streaming = codex.dispatch_supervisor_command(Request::Run { command: Command::Compact, confirmed: false }, "cmd-streaming".into(), owner.clone()).await.unwrap();
         assert!(matches!(streaming, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
         assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "a streaming turn must receive no command");
         codex.dispatch_supervisor_command(Request::Cancel, "cmd-streaming".into(), owner.clone()).await.unwrap();
@@ -1996,11 +2127,11 @@ mod tests {
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
-        let usage = Request::Run { command: Command::Usage, confirmed: false };
+        let compact = Request::Run { command: Command::Compact, confirmed: false };
         let aged = Instant::now().checked_sub(REPLAY_WINDOW + Duration::from_secs(1)).unwrap();
         for n in 0..=RECEIPT_CAP {
             let reference = format!("cmd-{n}");
-            let sent = daemon.dispatch_supervisor_command(usage.clone(), reference.clone(), owner.clone()).await
+            let sent = daemon.dispatch_supervisor_command(compact.clone(), reference.clone(), owner.clone()).await
                 .unwrap_or_else(|error| panic!("command {n} refused: {error:#}"));
             assert!(matches!(sent, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
             tokio::time::timeout(Duration::from_secs(5), async {
@@ -2011,22 +2142,22 @@ mod tests {
             record.receipt.phase = Phase::Observed;
             if n < RECEIPT_CAP { record.started = aged; }
         }
-        let runs = || String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/usage").count();
+        let runs = || String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/compact").count();
         tokio::time::timeout(Duration::from_secs(5), async { while runs() < RECEIPT_CAP + 1 { tokio::task::yield_now().await; } }).await.unwrap();
         assert_eq!(runs(), RECEIPT_CAP + 1);
         let newest = format!("cmd-{RECEIPT_CAP}");
-        let replay = daemon.dispatch_supervisor_command(usage, newest, owner).await.unwrap();
+        let replay = daemon.dispatch_supervisor_command(compact, newest, owner).await.unwrap();
         assert!(matches!(replay, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed),
             "a replay inside the window returns the stored receipt");
         assert_eq!(runs(), RECEIPT_CAP + 1, "a replay inside the window must not run the command again");
     }
-    /// cas-4039: Commander's `!` line is typed once, exactly as the operator
-    /// would type it, only Claude Code has a shell mode, and the harness's own
-    /// record of the run (not the echo) brings the unescaped output back.
+    /// cas-4039: Commander's `!` line is typed once, exactly as the operator would type it.
+    /// Claude's own transcript brings the unescaped output back; Codex's screen does the same
+    /// for its history cell.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_bang_line_is_typed_once_into_claude_and_its_output_comes_back_cas_4039() {
+    async fn a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture, fixture_for};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_into_claude_and_its_output_comes_back_cas_4039") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
         // The line from the live Claude Code 2.1.332 probe: stdout, stderr and a failing status.
@@ -2034,10 +2165,21 @@ mod tests {
         let bang = || Request::Shell { input: ShellInput::try_from(line.to_owned()).unwrap() };
 
         let (codex_root, mut codex) = fixture_for(cas_mux::SupervisorCli::Codex).await;
-        let refused = codex.dispatch_supervisor_command(bang(), "bang-codex".into(), owner.clone()).await.unwrap_err();
-        assert!(refused.to_string().contains("codex"), "the refusal names the harness: {refused}");
-        assert!(std::fs::read(codex_root.path().join("input")).unwrap().is_empty());
-        assert!(codex.supervisor_commands.records.is_empty());
+        let codex_name = codex.app.supervisor_name().to_owned();
+        codex.app.mux.get_mut(&codex_name).unwrap().feed("\x1bc\x1b[20;1H› Ask Codex to do anything".as_bytes()).unwrap();
+        quiet_for(&mut codex, &codex_name, COMMAND_SETTLE);
+        codex.dispatch_supervisor_command(bang(), "bang-codex".into(), owner.clone()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while codex.app.mux.pane_inject_busy(&codex_name) || !std::fs::read(codex_root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let typed = String::from_utf8_lossy(&std::fs::read(codex_root.path().join("input")).unwrap()).into_owned();
+        assert_eq!(typed.matches(&format!("!{line}")).count(), 1, "{typed:?}");
+        let ran = format!("\x1bc• You ran {line}\r\n  └ a<b>&c\r\n    one\r\n    two\r\n\x1b[20;1H› Ask Codex to do anything");
+        codex.app.mux.get_mut(&codex_name).unwrap().feed(ran.as_bytes()).unwrap();
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = codex.dispatch_supervisor_command(Request::Status, "bang-codex".into(), owner.clone()).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(receipt.phase == Phase::Observed && receipt.output == "a<b>&c\none\ntwo", "{}", receipt.detail);
+        assert!(!receipt.detail.contains("model turn"), "only Claude takes a turn on a ! line");
 
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2085,6 +2227,7 @@ mod tests {
         }).await.expect("the shell run is read back from the harness transcript");
         assert_eq!(receipt.phase, Phase::Observed, "{}", receipt.detail);
         assert_eq!(receipt.output, "a<b>&c\none\ntwo");
+        assert!(receipt.detail.contains("model turn"), "{}", receipt.detail);
     }
     #[tokio::test(flavor = "current_thread")]
     async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a() {
@@ -2178,7 +2321,8 @@ mod tests {
     fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
         let reload: Command = serde_json::from_str("\"mcp\"").expect("Commander must accept its semantic Reload Cassy command");
         assert_eq!(reload.mapping(cas_mux::SupervisorCli::Claude), Some("/mcp reconnect cas"));
-        for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
+        assert_eq!((reload.mapping(cas_mux::SupervisorCli::Grok), reload.mapping(cas_mux::SupervisorCli::Agy)), (Some("/mcps"), Some("/mcp")));
+        for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::OpenCode] {
             assert_eq!(reload.mapping(cli), None);
         }
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::Agy] {
@@ -2186,7 +2330,25 @@ mod tests {
         }
         assert_eq!(Command::Clear.mapping(cas_mux::SupervisorCli::OpenCode), None);
         assert!(native_observation(reload, "❯", "❯ /mcp reconnect cas\nSuccessfully reconnected to cas\n❯", "").is_none(), "only registry process/version evidence may confirm reload");
-        assert!(native_observation(Command::Usage, "❯", "Current session\nCurrent week (all models)\nResets tomorrow", "").is_some_and(|(_, open)| open));
+        assert!(native_observation(Command::Rewind, "❯", "Rewind\nRestore conversation\nNever mind", "").is_some_and(|(_, open)| open));
+        assert!(native_observation(Command::Rewind, "│ ❯ │", "│ ❯ │\nSelect a message to rewind to", "").is_some_and(|(_, open)| open), "Grok keeps its prompt drawn under an overlay");
+        assert!(native_observation(Command::Rewind, "❯", "❯", "").is_none(), "an unchanged idle prompt opened nothing");
+        for (cli, capture) in [
+            (cas_mux::SupervisorCli::Codex, include_str!("fixtures/native-models/codex-082842-shell.txt")),
+            (cas_mux::SupervisorCli::Grok, include_str!("fixtures/native-models/grok-083113-shell.txt")),
+            (cas_mux::SupervisorCli::Agy, include_str!("fixtures/native-models/agy-083344-shell.txt")),
+        ] {
+            assert_eq!(shell_screen_output(cli, capture, "echo probe-shell").as_deref(), Some("probe-shell"), "{cli:?}");
+            assert_eq!(shell_screen_output(cli, capture, "echo another-line"), None, "{cli:?}: another line's run is not this one's output");
+        }
+        for (command, capture) in [
+            (Command::Compact, include_str!("fixtures/native-models/grok-083108-compact.txt")),
+            (Command::Compact, include_str!("fixtures/native-models/agy-083329-compact.txt")),
+            (Command::Clear, include_str!("fixtures/native-models/grok-083120-clear.txt")),
+            (Command::Clear, include_str!("fixtures/native-models/agy-083347-clear.txt")),
+        ] {
+            assert!(native_observation(command, "", capture, "").is_some(), "{command:?}: {capture}");
+        }
         assert!(native_observation(Command::Compact, "❯", "❯ /compact\n❯", "").is_none());
         assert!(native_observation(Command::Compact, "›", "• Context compacted · 44s\n›", "").is_some());
         for (text, expected) in [
@@ -2202,16 +2364,16 @@ mod tests {
         assert!(codex_model_selection("• Model changed to gpt-6.1-sol high", "• Model changed to gpt-6.1-sol high\n›").is_none());
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn captured_claude_usage_can_be_observed_and_closed_even_after_timeout() {
+    async fn a_rewind_picker_can_be_observed_and_closed_even_after_timeout() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::captured_claude_usage_can_be_observed_and_closed_even_after_timeout") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_rewind_picker_can_be_observed_and_closed_even_after_timeout") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "rewind-capture".into(), owner.clone()).await.unwrap();
         // A real view can only open after the paced command submit reaches
         // the harness. Do not race that submit with this fixture's Escape.
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2220,38 +2382,37 @@ mod tests {
                 tokio::task::yield_now().await;
             }
         }).await.unwrap();
-        // The original 90-second outcome expired before the Usage view arrived.
-        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap().started -= Duration::from_secs(91);
-        let expired = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
+        // The original 90-second outcome expired before the picker arrived.
+        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap().started -= Duration::from_secs(91);
+        let expired = daemon.dispatch_supervisor_command(Request::Status, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(expired, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
-        // The real view has no "Current session" heading.
-        daemon.app.mux.get_mut(&name).unwrap().feed(usage_panel().as_bytes()).unwrap();
-        let observed = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(rewind_picker().as_bytes()).unwrap();
+        let observed = daemon.dispatch_supervisor_command(Request::Status, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Observed && receipt.interactive), "{observed:?}");
         // Commander stops polling at Unconfirmed: its recovery Close must work
         // without first receiving the late observation above.
-        let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap();
+        let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap();
         record.receipt.phase = Phase::Unconfirmed;
         record.receipt.interactive = false;
-        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "rewind-capture".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\x1b") { tokio::task::yield_now().await; }
         }).await.unwrap();
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
-        let closed = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
+        let closed = daemon.dispatch_supervisor_command(Request::Status, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(closed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && !receipt.interactive));
         let input = std::fs::read(root.path().join("input")).unwrap();
-        assert_eq!(String::from_utf8_lossy(&input).matches("/usage").count(), 1, "Close must not replay the uncertain command");
+        assert_eq!(String::from_utf8_lossy(&input).matches("/rewind").count(), 1, "Close must not replay the uncertain command");
         // A stale recovery control must not send Escape to the idle prompt.
-        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap().receipt.phase = Phase::Unconfirmed;
-        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap().receipt.phase = Phase::Unconfirmed;
+        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input);
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "usage-next".into(), owner).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "rewind-next".into(), owner).await.unwrap();
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn native_clear_and_a_repeat_codex_status_are_observed() {
+    async fn native_clear_and_a_repeat_codex_compact_are_observed() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::native_clear_and_a_repeat_codex_status_are_observed") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::native_clear_and_a_repeat_codex_compact_are_observed") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2270,13 +2431,13 @@ mod tests {
         ).unwrap();
         let observed = daemon.dispatch_supervisor_command(Request::Status, "cmd-clear".into(), owner.clone()).await.unwrap();
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
-        // A repeat /status prints the same cell; its old copy scrolls away and
+        // A repeat /compact prints the same cell; its old copy scrolls away and
         // the screen is unchanged, so only the pane's new output proves it (cas-7ec8).
-        let status = "\x1bc\x1b[12;1H• Model: gpt-6.1-sol (reasoning high)\r\n• Context window: 72% left\r\n\x1b[20;1H› Ask Codex to do anything";
+        let status = "\x1bc\x1b[12;1H• Context compacted · 44s\r\n\x1b[20;1H› Ask Codex to do anything";
         daemon.app.mux.get_mut(&name).unwrap().feed(status.as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         let input = std::fs::read(root.path().join("input")).unwrap().len();
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-status".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Compact, confirmed: false }, "cmd-status".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap()[input..].ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
@@ -2376,5 +2537,7 @@ mod tests {
         assert!(!idle_prompt("Working · esc to interrupt\n❯"));
         assert!(!idle_prompt("Select model\n❯"));
         assert!(!idle_prompt("Still booting"));
+        assert!(!idle_prompt("Compacting conversation…\n│ ❯                │"), "Grok mid-compaction");
+        assert!(idle_prompt("Compacting conversation…\nCompaction completed in 5.5s.\n│ ❯                │"), "Grok's finished compaction leaves its start line in history");
     }
 }

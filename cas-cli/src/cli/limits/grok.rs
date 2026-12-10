@@ -113,15 +113,16 @@ mod tests {
     fn grok_usage_panel_capture_is_recorded_and_read_back() {
         let panel = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui/factory/daemon/runtime/fixtures/native-models/grok-083037-usage-full.txt"));
         let home = tempfile::tempdir().unwrap();
-        let now = Local.with_ymd_and_hms(2026, 12, 10, 8, 30, 37).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 12, 3, 8, 30, 37).unwrap();
+        let reset = Local.with_ymd_and_hms(2026, 12, 17, 8, 25, 0).unwrap().with_timezone(&Utc);
         assert_eq!(record(home.path(), "Weekly limit\n  Resets: soon", now), None);
         assert!(!home.path().join(".grok").exists(), "a screen that is not the panel writes nothing");
         assert!(record(home.path(), panel, now).is_some());
+        let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(home.path().join(".grok").join(SNAPSHOT_FILE)).unwrap()).unwrap();
+        assert_eq!((stored["windows"][0]["name"].as_str(), stored["windows"][0]["used_percent"].as_f64(), stored["credits_dollars"].as_f64()), (Some("weekly"), Some(0.0), Some(100.0)));
+        assert_eq!(stored["windows"][0]["reset_at"], reset.to_rfc3339());
         let read = usage(home.path());
-        let weekly = &read.windows[0];
-        assert_eq!((weekly.name.as_str(), weekly.used_percent), ("weekly", Some(0.0)));
-        assert_eq!(weekly.resets_at, Some(Local.with_ymd_and_hms(2026, 12, 17, 8, 25, 0).unwrap().with_timezone(&Utc)));
-        assert_eq!(read.observed_at, Some(now.with_timezone(&Utc)));
+        assert_eq!((read.windows[0].name.as_str(), read.windows[0].resets_at, read.observed_at), ("weekly", Some(reset), Some(now.with_timezone(&Utc))));
         let late = Local.with_ymd_and_hms(2026, 12, 30, 8, 0, 0).unwrap();
         assert_eq!(read_panel(panel, late).unwrap().1, Local.with_ymd_and_hms(2027, 12, 17, 8, 25, 0).unwrap().with_timezone(&Utc), "a date already past means next year");
     }

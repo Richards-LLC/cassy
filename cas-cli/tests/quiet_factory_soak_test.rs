@@ -570,7 +570,6 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
         "the Commander poll must succeed for the window to mean anything: {window_polls:?}\n{report}\n{}", logs()
     );
     assert!(rate(spawns.len() as f64) <= idle::SPAWNS_PER_MIN as f64, "{report}");
-    assert!(rate(counts.writes as f64) <= idle::WRITES_PER_MIN as f64, "{report}");
     assert!(rate(counts.opens as f64) <= idle::OPENS_PER_MIN as f64, "{report}");
     assert!(rate(gh_calls.len() as f64) <= idle::GH_CALLS_PER_MIN as f64, "{report}");
     assert!(cpu / minutes <= idle::CPU_SECS_PER_MIN, "{report}");

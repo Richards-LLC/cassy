@@ -1,3 +1,5 @@
+import { field } from "./field";
+
 /** Keep a fixed viewport while the two machine-backed images load or change layout. */
 export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLElement {
   const document = before.ownerDocument;
@@ -13,8 +15,11 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
   const handle = document.createElement("span"); handle.className = "image-compare-handle";
   handle.setAttribute("aria-hidden", "true"); handle.textContent = "↔";
   stage.append(before, after, handle);
-  const slider = document.createElement("input"); slider.type = "range"; slider.min = "0"; slider.max = "100"; slider.value = "50";
-  slider.className = "image-compare-slider"; slider.setAttribute("aria-label", "Before and after divider");
+  const divider = field(document, {
+    kind: "range", label: "Before and after divider", name: "compare-position", hideLabel: true,
+    controlClass: "image-compare-slider", value: "50", attrs: { min: "0", max: "100" },
+  });
+  const slider = divider.control;
   const draw = () => {
     stage.style.setProperty("--compare-position", `${slider.value}%`);
     slider.setAttribute("aria-valuetext", `${slider.value}% Before, ${100 - Number(slider.value)}% After`);
@@ -39,6 +44,6 @@ export function imageCompare(before: HTMLElement, after: HTMLElement): HTMLEleme
   handle.onpointermove = event => { if (event.pointerId === pointer) move(event); };
   const release = () => { pointer = undefined; };
   handle.onpointerup = release; handle.onpointercancel = release; handle.onlostpointercapture = release;
-  root.append(toolbar, stage, slider); draw();
+  root.append(toolbar, stage, divider.root); draw();
   return root;
 }

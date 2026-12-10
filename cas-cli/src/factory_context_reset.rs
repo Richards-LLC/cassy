@@ -492,6 +492,9 @@ pub fn confirmation_timeout() -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
+pub const RESET_WITHDRAWN: &str = "withdrawn before it was delivered";
+pub const RESET_IN_FLIGHT: &str = "already taken by the daemon to type";
+
 /// Poll interval while waiting for the post-condition.
 pub const CONFIRMATION_POLL: std::time::Duration = std::time::Duration::from_millis(400);
 

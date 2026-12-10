@@ -1,0 +1,37 @@
+# 2026-12-10 08:24:05 AM EST claude effort-set
+
+ ▐▛███▛█   Claude Code v2.1.340
+▝▜██████▀  Opus 5.5 with xhigh effort · API Usage Billing
+ ▝▝   ▝▝   /mnt/rewind/cas/scratch/0e24c/claude
+
+  Updated: 55 features, 339 fixes, 156 other changes
+  code.claude.com/docs/en/changelog for details
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.
+
+∷ Auto now compacts near 400k tokens · /autocompact 1m to opt out
+
+❯ /model sonnet
+  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions
+
+❯ /model
+  ⎿  Set model to Haiku 5.5 and saved as your default for new sessions
+
+❯ /model
+  ⎿  Set model to Sonnet 5.5 for this session only
+
+❯ /model claude-opus-5-5
+  ⎿  Set model to Opus 5.5 and saved as your default for new sessions
+
+❯ /model not-a-model
+  ⎿  API error: 400 unknown provider for model not-a-model · model not changed
+
+❯ /effort xhigh
+  ⎿  Set effort level to xhigh (saved as your default for new sessions): Deeper reasoning than high, just below maximum (on supported models)
+
+                                                                                                                                   ◉ xhigh · /effort
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ auto mode on (shift+tab to cycle)

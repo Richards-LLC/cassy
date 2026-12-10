@@ -377,8 +377,12 @@ it("upgrades admitted bare, code and link paths while preserving refused markup 
   expect(root.textContent).toContain("[Refused](/outside/secret.pdf)");
   expect(root.textContent).toContain("/repo/.env");
   expect(root.querySelector("pre")?.textContent).toBe("/repo/fenced.png");
-  root.querySelector<HTMLButtonElement>('[aria-label="Copy path for Report with spaces.pdf"]')!.click();
-  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(paths[1]));
+  for (const path of paths) {
+    const name = path.split("/").at(-1)!;
+    root.querySelector<HTMLButtonElement>(`[aria-label="Copy path for ${name}"]`)!.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(path));
+  }
+  expect(writeText).toHaveBeenCalledTimes(paths.length);
   expect(root.querySelector('[aria-label="Open report.html"]')).not.toBeNull();
   root.remove();
 });

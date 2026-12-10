@@ -98,6 +98,7 @@ export interface HubCallbacks {
   onAuthFailure?(kind: AuthFailureKind, detail: string): void;
   onCredentialRefreshed?(machine: StoredMachine): Promise<void> | void;
   onMachineInfo?(machine: HubMachineInfo | undefined): void;
+  onHubBuild?(build: string): void;
   onSessions(sessions: HubSession[], freshnessThresholdSecs?: number, stoppedSessions?: HubSession[]): void;
   /** `replaying` is a retained row the hub sends a new event stream before its live events. */
   onMachineEvent(event: Record<string, unknown>, replaying?: boolean): void;
@@ -650,6 +651,8 @@ export class HubConnectionSupervisor {
   private async probeHealth(signal: AbortSignal): Promise<void> {
     const response = await fetch(new URL("/v1/health", this.machine.baseUrl), { signal, cache: "no-store", credentials: "omit" });
     if (!response.ok) throw new HubRequestError(`daemon health failed (${response.status})`, response.status, "health_probe");
+    const { build } = await response.json().catch(() => ({})) as { build?: unknown };
+    if (typeof build === "string") this.callbacks.onHubBuild?.(build);
   }
 
   /**

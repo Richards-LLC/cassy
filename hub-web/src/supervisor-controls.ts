@@ -286,7 +286,7 @@ export class ControlsPanel {
     const read = this.context.readFromHarness();
     if (read) this.panel.append(node("p", "controls-scope", `${name} reports plan usage only inside its own session. Reading it types /usage into this supervisor while it is idle, then closes the panel.`));
     const foot = node("div", "controls-foot");
-    foot.append(node("span", "controls-read", usage?.read_at ? `Read ${accountTime(usage.read_at)} from ${usage.source}` : ""));
+    if (usage?.read_at) foot.append(node("span", "controls-read", `Read ${accountTime(usage.read_at)} from ${usage.source}`));
     const action = node("button", read ? "controls-action primary" : "controls-action secondary", read ? `Read from ${name}` : "Refresh");
     action.type = "button";
     action.onclick = () => { if (read) { read(); this.close(false); } else this.context.refreshUsage(); };

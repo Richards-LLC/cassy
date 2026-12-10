@@ -772,9 +772,6 @@ export class ConversationView {
 
   /** Re-derive the thread from the history; nodes are keyed so grouping survives. */
   update(): void {
-    // The receipts sit in the scroll box below the turns, so they mount first:
-    // the tail pin at the end of render() then measures a thread that already
-    // holds them, and a card that lands follows like a new message (cas-9ad9).
     const receipts = this.options.commandReceipts?.() ?? [];
     const signature = JSON.stringify(receipts);
     if (signature !== this.commandSignature) {

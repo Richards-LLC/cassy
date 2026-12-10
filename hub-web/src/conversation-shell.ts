@@ -480,10 +480,6 @@ export function loadedBadgeContent(doc: Document, parts: { version: string; time
  * heard), as the model already does on a phone.
  */
 export function fitConversationHost(root: ParentNode): void {
-  // Measuring lays the header out whole and back, so the thread beside it is
-  // briefly taller than it ends up. A thread at its tail is clamped by that
-  // detour and queues a scroll the view reads as the reader leaving the tail
-  // (Jump to latest, a card landing below the fold). Hand it back where it was (cas-9ad9).
   const thread = root.querySelector<HTMLElement>(".conversation-reading");
   const top = thread?.scrollTop;
   measureConversationHost(root);

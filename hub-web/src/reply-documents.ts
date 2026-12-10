@@ -13,6 +13,11 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
     const { renderMarkdown } = await import("./markdown-renderer");
     const body = document.createElement("div"); body.className = "reply-markdown-document";
     body.append(...renderMarkdown(document, source));
+    // A document has no session image resolver: preserve the source instead
+    // of leaving image placeholders that can never finish loading.
+    for (const image of body.querySelectorAll<HTMLElement>(".markdown-image")) {
+      image.replaceWith(document.createTextNode(image.dataset.imageSource ?? ""));
+    }
     viewport.replaceChildren(body);
     return;
   }

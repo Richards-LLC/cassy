@@ -16,7 +16,8 @@ export async function pdfPreview(viewport: HTMLElement, url: string, name: strin
   try {
     const pdf = await task.promise;
     if (fullDocument) viewport.replaceChildren();
-    for (let number = 1; number <= (fullDocument ? pdf.numPages : 1); number++) {
+    const pages = fullDocument ? Math.min(pdf.numPages, 20) : 1;
+    for (let number = 1; number <= pages; number++) {
       const page = await pdf.getPage(number);
       if (!viewport.isConnected) return;
       const original = page.getViewport({ scale: 1 });
@@ -30,6 +31,11 @@ export async function pdfPreview(viewport: HTMLElement, url: string, name: strin
         image.src = canvas.toDataURL("image/png");
         if (fullDocument) viewport.append(image); else viewport.replaceChildren(image);
       }
+    }
+    if (fullDocument && pdf.numPages > pages && viewport.isConnected) {
+      const note = viewport.ownerDocument.createElement("p");
+      note.textContent = `Showing ${pages} of ${pdf.numPages} pages.`;
+      viewport.append(note);
     }
   } finally { await task.destroy(); }
 }

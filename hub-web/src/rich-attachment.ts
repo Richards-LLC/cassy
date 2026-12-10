@@ -7,7 +7,6 @@ type Preview = HTMLElement & {
   retryPreview?: () => void;
   machineId?: string;
   available?: () => boolean;
-  loadEagerly?: boolean;
   previewStateChanged?: (state: string) => void;
 };
 
@@ -62,7 +61,6 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   const root = document.createElement("div"); root.className = "rich-attachment"; root.dataset.testid = "rich-attachment"; root.style.width = image ? "40rem" : "640px"; root.style.maxWidth = "100%"; root.style.minWidth = "0";
   const viewport = document.createElement("commander-media-preview") as Preview; viewport.className = "rich-media"; viewport.dataset.testid = "rich-media";
   viewport.machineId = options.machineId; viewport.available = options.available;
-  viewport.loadEagerly = file.artifact_id.startsWith("file-");
   viewport.dataset.previewState = "pending";
   if (image) viewport.classList.add("rich-inline-image");
   else {

@@ -402,7 +402,23 @@ it("upgrades admitted bare, code and link paths while preserving refused markup 
     const index = paths.indexOf(path);
     return index >= 0 ? { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/content?t=opaque", name: path.split("/").at(-1)!, mime: mime[index]! } } : { ok: false as const, status: 404 };
   });
+  const observed = new Set<Element>();
+  let intersect!: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+  class Observer {
+    constructor(callback: typeof intersect) { intersect = callback; }
+    observe(target: Element) { observed.add(target); }
+    unobserve(target: Element) { observed.delete(target); }
+    disconnect() { observed.clear(); }
+  }
+  vi.stubGlobal("IntersectionObserver", Observer);
   hydrateReplyFiles([root], resolve);
+  const pending = [...observed];
+  expect(pending).toHaveLength(6);
+  expect(resolve).not.toHaveBeenCalled();
+  intersect(pending.map(target => ({ target, isIntersecting: false })));
+  expect(resolve).not.toHaveBeenCalled();
+  intersect(pending.map(target => ({ target, isIntersecting: true })));
+  vi.unstubAllGlobals();
   await vi.waitFor(() => expect(root.querySelectorAll(".reply-file-card")).toHaveLength(4));
   expect(root.querySelector(".reply-file-pending")).toBeNull();
   expect(root.querySelector("code.markdown-inline-code")?.textContent).toBe("/repo/missing.png");

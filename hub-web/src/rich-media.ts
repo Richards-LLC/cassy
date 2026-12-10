@@ -14,7 +14,6 @@ export function installMediaPreviews(document: Document): void {
     declare loadPreview?: () => Promise<void>;
     declare machineId?: string;
     declare available?: () => boolean;
-    declare loadEagerly?: boolean;
     private observer?: IntersectionObserver;
     private loading = false;
     private retryAfterLoad = false;
@@ -46,8 +45,8 @@ export function installMediaPreviews(document: Document): void {
           else if (this.isConnected && this.dataset.previewState === "loading") this.connectedCallback();
         }
       };
-      if (this.loadEagerly || !view.IntersectionObserver) { void load(); return; }
-      this.observer = new view.IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) void load(); });
+      if (!view.IntersectionObserver) { void load(); return; }
+      this.observer = new view.IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) void load(); }, { rootMargin: "400px" });
       this.observer.observe(this);
     }
     disconnectedCallback(): void { this.observer?.disconnect(); this.observer = undefined; }

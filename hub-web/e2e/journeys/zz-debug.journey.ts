@@ -11,4 +11,6 @@ test("HUB-J27 debug header", journeyPart, async ({ page, journey }) => {
   await page.screenshot({ path: "/mnt/rewind/cas/scratch/1449/header-1280.png", clip: { x: 0, y: 0, width: 1280, height: 140 } });
   const rects = await page.evaluate(() => Object.fromEntries(["[data-testid=conversation-cassy]", "[data-testid=conversation-header-actions]", ".conversation-model", ".host-where", ".conversation-identity", ".conversation-host"].map(s => { const r = document.querySelector(s)?.getBoundingClientRect(); return [s, r && [Math.round(r.left), Math.round(r.right), Math.round(r.top), Math.round(r.bottom)]]; })));
   console.log(JSON.stringify(rects));
+  console.log(await page.evaluate(() => document.querySelector(".conversation-host")?.outerHTML.slice(0, 700)));
+  console.log(await page.evaluate(() => [...document.querySelectorAll("#conversation-more-menu > *")].map(e => e.id).join(",")));
 });

@@ -100,6 +100,11 @@ pub enum HookCommand {
     },
 }
 
+pub(crate) fn is_agy_factory_hook() -> bool {
+    agy_adapter::is_agy()
+        && cas_core::env_overlay::var("CAS_FACTORY_MODE").as_deref() == Ok("1")
+}
+
 /// Execute the hook command
 pub fn execute(args: &HookArgs, cli: &Cli) -> anyhow::Result<()> {
     match &args.command {

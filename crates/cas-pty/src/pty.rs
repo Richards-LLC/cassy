@@ -2078,12 +2078,10 @@ impl PtyConfig {
         push_local_bin_path_env(&mut env);
         push_worker_build_cache_env(&mut env, role);
 
-        const TIERS: [&str; 4] = ["low", "medium", "high", "xhigh"];
-        let (model, effort) = match (model.map(str::trim).filter(|m| !matches!(*m, "" | "default")), effort) {
-            (Some(m), _) if TIERS.iter().any(|t| m.ends_with(&format!("-{t}"))) => (Some(m.to_string()), None),
-            (Some(m), Some(e)) if TIERS.contains(&e) => (Some(format!("{m}-{e}")), None),
-            (m, e) => (m.map(str::to_string), e.map(str::to_string)),
-        };
+        let (model, effort) = agy_model_effort(
+            model.map(str::trim).filter(|m| !matches!(*m, "" | "default")).map(str::to_string),
+            effort.map(str::to_string),
+        );
         let mut args = vec!["--dangerously-skip-permissions".to_string()];
         if let Some(m) = model {
             args.extend(["--model".to_string(), m]);
@@ -2103,6 +2101,15 @@ impl PtyConfig {
             rows: 24,
             cols: 80,
         }
+    }
+}
+
+pub fn agy_model_effort(model: Option<String>, effort: Option<String>) -> (Option<String>, Option<String>) {
+    const TIERS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+    match (model, effort) {
+        (Some(m), _) if TIERS.iter().any(|t| m.ends_with(&format!("-{t}"))) => (Some(m), None),
+        (Some(m), Some(e)) if TIERS.contains(&e.as_str()) => (Some(format!("{m}-{e}")), None),
+        pair => pair,
     }
 }
 

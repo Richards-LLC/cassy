@@ -248,6 +248,33 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_h
 }
 
 #[test]
+fn agy_gateway_default_model_carries_the_effort_in_its_id_and_never_beside_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let cas_root = temp.path().join(".cas");
+    std::fs::create_dir_all(&cas_root).unwrap();
+    let key = key_file(temp.path(), "client.key", KEY, 0o600);
+    let launch = |listing: &'static str, effort: Option<&str>| {
+        write_config(
+            &cas_root,
+            &format!("enabled = true\nendpoint = \"{}\"\nkey_file = \"{}\"\n", hub_serving(listing), key.display()),
+        );
+        let mut config = PtyConfig::agy(
+            "gw-probe", "worker", temp.path().to_path_buf(), Some(&cas_root), Some("sup"), None, Some("default"), effort, None,
+        );
+        apply(&mut config, Some(&cas_root), "gw-probe");
+        assert_eq!(transport(&config), Some("gateway"));
+        let launch_flags = config.args.iter().position(|arg| arg == "--dangerously-skip-permissions").unwrap() + 1;
+        config.args.split_off(launch_flags)
+    };
+    let tiered = r#"{"data":[{"id":"gemini-4-neon-xhigh"}]}"#;
+    let base = r#"{"data":[{"id":"gemini-3-flash"}]}"#;
+    assert_eq!(launch(tiered, Some("high")), ["--model", "gemini-4-neon-xhigh"]);
+    assert_eq!(launch(base, Some("high")), ["--model", "gemini-3-flash-high"]);
+    assert_eq!(launch(base, Some("max")), ["--model", "gemini-3-flash", "--effort", "max"]);
+    assert_eq!(launch(base, None), ["--model", "gemini-3-flash"]);
+}
+
+#[test]
 fn only_loopback_and_tailnet_endpoints_are_accepted() {
     for accepted in [
         "http://127.0.0.1:8317",

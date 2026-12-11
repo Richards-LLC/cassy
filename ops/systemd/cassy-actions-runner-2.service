@@ -11,7 +11,6 @@ User=cassy-actions
 Group=cassy-actions
 WorkingDirectory=/var/lib/cassy-actions/runner-2
 ExecStartPre=/var/lib/cassy-actions/check-cache-mount.sh
-ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/cassy-actions/tmp-2
 ExecStart=/usr/bin/ionice -c 2 -n 7 /var/lib/cassy-actions/run-service-2.sh
 Restart=always
 RestartSec=10s
@@ -26,7 +25,7 @@ CPUWeight=25
 IOWeight=25
 TasksMax=2048
 Environment=HOME=/var/lib/cassy-actions
-Environment=TMPDIR=/var/lib/cassy-actions/tmp-2
+Environment=TMPDIR=/var/tmp
 Environment=CARGO_HOME=/var/lib/cassy-actions/.cargo
 Environment=RUSTUP_HOME=/var/lib/cassy-actions/.rustup
 Environment=CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target-2

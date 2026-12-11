@@ -263,13 +263,15 @@ and is rejected if any path component is a symlink. The pruner accounts for the
 slot's actual sccache bytes when enforcing the total; unknown over-budget target
 data is retained and reported as a failure.
 
-Slots 1 and 2 set `TMPDIR` to `/var/lib/cassy-actions/tmp-<slot>` on disk, so
-job temp files (nextest archive extractions, `tempfile` directories, linker
-scratch) stay out of the RAM-backed `/tmp` that `PrivateTmp` would otherwise
-fill. The unit creates the directory at start. `job-completed.sh`, the units'
-job-completed hook, empties it after every job, including a cancelled or killed
-one, then runs the cache-lock completion. It keeps the runner's own
-`dotnet-diagnostic-*`, `clr-debug-pipe-*`, `CoreFxPipe_*` and `.dotnet` entries.
+Slots 1 and 2 set `TMPDIR=/var/tmp`. Under `PrivateTmp`, `/var/tmp` is a
+per-service directory on the root disk, not the RAM-backed `/tmp`, so job temp
+files (nextest archive extractions, `tempfile` directories, linker scratch)
+stay out of memory. Do not point `TMPDIR` under `/var/lib/cassy-actions`: that
+home holds a `.cas` store, and tests that walk up from their temp directory
+would find it. `job-completed.sh`, the units' job-completed hook, empties
+`/var/tmp` after every job, including a cancelled or killed one, then runs the
+cache-lock completion. It keeps the runner's own `dotnet-diagnostic-*`,
+`clr-debug-pipe-*`, `CoreFxPipe_*` and `.dotnet` entries.
 
 The current migration keeps runner credentials, listeners, workspaces, and
 toolchains under `/var/lib/cassy-actions`; only the persistent cache is on

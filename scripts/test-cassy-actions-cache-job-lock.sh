@@ -86,6 +86,7 @@ common_env=(
     CASSY_ACTIONS_CACHE_ROOT="$cache_root"
     CASSY_ACTIONS_STATE_ROOT="$state_root"
     CASSY_ACTIONS_MOUNT_GUARD_BIN="$fixture_root/mount-guard"
+    CASSY_ACTIONS_JOB_TMP="$fixture_root/slot1-tmp"
     RUNNER_TRACKING_ID=runner-would-reap-this-holder
 )
 
@@ -202,20 +203,20 @@ run_completed
 holder_started=0
 printf 'ok   completion from another Worker never releases the live owner lock\n'
 
-mkdir -p "$fixture_root/tmp-1/nextest-archive-X/target" "$fixture_root/tmp-1/.tmpAbC123" \
-    "$fixture_root/tmp-2/nextest-archive-Y"
-: >"$fixture_root/tmp-1/.cas-bounded-process-1-1"
-: >"$fixture_root/tmp-1/dotnet-diagnostic-1-2-socket"
-: >"$fixture_root/tmp-1/clr-debug-pipe-1-2-in"
+mkdir -p "$fixture_root/slot1-tmp/nextest-archive-X/target" "$fixture_root/slot1-tmp/.tmpAbC123" \
+    "$fixture_root/other-tmp/nextest-archive-Y"
+: >"$fixture_root/slot1-tmp/.cas-bounded-process-1-1"
+: >"$fixture_root/slot1-tmp/dotnet-diagnostic-1-2-socket"
+: >"$fixture_root/slot1-tmp/clr-debug-pipe-1-2-in"
 run_started >/dev/null
 holder_started=1
 run_hook "$fixture_root/job-completed.sh" >/dev/null
 holder_started=0
 test ! -e "$state_root/slot-1.pid"
-test -e "$fixture_root/tmp-1/dotnet-diagnostic-1-2-socket"
-test -e "$fixture_root/tmp-1/clr-debug-pipe-1-2-in"
-test "$(find "$fixture_root/tmp-1" -mindepth 1 | wc -l)" -eq 2
-test -d "$fixture_root/tmp-2/nextest-archive-Y"
+test -e "$fixture_root/slot1-tmp/dotnet-diagnostic-1-2-socket"
+test -e "$fixture_root/slot1-tmp/clr-debug-pipe-1-2-in"
+test "$(find "$fixture_root/slot1-tmp" -mindepth 1 | wc -l)" -eq 2
+test -d "$fixture_root/other-tmp/nextest-archive-Y"
 printf 'ok   job-completed wrapper empties its own slot tmp, keeps runner pipes and the other slot, then releases the lock\n'
 
 # Deployment may encounter the previous two-field record. Do not reclaim a

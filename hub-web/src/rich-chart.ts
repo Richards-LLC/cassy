@@ -21,7 +21,7 @@ function label(value: unknown, limit: number): value is string {
 function parseChart(source: string): Chart {
   if (source.length > 16_384 || new TextEncoder().encode(source).length > 16_384) throw new Error("Chart source exceeds 16 KiB");
   const data: unknown = JSON.parse(source);
-  if (!record(data) || !["line", "bar"].includes(String(data.kind)) ||
+  if (!record(data) || (data.kind !== "line" && data.kind !== "bar") ||
       !label(data.title, 160) || !label(data.xLabel, 24) || !label(data.yLabel, 24) ||
       !Array.isArray(data.labels) || data.labels.length < 1 || data.labels.length > 24 ||
       !data.labels.every(item => label(item, 80)) || new Set(data.labels).size !== data.labels.length ||

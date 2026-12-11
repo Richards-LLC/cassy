@@ -301,19 +301,22 @@ export class SlashCommands {
   private choose(entry: CommandEntry): void {
     const unavailable = this.options.unavailable();
     if (unavailable) { this.panel.replaceChildren(); this.notice(unavailable); return; }
+    const original = this.input.value.trim();
+    const typed = !this.anchor && original.startsWith("/") && commandMatches(entry.id, original.slice(1));
+    const replaceDraft = (text: string) => { this.input.value = text; this.input.dispatchEvent(new Event("input", { bubbles: true })); };
     if (entry.id === "model" || entry.id === "usage") {
       this.close();
-      if (this.input.value.trim().startsWith("/")) { this.input.value = ""; this.input.dispatchEvent(new Event("input", { bubbles: true })); }
+      if (typed) replaceDraft("");
       this.options.openControl(entry.id);
       return;
     }
     if (entry.id === "shell") {
       this.close();
-      this.input.value = "! "; this.input.dispatchEvent(new Event("input", { bubbles: true })); this.input.focus();
+      const kept = typed ? "" : this.input.value;
+      replaceDraft(kept.startsWith("!") ? kept : `! ${kept}`); this.input.focus();
       return;
     }
-    const original = this.input.value.trim();
-    const draft = !this.anchor && original.startsWith("/") && commandMatches(entry.id, original.slice(1)) ? this.input.value : undefined;
+    const draft = typed ? this.input.value : undefined;
     this.options.session.choose(entry.id as SupervisorCommand, !!confirmText(entry, this.options.harness()), this.anchor ? "header" : "composer", { draft });
   }
   /** Open the confirmation, or update it in place: it never closes and reopens between phases. */

@@ -7,7 +7,7 @@ pub const MIGRATION: Migration = Migration {
     subsystem: Subsystem::Agents,
     description: "Replace the full prompt body index with a digest index",
     up: &[],
-    detect: Some(cas_store::prompt_queue_store::PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT),
+    detect: Some(cas_store::PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT),
 };
 
 #[cfg(test)]

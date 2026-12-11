@@ -720,7 +720,7 @@ fn reconcile_recorded_migration(conn: &Connection, migration: &Migration) -> Res
         migrations::m279_prompt_queue_health_schema::repair(conn)?;
     }
     if migration.id == 309 {
-        cas_store::prompt_queue_store::migrate_prompt_queue_dedupe(conn)?;
+        cas_store::migrate_prompt_queue_dedupe(conn)?;
     }
 
     if !migration_is_detected(conn, migration) {
@@ -770,7 +770,7 @@ fn apply_migration(conn: &Connection, migration: &Migration) -> Result<()> {
     }
 
     if migration.id == 309 {
-        cas_store::prompt_queue_store::migrate_prompt_queue_dedupe(conn)?;
+        cas_store::migrate_prompt_queue_dedupe(conn)?;
     }
 
     // Record that migration was applied

@@ -32,9 +32,6 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
   frame.title = `${file.name} preview`;
   frame.setAttribute("sandbox", "");
   frame.referrerPolicy = "no-referrer";
-  // Sanitization removes navigation, active content and every address the page
-  // could fetch; the opaque sandbox and its own CSP also forbid scripts,
-  // network reads and parent access.
   const root = DOMPurify.sanitize(source, {
     WHOLE_DOCUMENT: true,
     RETURN_DOM: true,

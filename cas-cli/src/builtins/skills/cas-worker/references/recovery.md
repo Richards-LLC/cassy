@@ -1,6 +1,7 @@
 # Recovery — Rejections and Interrupted Work
 
-Read for a rejection, blocked work, interruption or branch transition.
+Read for a rejection, blocked work, interruption or branch transition. Fix close
+refusals silently unless the refusal calls for supervisor action.
 
 ## MERGE REQUIRED
 
@@ -20,7 +21,7 @@ Read for a rejection, blocked work, interruption or branch transition.
 ## Queued successor and branch reuse
 
 Cassy may already have started a queued successor on its task branch; continue
-it. Checkpoint dirty work before changing history. Merge the target
+it. [Checkpoint](#checkpoint) dirty work before changing history. Merge the target
 into a parked delivery or a branch with an active completion receipt or review;
 never rebase those reviewed tips. A pushed checkpoint on an owned InProgress
 task is not a park, even when commit-time branch/anchor capture exists. After an
@@ -31,13 +32,15 @@ A fresh task whose checkout still holds an earlier PR starts on
 
 ## Blockers and review waits
 
-1. Wait for the reply and record its decision. For approved work in the same
-   scope, run `task action=start id=<task-id>` directly from Blocked; omit
-   `status=open`. Start resumes the worker without replacing an existing exact
-   delivery/verification proof. Keep supplemental findings in progress notes.
-   If the approval requires changing reviewed scope or proof, ask the supervisor
-   to recover that proof cycle before making those changes; workers cannot
-   invalidate it. Mark model action you did not observe NOT VERIFIED.
+1. When required supervisor review or approval prevents progress, note the blocker
+   and set `task action=update id=<task-id> status=blocked`. Send one
+   `coordination action=message target=supervisor task_id=<task-id> blocker=true summary="Review required" message="..."`
+   with the return contract and omit `kind`.
+2. Wait for the reply and record its decision. For approved work in the same
+   scope, run `task action=start id=<task-id>` directly from Blocked. This preserves
+   existing exact delivery and verification proof. Keep supplemental findings in
+   progress notes. For changes to reviewed scope or proof, ask the supervisor to
+   recover that proof cycle before editing. Mark unobserved model action NOT VERIFIED.
 
 ## Verification-required close
 
@@ -67,3 +70,11 @@ duplicate.
   report which side failed. Rust checks/tests follow [discipline.md](discipline.md).
 - Missing submodule: inspect the main checkout's copy first; never silently
   change dependencies.
+
+## Checkpoint
+
+At 80% context or the harness compaction warning, commit and push unless the
+delivery mode is `local_merge`. Write `HANDOFF.md` under the task's artifacts
+directory named in the assignment brief. Send one message with the return contract
+using `coordination action=message target=supervisor kind=respawn task_id=<task-id> summary=Checkpoint message="<return contract>"`.
+The message queues a recycle with the same launch settings and task binding.

@@ -1,4 +1,0 @@
-title: Admitted reply file previews load independently of visibility callbacks
-tasks: [cas-a89a]
-journeys: [HUB-J22]
-invariants: [HUB-J22-REPLY-FILES]

@@ -1,4 +1,0 @@
-title: File previews keep private roots isolated and bound document loading
-tasks: [cas-8634]
-journeys: [HUB-J22]
-invariants: [HUB-J22-REPLY-FILES, HUB-J22-GOAL]

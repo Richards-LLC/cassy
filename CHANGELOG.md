@@ -7,6 +7,63 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.91.0] - 2026-12-11
+
+### Fixed — Commander
+
+- **Reply choices stay locked while delivery is uncertain** — An unconfirmed send keeps all choices disabled until a refusal makes them available or a confirmation marks them answered. Each chip displays the exact answer it sends.
+- **Reply task chips and folds stay steady** — Task chips use referenced task states to refresh their reply, leaving unrelated status updates alone. Older replies fold based on their own Markdown, excluding embedded previews.
+- **File cards no longer blink when the device confirms a reply** — Was: a reply's file previews were thrown away and rebuilt moments after they appeared, when this device finished keeping the reply, so a preview you were scrolling to or opening could vanish and load again. Now: the turn keeps its ready file cards through that update.
+
+### Added — Commander
+
+- **Long replies keep the answer in view** — Older long supervisor replies fold behind Show all, retaining the first block. The newest reply, pending decisions and warning or caution callouts stay open. Expansion keeps the reader's position and is remembered on this device.
+- **Chart fences** — Commander replies render line and grouped bar charts from small `chart` JSON fences. Charts follow the active theme, include labeled axes and a data table, and retain their original source. Invalid or oversized input stays a readable code block.
+- **Tappable reply forms** — Supervisor replies can use `reply:` links for
+  one-tap answers, `task:` links to show live work and open Tasks & progress,
+  and `time:` links for the device's 12-hour clock. Answered choices stay settled
+  after reload; malformed targets fall back to readable labels.
+- **Retryable reply choices** — Refused or unconfirmed sends leave every reply
+  choice available; a refused question can be answered again immediately.
+- **Accessible reply evidence** — Code frames and evidence tables stay open when
+  a newer reply arrives, keeping their reading controls reachable. Reply chips
+  follow the theme's border and focus widths.
+
+### Added — Commander file cards
+
+- **Preview files named in supervisor replies** — Commander turns approved image, PDF, HTML and Markdown paths into file cards with previews, Open and Copy path. Files stream from the owning machine; HTML stays inert and refused paths keep their original text.
+- **Keep file actions still** — Reading controls retain their position while focused, so reaching the end of a reply does not move Copy path during a click.
+
+### Fixed — Production QA
+
+- **A walk of an earlier build of the candidate records when nothing rendered changed since** — Was: `batch_receipt` refused a complete production walk with `PRODUCTION_BATCH_QA_BUILD_MISMATCH` as soon as the candidate gained any commit after the walked build, even a `docs/qa/journeys.yaml`-only change that left `hub-web/dist` untouched, so the whole walk (about 7 minutes plus a candidate build) was repeated. Now: a ledger whose `build:` is an ancestor of the candidate is accepted when no rendered path and no committed asset differ between them, and the receipt records the walked build and the paths that changed; a rendered change since still refuses and names the drifted paths.
+
+### Fixed — Commander replies
+
+- **Show delivery files directly** — Supervisor guidance now asks for absolute paths to screenshots, PDFs, HTML and Markdown reports under project write roots. Commander shows file previews with Open and Copy path; image Markdown remains valid and terminal panes show the paths.
+
+### Fixed — Commander file previews
+
+- **Private, bounded file previews** — Commander file cards reject sibling projects' private `.cas` and `.git` files and only grant this project's artifacts slice, even when user or project write roots grant the artifacts base. Aliased slices and case variants of private directory names are refused. Cards request previews near the viewport, the PDF viewer shows at most 20 pages with a page-count note, and images inside Markdown previews remain readable source text.
+
+### Fixed — CI
+
+- **Commander journeys run on hosted runners, not prowl's Mac slots** — Was: main-push runs sent the two journey shards to the `cas-mac-runner` slots whenever one started a probe within 60 s, and 57 of 230 completed shard jobs failed there (24.8%, 40 of 113 main-push runs, 21–28% on each of the four slots), on a different test each time. Now: `ci-diff` no longer probes, the shards run on `ubuntu-latest` (0 of 14 failed there, median 5.2 min against 8.0 min on the slots), and `scripts/mac-ci-route.sh` and the Mac probe job are gone.
+
+<!-- ci-jobs-removed: mac-ci-runner-probe.yml:probe -->
+
+### Fixed — Commander file preview loading
+
+- **Reliable file previews** — Admitted reply file cards load immediately, including offscreen cards, so scrolling to an image or document no longer leaves it waiting for a visibility callback.
+
+### Added — Commander screenshot comparisons
+
+- **Compare before and after** — Consecutive reply images labelled Before and After now share a swipe comparison. Drag the divider, use its keyboard slider, switch to side-by-side viewing, or tap a picture to enlarge it. Different image sizes fit without stretching; other images keep their existing presentation.
+
+### Fixed — Commander HTML file previews
+
+- **No stray requests from HTML previews** — An HTML file card now drops every image, video poster, background and stylesheet address from the page before it is shown, so a hostile or careless report can no longer even ask the browser for an outside file. Inline `data:` images and plain styling still show.
+
 ## [4.90.0] - 2026-12-11
 
 ### Added — Commander

@@ -801,7 +801,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         "{context}"
     );
     assert!(
-        context.contains("arrived while you were working"),
+        context.contains(&format!("--- from gold-fox (message {reply}) ---")),
         "{context}"
     );
     assert!(!context.contains(turn_prompt), "{context}");

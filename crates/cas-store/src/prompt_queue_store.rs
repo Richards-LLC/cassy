@@ -265,7 +265,7 @@ enum TransportEligibility {
     /// the given turn start and never acknowledged. A hook shows them once
     /// more; its `hook_surfaced` receipt ends the resurfacing.
     PolledBefore(chrono::DateTime<Utc>),
-    /// cas-6ccb: the ids an `inbox_poll` names, whatever their receipt.
+    /// cas-6ccb: the ids an `inbox_poll` names, including retained receipts.
     NamedRead,
     /// cas-bf890: unread [`NOTICE_DIGEST_KIND`] rows with no transport
     /// marker (the daemon never transports them).
@@ -289,10 +289,12 @@ const POLLED_UNACKED_RECEIPT_SQL: &str = "AND seen.source = 'inbox_poll'
 
 /// cas-6ccb (GH #1215): eligibility for [`TransportEligibility::NamedRead`].
 /// An `inbox_poll notification_id=<id>` is an explicit request for that row:
-/// it is returned whatever this recipient's receipt says, including a row it
-/// polled before or a hook already showed (CAS notes name these ids).
+/// it can return a reference for a settled copy (CAS notes name these ids).
 const NAMED_READ_RECEIPT_SQL: &str = "AND (seen.prompt_id IS NULL
           OR seen.source IN ('transport_delivered', 'transport_claimed', 'inbox_poll', 'hook_surfaced', 'observed_wake'))";
+
+pub const POLL_NAMED_BODY_RENDERED: &str = "requested full body rendered by named inbox_poll";
+pub const POLL_REDELIVERY_BODY_RENDERED: &str = "shown again by inbox_poll as an earlier delivery";
 
 /// cas-1f0c: the characters a hook may spend on message bodies in one output.
 ///
@@ -3648,8 +3650,9 @@ pub trait PromptQueueStore: Send + Sync {
     /// delivery (withheld as already done, named as an older delivery not
     /// replayed, or shown again as a redelivery), so the next turn does not
     /// repeat them. Each `(id, reason)` is recorded on the recipients'
-    /// `inbox_poll` receipts (`poll_settled`). No ack and no stage change:
-    /// the recipient never confirmed reading these rows.
+    /// `inbox_poll` receipts (`poll_settled`). A full-body poll can also
+    /// settle repeat rendering on a preexisting hook or wake receipt.
+    /// This does not record an ack or change the delivery stage.
     fn settle_polled_rows(&self, recipients: &[String], settled: &[(i64, String)]) -> Result<()>;
 
     /// Acknowledge the prompt outbox row identified by `dedupe_key`.
@@ -9213,11 +9216,13 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let mut stmt = conn.prepare_cached(
                 "UPDATE prompt_queue_recipient_seen SET poll_settled = ?1
-                  WHERE prompt_id = ?2 AND recipient = ?3 AND source = 'inbox_poll'",
+                  WHERE prompt_id = ?2 AND recipient = ?3
+                    AND (source = 'inbox_poll' OR (?4 AND source IN ('hook_surfaced', 'observed_wake')))",
             )?;
             for (prompt_id, reason) in settled {
+                let body_rendered = matches!(reason.as_str(), POLL_NAMED_BODY_RENDERED | POLL_REDELIVERY_BODY_RENDERED);
                 for recipient in recipients {
-                    stmt.execute(params![reason, prompt_id, recipient])?;
+                    stmt.execute(params![reason, prompt_id, recipient, body_rendered])?;
                 }
             }
             Ok(())
@@ -11695,9 +11700,11 @@ impl SqlitePromptQueueStore {
                 // peers.
                 for prompt in &prompts {
                     if prompt.reference_only {
-                        tx.execute("UPDATE prompt_queue_recipient_seen SET poll_settled = 'repeat reference rendered'
-                            WHERE prompt_id = ?1 AND recipient = ?2 AND source = 'inbox_poll'",
-                            params![prompt.id, recipient])?;
+                        if resurfaces_poll {
+                            tx.execute("UPDATE prompt_queue_recipient_seen SET poll_settled = 'repeat reference rendered'
+                                WHERE prompt_id = ?1 AND recipient = ?2 AND source = 'inbox_poll'",
+                                params![prompt.id, recipient])?;
+                        }
                         continue;
                     }
                     if prompt.target == "all_workers" {

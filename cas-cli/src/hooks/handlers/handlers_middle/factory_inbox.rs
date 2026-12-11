@@ -483,15 +483,6 @@ pub(crate) fn surface_polled_unacked(
     )
 }
 
-const POLLED_REPEAT_HEADER: &str = "The following message(s) are a one-time repeat of \
-     earlier inbox_poll reads you did not acknowledge.";
-const TURN_START_HEADER: &str = "The following message(s) arrived while you were not in a turn. \
-     They are delivered here once — act on them now.";
-const TOOL_BOUNDARY_HEADER: &str = "The following message(s) arrived while you were working. \
-     They are delivered here once — read them before your next step.";
-const TURN_PROMPT_HEADER: &str = "The following message(s) are the ones this turn's CAS wake \
-     names. They are delivered here once — act on them now.";
-
 fn surface_factory_inbox_with_transport_delivery(
     cas_root: Option<&Path>,
     input: &HookInput,
@@ -794,18 +785,6 @@ fn surface_factory_inbox_with_transport_delivery(
             }
         }
     }
-    // cas-6ccb: a block of repeats only says so; a mixed block keeps its
-    // header and the [not acknowledged] note names the repeats.
-    let header = if !rows.is_empty() && polled_unacked.len() == rows.len() {
-        POLLED_REPEAT_HEADER
-    } else {
-        match surfacing {
-            Surfacing::TurnStart => TURN_START_HEADER,
-            Surfacing::ToolBoundary(_) => TOOL_BOUNDARY_HEADER,
-            Surfacing::TurnPrompt { .. } => TURN_PROMPT_HEADER,
-            Surfacing::PolledUnacked(_) => POLLED_REPEAT_HEADER,
-        }
-    };
     // cas-bf890: peer-supervisor and operator rows lead the block.
     // cas-062b: operator rows keep their send order; other lanes keep
     // their delivery order.
@@ -837,7 +816,7 @@ fn surface_factory_inbox_with_transport_delivery(
         *budget = budget.saturating_sub(line.chars().count());
     }
     Some(SurfacingOutcome {
-        text: render_block(&block_notes, &rows, &lanes, digest_line, header, compact),
+        text: render_block(&block_notes, &rows, &lanes, digest_line, compact, &polled_unacked),
         complete,
     })
 }
@@ -852,8 +831,8 @@ fn render_block(
     rows: &[QueuedPrompt],
     lanes: &[InboxLane],
     digest: Option<String>,
-    header: &str,
     compact: bool,
+    polled_unacked: &[i64],
 ) -> Option<String> {
     if notes.is_empty() && rows.is_empty() && digest.is_none() {
         return None;
@@ -863,14 +842,7 @@ fn render_block(
         out.push_str(note);
         out.push('\n');
     }
-    if !rows.is_empty() {
-        let rendered = render_rows(rows, lanes, header, compact);
-        out.push_str(
-            rendered
-                .strip_prefix("[incoming messages]\n")
-                .unwrap_or(&rendered),
-        );
-    }
+    render_rows(&mut out, rows, lanes, compact, polled_unacked);
     if let Some(digest) = digest {
         out.push('\n');
         out.push_str(&digest);
@@ -902,8 +874,7 @@ fn polled_unacked_note(ids: &[i64]) -> Option<String> {
         return None;
     }
     Some(format!(
-        "[not acknowledged] Message {} below is a one-time repeat: you read it with inbox_poll \
-         in an earlier turn and did not acknowledge it. Skip it if you already handled it.",
+        "[not acknowledged] Message {} is a one-time repeat from inbox_poll. Skip if handled.",
         id_list(ids)
     ))
 }
@@ -1158,9 +1129,7 @@ fn already_shown_note(ids: &[i64]) -> Option<String> {
         return None;
     }
     Some(format!(
-        "[already shown] Message {} named in this turn's prompt was already shown to you \
-         before this turn, by CAS or your own inbox_poll. This is a pointer or the harness's held \
-         copy of the same message, not a new one: act on it only if you have not already.",
+        "[already shown] Message {} was shown before this turn. Act only if still pending.",
         id_list(ids)
     ))
 }
@@ -1203,14 +1172,21 @@ pub(crate) fn wake_line_id(line: &str) -> Option<i64> {
 /// to acknowledge or reply is to name that id back.
 #[cfg(test)]
 pub(crate) fn render_surfaced(rows: &[QueuedPrompt]) -> String {
-    render_rows(rows, &[], TURN_START_HEADER, false)
+    render_block(&[], rows, &[], None, false, &[]).unwrap_or_default()
 }
 
-fn render_rows(rows: &[QueuedPrompt], lanes: &[InboxLane], header: &str, compact: bool) -> String {
-    let mut out = format!("[incoming messages]\n{header}\n");
+fn render_rows(
+    out: &mut String,
+    rows: &[QueuedPrompt],
+    lanes: &[InboxLane],
+    compact: bool,
+    polled_unacked: &[i64],
+) {
     for (index, row) in rows.iter().enumerate() {
         let label = lanes.get(index).copied().unwrap_or(InboxLane::Ordinary).label();
-        if compact && let Some(wake) = crate::state_snapshot::wake(row) {
+        if compact && !polled_unacked.contains(&row.id)
+            && let Some(wake) = crate::state_snapshot::wake(row)
+        {
             out.push_str(&wake);
             out.push('\n');
             continue;
@@ -1227,7 +1203,6 @@ fn render_rows(rows: &[QueuedPrompt], lanes: &[InboxLane], header: &str, compact
             row.prompt.trim()
         ));
     }
-    out
 }
 
 #[cfg(test)]
@@ -1265,11 +1240,18 @@ mod tests {
     /// that cannot identify the message cannot ack or reply to it.
     #[test]
     fn rendering_names_sender_and_message_id() {
-        let rendered = render_surfaced(&[row(7640, "supervisor", "start cas-7a01")]);
-        assert!(rendered.contains("supervisor"), "{rendered}");
-        assert!(rendered.contains("7640"), "{rendered}");
-
-        assert!(rendered.contains("start cas-7a01"), "{rendered}");
+        let rendered = render_surfaced(&[
+            row(7640, "supervisor", "start cas-7a01"),
+            row(7641, "peer", "first line\nsecond line"),
+        ]);
+        let (heading, bodies) = rendered.split_once("\n\n").unwrap();
+        assert!(heading.chars().count() <= 80, "{heading}");
+        assert_eq!(heading.lines().count(), 1, "{heading}");
+        assert_eq!(bodies.lines().filter(|line| line.starts_with("--- from ")).count(), 2, "{bodies}");
+        assert!(bodies.starts_with("--- from supervisor (message 7640) ---"), "{bodies}");
+        assert!(bodies.contains("--- from peer (message 7641) ---"), "{bodies}");
+        assert!(bodies.contains("\nstart cas-7a01\n"), "{bodies}");
+        assert!(bodies.ends_with("\nfirst line\nsecond line\n"), "{bodies}");
     }
 
     /// cas-7f81: the hook surface renders the same operator header the MCP

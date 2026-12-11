@@ -8637,12 +8637,17 @@ async fn inbox_poll_uses_registered_identity_and_session_and_claims_processed_un
         .await
         .expect("registered inbox poll");
     let text = get_text(&first);
-    assert!(text.contains("for registered-worker"), "{text}");
     assert!(text.contains("processed but unacked"), "{text}");
     assert!(text.contains("legacy message"), "{text}");
     assert!(!text.contains("wrong session"), "{text}");
-    // pin: the poll states its claim and the once-more resurfacing of unacked rows (cas-6ccb)
-    assert!(text.contains("shown once more at your next turn"), "{text}");
+    assert_eq!(
+        queue
+            .recipient_receipt(processed, "registered-worker")
+            .unwrap(),
+        Some(cas_store::SurfacingSource::InboxPoll)
+    );
+    let report = queue.message_delivery_report(processed).unwrap().unwrap();
+    assert!(report.confirmed_at.is_none(), "{report:?}");
 
     let second = env
         .service
@@ -9018,10 +9023,10 @@ async fn inbox_poll_sessionless_registered_agent_only_reads_legacy_rows() {
     let env = FactoryTestEnv::with_agent_id("sessionless-worker-id");
     env.register_worker_with_id("sessionless-worker-id", "sessionless-worker", None);
     let queue = env.prompt_queue();
-    queue
+    let legacy = queue
         .enqueue("supervisor", "sessionless-worker", "legacy visible")
         .unwrap();
-    queue
+    let scoped = queue
         .enqueue_with_session(
             "supervisor",
             "sessionless-worker",
@@ -9036,9 +9041,20 @@ async fn inbox_poll_sessionless_registered_agent_only_reads_legacy_rows() {
         .await
         .expect("sessionless registered inbox poll");
     let text = get_text(&result);
-    assert!(text.contains("for sessionless-worker"), "{text}");
     assert!(text.contains("legacy visible"), "{text}");
     assert!(!text.contains("session hidden"), "{text}");
+    assert_eq!(
+        queue
+            .recipient_receipt(legacy, "sessionless-worker")
+            .unwrap(),
+        Some(cas_store::SurfacingSource::InboxPoll)
+    );
+    assert_eq!(
+        queue
+            .recipient_receipt(scoped, "sessionless-worker")
+            .unwrap(),
+        None
+    );
 }
 
 #[tokio::test]

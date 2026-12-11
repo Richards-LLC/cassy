@@ -91,10 +91,9 @@ jobs:
       || !startsWith(github.head_ref, 'release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # actions: write dispatches and cancels the Mac slot probe (mac-route).
     permissions:
       contents: read
-      actions: write
+      actions: read
     outputs:
       comparison-base: ${{ steps.classify-diff.outputs.comparison-base }}
       class: ${{ steps.classify-diff.outputs.class }}
@@ -116,7 +115,6 @@ jobs:
       reuse-source: ${{ steps.tree-dedupe.outputs.reuse-source }}
       journeys-prior-url: ${{ steps.tree-dedupe.outputs.journeys-prior-url }}
       receipt-head: ${{ steps.tree-dedupe.outputs.receipt-head }}
-      mac-runner: ${{ steps.mac-route.outputs.mac-runner }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -196,33 +194,6 @@ jobs:
           QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           MAIN_BASELINE: ${{ steps.classify-diff.outputs.main-baseline }}
         run: scripts/check-ci-merge-queue-validation.sh
-
-      # cas-e870: the Commander journeys run on prowl's
-      # cas-mac-runner slots only when one starts a probe run within 60 s.
-      # The routing script comes from the base revision, not the checkout: a PR
-      # head may predate it or rewrite it. Absent at the base, the lanes run hosted.
-      # cas-4d76: with macOS Check gone, only a run that walks journeys probes.
-      - id: mac-route
-        if: >-
-          vars.CASSY_MAC_RUNNERS == 'enabled'
-          && steps.classify-diff.outputs.class != 'docs-only'
-          && steps.classify-diff.outputs.journeys-check-needed == 'true'
-          && steps.tree-dedupe.outputs.run-fast-validation == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-          REF_NAME: ${{ github.ref_name }}
-          ROUTE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-        run: |
-          route="$RUNNER_TEMP/mac-ci-route.sh"
-          if git show "$ROUTE_BASE_SHA:scripts/mac-ci-route.sh" > "$route"; then
-            bash "$route"
-          else
-            echo 'mac-runner=false' >> "$GITHUB_OUTPUT"
-            echo "::notice::scripts/mac-ci-route.sh is absent at $ROUTE_BASE_SHA; the lanes run hosted"
-          fi
 
   docs-lint:
     name: Docs Lint
@@ -1018,11 +989,9 @@ jobs:
       contents: read
       issues: read
       actions: read
-    runs-on: ${{ needs.ci-diff.outputs.mac-runner == 'true' && fromJSON('["self-hosted","macOS","ARM64","cas-mac-runner"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     concurrency:
-      group: >-
-        ${{ needs.ci-diff.outputs.mac-runner == 'true' && 'mac-journeys'
-        || format('hosted-journeys-{0}-{1}', github.run_id, matrix.shard) }}
+      group: ${{ format('hosted-journeys-{0}-{1}', github.run_id, matrix.shard) }}
       queue: max
     # Host memory admission may wait 15 minutes and the run keeps its own 15,
     # inside the merge queue's 30-minute check window.

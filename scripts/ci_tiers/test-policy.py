@@ -285,11 +285,9 @@ class PolicyTests(unittest.TestCase):
         summary = self.root / 'summary.md'
         result = self.run_body(refuse['run'], {'GITHUB_STEP_SUMMARY': str(summary)})
         self.assertEqual((result.returncode, bool(summary.read_text().strip())), (1, True))
-        # A pull request never routes the heavy slot or a Mac runner, fork or not: ci-diff's route steps skip it.
         pr = {'github.event_name': 'pull_request', 'github.ref': 'refs/pull/1/merge', 'github.event.repository.default_branch': 'main',
-              'vars.CASSY_MAC_RUNNERS': 'enabled', 'steps.classify-diff.outputs.class': 'rust-touched',
-              'steps.classify-diff.outputs.journeys-check-needed': 'true'}
-        for step_id in ('route', 'tree-dedupe', 'mac-route'):
+              'steps.classify-diff.outputs.class': 'rust-touched', 'steps.classify-diff.outputs.journeys-check-needed': 'true'}
+        for step_id in ('route', 'tree-dedupe'):
             step = next(s for s in jobs['ci-diff']['steps'] if s.get('id') == step_id)
             self.assertFalse(self.gh_expr(step['if'], pr), step_id)
 
@@ -1636,6 +1634,12 @@ done
                 # A probe that never started is cancelled so it cannot hold the runner later.
                 self.assertEqual('actions/runs/42/cancel' in calls, expected == 'hosted' and not dispatch_fails)
 
+    def test_commander_journeys_run_only_on_hosted_runners_cas_9a68(self):
+        """Mac slots failed 57 of 230 journey shard jobs (24.8%); hosted failed 0 of 14."""
+        jobs = self.ci()['jobs']
+        self.assertEqual(jobs['fast-validation-journeys']['runs-on'], 'ubuntu-latest')
+        self.assertNotIn('mac-runner', jobs['ci-diff']['outputs'])
+
     def test_mac_release_build_never_waits_in_the_journeys_group_cas_3167(self):
         journeys = self.ci()['jobs']['fast-validation-journeys']
         release = policy.load(self.root / '.github/workflows/release-prebuild.yml')['jobs']['build-macos']
@@ -1643,9 +1647,8 @@ done
 
         shards = journeys['strategy']['matrix']['shard']
         journey_groups = {
-            self.gh_value(journeys['concurrency']['group'],
-                          {'needs.ci-diff.outputs.mac-runner': local, 'matrix.shard': shard, 'github.run_id': 47511646935})
-            for local in ('true', 'false') for shard in shards}
+            self.gh_value(journeys['concurrency']['group'], {'matrix.shard': shard, 'github.run_id': 47511646935})
+            for shard in shards}
 
         def release_group(event, platform, mode, run_id):
             return self.gh_value(release['concurrency']['group'],
@@ -1691,33 +1694,6 @@ done
                                                            BEFORE=before, GITHUB_SHA=after))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output.read_text(), expected)
-
-    def test_mac_route_runs_the_base_revision_script_whatever_the_pr_head_holds_cas_4bfa(self):
-        step = next(s for s in self.ci()['jobs']['ci-diff']['steps'] if s.get('id') == 'mac-route')
-        repo = self.root / 'repo'; repo.mkdir()
-        def git(*args):
-            return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
-                                  check=True, capture_output=True, text=True).stdout.strip()
-        script = repo / 'scripts/mac-ci-route.sh'
-        git('init', '-q'); (repo / 'README').write_text('x')
-        git('add', '.'); git('commit', '-qm', 'older head: no script'); older = git('rev-parse', 'HEAD')
-        script.parent.mkdir(); shutil.copyfile(policy.ROOT / 'scripts/mac-ci-route.sh', script)
-        git('add', '.'); git('commit', '-qm', 'base: the script'); base = git('rev-parse', 'HEAD')
-        git('checkout', '-q', older)
-        script.parent.mkdir(exist_ok=True)
-        script.write_text('#!/bin/bash\necho mac-runner=true >> "$GITHUB_OUTPUT"\n')
-        git('add', '.'); git('commit', '-qm', 'head rewrites the script'); rewritten = git('rev-parse', 'HEAD')
-        for name, head, route_base, expected in [('older head lacks the script', older, base, 'false'),
-                                                  ('head rewrites the script', rewritten, base, 'false'),
-                                                  ('base lacks the script', older, older, 'false')]:
-            with self.subTest(name):
-                git('checkout', '-q', head)
-                output = self.root / 'route.output'; output.write_text('')
-                result = self.run_body(step['run'], dict(
-                    RUNNER_TEMP=str(self.root), GITHUB_OUTPUT=str(output), ROUTE_BASE_SHA=route_base,
-                    REPO='Richards-LLC/cassy', EVENT_NAME='pull_request', REF='refs/pull/1/merge', REF_NAME='1/merge'), cwd=repo)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(output.read_text().splitlines(), [f'mac-runner={expected}'])
 
 
 if __name__ == '__main__': unittest.main(verbosity=2)

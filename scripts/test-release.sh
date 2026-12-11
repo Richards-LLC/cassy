@@ -528,9 +528,19 @@ git -C "$tmp/posted-draft" commit --quiet -m 'draft the base release notes'
 git -C "$tmp/posted-draft" push --quiet origin main
 sed -i 's/{{LINUX_SHA256}}/0123456789abcdef/; s/{{VERSION}}/9.99.0/g' "$tmp/posted-draft/$posted"
 cp "$tmp/posted-draft/$posted" "$tmp/posted-draft.posted"
+printf 'edited by hand\n' >"$tmp/posted-draft/app.txt"
+status=0
+run "$tmp/posted-draft" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/posted-draft-dirty.log" 2>&1 || status=$?
+git -C "$tmp/posted-draft" checkout --quiet -- app.txt
+check '[[ "$status" != 0 ]] && grep -Fq "the worktree has uncommitted changes" "$tmp/posted-draft-dirty.log" && ! git -C "$tmp/posted-draft" show-ref --verify --quiet refs/heads/release/v9.99.9' 'a modified file that is not a release notes draft still refuses the cut'
 status=0
 run "$tmp/posted-draft" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/posted-draft.log" 2>&1 || status=$?
 check '[[ "$status" == 0 ]] && git -C "$tmp/posted-draft" show "release/v9.99.9:$posted" | cmp -s - "$tmp/posted-draft.posted" && [[ -z "$(git -C "$tmp/posted-draft" status --porcelain)" ]]' 'a filled, posted draft left modified in the checkout rides the next release commit and leaves the checkout clean'
+printf 'merged after the posted cut\n' >"$tmp/posted-draft/app.txt"
+git -C "$tmp/posted-draft" commit --quiet -am 'main moves on'
+git -C "$tmp/posted-draft" push --quiet origin main
+run "$tmp/posted-draft" --version 9.99.9 --notes "$tmp/notes.md" >"$tmp/posted-draft-rebuild.log" 2>&1 || { cat "$tmp/posted-draft-rebuild.log"; exit 1; }
+check '[[ "$(git -C "$tmp/posted-draft" rev-parse release/v9.99.9^)" == "$(git -C "$tmp/posted-draft" rev-parse main)" ]] && git -C "$tmp/posted-draft" show "release/v9.99.9:$posted" | cmp -s - "$tmp/posted-draft.posted"' 'rebuilding the release on a newer main keeps the posted draft'
 git -C "$tmp/posted-draft-origin.git" update-ref refs/heads/main refs/heads/release/v9.99.9
 git -C "$tmp/posted-draft" pull --quiet --ff-only >"$tmp/posted-draft-pull.log" 2>&1 || { cat "$tmp/posted-draft-pull.log"; exit 1; }
 check 'cmp -s "$tmp/posted-draft.posted" "$tmp/posted-draft/$posted"' 'the merged release lands the posted draft on main'

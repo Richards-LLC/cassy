@@ -653,6 +653,9 @@ recover_prepared_inputs() {
     if ! git diff --quiet "$base" "$tip" -- .claude/CODEMAP.md && git cat-file -e "$tip:.claude/CODEMAP.md" 2>/dev/null; then
         git show "$tip:.claude/CODEMAP.md" >.claude/CODEMAP.md
     fi
+    while IFS= read -r -d '' file; do
+        git show "$tip:$file" >"$file"
+    done < <(git diff --no-renames --name-only -z --diff-filter=M "$base" "$tip" -- "$posted_drafts")
     if [[ -z "$notes_file" ]]; then
         mapfile -t drafts < <(git diff --no-renames --name-only --diff-filter=A "$base" "$tip" -- 'docs/release-notes/*-v*-slack.md')
         if ((${#drafts[@]} == 1)); then

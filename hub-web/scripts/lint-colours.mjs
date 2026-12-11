@@ -43,6 +43,8 @@ export const TOKEN_EXCEPTIONS = [
 export const FIXED_USES = [
   { file: 'accounts-panel.css', tokens: ['--state-warn', '--tint-warn', '--crit-bg'], reason: 'status: a profile that needs cleanup is warned, and Remove is critical' },
   { file: 'composer-uploads.css', tokens: ['--state-crit'], reason: 'status: a failed upload is critical' },
+  { file: 'inbox/inbox-view.css', tokens: ['--warn-text', '--state-ok', '--crit-bg'], reason: 'status: pending, enrolled and refused inbox devices' },
+  { file: 'launch-session.css', tokens: ['--state-ok', '--state-warn'], reason: 'status: machine readiness and launch warnings' },
   { file: 'quality-panel.css', tokens: ['--state-ok', '--state-warn', '--state-crit'], reason: 'status: a rubric trend and a severity are better, warning or worse' },
   { file: 'rich-content.css', tokens: ['--state-ok', '--crit-bg'], reason: 'status: an added diff line is ok and a removed one critical' },
   { file: 'styles.css', tokens: ['--state-ok', '--state-warn', '--state-crit', '--state-idle', '--tint-warn', '--tint-crit', '--warn-text', '--crit-bg'], reason: 'status: ok, warning, critical and idle dots, flags, banners and chips' },

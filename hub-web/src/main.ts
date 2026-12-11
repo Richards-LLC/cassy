@@ -3827,6 +3827,7 @@ function bindSpeechComposer(): void {
     root.ondrop = event => { if (event.dataTransfer?.files.length) { event.preventDefault(); accept([...event.dataTransfer.files]); } };
   }
   composer.oninput = () => {
+    if (composer.value.startsWith("/")) bindSlashCommands(composer);
     messageDraft = composer.value;
     // Clearing the composer abandons the edit: the next send is a new message.
     if (!composer.value.trim()) editingRefused = undefined;
@@ -3855,7 +3856,7 @@ function bindSpeechComposer(): void {
   mic.onclick = () => speechController?.toggle();
   const emojiTrigger = document.querySelector<HTMLButtonElement>("#message-emoji");
   if (emojiTrigger) bindEmojiComposer(composer, emojiTrigger);
-  bindSlashCommands(composer);
+  if (composer.value.startsWith("/") || (uploadThread && supervisorCommands.get(uploadThread)?.intent)) bindSlashCommands(composer);
   bindComposerHistory(composer, thread => conversationHistories.get(thread));
   syncSpeechComposer();
   if (speechDetectionStarted) return;
@@ -5076,13 +5077,12 @@ function render(captureDraft = true, stoppedSelection = false): void {
   for (const prior of [priorPalette, priorPairDialog]) if (prior?.open) closeModal(prior, { restoreFocus: false });
   app.innerHTML = `
     ${browserNotice ? `<p class="browser-unsupported" role="alert">${escapeHtml(browserNotice)}</p>` : ""}
-    <div id="conversation-shell-anchor" hidden></div>
     ${commandPaletteOpen ? currentCommandPaletteMarkup() : ""}
     ${pairDialogWasOpen ? pairDialogMarkup() : ""}`;
   // Only what the conversation shell shows is built (cas-0546): the thread's
   // grid, the composer, the session's status and its own attention.
   const regions = selectedSession ? conversationRegions(preservedGrid, selectedThreadKey, supervisor) : {};
-  app.querySelector("#conversation-shell-anchor")!.replaceWith(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
+  app.append(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
   if (preservedAttention) document.querySelector<HTMLElement>("#attention-panel")?.replaceWith(preservedAttention);
   // A toast raised before the shell changed (a conversation opening while
   // "connected" is up) follows the new layout rather than covering a heading.
@@ -5094,11 +5094,11 @@ function render(captureDraft = true, stoppedSelection = false): void {
   if (threadControl && !composerWasFocused) landFocus([() => threadControl], { keep: true, waitMs: 500 });
   lastShellSignature = signature;
   lastPairingView = pairingView;
-  bindEvents();
-  if (!document.getElementById("message-text")) {
-    slashCommands?.palette.dispose();
+  if (slashCommands && !slashCommands.input.isConnected) {
+    slashCommands.palette.dispose();
     slashCommands = undefined;
   }
+  bindEvents();
   if (commandPaletteOpen) {
     const palette = document.querySelector<HTMLDialogElement>("#command-palette");
     // A rebuilt palette keeps its opener; a first open brings the one openCommandPalette recorded.

@@ -1,0 +1,4 @@
+title: A cached day heading can mark progress toward the next Commander history page
+tasks: [cas-b357]
+journeys: [HUB-J23]
+invariants: [HUB-J23-GOAL]

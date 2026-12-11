@@ -741,7 +741,7 @@ pub fn github_merge_refusal(cas_root: &Path, cwd: &Path, command: &str) -> Optio
     let ci = merges.iter().find_map(|merge| pr_ci_refusal(cwd, merge));
     let hold = merges.iter().find_map(|merge| verifier_hold_warning(cas_root, cwd, merge));
     let ci = match (ci, hold) {
-        (Some(ci), Some(hold)) => Some(format!("{ci}\n\n{hold}")),
+        (Some(ci), Some(hold)) => Some(format!("{hold} {ci}")),
         (ci, hold) => ci.or(hold),
     };
     // The CI refusal only warns, so a production refusal travels with it, not behind it.
@@ -1198,7 +1198,7 @@ mod tests {
         let gh = dir.path().join("gh");
         crate::test_paths::warm_stub(
             &gh,
-            &format!("#!/bin/sh\nprintf '{{\"headRefName\":\"factory/w-%s\",\"headRefOid\":\"{head}\",\"statusCheckRollup\":[]}}' \"$3\"\n"),
+            &format!("#!/bin/sh\ncase \"$3\" in 72) checks='[{{\"name\":\"build\",\"status\":\"IN_PROGRESS\"}}]';; *) checks='[]';; esac\nprintf '{{\"headRefName\":\"factory/w-%s\",\"headRefOid\":\"{head}\",\"statusCheckRollup\":%s}}' \"$3\" \"$checks\"\n"),
         );
         env.set(GH_BIN_ENV, &gh);
         let tasks = crate::store::open_task_store(&root).unwrap();
@@ -1248,8 +1248,10 @@ mod tests {
             match expected {
                 Some(state) => {
                     let warning = warning.unwrap_or_else(|| panic!("{state}: no warning"));
-                    for part in [task.id.as_str(), dispatch.id.as_str(), state, head.as_str()] {
-                        assert!(warning.contains(part), "{state}: {part} missing from {warning}");
+                    let heading = warning.lines().find(|line| !line.trim().is_empty()).unwrap();
+                    let ci = (pr == 72).then_some("PR_CI_PENDING");
+                    for part in [task.id.as_str(), dispatch.id.as_str(), state, head.as_str()].into_iter().chain(ci) {
+                        assert!(heading.contains(part), "{state}: {part} missing from {heading}");
                     }
                 }
                 None => assert_eq!(warning, None, "approved verdict"),

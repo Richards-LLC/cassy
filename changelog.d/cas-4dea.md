@@ -1,0 +1,3 @@
+### Fixed — Production QA
+
+- **A walked candidate behind main records when main's missing commits render nothing** — Was: `batch_receipt` and `cas qa ledger check` refused a complete, green production walk with `PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED` as soon as main gained any commit the walked branch lacked, even CI scripts or daemon code, so the branch had to be re-merged and the whole walk repeated. Now: the receipt is recorded for the candidate as walked and names the base it was carried to and how many paths changed since the walked base; a missing main commit that changes a rendered path or the committed bundle still refuses and names the drifted paths.

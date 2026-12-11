@@ -73,7 +73,7 @@ impl FactoryDaemon {
         let mut any_new = false;
         loop {
             match self.gui_listener.accept() {
-                Ok((stream, _addr)) => {
+                Ok((mut stream, _addr)) => {
                     if stream.set_nonblocking(true).is_err() {
                         continue;
                     }
@@ -99,24 +99,28 @@ impl FactoryDaemon {
                         None => continue,
                     };
 
-                    let mut client = GuiConnection {
-                        stream,
-                        read_buf: Vec::with_capacity(4096),
-                        write_buf: VecDeque::with_capacity(8192),
-                        pane_sizes: HashMap::new(),
-                    };
-
                     // Blocking write for the initial Welcome
-                    let _ = client.stream.set_nonblocking(false);
-                    if let Err(error) = client.stream.write_all(&frame) {
+                    let _ = stream.set_nonblocking(false);
+                    if let Err(error) = stream.write_all(&frame) {
                         // A one-shot sender may already have closed. Its inbound
                         // frames still belong to process_gui_client_input.
                         tracing::debug!(client_id, %error, "GUI welcome write failed; draining input");
                     }
-                    let _ = client.stream.set_nonblocking(true);
+                    let _ = stream.set_nonblocking(true);
+                    let Ok(stream) = tokio::io::unix::AsyncFd::with_interest(
+                        stream,
+                        tokio::io::Interest::READABLE,
+                    ) else {
+                        continue;
+                    };
 
                     tracing::info!("GUI client {} connected", client_id);
-                    self.gui_clients.insert(client_id, client);
+                    self.gui_clients.insert(client_id, GuiConnection {
+                        stream,
+                        read_buf: Vec::with_capacity(4096),
+                        write_buf: VecDeque::with_capacity(8192),
+                        pane_sizes: HashMap::new(),
+                    });
                     any_new = true;
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
@@ -138,7 +142,7 @@ impl FactoryDaemon {
                 // Read available bytes
                 let mut buf = [0u8; 4096];
                 loop {
-                    match client.stream.read(&mut buf) {
+                    match client.stream.get_mut().read(&mut buf) {
                         Ok(0) => {
                             disconnected.push(client_id);
                             break;
@@ -217,7 +221,7 @@ impl FactoryDaemon {
             }
             let (front, back) = client.write_buf.as_slices();
             let chunk = if !front.is_empty() { front } else { back };
-            match client.stream.write(chunk) {
+            match client.stream.get_mut().write(chunk) {
                 Ok(0) => client.write_buf.clear(),
                 Ok(n) => {
                     client.write_buf.drain(..n);
@@ -895,7 +899,8 @@ mod verifier_tests {
         let (stream, _peer) = UnixStream::pair().unwrap();
         stream.set_nonblocking(true).unwrap();
         daemon.gui_clients.insert(7, GuiConnection {
-            stream, read_buf: Vec::new(), write_buf: VecDeque::new(), pane_sizes: HashMap::new(),
+            stream: tokio::io::unix::AsyncFd::with_interest(stream, tokio::io::Interest::READABLE).unwrap(),
+            read_buf: Vec::new(), write_buf: VecDeque::new(), pane_sizes: HashMap::new(),
         });
         use cas_store::{AgentStore, TaskStore};
         let mut owner = cas_types::Agent::new_with_role(

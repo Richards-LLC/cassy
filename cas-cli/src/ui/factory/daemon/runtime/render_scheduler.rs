@@ -196,8 +196,7 @@ impl RenderScheduler {
     }
 
     /// Whether any cause is waiting for a frame.
-    #[cfg(test)]
-    fn pending(&self) -> bool {
+    pub(super) fn pending(&self) -> bool {
         self.input || self.layout || self.animation || self.focused || self.unfocused
     }
 

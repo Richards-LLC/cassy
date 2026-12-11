@@ -1,11 +1,15 @@
 use crate::mcp::tools::core::task::lifecycle::supervisor_push::route_held_no_delivery_close;
 use crate::ui::factory::daemon::imports::*;
+use std::future::poll_fn;
+use std::task::Poll;
 
 /// The daemon's refresh tick: reminders and GitHub watcher results are
 /// handled at this cadence.
 pub(super) const DAEMON_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 /// How often the loop runs while an urgent inject is settling (cas-786a6).
 const URGENT_INJECT_POLL_MS: u64 = 25;
+/// Periodic control work with attached viewers and no terminal activity.
+const ATTACHED_IDLE_POLL_MS: u64 = 80;
 /// Cleanup gets the same grace as the director shutdown drain, never forever.
 const WORKER_CLEANUP_EXIT_BUDGET: Duration = Duration::from_secs(10);
 
@@ -4985,6 +4989,8 @@ impl FactoryDaemon {
             Arc::clone(&self.shutdown),
         );
 
+        let mut pending_relay = None;
+        let mut relay_open = self.cloud_handle.is_some();
         while !self.shutdown.load(Ordering::Relaxed) {
             // GH #1165: every store wait left on this thread (SQLite busy
             // handler and retries, the connection mutex, the task-sync flock)
@@ -5057,7 +5063,7 @@ impl FactoryDaemon {
 
             // Process relay events from cloud (remote terminal attach/input/detach)
             loop_progress.enter(super::loop_watchdog::LoopPhase::Relay);
-            self.process_relay_events().await;
+            self.process_relay_events(pending_relay.take()).await;
 
             // cas-1a4d: retry non-urgent PTY injects only after every attached
             // client surface had a chance to submit or clear its composer.
@@ -5673,21 +5679,23 @@ impl FactoryDaemon {
             loop_progress.enter(super::loop_watchdog::LoopPhase::Idle);
             drop(pass_store_budget);
 
-            // Adaptive sleep: ~120fps when active, ~60fps idle with clients,
-            // ~2fps headless (no clients, no GUI) to minimize CPU usage.
-            let has_any_client = !self.clients.is_empty()
+            let has_render_client = !self.clients.is_empty() || self.has_relay_clients();
+            let has_any_client = has_render_client
                 || !self.gui_clients.is_empty()
-                || !self.ws_clients.is_empty()
-                || self.has_relay_clients();
+                || !self.ws_clients.is_empty();
             self.app.viewers_attached = has_any_client;
-            let sleep_ms = if had_output && has_any_client {
+            let sleep_ms = if !has_any_client {
+                500 // Headless: no rendering needed
+            } else if had_output {
                 4
-            } else if spawning && has_any_client {
-                100 // Spinner updates every 100ms
-            } else if has_any_client {
+            } else if input_activity || gui_activity || ws_activity {
+                8
+            } else if spawning || self.spawn_task.is_some() || !self.pending_spawns.is_empty() {
+                16 // Poll for provisioning completion; frames still obey the spinner cap.
+            } else if resize_pending || (has_render_client && render_scheduler.pending()) {
                 8
             } else {
-                500 // Headless: no rendering needed, sleep longer
+                ATTACHED_IDLE_POLL_MS
             };
             // cas-786a6: a settling urgent inject is advanced promptly; its
             // readiness is judged once per pass.
@@ -5697,17 +5705,50 @@ impl FactoryDaemon {
                 sleep_ms
             };
             let sleep_dur = Duration::from_millis(sleep_ms);
-            if let Some(ref mut notify) = self.notify_rx {
-                tokio::select! {
-                    result = notify.recv() => {
-                        if result.is_ok() {
-                            prompt_notified = true;
-                        }
+            let wait_for_io = has_any_client && sleep_ms > 8;
+            let notify = &mut self.notify_rx;
+            let cloud = self.cloud_handle.as_ref();
+            let local = self.clients.values().map(|client| &client.stream)
+                .chain(self.gui_clients.values().map(|client| &client.stream));
+            let ws_clients = &mut self.ws_clients;
+            let mux = &mut self.app.mux;
+            tokio::select! {
+                biased;
+                result = async { notify.as_mut().expect("notification enabled").recv().await },
+                    if notify.is_some() =>
+                {
+                    if result.is_ok() {
+                        prompt_notified = true;
                     }
-                    _ = tokio::time::sleep(sleep_dur) => {}
                 }
-            } else {
-                tokio::time::sleep(sleep_dur).await;
+                event = async { cloud.expect("relay enabled").recv_relay().await },
+                    if relay_open && wait_for_io =>
+                {
+                    relay_open = event.is_some();
+                    pending_relay = event;
+                }
+                // Peek only while backed off. Live traffic retains its short
+                // coalescing sleeps, and the regular input/PTY pass owns drains.
+                _ = poll_fn(|cx| {
+                    if local.clone().any(|stream| {
+                        if let Poll::Ready(Ok(mut ready)) = stream.poll_read_ready(cx) {
+                            ready.clear_ready();
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                        || ws_clients.values_mut().any(|client| {
+                            std::pin::Pin::new(&mut client.stream).poll_peek(cx).is_ready()
+                        })
+                        || mux.panes_mut().any(|pane| pane.poll_pty_ready(cx).is_ready())
+                    {
+                        Poll::Ready(())
+                    } else {
+                        Poll::Pending
+                    }
+                }), if wait_for_io => {}
+                _ = tokio::time::sleep(sleep_dur) => {}
             }
         }
         crate::ui::factory::record_daemon_lifecycle(
@@ -5986,8 +6027,8 @@ impl FactoryDaemon {
         // Send leave alternate screen to all clients
         let cleanup = b"\x1b[?25h\x1b[?1049l";
         for client in self.clients.values_mut() {
-            let _ = client.stream.write_all(cleanup);
-            let _ = client.stream.write_all(shutdown_report.as_bytes());
+            let _ = client.stream.get_mut().write_all(cleanup);
+            let _ = client.stream.get_mut().write_all(shutdown_report.as_bytes());
         }
 
         Ok(())

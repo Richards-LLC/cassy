@@ -11,7 +11,7 @@ impl FactoryDaemon {
                 // failed output write. Read its queued bytes before retiring
                 // the socket, so that race still preserves intentional detach.
                 let mut buf = [0u8; 4096];
-                while let Ok(n) = client.stream.read(&mut buf) {
+                while let Ok(n) = client.stream.get_mut().read(&mut buf) {
                     if n == 0 { break; }
                     client.input_buf.extend_from_slice(&buf[..n]);
                 }
@@ -59,7 +59,7 @@ impl FactoryDaemon {
                 continue;
             }
 
-            match client.stream.write(chunk) {
+            match client.stream.get_mut().write(chunk) {
                 Ok(0) => {
                     disconnected.push(*id);
                 }
@@ -91,7 +91,7 @@ impl FactoryDaemon {
                 continue;
             }
 
-            match client.stream.write(chunk) {
+            match client.stream.get_mut().write(chunk) {
                 Ok(0) => {
                     disconnected.push(*id);
                 }

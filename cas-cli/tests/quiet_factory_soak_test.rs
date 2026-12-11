@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -16,12 +17,16 @@ use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use cas::factory_daemon_health::{DaemonLoopStatus, read_status};
 use cas::footprint_budget::idle;
 use cas::hub::{AuthStore, HubRuntimePaths, MachineIdentityStore, PairingExchange, PublicJwk, Scope};
-use cas::ui::factory::{SessionEndOutcome, SessionManager, create_metadata};
+use cas::ui::factory::{
+    ClientMessage, DaemonMessage, SessionEndOutcome, SessionManager, SessionMetadata, create_metadata,
+};
 use notify::Watcher;
 use p256::ecdsa::signature::Signer;
 use sha2::{Digest, Sha256};
+use tokio_tungstenite::tungstenite::{self, Message, WebSocket};
 
 const WARM_UP: Duration = Duration::from_secs(30);
 const WINDOW: Duration = Duration::from_secs(120);
@@ -359,6 +364,59 @@ fn top<K: std::fmt::Debug, V: Ord + Copy + std::fmt::Display>(items: impl IntoIt
     items.iter().take(20).map(|(key, value)| format!("    {value:>6}  {key:?}\n")).collect()
 }
 
+fn commander_ping(client: &mut WebSocket<TcpStream>) -> Duration {
+    let started = Instant::now();
+    let ping = serde_json::to_vec(&ClientMessage::Ping).unwrap();
+    client.send(Message::Binary(ping.into())).unwrap();
+    loop {
+        assert!(started.elapsed() < Duration::from_secs(3), "Commander Pong was never delivered");
+        if let Message::Binary(bytes) = client.read().unwrap()
+            && matches!(serde_json::from_slice(&bytes), Ok(DaemonMessage::Pong))
+        {
+            return started.elapsed();
+        }
+    }
+}
+
+fn check_attached_commander(cas_dir: &Path, ws_port: u16) {
+    let socket = TcpStream::connect(("127.0.0.1", ws_port)).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    socket.set_nodelay(true).unwrap();
+    let (mut commander, _) = tungstenite::client(format!("ws://127.0.0.1:{ws_port}"), socket).unwrap();
+
+    let snapshot = |after: Option<&DaemonLoopStatus>| {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(status) = read_status(cas_dir, LIVE)
+                && status.commander_clients == Some(1)
+                && after.is_none_or(|before| status.written_at > before.written_at)
+            {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "loop.json never reported the attached Commander");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let before = snapshot(None);
+    let after = snapshot(Some(&before));
+    let quiet_seconds = (after.written_at - before.written_at).as_seconds_f64();
+    assert!(after.passes > before.passes, "daemon made no progress with Commander attached");
+    let rate = (after.passes - before.passes) as f64 / quiet_seconds;
+    eprintln!("Attached Commander quiet cadence measured {rate:.2} passes/s");
+    assert!(rate <= 20.0, "attached Commander caused {rate:.2} quiet passes/s");
+
+    commander_ping(&mut commander);
+    let mut round_trips: Vec<_> = (0..10).map(|_| {
+        // Let the loop settle between requests so the next input arrives idle.
+        std::thread::sleep(Duration::from_millis(20));
+        commander_ping(&mut commander)
+    }).collect();
+    round_trips.sort_unstable();
+    eprintln!("Commander Ping round trips in idle daemon: {round_trips:?}");
+    assert!(round_trips[round_trips.len() / 2] < Duration::from_millis(40),
+        "Commander input waited for the quiet timer: {round_trips:?}");
+}
+
 /// An idle factory with a Commander attached costs almost nothing per
 /// minute: no process storms, no file churn, no GitHub calls, little CPU.
 #[test]
@@ -454,11 +512,18 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     );
     let daemon_pid = owned.0[1].id();
     let deadline = Instant::now() + Duration::from_secs(90);
-    while !home.join(format!(".cas/sessions/{LIVE}.json")).is_file() {
+    let session_path = home.join(format!(".cas/sessions/{LIVE}.json"));
+    let ws_port = loop {
+        if let Ok(bytes) = fs::read(&session_path)
+            && let Ok(metadata) = serde_json::from_slice::<SessionMetadata>(&bytes)
+            && let Some(port) = metadata.ws_port
+        {
+            break port;
+        }
         assert!(owned.0[1].try_wait().unwrap().is_none(), "daemon exited during startup\n{}", logs());
-        assert!(Instant::now() < deadline, "daemon never registered its session\n{}", logs());
+        assert!(Instant::now() < deadline, "daemon never published its WebSocket port\n{}", logs());
         std::thread::sleep(Duration::from_millis(200));
-    }
+    };
     // Proofs dated inside the hub's start second are refused by design.
     std::thread::sleep(Duration::from_secs(2));
 
@@ -483,7 +548,9 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
         })
     };
 
-    std::thread::sleep(WARM_UP);
+    let warm_up = Instant::now();
+    check_attached_commander(&alpha.join(".cas"), ws_port);
+    std::thread::sleep(WARM_UP.saturating_sub(warm_up.elapsed()));
     let (spawn_from, gh_from) = (len(&spawn_log), len(&gh_log));
     let cpu_before = tree_cpu(&[hub_pid, daemon_pid]);
     let databases: Vec<PathBuf> = projects.iter().map(|project| project.join(".cas/cas.db")).chain([home.join(".cas/cas.db")]).collect();

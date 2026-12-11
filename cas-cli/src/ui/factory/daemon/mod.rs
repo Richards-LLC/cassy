@@ -58,7 +58,7 @@ const COMPACT_WIDTH_THRESHOLD: u16 = 80;
 /// A connected TUI client
 struct ClientConnection {
     /// Socket stream
-    stream: UnixStream,
+    stream: tokio::io::unix::AsyncFd<UnixStream>,
     /// Input buffer for parsing control sequences
     input_buf: Vec<u8>,
     /// Buffered output for this client
@@ -77,7 +77,7 @@ struct ClientConnection {
 /// A connected GUI client (cas-desktop) using length-prefixed JSON protocol
 struct GuiConnection {
     /// Socket stream
-    stream: UnixStream,
+    stream: tokio::io::unix::AsyncFd<UnixStream>,
     /// Buffer for accumulating incoming bytes until a complete message is available
     read_buf: Vec<u8>,
     /// Buffered outgoing framed messages
@@ -94,8 +94,10 @@ struct WsConnection {
         tokio_tungstenite::tungstenite::Message,
     >,
     /// Stream half of the split WebSocketStream (for receiving messages)
-    stream: futures_util::stream::SplitStream<
-        tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    stream: futures_util::stream::Peekable<
+        futures_util::stream::SplitStream<
+            tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        >,
     >,
     /// Per-pane dimensions reported by this client (pane_id -> (cols, rows))
     pane_sizes: HashMap<String, (u16, u16)>,

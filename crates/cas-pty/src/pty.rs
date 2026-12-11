@@ -2633,6 +2633,7 @@ pub struct Pty {
     input: crate::input_queue::PtyInputOwner,
     /// Channel for receiving raw output
     event_rx: mpsc::Receiver<PtyEvent>,
+    peeked_event: Option<PtyEvent>,
     /// Handle to the reader task
     _reader_handle: Option<std::thread::JoinHandle<()>>,
     #[cfg(unix)]
@@ -3007,7 +3008,7 @@ impl Pty {
         let (_, event_rx) = mpsc::channel(1024);
         let process_group = child.process_id();
         let mut pty = Self {
-            id, writer, input, event_rx, _reader_handle: None,
+            id, writer, input, event_rx, peeked_event: None, _reader_handle: None,
             #[cfg(unix)]
             reader_wake: None,
             reader_activation: None, process_group, child, master, is_codex, exit_signal: None,
@@ -3081,6 +3082,7 @@ impl Pty {
             wake.write_all(&[1]).map_err(|e| Error::pty(e.to_string()))?;
         }
         let mut events = Vec::new();
+        events.extend(self.peeked_event.take());
         if self._reader_handle.is_some() {
             while let Some(event) = self.event_rx.recv().await { events.push(event); }
             if let Some(reader) = self._reader_handle.take() {
@@ -3224,7 +3226,10 @@ impl Pty {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
 
-            let event = self.event_rx.recv().await?;
+            let event = match self.peeked_event.take() {
+                Some(event) => event,
+                None => self.event_rx.recv().await?,
+            };
             if let Some(event) = self.enrich_exit_event(event) {
                 return Some(event);
             }
@@ -3242,10 +3247,27 @@ impl Pty {
         if self.exit_status_pending {
             return self.poll_pending_exit();
         }
-        self.event_rx
-            .try_recv()
-            .ok()
+        self.peeked_event
+            .take()
+            .or_else(|| self.event_rx.try_recv().ok())
             .and_then(|event| self.enrich_exit_event(event))
+    }
+
+    /// Wake a polling consumer when the reader has an event, leaving it for
+    /// the normal drain (including when the readiness wait is cancelled).
+    pub fn poll_event_ready(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        use std::task::Poll;
+
+        if self.peeked_event.is_none()
+            && let Poll::Ready(Some(event)) = self.event_rx.poll_recv(cx)
+        {
+            self.peeked_event = Some(event);
+        }
+        if self.peeked_event.is_some() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 
     /// Return the signal recorded while enriching the most recent exit event.

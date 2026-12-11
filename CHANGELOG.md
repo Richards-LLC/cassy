@@ -7,6 +7,42 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.94.0] - 2026-12-11
+
+### Fixed — Commander
+
+- **Supervisor liveness survives an MCP backend swap** — A replacement backend keeps sending heartbeats and renewing the Cloud crown during slow sync and indexing. Commander keeps the live session active.
+
+### Fixed — Hooks
+
+- **Faster PreToolUse for Read and Bash** — Permission checks reuse project and
+  configuration lookups and reconcile rule files only for rules that can
+  auto-approve the requested tool.
+
+### Changed — Commander
+
+- **Smaller startup download** — Commander loads pairing, launch, inbox and other secondary features as needed and builds collapsed history and phone panels when opened.
+
+### Changed — Commit history
+
+- **Faster broad text searches** — Commit history ranks text matches before loading commit details, so broad queries spend less time reading rows outside the result limit.
+
+### Changed — Storage
+
+- **Smaller SQLite storage footprint** — Maintenance clears discarded bodies from settled sync conflicts after 30 days while retaining their audit records and any bodies still used by sync. The prompt queue uses a compact digest index and compares prompt text exactly before suppressing a duplicate.
+
+### Fixed — Task tools
+
+- **Consistent task detail limits** — Task show, notes, and start share a 2,000-byte default detail budget. Task show and start display acceptance criteria when they fit. Task notes links to them in task show. Branch and target, active lease, current refusal, and latest decision appear inline when they fit. The response points to full details for any oversized field. Byte pages preserve the complete text.
+
+### Fixed — Scorecard
+
+- **Faster read-only reports** — Scorecard reports decode quality history once. Offline reports read SQLite without running migrations or changing its journal mode.
+
+### Changed — Factory mail and tool receipts
+
+- **Shorter factory mail and tool receipts** — Ordinary inbox messages show a preview with a reference to the full evidence. Default search, context, and successful verification responses are shorter and link to expanded evidence. Blockers, merge requests, verification handoffs, and gate refusals keep their full instructions.
+
 ## [4.93.0] - 2026-12-11
 
 ### Changed — Factory context

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
@@ -39,6 +39,79 @@ const codeFrames = (page: Page) => page.getByRole("log").getByTestId("code-frame
 const codeFrame = (page: Page, label: string) => codeFrames(page).filter({ has: page.getByRole("button", { name: `Copy source from ${label}`, exact: true }) });
 // A rendered diagram is the frame's figure; it stays mounted (hidden) while the source shows.
 const diagram = (scope: Page | Locator) => scope.getByRole("figure", { includeHidden: true });
+
+for (const variant of variants) {
+  test.describe(`chart fences · ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
+    test(`HUB-J22 chart fences show exact CI data and keep invalid source · ${variant.name}`, journeyPart, async ({ page, journey }, testInfo) => {
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
+      const log = page.getByRole("log");
+      const requests: string[] = [];
+      page.on("request", request => { if (/chunk-rich-chart/.test(request.url())) requests.push(request.url()); });
+      const frame = (name: string) => codeFrame(page, name);
+      const duration = {
+        kind: "line", title: "CI duration fell over 7 days", xLabel: "Day", yLabel: "Minutes",
+        labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        series: [{ name: "Build", values: [12, 11, 13, 9, 8, 7, 6] }, { name: "Tests", values: [9, 8, 10, 8, 7, 6, 5] }],
+      };
+      const stages = { kind: "bar", title: "Build is the largest CI stage", xLabel: "Stage", yLabel: "Minutes", labels: ["Build", "Unit", "Browser"], series: [{ name: "Monday", values: [12, 8, 6] }, { name: "Sunday", values: [6, 5, 4] }] };
+      const screenshot = async (scope: Locator, name: string) => {
+        const filename = `chart-${name}-${variant.width}-${variant.scheme}.png`;
+        await scope.screenshot({ path: testInfo.outputPath(filename) });
+        if (process.env.REPLY_CHART_QA) {
+          mkdirSync(process.env.REPLY_CHART_QA, { recursive: true });
+          await scope.screenshot({ path: `${process.env.REPLY_CHART_QA}/${filename}` });
+        }
+      };
+      await journey.stage("Open a plain reply before loading chart rendering", async () => {
+        await journey.open(); await conversationRow(page).click();
+        await expect(connection(page)).toHaveAttribute("data-phase", "live");
+        await hub.socketOpen(PELICAN);
+        hub.supervisorSays(PELICAN, "CI durations are ready to compare.");
+        await expect(log.getByText("CI durations are ready to compare.", { exact: true })).toBeVisible();
+        expect(requests).toEqual([]);
+      });
+      await journey.stage("Read the line chart and inspect every value by keyboard", async () => {
+        hub.supervisorSays(PELICAN, `\`\`\`chart ci-line\n${JSON.stringify(duration)}\n\`\`\``);
+        const chart = frame("ci-line");
+        await expect(chart.getByRole("img", { name: /^CI duration fell over 7 days/ })).toBeVisible();
+        await expect(chart.getByRole("list", { name: "Chart series" })).toContainText("Build");
+        await expect(chart.getByRole("list", { name: "Chart series" })).toContainText("Tests");
+        await screenshot(chart, "line");
+        const data = chart.getByText("Data table", { exact: true });
+        await data.focus(); await page.keyboard.press("Enter");
+        const table = chart.getByRole("table");
+        await expect(table).toBeVisible();
+        await expect(table.getByRole("row")).toHaveCount(8);
+        await expect(table.getByRole("row", { name: "Sun 6 5", exact: true })).toBeVisible();
+        expect(await chart.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        await data.press("Enter");
+        await chart.getByRole("button", { name: "Show source from ci-line", exact: true }).click();
+        await expect(chart.getByRole("code")).toHaveText(JSON.stringify(duration), { useInnerText: false });
+        await chart.getByRole("button", { name: "Show preview from ci-line", exact: true }).click();
+        await expect(chart.getByRole("img")).toBeVisible();
+      });
+      await journey.stage("Compare grouped bars without scrolling sideways", async () => {
+        hub.supervisorSays(PELICAN, `\`\`\`chart ci-bar\n${JSON.stringify(stages)}\n\`\`\``);
+        const chart = frame("ci-bar");
+        await expect(chart.getByRole("img", { name: /^Build is the largest CI stage/ })).toBeVisible();
+        await expect(chart.getByRole("list", { name: "Chart series" })).toContainText("Left: Monday");
+        await expect(chart.getByRole("list", { name: "Chart series" })).toContainText("Right: Sunday");
+        await screenshot(chart, "bar");
+        expect(await chart.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        expect(requests.length).toBeGreaterThan(0);
+      });
+      await journey.stage("A malformed chart stays readable source", async () => {
+        hub.supervisorSays(PELICAN, "```chart invalid-chart\n{broken chart\n```");
+        const source = frame("invalid-chart").getByTestId("markdown-code");
+        await expect(source).toHaveAttribute("data-rich-state", "fallback");
+        await expect(source).toBeVisible();
+        await expect(source).toHaveText("{broken chart");
+      });
+    });
+  });
+}
 
 test("HUB-J22 a cached failed thumbnail recovers after an offscreen reconnect", journeyPart, async ({ page, journey }) => {
   const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });

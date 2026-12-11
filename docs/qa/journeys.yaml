@@ -4547,6 +4547,9 @@ invariants:
   HUB-J3-SUPERVISOR-SHOW:
     statement: A firework show a supervisor fires plays on every open Commander within two seconds, takes no clicks, and plays nothing under reduced motion, in a hidden tab, or when the hub replays it to a page opened later.
     check: Run the live-show part of release-firework.journey.ts and the firework-pattern, firework-paint and firework-show tests in hub-web, then the Rust show, ops and hub tests for celebrate. Inspect docs/design/commander/2026-12-07-firework-shows/ for every shape and knob.
+  HUB-J22-CHART-FENCES:
+    statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
+    check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
   HUB-J22-REPLY-COMPARE:
     statement: Consecutive Before/After Markdown images share a fixed comparison viewport before loading. Different sizes fit without stretching; mouse, touch and keyboard operate the divider, side-by-side preserves height, and tapping opens the existing viewer with focus return. Other alt text, intervening prose and refused images preserve the usual presentation.
     check: Run the HUB-J22 before and after screenshots cases at 1280x800 and 390x844 plus markdown-renderer pairing and refusal coverage. Set REPLY_COMPARE_QA to the task artifacts directory for swipe and side-by-side captures. The desktop case covers project screenshot and artifact references; the touch case covers admitted absolute file paths.
@@ -5231,6 +5234,7 @@ journeys:
   - hub-web/src/launch-dropped.ts
   - hub-web/src/machine-accent.ts
   - hub-web/src/markdown-renderer.ts
+  - hub-web/src/reply-links.ts
   - hub-web/src/pairing-exchange.ts
   - hub-web/src/pairing-messages.ts
   - hub-web/src/pairing-scopes.ts
@@ -6429,6 +6433,8 @@ journeys:
   - hub-web/src/rich-syntax.ts
   - hub-web/src/code-syntax.brief.md
   - hub-web/src/rich-diagram.ts
+  - hub-web/src/rich-chart.ts
+  - hub-web/src/rich-chart.css
   - hub-web/src/rich-diff.ts
   - hub-web/src/rich-attachment.ts
   - hub-web/src/rich-media.ts
@@ -6443,7 +6449,7 @@ journeys:
   - hub-web/e2e/journeys/rich-content.journey.ts
   - hub-web/playwright.rich-content-hub.config.ts
   - hub-web/scripts/rich-content-visual-qa.mjs
-  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE]
+  invariants: [HUB-J22-GOAL, HUB-J22-CACHED-PREVIEW-RECOVERY, HUB-J22-SYNTAX-SOURCE, HUB-J22-REPLY-IMAGES, HUB-J22-CHART-FENCES, HUB-J22-REPLY-FILES, HUB-J22-REPLY-COMPARE]
   traffic:
     share_pct: null
     basis: New evidence-reading journey; no per-journey usage instrumentation.

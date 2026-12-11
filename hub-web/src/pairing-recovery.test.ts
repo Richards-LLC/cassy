@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { readPairingFragment, watchPairingFragment } from "./fragment";
 import { EXPIRED_PAIRING_INVITATION_MESSAGE, INVALID_PAIRING_LINK_MESSAGE, cancellationOutcome } from "./pairing-cleanup";
-import { exchangePendingPairing, PairingCleanupError, PairingExchangeError, PairingStorageError } from "./pairing-exchange";
+import { exchangePendingPairing } from "./pairing-exchange";
+import { PairingCleanupError, PairingExchangeError, PairingStorageError } from "./pairing-exchange-errors";
 import { PendingPairingStore } from "./pending-pairing";
 
 class MemoryStorage implements Storage {

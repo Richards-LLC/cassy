@@ -1,0 +1,71 @@
+/* == cas-9b7d: Operator inbox dialog == */
+#operator-inbox-dialog[open] { width: min(40rem, calc(100vw - var(--space-6))); }
+.operator-inbox-body { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; overflow: auto; }
+.operator-inbox-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.operator-inbox-heading h2 { font: var(--weight-medium) var(--fs-lg)/1.2 var(--font-ui); }
+.operator-inbox-lead { color: inherit; }
+.operator-inbox-warning, .operator-inbox-status { padding: var(--space-2); border-radius: var(--radius-tag); background: var(--bg-raised); color: var(--text-mid); }
+.operator-inbox-signin, .operator-inbox-approval, .operator-inbox-ready, .operator-inbox-thread-view { display: flex; flex-direction: column; gap: var(--space-3); }
+.operator-inbox-code { align-self: flex-start; }
+/* Machine leases and cloud notices stay separate from conversation turns. */
+.machine-presence { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.machine-presence h3 { font-size: var(--fs-md); margin: 0; }
+.machine-presence-history { display: flex; flex-direction: column; gap: var(--space-2); margin-block-start: var(--space-2); padding-block-start: var(--space-3); border-block-start: var(--line-width) var(--line-style) var(--line-subtle); }
+.machine-presence-history h4 { font-size: var(--fs-md); margin: 0; }
+.machine-presence-rows, .machine-presence-notices { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.machine-presence-rows > li, .machine-presence-notices > li { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.machine-presence p { margin: 0; }
+.machine-presence time { color: var(--text-mid); }
+.machine-presence details { min-width: 0; }
+.machine-presence summary { cursor: pointer; min-height: var(--button-height); display: flex; align-items: center; gap: var(--space-2); }
+.machine-presence-chevron { flex: none; width: 7px; height: 7px; border-inline-end: var(--icon-stroke) solid currentColor; border-block-end: var(--icon-stroke) solid currentColor; transform: rotate(-45deg); }
+.machine-presence details[open] > summary .machine-presence-chevron { transform: translateY(-2px) rotate(45deg); }
+.machine-presence details[open] { display: flex; flex-direction: column; gap: var(--space-2); }
+.machine-presence summary:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--focus-ring-width); }
+.machine-presence button { align-self: flex-start; max-width: 100%; white-space: normal; text-align: left; }
+.operator-inbox-threads, .operator-inbox-turns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.operator-inbox-thread { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: var(--space-1) var(--space-3); text-align: left; }
+.operator-inbox-thread .operator-inbox-preview { grid-column: 1; color: var(--text-mid); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.operator-inbox-thread time { grid-column: 2; grid-row: 1; color: var(--text-mid); }
+/* QA F01 (round 1): the thread speaks Commander's conversation language.
+ * Bodies are bubbles in the thread's own inks (supervisor left on --sup-bg,
+ * you right on --you-bubble-bg); author and age stay metadata in --ink-mid;
+ * the reply's machine state is a semibold state line with a mark, not a
+ * caption. `dialog p` is muted globally, so the bubbles restate their ink. */
+.operator-inbox { color: var(--ink); }
+.operator-inbox-thread strong { color: var(--ink); font-weight: var(--weight-semibold); }
+.operator-inbox-turns { gap: var(--space-4); padding-block: var(--space-2); }
+.operator-inbox-turn { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); max-width: 85%; min-width: 0; }
+.operator-inbox-message, .operator-inbox-command { align-self: flex-end; align-items: flex-end; }
+.operator-inbox-author { padding: 0 calc(6 * var(--space-unit)); font: var(--weight-medium) var(--fs-xs)/1.3 var(--font-ui); color: var(--ink-mid); }
+.operator-inbox-turn time { padding: calc(2 * var(--space-unit)) calc(6 * var(--space-unit)) 0; font-size: var(--fs-xs); color: var(--ink-mid); }
+.operator-inbox-bubble { max-width: 100%; min-width: 0; margin: 0; padding: var(--space-3) calc(19 * var(--space-unit)); overflow-wrap: anywhere; background: var(--sup-bg); color: var(--sup-fg); border-radius: var(--radius-control) var(--radius-container) var(--radius-container) var(--radius-control); font-size: var(--fs-base); line-height: 1.45; }
+dialog .operator-inbox-bubble, dialog .operator-inbox-bubble p { color: inherit; }
+.operator-inbox-reply .operator-inbox-bubble { color: var(--sup-fg); }
+.operator-inbox-message .operator-inbox-bubble, .operator-inbox-command .operator-inbox-bubble { background: var(--you-bubble-bg); color: var(--you-bubble-fg); border-radius: var(--radius-container) var(--radius-control) var(--radius-control) var(--radius-container); white-space: pre-wrap; }
+.operator-inbox-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.operator-inbox-bubble p + p { margin-top: var(--space-2); }
+.operator-inbox-bubble .markdown-heading { font-weight: var(--weight-semibold); }
+.operator-inbox-bubble .markdown-list { margin: var(--space-2) 0 0; padding-inline-start: 1.35em; }
+.operator-inbox-bubble .markdown-list:first-child { margin-top: 0; }
+.operator-inbox-bubble .markdown-inline-code { padding: 1px calc(5 * var(--space-unit)); border-radius: var(--radius-tag); background: color-mix(in srgb, currentColor 11%, transparent); font: var(--weight-medium) 0.9em/1.35 var(--font-mono); }
+.operator-inbox-bubble .markdown-code { max-width: 100%; margin: calc(10 * var(--space-unit)) 0 0; padding: calc(10 * var(--space-unit)) var(--space-3); border-radius: var(--radius-control); background: var(--sheet-bg); color: var(--ink); font: var(--weight-regular) calc(12.5 * var(--type-unit))/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.operator-inbox-bubble .markdown-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.operator-inbox-command-state { display: inline-flex; align-items: center; gap: calc(6 * var(--space-unit)); padding: calc(2 * var(--space-unit)) calc(6 * var(--space-unit)) 0; font: var(--weight-semibold) var(--fs-meta)/1.3 var(--font-ui); color: var(--ink); }
+.operator-inbox-command-state::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: var(--radius-pill); border: var(--icon-stroke) solid currentColor; }
+.operator-inbox-command-state:is([data-state="pending_machine"], [data-state="reserved"], [data-state="sealing"], [data-state="submitting"]) { color: var(--warn-text); }
+.operator-inbox-command-state[data-state="accepted"] { color: var(--state-ok); }
+.operator-inbox-command-state[data-state="accepted"]::before { background: currentColor; }
+.operator-inbox-command-state:is([data-state="rejected_by_machine"], [data-state="refused"], [data-state="expired"]) { color: var(--crit-bg); }
+.operator-inbox-command-state[data-state="cancelled"] { color: var(--ink-mid); font-weight: var(--weight-medium); }
+.operator-inbox-back { align-self: flex-start; min-height: 32px; padding: 0 var(--space-3); border-radius: var(--radius-pill); font: var(--weight-medium) var(--fs-meta)/1.2 var(--font-ui); }
+.operator-inbox-thread-view > h3 { margin: 0; font: var(--weight-semibold) var(--fs-md)/1.25 var(--font-ui); color: var(--ink); }
+/* QA F03: a withheld envelope is named once, quietly, above the list. */
+.operator-inbox-withheld { color: var(--ink-mid); font-size: var(--fs-xs); }
+@media (forced-colors: active) {
+  .operator-inbox-bubble { border: var(--line-width) var(--line-style) CanvasText; }
+  .operator-inbox-command-state::before { forced-color-adjust: none; border-color: CanvasText; }
+}
+.operator-inbox-composer { display: flex; flex-direction: column; gap: var(--space-2); }
+.operator-inbox-composer textarea { width: 100%; padding: var(--space-3) calc(22 * var(--space-unit)); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-tag); resize: none; background: var(--panel); color: var(--ink); font: inherit; line-height: 1.55; }
+.operator-inbox-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--text-mid); font-size: var(--fs-xs); }

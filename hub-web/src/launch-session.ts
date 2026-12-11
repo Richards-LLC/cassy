@@ -1,3 +1,4 @@
+import "./launch-session.css";
 import { capacityLine, exclusionText, readings } from "./account-meters";
 import type { AccountWindow, UsageSource } from "./accounts-model";
 // New session (cas-0f51): start a factory session on a paired machine from
@@ -18,10 +19,11 @@ import { escapeHtml, projectTitle } from "./cloud-brand";
 import { bindForm, fieldFeedback } from "./form-submit";
 import { announce } from "./live-region";
 import { closeModal, dismissModal, openModal } from "./modal";
-import { LAUNCH_SCOPE, canEnableSessionLaunch } from "./pairing-scopes";
+import { canEnableSessionLaunch } from "./pairing-scopes";
 import { providerMark } from "./provider-mark";
 import { BROWSER_BLOCKED, BROWSER_UNSUPPORTED, CANT_REACH_RETRYING, NEEDS_PAIRING, UNSTEADY } from "./connection-state";
 import type { Scope } from "./types";
+import { canLaunch, SessionLaunchGrantError } from "./session-launch-access";
 import { countUsage } from "./usage";
 
 /** The supervisors POST /v1/sessions accepts (hub/server.rs launch_session_blocking). */
@@ -231,15 +233,6 @@ export interface LaunchHost {
   openAccounts(machineId: string): void;
   /** Where a machine is checked and paired again. */
   openPairing(machineId: string): void;
-}
-
-/** Preserve the refusal status so a 403 can offer a control invitation. */
-export class SessionLaunchGrantError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
-}
-
-export function canLaunch(machine: Pick<LaunchMachine, "scopes"> | undefined): boolean {
-  return machine?.scopes.includes(LAUNCH_SCOPE) === true;
 }
 
 /**

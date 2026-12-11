@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { COMMAND_ERROR_PREFIX, SlashCommands, SupervisorCommandSession, commandReceiptNode, updateCommandReceipts, type CommandReceipt } from "./supervisor-commands";
-import type { CommandEntry } from "./supervisor-controls";
+import type { CommandEntry } from "./supervisor-control-model";
 import { sendsOnEnter } from "./supervisor-message";
 
 const COMMAND_LIST = [["model", "Model"], ["usage", "Usage"], ["compact", "Compact"], ["mcp", "Reload Cassy"], ["clear", "Clear"], ["finish", "Finish"], ["standby", "Standby"], ["exit", "Exit"], ["shell", "Shell"]] as const;

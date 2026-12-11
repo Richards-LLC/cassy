@@ -9,7 +9,7 @@ import { providerAvatarMarkup } from "./provider-mark";
 import { cassyLoadedBadge, supervisorVersion } from "./machine-version";
 import type { BuildWord } from "./project-lanes";
 import { confirmText, reloadWaitNode, type CommandReceipt } from "./supervisor-commands";
-import type { CommandEntry } from "./supervisor-controls";
+import type { CommandEntry } from "./supervisor-control-model";
 import type { ProjectStatusLine } from "./progress-model";
 
 export interface ConversationRow {

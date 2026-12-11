@@ -27,7 +27,6 @@ export interface ShellSignatureParts {
   readonly catalogLoaded: boolean;
   readonly supervisor: string | undefined;
   readonly compatibility: string | undefined;
-  readonly commandPaletteOpen: boolean;
   /**
    * The pairing dialog's *step*: which flow is showing, which request it
    * identifies, its expiry, and whether cancellation cleanup is outstanding.
@@ -53,7 +52,6 @@ export function shellSignature(parts: ShellSignatureParts): string {
     parts.catalogLoaded ? "loaded" : "loading",
     parts.supervisor ?? "",
     parts.compatibility ?? "",
-    parts.commandPaletteOpen ? "palette" : "",
     parts.pairingView,
   // A control character no field can contain: without a separator, moving a
   // character from the machine id into the session name would produce the same

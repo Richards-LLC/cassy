@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  LaunchSheet, SessionLaunchGrantError, accountLoginCommand, accountStep, canLaunch, commandTokensMarkup, defaultAccount, defaultSupervisorCli,
+  LaunchSheet, accountLoginCommand, accountStep, commandTokensMarkup, defaultAccount, defaultSupervisorCli,
   filterProjects, launchReachable, launchRefusal, launchSheetMarkup, sortProjects,
   type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
   type LaunchRequest, type LaunchResult, type LaunchTarget, type LaunchTiming, type ProjectCatalog,
 } from "./launch-session";
 import { canEnableSessionLaunch, launchDropped, launchDroppedNotice, launchGrantCommand, parseGrantedScopes, repairCommand, repairStatus, scopeChoices } from "./pairing-scopes";
+import { canLaunch, SessionLaunchGrantError } from "./session-launch-access";
 import type { Scope } from "./types";
 
 const CONTROL: Scope[] = ["machine-read", "session-read", "pane-read", "pane-input", "message-send", "pane-interrupt"];

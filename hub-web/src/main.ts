@@ -2,10 +2,10 @@ import { bindEmojiComposer } from "./emoji-composer";
 import { bindComposerHistory } from "./composer-history";
 import { StatusRefresh } from "./status-refresh";
 import { confirmText, SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
-import { ControlsPanel, usagePillText } from "./supervisor-controls";
+import { usagePillText, type ControlView } from "./supervisor-control-model";
+import type { ControlsPanel } from "./supervisor-controls";
 import { avatarLetters, modelLabel, providerAvatarMarkup } from "./provider-mark";
 import { sessionEndSummary, syncEndedComposer, syncModelControls } from "./conversation-shell";
-import { openInstallationInventory } from "./installation-inventory";
 import { closeAppSwitcherAfterFollow, explorerOrigin, explorerUrl } from "./app-switcher";
 import { InstallationAccess, watchInstallations } from "./installation-access";
 import { installationStore } from "./storage";
@@ -20,7 +20,6 @@ import { CAUSE_COPY } from "./connection-diagnostics";
 import { withRequestDeadline } from "./request-deadline";
 import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
-import { FireworkShows } from "./firework-show";
 import { ReleaseFirework } from "./release-firework";
 import { everyDraftKept, watchHubBuild } from "./hub-build-reload";
 import { setHtml, trustedHtml } from "./html";
@@ -66,12 +65,13 @@ import { createPairingDraft, updatePairingDraft, type PairingStep } from "./pair
 import { bindPairingDialogCancel, focusPairingFeedback } from "./pairing-dialog";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 import { EXPIRED_PAIRING_INVITATION_MESSAGE, INVALID_PAIRING_LINK_MESSAGE, cancellationOutcome, pairingCleanupFailureUpdate, pairingStorageClearFailureMessage, type CleanupStepContext } from "./pairing-cleanup";
-import { PairingCleanupError, PairingExchangeError, PairingStorageError } from "./pairing-exchange";
+import { PairingCleanupError, PairingExchangeError, PairingStorageError } from "./pairing-exchange-errors";
 import { PairingOperationCoordinator, commitPairingResult } from "./pairing-operation";
 import { LATE_ROLLBACK_FAILURE_MESSAGE, PairingCancellationTracker, cleanupRetryOutcome } from "./pairing-cancellation";
 import { launchDropped, launchDroppedNotice, preselectedScopes, repairCommand, repairStatus } from "./pairing-scopes";
 import { loadLaunchDropped, saveLaunchDropped } from "./launch-dropped";
-import { LaunchSheet, canLaunch } from "./launch-session";
+import { canLaunch } from "./session-launch-access";
+import type { LaunchSheet } from "./launch-session";
 import { pendingPairingStoreFor, type PendingPairing, type PendingRelayRequest } from "./pending-pairing";
 import { sendPairingCode } from "./pair-share";
 import { DEFAULT_PAIRING_SCOPES, PairingRelayError, acknowledgePairing, createPairingRequest, pairingRelayOrigin, pollPairingRequest } from "./pairing-relay";
@@ -104,12 +104,11 @@ import { FirstConnectionAnnouncer, installPairedMachine } from "./first-connecti
 import { isEditableElement, renderDecision, shellSignature, type ShellSignatureParts } from "./render-model";
 import { applyDraftNote, applyMicState, composerMarkup } from "./composer-markup";
 import { countdownLabel, nextCountdown, pairDialogMarkup as renderPairDialogMarkup } from "./pair-dialog-markup";
-import { OperatorInboxController, startInboxLoop } from "./inbox/controller";
-import { InboxView, browserLabel } from "./inbox/inbox-view";
-import { enrollPairedInstallation } from "./inbox/hub-enrollment";
+import { browserLabel } from "./browser-label";
+import type { OperatorInboxController } from "./inbox/controller";
+import type { InboxView } from "./inbox/inbox-view";
 import { inboxThreads } from "./inbox/projection";
 import { IndexedDbInboxStore } from "./inbox/store";
-import { operatorOrigin } from "./inbox/wire";
 import { bindRichInspectionUsage, countAttentionDelivery, countUsage, usage, type UsageAction } from "./usage";
 import { WorkPicture } from "./work-picture";
 import { livePhase } from "./live-phase";
@@ -125,27 +124,6 @@ const relayOrigin = pairingRelayOrigin(document.querySelector<HTMLMetaElement>('
 // inbox, so the switcher reuses that reviewed origin: the embedded page names
 // no new external origin (hub h4_csp_03) and the link is a plain navigation.
 const explorerBase = explorerOrigin(document.querySelector<HTMLMetaElement>('meta[name="cas-operator-inbox-origin"]')?.content);
-// cas-9b7d: the account's durable operator inbox. It loads on its own, with
-// no machine connection, so retained supervisor messages read on a new
-// device while every hub is off.
-const operatorInbox = new OperatorInboxController({
-  origin: operatorOrigin(document.querySelector<HTMLMetaElement>('meta[name="cas-operator-inbox-origin"]')?.content ?? relayOrigin),
-  store: new IndexedDbInboxStore(window.indexedDB),
-  pageOrigin: window.location.origin,
-  locks: navigator.locks ?? null,
-  channel: typeof BroadcastChannel === "function" ? new BroadcastChannel("cas-operator-inbox") : null,
-});
-const inboxView = new InboxView(operatorInbox, { defaultLabel: browserLabel(navigator.userAgent) });
-let inboxLoop: AbortController | null = null;
-function syncInboxLoop(ready: boolean): void {
-  if (ready && !inboxLoop) {
-    inboxLoop = new AbortController();
-    startInboxLoop(operatorInbox, inboxLoop.signal);
-  } else if (!ready && inboxLoop) {
-    inboxLoop.abort();
-    inboxLoop = null;
-  }
-}
 const arrivedFragment = readPairingFragment(window.location, window.history, pendingPairingStore);
 let pendingPairing: PendingPairing | null = arrivedFragment.kind === "fragment" ? arrivedFragment.fragment : null;
 // Opening the link is the operator's "yes"; making them hunt for Pair a machine
@@ -281,34 +259,52 @@ function supervisorControlState(machineId: string, session: string, item: HubSes
   if (!entries.some(entry => entry.available)) return undefined;
   return { model: entries.some(entry => entry.id === "model" && entry.available), usage: true, usageText: usagePillText(item?.usage) };
 }
-const controlsPanel = new ControlsPanel({
-  harness: () => selectedSupervisorSession()?.harness,
-  models: async () => {
-    const machineId = selectedMachineId; const session = selectedSession;
-    const connection = machineId && session ? connections.get(machineId) : undefined;
-    if (!connection || !session) throw new Error("Open a conversation to read its models.");
-    return connection.sessionModels(session);
-  },
-  usage: () => selectedSupervisorSession()?.usage,
-  unavailable: () => selectedMachineId && selectedSession ? supervisorCommandUnavailable(selectedMachineId, selectedSession) : "Open a conversation to pick a model.",
-  sheet: phoneLayout,
-  pick: pick => {
-    const machineId = selectedMachineId; const session = selectedSession;
-    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
-    if (!machineId || !session || !input) return;
-    bindSlashCommands(input);
-    controlsPanel.close();
-    supervisorCommandSession(machineId, session).choose("model", false, "header", { pick });
-  },
-  readFromHarness: () => {
-    const machineId = selectedMachineId; const session = selectedSession;
-    const commands = machineId && session ? supervisorCommands.get(sessionKey(machineId, session)) : undefined;
-    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
-    if (!machineId || !session || !commands || !input || selectedSupervisorSession()?.harness !== "grok" || !commands.entries.some(entry => entry.id === "usage" && entry.available)) return undefined;
-    return () => { bindSlashCommands(input); commands.choose("usage", false, "header"); };
-  },
-  refreshUsage: () => { if (selectedMachineId) void connections.get(selectedMachineId)?.refreshSessions(); },
-});
+let controlsPanel: ControlsPanel | undefined;
+let controlsPanelLoading: Promise<ControlsPanel> | undefined;
+function openControls(view: ControlView, enter?: "first" | "last", forceOpen?: boolean, toggle = false): void {
+  if (controlsPanel) {
+    if (toggle) controlsPanel.toggle(view, enter, forceOpen); else controlsPanel.show(view, enter);
+    return;
+  }
+  const machine = selectedMachineId;
+  const session = selectedSession;
+  controlsPanelLoading ??= import("./supervisor-controls").then(({ ControlsPanel }) => new ControlsPanel({
+    harness: () => selectedSupervisorSession()?.harness,
+    models: async () => {
+      const machineId = selectedMachineId; const session = selectedSession;
+      const connection = machineId && session ? connections.get(machineId) : undefined;
+      if (!connection || !session) throw new Error("Open a conversation to read its models.");
+      return connection.sessionModels(session);
+    },
+    usage: () => selectedSupervisorSession()?.usage,
+    unavailable: () => selectedMachineId && selectedSession ? supervisorCommandUnavailable(selectedMachineId, selectedSession) : "Open a conversation to pick a model.",
+    sheet: phoneLayout,
+    pick: pick => {
+      const machineId = selectedMachineId; const session = selectedSession;
+      const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+      if (!machineId || !session || !input) return;
+      bindSlashCommands(input);
+      controlsPanel?.close();
+      supervisorCommandSession(machineId, session).choose("model", false, "header", { pick });
+    },
+    readFromHarness: () => {
+      const machineId = selectedMachineId; const session = selectedSession;
+      const commands = machineId && session ? supervisorCommands.get(sessionKey(machineId, session)) : undefined;
+      const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+      if (!machineId || !session || !commands || !input || selectedSupervisorSession()?.harness !== "grok" || !commands.entries.some(entry => entry.id === "usage" && entry.available)) return undefined;
+      return () => { bindSlashCommands(input); commands.choose("usage", false, "header"); };
+    },
+    refreshUsage: () => { if (selectedMachineId) void connections.get(selectedMachineId)?.refreshSessions(); },
+  }));
+  void controlsPanelLoading.then(panel => {
+    controlsPanel ??= panel;
+    if (machine === selectedMachineId && session === selectedSession) panel.show(view, enter);
+  }).catch(() => {
+    controlsPanelLoading = undefined;
+    toast("Could not open supervisor controls. Try again or reload Commander.", { failure: true });
+  });
+}
+
 /** The pills' and phone rows' usage words change with every catalog read; redraw them and any open card without rebuilding the shell. */
 function syncControls(): void {
   const item = selectedSupervisorSession();
@@ -326,12 +322,12 @@ function syncControls(): void {
       control.setAttribute("aria-label", `${kind === "model" ? "Model" : "Usage"}: ${text}`);
     }
   }
-  controlsPanel.reconcile();
+  controlsPanel?.reconcile();
 }
 function bindControls(): void {
   for (const view of ["model", "usage"] as const) {
     for (const control of document.querySelectorAll<HTMLElement>(`#conversation-${view}-pill, #conversation-${view}-row`)) {
-      menuButton(control, false, (enter, forceOpen) => controlsPanel.toggle(view, enter, forceOpen), "dialog");
+      menuButton(control, false, (enter, forceOpen) => openControls(view, enter, forceOpen, true), "dialog");
     }
   }
 }
@@ -346,7 +342,7 @@ function bindSlashCommands(input: HTMLTextAreaElement): void {
     unavailable: () => supervisorCommandUnavailable(machineId, session),
     label: () => supervisorPhrase(machineId, session),
     session: supervisorCommandSession(machineId, session),
-    openControl: view => controlsPanel.show(view),
+    openControl: openControls,
   });
   slashCommands = { input, thread, palette };
 }
@@ -461,8 +457,14 @@ let conversationRows: ConversationRow[] = [];
 let conversationSearchQuery = "";
 const conversationList = new ProjectNavigation();
 const latestRelease = new LatestRelease();
-const fireworkShows = new FireworkShows();
-const releaseFirework = new ReleaseFirework(fireworkShows);
+let fireworkShows: Promise<import("./firework-show").FireworkShows> | undefined;
+function loadFireworks(): Promise<import("./firework-show").FireworkShows> {
+  return fireworkShows ??= import("./firework-show").then(({ FireworkShows }) => new FireworkShows()).catch(error => {
+    fireworkShows = undefined;
+    throw error;
+  });
+}
+const releaseFirework = new ReleaseFirework(loadFireworks);
 const reloadForHubBuild = (() => {
   try {
     return watchHubBuild({ loaded: __HUB_VERSION__, session: window.sessionStorage, holdsWords: reloadWouldLoseWords, reload: () => location.reload() });
@@ -567,11 +569,6 @@ function refreshWorkingLines(): void {
 // The shell is rebuilt only when its own inputs changed. A hub heartbeat
 // carries none of them, so it can no longer replace the composer mid-sentence.
 let lastShellSignature: string | undefined;
-// cas-3c25: the built shell's signature as it reads once the palette is
-// closed. Closing the palette closes its dialog in place; adopting this on
-// close keeps the stale "palette open" part from rebuilding the whole shell,
-// under the operator's focus, on whatever renders next.
-let lastShellSignatureWithPaletteClosed: string | undefined;
 let lastPairingView: string | undefined;
 // setTimeout, not queueMicrotask: the click event a pointerup is about to
 // produce is dispatched in the same task, so only a macrotask lands after it.
@@ -986,7 +983,7 @@ async function boot(): Promise<void> {
     }).catch(() => { /* Durable storage remains authoritative; refusal recovery retries adoption. */ });
   });
   machineCatalogLoaded = true;
-  void operatorInbox.snapshot().then((snapshot) => hydrateInboxThreads(snapshot.events)).catch(() => undefined);
+  void restoreOperatorInbox();
   if (stored.pendingCleanup > 0 || remotePending > 0) {
     pairingCleanupFailed = true;
     pairingCleanupContext = { cause: "cancel", storeOpen: false, rollbackPending: true };
@@ -1004,7 +1001,7 @@ async function boot(): Promise<void> {
   restoreTarget = restoredMachineId && lastSelection?.session ? lastSelection : undefined;
   showCachedCatalogs();
   render();
-  if (new URLSearchParams(location.search).get("celebrate") === "1") releaseFirework.play();
+  if (new URLSearchParams(location.search).get("celebrate") === "1") void releaseFirework.play();
   for (const machine of machines.values()) ensureConnection(machine);
   // An invitation that arrived in the URL is the whole reason this page was
   // opened. Rendering the same empty state behind it leaves the operator
@@ -1029,8 +1026,14 @@ function openRepairDialog(machineId: string): void {
 }
 
 function openPairDialog(opener?: Element | null): void {
-  const dialog = document.querySelector<HTMLDialogElement>("#pair-dialog");
-  if (dialog) openModal(dialog, { opener, fallbackOpener: "#pair-toggle" });
+  let dialog = app.querySelector<HTMLDialogElement>("#pair-dialog");
+  if (!dialog?.open) {
+    dialog?.remove();
+    app.insertAdjacentHTML("beforeend", pairDialogMarkup());
+    dialog = app.querySelector<HTMLDialogElement>("#pair-dialog")!;
+    bindPairDialog();
+    openModal(dialog, { opener, fallbackOpener: "#pair-toggle" });
+  }
 }
 
 // Android hands a pairing URL that differs only by #fragment to the tab that is
@@ -1088,7 +1091,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       // is recorded: flushUsage sends to the machines recorded as live.
       if (state.phase === "live" && !wasLive) void flushUsage();
       // cas-0e14 F30: an open New session follows the machine's connection.
-      launchSheet.refresh();
+      launchSheet?.refresh();
       // Anchor staleness to the last live moment: retry transitions rewrite
       // snapshot.since, which would report a ten-minute outage as "just now".
       if (state.phase === "live") lastLiveAt.set(machine.id, Date.now());
@@ -1284,7 +1287,7 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       const kind = String(event.kind ?? "hub_event");
       if (kind === "theme_changed") void themes.sync(machine.id, event.payload);
       // A show a supervisor fires plays as it arrives; one the hub replays to a new connection is old news.
-      if (kind === "show_fired" && !replaying) fireworkShows.announced(event.payload);
+      if (kind === "show_fired" && !replaying) void loadFireworks().then(shows => shows.announced(event.payload)).catch(() => { /* The show is optional. */ });
       if ((["daemon_disconnected", "daemon_error", "pane_exited", "session_removed"].includes(kind) || event.enrichment !== undefined)
         && machineEventRaisesAttention(kind, event.payload ?? event.diagnostic)) {
         void upsertMachineEventAttention(machine, event);
@@ -1558,33 +1561,45 @@ function launchConnection(machineId: string): HubConnectionSupervisor {
   return ensureConnection(machine);
 }
 
-const launchSheet = new LaunchSheet({
-  machines: () => [...machines.values()].map((machine) => ({
-    id: machine.id, label: machine.label, scopes: machine.scopes, defaultCli: machineInfo.get(machine.id)?.default_supervisor_cli,
-    // cas-0e14 F30: the header's words for the machine's connection.
-    connection: fleetConnectionLabel(connectionStates.get(machine.id), machine.id),
-    launchDropped: launchDroppedMachines.has(machine.id),
-  })),
-  currentMachineId: () => selectedMachineId,
-  projects: (machineId, signal) => launchConnection(machineId).projects(signal),
-  profiles: (machineId, signal, target) => launchConnection(machineId).launchProfiles(signal, target),
-  browse: (machineId, root, path, signal) => launchConnection(machineId).browseProjects(root, path, signal),
-  launch: (machineId, request) => launchConnection(machineId).launchSession(request),
-  // Best effort: a hub that predates the route answers 404 and the launch is already done.
-  reportLaunchTiming: (machineId, timing) => { void Promise.resolve().then(() => launchConnection(machineId).postLaunchTiming(timing)).catch(() => {}); },
-  grant: async (machineId) => {
-    await launchConnection(machineId).enableSessionLaunch();
-    // cas-0e14 F29: allowed again, so the re-pair notice is done.
-    settleLaunchDropped(machineId);
-  },
-  sessionListed: async (machineId, session) => (await launchConnection(machineId).refreshSessions()).some((item) => item.name === session),
-  open: (machineId, session) => {
-    // Land on the new session's supervisor, as a palette jump does.
-    focusJumpedComposer(openSession(machineId, session));
-  },
-  openAccounts: () => openAccounts(),
-  openPairing: (machineId) => openRepairDialog(machineId),
-});
+let launchSheet: LaunchSheet | undefined;
+let launchSheetLoading = false;
+function openLaunchSheet(): void {
+  if (launchSheet) { launchSheet.open(); return; }
+  if (launchSheetLoading) return;
+  launchSheetLoading = true;
+  void import("./launch-session").then(({ LaunchSheet }) => {
+    launchSheet = new LaunchSheet({
+      machines: () => [...machines.values()].map((machine) => ({
+        id: machine.id, label: machine.label, scopes: machine.scopes, defaultCli: machineInfo.get(machine.id)?.default_supervisor_cli,
+        // cas-0e14 F30: the header's words for the machine's connection.
+        connection: fleetConnectionLabel(connectionStates.get(machine.id), machine.id),
+        launchDropped: launchDroppedMachines.has(machine.id),
+      })),
+      currentMachineId: () => selectedMachineId,
+      projects: (machineId, signal) => launchConnection(machineId).projects(signal),
+      profiles: (machineId, signal, target) => launchConnection(machineId).launchProfiles(signal, target),
+      browse: (machineId, root, path, signal) => launchConnection(machineId).browseProjects(root, path, signal),
+      launch: (machineId, request) => launchConnection(machineId).launchSession(request),
+      // Best effort: a hub that predates the route answers 404 and the launch is already done.
+      reportLaunchTiming: (machineId, timing) => { void Promise.resolve().then(() => launchConnection(machineId).postLaunchTiming(timing)).catch(() => {}); },
+      grant: async (machineId) => {
+        await launchConnection(machineId).enableSessionLaunch();
+        // cas-0e14 F29: allowed again, so the re-pair notice is done.
+        settleLaunchDropped(machineId);
+      },
+      sessionListed: async (machineId, session) => (await launchConnection(machineId).refreshSessions()).some((item) => item.name === session),
+      open: (machineId, session) => {
+        // Land on the new session's supervisor, as a palette jump does.
+        focusJumpedComposer(openSession(machineId, session));
+      },
+      openAccounts: () => openAccounts(),
+      openPairing: (machineId) => openRepairDialog(machineId),
+    });
+    launchSheet.open();
+  }).catch(() => {
+    toast("Could not open New session. Try again or reload Commander.", { failure: true });
+  }).finally(() => { launchSheetLoading = false; });
+}
 
 let accountsSheet: Promise<import("./accounts-panel").AccountsSheet> | undefined;
 function openAccounts(): void {
@@ -1594,7 +1609,7 @@ function openAccounts(): void {
     list: (machineId, signal) => launchConnection(machineId).accounts(signal),
     gateway: (machineId, signal) => launchConnection(machineId).gatewayAccounts(signal),
     change: (machineId, change) => launchConnection(machineId).changeAccount(change),
-    changed: machineId => launchSheet.accountsChanged(machineId),
+    changed: machineId => launchSheet?.accountsChanged(machineId),
     copy: text => navigator.clipboard.writeText(text),
   }));
   void accountsSheet.then(sheet => sheet.open()).catch(() => {
@@ -1824,7 +1839,7 @@ function settleLaunchDropped(machineId: string): void {
   if (dropped) saveLaunchDropped(launchDroppedStorage, launchDroppedMachines);
   if (!dropped && !attention.some((item) => item.fingerprint === `${machineId}:launch_dropped`)) return;
   resolveAttention(`${machineId}:launch_dropped`);
-  launchSheet.refresh();
+  launchSheet?.refresh();
 }
 
 async function acknowledgeAttentionGroup(items: AttentionItem[]): Promise<void> {
@@ -4921,12 +4936,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
     : undefined;
   const selectedThreadKey = selected && selectedSession ? sessionKey(selected.id, selectedSession) : undefined;
   const infoItems = dismissableInfoItems(attention);
-  const sessionCommands = [...machines.values()].flatMap((machine) => visibleSessions(machine.id).map((session) => {
-    // cas-786a (journey F30): the open conversation and those that need the
-    // operator are marked, so palette Enter moves on to the next one that does.
-    const current = machine.id === selectedMachineId && session.name === selectedSession;
-    return sessionJumpCommandMarkup(machine, session, sessionSummaries.get(sessionKey(machine.id, session.name)), { current, needsYou: conversationNeedsYou(machine.id, session.name) });
-  })).join("");
   // The browser tab and a screen reader's window title name the open
   // conversation too, not only the app (cas-3400 QA; cas-cf10 QA F03): the
   // project leads, the generated codename follows (3.30.0 journey F2).
@@ -4966,7 +4975,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
     catalogLoaded: machineCatalogLoaded,
     supervisor,
     compatibility,
-    commandPaletteOpen,
     pairingView,
   };
   const controls = selected && selectedSession ? supervisorControlState(selected.id, selectedSession, selectedHubSession) : undefined;
@@ -5038,17 +5046,8 @@ function render(captureDraft = true, stoppedSelection = false): void {
   app.innerHTML = `
     ${browserNotice ? `<p class="browser-unsupported" role="alert">${escapeHtml(browserNotice)}</p>` : ""}
     <div id="conversation-shell-anchor" hidden></div>
-    ${commandPaletteMarkup({
-      sessionCommands,
-      launch: launchAvailability(),
-      pairing: Boolean(selectedMachineId && selectedSession && canCreatePairingLink(selectedMachineId)),
-      quality: selectedMachineId && selectedSession ? conversationLabel(selectedMachineId, selectedSession) : undefined,
-      infoCount: infoItems.length,
-      scheme: schemePreference(),
-      colourway: colourwayPreference(),
-      dormant: dormantCommandLabel(revealDormant),
-    })}
-    ${pairDialogMarkup()}`;
+    ${commandPaletteOpen ? currentCommandPaletteMarkup() : ""}
+    ${pairDialogWasOpen ? pairDialogMarkup() : ""}`;
   // Only what the conversation shell shows is built (cas-0546): the thread's
   // grid, the composer, the session's status and its own attention.
   const regions = selectedSession ? conversationRegions(preservedGrid, selectedThreadKey, supervisor) : {};
@@ -5063,7 +5062,6 @@ function render(captureDraft = true, stoppedSelection = false): void {
   if (threadWasFocused && !composerWasFocused) landFocus([focusTargets.thread], { keep: true, waitMs: 500 });
   if (threadControl && !composerWasFocused) landFocus([() => threadControl], { keep: true, waitMs: 500 });
   lastShellSignature = signature;
-  lastShellSignatureWithPaletteClosed = shellSignature({ ...signatureParts, commandPaletteOpen: false }) + signatureTail;
   lastPairingView = pairingView;
   bindEvents();
   if (!document.getElementById("message-text")) {
@@ -5073,11 +5071,19 @@ function render(captureDraft = true, stoppedSelection = false): void {
   if (commandPaletteOpen) {
     const palette = document.querySelector<HTMLDialogElement>("#command-palette");
     // A rebuilt palette keeps its opener; a first open brings the one openCommandPalette recorded.
-    if (palette) openModal(palette, { replaces: paletteWasOpen ? priorPalette : undefined, opener: paletteWasOpen ? undefined : commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
+    if (palette) {
+      bindCommandPalette(palette);
+      openModal(palette, { replaces: paletteWasOpen ? priorPalette : undefined, opener: paletteWasOpen ? undefined : commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
+    }
+  }
+  if (pairDialogAutoOpen) {
+    pairDialogAutoOpen = false;
+    openPairDialog();
   }
   if (pairDialogWasOpen) {
-    const dialog = document.querySelector<HTMLDialogElement>("#pair-dialog");
-    if (dialog) openModal(dialog, { replaces: priorPairDialog, fallbackOpener: "#pair-toggle" });
+    const dialog = document.querySelector<HTMLDialogElement>("#pair-dialog")!;
+    bindPairDialog();
+    openModal(dialog, { replaces: priorPairDialog, fallbackOpener: "#pair-toggle" });
     if (pairPlace) restorePairDialogPlace(pairPlace);
     if (pairingFeedbackWasFocused) focusPairingFeedback(dialog);
   }
@@ -6389,6 +6395,25 @@ function renderStatus(status?: Record<string, unknown>): void {
   }
 }
 
+function currentCommandPaletteMarkup(): string {
+  const sessionCommands = [...machines.values()].flatMap((machine) => visibleSessions(machine.id).map((session) => {
+    // cas-786a (journey F30): the open conversation and those that need the
+    // operator are marked, so palette Enter moves on to the next one that does.
+    const current = machine.id === selectedMachineId && session.name === selectedSession;
+    return sessionJumpCommandMarkup(machine, session, sessionSummaries.get(sessionKey(machine.id, session.name)), { current, needsYou: conversationNeedsYou(machine.id, session.name) });
+  })).join("");
+  return commandPaletteMarkup({
+      sessionCommands,
+      launch: launchAvailability(),
+      pairing: Boolean(selectedMachineId && selectedSession && canCreatePairingLink(selectedMachineId)),
+      quality: selectedMachineId && selectedSession ? conversationLabel(selectedMachineId, selectedSession) : undefined,
+      infoCount: dismissableInfoItems(attention).length,
+      scheme: schemePreference(),
+      colourway: colourwayPreference(),
+      dormant: dormantCommandLabel(revealDormant),
+    });
+}
+
 /** `event` is the toggle's click; Ctrl/Cmd+K passes none (cas-990d). */
 function openCommandPalette(event?: MouseEvent): void {
   const wasOpen = document.querySelector<HTMLDialogElement>("#command-palette")?.open === true;
@@ -6398,11 +6423,13 @@ function openCommandPalette(event?: MouseEvent): void {
     commandPaletteOpener = opener instanceof HTMLElement && opener !== document.body ? opener : undefined;
   }
   commandPaletteOpen = true;
-  render();
-  // Closing a dialog does not rebuild the shell. Reopening can therefore have
-  // the same shell signature; open the existing dialog in that case too.
-  const palette = document.querySelector<HTMLDialogElement>("#command-palette");
-  if (palette && !palette.open) openModal(palette, { opener: commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
+  if (!wasOpen) {
+    document.querySelector("#command-palette")?.remove();
+    app.insertAdjacentHTML("beforeend", currentCommandPaletteMarkup());
+    const palette = app.querySelector<HTMLDialogElement>("#command-palette")!;
+    bindCommandPalette(palette);
+    openModal(palette, { opener: commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
+  }
   // That reused dialog still carries the last filter, its hidden rows and the
   // no-match line. Every fresh open starts from the full list; Ctrl+K on an
   // already open palette keeps what is being typed.
@@ -6583,7 +6610,23 @@ function bindEvents(): void {
 
   const paletteToggle = document.querySelector<HTMLButtonElement>("#command-palette-toggle");
   if (paletteToggle) paletteToggle.onclick = openCommandPalette;
-  const palette = document.querySelector<HTMLDialogElement>("#command-palette")!;
+  renderThemeChip();
+  const accountsToggle = document.querySelector<HTMLButtonElement>("#accounts-toggle");
+  if (accountsToggle) accountsToggle.onclick = openAccounts;
+  const newSession = document.querySelector<HTMLButtonElement>("#new-session-toggle");
+  if (newSession) newSession.onclick = openLaunchSheet;
+  const pairToggle = document.querySelector<HTMLButtonElement>("#pair-toggle");
+  if (pairToggle) pairToggle.onclick = () => openPairDialog(pairToggle);
+  for (const button of document.querySelectorAll<HTMLButtonElement>("#inbox-toggle, #empty-inbox")) button.onclick = () => { countUsage("inbox.open"); void openOperatorInbox(); };
+  const skip = document.querySelector<HTMLButtonElement>("#skip-to-conversation");
+  if (skip) skip.onclick = skipToConversation;
+  for (const pair of document.querySelectorAll<HTMLButtonElement>("#empty-pair")) {
+    pair.onclick = () => openPairDialog(pair);
+  }
+  bindSpeechComposer();
+}
+
+function bindCommandPalette(palette: HTMLDialogElement): void {
   const closePalette = () => {
     commandPaletteOpen = false;
     closeModal(palette);
@@ -6596,7 +6639,6 @@ function bindEvents(): void {
   palette.onclose = () => {
     if (!palette.isConnected || palette.open) return;
     commandPaletteOpen = false;
-    if (lastShellSignatureWithPaletteClosed !== undefined) lastShellSignature = lastShellSignatureWithPaletteClosed;
     restoreSheetFocus();
   };
   const paletteQuery = document.querySelector<HTMLInputElement>("#command-palette-query")!;
@@ -6704,7 +6746,6 @@ function bindEvents(): void {
     };
   }
   markAppearanceCommands(palette);
-  renderThemeChip();
   for (const command of palette.querySelectorAll<HTMLButtonElement>("[data-palette-scheme]")) {
     command.onclick = () => {
       const next = command.dataset.paletteScheme as SchemePreference;
@@ -6730,21 +6771,12 @@ function bindEvents(): void {
     if (machineId && session) createPairingLink(machineId, session);
   };
   const paletteLaunch = palette.querySelector<HTMLButtonElement>("[data-palette-action='new-session']");
-  if (paletteLaunch) paletteLaunch.onclick = () => { closePalette(); launchSheet.open(); };
-  const accountsToggle = document.querySelector<HTMLButtonElement>("#accounts-toggle");
-  if (accountsToggle) accountsToggle.onclick = openAccounts;
-  const newSession = document.querySelector<HTMLButtonElement>("#new-session-toggle");
-  if (newSession) newSession.onclick = () => launchSheet.open();
+  if (paletteLaunch) paletteLaunch.onclick = () => { closePalette(); openLaunchSheet(); };
   const paletteDismiss = palette.querySelector<HTMLButtonElement>("[data-palette-action='dismiss-info']");
   if (paletteDismiss) paletteDismiss.onclick = () => { closePalette(); void acknowledgeAttentionGroup(dismissableInfoItems(attention)); };
-  const pairToggle = document.querySelector<HTMLButtonElement>("#pair-toggle");
-  if (pairToggle) pairToggle.onclick = () => openPairDialog(pairToggle);
-  for (const button of document.querySelectorAll<HTMLButtonElement>("#inbox-toggle, #empty-inbox")) button.onclick = () => { countUsage("inbox.open"); void inboxView.open(); };
-  const skip = document.querySelector<HTMLButtonElement>("#skip-to-conversation");
-  if (skip) skip.onclick = skipToConversation;
-  for (const pair of document.querySelectorAll<HTMLButtonElement>("#empty-pair")) {
-    pair.onclick = () => openPairDialog(pair);
-  }
+}
+
+function bindPairDialog(): void {
   const pairForm = document.querySelector<HTMLFormElement>("#pair-form");
   const pairCancel = document.querySelector<HTMLButtonElement>("#pair-cancel");
   const pairClose = document.querySelector<HTMLButtonElement>("#pair-close");
@@ -6792,10 +6824,6 @@ function bindEvents(): void {
       if (outcome === "copied" || outcome === "failed") window.setTimeout(() => { pairShare.textContent = "Send the code"; }, 2500);
     });
   };
-  if (pairDialogAutoOpen) {
-    pairDialogAutoOpen = false;
-    openPairDialog();
-  }
   if (pairCancel) pairCancel.onclick = cancelPendingPairing;
   // Read at click time: the label flips to Cancel through a live region while a
   // code is being minted, without rebuilding the dialog.
@@ -6881,7 +6909,6 @@ function bindEvents(): void {
       toast(error instanceof Error ? error.message : "Pairing failed", { failure: true });
     });
   });
-  bindSpeechComposer();
 }
 
 // A rebuild deferred while the operator was mid-sentence runs once the field is
@@ -7096,7 +7123,7 @@ function renderMachineRegister(): void {
     installations: (id) => {
       const machine = machines.get(id);
       const connection = connections.get(id);
-      if (machine && connection) void openInstallationInventory(document, machine, connection, async () => {
+      if (machine && connection) void import("./installation-inventory").then(({ openInstallationInventory }) => openInstallationInventory(document, machine, connection, async () => {
         await installationAccess.forgetRevoked(machine.id, machine.baseUrl, machine.deviceId);
         await forgetPairedMachine(id);
         // cas-d043 G09: say what happened, once the inventory has closed, and
@@ -7111,7 +7138,7 @@ function renderMachineRegister(): void {
             : [document.getElementById("empty-pair"), document.getElementById("pair-toggle"), document.getElementById("paired-machines-toggle")].find(visible);
           next?.focus();
         }, 0);
-      });
+      })).catch(() => toast("Could not open installations. Try again or reload Commander.", { failure: true }));
     },
   });
   // Paired machines replaces the palette: clear its open flag too, or the
@@ -7227,13 +7254,13 @@ function hydrateInboxThreads(events: Parameters<typeof inboxThreads>[0]): void {
  * account or an older hub without the route is left as it is.
  */
 const installationEnrollmentTried = new Set<string>();
-function enrollPairedInstallations(): void {
+function enrollPairedInstallations(operatorInbox: OperatorInboxController): void {
   for (const machine of machines.values()) {
     const connection = connections.get(machine.id);
     if (!connection || installationEnrollmentTried.has(machine.id) || connection.snapshot().phase !== "live") continue;
     if (machine.accountEnrollment?.state === "enrolled") continue;
     installationEnrollmentTried.add(machine.id);
-    void enrollPairedInstallation(connection, operatorInbox.client, machine.publicKey)
+    void import("./inbox/hub-enrollment").then(({ enrollPairedInstallation }) => enrollPairedInstallation(connection, operatorInbox.client, machine.publicKey))
       .then((outcome) => {
         if (outcome.kind === "enrolled") {
           machine.accountEnrollment = outcome.enrollment;
@@ -7244,9 +7271,58 @@ function enrollPairedInstallations(): void {
   }
 }
 
-operatorInbox.subscribe((snapshot) => {
-  syncInboxLoop(snapshot.state.kind === "ready");
-  hydrateInboxThreads(snapshot.events);
-  if (snapshot.state.kind === "ready") enrollPairedInstallations();
-});
-void operatorInbox.load().catch(() => { /* the inbox dialog reports its own state */ });
+const inboxStore = new IndexedDbInboxStore(window.indexedDB);
+let operatorInbox: Promise<OperatorInboxController> | undefined;
+let inboxView: InboxView | undefined;
+
+function loadOperatorInbox(): Promise<OperatorInboxController> {
+  return operatorInbox ??= import("./inbox/controller").then(async ({ OperatorInboxController, startInboxLoop }) => {
+    const inbox = new OperatorInboxController({
+      origin: document.querySelector<HTMLMetaElement>('meta[name="cas-operator-inbox-origin"]')?.content ?? relayOrigin ?? "",
+      store: inboxStore,
+      pageOrigin: window.location.origin,
+      locks: navigator.locks ?? null,
+      channel: typeof BroadcastChannel === "function" ? new BroadcastChannel("cas-operator-inbox") : null,
+    });
+    let loop: AbortController | undefined;
+    inbox.subscribe(snapshot => {
+      if (snapshot.state.kind === "ready") {
+        if (!loop) {
+          loop = new AbortController();
+          startInboxLoop(inbox, loop.signal);
+        }
+        enrollPairedInstallations(inbox);
+      } else {
+        loop?.abort();
+        loop = undefined;
+      }
+      hydrateInboxThreads(snapshot.events);
+    });
+    await inbox.load().catch(() => { /* The inbox dialog reports its own state. */ });
+    return inbox;
+  }).catch(error => {
+    operatorInbox = undefined;
+    throw error;
+  });
+}
+
+async function restoreOperatorInbox(): Promise<void> {
+  try {
+    if (operatorInbox) {
+      const inbox = await operatorInbox;
+      hydrateInboxThreads((await inbox.snapshot()).events);
+    } else if (await inboxStore.loadIdentity() || await inboxStore.loadPending()) {
+      await loadOperatorInbox();
+    }
+  } catch { /* An inbox storage failure must not block direct machine access. */ }
+}
+
+async function openOperatorInbox(): Promise<void> {
+  try {
+    const [inbox, { InboxView }] = await Promise.all([loadOperatorInbox(), import("./inbox/inbox-view")]);
+    inboxView ??= new InboxView(inbox, { defaultLabel: browserLabel(navigator.userAgent) });
+    await inboxView.open();
+  } catch {
+    toast("Could not open the Inbox. Try again or reload Commander.", { failure: true });
+  }
+}

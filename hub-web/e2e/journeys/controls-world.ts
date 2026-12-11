@@ -1,4 +1,4 @@
-import type { SessionModels } from "../../src/supervisor-controls";
+import type { SessionModels } from "../../src/supervisor-control-model";
 import type { SessionUsage } from "../../src/types";
 import { journeyStamp } from "./clock";
 

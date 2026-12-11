@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { LATE_ROLLBACK_FAILURE_MESSAGE, PairingCancellationTracker, cleanupRetryOutcome } from "./pairing-cancellation";
 import { cleanupStepCopy } from "./pairing-cleanup";
-import { exchangePendingPairing, PairingCleanupError } from "./pairing-exchange";
+import { exchangePendingPairing } from "./pairing-exchange";
+import { PairingCleanupError } from "./pairing-exchange-errors";
 import { PairingOperationCoordinator } from "./pairing-operation";
 
 const credential = { device_id: "device", credential_id: "credential", credential: "opaque", expires_at: "2030-01-01T00:00:00Z", scopes: ["machine-read"] };

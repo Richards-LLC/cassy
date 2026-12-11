@@ -7,6 +7,7 @@
 // safe markdown renderer. Copy follows docs/design: plain words first, the
 // consequence before the mechanism.
 
+import "./inbox-view.css";
 import { announce } from "../live-region";
 import { bindModal, dismissModal, openModal } from "../modal";
 import { renderMarkdown } from "../markdown-renderer";

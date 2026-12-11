@@ -4,7 +4,7 @@ import { ConversationHistory, waitingQuestion } from "./conversation-history";
 import { ProjectNavigation, type NavigationMachine } from "./project-navigation";
 import { isNewerRelease, machineVersionMarkup } from "./machine-version";
 import type { ConversationRow } from "./conversation-list";
-import type { CommandEntry } from "./supervisor-controls";
+import type { CommandEntry } from "./supervisor-control-model";
 
 const row = (key: string, extra: Partial<ConversationRow> = {}): ConversationRow => ({ key, session: key, machineId: "soundwave", host: "soundwave · Linux", projectDir: "/projects/cassy", supervisor: key, connection: "Live", freshness: "", attention: 0, selected: false, ...extra });
 function setup() {

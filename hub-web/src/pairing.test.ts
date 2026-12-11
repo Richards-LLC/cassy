@@ -4,7 +4,8 @@ import { consumePairingFragment, watchPairingFragment } from "./fragment";
 import { createPairingDraft, updatePairingDraft } from "./pairing-draft";
 import { bindPairingDialogCancel } from "./pairing-dialog";
 import { pairingCleanupFailureUpdate, pairingStorageClearFailureMessage } from "./pairing-cleanup";
-import { exchangePendingPairing, PairingCleanupError, PairingExchangeError } from "./pairing-exchange";
+import { exchangePendingPairing } from "./pairing-exchange";
+import { PairingCleanupError, PairingExchangeError } from "./pairing-exchange-errors";
 import { PairingOperationCoordinator, commitPairingResult } from "./pairing-operation";
 import { PendingPairingStore, pendingPairingStoreFor } from "./pending-pairing";
 import {

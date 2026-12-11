@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { ControlsPanel, effortPick, modelPick, scopeSentence, speedPick, usagePillText, type ModelOption, type SessionModels } from "./supervisor-controls";
+import { ControlsPanel, effortPick, modelPick, scopeSentence, speedPick } from "./supervisor-controls";
+import { usagePillText, type ModelOption, type SessionModels } from "./supervisor-control-model";
 
 const option = (id: string, efforts: string[] = [], speeds: string[] = []): ModelOption => ({ id, label: id.toUpperCase(), efforts, speeds: speeds.map(speed => ({ id: speed, label: speed })) });
 const catalog = (harness: string, current: SessionModels["current"], models: ModelOption[], pick_scope?: SessionModels["pick_scope"]): SessionModels =>

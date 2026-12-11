@@ -127,6 +127,43 @@ fn parse_proc_stat(raw: &str, ticks_per_second: f64) -> Option<Process> {
 }
 
 #[cfg(target_os = "linux")]
+fn is_cassy_path(bytes: &[u8]) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
+    path.file_name().is_some_and(|name| name == "cas")
+        || path.ends_with(".cas/bin/current")
+        || path.ends_with(".local/lib/cassy/hub/current")
+}
+
+#[cfg(target_os = "linux")]
+fn read_linux_identity(process: &mut Process, proc_dir: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+
+    if !matches!(process.name.as_str(), "cas" | "current") {
+        return;
+    }
+    let args = std::fs::read(proc_dir.join("cmdline")).unwrap_or_default();
+    if process.name == "current" {
+        let argv0 = args.split(|&byte| byte == 0).next().unwrap_or_default();
+        if !is_cassy_path(argv0)
+            && !std::fs::read_link(proc_dir.join("exe")).is_ok_and(|exe| {
+                let bytes = exe.as_os_str().as_bytes();
+                is_cassy_path(bytes.strip_suffix(b" (deleted)").unwrap_or(bytes))
+            })
+        {
+            return;
+        }
+        process.name = "cas".into();
+        process.label = process.name.clone();
+    }
+    let args = String::from_utf8_lossy(&args).replace('\0', " ");
+    if !args.trim().is_empty() {
+        process.label = args.trim_end().to_string();
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn process_table() -> Option<HashMap<u32, Process>> {
     // SAFETY: sysconf reads a constant system property and retains no pointers.
     let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
@@ -141,14 +178,7 @@ fn process_table() -> Option<HashMap<u32, Process>> {
                 let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
                 let mut process =
                     parse_proc_stat(&crate::mcp::daemon::read_pid_stat(pid)?, ticks as f64)?;
-                if process.name == "cas"
-                    && let Ok(args) = std::fs::read(entry.path().join("cmdline"))
-                {
-                    let args = String::from_utf8_lossy(&args).replace('\0', " ");
-                    if !args.trim().is_empty() {
-                        process.label = args.trim_end().to_string();
-                    }
-                }
+                read_linux_identity(&mut process, &entry.path());
                 Some((pid, process))
             })
             .collect(),
@@ -626,3 +656,41 @@ fn doctor_text(state: &State, now: u64) -> (bool, String) {
 #[cfg(test)]
 #[path = "footprint_watchdog_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn linux_current_matches_only_cassy_launchers() {
+    let cases: &[(&[u8], Option<&str>, bool)] = &[
+        (
+            b"/home/operator/.local/lib/cassy/hub/current\0hub\0serve\0",
+            None,
+            true,
+        ),
+        (b"/home/operator/.cas/bin/current\0hub\0serve\0", None, true),
+        (b"cas\0hub\0serve\0", None, true),
+        (
+            b"current\0hub\0serve\0",
+            Some("/home/operator/.local/bin/cas (deleted)"),
+            true,
+        ),
+        (
+            b"/opt/current\0--config\0/home/operator/.local/bin/cas\0",
+            Some("/opt/current"),
+            false,
+        ),
+    ];
+    for &(args, exe, expected) in cases {
+        let proc_dir = tempfile::tempdir().unwrap();
+        std::fs::write(proc_dir.path().join("cmdline"), args).unwrap();
+        if let Some(exe) = exe {
+            std::os::unix::fs::symlink(exe, proc_dir.path().join("exe")).unwrap();
+        }
+        let mut process = parse_proc_stat(
+            "200 (current) S 100 0 0 0 0 0 0 0 0 0 100 50",
+            100.0,
+        )
+        .unwrap();
+        read_linux_identity(&mut process, proc_dir.path());
+        assert_eq!(is_cassy(&process), expected, "{process:?}, exe={exe:?}");
+    }
+}

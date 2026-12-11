@@ -1268,7 +1268,7 @@ fn cas_1f0c_turn_start_receipts_only_the_rows_it_renders_in_full() {
     let mut worker = ClaudeTeamsWorkerDouble::new(&cas_root);
     let bodies: Vec<String> = (1..=3)
         .map(|n| crate::prompt_revalidation::attach_blocker_envelope(
-            &format!("Blocker {n} of the backlog: {}", "y".repeat(2_000)),
+            &format!("Blocker {n} of the backlog: {}", "y".repeat(1_800)),
             "supervisor", Some("cas-1f0c"),
         ))
         .collect();

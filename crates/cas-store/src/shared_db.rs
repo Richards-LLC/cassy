@@ -610,6 +610,14 @@ fn open_configured(db_path: &Path) -> crate::Result<Connection> {
     Ok(conn)
 }
 
+/// Read a live SQLite snapshot without initializing the schema or changing journal mode.
+pub fn open_read_only(db_path: &Path) -> crate::Result<Connection> {
+    let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    install_busy_handler(&conn)?;
+    conn.execute_batch("PRAGMA query_only=ON; PRAGMA mmap_size=268435456; PRAGMA cache_size=-8000;")?;
+    Ok(conn)
+}
+
 /// Install the pooled connections' busy handler: SQLite's [`SQLITE_BUSY_TIMEOUT`]
 /// schedule, cut short by this thread's wait budget ([`crate::wait_budget`]).
 ///

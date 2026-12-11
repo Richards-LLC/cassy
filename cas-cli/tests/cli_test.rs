@@ -125,6 +125,36 @@ fn scorecard_check_refuses_with_its_own_status_while_a_sensor_is_broken() {
 }
 
 #[test]
+fn offline_reports_leave_the_database_unchanged() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join(".cas");
+    std::fs::create_dir(&root).unwrap();
+    let path = root.join("cas.db");
+    let run_reports = || {
+        for args in [
+            &["scorecard", "--offline", "--json"][..],
+            &["ledger", "report", "--offline", "--json", "--since", "2026-11-27T04:00:00Z",
+                "--until", "2026-11-27T05:00:00Z"][..],
+        ] {
+            let output = cas_cmd(temp.path()).current_dir(temp.path()).env("CAS_ROOT", &root).args(args)
+                .assert().success().get_output().stdout.clone();
+            let report: serde_json::Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(report["events"], 0);
+        }
+    };
+    run_reports();
+    assert!(!path.exists(), "offline report created cas.db");
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    cas_store::ensure_quality_event_schema(&db).unwrap();
+    db.execute_batch("DROP INDEX idx_quality_events_kind;").unwrap();
+    let before = std::fs::read(&path).unwrap();
+    run_reports();
+    assert!(std::fs::read(&path).unwrap() == before, "offline report changed cas.db");
+    assert!(!root.join("cas.db-wal").exists(), "offline report enabled WAL");
+}
+
+#[test]
 fn test_version() {
     let temp = TempDir::new().unwrap();
     cas_cmd(temp.path())

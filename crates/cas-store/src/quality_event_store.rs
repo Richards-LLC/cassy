@@ -915,16 +915,27 @@ pub fn quality_events_between(
 ) -> Result<Vec<QualityEvent>> {
     let from = from.map(format_time).unwrap_or_default();
     let to = to.map(format_time).unwrap_or_else(|| "9999".to_string());
-    with_conn(cas_dir, |conn| {
-        collect(
-            conn,
-            &format!(
-                "SELECT {COLUMNS} FROM quality_events
-                 WHERE occurred_at > ?1 AND occurred_at <= ?2 ORDER BY occurred_at, seq"
-            ),
-            &[&from, &to],
-        )
-    })
+    with_conn(cas_dir, |conn| read_between(conn, &from, &to))
+}
+
+fn read_between(conn: &Connection, from: &str, to: &str) -> Result<Vec<QualityEvent>> {
+    collect(
+        conn,
+        &format!(
+            "SELECT {COLUMNS} FROM quality_events
+             WHERE occurred_at > ?1 AND occurred_at <= ?2 ORDER BY occurred_at, seq"
+        ),
+        &[&from, &to],
+    )
+}
+
+/// Report history from an existing connection. Projects without a ledger
+/// have no events to report until the first write initializes the table.
+pub fn quality_report_history(conn: &Connection) -> Result<Vec<QualityEvent>> {
+    if !conn.table_exists(None, "quality_events")? {
+        return Ok(Vec::new());
+    }
+    read_between(conn, "", "9999")
 }
 
 /// This project's release events, newest first.

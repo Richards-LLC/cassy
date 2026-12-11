@@ -406,7 +406,11 @@ impl SqliteAgentStore {
 
     pub(crate) fn agent_list(&self, status: Option<AgentStatus>) -> Result<Vec<Agent>> {
         let conn = self.lock_conn()?;
+        Self::list_with_conn(&conn, status)
+    }
 
+    /// Read agents from an already-open store without initializing the schema.
+    pub fn list_with_conn(conn: &Connection, status: Option<AgentStatus>) -> Result<Vec<Agent>> {
         let (sql, params): (&str, Vec<String>) = match status {
             Some(s) => (
                 "SELECT id, name, agent_type, role, status, pid, ppid, cc_session_id, parent_id,

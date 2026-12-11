@@ -3,9 +3,9 @@ use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
-use cas_store::{FrictionSource, QualityPayload};
-use chrono::{DateTime, Duration, Utc};
-use rusqlite::{Connection, OpenFlags};
+use cas_store::{FrictionSource, QualityPayload, SqliteAgentStore};
+use chrono::{DateTime, Utc};
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -78,15 +78,17 @@ struct Issues {
 
 pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<WindowReport> {
     ensure!(since < until, "--since must precede --until");
-    let mut events = cas_store::quality_events_between(root, Some(since - Duration::seconds(1)), Some(until))?;
-    events.retain(|row| row.occurred_at >= since && row.occurred_at < until);
+    let db = super::open_report_db(root)?;
+    let history = cas_store::quality_report_history(&db)?;
+    let events: Vec<_> = history.iter()
+        .filter(|row| row.occurred_at >= since && row.occurred_at < until)
+        .collect();
     let mut ledger = aggregate("window".into(), false, Some(since), Some(until), &events);
-    ledger.slips = super::slips::compute(&cas_store::quality_events_between(root, None, None)?, super::slips::read(root), root.parent().unwrap_or(root),
+    ledger.slips = super::slips::compute(&history, super::slips::read(root), root.parent().unwrap_or(root),
         |at| at >= since && at < until);
     ledger.sensors = sensors::local(root, Some(since), Some(until));
     ledger.health = health::assess(&ledger);
-    let db = Connection::open_with_flags(root.join("cas.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let merges = cas_store::observed_delivery_merges(root).map(|rows| rows.into_iter()
+    let merges = cas_store::observed_delivery_merges_with_conn(&db).map(|rows| rows.into_iter()
         .filter(|row| row.created_at >= since && row.created_at < until).count());
     let refusals = match merges {
         Ok(merges) => measured(refusals(&db, since, until, merges)),
@@ -100,6 +102,18 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
         rows
     });
     let agent_filed = filed.values().filter(|known| **known).count();
+    let agents = if db.table_exists(None, "agents")? {
+        SqliteAgentStore::list_with_conn(&db, None)
+    } else {
+        Ok(Vec::new())
+    };
+    let (wakes, time_sinks) = match agents {
+        Ok(agents) => (
+            measured(wakes(&agents, &db, since, until)),
+            measured(super::time_sinks::build(root, &db, history, &agents, since, until)),
+        ),
+        Err(error) => (unknown(error.to_string()), unknown(error.to_string())),
+    };
     let issues = Issues {
         recorded_filed: filed.len(), agent_filed, unattributed_filed: filed.len() - agent_filed,
         closed_in_window: measured(super::time_sinks::issue_closures(&db, (since, until))),
@@ -107,8 +121,7 @@ pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> 
     };
     Ok(WindowReport { ledger, efficiency: Efficiency {
         interval: "[since, until)", refusals,
-        supervisor_wakes_by_harness: measured(wakes(root, &db, since, until)), issues,
-        time_sinks: measured(super::time_sinks::build(root, &db, since, until)),
+        supervisor_wakes_by_harness: wakes, issues, time_sinks,
     } })
 }
 
@@ -141,8 +154,7 @@ fn refusals(db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>, merges:
     Ok(found)
 }
 
-fn wakes(root: &Path, db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<String, WakeLatency>> {
-    let agents = crate::store::open_agent_store(root)?.list(None)?;
+fn wakes(agents: &[cas_types::Agent], db: &Connection, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<BTreeMap<String, WakeLatency>> {
     let mut stmt = db.prepare("SELECT recipient,created_at,injected_at,started_at FROM supervisor_message_wakes
         WHERE julianday(created_at)>=julianday(?1) AND julianday(created_at)<julianday(?2)")?;
     let mut samples = BTreeMap::<String, (usize, Vec<f64>, Vec<f64>, usize, usize)>::new();
@@ -218,6 +230,7 @@ mod tests {
     use crate::qa_batch::ReleaseScope;
     use crate::release_reconcile::ReleaseReconcileReceipt;
     use cas_types::{Agent, AgentRole};
+    use chrono::Duration;
     use clap::Parser;
     use serde_json::json;
 

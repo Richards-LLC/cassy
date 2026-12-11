@@ -1,10 +1,15 @@
 //! `cas scorecard` (alias `cas ledger report`) and `cas ledger`: north-star numbers and feature verdicts from `quality_events`.
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use crate::bounded_process::Command;
 
 use anyhow::{Context, Result, bail};
-use cas_store::{CheckOutcome, FeedbackSource, FeedbackVerdict, QualityEvent, QualityPayload};
+use cas_store::{
+    AgentStore, CheckOutcome, FeedbackSource, FeedbackVerdict, ObservedDeliveryMerge,
+    QualityEvent, QualityPayload, TaskStore,
+};
 use chrono::{DateTime, Duration, Local, Utc};
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
@@ -358,11 +363,16 @@ fn release_range(repo: &Path, release: &str, published: bool) -> Result<(String,
 /// First-parent main landings carry a train's individual deliveries. Recorded
 /// merges identify train boundaries; Git also retains deliveries whose local
 /// observation was lost. A release preparation commit is not another delivery.
-fn delivery_landing_spread(root: &Path, repo: &Path, from: &str, to: &str) -> Measure<LandingSpread> {
+fn delivery_landing_spread(
+    db: &rusqlite::Connection,
+    recorded: &[ObservedDeliveryMerge],
+    repo: &Path,
+    from: &str,
+    to: &str,
+) -> Measure<LandingSpread> {
     let Some(landings) = git_output(repo, &["log", "--first-parent", "--format=%H %cI", &format!("{from}..{to}")]) else {
         return unknown(format!("git log {from}..{to} failed"));
     };
-    let recorded = cas_store::observed_delivery_merges(root).unwrap_or_default();
     let known: std::collections::BTreeSet<_> = recorded.iter().map(|m| m.merge_commit_sha.as_str()).collect();
     let mut minutes = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -381,7 +391,7 @@ fn delivery_landing_spread(root: &Path, repo: &Path, from: &str, to: &str) -> Me
         for delivery in deliveries {
             let recorded = recorded.iter().find(|m| m.merge_commit_sha == delivery);
             let identity = recorded.and_then(|m| {
-                let cycles = cas_store::delivery_cycles(root, &m.task_id).ok()?;
+                let cycles = cas_store::delivery_cycles_with_conn(db, &m.task_id).ok()?;
                 cycles.into_iter().find(|c| c.anchors.contains(&m.source_commit_sha)).map(|c| c.cycle_id)
             }).unwrap_or_else(|| recorded.map_or_else(|| delivery.clone(), |m| m.task_id.clone()));
             if !seen.insert(identity) { continue }
@@ -516,7 +526,8 @@ fn new_checks(repo: &Path, from: &str, to: &str) -> Measure<NewChecks> {
 }
 
 fn release_shape(
-    root: &Path,
+    db: &rusqlite::Connection,
+    merges: &[ObservedDeliveryMerge],
     repo: &Path,
     release: &str,
     published: bool,
@@ -527,7 +538,7 @@ fn release_shape(
         main_to_published(repo, release, published, recorded_publish_minutes, published_at);
     match release_range(repo, release, published) {
         Ok((from, to)) => (
-            SpeedRow { commit_to_main: delivery_landing_spread(root, repo, &from, &to), main_to_published_minutes },
+            SpeedRow { commit_to_main: delivery_landing_spread(db, merges, repo, &from, &to), main_to_published_minutes },
             ComplexityRow {
                 lines: line_churn(repo, &from, &to),
                 config_keys: new_config_keys(repo, &from, &to),
@@ -807,8 +818,8 @@ struct InterventionRow {
 }
 
 /// Detail rows retain each verdict, including errors and legacy unknowns.
-fn review_rows(events: &[QualityEvent]) -> Vec<DeliveryReviews> {
-    let superseded: std::collections::BTreeSet<_> = events.iter().filter_map(|e| match &e.payload {
+fn review_rows<'a>(events: impl Iterator<Item = &'a QualityEvent> + Clone) -> Vec<DeliveryReviews> {
+    let superseded: std::collections::BTreeSet<_> = events.clone().filter_map(|e| match &e.payload {
         QualityPayload::CheckRun { review: Some(r), .. } => r.supersedes.as_deref().map(|id| (e.project_id.as_str(), id)),
         _ => None,
     }).collect();
@@ -894,11 +905,10 @@ struct LedgerReport {
 /// when no event exists yet (history before this ledger). An unknown or omitted
 /// release is work in progress since the newest known release.
 fn release_window(
-    cas_root: &Path,
+    events: &[&QualityEvent],
     repo: &Path,
     release: Option<&str>,
 ) -> Result<(String, bool, Option<DateTime<Utc>>, Option<DateTime<Utc>>)> {
-    let events = cas_store::quality_release_events(cas_root)?;
     let wanted = release
         .map(|raw| {
             cas_store::normalize_release_version(raw)
@@ -926,51 +936,79 @@ fn release_window(
     Ok((wanted.unwrap_or_else(|| "unreleased".to_string()), false, from, None))
 }
 
+fn open_report_db(cas_root: &Path) -> Result<rusqlite::Connection> {
+    let path = cas_root.join("cas.db");
+    if path.try_exists()? {
+        return Ok(cas_store::shared_db::open_read_only(&path)?);
+    }
+    // Git can still describe a release before this checkout records local rows.
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.pragma_update(None, "query_only", true)?;
+    Ok(db)
+}
+
 fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<LedgerReport> {
-    let (name, published, from, to) = release_window(cas_root, repo, release)?;
+    let db = open_report_db(cas_root)?;
+    let history = cas_store::quality_report_history(&db)?;
+    let has_tasks = db.table_exists(None, "tasks")?;
+    let releases: Vec<_> = history.iter().rev()
+        .filter(|event| event.project_id.is_empty() && matches!(event.payload, QualityPayload::Release { .. }))
+        .collect();
+    let (name, published, from, to) = release_window(&releases, repo, release)?;
     if from.is_some() && from == to {
         bail!("release {name} has an empty window");
     }
-    let mut events = cas_store::quality_events_between(cas_root, from, to)?;
+    let in_window = |event: &QualityEvent| {
+        // The ledger persists timestamps at whole-second precision.
+        from.is_none_or(|at| event.occurred_at.timestamp() > at.timestamp())
+            && to.is_none_or(|at| event.occurred_at.timestamp() <= at.timestamp())
+    };
+    let mut events: Vec<_> = history.iter().filter(|event| in_window(event)).collect();
     // An escape belongs to the release it escaped into, however much later it was
     // found. Work in progress has no such release, so it lists what its window found.
     if published {
-        let is_escape = |event: &QualityEvent| matches!(event.payload, QualityPayload::Escape { .. });
-        events.retain(|event| !is_escape(event));
+        events.retain(|event| !matches!(event.payload, QualityPayload::Escape { .. }));
         events.extend(
-            cas_store::quality_events_between(cas_root, None, None)?
-                .into_iter()
+            history.iter()
                 .filter(|event| {
                     matches!(&event.payload, QualityPayload::Escape { found_in, .. } if *found_in == name)
                 }),
         );
     }
-    let history = cas_store::quality_events_between(cas_root, None, None)?;
     events.retain(|event| !matches!(event.payload, QualityPayload::Intervention { .. })
         || event.release_version.as_deref().is_none_or(|version| version == name));
-    for event in history.iter().filter(|e| matches!(e.payload, QualityPayload::Intervention { .. })
-        && e.release_version.as_deref() == Some(name.as_str())) {
-        if !events.iter().any(|e| e.id == event.id && e.project_id == event.project_id) { events.push(event.clone()); }
+    events.extend(history.iter().filter(|e| matches!(e.payload, QualityPayload::Intervention { .. })
+        && e.release_version.as_deref() == Some(name.as_str())
+        && !in_window(e)));
+    let merges = cas_store::observed_delivery_merges_with_conn(&db);
+    let conn = Arc::new(Mutex::new(db));
+    let mut task_store: Arc<dyn TaskStore> =
+        Arc::new(cas_store::SqliteTaskStore::with_connection(Arc::clone(&conn)));
+    if let Ok(queue) = crate::cloud::SyncQueue::open_read_only(cas_root) {
+        task_store = Arc::new(crate::store::QuarantineFilteringTaskStore::new(task_store, Arc::new(queue)));
     }
-    let duplicate_rebinds = crate::quality_ledger::duplicate_rebind_ids(cas_root, &history)?;
+    let tasks = if has_tasks { task_store.list(None)? } else { Vec::new() };
+    let duplicate_rebinds = crate::quality_ledger::duplicate_rebind_ids(cas_root, &history, &tasks);
     events.retain(|event| !event.project_id.is_empty() || !duplicate_rebinds.contains(&event.id));
     let mut report = aggregate(name, published, from, to, &events);
     // Review is the delivery's history, not merely checks that happened between
     // tag timestamps. Keep later/earlier rounds visible with their own dates.
     let reviewed: std::collections::BTreeSet<_> = report.reviews.iter().map(|r| (r.project.clone(), r.task.clone())).collect();
-    let reviews: Vec<_> = history.iter().filter(|e| e.task_id.as_ref()
-        .is_some_and(|task| reviewed.contains(&(project_name(e), task.clone())))).cloned().collect();
-    report.reviews = review_rows(&reviews);
+    report.reviews = review_rows(history.iter().filter(|e| {
+        matches!(&e.payload, QualityPayload::CheckRun { check_id, review, .. }
+            if review.is_some() || check_id == "task_verifier")
+            && e.task_id.as_ref().is_some_and(|task| reviewed.contains(&(project_name(e), task.clone())))
+    }));
     report.slips = slips::compute(&history, slips::read(cas_root), repo,
         |at| from.is_none_or(|from| at > from) && to.is_none_or(|to| at <= to));
     report.scorers = scorers::score(cas_root, &report);
     report.sensors = sensors::local(cas_root, report.from, report.to);
-    let actors = crate::store::open_agent_store(cas_root).ok().and_then(|s| s.list(None).ok());
-    let retirements = crate::store::open_event_store(cas_root).ok();
+    let actors = cas_store::SqliteAgentStore::with_connection(Arc::clone(&conn)).list(None).ok();
+    let retirements = cas_store::SqliteEventStore::with_connection(Arc::clone(&conn));
     // The replay rebuilds an actor from the agent store or its retirement event.
     let retained = |actor: Option<&str>| actor.is_some_and(|id| {
         actors.as_deref().is_some_and(|rows| rows.iter().any(|a| a.id == id))
-            || retirements.as_deref().is_some_and(|events| crate::ui::factory::daemon::runtime::retired_agent(events, id).is_some())
+            || crate::ui::factory::daemon::runtime::retired_agent(&retirements, id).is_some()
     });
     let superseded: std::collections::BTreeSet<_> = events.iter().filter_map(|e| match &e.payload {
         QualityPayload::Turn { supersedes, .. } => supersedes.as_ref().map(|id| (e.project_id.clone(), id.clone())), _ => None,
@@ -986,25 +1024,18 @@ fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<L
             *report.wake_classification_missing_inputs.entry(reason.into()).or_default() += 1;
         }
     }
-    let published_at = published
-        .then(|| cas_store::quality_release_events(cas_root))
-        .transpose()?
-        .and_then(|releases| {
-            releases
-                .into_iter()
-                .find(|event| event.release_version.as_deref() == Some(report.release.as_str()))
-                .map(|event| event.occurred_at)
-        });
-    (report.speed, report.complexity) = release_shape(
-        cas_root,
-        repo,
-        &report.release,
-        published,
-        report.main_to_published_minutes,
-        published_at,
-    );
-    report.friction = friction_rows(cas_root, repo, &events);
-    (report.deliveries, report.merged) = merged_in_window(cas_root, from, to);
+    let published_at = releases.iter()
+        .find(|event| published && event.release_version.as_deref() == Some(report.release.as_str()))
+        .map(|event| event.occurred_at);
+    report.friction = friction_rows(cas_root, repo, &events, tasks);
+    (report.speed, report.complexity) = {
+        let db = conn.lock().map_err(|_| anyhow::anyhow!("scorecard database lock poisoned"))?;
+        release_shape(
+            &db, merges.as_deref().unwrap_or_default(), repo, &report.release, published,
+            report.main_to_published_minutes, published_at,
+        )
+    };
+    (report.deliveries, report.merged) = merged_in_window(merges, task_store.as_ref(), from, to);
     report.changes = match release_range(repo, &report.release, published) {
         Ok((from, to)) => gate_changes(repo, &from, &to),
         Err(reason) => unknown(reason),
@@ -1043,13 +1074,9 @@ fn task_state(repo: &Path, task: &cas_types::Task) -> (&'static str, String) {
 
 /// cas-87a2: every identified problem in the window with its found→fixed
 /// status. An issue whose local task has its own row is counted once.
-fn friction_rows(cas_root: &Path, repo: &Path, events: &[QualityEvent]) -> Vec<FrictionRow> {
+fn friction_rows(cas_root: &Path, repo: &Path, events: &[&QualityEvent], tasks: Vec<cas_types::Task>) -> Vec<FrictionRow> {
     use cas_store::FrictionSource;
-    let tasks: BTreeMap<String, cas_types::Task> = crate::store::open_task_store(cas_root)
-        .ok()
-        .and_then(|store| store.list(None).ok())
-        .map(|tasks| tasks.into_iter().map(|task| (task.id.clone(), task)).collect())
-        .unwrap_or_default();
+    let tasks: BTreeMap<_, _> = tasks.iter().map(|task| (task.id.as_str(), task)).collect();
     let default_repo = crate::github_issue_attach::default_repo_for(cas_root);
     let task_rows: Vec<&str> = events
         .iter()
@@ -1070,7 +1097,7 @@ fn friction_rows(cas_root: &Path, repo: &Path, events: &[QualityEvent]) -> Vec<F
         } else if *source == FrictionSource::Estimate {
             ("missed", "actual exceeded the bad-day estimate".into())
         } else if *source == FrictionSource::Task {
-            tasks.get(reference).map_or(("filed", "task not found here".into()), |task| {
+            tasks.get(reference.as_str()).map_or(("filed", "task not found here".into()), |task| {
                 task_state(repo, task)
             })
         } else {
@@ -1116,8 +1143,9 @@ fn aggregate(
     published: bool,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
-    events: &[QualityEvent],
+    events: &[impl Borrow<QualityEvent>],
 ) -> LedgerReport {
+    let events = events.iter().map(Borrow::borrow);
     let mut report = LedgerReport {
         release,
         published,
@@ -1137,7 +1165,7 @@ fn aggregate(
         deliveries: unknown("no merge record read"),
         merged: Vec::new(),
         changes: unknown("no repository read"),
-        reviews: review_rows(events),
+        reviews: review_rows(events.clone()),
         slips: slips::Slips::default(),
         scorers: Vec::new(),
         sensors: sensors::Sensors::default(),
@@ -1164,14 +1192,14 @@ fn aggregate(
         excluded_unscoped_measurements: 0,
         friction: Vec::new(),
     };
-    let superseded: std::collections::BTreeSet<_> = events.iter().filter_map(|e| match &e.payload {
+    let superseded: std::collections::BTreeSet<_> = events.clone().filter_map(|e| match &e.payload {
         QualityPayload::CheckRun { review: Some(r), .. } => r.supersedes.as_deref().map(|id| (e.project_id.as_str(), id)),
         QualityPayload::Turn { supersedes, .. } => supersedes.as_deref().map(|id| (e.project_id.as_str(), id)),
         _ => None,
     }).collect();
     let mut cohorts = BTreeMap::<(String, CheckCohort, String, String), CheckRow>::new();
     let mut failed_queue_runs = std::collections::BTreeSet::new();
-    for event in events {
+    for event in events.clone() {
         if superseded.contains(&(event.project_id.as_str(), event.id.as_str())) { continue }
         let project = project_name(event);
         if !report.projects.contains(&project) {
@@ -1287,7 +1315,7 @@ fn aggregate(
         .collect();
     // Recovered facts can arrive after an immutable release snapshot. Keep
     // snapshot counts as a floor when older relay history has been pruned.
-    let observed_ejections = events.iter().filter(|event| event.project_id.is_empty()
+    let observed_ejections = events.filter(|event| event.project_id.is_empty()
         && matches!(&event.payload, QualityPayload::CheckRun { check_id, stage: cas_store::CheckStage::Queue,
             outcome: CheckOutcome::Fail, .. } if check_id == crate::quality_ledger::MERGE_QUEUE_CHECK)).count() as u32;
     report.ejections = report.ejections.max(observed_ejections);
@@ -1306,11 +1334,12 @@ struct MergedRow {
 /// record must already exist before the window opens, or the count would read
 /// a partly recorded window as a small number.
 fn merged_in_window(
-    cas_root: &Path,
+    merges: cas_store::Result<Vec<ObservedDeliveryMerge>>,
+    tasks: &dyn TaskStore,
     from: Option<DateTime<Utc>>,
     to: Option<DateTime<Utc>>,
 ) -> (Measure<usize>, Vec<MergedRow>) {
-    let merges = match cas_store::observed_delivery_merges(cas_root) {
+    let merges = match merges {
         Ok(merges) => merges,
         Err(error) => return (unknown(format!("merge record unreadable: {error}")), Vec::new()),
     };
@@ -1318,13 +1347,12 @@ fn merged_in_window(
     if !merges.first().is_some_and(|first| first.created_at <= from) {
         return (unknown("the merge record starts inside this window"), Vec::new());
     }
-    let tasks = crate::store::open_task_store(cas_root).ok();
     let mut rows: Vec<MergedRow> = Vec::new();
     for merge in merges.into_iter().filter(|merge| merge.created_at > from && to.is_none_or(|to| merge.created_at <= to)) {
         if rows.iter().any(|row| row.task == merge.task_id) {
             continue;
         }
-        let title = tasks.as_ref().and_then(|store| store.get(&merge.task_id).ok()).map(|task| task.title);
+        let title = tasks.get(&merge.task_id).ok().map(|task| task.title);
         rows.push(MergedRow { task: merge.task_id, title, merged_at: merge.created_at });
     }
     (Measure::Known(rows.len()), rows)
@@ -2191,6 +2219,17 @@ mod tests {
         assert_eq!(legacy.len(), 1, "backfill must preserve the old emitter's fact without adding another");
         assert!(legacy[0].link.is_none(), "append-only history must not be rewritten");
 
+        for (id, occurred_at, outcome) in [("ver-first", at(2, 8), "fail"), ("ver-late", at(4, 7), "pass")] {
+            let payload = serde_json::from_value(serde_json::json!({
+                "kind": "check_run", "check_id": "task_verifier", "stage": "verifier",
+                "outcome": outcome,
+                "review": {"verification_id": id, "cycle_id": "dc-delivery", "provenance": "independent"}
+            })).unwrap();
+            let mut event = NewQualityEvent::new(id, payload);
+            event.occurred_at = occurred_at;
+            event.task_id = Some("cas-a".into());
+            assert!(crate::quality_ledger::emit_checked(&cas_root, &event).unwrap());
+        }
         let report = build_report(&cas_root, repo, Some("v1.1.0")).unwrap();
         assert_eq!(report.interventions.get("rebind"), Some(&1), "{report:?}");
         assert_eq!(report.main_to_published_minutes, Some(9.0));
@@ -2202,6 +2241,9 @@ mod tests {
         assert_eq!(feature.measured.get("noise"), Some(&1));
         assert_eq!(report.features["handoff"].supervisors.get("helped"), Some(&1));
         let json = serde_json::to_value(&report).unwrap();
+        let reviews = report.reviews.iter().find(|review| review.task == "cas-a").unwrap();
+        assert_eq!(reviews.rounds.iter().map(|round| round.verification_id.as_str()).collect::<Vec<_>>(),
+            ["ver-first", "ver-late"], "keep review rounds outside the release window");
         assert_eq!(json["excluded_unscoped_measurements"], 2);
         assert_eq!(json["turns"]["wakes"], 2);
         assert_eq!(json["turns"]["no_op_wakes"], 1);

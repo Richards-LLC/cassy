@@ -152,7 +152,7 @@ pub use delegation_receipt_store::{
 };
 pub use delivery_cycle::{
     DELIVERY_CYCLE_SCHEMA, DeliveryCycle, current_delivery_cycle, current_delivery_cycle_with_conn,
-    delivery_cycle_id, delivery_cycles, first_park_at, backfill_delivery_cycles,
+    delivery_cycle_id, delivery_cycles, delivery_cycles_with_conn, first_park_at, backfill_delivery_cycles,
 };
 pub use delivery_reasons::{
     DELIVERY_REASON_SCHEMA, DeliveryReason, DeliveryReasonRow, ReasonSpan, delivery_reasons_for_task,
@@ -166,7 +166,7 @@ pub use delivery_store::{
     create_worker_delivery, create_worker_delivery_with_dispatch,
     create_worker_delivery_with_dispatch_for_lease, create_worker_delivery_with_dispatch_for_lease_at_repository, get_latest_worker_delivery,
     get_worker_delivery_by_receipt, has_pending_observed_delivery_merge,
-    list_worker_delivery_events, observed_delivery_merges, observed_delivery_merges_into, record_observed_delivery_merge,
+    list_worker_delivery_events, observed_delivery_merges, observed_delivery_merges_into, observed_delivery_merges_with_conn, record_observed_delivery_merge,
     ObservedDeliveryMerge,
     record_pending_observed_delivery_merge, transition_worker_delivery,
     transition_worker_delivery_verification_with_conn, worker_delivery_transaction_id,
@@ -204,7 +204,7 @@ pub use quality_event_store::{
     CheckOutcome, CheckStage, FeedbackSource, FeedbackVerdict, InterventionKind, NewQualityEvent,
     QUALITY_EVENT_BATCH_LIMIT, QUALITY_EVENT_SCHEMA_STATEMENTS, QualityEvent, QualityEventWire,
     EstimateReference, ReviewEvidence, TurnSpend, is_slug, QualityPayload, WakeChannel, TurnAction, QUALITY_EVENT_TURN_UPGRADE_STATEMENTS, QUALITY_EVENT_FRICTION_UPGRADE_STATEMENTS, QUALITY_EVENT_ESTIMATE_UPGRADE_STATEMENTS, FrictionSource, ensure_quality_event_schema, import_quality_events,
-    normalize_release_version, quality_event_by_id, quality_events_after, quality_events_between,
+    normalize_release_version, quality_event_by_id, quality_events_after, quality_events_between, quality_report_history,
     quality_open_estimates, quality_check_samples, quality_check_samples_since, quality_checks_between, quality_events_for_task, quality_interventions_since, quality_release_events,
     record_quality_event, quality_event_recorded, sanitize_quality_link, sanitize_quality_title,
 };

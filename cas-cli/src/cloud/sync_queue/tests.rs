@@ -590,14 +590,59 @@ fn conflict_journal_retains_the_discarded_row_and_prunes_by_age() {
         }
     });
     assert_eq!(queue.unreviewed_conflict_count().unwrap(), 2);
-    for state in ["A", "A", "B", "A", "A"] {
-        queue.record_conflict("task", "guarded", state, "local",
-            "task_lifecycle_guard", None, None).unwrap();
-    }
-    assert_eq!(queue.latest_task_lifecycle_conflicts().unwrap(), [("guarded".into(), "A".into())]);
-    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 5);
-    assert_eq!(queue.prune_conflicts(0).unwrap(), 5);
+    assert_eq!(queue.prune_conflicts(0).unwrap(), 2);
     assert!(queue.list_conflicts(10).unwrap().is_empty());
+}
+
+#[test]
+fn ages_settled_conflict_bodies_and_retains_active_lifecycle_inputs() {
+    let (_temp, queue) = create_test_queue();
+    let record = |id, body, winner, strategy| {
+        queue.record_conflict("task", id, body, winner, strategy, Some(1), Some(2)).unwrap();
+    };
+    let guard = |state| record("guarded", state, "local", "task_lifecycle_guard");
+    guard(r#""A""#);
+    guard(r#""A""#);
+    guard(r#""B""#);
+    record("settled", "{}", "remote", "timestamp_lww");
+    record("recent", "{}", "merged", "notes_union");
+    record("boundary", "{}", "remote", "remote_wins");
+    record("parked-pull", "{}", "parked", "pull_deserialize");
+    record("missing-origin", "{}", "local", "pull_missing_origin");
+    record("keep-local", "{}", "local", "parked_retarget_keep_local");
+    queue.conn.lock().unwrap().execute_batch(
+        "UPDATE sync_conflicts SET resolved_at = CASE entity_id
+             WHEN 'recent' THEN '2026-09-02T01:00:00+01:00'
+             WHEN 'boundary' THEN '2026-09-01T00:00:00Z'
+             ELSE '2026-08-31T23:59:59Z' END;",
+    ).unwrap();
+    let now = "2026-10-01T00:00:00Z".parse().unwrap();
+    let mut expected = queue.list_conflicts(20).unwrap();
+    assert_eq!(expected.len(), 8);
+    let latest_guard_id = expected.iter().find(|row| row.entity_id == "guarded").unwrap().id;
+    for row in &mut expected {
+        if row.entity_id == "settled" || row.discarded_row_json == r#""A""# {
+            row.discarded_row_json.clear();
+        }
+    }
+
+    assert_eq!(queue.age_resolved_conflict_bodies(now).unwrap(), 2);
+    assert_eq!(queue.age_resolved_conflict_bodies(now).unwrap(), 0);
+    assert_eq!(
+        serde_json::to_value(queue.list_conflicts(20).unwrap()).unwrap(),
+        serde_json::to_value(&expected).unwrap(),
+    );
+    assert_eq!(queue.task_lifecycle_conflict(latest_guard_id).unwrap().as_deref(), Some(r#""B""#));
+    assert_eq!(queue.kept_parked_retarget("keep-local").unwrap().as_deref(), Some("{}"));
+    record("settled", "{}", "remote", "timestamp_lww");
+    guard(r#""B""#);
+    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 8);
+
+    guard(r#""A""#);
+    guard(r#""A""#);
+    assert_eq!(queue.unreviewed_conflict_count().unwrap(), 9);
+    assert_eq!(queue.task_lifecycle_conflict(latest_guard_id).unwrap(), None);
+    assert_eq!(queue.latest_task_lifecycle_conflicts().unwrap(), [("guarded".into(), r#""A""#.into())]);
 }
 
 #[test]

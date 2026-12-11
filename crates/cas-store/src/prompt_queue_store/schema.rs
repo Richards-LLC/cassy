@@ -21,6 +21,38 @@ pub const PROMPT_QUEUE_HEALTH_SCHEMA_DETECT: &str = "SELECT CASE WHEN
          'wake_gate_declines','acked_at','id','source','target','prompt','created_at','processed_at'))=17
     THEN 1 ELSE 0 END";
 
+// A queue without the legacy index can be provisioned lazily by ensure_schema.
+pub const PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT: &str = "SELECT NOT EXISTS(
+    SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_prompt_queue_recent_unacked_dedupe')";
+
+/// Replace the full-body index on existing queues. This is DDL only: rows
+/// from older writers use the NULL digest path instead of a blocking backfill.
+pub fn migrate_prompt_queue_dedupe(conn: &Connection) -> Result<()> {
+    crate::shared_db::ensure_column(
+        conn,
+        "prompt_queue",
+        "prompt_digest",
+        "ALTER TABLE prompt_queue ADD COLUMN prompt_digest BLOB",
+    )?;
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_prompt_queue_recent_unacked_digest
+            ON prompt_queue(source, target, factory_session, prompt_digest,
+                            transport_delivered_at DESC, id DESC)
+            WHERE urgent = 0 AND transport_delivered_at IS NOT NULL
+              AND acked_at IS NULL AND highest_stage IS NOT 'confirmed';
+         CREATE TRIGGER IF NOT EXISTS prompt_queue_invalidate_digest
+            AFTER UPDATE OF prompt ON prompt_queue
+            WHEN NEW.prompt IS NOT OLD.prompt AND NEW.prompt_digest IS NOT NULL
+            BEGIN
+                UPDATE prompt_queue SET prompt_digest = NULL WHERE id = NEW.id;
+            END;",
+    )?;
+    if !conn.query_row(PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT, [], |row| row.get::<_, bool>(0))? {
+        conn.execute("DROP INDEX IF EXISTS idx_prompt_queue_recent_unacked_dedupe", [])?;
+    }
+    Ok(())
+}
+
 /// Inspect only; SQLite failures remain errors rather than proving absence.
 pub fn missing_prompt_queue_columns(conn: &Connection) -> Result<Vec<String>> {
     let exists: bool = conn.query_row(
@@ -304,7 +336,8 @@ pub(super) fn ensure_schema(conn: &Connection) -> Result<()> {
     // Indexes are IF NOT EXISTS — safe under concurrency once columns exist.
     conn.execute_batch(PROMPT_QUEUE_TWO_LANE_INDEXES)?;
     conn.execute_batch(PROMPT_QUEUE_DEDUPE_KEY_INDEX)?;
-    conn.execute_batch(PROMPT_QUEUE_MESSAGE_HOT_PATH_INDEXES_MIGRATION)?;
+    conn.execute_batch(PROMPT_QUEUE_ACK_COUNTERPARTY_INDEX)?;
+    migrate_prompt_queue_dedupe(conn)?;
     conn.execute_batch(PROMPT_QUEUE_SESSION_HISTORY_INDEX)?;
     conn.execute_batch(PROMPT_QUEUE_MAINTENANCE_INDEXES)?;
     for statement in OPERATOR_DELIVERY_SCHEMA_STATEMENTS {

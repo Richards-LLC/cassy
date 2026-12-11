@@ -6,6 +6,7 @@
 use chrono::{DateTime, TimeZone, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -18,8 +19,8 @@ mod recipient_delivery;
 pub use recipient_delivery::RecipientDelivery;
 mod schema;
 pub use schema::{
-    PROMPT_QUEUE_HEALTH_SCHEMA_DETECT, missing_prompt_queue_columns,
-    repair_legacy_prompt_queue_schema,
+    PROMPT_QUEUE_DEDUPE_SCHEMA_DETECT, PROMPT_QUEUE_HEALTH_SCHEMA_DETECT,
+    migrate_prompt_queue_dedupe, missing_prompt_queue_columns, repair_legacy_prompt_queue_schema,
 };
 mod device_receipts;
 pub use device_receipts::OPERATOR_REPLY_RECEIPTS_SCHEMA_STATEMENTS;
@@ -132,6 +133,34 @@ const PROMPT_RETRY_MAX_DELAY_MS: i64 = 5_000;
 /// Exact-content worker reports are collapsed only while a recent,
 /// transport-delivered copy is still awaiting confirmation.
 const PROMPT_DUPLICATE_WINDOW_SECS: i64 = 30;
+
+// NULL covers pre-upgrade rows and writes from older processes. Each key can
+// seek directly to its recent entries. Even a digest hit must match the body.
+const RECENT_UNACKED_DUPLICATE: &str = "SELECT q.id
+    FROM (SELECT ?6 AS digest UNION ALL SELECT NULL) AS keys
+    CROSS JOIN prompt_queue AS q
+    WHERE q.source = ?1 AND q.target = ?2 AND q.prompt = ?3
+      AND q.factory_session IS ?4 AND q.prompt_digest IS keys.digest
+      AND q.urgent = 0 AND q.transport_delivered_at IS NOT NULL
+      AND q.acked_at IS NULL AND q.highest_stage IS NOT 'confirmed'
+      AND q.transport_delivered_at >= ?5
+    ORDER BY q.transport_delivered_at DESC, q.id DESC LIMIT 1";
+
+fn recent_unacked_duplicate(
+    conn: &Connection,
+    source: &str,
+    target: &str,
+    prompt: &str,
+    factory_session: Option<&str>,
+    cutoff: &str,
+) -> Result<Option<i64>> {
+    let digest: [u8; 32] = Sha256::digest(prompt.as_bytes()).into();
+    Ok(conn.query_row(
+        RECENT_UNACKED_DUPLICATE,
+        params![source, target, prompt, factory_session, cutoff, digest.as_slice()],
+        |row| row.get(0),
+    ).optional()?)
+}
 
 /// A peer warning is for an immediate shared-resource collision, not a
 /// general worker chat channel. Keep one sender from monopolizing a peer's
@@ -1028,26 +1057,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_prompt_queue_dedupe_key
     WHERE dedupe_key IS NOT NULL;
 "#;
 
-/// Indexes for the two per-send queue queries (cas-c061).
-///
-/// These deliberately live outside [`PROMPT_QUEUE_SCHEMA`]: `acked_at`,
-/// `urgent`, `factory_session`, and `transport_delivered_at` are migration-
-/// added columns and do not exist when the baseline schema is applied over a
-/// legacy table. `init` installs these only after every column migration.
-const PROMPT_QUEUE_MESSAGE_HOT_PATH_INDEXES_MIGRATION: &str = r#"
-CREATE INDEX IF NOT EXISTS idx_prompt_queue_recent_unacked_dedupe
-    ON prompt_queue(
-        source,
-        target,
-        prompt,
-        factory_session,
-        transport_delivered_at DESC,
-        id DESC
-    )
-    WHERE urgent = 0
-      AND transport_delivered_at IS NOT NULL
-      AND acked_at IS NULL
-      AND highest_stage IS NOT 'confirmed';
+// Installed after the lifecycle columns exist on legacy databases (cas-c061).
+const PROMPT_QUEUE_ACK_COUNTERPARTY_INDEX: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_prompt_queue_ack_counterparty
     ON prompt_queue(target, source, factory_session)
     WHERE transport_delivered_at IS NOT NULL
@@ -4840,6 +4851,19 @@ impl SqlitePromptQueueStore {
 
         // Full Delivered always stamps transport_delivered_at; partial never does.
         let stamp_transport = next == DeliveryStage::Delivered;
+        let prompt_digest = if stamp_transport {
+            tx.query_row(
+                "SELECT prompt FROM prompt_queue WHERE id = ? AND prompt_digest IS NULL
+                 AND urgent = 0 AND acked_at IS NULL AND source <> 'supervisor'",
+                [prompt_id],
+                |row| {
+                    let prompt: String = row.get(0)?;
+                    Ok(<[u8; 32]>::from(Sha256::digest(prompt.as_bytes())))
+                },
+            ).optional()?
+        } else {
+            None
+        };
         let stamp_processed = opts.set_processed
             || stamp_transport
             || next.is_terminal_non_delivery()
@@ -4861,6 +4885,7 @@ impl SqlitePromptQueueStore {
                     WHEN ? THEN COALESCE(transport_delivered_at, ?)
                     ELSE transport_delivered_at
                 END,
+                prompt_digest = COALESCE(?, prompt_digest),
                 processed_at = CASE
                     WHEN ? THEN COALESCE(processed_at, ?)
                     ELSE processed_at
@@ -4878,6 +4903,7 @@ impl SqlitePromptQueueStore {
                 now,
                 stamp_transport as i64,
                 now,
+                prompt_digest.as_ref().map(|digest| digest.as_slice()),
                 stamp_processed as i64,
                 now,
                 opts.reason.map(|r| r.as_str()),
@@ -7023,25 +7049,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             // action rows; a delivery already acknowledged by this fast path
             // is not a newer event.
             if !urgent && source != "supervisor" {
-                let delivered_duplicate = tx
-                    .query_row(
-                        "SELECT id FROM prompt_queue
-                         WHERE source = ? AND target = ? AND prompt = ?
-                           AND factory_session IS ? AND urgent = 0
-                           AND transport_delivered_at IS NOT NULL AND acked_at IS NULL
-                           AND highest_stage IS NOT 'confirmed'
-                           AND transport_delivered_at >= ?
-                         ORDER BY transport_delivered_at DESC, id DESC LIMIT 1",
-                        params![
-                            source,
-                            target,
-                            &prompt_for_storage,
-                            factory_session,
-                            duplicate_cutoff
-                        ],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .optional()?;
+                let delivered_duplicate = recent_unacked_duplicate(
+                    &tx, source, target, &prompt_for_storage, Some(factory_session), &duplicate_cutoff,
+                )?;
                 if let Some(existing_id) = delivered_duplicate {
                     tx.commit()?;
                     return Ok(EnqueueOutcome::SuppressedDuplicate(existing_id));
@@ -7382,25 +7392,9 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             // because repeating an instruction can be intentional; urgent
             // sends are always intentional redelivery.
             if !urgent && source != "supervisor" {
-                let delivered_duplicate = tx
-                    .query_row(
-                        "SELECT id
-                         FROM prompt_queue
-                         WHERE source = ?
-                           AND target = ?
-                           AND prompt = ?
-                           AND factory_session IS ?
-                           AND urgent = 0
-                           AND transport_delivered_at IS NOT NULL
-                           AND acked_at IS NULL
-                           AND highest_stage IS NOT 'confirmed'
-                           AND transport_delivered_at >= ?
-                         ORDER BY transport_delivered_at DESC, id DESC
-                         LIMIT 1",
-                        params![source, target, prompt, factory_session, duplicate_cutoff],
-                        |row| row.get::<_, i64>(0),
-                    )
-                    .optional()?;
+                let delivered_duplicate = recent_unacked_duplicate(
+                    &tx, source, target, prompt, factory_session, &duplicate_cutoff,
+                )?;
                 if let Some(existing_id) = delivered_duplicate {
                     tx.commit()?;
                     return Ok(EnqueueOutcome::SuppressedDuplicate(existing_id));
@@ -16158,30 +16152,24 @@ mod tests {
     #[test]
     fn delivered_worker_report_is_not_selected_again() {
         let (_temp, store) = create_test_store();
-        let first = store
-            .enqueue_with_session(
+        let body = "cas-b769 complete; MERGE NEEDED";
+        let enqueue = |body| {
+            store.enqueue_urgent_with_outcome(
                 "worker-1",
                 "supervisor",
-                "cas-b769 complete; MERGE NEEDED",
-                "factory-session",
-            )
-            .unwrap();
-        store.mark_transport_delivered(first).unwrap();
-
-        let duplicate = store
-            .enqueue_urgent_with_outcome(
-                "worker-1",
-                "supervisor",
-                "cas-b769 complete; MERGE NEEDED",
+                body,
                 Some("factory-session"),
                 None,
                 None,
                 false,
                 None,
-            )
-            .unwrap();
+            ).unwrap()
+        };
+        let first = enqueue(body).id();
+        store.mark_transport_delivered(first).unwrap();
+
         assert_eq!(
-            duplicate,
+            enqueue(body),
             EnqueueOutcome::SuppressedDuplicate(first),
             "an exact recent delivered report should expose suppression and reuse the row id"
         );
@@ -16193,6 +16181,43 @@ mod tests {
             selected.is_empty(),
             "an already-delivered exact report must be terminal, not selected again: {selected:?}"
         );
+
+        let different_body = "cas-b769 complete; merge needed";
+        let digest = Sha256::digest(body.as_bytes());
+        let collision = Sha256::digest(different_body.as_bytes());
+        {
+            let conn = store.conn.lock().unwrap();
+            let stored_digest: Vec<u8> = conn.query_row(
+                "SELECT prompt_digest FROM prompt_queue WHERE id = ?",
+                [first],
+                |row| row.get(0),
+            ).unwrap();
+            assert_eq!(stored_digest, digest[..]);
+            conn.execute(
+                "UPDATE prompt_queue SET prompt_digest = ?1 WHERE id = ?2",
+                params![&collision[..], first],
+            ).unwrap();
+        }
+        let EnqueueOutcome::Created(second) = enqueue(different_body) else {
+            panic!("a digest collision suppressed a different report");
+        };
+        store.mark_transport_delivered(second).unwrap();
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE prompt_queue SET prompt_digest = ?1,
+                    transport_delivered_at = (SELECT transport_delivered_at FROM prompt_queue WHERE id = ?2)
+                 WHERE id = ?3",
+                params![&digest[..], second, first],
+            ).unwrap();
+            conn.execute(
+                "UPDATE prompt_queue SET prompt = ?1 WHERE id = ?2",
+                params![body, second],
+            ).unwrap();
+        }
+        // Body edits by older writers invalidate the digest. The NULL path
+        // still finds the exact match, including the original ID tie-break.
+        assert_eq!(enqueue(body), EnqueueOutcome::SuppressedDuplicate(second));
     }
 
     #[test]
@@ -20266,7 +20291,7 @@ mod tests {
         let (_temp, store) = create_test_store();
         let conn = store.conn.lock().unwrap();
         for index in [
-            "idx_prompt_queue_recent_unacked_dedupe",
+            "idx_prompt_queue_recent_unacked_digest",
             "idx_prompt_queue_ack_counterparty",
         ] {
             let exists: i64 = conn
@@ -20297,29 +20322,19 @@ mod tests {
 
         let dedupe_plan = explain_plan(
             &conn,
-            "SELECT id
-             FROM prompt_queue
-             WHERE source = ?
-               AND target = ?
-               AND prompt = ?
-               AND factory_session IS ?
-               AND urgent = 0
-               AND transport_delivered_at IS NOT NULL
-               AND acked_at IS NULL
-               AND highest_stage IS NOT 'confirmed'
-               AND transport_delivered_at >= ?
-             ORDER BY transport_delivered_at DESC, id DESC
-             LIMIT 1",
+            RECENT_UNACKED_DUPLICATE,
             &[
                 &"worker",
                 &"supervisor",
                 &"body",
                 &"factory-a",
                 &"2026-07-29T00:00:00Z",
+                &&[0_u8; 32][..],
             ],
         );
         assert!(
-            dedupe_plan.contains("idx_prompt_queue_recent_unacked_dedupe"),
+            dedupe_plan.contains("idx_prompt_queue_recent_unacked_digest")
+                && dedupe_plan.contains("prompt_digest=?"),
             "dedupe query must use its migrated index; plan was:\n{dedupe_plan}"
         );
         assert!(

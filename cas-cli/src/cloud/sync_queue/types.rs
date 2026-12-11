@@ -226,6 +226,7 @@ pub struct SyncConflictRecord {
     pub id: i64,
     pub entity_type: String,
     pub entity_id: String,
+    /// Empty when maintenance has aged out the discarded body.
     pub discarded_row_json: String,
     pub winner_side: String,
     pub strategy: String,

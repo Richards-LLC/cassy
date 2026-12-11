@@ -719,6 +719,9 @@ fn reconcile_recorded_migration(conn: &Connection, migration: &Migration) -> Res
     if migration.id == 279 {
         migrations::m279_prompt_queue_health_schema::repair(conn)?;
     }
+    if migration.id == 309 {
+        cas_store::migrate_prompt_queue_dedupe(conn)?;
+    }
 
     if !migration_is_detected(conn, migration) {
         return Err(CasError::MigrationFailed {
@@ -764,6 +767,10 @@ fn apply_migration(conn: &Connection, migration: &Migration) -> Result<()> {
 
     if migration.id == 303 {
         migrations::purge_session_noise_queue(conn)?;
+    }
+
+    if migration.id == 309 {
+        cas_store::migrate_prompt_queue_dedupe(conn)?;
     }
 
     // Record that migration was applied

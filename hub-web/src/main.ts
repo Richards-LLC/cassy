@@ -5480,7 +5480,14 @@ function renderConversationRows(container: HTMLElement, rows: ConversationRow[])
     if (conversationSearchQuery) clearConversationSearch();
     countUsage(phoneLayout() ? "phone.conversation.open" : "conversation.open");
     if (row.group && row.group.size > 1) countUsage("session.compare");
-    landAfterOpen(openSession(row.machineId, row.session), event);
+    const from = selection;
+    const open = () => {
+      if (selection === from) landAfterOpen(openSession(row.machineId, row.session), event);
+    };
+    // Let the browser finish pointer dispatch before it builds and lays out
+    // the compact thread. Keyboard activation hands over the composer now.
+    if (event?.detail && phoneLayout()) window.setTimeout(open, 0);
+    else open();
   }, endConversationSession, { bestow: bestowProjectCrown, canBestow: row => {
     const session = sessions.get(row.machineId)?.find(item => item.name === row.session);
     return session?.liveness === "live" && !session.dormant && fleetControlGate(machines.get(row.machineId)?.scopes ?? [], "bestow-crown", location.origin).allowed;

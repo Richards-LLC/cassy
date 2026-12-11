@@ -388,8 +388,9 @@ impl MachineEventBus {
         self.emit(MachineEventKind::ShowFired, None, None, None, Some(record));
     }
 
-    /// Shows fired before this hub started are old news: never announce them.
-    pub(crate) fn skip_shows_through(&self, seq: u64) {
+    /// Start watching from the persisted theme and show state.
+    pub(crate) fn skip_theme_and_shows_through(&self, revision: u64, seq: u64) {
+        self.theme_revision.fetch_max(revision, Ordering::SeqCst);
         self.show_seq.fetch_max(seq, Ordering::SeqCst);
     }
 

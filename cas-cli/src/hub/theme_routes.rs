@@ -325,23 +325,102 @@ pub fn watch_theme(hub_root: &std::path::Path, events: MachineEventBus) -> anyho
     std::fs::create_dir_all(store.dir())?;
     let dir = store.dir().to_path_buf();
     let shows = ShowStore::new(&dir);
-    if let Ok(log) = shows.read() {
-        events.skip_shows_through(log.seq);
-    }
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if event.is_err() {
-            return;
-        }
-        if let Ok(theme) = store.read() {
-            events.theme_changed(theme.revision, theme.set_at);
-        }
-        if let Ok(log) = shows.read()
-            && let Some(newest) = log.fired.first()
-            && let Ok(record) = serde_json::to_value(newest)
-        {
-            events.show_fired(newest.seq, record);
-        }
+    let revision = if cfg!(target_os = "linux") {
+        store.read().map_or(0, |theme| theme.revision)
+    } else {
+        0
+    };
+    let seq = shows.read().map_or(0, |log| log.seq);
+    events.skip_theme_and_shows_through(revision, seq);
+    let mut watcher = notify::recommended_watcher(move |event| {
+        announce_theme_write(event, &store, &shows, &events);
     })?;
     watcher.watch(&dir, notify::RecursiveMode::NonRecursive)?;
     Ok(watcher)
+}
+
+fn announce_theme_write(
+    event: notify::Result<notify::Event>,
+    store: &ThemeStore,
+    shows: &ShowStore,
+    events: &MachineEventBus,
+) {
+    use notify::EventKind;
+
+    let Ok(event) = event else { return };
+    // On Linux, reading the stores creates more inotify open/close events.
+    if cfg!(target_os = "linux")
+        && !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_))
+    {
+        return;
+    }
+    // The bus deduplicates revisions and sequences across route writes and watcher events.
+    if let Ok(theme) = store.read() {
+        events.theme_changed(theme.revision, theme.set_at);
+    }
+    if let Ok(log) = shows.read()
+        && let Some(newest) = log.fired.first()
+        && let Ok(record) = serde_json::to_value(newest)
+    {
+        events.show_fired(newest.seq, record);
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[tokio::test]
+async fn watcher_ignores_access_and_announces_atomic_writes_once() {
+    use crate::hub::events::MachineEventKind;
+    use notify::event::{AccessKind, AccessMode, ModifyKind};
+    use notify::{Event, EventKind};
+
+    let root = tempfile::tempdir().unwrap();
+    let store = ThemeStore::new(root.path());
+    let shows = ShowStore::new(store.dir());
+    let now = chrono::Utc::now();
+    let show = crate::theme::show::validate(json!({"shells": [{"shape": "heart"}]})).unwrap();
+    let set_theme = |colourway: &str| {
+        store
+            .set(ThemeChoice::Colourway(colourway.into()), Author::operator(), Intent::Manual, now)
+            .unwrap()
+    };
+    let fire_show = |at| shows.fire(show.clone(), Author::operator(), at).unwrap();
+    set_theme("moss");
+    fire_show(now - chrono::Duration::minutes(5));
+
+    let events = MachineEventBus::new(16);
+    for kind in [
+        EventKind::Access(AccessKind::Open(AccessMode::Any)),
+        EventKind::Access(AccessKind::Close(AccessMode::Read)),
+        EventKind::Any,
+        EventKind::Other,
+    ] {
+        announce_theme_write(Ok(Event::new(kind)), &store, &shows, &events);
+    }
+    assert!(events.history().is_empty(), "access to unannounced state triggered an announcement");
+
+    let mut stream = events.subscribe();
+    let _watcher = watch_theme(root.path(), events.clone()).unwrap();
+    let theme = set_theme("moss");
+    let show = fire_show(now);
+    let mut received = Vec::new();
+    for _ in 0..2 {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(5), stream.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        received.push((event.kind, event.payload.unwrap()));
+    }
+    assert!(received.contains(&(
+        MachineEventKind::ThemeChanged,
+        json!({"revision": theme.revision, "set_at": theme.set_at}),
+    )));
+    assert!(received.contains(&(MachineEventKind::ShowFired, serde_json::to_value(show).unwrap())));
+
+    announce_theme_write(
+        Ok(Event::new(EventKind::Modify(ModifyKind::Any))),
+        &store,
+        &shows,
+        &events,
+    );
+    assert_eq!(events.history().len(), 2, "each revision and sequence is announced once");
 }

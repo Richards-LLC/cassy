@@ -1,0 +1,4 @@
+title: Linux Hub reads fed the theme watcher
+statement: Opening stored theme or show state fed the watcher new events and kept an inotify thread busy. Atomic updates still need to reach connected Commander windows once per revision or show.
+tasks: [cas-87bd]
+journeys: [HUB-J10]

@@ -1,6 +1,7 @@
 # Recovery — Rejections and Interrupted Work
 
-Read for a rejection, blocked work, interruption or branch transition.
+Read for a rejection, blocked work, interruption or branch transition. Fix close
+refusals silently unless the refusal calls for supervisor action.
 
 ## MERGE REQUIRED
 
@@ -75,5 +76,5 @@ duplicate.
 At 80% context or the harness compaction warning, commit and push unless the
 delivery mode is `local_merge`. Write `HANDOFF.md` under the task's artifacts
 directory named in the assignment brief. Send one message with the return contract
-using `coordination action=message target=supervisor kind=respawn task_id=<task-id> summary=Checkpoint`.
+using `coordination action=message target=supervisor kind=respawn task_id=<task-id> summary=Checkpoint message="<return contract>"`.
 The message queues a recycle with the same launch settings and task binding.

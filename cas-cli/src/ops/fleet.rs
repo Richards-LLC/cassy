@@ -379,7 +379,7 @@ pub(crate) enum FocusEpic<'a> {
 
 /// The epic a factory session is pinned to now, from its metadata.
 pub(crate) fn pinned_epic(factory_session: &str) -> Option<String> {
-    let data = std::fs::read_to_string(crate::ui::factory::metadata_path(factory_session)).ok()?;
+    let data = crate::config::read_cached_text(&crate::ui::factory::metadata_path(factory_session)).ok()?;
     serde_json::from_str::<crate::ui::factory::SessionMetadata>(&data)
         .ok()?
         .pinned_epic_id

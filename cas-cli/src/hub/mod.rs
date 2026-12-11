@@ -781,7 +781,7 @@ fn cloud_project_id(cas_root: &std::path::Path) -> Option<String> {
 /// `<cas_root>/config.toml`, else the main project's folder name. The
 /// canonical id is a grouping key, never a label (cas-6f79).
 fn project_display_name(cas_root: &std::path::Path) -> Option<String> {
-    let configured = crate::config::read_config_text(&cas_root.join("config.toml"))
+    let configured = crate::config::read_cached_text(&cas_root.join("config.toml"))
         .ok()
         .and_then(|content| toml::from_str::<toml::Value>(&content).ok())
         .and_then(|parsed| {

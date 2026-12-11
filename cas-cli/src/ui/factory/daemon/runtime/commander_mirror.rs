@@ -651,11 +651,19 @@ fn activation_time(
     root: &Path,
     session: &str,
     first_pair_at: DateTime<Utc>,
+    known: &mut Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
 ) -> Option<DateTime<Utc>> {
     let directory = root.join("commander-mirror");
-    std::fs::create_dir_all(&directory).ok()?;
     let hash = format!("{:x}", Sha256::digest(session.as_bytes()));
     let marker = directory.join(format!("{hash}.started"));
+    let stamp = crate::fs_stamp::settled(&marker);
+    if let Some(stamp) = stamp
+        && let Some((seen, at)) = *known
+        && seen == stamp
+    {
+        return Some(at);
+    }
+    std::fs::create_dir_all(&directory).ok()?;
     // First rollout should pick up a Commander turn that completed just
     // before this poll, without flooding the phone with an old session's
     // transcript. Later daemon restarts reuse the durable start watermark.
@@ -667,11 +675,14 @@ fn activation_time(
     {
         let _ = file.write_all(initial.to_rfc3339().as_bytes());
     }
-    std::fs::read_to_string(marker)
+    let at = std::fs::read_to_string(marker)
         .ok()
         .and_then(|at| DateTime::parse_from_rfc3339(&at).ok())
-        .map(|at| at.with_timezone(&Utc))
-        .or(Some(initial))
+        .map(|at| at.with_timezone(&Utc));
+    *known = stamp
+        .filter(|stamp| *stamp != crate::fs_stamp::Stamp::default())
+        .zip(at);
+    at.or(Some(initial))
 }
 
 /// An explicit opt-out ends the capture window. Persist the resume floor so
@@ -721,6 +732,7 @@ pub(crate) struct MirrorScanState {
     /// Supervisors already warned about for this source (cas-ce9d).
     unresolved_warned: HashMap<String, TranscriptSource>,
     codex_ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
+    activation: Option<(crate::fs_stamp::Stamp, DateTime<Utc>)>,
     receipt_next_poll: HashMap<i64, Instant>,
     published_inputs: HashSet<i64>,
     pub(super) operator_messages: Vec<crate::ui::factory::ConversationHistoryMessage>,
@@ -929,7 +941,7 @@ pub(super) fn scan_supervisor_replies(
         return;
     };
     let resumed_since = local_floor.into_iter().chain(policy_floor).max();
-    let Some(active_since) = activation_time(root, session, first_operator_at) else {
+    let Some(active_since) = activation_time(root, session, first_operator_at, &mut state.activation) else {
         return;
     };
     state

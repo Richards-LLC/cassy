@@ -32,6 +32,7 @@
 //! ```
 
 pub mod error;
+pub mod fs_stamp;
 pub mod violet_compatibility;
 
 mod agent;

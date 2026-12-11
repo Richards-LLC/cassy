@@ -1348,19 +1348,12 @@ struct PhaseHooks {
 }
 
 fn phase_hooks(cas_dir: &Path, session: &str, supervisor: &str, now: DateTime<Utc>) -> PhaseHooks {
-    use std::io::Read;
     let today = now.date_naive();
     let mut rows = Vec::new();
     for date in [today.pred_opt().unwrap_or(today), today] {
         let path = cas_dir.join("logs").join(format!("factory-session-{date}.log"));
-        let Ok(mut file) = std::fs::File::open(path) else { continue };
-        let Ok(metadata) = file.metadata() else { continue };
-        let start = metadata.len().saturating_sub(64 * 1024);
-        if file.seek(SeekFrom::Start(start)).is_err() { continue; }
-        let mut bytes = Vec::new();
-        if file.take(64 * 1024).read_to_end(&mut bytes).is_err() { continue; }
-        let text = String::from_utf8_lossy(&bytes);
-        for line in text.lines().skip(usize::from(start > 0)) {
+        let Ok(text) = cas_types::fs_stamp::read_cached_tail_lines(&path, 64 * 1024) else { continue };
+        for line in text.lines() {
             let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
             if row["factory_session"] != session || row["agent"] != supervisor || row["role"] != "supervisor" { continue; }
             if !matches!(row["event"].as_str(), Some("session_start_fired" | "pre_compact_fired")) { continue; }

@@ -366,7 +366,7 @@ pub async fn retry_pending(root: &Path, session: &str) -> Result<()> {
                 continue;
             }
         };
-        if moved_on(root, &request) && delivery_landed(root, &request).is_ok_and(|landed| !landed) {
+        if moved_on(root, &request) {
             retire_unless_replaced(&path, &request);
             continue;
         }
@@ -855,6 +855,21 @@ async fn a_task_closed_while_its_retry_is_armed_retires_the_record_cas_dc01() {
     tasks.update(&task).unwrap();
     assert!(!record.exists(), "closing the task must retire its armed retry");
 
+    let receipt = cas_store::build_worker_completion_receipt(
+        &cas_types::WorkerCompletionReceiptInput {
+            task_id: task.id.clone(), worker_agent_id: "worker".into(),
+            repo_selector: "remote:github.com/org/repo".into(), source_branch: "factory/worker".into(),
+            commit_sha: request.sha.clone(), merge_base_sha: "b".repeat(40), target_branch: "main".into(),
+            target_sha: "c".repeat(40), proof_reference: "proof".into(), scope_summary: "scope".into(),
+            artifact_path: None,
+        },
+        "worker",
+        chrono::Utc::now(),
+    );
+    cas_store::create_worker_delivery_with_dispatch(
+        &root, &receipt, cas_types::WorkerDeliveryState::Delivered, "worker", "supervisor",
+        chrono::Utc::now() + chrono::Duration::minutes(10),
+    ).unwrap();
     arm(&root, &request).unwrap();
     retry_pending(&root, "live-factory").await.unwrap();
     assert!(!record.exists(), "the runner must drop a record whose task is no longer parked");

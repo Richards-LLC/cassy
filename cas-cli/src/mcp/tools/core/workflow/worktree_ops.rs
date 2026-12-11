@@ -796,8 +796,7 @@ pub(crate) fn standing_ci_reads<T>(read: impl FnOnce() -> T) -> T {
 fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOutput {
     let mut output = fetch_branch_check_runs(sha, cwd, repo, binary);
     let standing = STANDING_CI_READS.with(std::cell::Cell::get);
-    let fetch_cancelled = || {
-        let endpoint = format!("repos/{repo}/actions/runs?head_sha={sha}&status=cancelled");
+    let read = |endpoint: String| {
         let fetch = || {
             let response = gh_api_get(&endpoint, cwd, binary);
             response.success.then_some(response.stdout).ok_or(())
@@ -809,11 +808,44 @@ fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOut
         }
     };
     if output.success
-        && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, standing, fetch_cancelled)
+        && let Some(checks) = without_slot_probe_runs(&output.stdout, || {
+            read(format!("repos/{repo}/actions/workflows/{SLOT_PROBE_WORKFLOW}/runs?head_sha={sha}"))
+        })
+    {
+        output.stdout = checks;
+    }
+    if output.success
+        && let Some(checks) = reconcile_cancelled_workflow_checks(&output.stdout, standing, || {
+            read(format!("repos/{repo}/actions/runs?head_sha={sha}&status=cancelled"))
+        })
     {
         output.stdout = checks;
     }
     output
+}
+
+const SLOT_PROBE_WORKFLOW: &str = "mac-ci-runner-probe.yml";
+
+fn without_slot_probe_runs(
+    checks: &[u8],
+    fetch_probe_runs: impl FnOnce() -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
+    let runs = response.get_mut("check_runs")?.as_array_mut()?;
+    if !runs.iter().any(|run| check_run_workflow_id(run).is_some() && !matches!(
+        run.get("conclusion").and_then(serde_json::Value::as_str),
+        Some("success" | "neutral" | "skipped")
+    )) {
+        return None;
+    }
+    let probe: serde_json::Value = serde_json::from_slice(&fetch_probe_runs()?).ok()?;
+    let ids: HashSet<u64> = probe.get("workflow_runs")?.as_array()?.iter()
+        .filter_map(|run| run.get("id")?.as_u64())
+        .collect();
+    runs.retain(|run| !check_run_workflow_id(run)
+        .and_then(|id| id.parse::<u64>().ok())
+        .is_some_and(|id| ids.contains(&id)));
+    serde_json::to_vec(&response).ok()
 }
 
 // A cancelled workflow can have a failed rollup check. Its child checks
@@ -7130,6 +7162,34 @@ mod tests {
                 CiStatus::Cancelled {
                     sha: code_sha, repo: "acme/cas".into(), runs: vec!["47460159236".into()], checks: vec![145498159701],
                 }
+            };
+            assert_eq!(status, expected);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelled_slot_probe_run_is_not_code_ci_cas_631a() {
+        use crate::factory_ci_retry::CiStatus;
+        let mut env = crate::test_support::TestEnvGuard::new();
+        let run = |id: u64, name: &str, conclusion: &str, workflow: u64| serde_json::json!({
+            "id": id, "name": name, "status": "completed", "conclusion": conclusion,
+            "html_url": format!("https://github.com/acme/cas/actions/runs/{workflow}/job/{id}"),
+        });
+        let probe = "*/actions/workflows/mac-ci-runner-probe.yml/runs*) printf '%s\\n' '{\"workflow_runs\":[{\"id\":48715719319}]}' ;;\n";
+        for (ci, green) in [("success", true), ("cancelled", false)] {
+            let checks = serde_json::json!({"check_runs": [
+                run(1, "Scoped Validation (factory/PR)", ci, 48713961054),
+                run(2, "Linux CI slot probe 1", "cancelled", 48715719319),
+                run(3, "Linux CI slot probe 2", "cancelled", 48715719319),
+            ]});
+            let (repo, code_sha, _tip) = delivery_ci_fixture_with(true, &checks.to_string(), probe);
+            env.set(crate::github_issue_attach::GH_BIN_ENV, repo.path().join("gh-fixture"));
+            let state = super::lookup_branch_ci(&code_sha, "main", repo.path()).state;
+            assert_eq!(admit_branch_ci(&state).is_ok(), green, "{state:?}");
+            let status = super::retry_ci_status(None, &code_sha, "main", repo.path(), &code_sha);
+            let expected = if green { CiStatus::Green } else {
+                CiStatus::Cancelled { sha: code_sha, repo: "acme/cas".into(), runs: vec!["48713961054".into()], checks: vec![1] }
             };
             assert_eq!(status, expected);
         }

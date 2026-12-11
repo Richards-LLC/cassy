@@ -1,4 +1,5 @@
-import { ControlsPanel, usagePillText, type SessionModels } from "../src/supervisor-controls";
+import { ControlsPanel } from "../src/supervisor-controls";
+import { usagePillText, type SessionModels } from "../src/supervisor-control-model";
 import type { SessionUsage } from "../src/types";
 import { PHONE_MEDIA_QUERY } from "../src/viewport";
 

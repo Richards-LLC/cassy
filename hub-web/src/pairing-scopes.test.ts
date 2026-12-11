@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { consumePairingFragment } from "./fragment";
 import { createPairingDraft } from "./pairing-draft";
-import { exchangePendingPairing, PairingExchangeError } from "./pairing-exchange";
+import { exchangePendingPairing } from "./pairing-exchange";
+import { PairingExchangeError } from "./pairing-exchange-errors";
 import { pairingExchangeFailure, unreachableHubMessage } from "./pairing-messages";
 import {
   PAIRING_SCOPES,

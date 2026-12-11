@@ -121,8 +121,11 @@ async function renderFirework(app: HTMLElement): Promise<void> {
   const frames = [0, 500, 1000, 1500];
   const real = window.requestAnimationFrame;
   window.requestAnimationFrame = callback => { const at = frames.shift(); if (at !== undefined) callback(at); return 0; };
-  new ReleaseFirework(new FireworkShows()).play();
-  window.requestAnimationFrame = real;
+  try {
+    await new ReleaseFirework(async () => new FireworkShows()).play();
+  } finally {
+    window.requestAnimationFrame = real;
+  }
 }
 
 /** Components with no visual-QA fixture of their own, built from the same production code the app uses. */

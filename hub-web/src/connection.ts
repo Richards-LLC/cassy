@@ -14,7 +14,7 @@ import { dpopHeaders } from "./dpop";
 import { uploadRequest } from "./upload-transport";
 import { localNetworkAccessHelp } from "./local-network-access";
 import type { ArtifactView, ArtifactViewResult } from "./artifact-open";
-import { SessionLaunchGrantError } from "./launch-session";
+import { SessionLaunchGrantError } from "./session-launch-access";
 import type { BrowseListing, LaunchProfiles, LaunchRequest, LaunchTiming, LaunchResult, LaunchTarget, ProjectCatalog } from "./launch-session";
 import {
   backoffDelay,
@@ -38,7 +38,7 @@ import { sessionRunning, sessionStopped, sessionsPath } from "./worker-visibilit
 import { dormantRevealed } from "./dormant-visibility";
 import type { PaneBootstrap, ScrollbackPage } from "./raw-output";
 import { workEventDetail, workEventSupport, workEventsPage, type WorkEventDetail, type WorkEventsPage, type WorkEventSupport } from "./work-events";
-import { commandEntries } from "./supervisor-controls";
+import { commandEntries } from "./supervisor-control-model";
 
 export type ConnectionState = ConnectionSnapshot;
 
@@ -89,7 +89,7 @@ export function messageRejection(error: unknown, envelope?: Record<string, unkno
 }
 
 export interface HubCallbacks {
-  onSupervisorCommandSupport?(session: string, supported: boolean, entries: import("./supervisor-controls").CommandEntry[]): void;
+  onSupervisorCommandSupport?(session: string, supported: boolean, entries: import("./supervisor-control-model").CommandEntry[]): void;
   onSupervisorCommandReceipt?(session: string, receipt: CommandReceipt): void;
   onState(state: ConnectionState): void;
   onAttachState?(session: string, state: AttachSnapshot): void;
@@ -1065,7 +1065,7 @@ export class HubConnectionSupervisor {
   }
 
   /** The models this supervisor's harness offers and the one it runs, for the Model picker. */
-  async sessionModels(session: string): Promise<import("./supervisor-controls").SessionModels> {
+  async sessionModels(session: string): Promise<import("./supervisor-control-model").SessionModels> {
     return this.request("GET", `/v1/sessions/${encodeURIComponent(session)}/models`);
   }
 

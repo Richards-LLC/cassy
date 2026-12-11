@@ -9,7 +9,6 @@ const base: ShellSignatureParts = {
   catalogLoaded: true,
   supervisor: "fast-kestrel-6",
   compatibility: undefined,
-  commandPaletteOpen: false,
   pairingView: "",
 };
 
@@ -26,7 +25,6 @@ describe("shell signature", () => {
     ["the catalog finishing its load", { catalogLoaded: false }],
     ["the supervisor target", { supervisor: "other-supervisor" }],
     ["a compatibility warning", { compatibility: "Hub is version-skewed" }],
-    ["the command palette opening", { commandPaletteOpen: true }],
     ["a pairing invitation arriving", { pairingView: "relay-request|ABCD-1234||Waiting for a machine to claim the code…|" }],
     ["cancellation cleanup becoming outstanding", { pairingView: "|||cleanup-failed" }],
   ] as [string, Partial<ShellSignatureParts>][]) {

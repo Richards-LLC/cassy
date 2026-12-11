@@ -8,20 +8,20 @@ const SETTLE_MS = 30_000;
 export class ReleaseFirework {
   private memory = new Map<string, string>();
 
-  constructor(private readonly shows: FireworkShows) {}
+  constructor(private readonly loadShows: () => Promise<Pick<FireworkShows, "play">>) {}
 
   observe(machineId: string, reportedVersion: string | undefined): void {
     const version = stableReleaseVersion(reportedVersion);
     if (!version) return;
 
-    const record = () => {
+    const record = (shows: Pick<FireworkShows, "play">) => {
       const machineKey = `${STORAGE_PREFIX}.machine.${machineId}`;
       const previous = stableReleaseVersion(this.read(machineKey));
       if (previous && !isNewerRelease(previous, version)) return;
       const introducedKey = `${STORAGE_PREFIX}.introduced`;
       const versionKey = `${STORAGE_PREFIX}.version.${version}`;
       const baseline = !previous && this.read(introducedKey);
-      if (!baseline && !this.read(versionKey) && !this.play()) return;
+      if (!baseline && !this.read(versionKey) && !shows.play(PRESETS.release!)) return;
       this.remember(machineKey, version);
       if (baseline) return;
       if (!previous) this.remember(introducedKey, "1");
@@ -30,9 +30,12 @@ export class ReleaseFirework {
 
     // Paired machines and open tabs share one receipt for each release.
     setTimeout(() => {
-      const locks = navigator.locks;
-      if (locks) void locks.request(STORAGE_PREFIX, record).catch(record);
-      else record();
+      void this.loadShows().then(shows => {
+        const locks = navigator.locks;
+        const playOnce = () => record(shows);
+        if (locks) return locks.request(STORAGE_PREFIX, playOnce).catch(playOnce);
+        playOnce();
+      }).catch(() => { /* A show that could not load leaves no receipt. */ });
     }, SETTLE_MS);
   }
 
@@ -47,7 +50,8 @@ export class ReleaseFirework {
   }
 
   /** The release's own show, as the supervisor's shows are played: one preset of the same renderer. */
-  play(): boolean {
-    return this.shows.play(PRESETS.release!);
+  async play(): Promise<void> {
+    try { (await this.loadShows()).play(PRESETS.release!); }
+    catch { /* The show is optional. */ }
   }
 }

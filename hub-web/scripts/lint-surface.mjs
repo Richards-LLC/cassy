@@ -18,7 +18,8 @@ const SKIPPED = new Set(['tokens.css', 'fonts.css']);
  * differs either way fails, so a fixed site cannot leave room for a new one.
  */
 export const EXCEPTIONS = [
-  { file: 'styles.css', rule: 'type-size', count: 4, reason: 'sizes with a floor or ceiling the scale must not cross: the 16px floor that stops iOS zooming into an input, and the pairing code, which sizes itself from its box' },
+  { file: 'launch-session.css', rule: 'type-size', count: 1, reason: 'the 16px floor stops iOS zooming into the launch input' },
+  { file: 'styles.css', rule: 'type-size', count: 3, reason: 'sizes with a floor or ceiling the scale must not cross: the 16px floor that stops iOS zooming into an input, and the pairing code, which sizes itself from its box' },
   { file: 'styles.css', rule: 'border-width', count: 2, reason: 'a CSS triangle drawn with a border, and a colour swatch whose ring is part of the swatch; neither is a line' },
   { file: 'styles.css', rule: 'border-style', count: 2, reason: 'the same triangle and swatch' },
   { file: 'styles.css', rule: 'animation-time', count: 7, reason: 'decorative loops (pulse, shimmer, spin): the period is the rhythm, and reduced motion stops them' },

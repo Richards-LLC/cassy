@@ -36,8 +36,7 @@ const pairedMachines = (page: Page) => page.getByRole("dialog", { name: "Paired 
 const pairedMachine = (page: Page, label: string) => pairedMachines(page).getByTestId("paired-machine").filter({ has: page.getByRole("heading", { name: label, exact: true }) });
 const closePairedMachines = (page: Page) => page.getByRole("button", { name: "Close paired machines" });
 const webBuild = (page: Page) => page.getByTitle("Web client release and build", { exact: true });
-// The palette stays mounted while closed, so it is found hidden or shown.
-const commandPalette = (page: Page) => page.getByRole("dialog", { name: "Commands", exact: true, includeHidden: true });
+const commandPalette = (page: Page) => page.getByRole("dialog", { name: "Commands", exact: true });
 const paletteCommands = (page: Page) => commandPalette(page).getByRole("menuitem").or(commandPalette(page).getByRole("menuitemradio"));
 const paletteHeadings = (page: Page) => commandPalette(page).getByTestId("palette-group-heading");
 // As in the list, the command Enter runs and the open one are marked only by data attributes.
@@ -518,9 +517,10 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     // (Raw output, Interrupt) are in the conversation header, and the
     // palette speaks of conversations, not sessions (cas-0546).
     await expect(page.getByRole("textbox", { name: "Your message" })).toBeFocused();
+    await openPaletteFromKeyboard();
     await expect(paletteHeadings(page)).toHaveText(["Conversations", "Machines", "Appearance", "Advanced"]);
-    await expect(commandPalette(page).getByRole("searchbox", { name: "Filter commands", includeHidden: true })).toHaveAttribute("placeholder", /\S/);
-    await expect(page.getByRole("textbox", { name: "Your message" })).toBeFocused();
+    await expect(filter).toHaveAttribute("placeholder", /\S/);
+    await page.keyboard.press("Escape");
   });
 
   await journey.stage("Jump to a supervisor from the keyboard", async () => {
@@ -565,7 +565,7 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     // status and lease load while the reply box is busy and a rebuild is owed.
     const composer = page.getByRole("textbox", { name: "Your message" });
     await page.goto("./");
-    await expect(commandPalette(page)).toHaveCount(1);
+    await expect(page.getByRole("searchbox", { name: "Search conversations" })).toBeVisible();
     await openPaletteFromKeyboard();
     await filter.fill(OTTER);
     await filter.press("Enter");
@@ -603,7 +603,6 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     // Start with focus outside any field (a fresh load), so no deferred
     // rebuild happens to replace the dialog on close and hide the bug.
     await page.goto("./");
-    await expect(palette).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
     // Close with ×, which does not rebuild the shell: the dialog comes back.
     await openPaletteFromKeyboard();

@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { renderAttachmentSheet } from "./attachment-sheet";
 import { conversationRowSpokenName, type ConversationRow } from "./conversation-list";
-import { countdownLabel, nextCountdown } from "./pair-dialog-markup";
+import { countdownLabel, nextCountdown } from "./pairing-countdown";
 import { joinSpoken, spokenSupervisor, supervisorDescription } from "./spoken-names";
 
 describe("spoken names in plain words (cas-d8a5, journey F32)", () => {

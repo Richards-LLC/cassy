@@ -5,7 +5,7 @@
  * cas-cli/src/theme/store.rs; nothing here redefines it.
  */
 import { colourwayPreference, COLOURWAYS, DEFAULT_COLOURWAY, isColourway, setColourway, setCustomTheme, type Colourway } from "./scheme";
-import { mountScene, type SceneLayer } from "./scene-layer";
+import type { SceneLayer } from "./scene-layer";
 import type { FleetTask } from "./fleet-ops";
 import { paintThemeBackground, type ThemeLook } from "./theme-css";
 import { allowedProperty, customActive, ROLES, type Role, type ThemeProperties } from "./theme-paint";
@@ -427,7 +427,7 @@ export class ThemeController {
     const hub = this.leader()?.hub;
     if (!hub) return;
     if (scene !== undefined) {
-      void this.host.scene(hub, applied.id).then(url => {
+      void Promise.all([this.host.scene(hub, applied.id), import("./scene-layer")]).then(([url, { mountScene }]) => {
         if (!url || this.sceneRun !== run) return;
         this.scene = mountScene(url, { still: motion.pace === "still", needsYou: this.sceneNeedsYou, onSuspend: () => { this.scene = undefined; this.scenePaused = true; this.emit(); } });
       }, () => undefined);

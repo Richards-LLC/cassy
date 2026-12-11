@@ -2,7 +2,7 @@ import { isComposingKey } from "./form-submit";
 import { menuList, watchMenu } from "./menu";
 import { bindModal, closeModal, dismissModal, openModal } from "./modal";
 import { HARNESS_NAME, isHarness } from "./provider-mark";
-import type { CommandEntry, ModelPick } from "./supervisor-controls";
+import type { CommandEntry, ModelPick } from "./supervisor-control-model";
 
 /** Fixed semantic controls; the hub and daemon independently enforce this list. */
 export type SupervisorCommand = "compact" | "clear" | "model" | "usage" | "exit" | "finish" | "standby" | "mcp" | "rewind" | "shell";

@@ -2,7 +2,8 @@ import { webcrypto } from "node:crypto";
 import { beforeAll, afterEach, describe, expect, it, vi } from "vitest";
 import { InstallationAccess, type InstallationRecord, type InstallationStore, type InstallationLock, installationTranscript, installationDeadline } from "./installation-access";
 import { MachineCatalog, type MachineCatalogRecord } from "./storage";
-import { PairingCleanupError, type ExchangeOptions } from "./pairing-exchange";
+import { type ExchangeOptions } from "./pairing-exchange";
+import { PairingCleanupError } from "./pairing-exchange-errors";
 import type { StoredMachine } from "./types";
 
 beforeAll(() => Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true }));

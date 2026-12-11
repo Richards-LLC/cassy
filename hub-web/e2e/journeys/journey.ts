@@ -377,6 +377,8 @@ async function watchConversationFrames(page: Page): Promise<string[]> {
 /** Follow the visible phone overflow route before using a secondary header action. */
 export async function openConversationActions(page: Page): Promise<void> {
   const more = page.locator("#conversation-more");
+  // A compact-layout list click can yield before mounting the header.
+  await more.waitFor({ state: "attached" });
   if (await more.isVisible() && !await page.locator("#conversation-more-menu").isVisible()) await more.click();
 }
 export async function clickConversationHeaderAction(page: Page, selector: string): Promise<void> {

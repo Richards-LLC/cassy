@@ -426,22 +426,29 @@ function earlierSessionNode(document: Document, entry: EarlierSession, now: numb
   const count = document.createElement("span"); count.className = "earlier-count";
   count.textContent = `${entry.events.length} message${entry.events.length === 1 ? "" : "s"}`;
   summary.append(label, count);
-  const list = document.createElement("ol"); list.className = "earlier-turns";
-  for (const event of entry.events) {
-    const item = document.createElement("li"); item.className = `earlier-turn ${event.kind === "send" ? "you" : "supervisor"}`;
-    // cas-8d52: an earlier session's supervisor by its own codename.
-    const who = document.createElement("b"); who.textContent = event.kind === "send" ? (event.value.deviceLabel ? `You · ${event.value.deviceLabel}` : "You") : entry.session ? sessionCodename(entry.session) : "Supervisor";
-    const time = document.createElement("time");
-    if (event.at !== undefined && Number.isFinite(event.at)) {
-      time.dateTime = new Date(event.at).toISOString();
-      time.textContent = stampLabel(event.at, now) ?? "";
+  details.append(summary);
+  const drawTurns = (): void => {
+    if (!details.open) return;
+    details.removeEventListener("toggle", drawTurns);
+    const list = document.createElement("ol"); list.className = "earlier-turns";
+    for (const event of entry.events) {
+      const item = document.createElement("li"); item.className = `earlier-turn ${event.kind === "send" ? "you" : "supervisor"}`;
+      // cas-8d52: an earlier session's supervisor by its own codename.
+      const who = document.createElement("b"); who.textContent = event.kind === "send" ? (event.value.deviceLabel ? `You · ${event.value.deviceLabel}` : "You") : entry.session ? sessionCodename(entry.session) : "Supervisor";
+      const time = document.createElement("time");
+      if (event.at !== undefined && Number.isFinite(event.at)) {
+        time.dateTime = new Date(event.at).toISOString();
+        time.textContent = stampLabel(event.at, now) ?? "";
+      }
+      const text = document.createElement("p");
+      text.textContent = plainTextMarkdown(event.kind === "send" ? sentMessageLabel(event.value.text) : event.value.message);
+      item.append(who, " ", time, text);
+      list.append(item);
     }
-    const text = document.createElement("p");
-    text.textContent = plainTextMarkdown(event.kind === "send" ? sentMessageLabel(event.value.text) : event.value.message);
-    item.append(who, " ", time, text);
-    list.append(item);
-  }
-  details.append(summary, list);
+    details.append(list);
+  };
+  if (open) drawTurns();
+  else details.addEventListener("toggle", drawTurns);
   return details;
 }
 
@@ -842,6 +849,12 @@ export class ConversationView {
       this.model = threadModel(events, { ...modelOptions, groupSize: 4 });
     }
     const model = this.model;
+    // The first history page changes the observed message box from empty to
+    // populated. In a browser its resize callback can fold and pin before
+    // paint, after natural layout, without measuring each intermediate write.
+    const firstPageLayout = this.resize !== undefined && this.following
+      && this.nodes.size === 0 && (this.msgs.hidden || this.lastHeight === undefined)
+      && model.some(item => item.type === "group");
     const focused = documentActiveKey(this.msgs);
     const window = this.window.select(model, this.element.scrollTop, this.element.clientHeight, this.following, focused ?? anchor?.key);
     hasEarlier = this.options.hasEarlier?.() === true || this.window.hasEarlier;
@@ -865,8 +878,11 @@ export class ConversationView {
     // Only re-append when the sequence changed: an unchanged list keeps its
     // scroll position and selection.
     const same = this.msgs.children.length === children.length && children.every((node, index) => this.msgs.children[index] === node);
-    if (!same || window.above > 0 || window.below > 0) reconcileChildren(this.msgs, [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])]);
-    this.syncReplyFolds();
+    if (!same || window.above > 0 || window.below > 0) {
+      const items = [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])];
+      if (this.msgs.childElementCount === 0) this.msgs.append(...items);
+      else reconcileChildren(this.msgs, items);
+    }
     this.renderPinned(document);
     this.renderUnsent();
     const historyError = this.options.historyError?.();
@@ -890,6 +906,11 @@ export class ConversationView {
       details.hidden = !details.textContent;
       this.endReceipt.replaceChildren(title, summary, details);
     }
+    if (firstPageLayout && !revealHistoryFailure && !this.loadEarlierFocus) {
+      this.contentChanges?.takeRecords();
+      return;
+    }
+    this.syncReplyFolds();
     const held = anchor && this.anchorNode(anchor);
     if (anchor && held) {
       // The button sits above every turn, so the browser's own scroll
@@ -1628,12 +1649,8 @@ export class ConversationView {
     // replacement instead of dropping it to the page body.
     const active = document.activeElement;
     let refocus: { bubble: HTMLElement; className: string } | undefined;
-    const runs = new Map(group.turns.flatMap((turn, index) => {
+    for (const turn of group.turns) {
       const run = this.unconfirmedByKey.get(turn.key);
-      return run ? [[index, run] as const] : [];
-    }));
-    for (const [index, turn] of group.turns.entries()) {
-      const run = runs.get(index);
       const signature = this.turnSignature(turn) + (run ? JSON.stringify(run) : "");
       let bubble = existing.get(turn.key);
       let sheets: HTMLElement[] = [];
@@ -1644,16 +1661,18 @@ export class ConversationView {
         const focusedClass = previous && active instanceof HTMLElement && previous.contains(active) ? active.className : undefined;
         if (turn.event.kind === "send") bubble = this.renderSend(document, turn, turn.event.value, run);
         else ({ bubble, sheets } = this.renderReply(document, turn, turn.event.value));
-        // Ask/blocker bodies carry their attachment nodes inside the object.
-        const nested = [...(previous?.querySelectorAll<HTMLElement>("[data-attachment-signature]") ?? [])];
-        [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
-          const kept = nested[index];
-          if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
-        });
-        const cards = [...(previous?.querySelectorAll<HTMLElement>(".reply-file-card") ?? [])];
-        for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
-          const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
-          if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+        if (previous) {
+          // Ask/blocker bodies carry their attachment nodes inside the object.
+          const nested = [...previous.querySelectorAll<HTMLElement>("[data-attachment-signature]")];
+          [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
+            const kept = nested[index];
+            if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
+          });
+          const cards = [...previous.querySelectorAll<HTMLElement>(".reply-file-card")];
+          for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
+            const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
+            if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+          }
         }
         bubble.classList.add("conversation-turn");
         bubble.dataset.testid = "conversation-turn";

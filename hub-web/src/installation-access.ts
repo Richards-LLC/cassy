@@ -1,5 +1,6 @@
 import { createDeviceKey } from "./dpop";
-import { exchangePendingPairing, PairingCleanupError, PairingExchangeError, type ExchangeOptions } from "./pairing-exchange";
+import type { ExchangeOptions } from "./pairing-exchange";
+import { PairingCleanupError, PairingExchangeError } from "./pairing-exchange-errors";
 import type { MachineCatalog } from "./storage";
 import type { PairingInstallIdentity, StoredMachine, Scope } from "./types";
 
@@ -119,6 +120,7 @@ export class InstallationAccess {
       await this.store.put(record); // Before POST: recovery can cancel even a lost response.
       const current = record;
       try {
+        const { exchangePendingPairing } = await import("./pairing-exchange");
         const machine = await exchangePendingPairing({ ...options,
           createKey: async () => current,
           installation: { operation_id: operationId, credential, device_id: known?.deviceId ?? null,

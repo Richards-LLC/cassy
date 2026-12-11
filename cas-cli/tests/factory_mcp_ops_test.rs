@@ -3807,6 +3807,27 @@ async fn test_clear_context_unconfirmed_reset_names_action_without_claiming_succ
 }
 
 #[tokio::test]
+async fn test_clear_context_resolves_a_supervisors_harness_from_supervisor_cli_cas_c071d() {
+    let (guard, fixture) = clear_context_fixture("agy-supervisor", "claude", "0");
+    let env = FactoryTestEnv::with_agent_id_and_env("test-sup", Some(guard));
+    let mut supervisor = Agent::new("test-sup".into(), "supervisor".into());
+    supervisor.role = AgentRole::Supervisor;
+    supervisor.metadata.insert("supervisor_cli".into(), "agy".into());
+    supervisor
+        .metadata
+        .insert("clone_path".into(), fixture.worker.metadata["clone_path"].clone());
+    env.agent_store().register(&supervisor).unwrap();
+    let mut req = factory_req("clear_context");
+    req.target = Some("supervisor".into());
+    let error = env
+        .service
+        .factory_request(Parameters(req))
+        .await
+        .unwrap_err();
+    assert!(reset_control_rows(&env).is_empty(), "{}", error.message);
+}
+
+#[tokio::test]
 async fn test_clear_context_reset_the_daemon_already_took_is_not_reported_withdrawn_cas_3254() {
     let (guard, fixture) = clear_context_fixture("reset-taken", "claude", "0");
     let env = FactoryTestEnv::with_agent_id_and_env("test-sup", Some(guard));

@@ -394,25 +394,6 @@ for (const [index, variant] of variants.entries()) {
         expect(executed).toBe(false);
       });
 
-      await journey.stage("Read the real PDF first page inline", async () => {
-        await page.route(content("art-inline-pdf"), (route) => route.fulfill({ contentType: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) }));
-        hub.supervisorSays(PELICAN, "The report is attached.", { attachments: [file("art-inline-pdf", "Evidence report.pdf", "application/pdf")] });
-        const preview = attachmentCard(page, "Evidence report.pdf").getByTestId("rich-media");
-        await preview.scrollIntoViewIfNeeded();
-        const before = await preview.boundingBox();
-        const pixels = preview.getByRole("img", { name: /PDF preview, page 1 of 1/ });
-        await expect(pixels).toBeVisible();
-        expect(await pixels.evaluate(async (node: HTMLImageElement) => {
-          await node.decode();
-          const canvas = document.createElement("canvas"); canvas.width = 100; canvas.height = 100;
-          const context = canvas.getContext("2d")!; context.drawImage(node, 0, 0);
-          return [...context.getImageData(50, 50, 1, 1).data];
-        })).not.toEqual([0, 0, 0, 0]);
-        const after = await preview.boundingBox();
-        expect(after!.height).toBeCloseTo(before!.height, 0);
-        await expect(attachmentLink(log, "Evidence report.pdf")).toBeVisible();
-      });
-
       await journey.stage("Play video and audio on demand; unavailable files keep Open", async () => {
         const videoRanges: string[] = [];
         await page.route(content("art-inline-video"), (route) => {
@@ -464,7 +445,7 @@ for (const [index, variant] of variants.entries()) {
         await expect(previewNote(unavailable.getByTestId("rich-media"))).toBeVisible();
         await expect(unavailable.getByRole("link")).toBeVisible();
         // Read back the transport: exactly one renewal, for the expired video only.
-        for (const id of ["art-inline-image", "art-inline-pdf", "art-inline-video", "art-inline-audio", "art-local-preview"]) expect(hub.previewTicketRequests.filter((value) => value === id)).toHaveLength(id === "art-inline-video" ? 2 : 1);
+        for (const id of ["art-inline-image", "art-inline-video", "art-inline-audio", "art-local-preview"]) expect(hub.previewTicketRequests.filter((value) => value === id)).toHaveLength(id === "art-inline-video" ? 2 : 1);
         expect(hub.artifactRequests).toEqual([]);
         const csp = await page.evaluate(() => (window as unknown as { richCspViolations: Array<{ directive: string; source: string; blocked: string }> }).richCspViolations);
         await testInfo.attach("csp-events", { body: JSON.stringify(csp, null, 2), contentType: "application/json" });

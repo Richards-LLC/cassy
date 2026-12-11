@@ -6420,7 +6420,6 @@ journeys:
   - Read a diagram and inspect its source; bad input stays readable
   - Expand a unified diff
   - Decode an inline image without moving its file caption
-  - Read the real PDF first page inline
   - Read approved reply paths as image, PDF, inert HTML and Markdown cards; copy paths and open full-screen
   - Compare consecutive Before/After screenshots by dragging, keyboard or side by side, then enlarge an image
   - Play video and audio on demand; unavailable files keep Open

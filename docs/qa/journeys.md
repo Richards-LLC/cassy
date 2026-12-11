@@ -765,7 +765,6 @@ conversation shows the terminal canvas or sits on a bare panel for more than
 3. Read a diagram and inspect its source; bad input stays readable
 4. Expand a unified diff
 5. Decode an inline image without moving its file caption
-6. Read the real PDF first page inline
 7. Play video and audio on demand; unavailable files keep Open
 
 Code, diagram and diff use the same Copy/Wrap/Expand header. Rich previews retain a Source/Preview toggle; the diagram step exercises both views with the keyboard, and expansion in the source view, because a rendered diagram shows whole with no Expand or Wrap.

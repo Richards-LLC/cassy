@@ -1134,6 +1134,7 @@ fn aggregate(
     to: Option<DateTime<Utc>>,
     events: &[impl Borrow<QualityEvent>],
 ) -> LedgerReport {
+    let events = events.iter().map(Borrow::borrow);
     let mut report = LedgerReport {
         release,
         published,
@@ -1153,7 +1154,7 @@ fn aggregate(
         deliveries: unknown("no merge record read"),
         merged: Vec::new(),
         changes: unknown("no repository read"),
-        reviews: review_rows(events.iter().map(Borrow::borrow)),
+        reviews: review_rows(events.clone()),
         slips: slips::Slips::default(),
         scorers: Vec::new(),
         sensors: sensors::Sensors::default(),
@@ -1180,14 +1181,14 @@ fn aggregate(
         excluded_unscoped_measurements: 0,
         friction: Vec::new(),
     };
-    let superseded: std::collections::BTreeSet<_> = events.iter().map(Borrow::borrow).filter_map(|e| match &e.payload {
+    let superseded: std::collections::BTreeSet<_> = events.clone().filter_map(|e| match &e.payload {
         QualityPayload::CheckRun { review: Some(r), .. } => r.supersedes.as_deref().map(|id| (e.project_id.as_str(), id)),
         QualityPayload::Turn { supersedes, .. } => supersedes.as_deref().map(|id| (e.project_id.as_str(), id)),
         _ => None,
     }).collect();
     let mut cohorts = BTreeMap::<(String, CheckCohort, String, String), CheckRow>::new();
     let mut failed_queue_runs = std::collections::BTreeSet::new();
-    for event in events.iter().map(Borrow::borrow) {
+    for event in events.clone() {
         if superseded.contains(&(event.project_id.as_str(), event.id.as_str())) { continue }
         let project = project_name(event);
         if !report.projects.contains(&project) {
@@ -1303,7 +1304,7 @@ fn aggregate(
         .collect();
     // Recovered facts can arrive after an immutable release snapshot. Keep
     // snapshot counts as a floor when older relay history has been pruned.
-    let observed_ejections = events.iter().filter(|event| event.project_id.is_empty()
+    let observed_ejections = events.filter(|event| event.project_id.is_empty()
         && matches!(&event.payload, QualityPayload::CheckRun { check_id, stage: cas_store::CheckStage::Queue,
             outcome: CheckOutcome::Fail, .. } if check_id == crate::quality_ledger::MERGE_QUEUE_CHECK)).count() as u32;
     report.ejections = report.ejections.max(observed_ejections);

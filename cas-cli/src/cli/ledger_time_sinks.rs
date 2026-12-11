@@ -738,7 +738,7 @@ fn workers(db: &Connection, events: &[QualityEvent], agents: &[Agent], window: S
         out.fleet.unassigned += row.unassigned;
         out.fleet.leased_out_of_turn += row.leased_out_of_turn;
         out.fleet.blocked_or_waiting += row.blocked_or_waiting;
-        out.by_worker.insert(agent.id, row);
+        out.by_worker.insert(agent.id.clone(), row);
     }
     Ok(out)
 }

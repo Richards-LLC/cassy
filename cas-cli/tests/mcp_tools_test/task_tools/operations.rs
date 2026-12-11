@@ -161,9 +161,11 @@ async fn test_0447_brief_task_start_returns_only_own_notes_and_is_size_bounded()
         .expect("create sibling");
 
     let own_marker = "OWN-TASK-NOTES-MUST-SURVIVE";
+    let criteria = "Resume with the existing scope. Keep all recorded evidence accessible. Confirm the final criterion is visible.";
     let target = service
         .cas_task_create(Parameters(TaskCreateRequest {
             notes: Some(format!("[2026-10-01 12:00] PROGRESS {}\n\n[2026-10-02 12:00] ✅ DECISION bounded resume\n\n[2026-10-03 12:00] 🧪 PLATFORM_PROOF art-own", "old α\n".repeat(2000))),
+            acceptance_criteria: Some(criteria.into()),
             epic: Some(epic_id.clone()),
             ..basic_create("Brief-start target", None)
         }))
@@ -206,6 +208,8 @@ async fn test_0447_brief_task_start_returns_only_own_notes_and_is_size_bounded()
     let text = extract_text(response);
 
     assert!(text.contains(own_marker), "own notes missing: {text}");
+    assert!(text.contains(criteria), "acceptance criteria clipped: {text}");
+    assert!(text.contains("Active lease: test-session-"), "lease missing: {text}");
     assert!(
         text.contains("bounded resume") && text.contains("art-own"),
         "recent evidence missing: {text}"
@@ -472,6 +476,7 @@ canonical_id = "start-read-fixture"
             if case == "synced-history" {
                 task.notes = "🧪".repeat(11000);
                 task.execution_note = Some("no-code".into());
+                task.acceptance_criteria = format!("{} Final acceptance criterion.", "Keep α evidence. ".repeat(200));
             } else {
                 task.notes.clear();
             }
@@ -524,6 +529,29 @@ Keep reading.".into(),
         let started = extract_text(service.task(request("start", false)).await.unwrap());
         assert!(started.len() <= 2_000, "{case}: {} bytes", started.len());
         if case == "synced-history" {
+            for (action, text) in [
+                ("start", started.clone()),
+                (
+                    "show",
+                    extract_text(service.task(request("show", false)).await.unwrap()),
+                ),
+                (
+                    "notes",
+                    extract_text(service.task(request("notes", false)).await.unwrap()),
+                ),
+            ] {
+                assert!(text.len() <= 2_000, "{action}: {} bytes", text.len());
+                assert!(
+                    text.lines().any(|line| line.contains("Full values:")
+                        && line.contains("task show id=cas-start-read full=true")
+                        && line.contains("Acceptance Criteria")),
+                    "{action} omitted oversized criteria without a recovery route: {text}",
+                );
+            }
+            assert!(
+                extract_text(service.task(request("show", true)).await.unwrap())
+                    .contains(&task.acceptance_criteria)
+            );
             // Cloud reconciliation places timestamped notes before undated
             // history. Model that committed store change between the real
             // start and notes requests (cas-0f4a).
@@ -707,20 +735,43 @@ async fn worker_task_start_hands_over_the_read_only_production_login() {
 async fn task_read_byte_budget_and_lossless_pages() {
     let mut env = TestEnvGuard::temp_home();
     let (temp, core) = setup_cas(&mut env);
-    let store = open_task_store(&temp.path().join(".cas")).unwrap();
+    let cas_dir = temp.path().join(".cas");
+    let store = open_task_store(&cas_dir).unwrap();
     let mut task = Task::new("cas-read-budget".into(), "Bound task reads".into());
     task.description = "Current scope: preserve evidence".into();
-    task.acceptance_criteria = "All evidence remains reachable".into();
+    task.acceptance_criteria = format!(
+        "All evidence remains reachable. {}\nVerify the final criterion unchanged.",
+        "Preserve metadata α🧪. ".repeat(5),
+    );
     task.execution_note = Some("test-first".into());
     task.status = cas::types::TaskStatus::InProgress;
-    task.assignee = Some("read-budget-owner".into());
+    task.assignee = Some("test-agent".into());
     task.branch = Some("factory/read-budget-source".into());
+    task.deliverables.work_target = Some(cas::types::WorkTarget {
+        repo_selector: "project:read-budget".into(),
+        target_branch: "staging".into(),
+    });
+    task.deliverables.phase_outcome = Some(serde_json::json!({
+        "target": {"completed": {"min": 1}}, "evidence": null,
+    }));
+    let latest_decision = format!("{}\n\nKeep the final decision paragraph.", "Use bounded α🧪 reads. ".repeat(6));
     task.notes = format!(
-        "[2026-10-01 12:00] PROGRESS {}\n\n[2026-10-02 12:00] ✅ DECISION use bounded reads\n\n[2026-10-03 12:00] 🧪 PLATFORM_PROOF art-sanitized proof.md\n\n[2026-10-04 12:00] PROGRESS latest checkpoint — α🧪",
+        "[2026-10-01 12:00] PROGRESS {}\n\n[2026-10-02 12:00] ✅ DECISION {latest_decision}\n\n[2026-10-01 13:00] ✅ DECISION superseded decision\n\n[2026-10-03 12:00] 🧪 PLATFORM_PROOF art-sanitized proof.md\n\n[2026-10-04 12:00] PROGRESS latest checkpoint — α🧪",
         "Older evidence α🧪\n".repeat(800)
     );
     store.add(&task).unwrap();
+    let agent_id = format!("test-session-{}", std::process::id());
+    let claim = open_agent_store(&cas_dir)
+        .unwrap()
+        .try_claim(&task.id, &agent_id, 600, None)
+        .unwrap();
+    let lease = claim.lease().expect("fixture has an active lease");
     let service = CasService::new(core, None);
+    let refused = service.task(Parameters(serde_json::from_value::<cas_mcp::TaskRequest>(
+        serde_json::json!({"action": "close", "id": task.id, "reason": "Fixture outcome still pending"}),
+    ).unwrap())).await.unwrap();
+    assert_eq!(refused.is_error, Some(true));
+    assert!(extract_text(refused).contains("OUTCOME UNMET"));
     let mut replay = serde_json::Map::new();
     for action in ["show", "notes"] {
         let read = |extra: serde_json::Value| {
@@ -741,7 +792,19 @@ async fn task_read_byte_budget_and_lossless_pages() {
         for value in [task.status.to_string(), task.assignee.clone().unwrap(), task.branch.clone().unwrap()] {
             assert!(first_lines.contains(&value), "{action}: {first_lines}");
         }
-        for required in ["art-sanitized", "full=true"] {
+        let lease_line = format!(
+            "Active lease: {agent_id} until {}",
+            lease.expires_at.to_rfc3339()
+        );
+        for required in [
+            "Target: project:read-budget @ staging",
+            lease_line.as_str(),
+            "Latest close refusal: phase_outcome_gate (next action: provide_outcome_receipt; operator action required: false)",
+            task.acceptance_criteria.as_str(),
+            latest_decision.as_str(),
+            "art-sanitized",
+            "full=true",
+        ] {
             assert!(
                 brief.contains(required),
                 "{action} lost {required}: {brief}"

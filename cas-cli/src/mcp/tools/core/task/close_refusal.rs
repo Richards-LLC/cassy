@@ -38,7 +38,16 @@ pub(crate) fn current(store: &dyn TaskStore, task: &Task) -> Result<Option<Refus
     let Some(state) = store.get_execution_state(&task.id)? else {
         return Ok(None);
     };
-    let Some(value) = state.get("close_refusal") else {
+    let refusal = from_state(task, Some(&state))?;
+    if refusal.is_none() && state.get("close_refusal").is_some() {
+        store.patch_execution_state(&task.id, &serde_json::json!({"close_refusal": null}))?;
+    }
+    Ok(refusal)
+}
+
+/// Read the current refusal without mutating the execution state.
+pub(super) fn from_state(task: &Task, state: Option<&Value>) -> Result<Option<Refusal>> {
+    let Some(value) = state.and_then(|state| state.get("close_refusal")) else {
         return Ok(None);
     };
     let refusal: Refusal = serde_json::from_value(value.clone())?;
@@ -48,7 +57,6 @@ pub(crate) fn current(store: &dyn TaskStore, task: &Task) -> Result<Option<Refus
     {
         return Ok(Some(refusal));
     }
-    store.patch_execution_state(&task.id, &serde_json::json!({"close_refusal": null}))?;
     Ok(None)
 }
 

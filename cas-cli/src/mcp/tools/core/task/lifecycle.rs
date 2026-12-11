@@ -4241,58 +4241,41 @@ impl CasCore {
         let repair_brief = repair_review.as_deref().map(super::repeat_review::mismatch_brief).unwrap_or_default();
         let acceptance_proof_warning = crate::task_assignment::acceptance_proof_warning(&task.acceptance_criteria);
         if brief {
-            // Keep scope, resume state and recent evidence within 2000 bytes.
-            // Complete fields remain available through show/notes full or pages.
-            let execution_state = task_store
-                .get_execution_state(&task.id)
-                .map_err(|error| {
-                    Self::error(
-                        ErrorCode::INTERNAL_ERROR,
-                        format!(
-                            "Task {} has unreadable structured execution state: {error}",
-                            task.id
-                        ),
-                    )
-                })?
-                .map(|state| {
-                    let encoded = serde_json::to_string(&state).map_err(|error| {
-                        Self::error(
-                            ErrorCode::INTERNAL_ERROR,
-                            format!(
-                                "Task {} structured execution state could not be encoded: {error}",
-                                task.id
-                            ),
-                        )
-                    })?;
-                    Ok::<String, McpError>(format!("\n\nStructured execution state:\n{encoded}"))
-                })
-                .transpose()?;
-            use super::query::{ReadClipping, read_hint, task_scope, task_show_notes};
+            use super::query::{
+                ReadClipping, TASK_PAGE_LIMIT, task_execution_state, task_read_target, task_scope,
+                task_show_notes,
+            };
             let mut clipping = ReadClipping::default();
             // Save start-only instructions before budgeting; full show cannot
             // otherwise recover warnings computed only during this start.
             let advisory = format!(
-                "{}{}{}{}{}",
+                "{source_readback}{peer_notes}{repair_brief}{acceptance_proof_warning}{}{}{}{}{}",
                 blocker_warning,
                 reused_factory_branch_reset.as_deref().unwrap_or_default(),
                 unanchored_warning.unwrap_or_default(),
                 wt_info,
                 start_guidance,
             );
-            let durable_recall = self.related_recall_context(
-                &task_recall_query(&task.title, &task.labels, &task.description), Some(&task.id), false,
-            ).unwrap_or_default();
-            let context = format!("{peer_notes}{repair_brief}{acceptance_proof_warning}{advisory}{durable_recall}{cited_issues}");
-            let context = cas_store::task_note_markers::neutralize_new_markers(&context, None);
-            let read_saved = || task_store.get(&task.id).map_err(|error| {
-                Self::error(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!(
-                        "Task {} started, but reading saved start instructions failed: {error}",
-                        task.id
-                    ),
+            let durable_recall = self
+                .related_recall_context(
+                    &task_recall_query(&task.title, &task.labels, &task.description),
+                    Some(&task.id),
+                    false,
                 )
-            });
+                .unwrap_or_default();
+            let context = format!("{advisory}{durable_recall}{cited_issues}");
+            let context = cas_store::task_note_markers::neutralize_new_markers(&context, None);
+            let read_saved = || {
+                task_store.get(&task.id).map_err(|error| {
+                    Self::error(
+                        ErrorCode::INTERNAL_ERROR,
+                        format!(
+                            "Task {} started, but reading saved start instructions failed: {error}",
+                            task.id
+                        ),
+                    )
+                })
+            };
             let mut saved = read_saved()?;
             // Only compare the most recent context, ignoring its timestamp and
             // any later progress notes. Lease display is intentionally transient.
@@ -4300,11 +4283,8 @@ impl CasCore {
                 .chain(saved.notes.match_indices("\n\n[").map(|(i, _)| i + 2))
                 .filter_map(|offset| {
                     let entry = &saved.notes[offset..];
-                    chrono::NaiveDateTime::parse_from_str(
-                        entry.get(..18)?,
-                        "[%Y-%m-%d %H:%M]",
-                    )
-                    .ok()?;
+                    chrono::NaiveDateTime::parse_from_str(entry.get(..18)?, "[%Y-%m-%d %H:%M]")
+                        .ok()?;
                     Some((offset, entry.get(18..)?.strip_prefix(" START CONTEXT")?))
                 })
                 .last();
@@ -4321,7 +4301,7 @@ impl CasCore {
                 );
                 task_store.append_note(&task.id, &note).map_err(|error| Self::error(
                     ErrorCode::INTERNAL_ERROR,
-                    format!("Task {} started, but saving complete start instructions failed: {error}. Complete unsaved start advisories (read before acting):{peer_notes}{advisory}", task.id),
+                    format!("Task {} started, but saving complete start instructions failed: {error}. Complete unsaved start advisories (read before acting):{advisory}", task.id),
                 ))?;
                 saved = read_saved()?;
                 saved.notes.find(&note).ok_or_else(|| Self::error(
@@ -4334,9 +4314,13 @@ impl CasCore {
             // snapshot may then split UTF-8 or skip the instructions entirely.
             // Begin recovery at the stable document boundary instead.
             let navigation = format!(
-                "\nStart advisories: task notes id={} offset=0 limit=1600 (follow next= to end; read latest START CONTEXT)\nAll start advisories: task notes id={} full=true",
+                "\nStart advisories: task notes id={} offset=0 limit={TASK_PAGE_LIMIT} (follow next= to end and read the latest START CONTEXT before acting)\nAll start advisories: task notes id={} full=true",
                 task.id, task.id
             );
+            let state = task_execution_state(task_store.as_ref(), &task.id)?;
+            let target = task_read_target(task_store.as_ref(), &saved)?;
+            let details = self.task_read_details(&saved, target, state.as_ref())?;
+            let execution_state = state.map(|state| format!("Structured execution state: {state}"));
             let cited_pointer =
                 crate::github_issue_attach::cited_issue_lines(&self.cas_root, &task)
                     .into_iter()
@@ -4344,42 +4328,34 @@ impl CasCore {
                     .map(|line| format!("Cited issue: {line}"))
                     .unwrap_or_default();
             let optional = format!(
-                "\n{}\n{}\n{}\nNotes:\n{}\n{}\n{}",
+                "\n{}\nNotes:\n{}\n{}\n{}\n{}\n{}",
+                clipping.excerpt(&execution_state.unwrap_or_default(), 120),
+                task_show_notes(&task.notes, &task.id, &mut clipping),
+                task_scope(&task, &mut clipping),
+                clipping.excerpt(&cited_pointer, 220),
                 clipping.excerpt(predicted_impact.trim_start(), 600),
                 clipping.excerpt(&related_context, 120),
-                task_scope(&task, &mut clipping),
-                task_show_notes(&task.notes, &task.id, &mut clipping),
-                clipping.excerpt(&execution_state.unwrap_or_default(), 120),
-                clipping.excerpt(&cited_pointer, 220),
             );
-            // Reserve peer ownership warnings before budgeting bulky guidance.
-            // Remote assignees and peer holds must stay visible at task start.
             let prefix = format!(
-                "Started task: {} - {}\nDelivery mode: {}{}{}{}{repair_brief}{acceptance_proof_warning}",
+                "Started task: {} - {}\nDelivery mode: {}{}\n",
                 task.id,
                 clipping.excerpt(&task.title, 60),
                 task.delivery_mode,
                 claim_info.unwrap_or_default(),
-                source_readback,
-                peer_notes,
             );
-            let hint = read_hint(&task.id, "show", true);
-            let available = 2000usize.saturating_sub(prefix.len() + navigation.len() + hint.len());
-            // A warning is complete, named as cut, or explicitly deferred to its
-            // saved note, never silently clipped to a misleading prefix.
-            let (advisory, available) = if let Some(fit) = close_ops::gate_preflight::cut_to_fit(&advisory, available) {
-                let remaining = available - fit.len();
-                (fit, remaining)
-            } else {
-                let overflow = format!("\nStart advisories exceed the response budget. Read the saved start advisories below BEFORE acting.{readonly_line}");
-                let remaining = available.saturating_sub(overflow.len());
-                (overflow, remaining)
-            };
-            let clipped = clipping.clipped || optional.len() > available;
-            let hint = read_hint(&task.id, "show", clipped);
-            return Ok(Self::success(format!(
-                "{prefix}{advisory}{navigation}{}{hint}",
-                clipping.excerpt(&optional, available)
+            return Ok(Self::success(details.render(
+                &task.id, "show", &prefix, &navigation, clipping.clipped, |available| {
+                    if let Some(fit) = close_ops::gate_preflight::cut_to_fit(&advisory, available) {
+                        format!("{fit}{optional}")
+                    } else {
+                        let overflow = "\nStart advisories exceed the response budget. Read the saved start advisories below BEFORE acting.";
+                        if overflow.len() + readonly_line.len() <= available {
+                            format!("{overflow}{readonly_line}{optional}")
+                        } else {
+                            format!("{overflow}{optional}")
+                        }
+                    }
+                },
             )));
         }
 

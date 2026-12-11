@@ -5,8 +5,8 @@ Stella). Ben is the human at the keyboard. Daniel is the Cassy operator who
 supplies keys and team access. Checked against Cassy 4.92.0.
 
 Goal: a fresh Apple Silicon MacBook reaches a clean `cas doctor` with Cassy
-Cloud, Violet, indexes and Commander working; then any further Mac or Linux
-machine joins the same setup.
+Cloud, Violet, indexes and Commander working, and is ready for Gabber work;
+then any further Mac or Linux machine joins the same setup.
 
 ## How to run this runbook
 
@@ -139,14 +139,15 @@ Daniel fills a keys template and sends it out of band. Ben saves it as
    one; without it, skip this phase (every slot here is optional).
 2. Copy each non-empty optional provider slot (`GITHUB_TOKEN`,
    `GEMINI_API_KEY`, `OPENAI_API_KEY`, `EXA_API_KEY`, `NEON_API_KEY`,
-   `VERCEL_TOKEN`) into `~/.config/cas/credentials.env` without printing it.
+   `VERCEL_TOKEN`, `POSTHOG_PERSONAL_API_KEY`) into
+   `~/.config/cas/credentials.env` without printing it.
    Phase 4 created the file and its `~/.zprofile` source line. A value that
    contains a single quote breaks the quoting below: **Stop** and ask Daniel
    for a re-issued value.
 
    `mkdir -p ~/.config/cas && umask 077 && touch ~/.config/cas/credentials.env && chmod 600 ~/.config/cas/credentials.env`
 
-   `grep -E '^(GITHUB_TOKEN|GEMINI_API_KEY|OPENAI_API_KEY|EXA_API_KEY|NEON_API_KEY|VERCEL_TOKEN)=.+' ~/Desktop/ben-keys.txt | while IFS='=' read -r k v; do grep -q "^export $k=" ~/.config/cas/credentials.env || printf "export %s='%s'\n" "$k" "$v" >> ~/.config/cas/credentials.env; done`
+   `grep -E '^(GITHUB_TOKEN|GEMINI_API_KEY|OPENAI_API_KEY|EXA_API_KEY|NEON_API_KEY|VERCEL_TOKEN|POSTHOG_PERSONAL_API_KEY)=.+' ~/Desktop/ben-keys.txt | while IFS='=' read -r k v; do grep -q "^export $k=" ~/.config/cas/credentials.env || printf "export %s='%s'\n" "$k" "$v" >> ~/.config/cas/credentials.env; done`
 
    **Verify:** `stat -f '%Lp %Su' ~/.config/cas/credentials.env && sed -E 's/=.*//' ~/.config/cas/credentials.env`
    **Expect:** `600 <ben>` and only `export NAME` lines (names, no values).
@@ -171,6 +172,24 @@ Daniel fills a keys template and sends it out of band. Ben saves it as
 | Device identity | This machine's Cloud device record | `~/.config/cas/device.json` | user | `cas device register` | `cas device info` |
 | Hub identity | Commander pairing identity | `~/.cas/hub/` | user | `cas hub` | `cas hub status` |
 | macOS signing | Stable code signature across updates | `~/.cas/macos-signing` (own keychain, generated password) | user | installer / `cas update` | phase 2 step 3 |
+| `POSTHOG_PERSONAL_API_KEY` | `posthog` skill REST calls (Gabber analytics) | credentials.env | 0600 | Daniel | same pattern |
+
+Gabber keys (phase 10). Paths are relative to `~/Petrastella/gabber-studio`.
+Ben already holds the env files; the agent copies them, compares key names,
+and never writes values. The verify commands only read.
+
+| Store | Keys and who reads them | Location | Mode | Read-only verify |
+| --- | --- | --- | --- | --- |
+| Backend env | `DATABASE_URL`; `STRIPE_SECRET_KEY`; `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (SES, `us-east-1`; `gabber-support`); Firebase admin values; the rest of the template | `apps/backend/.env`; template `env-examples/backend.env.example` | 0600 | `aws sts get-caller-identity`, `aws ses get-send-quota`, `stripe balance retrieve` (phase 10 step 6) |
+| Frontend env | `NUXT_PUBLIC_*`, publishable Stripe key | `apps/frontend/.env`; template `env-examples/frontend.env.example` | 0600 | name diff only |
+| Graphiti env | `NEO4J_URI`, `NEO4J_USERNAME`, `NEO4J_PASSWORD` | `.env.graphiti`; template `.env.graphiti.example` | 0600 | name diff only |
+| Worktree template | `SLOT` only; committed, no secret | `.env.worktree.template` | as cloned | none |
+| QA secrets | QA Firebase service account; staging ops values (`staging-verify`, `gabber-qa`) | `.cas/secrets/qa-firebase.env`, `.cas/secrets/staging-ops.env` | 0600 | file exists |
+| Vercel CLI | Deploy reads; `stripe-disputes` pulls the live Stripe key and prod `DATABASE_URL` with `vercel env pull` | `~/Library/Application Support/com.vercel.cli/auth.json` (Linux `~/.local/share/com.vercel.cli/auth.json`) or `VERCEL_TOKEN` | user | `vercel whoami` |
+| Neon CLI | Database branches; no Neon or Vercel MCP | `neonctl auth` login, or `NEON_API_KEY` | user | `neonctl projects list` |
+| Stripe CLI | Read-only Stripe checks | key passed per command from the backend env | n/a | `stripe balance retrieve` |
+| Support Claude profile | Gmail connector for `gabber-support` | `~/.claude-support@gabber.studio` | managed by Claude | `cas claude --list-profiles` |
+| GitHub | `staging-verify`, PRs on `staging` | `gh` login (phase 1) | managed | `gh repo view Richards-LLC/gabber-studio` |
 
 Do not set `ANTHROPIC_API_KEY`. Cassy removes inherited provider keys when it
 launches a chosen Claude profile, and an ambient key would bill the API instead
@@ -178,21 +197,27 @@ of Ben's subscription. Never copy `cloud.json`, `credentials.env`,
 `device.json`, `~/.cas/hub/` or `~/.cas/macos-signing` to another machine; each
 machine gets its own.
 
-## Phase 6 — First project, MCP and indexes
+## Phase 6 — First project (gabber-studio), MCP and indexes
+
+Ben works mostly in gabber-studio, so it is the first project. Repos live in
+`~/Petrastella/`: the Gabber skills hard-code that path. For any other
+project, repeat phases 6 and 8 with its path.
 
 1. **Run:**
-   `mkdir -p ~/code && cd ~/code && git clone "$(sed -n 's/^BEN_FIRST_REPO_URL=//p' ~/Desktop/ben-keys.txt)"`,
-   then `cd ~/code/<repo>`. If the slot is empty, ask Ben which repository.
+   `mkdir -p ~/Petrastella && gh repo clone Richards-LLC/gabber-studio ~/Petrastella/gabber-studio -- -b staging`
+   **Verify:** `git -C ~/Petrastella/gabber-studio branch --show-current`
+   **Expect:** `staging`. **Stop** on `Could not resolve to a Repository`:
+   Ben's GitHub account lacks access to Richards-LLC.
    Never run project steps in `~`: `cas init` refuses the home directory.
-2. **Run:** `cas setup --yes --project ~/code/<repo>`
+2. **Run:** `cas setup --yes --project ~/Petrastella/gabber-studio`
    Idempotent; runs Environment, Cloud login + team, Machine pairing, Hub
    service, First project. **Expect** the `Setup status` table with step 6
    `Final status  ok  cas setup  All requested setup steps completed or were
    already configured.` Any `action-needed` row names its command: run it,
-   then rerun `cas setup --yes --project ~/code/<repo>`.
-3. **Verify** MCP wiring: `cat ~/code/<repo>/.mcp.json | jq '.mcpServers.cas'`
+   then rerun `cas setup --yes --project ~/Petrastella/gabber-studio`.
+3. **Verify** MCP wiring: `cat ~/Petrastella/gabber-studio/.mcp.json | jq '.mcpServers.cas'`
    **Expect:** `{"command": "cas", "args": ["serve"]}` (key order may differ).
-   **Ben** restarts Claude Code in `~/code/<repo>` and runs `/mcp`: `cas`
+   **Ben** restarts Claude Code in `~/Petrastella/gabber-studio` and runs `/mcp`: `cas`
    connected. If disconnected, the PATH line is missing from `~/.zshenv`
    (phase 2).
 4. **Verify** team scope: `cas cloud team show`
@@ -242,7 +267,7 @@ machine gets its own.
 Plain `cas doctor` folds every host check into one `host` row; `--host` lists
 them.
 
-1. **Run** in `~/code/<repo>`:
+1. **Run** in `~/Petrastella/gabber-studio`:
    `cas doctor --json | jq -r '.[] | select(.status=="error" or .status=="warning") | "\(.status)\t\(.name)\t\(.remediation // .message)"'`
    and the same with `cas doctor --host --json`.
 2. Fix each row with the table below, then rerun step 1. `cas doctor --fix`
@@ -255,7 +280,7 @@ them.
 
 | Doctor row | Typical fresh-machine cause | Fix |
 | --- | --- | --- |
-| `cas directory` (error) | Doctor run outside an initialized project | `cd ~/code/<repo>`; `cas setup --yes --project ~/code/<repo>` (or `cas doctor --fix`) |
+| `cas directory` (error) | Doctor run outside an initialized project | `cd ~/Petrastella/gabber-studio`; `cas setup --yes --project ~/Petrastella/gabber-studio` (or `cas doctor --fix`) |
 | `host` (warning) | A host check has a finding | `cas doctor --host`, fix those rows below |
 | `host proxy` / `violet` | Violet not registered, or registered but the credentials are not in this shell | Phase 4; then run doctor through `zsh -lc 'cas doctor'` so `~/.zprofile` loads `credentials.env` |
 | `hub service` (error) | Service installed but inactive | `cas hub restart` |
@@ -301,7 +326,7 @@ and hub. Never copy credential files between machines.
    bearer.
 4. Phase 5 step 2 if this Mac needs the optional provider keys (Daniel sends a
    fresh keys file; delete it afterwards).
-5. Phases 6–8 for each project on this Mac.
+5. Phases 6–8 for each project on this Mac, then phase 10.
 6. **Verify on the first Mac:** `cas device list` **Expect:** both hostnames.
    Commander lists both machines after step 5's pairing. With a factory
    running on each, `cas peers --all` lists both supervisors.
@@ -334,9 +359,82 @@ and hub. Never copy credential files between machines.
    **Verify:** `cas hub service status` does not say `Enable user linger` and
    `cas hub status` as phase 7. Pair it in Commander with
    `cas hub authorize <CODE>`.
-8. Phase 6 for each project, then phase 8 until `cas doctor` has zero failures.
+8. Phase 6 for each project, then phase 8 until `cas doctor` has zero failures,
+   then phase 10 (Linux paths are noted there).
 9. **Verify on the first Mac:** `cas device list` shows the Linux hostname, and
    Commander lists the machine.
+
+## Phase 10 — Gabber (gabber-studio, gabber-docs, keys, CLIs)
+
+Run on every machine Ben uses for Gabber, after phase 8. gabber-studio is
+already cloned and Cassy-initialized (phase 6). Ben already has the Gabber env
+files; this phase copies them in, checks names, and verifies access. Never
+print, edit or invent an env value.
+
+1. **Run:** `gh repo clone Richards-LLC/gabber-docs ~/Petrastella/gabber-docs`
+   **Verify:** `git -C ~/Petrastella/gabber-docs log -1 --oneline`
+   **Expect:** one commit line. `gabber-support` writes
+   `reports/dispute-tracker.md` and `gabber-qa` writes reports here; it needs
+   no `cas init`.
+2. **Ben** puts his existing env files on this machine (AirDrop, or copied
+   from his other machine; never through chat, a task or Git). Then:
+
+   `cd ~/Petrastella/gabber-studio && for f in apps/backend/.env apps/frontend/.env .env.graphiti; do test -f "$f" && chmod 600 "$f" && echo "ok $f" || echo "MISSING $f"; done`
+
+   **Expect:** three `ok` lines. On `MISSING`, ask Ben where his copy is; if
+   he has none, **Stop** and ask Daniel. If Ben also has
+   `.cas/secrets/qa-firebase.env` and `.cas/secrets/staging-ops.env`, put
+   them in place with mode 600 too (`staging-verify` and `gabber-qa` read
+   them); if not, note it for Daniel and continue.
+3. **Compare key names with the committed templates** (prints names only):
+
+   `cd ~/Petrastella/gabber-studio && names() { sed -nE 's/^(export )?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$1" | sort -u; }; envdiff() { echo "== $1 lacks:"; comm -23 <(names "$2") <(names "$1"); }; envdiff apps/backend/.env env-examples/backend.env.example; envdiff apps/frontend/.env env-examples/frontend.env.example; envdiff .env.graphiti .env.graphiti.example`
+
+   **Expect:** three headers. Names under a header are in the template but not
+   in Ben's file. Send Daniel the list (names only) and continue; many are
+   optional feature flags. Do not add the names or guess values.
+4. **Install the CLIs:** `brew install node pnpm awscli neonctl stripe/stripe-cli/stripe && npm install -g vercel`
+   **Verify:** `node --version && pnpm --version && aws --version && neonctl --version && stripe --version && vercel --version`
+   **Expect:** Node 22 or newer (`.nvmrc` says 22); a version from each.
+   Linux: Node 22 and pnpm per their install docs, `awscli` v2, `npm i -g
+   neonctl vercel`, Stripe CLI from its apt repository.
+5. **Ben** signs in to the two CLIs that hold their own login: `vercel login`
+   and `neonctl auth` (browser). Use Neon through `neonctl`; do not add a Neon
+   or Vercel MCP server (Daniel's rule).
+6. **Verify, read-only.** These read keys from `apps/backend/.env` into the
+   command's environment without printing them:
+
+   `cd ~/Petrastella/gabber-studio && envget() { sed -nE "s/^(export )?$1=//p" apps/backend/.env | head -1 | sed -E "s/^[\"']//; s/[\"']$//"; }`
+
+   | Check | Command | Expect |
+   | --- | --- | --- |
+   | GitHub | `gh repo view Richards-LLC/gabber-studio --json defaultBranchRef -q .defaultBranchRef.name` | `staging` |
+   | AWS identity | `AWS_ACCESS_KEY_ID="$(envget AWS_ACCESS_KEY_ID)" AWS_SECRET_ACCESS_KEY="$(envget AWS_SECRET_ACCESS_KEY)" aws sts get-caller-identity --region us-east-1 --query Arn --output text` | an `arn:aws:iam::…` line |
+   | SES | same prefix, `aws ses get-send-quota --region us-east-1` | JSON with `Max24HourSend` |
+   | Stripe | `STRIPE_API_KEY="$(envget STRIPE_SECRET_KEY)" stripe balance retrieve \| jq .livemode` | `true` or `false`; tell Daniel which |
+   | Vercel | `vercel whoami && vercel project ls --scope richards-llc` | Ben's username; `gabber-studio-backend` and `gabber-studio-frontend` listed |
+   | Neon | `neonctl projects list` | a table that includes the Gabber production project |
+
+   Do not use the machine's default AWS profile for SES: it lacks
+   `ses:SendEmail`. The Stripe key in Ben's backend env may be live: run only
+   read commands with it (`stripe-disputes` pulls its own key from Vercel).
+   **Stop** on `AccessDenied`, `InvalidClientTokenId`, a Stripe
+   authentication error, or a Vercel scope error: the key or team access
+   belongs to Daniel.
+7. **Support inbox profile** (`gabber-support` uses Gmail through a dedicated
+   Claude account). **Stop** first: Ben asks Daniel for the
+   `support@gabber.studio` Claude sign-in. Then **Ben** runs
+   `cas claude login support@gabber.studio` (browser sign-in), and the agent runs
+   `cas accounts link` so the new profile shares skills and settings.
+   **Verify:** `cas claude --list-profiles` lists `support@gabber.studio` as
+   logged in. **Ben** opens `cas claude support@gabber.studio --bare`, runs
+   `/mcp`, and confirms the Gmail connector is connected; if it is not,
+   **Stop**: Daniel enables Gmail on that account at claude.ai.
+   The skill names the Linux path `/home/pippenz/.claude-support@gabber.studio`
+   when it spawns its worker; on Ben's Mac pass
+   `config_dir=/Users/<ben>/.claude-support@gabber.studio` instead.
+8. **Run:** `cd ~/Petrastella/gabber-studio && pnpm install`
+   **Expect:** exit 0. Then `cas doctor` (phase 8) still has zero failures.
 
 ## Feature guide
 
@@ -349,7 +447,7 @@ agent maps the words to the tool or skill.
 | Memory | "Remember that …", "what do we know about …?" | `memory action=remember` stores it; `search` recalls it in later sessions |
 | Session learnings | "Save what we learned this session" | `session-learn` skill drafts learnings, shows them, stores the accepted ones |
 | Search | "Where is …?", "find the code that …" | `search` over memories, tasks, code index and git history |
-| Factory | `cas` or `cas claude` in a project; `cas -w 3` for 3 workers | Supervisor pane plans and dispatches; workers each take one task in their own worktree |
+| Factory | `cas claude` in a project; `cas claude --workers 3` starts 3 workers | Supervisor pane plans and dispatches; workers each take one task in their own worktree |
 | Workers in Commander | "Spawn two workers for this" | Supervisor runs the factory; workers appear in Commander |
 | Commander | Open <https://hub.petrastella.io/commander/> | Browser and phone view of every paired machine's sessions, tasks and replies |
 | Reply chips | The supervisor offers a short choice | Tappable answers in Commander; a tap sends that exact reply |

@@ -132,15 +132,6 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
         || crate::state_snapshot::fired_reminder(row)
 }
 
-fn mail_render_cost(row: &QueuedPrompt) -> usize {
-    let cost = cas_store::hook_surface_cost(&row.prompt);
-    if preserve_body(row) || !needs_mail_preview(row) {
-        cost
-    } else {
-        ORDINARY_MAIL_CHARS
-    }
-}
-
 fn needs_mail_preview(row: &QueuedPrompt) -> bool {
     !row.attachments.is_empty() || cas_store::hook_surface_cost(&row.prompt) > ORDINARY_MAIL_CHARS
 }
@@ -664,13 +655,14 @@ fn surface_factory_inbox_with_transport_delivery(
             if remaining == 0 {
                 break;
             }
-            let found = match queue.surface_for_recipient_with_render_cost(
+            // Keep the full-body admission budget. In particular a Teams
+            // body too long for any hook must stay unread for its full copy.
+            let found = match queue.surface_for_recipient_within_budget(
                 alias,
                 session.as_deref(),
                 drain,
                 remaining,
                 *budget,
-                mail_render_cost,
             ) {
                 Ok(found) => found,
                 Err(error) => {
@@ -757,7 +749,7 @@ fn surface_factory_inbox_with_transport_delivery(
                     carried.push(row);
                     continue;
                 }
-                *budget = budget.saturating_sub(mail_render_cost(&row));
+                *budget = budget.saturating_sub(cas_store::hook_surface_cost(&row.prompt));
                 if repeat_of_poll {
                     polled_unacked.push(row.id);
                 }
@@ -1295,11 +1287,16 @@ fn render_rows(
         let label = lanes.get(index).copied().unwrap_or(InboxLane::Ordinary).label();
         let preserve = preserve_body(row);
         let preview = needs_mail_preview(row);
-        if compact && !preserve && !preview && !polled_unacked.contains(&row.id)
+        if compact && !preserve && !polled_unacked.contains(&row.id)
             && let Some(wake) = crate::state_snapshot::wake(row)
         {
             out.push_str(&wake);
             out.push('\n');
+            if preview {
+                let budget = ORDINARY_MAIL_CHARS - wake.chars().count() - 2;
+                out.push_str(&compact_mail_body(row, budget));
+                out.push('\n');
+            }
             continue;
         }
         let reply_hint = crate::mcp::tools::service::agent_search_system::message::commander_reply_framing(row)
@@ -1382,11 +1379,11 @@ mod tests {
         let queue = SqlitePromptQueueStore::open(dir.path()).unwrap();
         queue.init().unwrap();
         let sha = "0123456789abcdef0123456789abcdef01234567";
-        let proof = "測".repeat(cas_store::HOOK_SURFACE_BUDGET_CHARS);
+        let proof = "測".repeat(2_000);
         let body = format!("Review passed for cas-eb51\n{proof}\nSHA: {sha}");
         let id = queue.enqueue_with_session("peer", "worker-1", &body, "session").unwrap();
-        let drained = queue.surface_for_recipient_with_render_cost(
-            "worker-1", Some("session"), cas_store::HookDrain::Unseen, 1, 800, mail_render_cost,
+        let drained = queue.surface_for_recipient_within_budget(
+            "worker-1", Some("session"), cas_store::HookDrain::Unseen, 1, cas_store::HOOK_SURFACE_BUDGET_CHARS,
         ).unwrap();
         assert_eq!(drained.rows.len(), 1);
         let preview = render_surfaced(&drained.rows);

@@ -3,6 +3,8 @@ use crate::mcp::tools::service::mutation_receipt;
 use chrono::Utc;
 use serde::Serialize;
 
+const SEARCH_RECEIPT_BYTES: usize = 1_000;
+
 #[derive(Debug, Serialize)]
 struct SearchEnvelopeV1 {
     version: u8,
@@ -234,6 +236,7 @@ impl CasCore {
         let skill_store = self.open_skill_store().ok();
         let code_store = crate::store::open_code_store(&self.cas_root).ok();
 
+        let mut legacy_text = format!("Search results for \"{}\":\n\n", req.query);
         let mut handles = String::new();
         let mut previews = String::new();
         let mut count = 0;
@@ -645,6 +648,12 @@ impl CasCore {
                         },
                     });
                 } else {
+                    if legacy_text.len() <= SEARCH_RECEIPT_BYTES {
+                        legacy_text.push_str(&format!(
+                            "{}. {} (score: {:.2})\n   ID: {}\n\n",
+                            count, preview, result.score, result.id
+                        ));
+                    }
                     handles.push_str(&format!(
                         "{}. ID: {} [{}] (score: {:.2})\n",
                         count, result.id, result.doc_type.as_str(), result.score
@@ -708,10 +717,15 @@ impl CasCore {
             )?));
         }
 
-        Ok(Self::bounded_search_context(
-            Self::success(format!("Found {count} results\n\n{handles}\n{previews}")),
-            max_tokens,
-        ))
+        let total = format!("Found {count} results");
+        // Keep the versionless format when all results already fit.
+        let text = if legacy_text.len() + total.len() <= SEARCH_RECEIPT_BYTES {
+            legacy_text.push_str(&total);
+            legacy_text
+        } else {
+            format!("{total}\n\n{handles}\n{previews}")
+        };
+        Ok(Self::bounded_search_context(Self::success(text), max_tokens))
     }
 
     /// Text reads carry the expansion handle before the preview. Structured
@@ -723,7 +737,9 @@ impl CasCore {
         if result.is_error == Some(true) {
             return result;
         }
-        let budget = max_tokens.unwrap_or(250).max(64).saturating_mul(4);
+        let budget = max_tokens.map_or(SEARCH_RECEIPT_BYTES, |tokens| {
+            tokens.max(64).saturating_mul(4)
+        });
         for content in &mut result.content {
             if let rmcp::model::ContentBlock::Text(text) = content
                 && text.text.len() > budget

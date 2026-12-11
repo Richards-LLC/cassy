@@ -1817,19 +1817,20 @@ const VERIFICATION_RECEIPT_BYTES: usize = 1_000;
 /// Only verdict prose is a preview. Continuation text can be a gate
 /// refusal even after an approval, and carries the required next action.
 fn verification_receipt(mut receipt: String, verification: &Verification, next: &str) -> String {
+    const SUMMARY_LABEL: &str = "\nSummary: ";
     receipt.push_str(&format!("\nFull evidence: verification action=show id={}", verification.id));
     if !next.trim().is_empty() {
         receipt.push('\n');
         receipt.push_str(next.trim());
     }
     if matches!(verification.status, VerificationStatus::Approved | VerificationStatus::Skipped) {
-        let room = VERIFICATION_RECEIPT_BYTES.saturating_sub(receipt.len() + 1);
+        let room = VERIFICATION_RECEIPT_BYTES.saturating_sub(receipt.len() + SUMMARY_LABEL.len());
         if room >= 4 && !verification.summary.is_empty() {
-            receipt.push('\n');
+            receipt.push_str(SUMMARY_LABEL);
             receipt.push_str(&truncate_str(&verification.summary, room - 3));
         }
     } else {
-        receipt.push('\n');
+        receipt.push_str(SUMMARY_LABEL);
         receipt.push_str(&verification.summary);
     }
     receipt

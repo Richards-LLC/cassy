@@ -39,6 +39,7 @@ test.afterAll(async () => { server.closeAllConnections(); await new Promise<void
 
 // Browser-side measurements contain sizes/times only, never message bodies.
 function installProbe() {
+  if (window !== window.top) return;
   const w = window as typeof window & { perfProbe: any };
   const resuming = sessionStorage.getItem("perf:reload") === "1";
   sessionStorage.removeItem("perf:reload");
@@ -215,7 +216,9 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
   });
   await hub.install();
   await page.addInitScript(installProbe);
-  await page.addInitScript((on) => localStorage.setItem("commander.showWork", on ? "1" : "0"), showWork);
+  await page.addInitScript((on) => {
+    if (window === window.top) localStorage.setItem("commander.showWork", on ? "1" : "0");
+  }, showWork);
   const results: Record<string, any> = {};
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -371,22 +374,27 @@ for (const profile of profiles) test(`${scrollFlow ? "HUB-J4 " : ""}conversation
       if (await jump.isVisible()) await jump.click();
     } else expect(results.initial.work_requests_total).toBe(0);
     if (!backlog) await measure("accumulated", async () => {
+      const firstRow = page.locator(".msgs > :not([aria-hidden='true'])").first();
+      const loadEarlier = page.getByRole("button", { name: "Load earlier", exact: true });
       for (let index = 1; index < capture.pages.length; index++) {
         const count = hub.historyRequests.length;
         while (hub.historyRequests.length === count) {
-          const firstItem = () => page.evaluate(() => {
-            const node = document.querySelector<HTMLElement>(".msgs [data-key], .msgs .coalesce");
-            return node?.dataset.key ?? node?.id;
-          });
-          const first = await firstItem();
-          await page.getByRole("button", { name: "Load earlier", exact: true }).click();
-          // A window first reveals cached turns; only its oldest edge asks
-          // the daemon for another page. Both are progress toward the start.
-          await expect.poll(async () => hub.historyRequests.length > count || await firstItem() !== first).toBe(true);
-          await settle(page);
+          const first = await firstRow.elementHandle();
+          try {
+            await loadEarlier.click();
+            // The oldest cached row can be a day heading above the same first turn.
+            await expect.poll(async () => hub.historyRequests.length > count ||
+              await firstRow.evaluate((row, previous) => row !== previous, first),
+            { message: `Show an older cached row or request history page ${index + 1}` }).toBe(true);
+          } finally {
+            await first.dispose();
+          }
         }
         await expect.poll(() => hub.historyRequests.length).toBe(count + 1);
-        await settle(page);
+        // Only a network page needs a paint barrier before paging again.
+        const painted = await page.waitForFunction(olderPages => (window as any).perfProbe.historyPaints
+          .filter((paint: { older: boolean }) => paint.older).length >= olderPages, index, { timeout: 5000 });
+        await painted.dispose();
       }
     });
     if (!backlog) expect(results.accumulated.history_requests).toBe(capture.pages.length - 1);

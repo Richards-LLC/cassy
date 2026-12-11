@@ -25,11 +25,13 @@ for (const [name, viewport, colorScheme] of [
     const deepAsk = { ...turns(1, 1)[0]!, kind: "ask", message: "Approve the release plan from earlier history?", options: ["Approve"] };
     const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], history: { [PELICAN]: [
       { has_earlier: true, next_before: 101, messages: [], replies: turns(101, 150), open_attention: [deepAsk] },
-      { has_earlier: true, next_before: 51, messages: [], replies: turns(51, 100) },
-      { has_earlier: false, messages: [], replies: turns(2, 50) },
+      { has_earlier: true, next_before: 93, messages: [], replies: turns(93, 101) },
+      { has_earlier: false, messages: [], replies: turns(85, 93) },
     ] } });
     const thread = page.getByTestId("conversation-thread");
     const log = page.getByRole("log");
+    const loadEarlier = page.getByRole("button", { name: "Load earlier", exact: true });
+    const firstRow = log.locator(":scope > :not([aria-hidden='true'])").first();
     await journey.stage("Open directly at the latest exchange", async () => {
       await journey.open();
       await conversationRow(page).click();
@@ -39,19 +41,27 @@ for (const [name, viewport, colorScheme] of [
       await expect(page.getByRole("button", { name: "Jump to latest" })).toBeHidden();
     });
     await journey.stage("Read cached older windows without getting stuck", async () => {
-      // The oldest rendered turn's key tells whether Load earlier revealed more.
-      const first = () => renderedTurns(page).first().getAttribute("data-key");
       for (let clicks = 0; clicks < 8 && hub.historyRequests.length === 1; clicks++) {
-        const before = await first();
-        await page.getByRole("button", { name: "Load earlier", exact: true }).click();
-        await expect.poll(async () => hub.historyRequests.length > 1 || await first() !== before,
-          { message: "Load earlier reveals another cached window or requests the next page" }).toBe(true);
+        const before = await firstRow.elementHandle();
+        try {
+          await loadEarlier.click();
+          await expect.poll(async () => hub.historyRequests.length > 1 ||
+            await firstRow.evaluate((row, previous) => row !== previous, before),
+          { timeout: 500, message: "Load earlier reveals another cached window or requests the next page" }).toBe(true);
+        } finally {
+          await before.dispose();
+        }
       }
-      expect(hub.historyRequests).toHaveLength(2);
+      expect(hub.historyRequests.map(request => request.before)).toEqual([undefined, 101]);
+      await expect(releaseTurn(page, 100)).toBeAttached();
+      await expect(releaseTurn(page, 101)).toHaveCount(1);
+      await expect(loadEarlier).toBeFocused();
       await page.getByRole("button", { name: "Jump to latest" }).click();
       await expect(releaseTurn(page, 150)).toBeInViewport();
     });
     await journey.stage("Scroll up to request one older page", async () => {
+      const composer = page.getByRole("textbox", { name: "Your message" });
+      await composer.focus();
       // Stop above the tail, then use an actual reading gesture near the top.
       // Jump to latest may re-window the thread to its tail; a gesture near
       // the top first mounts the cached turns, and only one with every cached
@@ -63,10 +73,12 @@ for (const [name, viewport, colorScheme] of [
         await thread.evaluate(element => { element.scrollTop = 300; });
         await thread.hover(); await page.mouse.wheel(0, -250);
         await expect.poll(async () => hub.historyRequests.length > 2 || await first() !== before,
-          { message: "a gesture near the top mounts cached turns or requests the next page" }).toBe(true);
+          { timeout: 500, message: "a gesture near the top mounts cached turns or requests the next page" }).toBe(true);
       }
-      expect(hub.historyRequests).toHaveLength(3);
-      expect(hub.historyRequests.at(-1)).toMatchObject({ before: 51 });
+      expect(hub.historyRequests.map(request => request.before)).toEqual([undefined, 101, 93]);
+      await expect(releaseTurn(page, 85)).toBeInViewport();
+      await expect(releaseTurn(page, 93)).toHaveCount(1);
+      await expect(composer).toBeFocused();
       await expect.poll(() => renderedTurns(page).count()).toBeLessThanOrEqual(80);
       await expect(releaseTurn(page, 150)).not.toBeInViewport();
     });

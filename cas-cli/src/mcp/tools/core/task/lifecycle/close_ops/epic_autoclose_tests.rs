@@ -245,8 +245,9 @@ fn a_restarted_supervisor_keeps_the_epics_its_predecessor_owned_cas_fe25() {
     assert!(core.ended_owner_evidence(&abroad, "old-id").is_none(), "another machine's session");
     let mut reborn = cas_types::Agent::new_with_role("reborn-id".into(), "old-sup".into(), cas_types::AgentRole::Supervisor);
     reborn.machine_id = old.machine_id.clone();
+    reborn.status = cas_types::AgentStatus::Stale;
     agents.register(&reborn).unwrap();
-    assert!(core.ended_owner_evidence(&next, "old-sup").is_none(), "a live session answers to the name");
+    assert!(core.ended_owner_evidence(&next, "old-sup").is_none(), "a registered session answers to the name, stale or not");
 }
 
 struct HandlerClose {

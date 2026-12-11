@@ -394,7 +394,7 @@ impl SqliteAgentStore {
             "SELECT payload,reason FROM agent_session_ends e
              WHERE e.role='supervisor' AND e.machine_id IS ?2
                AND (e.agent_id=?1 OR json_extract(e.payload,'$.name')=?1 OR json_extract(e.payload,'$.factory_session')=?1)
-               AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.role='supervisor' AND a.status IN ('active','idle')
+               AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.role='supervisor'
                                AND (a.id=?1 OR a.name=?1 OR a.factory_session=?1))
              ORDER BY e.ended_at DESC LIMIT 1",
             params![identity, machine_id],

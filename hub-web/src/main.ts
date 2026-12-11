@@ -5060,8 +5060,8 @@ function render(captureDraft = true, stoppedSelection = false): void {
   openRail?.remove();
   const currentGrid = document.querySelector<HTMLElement>("#conversation-stage");
   const priorHeaderMenu = document.querySelector<HTMLElement>("#conversation-more-menu");
-  // Keep the phone's existing rows (and the tapped row's identity) while
-  // the thread is on screen. Their full redraw waits until the list returns.
+  // Keep the phone's existing rows and their identity through the rebuild.
+  // Their next update runs after the thread's opening work.
   const preservedList = selectedThreadKey && phoneLayout() ? document.getElementById("conversation-list") : null;
   const keepHeaderMenu = Boolean(typeof priorHeaderMenu?.showPopover === "function" && selectedThreadKey
     && currentGrid?.dataset.sessionKey === selectedThreadKey && priorHeaderMenu.matches(":popover-open"));
@@ -5397,6 +5397,8 @@ function returnToConversationRow(openedKey: string | undefined): void {
   conversationListScroll = container.scrollTop;
 }
 
+let hiddenConversationListTimer: number | undefined;
+
 function renderConversationList(): void {
   renderMachineRegister();
   syncCassyBadge();
@@ -5459,9 +5461,19 @@ function renderConversationList(): void {
       key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
   }));
   conversationRows = rows;
-  // The phone sidebar is display:none while reading. Keep the row model
-  // current for the palette and Team; draw the list when it is visible.
-  if (!selectedSession || !phoneLayout()) renderConversationRows(container, rows);
+  // Keep the phone's hidden list current without rebuilding rows in the
+  // same task that opens the thread. The palette and Team read the model now.
+  if (selectedSession && phoneLayout()) {
+    hiddenConversationListTimer ??= window.setTimeout(() => {
+      hiddenConversationListTimer = undefined;
+      const list = document.querySelector<HTMLElement>("#conversation-list");
+      if (list) renderConversationRows(list, conversationRows);
+    }, 0);
+  } else {
+    window.clearTimeout(hiddenConversationListTimer);
+    hiddenConversationListTimer = undefined;
+    renderConversationRows(container, rows);
+  }
   themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
   // A fresh reply or wait changes what Enter picks in an open palette.
   refreshPaletteEnterTarget?.();

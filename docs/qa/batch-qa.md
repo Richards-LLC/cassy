@@ -191,6 +191,11 @@ prints the same fields (`production_walk` with `--json`).
 A walk of the same source stays valid when the production branch moves after
 it, as long as no rendered path differs between the walked base and the
 current one; otherwise the refusal lists them as `drifted_paths`.
+A ledger whose `build:` is an earlier commit of the candidate stays valid on the
+same terms: no rendered path and no committed asset differ between that build and
+the candidate, and the receipt records the walk as carried (`built_sha`).
+Otherwise the refusal is `PRODUCTION_BATCH_QA_BUILD_MISMATCH` with `walked_build`
+and `drifted_paths`.
 
 After an evidence-only `request_changes` and restart, the active anchor may
 be empty while the delivery remains in recorded history. Receipt recording,

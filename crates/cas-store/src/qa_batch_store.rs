@@ -33,12 +33,15 @@ pub struct ProductionCandidate {
     pub tree: String,
 }
 
-/// A walk recorded after production moved off the base it walked: `changed_paths` differ between
-/// the candidate's `base_sha` and this `base_sha`, and none of them is a rendered path.
+/// A walk recorded after the candidate moved off what it walked, by no rendered path: production
+/// moved to `base_sha`, and/or the ledger walked the earlier candidate commit `built_sha`.
+/// `changed_paths` counts what differs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProductionCarry {
     pub base_sha: String,
     pub changed_paths: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built_sha: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

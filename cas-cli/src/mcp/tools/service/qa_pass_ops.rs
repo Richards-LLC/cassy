@@ -59,8 +59,9 @@ impl CasService {
             });
         }
         let carried = receipt.production_candidate.as_ref().zip(receipt.production_carry.as_ref())
-            .map(|(walked, carry)| format!(" carried_forward walked_base_sha={} base_sha={} changed_paths={} rendered_paths=0",
-                walked.base_sha, carry.base_sha, carry.changed_paths))
+            .map(|(walked, carry)| format!(" carried_forward walked_base_sha={} base_sha={} changed_paths={} rendered_paths=0{}",
+                walked.base_sha, carry.base_sha, carry.changed_paths,
+                carry.built_sha.as_ref().map(|built| format!(" walked_build={built}")).unwrap_or_default()))
             .unwrap_or_default();
         let note = format!("[{}] {label} {}: staging={} ledger={} recorder={} author={} ({}){carried}",
             receipt.recorded_at, receipt.id, receipt.staging_sha, receipt.ledger_artifact_id, receipt.recorder_agent_id,

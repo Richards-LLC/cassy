@@ -647,13 +647,15 @@ fn a_walked_candidate_behind_main_records_as_carried_when_the_missing_commits_re
 }
 
 #[test]
-fn a_walked_candidate_behind_main_is_refused_when_the_missing_commits_change_hub_web() {
-    let walk = walk_then_moves("hub-web/src/panel.ts", false);
-    let error = walk.receipt.unwrap_err();
-    assert!(error.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED"), "{error}");
-    assert!(error.contains(&walk.moved), "{error}");
-    assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=hub-web/src/panel.ts"), "{error}");
-    assert!(walk.production_walk.is_some_and(|message| message.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED")));
+fn a_walked_candidate_behind_main_is_refused_when_the_missing_commits_change_hub_web_or_the_journey_registry() {
+    for path in ["hub-web/src/panel.ts", "docs/qa/journeys.yaml"] {
+        let walk = walk_then_moves(path, false);
+        let error = walk.receipt.unwrap_err();
+        assert!(error.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED"), "{error}");
+        assert!(error.contains(&walk.moved), "{error}");
+        assert!(error.split_ascii_whitespace().any(|field| field == format!("drifted_paths={path}")), "{error}");
+        assert!(walk.production_walk.is_some_and(|message| message.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED")));
+    }
 }
 
 #[test]

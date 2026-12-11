@@ -131,7 +131,7 @@ fn recording_candidate(
             None => (merged_tree(repo, walked, source).ok_or_else(cause)?,
                 merged_tree(repo, &base, source).ok_or_else(cause)?),
         };
-        let drifted = rendered_drift(repo, &qa, &previous, &current).ok_or_else(cause)?;
+        let drifted = rendered_drift(repo, &qa, &previous, &current, true).ok_or_else(cause)?;
         if !drifted.is_empty() {
             return Err(format!("{} walked_base_sha={walked} drifted_paths={}", cause(), drifted.join(",")));
         }
@@ -296,7 +296,7 @@ impl Walk {
             if commit(&repo, built).as_deref() != Some(built) || ancestor(&repo, built, head) != Some(true) {
                 return Err(mismatch());
             }
-            let drifted = rendered_drift(&repo, &qa, built, head).ok_or_else(mismatch)?;
+            let drifted = rendered_drift(&repo, &qa, built, head, false).ok_or_else(mismatch)?;
             if !drifted.is_empty() {
                 return Err(format!("{} walked_build={built} drifted_paths={}", mismatch(), drifted.join(",")));
             }
@@ -524,9 +524,12 @@ pub(crate) fn admit(
 }
 
 /// Compare the assembled trees saved in the receipt and the current candidate.
-fn rendered_drift(repo: &Path, qa: &QaConfig, walked: &str, current: &str) -> Option<Vec<String>> {
+fn rendered_drift(repo: &Path, qa: &QaConfig, walked: &str, current: &str, registry: bool) -> Option<Vec<String>> {
     let paths = changed_paths(repo, walked, current)?;
     let mut rendered = crate::qa_pass::rendered_surface_paths(qa, &paths);
+    if registry {
+        rendered.extend(paths.into_iter().filter(|path| crate::qa_registry::is_registry_input(&qa.registry.path, path)));
+    }
     if asset_hash(repo, qa, walked)? != asset_hash(repo, qa, current)? {
         rendered.push(asset_root(qa).into());
     }

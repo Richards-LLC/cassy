@@ -190,7 +190,9 @@ covers a deferred rendered delivery but names no `build:`.
 prints the same fields (`production_walk` with `--json`).
 A walk of the same source stays valid when the production branch moves after
 it, as long as no rendered path differs between the walked base and the
-current one; otherwise the refusal lists them as `drifted_paths`.
+current one; otherwise the refusal lists them as `drifted_paths`. Recording a
+candidate that production has moved past also refuses when the journey registry
+or its family files differ, because the walk's journeys came from the registry it saw.
 A ledger whose `build:` is an earlier commit of the candidate stays valid on the
 same terms: no rendered path and no committed asset differ between that build and
 the candidate, and the receipt records the walk as carried (`built_sha`).

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Provider};
 
@@ -50,7 +50,8 @@ pub struct AccountFlags {
 }
 
 /// Capacity data, without localized display strings. Missing values are unknown.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(deny_unknown_fields))]
 pub struct UsageWindow {
     /// Provider window label, including `5h` and `weekly`.
     pub name: String,

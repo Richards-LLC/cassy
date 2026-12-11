@@ -262,6 +262,12 @@ pub struct Pane {
     /// clear/cancel. Panes that never receive attached-client input remain
     /// clean, preserving immediate worker-to-worker injection.
     composer_dirty: std::sync::atomic::AtomicBool,
+    /// A daemon walk is driving one of the harness's own panels with keys, so
+    /// nothing else may be typed into this pane until it ends.
+    panel_hold: std::sync::atomic::AtomicBool,
+    /// Counts input delivered for an attached client; the daemon's own panel keys
+    /// never move it, so a walk can tell that someone else typed.
+    input_seq: std::sync::atomic::AtomicU64,
     /// Characters in a dirty draft typed with the cursor at its end, or
     /// [`DRAFT_UNKNOWN`] (cas-062b).
     draft_chars: std::sync::atomic::AtomicUsize,
@@ -321,6 +327,8 @@ impl Pane {
             harness,
             paste_tracker: std::sync::Mutex::new(crate::input_stream::BracketedPasteTracker::new()),
             composer_dirty: std::sync::atomic::AtomicBool::new(false),
+            panel_hold: std::sync::atomic::AtomicBool::new(false),
+            input_seq: std::sync::atomic::AtomicU64::new(0),
             draft_chars: std::sync::atomic::AtomicUsize::new(0),
             inject_submit_pending: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
@@ -1607,6 +1615,8 @@ impl Pane {
     /// - [`UserInputKind::StructuredPaste`]: never marks (paste/drop); does not
     ///   advance the KeyStream paste tracker (payload is already framed).
     pub async fn deliver_user_input(&self, data: &[u8], kind: UserInputKind) -> Result<()> {
+        self.input_seq
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let marks_submit = match kind {
             UserInputKind::KeyStream => self.observe_key_stream_composer_input(data),
             UserInputKind::StructuredPaste => {
@@ -1622,10 +1632,32 @@ impl Pane {
         self.write(data).await
     }
 
-    /// Whether an attached operator currently has an unsubmitted draft.
+    /// Whether an attached operator currently has an unsubmitted draft, or a
+    /// panel walk holds the pane: either way nothing else may be typed into it.
     pub fn is_composer_dirty(&self) -> bool {
+        self.has_draft() || self.panel_hold.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn has_draft(&self) -> bool {
         self.composer_dirty
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Hold or release the pane for a daemon walk through one of the harness's panels.
+    pub fn hold_for_panel_walk(&self, held: bool) {
+        self.panel_hold
+            .store(held, std::sync::atomic::Ordering::Release);
+    }
+
+    /// How much attached-client input this pane has been delivered.
+    pub fn input_seq(&self) -> u64 {
+        self.input_seq.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Write one key to a panel the daemon is walking. It is neither a draft nor
+    /// a submitted turn, and it is not attached-client input.
+    pub async fn deliver_panel_key(&self, data: &[u8]) -> Result<()> {
+        self.write(data).await
     }
 
     /// Whether a previous CAS injection is still awaiting its delayed submit.
@@ -1672,7 +1704,7 @@ impl Pane {
     /// paste) makes the length unknown, which stays dirty until a submit or
     /// explicit clear, as before.
     fn observe_key_stream_composer_input(&self, data: &[u8]) -> bool {
-        let mut draft = if self.is_composer_dirty() {
+        let mut draft = if self.has_draft() {
             self.draft_chars.load(std::sync::atomic::Ordering::Acquire)
         } else {
             0
@@ -1817,9 +1849,11 @@ impl Pane {
     /// used for standalone Esc and navigation/SGR sequences; only exact clear
     /// controls reset state so arrow/mouse escape sequences do not.
     pub(crate) fn observe_raw_client_input(&self, data: &[u8]) {
+        self.input_seq
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         if matches!(data, b"\x1b" | b"\x03" | b"\x15") {
             self.clear_composer_dirty();
-        } else if self.is_composer_dirty() {
+        } else if self.has_draft() {
             // A raw navigation key can move the cursor off the draft's end,
             // so its length is no longer known (cas-062b).
             self.mark_composer_dirty();

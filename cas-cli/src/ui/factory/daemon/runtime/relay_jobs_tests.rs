@@ -1968,6 +1968,7 @@ esac
                 protocol_version: crate::ui::factory::PROTOCOL_VERSION,
                 capabilities: crate::ui::factory::local_gui_capabilities(),
                 pane_bootstrap: vec![],
+                supervisor_commands: Vec::new(),
             }).unwrap()).await.unwrap();
             let mut header = [0; crate::ui::factory::FRAME_HEADER_SIZE];
             stream.read_exact(&mut header).await.unwrap();

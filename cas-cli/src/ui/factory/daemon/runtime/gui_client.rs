@@ -91,6 +91,7 @@ impl FactoryDaemon {
                         protocol_version: crate::ui::factory::protocol::PROTOCOL_VERSION,
                         capabilities: crate::ui::factory::protocol::local_gui_capabilities(),
                         pane_bootstrap: Vec::new(),
+                        supervisor_commands: self.supervisor_command_entries(),
                     };
 
                     let frame = match encode_frame(&welcome) {
@@ -434,6 +435,7 @@ impl FactoryDaemon {
                     protocol_version: crate::ui::factory::protocol::PROTOCOL_VERSION,
                     capabilities: crate::ui::factory::protocol::local_gui_capabilities(),
                     pane_bootstrap: Vec::new(),
+                    supervisor_commands: self.supervisor_command_entries(),
                 };
                 if let Some(frame) = encode_frame(&welcome) {
                     if let Some(client) = self.gui_clients.get_mut(&client_id) {

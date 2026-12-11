@@ -629,6 +629,7 @@ mod tests {
                         protocol_version: crate::ui::factory::PROTOCOL_VERSION,
                         capabilities: crate::ui::factory::local_gui_capabilities(),
                         pane_bootstrap: vec![],
+                        supervisor_commands: Vec::new(),
                     })
                     .unwrap(),
                 )

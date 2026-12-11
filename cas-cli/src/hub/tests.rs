@@ -84,6 +84,8 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
     for dir in [&claude, &codex, &home.join(".codex")] {
         std::fs::create_dir_all(dir).unwrap();
     }
+    std::fs::create_dir_all(home.join(".grok")).unwrap();
+    std::fs::write(home.join(".grok/.cas-grok-usage.json"), r#"{"observed_at":"2026-01-01T00:00:00Z","windows":[{"name":"weekly","used_percent":12.5,"reset_at":"2099-01-01T00:00:00Z"}]}"#).unwrap();
     std::fs::write(claude.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"claude@example.test"}}"#).unwrap();
     std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"default-claude@example.test"}}"#).unwrap();
     let project = home.join("project");
@@ -178,7 +180,53 @@ async fn conversation_catalog_uses_recorded_accounts_and_session_read_scope_cas_
             assert_eq!(row["machine_online"], true);
             if email.is_none() { assert!(row.get("account_email").is_none(), "{name}: unknown email is omitted"); }
         }
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+        for (name, key) in [("default-claude", Some("claude:main")), ("default-codex", Some("codex:main")), ("grok", Some("grok:default")), ("claude", None), ("legacy", None), ("opencode", None)] {
+            assert_eq!(row(name)["account"].as_str(), key, "{name}");
+        }
+        assert_eq!(row("default-claude")["usage"]["source"], "Claude Code statusline snapshot");
+        assert_eq!(row("default-codex")["usage"]["source"], "Codex session snapshot");
+        assert_eq!(row("grok")["usage"], serde_json::json!({"source":"Grok's usage panel","read_at":"2026-01-01T00:00:00Z",
+            "windows":[{"name":"weekly","used_percent":12.5,"resets_at":"2099-01-01T00:00:00Z"}]}));
+        assert!(row("opencode").get("usage").is_none() && row("legacy").get("usage").is_none());
     }
+
+    // With the home gateway on, Claude and Codex usage is the gateway's reading of each login,
+    // from one dashboard read shared by every session, not a read per session.
+    use std::io::{Read, Write};
+    use std::os::unix::fs::PermissionsExt;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let dashboard = format!("http://{}", listener.local_addr().unwrap());
+    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = reads.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = [0u8; 2048];
+            let read = stream.read(&mut request).unwrap_or(0);
+            let line = String::from_utf8_lossy(&request[..read]).lines().next().unwrap_or_default().to_string();
+            let body = if line.starts_with("GET /v0/management/auth-files ") {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                serde_json::json!({"files": [{"provider": "claude", "email": "default-claude@example.test", "quota": {
+                    "observed_at": "2026-12-10T12:00:00Z", "signals": {
+                        "Anthropic-Ratelimit-Unified-5h-Utilization": "0.25", "Anthropic-Ratelimit-Unified-5h-Reset": "4102444800"}}}]})
+            } else {
+                serde_json::json!({"items": []})
+            }.to_string();
+            let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    let key = home.join("admin.key");
+    std::fs::write(&key, "admin-key\n").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::create_dir_all(home.join(".cas")).unwrap();
+    std::fs::write(home.join(".cas/config.toml"), format!("[factory.gateway]\ndashboard = \"{dashboard}\"\ndashboard_key_file = \"{}\"\n", key.display())).unwrap();
+    let on_gateway: std::collections::HashMap<_, _> = LocalSessionReadModel::default().project(&sessions).into_iter()
+        .map(|row| (row.name, serde_json::to_value(row.usage).unwrap())).collect();
+    assert_eq!(on_gateway["default-claude"], serde_json::json!({"source":"Home gateway","read_at":"2026-12-10T12:00:00Z",
+        "windows":[{"name":"5h","used_percent":25.0,"resets_at":"2100-01-01T00:00:00Z"}]}));
+    assert_eq!(on_gateway["default-codex"], serde_json::json!({"source":"Home gateway","windows":[],"reason":"Not on the home gateway: no usage reading."}));
+    assert_eq!(on_gateway["grok"]["source"], "Grok's usage panel", "Grok has no gateway");
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1, "one dashboard read for every session");
 }
 
 /// cas-5e53: an already-open SSE grant must end after another auth-store
@@ -348,6 +396,71 @@ async fn launch_timing_report_needs_the_launch_scope_and_a_bounded_body() {
     }
     assert_eq!(status(Some(reader.credential.as_str()), report("swift-fox-3", 1, 2)).await.status(), StatusCode::UNAUTHORIZED, "a read-only pairing launched nothing");
     assert_eq!(status(None, report("swift-fox-3", 1, 2)).await.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// cas-3786: Commander's model picker reads the session's own harness list with
+/// pane:read, and a source that stops reading keeps the earlier list.
+#[tokio::test]
+async fn session_models_route_serves_pane_read_and_keeps_the_last_list_cas_3786() {
+    use chrono::Utc;
+    use p256::ecdsa::SigningKey;
+    use p256::elliptic_curve::rand_core::OsRng;
+    let env = crate::test_support::TestEnvGuard::temp_home();
+    let cache = env.home().join(".codex/models_cache.json");
+    std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+    std::fs::write(&cache, serde_json::json!({"models":[{"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","visibility":"list",
+        "supported_reasoning_levels":[{"effort":"high"},{"effort":"low"}],"service_tiers":[{"id":"priority","name":"Fast"}]}]}).to_string()).unwrap();
+    let mut row = fixture_session("lead");
+    row.harness = Some("codex".into());
+    row.model = Some("gpt-6.2-sol".into());
+    row.effort = Some("high".into());
+    let temp = private_tempdir();
+    let auth = AuthStore::open(temp.path().join("hub"), "machine-test").unwrap();
+    let signing = SigningKey::random(&mut OsRng);
+    let pair = |scopes: std::collections::BTreeSet<Scope>| {
+        let invitation = auth.mint_pairing("https://controller.example", scopes.clone(), Utc::now()).unwrap();
+        let mut exchange = PairingExchange::test_fixture(invitation.token, "machine-test", "https://controller.example", scopes);
+        exchange.public_key_jwk = public_jwk(&signing);
+        auth.exchange_pairing(exchange, Utc::now()).unwrap()
+    };
+    let reader = pair(Scope::default_read_only());
+    let blind = pair([Scope::MachineRead, Scope::SessionRead].into_iter().collect());
+    let events = MachineEventBus::new(16);
+    let app = router(HubState::new(
+        SessionCatalog::new(RecordingReadModel::with_sessions(vec![row])),
+        Arc::new(PreAuthAuthorizer), MachineIdentity { id: "machine-test".into() },
+        DaemonConnector::new(SessionMultiplexer::new(8), events.clone()), events,
+    ).with_auth(auth));
+    let get = |path: &str, credential: &str| {
+        let request = Request::get(path)
+            .header("origin", "https://controller.example")
+            .header("authorization", format!("DPoP {credential}"))
+            .header("dpop", sign_dpop(&signing, credential, "GET", path, Utc::now(), &uuid::Uuid::new_v4().to_string()))
+            .body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 65536).await.unwrap();
+            (status, serde_json::from_slice::<serde_json::Value>(&body).unwrap_or_default())
+        }
+    };
+
+    let path = "/v1/sessions/lead/models";
+    let (status, first) = get(path, &reader.credential).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((first["harness"].as_str(), first["pick_scope"].as_str(), first["stale"].as_bool()), (Some("codex"), Some("session"), Some(false)));
+    assert_eq!(first["current"], serde_json::json!({"model":"gpt-6.2-sol","effort":"high"}));
+    assert_eq!(first["groups"], serde_json::json!([{"models":[{"id":"gpt-6.2-sol","label":"GPT-6.2-Sol","efforts":["low","high"],
+        "speeds":[{"id":"standard","label":"Standard"},{"id":"priority","label":"Fast"}]}]}]));
+
+    std::fs::write(&cache, "{not json").unwrap();
+    let (status, kept) = get(path, &reader.credential).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((kept["stale"].as_bool(), &kept["groups"], &kept["read_at"]), (Some(true), &first["groups"], &first["read_at"]));
+
+    assert_eq!(get(path, &blind.credential).await.0, StatusCode::UNAUTHORIZED, "the list needs pane:read");
+    assert_eq!(get("/v1/sessions/nope/models", &reader.credential).await.0, StatusCode::NOT_FOUND);
 }
 
 /// cas-4634: the account challenge is issued to an authenticated device,
@@ -1889,6 +2002,7 @@ async fn h1_real_daemon_connector_transforms_welcome_preserves_output_and_one_up
             scrollback_start_row: 17,
             scrollback_end_row: 817,
         }],
+        supervisor_commands: Vec::new(),
     };
     let output = DaemonMessage::Output {
         pane_id: "worker-1".into(),
@@ -2547,6 +2661,7 @@ async fn h2_ws_04_cli_revocation_disconnects_a_running_hub_socket() {
             protocol_version: PROTOCOL_VERSION,
             capabilities: daemon_capabilities(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
         socket
             .send(WsMessage::Binary(serde_json::to_vec(&welcome).unwrap()))

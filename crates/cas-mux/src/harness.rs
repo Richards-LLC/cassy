@@ -47,6 +47,19 @@ impl FromStr for SupervisorCli {
     }
 }
 
+impl SupervisorCli {
+    /// What an operator calls the harness; `backend().name()` is its lowercase internal id.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Grok => "Grok",
+            Self::OpenCode => "OpenCode",
+            Self::Agy => "Antigravity",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessCapabilities {
     /// Optional feature support without launch context stays unknown. These

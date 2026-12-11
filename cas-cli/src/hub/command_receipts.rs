@@ -80,14 +80,7 @@ pub(super) async fn read<R: SessionReadModel>(
     let outcome = tokio::task::spawn_blocking(move || retained(&name, &device, &reference)).await;
     let response = match outcome {
         Ok(Ok(Retained::Found(receipt))) => {
-            let outcome = match receipt.phase {
-                Phase::Queued => "queued",
-                Phase::Submitted => "submitted",
-                Phase::Observed => "observed",
-                Phase::Refused => "denied",
-                Phase::Unconfirmed => "unconfirmed",
-                Phase::Cancelled => "cancelled",
-            };
+            let outcome = receipt.phase.audit_outcome();
             let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase, "source": "retained"}).to_string();
             if let Err(error) = auth.audit_operation(&context, outcome, "supervisor_command_receipt", Scope::PaneRead, &session, Some(detail), chrono::Utc::now()) {
                 return with_cors(internal_error(error), &headers);

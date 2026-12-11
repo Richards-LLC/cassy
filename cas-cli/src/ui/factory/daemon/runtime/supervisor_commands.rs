@@ -5,15 +5,16 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
-use crate::ui::factory::supervisor_commands::{ShellInput, SupervisorCommandRequest as Request};
+use crate::ui::factory::model_catalog::{ModelOption, model_list};
+use crate::ui::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
 use crate::ui::factory::daemon::FactoryDaemon;
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
+mod reload_menu;
+use reload_menu::{End, Menu, Move, Seen, Stage};
 
 type Owner = (String, String);
 /// Reload admission either answered the caller or found an idle prompt to type into.
 enum ReloadAdmission { Answered(DaemonMessage), TypeNow(u32) }
-/// What a Codex reload costs; Commander shows it before the operator confirms.
-pub(crate) const CODEX_RELOAD_CONSEQUENCE: &str = "Codex reloads Cassy by restarting its supervisor on the installed build, with a fresh context; workers keep running.";
 /// Receipts held at once. Only a burst inside the replay window can reach it.
 const RECEIPT_CAP: usize = 256;
 /// A finished receipt answers replays of its reference for this long after its
@@ -34,6 +35,8 @@ pub(crate) struct CommandState {
     badge_polled: Option<Instant>,
     /// Reload Cassy without a click once an install leaves the supervisor behind (cas-cc14).
     auto_reload: AutoReload,
+    /// The supervisor's Cassy PID, read off-loop right before a queued reload types its command.
+    reload_pid: Option<tokio::task::JoinHandle<Option<u32>>>,
 }
 /// How often the daemon asks whether its supervisor's Cassy MCP still runs an older build than the installed one.
 const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
@@ -103,6 +106,10 @@ struct Record {
     birth: Birth,
     /// A `!` line, kept in memory only to find its own output in the transcript.
     shell: Option<ShellInput>,
+    /// Reload Cassy's walk through Grok's or agy's MCP panel.
+    menu: Option<Menu>,
+    /// The harness's own reload did not start a new Cassy: the supervisor restarts once its prompt is quiet.
+    reload_restart: bool,
 }
 
 /// A daemon process: same-PID reexec keeps both fields; a new launch under a
@@ -136,11 +143,15 @@ pub(crate) struct SavedRecord {
     before_command: String,
     reload_before: Option<u32>,
     pub(crate) birth: Birth,
+    /// A panel walk was in flight, so a restarted daemon closes the panel if it is still up.
+    #[serde(default)]
+    panel: bool,
 }
 impl Record {
     fn saved(&self) -> anyhow::Result<serde_json::Value> {
         Ok(serde_json::to_value(SavedRecord { receipt: self.receipt.clone(), at: self.at,
-            before: self.before.clone(), before_command: self.before_command.clone(), reload_before: self.reload_before, birth: self.birth })?)
+            before: self.before.clone(), before_command: self.before_command.clone(), reload_before: self.reload_before, birth: self.birth,
+            panel: self.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying) })?)
     }
 }
 
@@ -194,6 +205,12 @@ fn reload_observation(root: &std::path::Path, session: &str, supervisor: &str, b
 }
 
 impl FactoryDaemon {
+    /// The command list every Welcome frame carries for this session's supervisor.
+    pub(super) fn supervisor_command_entries(&self) -> Vec<SupervisorCommandEntry> {
+        let harness = self.app.mux.supervisor().map_or_else(|| self.app.harness_for(self.app.supervisor_name()), |pane| pane.harness());
+        Command::entries(harness)
+    }
+
     fn restore_supervisor_commands(&mut self) -> anyhow::Result<()> {
         if self.supervisor_commands.restored { return Ok(()); }
         let rows = durable::load(self.app.cas_dir(), &self.session_name, self.app.supervisor_name())?;
@@ -216,11 +233,12 @@ impl FactoryDaemon {
                 saved.receipt.detail = "The daemon restarted after command submission; execution is uncertain. Do not resend automatically.".into();
             }
             let elapsed = (Utc::now() - saved.at).to_std().unwrap_or_default();
+            let panel = saved.panel && saved.receipt.command == Command::ReloadCassy;
             let owner = (saved.receipt.device_id.clone(), saved.receipt.client_ref.clone());
             self.supervisor_commands.records.insert(owner, Record { receipt: saved.receipt,
                 started: Instant::now().checked_sub(elapsed).unwrap_or_else(Instant::now), at: saved.at,
                 before: saved.before, before_command: saved.before_command, reload_before: saved.reload_before, birth: saved.birth,
-                write: Box::new(|| None), hook: None, last_key: None, output_from: 0, shell: None });
+                write: Box::new(|| None), hook: None, last_key: None, output_from: 0, shell: None, menu: panel.then(Menu::restored), reload_restart: false });
         }
         self.persist_supervisor_commands()?;
         self.supervisor_commands.restored = true;
@@ -346,10 +364,12 @@ impl FactoryDaemon {
                 self.pane_buffers.remove(&name);
                 self.forget_probe_pane(&name);
                 for record in self.supervisor_commands.records.values_mut() {
-                    // A Codex reload is this restart; the replacement's MCP process proves it.
-                    if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Submitted { continue; }
+                    // A Codex reload is this restart; the replacement's MCP process proves it. A panel walk belonged to the pane that is gone.
+                    if record.receipt.command == Command::ReloadCassy && record.receipt.phase == Phase::Submitted && record.menu.is_none() { continue; }
+                    record.menu = None;
                     if matches!(record.receipt.phase, Phase::Queued | Phase::Submitted) || record.receipt.interactive {
-                        let queued = record.receipt.phase == Phase::Queued;
+                        let queued = record.receipt.phase == Phase::Queued && !record.reload_restart;
+                        record.reload_restart = false;
                         record.receipt.phase = if queued { Phase::Refused } else { Phase::Unconfirmed };
                         record.receipt.interactive = false;
                         record.receipt.detail = if queued { "Command not sent: the supervisor restarted before it could be typed." }
@@ -389,74 +409,145 @@ fn idle_prompt(text: &str) -> bool {
     command_prompt(text, false)
 }
 
+/// A harness is mid-turn: its interrupt hint, or a spinner line with its ellipsis.
+fn turn_running(text: &str) -> bool {
+    text.to_lowercase().contains("esc to interrupt") || text.lines().any(|line| {
+        let line = line.trim_start();
+        line.starts_with(['✢', '✻', '✽', '✶', '✳', '✣', '·', '*']) && (line.contains('…') || line.contains("..."))
+    })
+}
+
+/// A native picker is up only when its own screen says so: Rewind names itself on a screen that
+/// did not have the word, and Usage shows Grok's panel tabs. A running turn, a typed draft and a
+/// history line echoing `/rewind` are never a picker, so none of them is sent a key.
+fn picker_open(command: Command, baseline: &str, screen: &str) -> bool {
+    let names_rewind = |text: &str| text.lines().any(|line| {
+        let line = line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()).to_lowercase();
+        line.contains("rewind") && !line.starts_with(['❯', '›', '>', '/'])
+    });
+    !turn_running(screen) && match command {
+        Command::Rewind => names_rewind(screen) && !names_rewind(baseline),
+        Command::Usage => screen.to_lowercase().contains("usage limit"),
+        _ => false,
+    }
+}
+
 fn command_prompt(text: &str, native_idle: bool) -> bool {
     let lower = text.to_lowercase();
-    (native_idle || !lower.contains("esc to interrupt")) && !lower.contains("select model")
+    // Grok leaves "Compacting conversation…" in its history; its completion line follows it.
+    let compacting = lower.rfind("compacting conversation").is_some_and(|at| lower.rfind("compaction completed in").is_none_or(|done| done < at));
+    (native_idle || !turn_running(text)) && !lower.contains("select model")
         && !lower.contains("select a model") && !lower.contains("select effort")
-        && !lower.contains("compacting conversation") && !lower.contains("esc to cancel")
-        && (native_idle || !text.lines().any(|line| {
-            let line = line.trim_start();
-            line.starts_with(['✢', '✻', '✽', '✶', '✳', '✣', '·', '*'])
-                && (line.contains('…') || line.contains("..."))
-        }))
+        && !compacting && !lower.contains("esc to cancel")
         && text.lines().rev().take(12).any(|line| {
             let line = line.trim();
-            matches!(line, "❯" | "›") || line.starts_with("❯ Try \"")
+            // Grok draws its prompt inside a box.
+            matches!(line, "❯" | "›" | ">") || line.starts_with("❯ Try \"")
                 || line == "› Ask Codex to do anything"
+                || line.trim_matches(|ch: char| ch == '│' || ch.is_whitespace()) == "❯"
         })
 }
 
-/// Claude's Usage tab varies with account/quota state. Recognize either the
-/// quota sections or the session-cost table, using several native fields and
-/// whole heading lines rather than requiring one account-dependent label.
-fn claude_usage_view(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    let heading = |label: &str| lower.lines().any(|line| line.trim() == label);
-    let field = |label: &str| lower.lines().any(|line| line.trim_start().starts_with(label));
-    let quotas = heading("current session") && (field("current week") || field("resets "));
-    let costs = (heading("session") || heading("current session"))
-        && field("total cost:") && field("total duration (") && field("usage by model:");
-    !idle_prompt(text) && (quotas || costs)
-}
-
-/// `output` is what the pane emitted since the command was typed. A repeat
-/// Codex /status can leave the screen unchanged while its old copy scrolls
-/// away, so a marker it printed again is fresh even when the screen had it.
+/// `output` is what the pane emitted since the command was typed. A repeat command can leave the
+/// screen unchanged while its old reply scrolls away, so a marker printed again is fresh even
+/// when the screen already had it.
 fn native_observation(command: Command, before: &str, current: &str, output: &str) -> Option<(String, bool)> {
     if before == current && output.is_empty() { return None; }
     let lower = current.to_lowercase();
     let output = output.to_lowercase();
     let fresh = |marker: &str| lower.contains(marker) && (!before.to_lowercase().contains(marker) || output.contains(marker));
     match command {
-        Command::Compact if fresh("compacted (ctrl+o") || fresh("context compacted ·") =>
+        Command::Compact if ["compacted (ctrl+o", "context compacted ·", "compaction completed in", "conversation compacted"].into_iter().any(fresh) =>
             Some(("Context compaction confirmed by the supervisor's harness.".into(), false)),
         Command::Clear if lower.contains("openai codex") && idle_prompt(current)
             && (fresh("tip: use the desktop app") || fresh("to get started, describe a task")) =>
                 Some(("Codex returned to its fresh native welcome prompt after Clear.".into(), false)),
-        Command::Model if fresh("select model") || fresh("select a model")
-            || fresh("select reasoning effort") || fresh("select reasoning level") => Some(("Model chooser opened in the supervisor's harness.".into(), true)),
-        Command::Model if codex_model_selection(before, current).is_some() || fresh("set model to") || fresh("model changed to") => Some(("The harness confirmed a model selection.".into(), false)),
-        Command::Usage if claude_usage_view(current) && !claude_usage_view(before)
-            || command == Command::Usage && fresh("context window") && lower.contains("model:") =>
-                Some(("Usage displayed by the supervisor's harness.".into(), !idle_prompt(current))),
+        Command::Clear if (fresh("use /dashboard to switch between sessions") || fresh("antigravity cli")) && idle_prompt(current) =>
+            Some(("The harness started a fresh conversation after Clear.".into(), false)),
+        Command::Rewind if current != before && picker_open(command, before, current) =>
+            Some(("The harness opened its rewind picker. Choose a message in the pane, or close the picker here.".into(), true)),
         _ => None,
     }
 }
 
 /// Codex's native info cell, emitted after the model selection succeeds.
-/// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs.
+/// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs; the argument form
+/// prints `for this session only` and, on the priority tier, a trailing `fast`.
 fn codex_model_selection(before: &str, current: &str) -> Option<(String, Option<String>)> {
     current.lines().filter(|line| !before.lines().any(|old| old == *line)).find_map(|line| {
         let line = line.trim().strip_prefix("• ")?;
         let selected = line.strip_prefix("Model changed to ")?;
-        let selected = selected.strip_suffix(" for this conversation").unwrap_or(selected);
-        let mut words = selected.split_whitespace();
+        let selected = selected.strip_suffix(" for this session only").or_else(|| selected.strip_suffix(" for this conversation")).unwrap_or(selected);
+        let mut words = selected.split_whitespace().peekable();
         let model = words.next()?;
         if !model.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '/' | ':')) { return None; }
-        let effort = words.next().filter(|level| matches!(*level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"));
+        let effort = words.next_if(|level| matches!(*level, "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"));
+        let _ = words.next_if_eq(&"fast");
         if words.next().is_some() { return None; }
         Some((model.to_owned(), effort.map(str::to_owned)))
     })
+}
+
+/// What a harness said to a typed model line. `output` is what the pane emitted since it was
+/// typed: a repeated pick leaves the screen unchanged, so a line printed again is fresh.
+fn model_outcome(cli: cas_mux::SupervisorCli, before: &str, current: &str, output: &str) -> Option<(Phase, String)> {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    let (confirmed, refused): (&[&str], &[&str]) = match cli {
+        Claude => (&["set model to ", "set effort level to "], &["model not changed"]),
+        Codex => (&["• model changed to "], &["■ "]),
+        Grok => (&["switched to "], &["unknown model:", "unknown effort level"]),
+        Agy => (&["model set to ", "effort set to "], &["invalid model \"", "invalid effort \""]),
+        _ => return None,
+    };
+    let (before, lower, output) = (before.to_lowercase(), current.to_lowercase(), output.to_lowercase());
+    let fresh = |marker: &str| lower.contains(marker) && (!before.contains(marker) || output.contains(marker));
+    let (phase, marker) = refused.iter().copied().find(|marker| fresh(marker)).map(|marker| (Phase::Rejected, marker))
+        .or_else(|| confirmed.iter().copied().find(|marker| fresh(marker)).map(|marker| (Phase::Observed, marker)))?;
+    let line = current.lines().rev().find(|line| line.to_lowercase().contains(marker))?;
+    let line = line.trim_matches(|ch: char| ch.is_whitespace() || matches!(ch, '⎿' | '•' | '■' | '✓'));
+    Some((phase, super::work_events::redact(line).chars().take(240).collect()))
+}
+
+/// The one line a Model pick types. The id, effort and speed are checked against the served
+/// list and the list's own id is typed, so no caller text reaches the pane.
+fn model_line(cli: cas_mux::SupervisorCli, pick: &ModelPick, models: &[ModelOption]) -> Result<String, String> {
+    use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+    let effort = pick.effort.map(ModelEffort::as_str);
+    let speed = pick.speed.map(ModelSpeed::as_str);
+    let name = cli.display_name();
+    if !matches!(cli, Claude | Codex | Grok | Agy) { return Err(format!("A model change is not available for {name}.")); }
+    if models.is_empty() { return Err(format!("The {name} model list could not be read, so nothing was typed.")); }
+    if speed.is_some() && cli != Codex { return Err(format!("A speed applies only to Codex, not {name}.")); }
+    let listed = |id: &str| models.iter()
+        .find(|model| model.id == id && model.id.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | ':' | '/' | '[' | ']')))
+        .ok_or_else(|| format!("{:?} is not in the {name} model list.", id.chars().take(64).collect::<String>()));
+    if cli == Claude {
+        return match (pick.id.as_deref(), effort) {
+            (Some(id), None) => Ok(format!("/model {}", listed(id)?.id)),
+            (None, Some(effort)) if models.iter().any(|model| model.efforts.iter().any(|listed| listed == effort)) => Ok(format!("/effort {effort}")),
+            (None, Some(effort)) => Err(format!("No {name} model lists the {effort} effort.")),
+            _ => Err("A Claude change is a model or an effort, one at a time.".into()),
+        };
+    }
+    let model = listed(pick.id.as_deref().ok_or_else(|| format!("A {name} change needs the model."))?)?;
+    if let Some(effort) = effort && !model.efforts.iter().any(|listed| listed == effort) {
+        return Err(format!("{} does not list the {effort} effort.", model.id));
+    }
+    match (cli, effort) {
+        (Codex, _) => {
+            let mut line = format!("/model {}", model.id);
+            if let Some(effort) = effort { line.push_str(&format!(" --reasoning={effort}")); }
+            if let Some(speed) = speed {
+                if !model.speeds.iter().any(|listed| listed.id == speed) { return Err(format!("{} does not list the {speed} speed.", model.id)); }
+                line.push_str(&format!(" --speed={speed}"));
+            }
+            Ok(line)
+        }
+        (Grok, Some(effort)) => Ok(format!("/model {} {effort}", model.id)),
+        (Agy, Some(effort)) => Ok(format!("/model {}-{effort}", model.id)),
+        (Agy, None) if !model.efforts.is_empty() => Err(format!("{} needs an effort: {}.", model.id, model.efforts.join(", "))),
+        _ => Ok(format!("/model {}", model.id)),
+    }
 }
 
 fn record_supervisor_model(root: &std::path::Path, session: &str, supervisor: &str, model: &str, effort: Option<&str>) {
@@ -650,6 +741,37 @@ fn shell_output(rows: &[serde_json::Value], after: DateTime<Utc>, input: &str) -
     None
 }
 
+fn shell_detail(output: &str, turn_follows: bool) -> String {
+    let said = if output.is_empty() { "The harness ran the shell command; it printed nothing." } else { "The harness ran the shell command. Its output is below." };
+    if turn_follows { format!("{said} Claude then takes a model turn on it.") } else { said.to_owned() }
+}
+
+/// Codex, Grok and agy print a `!` line's output into their history, each in its own frame:
+/// `• You ran cmd` then `└ out`, `┃  $  cmd` then `┃  out`, `● ! cmd` then `⎿  out`.
+fn shell_screen_output(cli: cas_mux::SupervisorCli, screen: &str, input: &str) -> Option<String> {
+    use cas_mux::SupervisorCli::{Agy, Codex, Grok};
+    let squash = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let typed = squash(input);
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines.iter().rposition(|line| {
+        let line = squash(line.trim_start_matches(['┃', ' ']));
+        match cli {
+            Codex => line.strip_prefix("• You ran ").is_some_and(|ran| ran == typed),
+            Grok => line.strip_prefix("$ ").is_some_and(|ran| ran == typed),
+            Agy => line.strip_prefix("● ! ").is_some_and(|ran| ran == typed),
+            _ => false,
+        }
+    })?;
+    let mut output = Vec::new();
+    for line in &lines[at + 1..] {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with(['─', '╭', '╰', '│']) || line.starts_with("Worked for") { break; }
+        let line = line.trim_start_matches(['┃', '└', '⎿']).trim();
+        if !(line.is_empty() && output.is_empty()) { output.push(line.to_owned()); }
+    }
+    Some(output.join("\n").trim_end().to_owned())
+}
+
 /// The hook is an independent source: SessionStart(source=compact|clear) says
 /// the harness has created that context. Never infer it from command echo.
 fn hook_observation(cas_dir: &std::path::Path, session: &str, supervisor: &str, command: Command, after: DateTime<Utc>) -> Option<String> {
@@ -757,45 +879,62 @@ impl FactoryDaemon {
             .and_then(|job| futures_util::FutureExt::now_or_never(job)).and_then(Result::ok).flatten();
         let Some(pane) = self.app.mux.supervisor() else { return };
         let command = self.supervisor_commands.records[&owner].receipt.command;
-        let restart = command == Command::ReloadCassy && pane.harness() == cas_mux::SupervisorCli::Codex;
+        let rerun = self.supervisor_commands.records[&owner].reload_restart;
+        let reload = command == Command::ReloadCassy;
+        let restart = reload && (pane.harness() == cas_mux::SupervisorCli::Codex || rerun);
+        let walks = reload && !restart && matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy);
         let text = command.mapping(pane.harness());
         if text.is_none() && !restart { return; }
         if idle != Some(true) || pane.has_exited() || !pane.ready_for_injection()
-            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), true) { return; }
+            || pane.is_composer_dirty() || self.app.mux.pane_inject_busy(pane.id()) || !command_prompt(&screen(pane), true) {
+            if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
+            return;
+        }
+        if walks && let Err(error) = self.app.mux.preflight_supervisor_restart(self.app.worker_names()) {
+            self.refuse_queued(&owner, format!("Reload Cassy was not sent: the supervisor could not be restarted if its own reload fails ({error}). Nothing was typed."));
+            return;
+        }
+        if reload && !restart {
+            match self.supervisor_commands.reload_pid.take() {
+                None => {
+                    let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+                    self.supervisor_commands.reload_pid = Some(tokio::task::spawn_blocking(move || registered_cassy_server(&root, &session, &supervisor).map(|server| server.pid)));
+                    return;
+                }
+                Some(job) if !job.is_finished() => { self.supervisor_commands.reload_pid = Some(job); return; }
+                Some(job) => match futures_util::FutureExt::now_or_never(job).and_then(Result::ok).flatten() {
+                    Some(pid) => self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned").reload_before = Some(pid),
+                    None => {
+                        self.refuse_queued(&owner, "Reload Cassy was not sent: the supervisor's live Cassy MCP PID is unavailable. Nothing was typed.".into());
+                        return;
+                    }
+                },
+            }
+        }
         let before = screen(pane);
         let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
         // Commit the one-way claim before writing any bytes. Failure to acquire
-        // the store leaves the queue untouched for the next pass.
-        let record = &self.supervisor_commands.records[&owner];
-        let mut claimed = record.saved().expect("serializable command receipt");
-        claimed["receipt"]["phase"] = serde_json::json!(Phase::Submitted);
-        claimed["at"] = serde_json::json!(Utc::now());
-        match durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &claimed, durable::Write::Claim) {
-            Ok(true) => {},
-            Ok(false) => {
-                let record = self.supervisor_commands.records.get_mut(&owner).unwrap();
-                record.receipt.phase = Phase::Unconfirmed;
-                record.receipt.detail = "Command was already claimed; execution is uncertain. Do not resend automatically.".into();
-                return;
-            },
-            Err(error) => { tracing::warn!(%error, "command claim deferred"); return; },
+        // the store leaves the queue untouched for the next pass. A restart that
+        // follows a walk was claimed when its slash command was typed.
+        if !rerun {
+            let record = &self.supervisor_commands.records[&owner];
+            let mut claimed = record.saved().expect("serializable command receipt");
+            claimed["receipt"]["phase"] = serde_json::json!(Phase::Submitted);
+            claimed["at"] = serde_json::json!(Utc::now());
+            match durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &claimed, durable::Write::Claim) {
+                Ok(true) => {},
+                Ok(false) => {
+                    let record = self.supervisor_commands.records.get_mut(&owner).unwrap();
+                    record.receipt.phase = Phase::Unconfirmed;
+                    record.receipt.detail = "Command was already claimed; execution is uncertain. Do not resend automatically.".into();
+                    return;
+                },
+                Err(error) => { tracing::warn!(%error, "command claim deferred"); return; },
+            }
         }
         if restart {
-            let restarted = self.begin_supervisor_restart("Commander Reload Cassy");
-            let record = self.supervisor_commands.records.get_mut(&owner).expect("queued command remains owned");
-            record.at = Utc::now(); record.started = Instant::now();
-            match restarted {
-                Ok(true) => {
-                    record.receipt.phase = Phase::Submitted;
-                    record.receipt.detail = "Restarting the Codex supervisor on the installed build; workers keep running.".into();
-                }
-                Ok(false) => {
-                    record.receipt.phase = Phase::Refused;
-                    record.receipt.detail = "Reload Cassy was not sent: the supervisor has ended.".into();
-                }
-                Err(detail) => { record.receipt.phase = Phase::Refused; record.receipt.detail = detail; }
-            }
-            if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+            self.restart_to_reload(&owner, if rerun { "The harness's own reload did not start a new Cassy process. Restarting the supervisor on the installed build; workers keep running." }
+                else { "Restarting the Codex supervisor on the installed build; workers keep running." });
             return;
         }
         let Some(text) = text else { return };
@@ -809,6 +948,8 @@ impl FactoryDaemon {
                 record.write = Box::new(move || write.result());
                 record.receipt.phase = Phase::Submitted;
                 record.receipt.detail = "Command submitted; harness execution is not confirmed yet.".into();
+                record.menu = walks.then(|| Menu::new(pane));
+                if walks { pane.hold_for_panel_walk(true); }
             }
             Err(error) => {
                 record.receipt.phase = Phase::Unconfirmed;
@@ -816,6 +957,130 @@ impl FactoryDaemon {
             }
         }
         if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// Reload Cassy by replacing the supervisor's pane; the replacement's MCP process proves it.
+    fn restart_to_reload(&mut self, owner: &Owner, detail: &str) {
+        let restarted = self.begin_supervisor_restart("Commander Reload Cassy");
+        let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
+        record.at = Utc::now(); record.started = Instant::now(); record.menu = None; record.reload_restart = false;
+        match restarted {
+            Ok(true) => { record.receipt.phase = Phase::Submitted; record.receipt.detail = detail.to_owned(); }
+            Ok(false) => {
+                record.receipt.phase = Phase::Refused;
+                record.receipt.detail = "Reload Cassy was not sent: the supervisor has ended.".into();
+            }
+            Err(detail) => { record.receipt.phase = Phase::Refused; record.receipt.detail = detail; }
+        }
+        if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// A queued command that cannot be typed ends here, with nothing typed.
+    fn refuse_queued(&mut self, owner: &Owner, detail: String) {
+        let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
+        record.receipt.phase = Phase::Refused; record.receipt.detail = detail; record.menu = None;
+        record.at = Utc::now(); record.started = Instant::now();
+        if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// The harness's own reload did not start a new Cassy: the supervisor restarts at the next quiet
+    /// moment any queued command waits for. The store keeps its submitted row, so a daemon restart
+    /// reads it as uncertain rather than typing again.
+    fn queue_reload_restart(&mut self, owner: &Owner) {
+        let Some(record) = self.supervisor_commands.records.get_mut(owner) else { return };
+        record.menu = None; record.reload_restart = true;
+        record.receipt.phase = Phase::Queued;
+        record.receipt.detail = "The harness's own reload did not start a new Cassy process. The supervisor restarts on the installed build once its prompt is empty and its turn has ended; nothing is closed before then, and workers keep running.".into();
+        record.at = Utc::now(); record.started = Instant::now();
+        self.supervisor_commands.readiness_polled = None;
+        if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+    }
+    /// Walk Grok's or agy's MCP panel for a submitted Reload Cassy, a key at a time. The walk owns
+    /// the pane only while `Menu::lost` says so; the moment it does not, it sends nothing more.
+    /// A panel that does not behave, or a restart the registry never shows, queues the supervisor
+    /// restart behind the same idle gate as any command and never kills at once.
+    pub(super) async fn advance_reload_menu(&mut self) {
+        enum Then { Wait, Save, Queue }
+        let walking = self.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying));
+        let Some(pane) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()) else {
+            for record in self.supervisor_commands.records.values_mut() { record.menu = None; }
+            return;
+        };
+        pane.hold_for_panel_walk(walking);
+        let Some(owner) = self.supervisor_commands.records.iter().find(|(_, record)| record.menu.is_some()).map(|(owner, _)| owner.clone()) else { return };
+        let text = screen(pane);
+        let seen = Seen { cli: pane.harness(), pane: (pane.id(), pane.spawned_at()), seq: pane.input_seq(),
+            inject_pending: self.app.mux.inject_pending(pane.id()), restarting: self.supervisor_commands.restart.is_some(), screen: &text };
+        let record = self.supervisor_commands.records.get_mut(&owner).expect("menu owner found");
+        let detached = record.receipt.phase != Phase::Submitted;
+        let menu = record.menu.as_mut().expect("menu owner found");
+        if menu.pane.is_none() { menu.pane = Some((seen.pane.0.to_owned(), seen.pane.1)); menu.seq = seen.seq; }
+        menu.opened |= reload_menu::panel_visible(seen.cli, &text);
+        if let Some(reason) = menu.lost(&seen) {
+            if !detached {
+                record.receipt.phase = Phase::Cancelled;
+                record.receipt.detail = format!("Reload Cassy stopped because {reason}. No further key was sent and nothing was restarted. Check the supervisor pane, then Reload Cassy again.");
+                record.at = Utc::now(); record.started = Instant::now();
+            }
+            record.menu = None;
+            if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
+            return;
+        }
+        let then = 'walk: {
+            if menu.stage == Stage::Verifying {
+                if detached { record.menu = None; break 'walk Then::Save; }
+                if let Some(job) = menu.check.take_if(|job| job.is_finished()) {
+                    break 'walk match futures_util::FutureExt::now_or_never(job).and_then(Result::ok) {
+                        Some(true) => { record.menu = None; Then::Wait }
+                        _ if menu.entered.elapsed() >= reload_menu::VERIFY_WAIT => Then::Queue,
+                        _ => Then::Wait,
+                    };
+                }
+                if menu.check.is_none() && menu.acted.elapsed() >= reload_menu::VERIFY_POLL {
+                    menu.acted = Instant::now();
+                    let (root, session, supervisor, before) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned(), record.reload_before);
+                    menu.check = Some(tokio::task::spawn_blocking(move || before.and_then(|pid| reload_observation(&root, &session, &supervisor, pid)).is_some_and(|(phase, _)| phase == Phase::Observed)));
+                }
+                break 'walk Then::Wait;
+            }
+            if menu.acted.elapsed() < reload_menu::KEY_PACE { break 'walk Then::Wait; }
+            if detached { menu.end = menu.end.or(Some(End::Detached)); }
+            let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
+            let step = if menu.stage != Stage::Closing && (detached || menu.started.elapsed() > reload_menu::MENU_DEADLINE) { Move::Fail }
+                else { reload_menu::next(seen.cli, menu.stage, &text, &output, menu.entered.elapsed(), menu.acted.elapsed()) };
+            match step {
+                Move::Wait => Then::Wait,
+                Move::Press(keys, stage) => {
+                    if let Err(error) = pane.deliver_panel_key(keys).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
+                    menu.stage = stage; menu.entered = Instant::now(); menu.acted = Instant::now();
+                    Then::Wait
+                }
+                Move::Again(keys) => {
+                    if let Err(error) = pane.deliver_panel_key(keys).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
+                    menu.acted = Instant::now();
+                    Then::Wait
+                }
+                Move::Fail if menu.stage != Stage::Closing => {
+                    menu.end = menu.end.or(Some(End::Restart));
+                    if reload_menu::panel_visible(seen.cli, &text) {
+                        if let Err(error) = pane.deliver_panel_key(reload_menu::ESC).await { tracing::warn!(%error, "Reload Cassy panel key not delivered"); }
+                    }
+                    menu.stage = Stage::Closing; menu.entered = Instant::now(); menu.acted = Instant::now();
+                    Then::Wait
+                }
+                Move::Done | Move::Fail => match (menu.end, step == Move::Done) {
+                    (None, true) => {
+                        menu.stage = Stage::Verifying; menu.entered = Instant::now();
+                        menu.acted = Instant::now().checked_sub(reload_menu::VERIFY_POLL).unwrap_or_else(Instant::now);
+                        Then::Save
+                    }
+                    (Some(End::Detached), _) => { record.menu = None; Then::Save }
+                    (Some(End::Restart), _) | (None, false) => Then::Queue,
+                },
+            }
+        };
+        match then {
+            Then::Wait => {}
+            Then::Save => if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); },
+            Then::Queue => self.queue_reload_restart(&owner),
+        }
     }
     /// The poll loop's silence clock, plus no bytes it has not yet sampled.
     fn output_settled(&self, pane: &cas_mux::Pane) -> bool {
@@ -860,7 +1125,7 @@ impl FactoryDaemon {
     fn record_command(&mut self, owner: Owner, command: Command, reload_before: Option<u32>, phase: Phase, detail: String) -> anyhow::Result<DaemonMessage> {
         let queued = phase == Phase::Queued;
         let receipt = Receipt { device_id: owner.0.clone(), client_ref: owner.1.clone(), command, phase, detail, output: String::new(), interactive: false };
-        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current(), shell: None };
+        let record = Record { receipt, started: Instant::now(), at: Utc::now(), before: String::new(), before_command: String::new(), write: Box::new(|| None), hook: None, last_key: None, output_from: 0, reload_before, birth: Birth::current(), shell: None, menu: None, reload_restart: false };
         anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &record.saved()?, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
         self.supervisor_commands.records.insert(owner.clone(), record);
         if queued {
@@ -871,17 +1136,17 @@ impl FactoryDaemon {
     }
     /// Reload Cassy (cas-8c4f). A live MCP process already on the installed
     /// build needs nothing. Otherwise the reload waits for a quiet moment,
-    /// never a running turn. Claude reconnects natively; Codex 0.166 has no
-    /// MCP reconnect (`/mcp [verbose | login <name>]`), so its supervisor
-    /// restarts on the installed build while workers keep running. The
-    /// MCP front cannot do it: it refuses any swap whose tool schemas changed
-    /// (front.rs `incompatibility`), which nearly every release does.
+    /// never a running turn. Claude reconnects natively; Grok and agy restart
+    /// Cassy from their own MCP panel; Codex 0.166 has no MCP reconnect
+    /// (`/mcp [verbose | login <name>]`), so its supervisor restarts on the
+    /// installed build while workers keep running, as does any other
+    /// supervisor whose panel did not start a new Cassy process. The MCP front
+    /// cannot do it: it refuses any swap whose tool schemas changed (front.rs
+    /// `incompatibility`), which nearly every release does.
     async fn admit_reload(&mut self, owner: Owner, confirmed: bool) -> anyhow::Result<ReloadAdmission> {
-        use cas_mux::SupervisorCli::{Claude, Codex};
+        use cas_mux::SupervisorCli::Claude;
         let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
-        anyhow::ensure!(matches!(cli, Claude | Codex),
-            "Reload Cassy is unavailable for {}. It requires Claude Code or Codex.", format!("{cli:?}").to_lowercase());
-        anyhow::ensure!(cli == Claude || confirmed, "{CODEX_RELOAD_CONSEQUENCE} Confirm to continue.");
+        anyhow::ensure!(cli == Claude || confirmed, "{} Confirm to continue.", Command::ReloadCassy.consequence(cli).unwrap_or_else(|| "This restarts the supervisor.".into()));
         let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
         let (server, installed) = tokio::task::spawn_blocking(move || {
             if cli == Claude { verify_claude_reload_version(&root, &session, &supervisor)?; }
@@ -905,6 +1170,17 @@ impl FactoryDaemon {
             "Waiting for a quiet moment: Cassy reloads when the supervisor's turn ends. Nothing has been sent yet.".into())
             .map(ReloadAdmission::Answered)
     }
+    /// Check a Model pick against the supervisor account's served list; an unreadable list types nothing.
+    async fn checked_model_line(&self, pick: ModelPick) -> anyhow::Result<String> {
+        let cli = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+        let (root, session, supervisor) = (self.app.cas_dir().to_path_buf(), self.session_name.clone(), self.app.supervisor_name().to_owned());
+        tokio::task::spawn_blocking(move || {
+            let account = registered_supervisor(&root, &session, &supervisor)
+                .and_then(|agent| agent.metadata.get("supervisor_account_dir").map(std::path::PathBuf::from));
+            let models = model_list(cli, account.as_deref()).map_or_else(Vec::new, |list| list.models);
+            model_line(cli, &pick, &models)
+        }).await?.map_err(|reason| anyhow::anyhow!(reason))
+    }
     pub(super) async fn dispatch_supervisor_command(&mut self, request: Request, client_ref: String, attribution: MessageAttribution) -> anyhow::Result<DaemonMessage> {
         anyhow::ensure!(attribution.operator_verified, "Commands require an authenticated hub relay.");
         self.restore_supervisor_commands()?;
@@ -925,14 +1201,15 @@ impl FactoryDaemon {
         let run = match &request {
             Request::Run { command, confirmed } => Some((*command, *confirmed)),
             Request::Shell { .. } => Some((Command::Shell, false)),
+            Request::Model { .. } => Some((Command::Model, false)),
             _ => None,
         };
         if let Some((command, confirmed)) = &run {
             // A chooser may have been closed in the native pane after Commander
             // stopped polling its observed receipt. Refresh it before admission.
-            let idle = self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited() && idle_prompt(&screen(pane)));
+            let live = self.app.mux.supervisor().filter(|pane| !pane.has_exited()).map(screen);
             for record in self.supervisor_commands.records.values_mut() {
-                if record.receipt.interactive && idle {
+                if record.receipt.interactive && live.as_deref().is_some_and(|text| !picker_open(record.receipt.command, &record.before_command, text)) {
                     record.receipt.phase = Phase::Observed;
                     record.receipt.interactive = false;
                     record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
@@ -960,16 +1237,16 @@ impl FactoryDaemon {
             }
             let shell_input = match &request { Request::Shell { input } => Some(input.clone()), _ => None };
             anyhow::ensure!((*command == Command::Shell) == shell_input.is_some(), "A ! command needs its text.");
-            if shell_input.is_some() {
-                // Typed into Claude Code's bash mode; no other harness has one.
-                let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
-                anyhow::ensure!(harness == cas_mux::SupervisorCli::Claude,
-                    "A ! command needs Claude Code's shell mode. This supervisor runs {}.", format!("{harness:?}").to_lowercase());
-            }
+            let pick = match &request { Request::Model { pick } => Some(pick.clone()), _ => None };
+            anyhow::ensure!((*command == Command::Model) == pick.is_some(), "A model change needs a model or an effort.");
+            let model_text = match pick {
+                Some(pick) => Some(self.checked_model_line(pick).await?),
+                None => None,
+            };
+            let harness = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?.harness();
+            if let Some(reason) = command.unavailable(harness) { anyhow::bail!(reason); }
             if matches!(*command, Command::Finish | Command::Standby) {
-                let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-                anyhow::ensure!(!pane.has_exited(), "The supervisor has ended.");
-                anyhow::ensure!(command.mapping(pane.harness()).is_some(), "This harness does not support that command.");
+                anyhow::ensure!(self.app.mux.supervisor().is_some_and(|pane| !pane.has_exited()), "The supervisor has ended.");
                 return self.queue_command(owner, *command, None);
             }
             let reload_before = if *command == Command::ReloadCassy {
@@ -981,24 +1258,25 @@ impl FactoryDaemon {
             if reload_before.is_none() {
                 match tokio::time::timeout(COMMAND_SETTLE_WAIT, self.wait_for_command_prompt()).await
                     .map_err(|_| anyhow::anyhow!("The supervisor is busy: its output did not settle within 3 seconds. Wait until its turn ends."))? {
-                    // A queued `!` line would sit in the store; the operator resends it instead.
-                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() => return self.queue_command(owner, *command, None),
+                    // A queued `!` line or model pick would sit in the store; the operator resends it instead.
+                    Err(error) if error.is::<TurnOpen>() && shell_input.is_none() && model_text.is_none() => return self.queue_command(owner, *command, None),
                     ready => ready?,
                 }
             }
             let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor has not started."))?;
-            let text = match &shell_input {
-                Some(input) => format!("!{}", input.as_str()),
-                None => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
+            let text = match (&shell_input, model_text) {
+                (Some(input), _) => format!("!{}", input.as_str()),
+                (None, Some(line)) => line,
+                (None, None) => command.mapping(pane.harness()).ok_or_else(|| anyhow::anyhow!("This harness does not support that command."))?.to_owned(),
             };
             let before = screen(pane);
             let output_from = self.pane_buffers.get(pane.id()).map_or(0, |buffer| buffer.position());
             let receipt = Receipt { device_id: device.to_owned(), client_ref: client_ref.clone(), command: *command, phase: Phase::Submitted,
                 detail: "Command submitted; harness execution is not confirmed yet.".into(), output: String::new(), interactive: false };
-            let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: Birth::current() })?;
+            let saved = serde_json::to_value(SavedRecord { receipt: receipt.clone(), at: Utc::now(), before: before.clone(), before_command: before.clone(), reload_before, birth: Birth::current(), panel: false })?;
             anyhow::ensure!(durable::write(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &saved, durable::Write::Reserve)?, "Command reference is already recorded; read its receipt before retrying.");
             let write = pane.inject_prompt_tracked(&text)?;
-            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current(), shell: shell_input });
+            self.supervisor_commands.records.insert(owner, Record { receipt: receipt.clone(), started: Instant::now(), at: Utc::now(), before_command: before.clone(), before, write: Box::new(move || write.result()), hook: None, last_key: None, output_from, reload_before, birth: Birth::current(), shell: shell_input, menu: None, reload_restart: false });
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt });
         }
         anyhow::ensure!(self.supervisor_commands.records.contains_key(&owner), "The original command receipt is unavailable. Do not resend an uncertain command.");
@@ -1008,15 +1286,19 @@ impl FactoryDaemon {
             let record = self.supervisor_commands.records.get_mut(&owner).expect("command owner checked");
             anyhow::ensure!(record.receipt.phase != Phase::Submitted, "This command has already been submitted. Wait for its outcome; Dismiss cannot cancel it.");
             if record.receipt.phase == Phase::Queued || record.receipt.interactive {
-                record.receipt.detail = if record.receipt.phase == Phase::Queued {
+                record.receipt.detail = if record.reload_restart {
+                    "Queued restart cancelled. The supervisor was not restarted and Cassy was not reloaded."
+                } else if record.receipt.phase == Phase::Queued {
                     "Queued command cancelled. Nothing was typed."
                 } else { "Chooser tracking cancelled. Nothing was typed; close the native chooser before sending another command." }.into();
+                record.reload_restart = false;
                 record.receipt.phase = Phase::Cancelled;
                 record.receipt.interactive = false;
                 record.started = Instant::now();
                 record.at = Utc::now();
                 if let Some(job) = record.hook.take() { job.abort(); }
                 if let Some(job) = self.supervisor_commands.readiness.take() { job.abort(); }
+                if let Some(job) = self.supervisor_commands.reload_pid.take() { job.abort(); }
                 self.supervisor_commands.readiness_polled = None;
             }
             return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
@@ -1032,16 +1314,14 @@ impl FactoryDaemon {
         }
         let pane = self.app.mux.supervisor().ok_or_else(|| anyhow::anyhow!("The supervisor is unavailable; use the session-ended receipt."))?;
         if let Request::Step { key } = request {
-            // A timeout is uncertain execution, not evidence that Usage closed.
+            // A timeout is uncertain execution, not evidence that the picker closed.
             // Recovery only permits Close, and still checks the live view below.
-            let recover_usage = record.receipt.command == Command::Usage
-                && record.receipt.phase == Phase::Unconfirmed && key == Key::Cancel;
-            anyhow::ensure!((record.receipt.interactive || recover_usage) && matches!(record.receipt.command, Command::Model | Command::Usage), "No native command chooser is open.");
-            anyhow::ensure!(record.receipt.command == Command::Model || key == Key::Cancel, "Usage only supports Close.");
-            // Navigation remains scoped to the observed native dialog. A stale
-            // browser cannot send a key after that dialog disappeared.
+            let recover = matches!(record.receipt.command, Command::Usage | Command::Rewind) && record.receipt.phase == Phase::Unconfirmed;
+            anyhow::ensure!((record.receipt.interactive || recover) && matches!(record.receipt.command, Command::Usage | Command::Rewind), "No native command chooser is open.");
+            // Close remains scoped to a screen that is not the idle prompt. A stale
+            // browser cannot send a key after that picker disappeared.
             let current = screen(pane);
-            if !native_observation(record.receipt.command, "", &current, "").is_some_and(|(_, open)| open) {
+            if !picker_open(record.receipt.command, &record.before_command, &current) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.interactive = false;
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
@@ -1058,7 +1338,7 @@ impl FactoryDaemon {
         if record.receipt.phase == Phase::Submitted || record.receipt.interactive
             // Finish may complete after the short confirmation deadline. A
             // caller-owned Status can still observe it without typing again.
-            || record.receipt.phase == Phase::Unconfirmed && matches!(record.receipt.command, Command::Usage | Command::Finish | Command::Standby | Command::Shell) {
+            || record.receipt.phase == Phase::Unconfirmed && matches!(record.receipt.command, Command::Usage | Command::Rewind | Command::Finish | Command::Standby | Command::Shell) {
             let current = screen(pane);
             if pane.has_exited() && matches!(record.receipt.command, Command::Exit | Command::Finish) {
                 record.receipt.phase = Phase::Observed;
@@ -1066,33 +1346,44 @@ impl FactoryDaemon {
                 record.receipt.interactive = false;
             } else if record.last_key == Some(Key::Cancel) && current != record.before && idle_prompt(&current) {
                 record.receipt.phase = Phase::Observed;
-                record.receipt.detail = "The native chooser closed.".into();
+                record.receipt.detail = if record.receipt.command == Command::Usage && !record.receipt.output.is_empty() { "Grok usage read and recorded. The panel is closed." } else { "The native chooser closed." }.into();
                 record.receipt.interactive = false;
-            } else if record.receipt.interactive && idle_prompt(&current) {
+            } else if record.receipt.interactive && !picker_open(record.receipt.command, &record.before_command, &current) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = "The native chooser is no longer open. No additional change was confirmed.".into();
                 record.receipt.interactive = false;
             } else if let Some(Err(error)) = (record.write)() {
                 record.receipt.phase = Phase::Unconfirmed;
                 record.receipt.detail = format!("Command write failed; execution is uncertain: {error}. Do not resend automatically.");
-            } else if let Some((detail, interactive)) = native_observation(record.receipt.command,
-                if matches!(record.last_key, Some(Key::Next | Key::Previous | Key::Select)) && current != record.before { "" } else { &record.before }, &current,
-                // Codex prints /status into history; other harnesses keep the screen-diff rule.
-                &if record.receipt.command == Command::Usage && pane.harness() == cas_mux::SupervisorCli::Codex {
-                    self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default()
-                } else { String::new() }) {
-                if record.receipt.command == Command::Model && !interactive && record.last_key == Some(Key::Select)
-                    && pane.harness() == cas_mux::SupervisorCli::Codex
-                {
-                    let Some((model, effort)) = codex_model_selection(&record.before_command, &current) else {
-                        record.receipt.phase = Phase::Unconfirmed;
-                        record.receipt.detail = "No fresh model selection was confirmed by the harness.".into();
-                        record.receipt.interactive = false;
-                        record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
-                        return Ok(DaemonMessage::SupervisorCommandReceipt { receipt: record.receipt.clone() });
-                    };
-                    record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &model, effort.as_deref());
+            } else if record.receipt.command == Command::Model {
+                // The pane's own reply to the typed line: its confirmation or its error.
+                let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
+                if let Some((phase, detail)) = model_outcome(pane.harness(), &record.before, &current, &output) {
+                    if phase == Phase::Observed && pane.harness() == cas_mux::SupervisorCli::Codex
+                        && let Some((model, effort)) = codex_model_selection(&record.before_command, &current)
+                    {
+                        record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &model, effort.as_deref());
+                    }
+                    record.receipt.phase = phase;
+                    record.receipt.detail = detail;
+                    record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
                 }
+            } else if record.receipt.command == Command::Usage && record.last_key.is_none()
+                && let Some(reading) = dirs::home_dir().and_then(|home| crate::cli::limits::record_grok_usage(&home, &current, chrono::Local::now())) {
+                // Grok prints plan usage nowhere else: the panel is read, then closed here.
+                pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::KeyStream).await?;
+                record.before = current;
+                record.started = Instant::now();
+                record.last_key = Some(Key::Cancel);
+                record.receipt.output = reading;
+                record.receipt.detail = "Grok usage read and recorded; closing the panel.".into();
+            } else if record.receipt.command == Command::Shell && pane.harness() != cas_mux::SupervisorCli::Claude && current != record.before && idle_prompt(&current)
+                && let Some(output) = record.shell.as_ref().and_then(|input| shell_screen_output(pane.harness(), &current, input.as_str())) {
+                record.receipt.phase = Phase::Observed;
+                record.receipt.detail = shell_detail(&output, false);
+                record.receipt.output = super::work_events::redact(&output).chars().take(8 * 1024).collect();
+            } else if let Some((detail, interactive)) = native_observation(record.receipt.command, &record.before, &current,
+                &self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default()) {
                 record.receipt.phase = Phase::Observed;
                 record.receipt.detail = detail;
                 record.receipt.interactive = interactive;
@@ -1110,7 +1401,8 @@ impl FactoryDaemon {
                             None, Some(&record.receipt.device_id), None);
                     }
                 }
-            } else if record.hook.is_none() && matches!(record.receipt.command, Command::Compact | Command::Clear | Command::Finish | Command::Standby | Command::ReloadCassy | Command::Shell) {
+            } else if record.hook.is_none() && record.menu.is_none() && matches!(record.receipt.command, Command::Compact | Command::Clear | Command::Finish | Command::Standby | Command::ReloadCassy | Command::Shell)
+                && (record.receipt.command != Command::Shell || pane.harness() == cas_mux::SupervisorCli::Claude) {
                 let root = self.app.cas_dir().to_path_buf();
                 let session = self.session_name.clone(); let supervisor = self.app.supervisor_name().to_owned();
                 let command = record.receipt.command; let after = record.at;
@@ -1122,8 +1414,7 @@ impl FactoryDaemon {
                     if command == Command::Shell {
                         let rows = transcript_rows(&root, &session, &supervisor, cli)?;
                         let output = shell_output(&rows, after, shell?.as_str())?;
-                        let detail = if output.is_empty() { "The harness ran the shell command; it printed nothing." } else { "The harness ran the shell command. Its output is below." };
-                        return Some((Phase::Observed, detail.to_owned(), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
+                        return Some((Phase::Observed, shell_detail(&output, true), super::work_events::redact(&output).chars().take(8 * 1024).collect::<String>()));
                     }
                     let detail = if command == Command::Finish { finish_observation(&root, &session, &supervisor, cli, after, "finish") }
                     else if command == Command::Standby { finish_observation(&root, &session, &supervisor, cli, after, "standby") }
@@ -1172,6 +1463,22 @@ mod tests {
         assert_eq!(idle("factory-b"), None);
     }
 
+    #[test]
+    fn a_grok_turn_end_from_before_the_newest_turn_start_does_not_make_it_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let (updates, events) = (dir.path().join("updates.jsonl"), dir.path().join("events.jsonl"));
+        let row = |kind: &str, time: &str| format!("{{\"type\":\"{kind}\",\"timestamp\":\"2026-12-10T{time}:00Z\"}}\n");
+        std::fs::write(&updates, row("turn_started", "13:00") + &row("turn_started", "13:02")).unwrap();
+        std::fs::write(&events, row("turn_ended", "13:01")).unwrap();
+        assert_eq!(native_turn_idle(&updates, cas_mux::SupervisorCli::Grok), Some(false));
+        std::fs::write(&events, row("turn_ended", "13:01") + &row("turn_ended", "13:03")).unwrap();
+        assert_eq!(native_turn_idle(&updates, cas_mux::SupervisorCli::Grok), Some(true));
+    }
+
+    /// Claude Code's rewind menu as its docs list the options: an open native picker with no prompt.
+    fn rewind_picker() -> &'static str {
+        "\x1bc\x1b[8;1HRewind\r\n\r\n  Restore code and conversation\r\n  Restore conversation\r\n  Restore code\r\n  Summarize from here\r\n  Never mind"
+    }
     struct Child(std::process::Child);
     impl Drop for Child { fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); } }
     fn process() -> Child { Child(crate::bounded_process::Command::new("/bin/sleep").arg("120").spawn().unwrap()) }
@@ -1298,9 +1605,8 @@ mod tests {
             quiet_for(&mut daemon, &name, COMMAND_SETTLE);
             let run = Request::Run { command, confirmed: false };
             if cli != cas_mux::SupervisorCli::Claude {
-                // Codex restarts its supervisor, so it must be confirmed; others are unsupported.
+                // Codex, Grok and agy may restart their supervisor, so they are confirmed first; others are unsupported.
                 let error = daemon.dispatch_supervisor_command(run, "reload".into(), owner.clone()).await.unwrap_err();
-                if cli != cas_mux::SupervisorCli::Codex { assert!(error.to_string().contains(&format!("{cli:?}").to_lowercase()), "{error}"); }
                 assert!(daemon.supervisor_commands.records.is_empty(), "nothing is admitted: {error}");
                 assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
                 if cli == cas_mux::SupervisorCli::Codex {
@@ -1474,6 +1780,205 @@ mod tests {
                 "the same-version replacement on the old build does not prove the reload");
         }
     }
+    /// Grok reloads Cassy from its own MCP panel. The walk owns the pane only while nobody typed, no
+    /// turn started and its panel is up: each way of losing it ends with no further key and no kill.
+    /// A refresh that starts no new Cassy process queues the supervisor restart behind the idle gate.
+    /// The clocks are aged instead of waited out.
+    #[tokio::test(flavor = "current_thread")]
+    async fn grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart() {
+        use super::super::supervisor_single_turn_tests::{fixture_child_with, fixture_for};
+        if !fixture_child_with("ui::factory::daemon::runtime::supervisor_commands::tests::grok_reload_refreshes_from_its_mcp_panel_and_falls_back_to_a_supervisor_restart", &["grok"]) { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        *crate::factory_binary_skew::INSTALLED_VERSION_FOR_TEST.lock().unwrap() = Some("9.99.2".into());
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = option_env!("CAS_GIT_HASH").map(str::to_owned);
+        async fn wrote(root: &std::path::Path, tail: &[u8]) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !std::fs::read(root.join("input")).unwrap().ends_with(tail) { tokio::task::yield_now().await; }
+            }).await.expect("the key reached the pane");
+        }
+        fn age(daemon: &mut FactoryDaemon, by: Duration) {
+            let menu = daemon.supervisor_commands.records.values_mut().find_map(|record| record.menu.as_mut()).expect("a panel walk is in flight");
+            menu.acted -= by; menu.entered -= by;
+        }
+        /// Each pass is one the loop would make: a fresh quiet-moment read (this fixture has no Grok turn record), then the Cassy PID read it takes a second pass to finish.
+        async fn pass_until(daemon: &mut FactoryDaemon, done: impl Fn(&FactoryDaemon) -> bool) {
+            daemon.supervisor_commands.readiness = Some(tokio::spawn(async { Some(true) }));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !done(daemon) {
+                    if daemon.supervisor_commands.readiness.is_none() { daemon.supervisor_commands.readiness = Some(tokio::spawn(async { Some(true) })); }
+                    daemon.advance_queued_command();
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("the queued Reload Cassy reached its end");
+        }
+        async fn queue_reload(daemon: &mut FactoryDaemon, reference: &str, owner: &MessageAttribution) {
+            let queued = daemon.dispatch_supervisor_command(Request::Run { command: Command::ReloadCassy, confirmed: true }, reference.into(), owner.clone()).await.unwrap();
+            assert!(matches!(queued, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
+        }
+        async fn type_reload(daemon: &mut FactoryDaemon, root: &std::path::Path, reference: &str, owner: &MessageAttribution, sent: usize) {
+            queue_reload(daemon, reference, owner).await;
+            let root_for_check = root.to_path_buf();
+            pass_until(daemon, move |_| String::from_utf8_lossy(&std::fs::read(root_for_check.join("input")).unwrap()).matches("/mcps").count() >= sent).await;
+            wrote(root, b"\r").await;
+        }
+        async fn status(daemon: &mut FactoryDaemon, reference: &str, owner: &MessageAttribution) -> Receipt {
+            let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, reference.into(), owner.clone()).await.unwrap()
+                else { panic!("status returns a receipt") };
+            receipt
+        }
+        let owner = MessageAttribution { device_id: Some("reload-owner".into()), operator_verified: true, ..Default::default() };
+        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
+        let name = daemon.app.supervisor_name().to_owned();
+        let (idle, panel) = ("\x1bc\x1b[20;1H│ ❯ │", "\x1bc\x1b[2;1H  MCP Servers\x1b[18;1H  Tab tabs  |  r refresh  |  Esc close\x1b[20;1H│ ❯ │");
+        let busy = format!("{panel}\x1b[19;1H✢ Working… (esc to interrupt)");
+        let old = process();
+        record(&daemon, old.0.id(), Some("9.99.1"));
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+
+        // A supervisor that could not be restarted if the panel fails is never sent into the panel.
+        queue_reload(&mut daemon, "grok-no-recipe", &owner).await;
+        pass_until(&mut daemon, |daemon| daemon.supervisor_commands.records.values().all(|record| record.receipt.phase != Phase::Queued)).await;
+        let refused = status(&mut daemon, "grok-no-recipe", &owner).await;
+        assert_eq!(refused.phase, Phase::Refused);
+        assert!(std::fs::read(root.path().join("input")).unwrap().is_empty(), "nothing typed without a restart recipe");
+        daemon.app.mux.set_supervisor_launch(cas_mux::SupervisorLaunch { name: name.clone(), cwd: root.path().to_path_buf(), cas_root: None,
+            cli: cas_mux::SupervisorCli::Grok, worker_cli: cas_mux::SupervisorCli::Grok, model: None, effort: None, teams: None });
+
+        type_reload(&mut daemon, root.path(), "grok-reload", &owner, 1).await;
+        assert!(daemon.app.mux.supervisor().unwrap().is_composer_dirty(), "a walk holds the pane against every other inject");
+        daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        wrote(root.path(), b"r").await;
+        age(&mut daemon, Duration::from_secs(4));
+        daemon.advance_reload_menu().await;
+        wrote(root.path(), b"\x1b").await;
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        assert!(daemon.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage == Stage::Verifying)));
+        let replacement = process();
+        record(&daemon, replacement.0.id(), Some("9.99.2"));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()) {
+                daemon.advance_reload_menu().await;
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the registry shows the replacement Cassy process");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while status(&mut daemon, "grok-reload", &owner).await.phase != Phase::Observed { tokio::task::yield_now().await; }
+        }).await.expect("the registry replacement completes the receipt");
+        assert!(daemon.supervisor_commands.restart.is_none(), "a refresh that worked leaves the supervisor alone");
+        assert!(!daemon.app.mux.supervisor().unwrap().is_composer_dirty(), "the pane is released once the walk ends");
+
+        // A build that is not yet installed keeps every following reload queued. Each way of losing the pane ends the walk
+        // with a receipt that says why, no further key, no restart, and the pane released.
+        *crate::factory_binary_skew::INSTALLED_BUILD_FOR_TEST.lock().unwrap() = Some("another-build".into());
+        let mut sent = 1;
+        for (reference, phase) in [("grok-typed", Phase::Cancelled), ("grok-turn", Phase::Cancelled), ("grok-closed", Phase::Cancelled), ("grok-verify", Phase::Queued)] {
+            sent += 1;
+            daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+            type_reload(&mut daemon, root.path(), reference, &owner, sent).await;
+            daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+            age(&mut daemon, reload_menu::KEY_PACE);
+            daemon.advance_reload_menu().await;
+            wrote(root.path(), b"r").await;
+            match reference {
+                "grok-typed" => {
+                    daemon.app.mux.get_mut(&name).unwrap().deliver_user_input(b"x\x7f", cas_mux::UserInputKind::KeyStream).await.unwrap();
+                    wrote(root.path(), b"\x7f").await;
+                }
+                "grok-turn" => daemon.app.mux.get_mut(&name).unwrap().feed(busy.as_bytes()).unwrap(),
+                "grok-closed" => daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap(),
+                _ => {
+                    age(&mut daemon, Duration::from_secs(4));
+                    daemon.advance_reload_menu().await;
+                    wrote(root.path(), b"\x1b").await;
+                    daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+                    age(&mut daemon, reload_menu::KEY_PACE);
+                    daemon.advance_reload_menu().await;
+                    age(&mut daemon, reload_menu::VERIFY_WAIT + Duration::from_secs(1));
+                }
+            }
+            let typed = std::fs::read(root.path().join("input")).unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()) {
+                    daemon.advance_reload_menu().await;
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("the walk ended");
+            daemon.advance_reload_menu().await;
+            let receipt = status(&mut daemon, reference, &owner).await;
+            assert_eq!(receipt.phase, phase, "{reference}");
+            let pane = daemon.app.mux.supervisor().unwrap();
+            assert!(!pane.has_exited() && !pane.is_composer_dirty(), "{reference}: the pane is alive and released");
+            assert!(daemon.supervisor_commands.restart.is_none(), "{reference}: nothing was killed");
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            assert_eq!(std::fs::read(root.path().join("input")).unwrap(), typed, "{reference}: no key after the walk lost the pane");
+            if phase == Phase::Queued {
+                assert!(daemon.supervisor_commands.records.values().any(|record| record.reload_restart), "the restart waits behind the idle gate");
+                let dismissed = daemon.dispatch_supervisor_command(Request::Cancel, reference.into(), owner.clone()).await.unwrap();
+                assert!(matches!(dismissed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Cancelled));
+                assert!(daemon.supervisor_commands.records.values().all(|record| !record.reload_restart) && daemon.supervisor_commands.restart.is_none());
+            }
+        }
+
+        // A panel that never opens ends the same way, and the restart follows only at the next quiet prompt.
+        sent += 1;
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        type_reload(&mut daemon, root.path(), "grok-restart", &owner, sent).await;
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        assert!(daemon.supervisor_commands.records.values().any(|record| record.menu.is_some()), "one quiet tick is not yet a failure");
+        age(&mut daemon, Duration::from_secs(9));
+        daemon.advance_reload_menu().await;
+        age(&mut daemon, reload_menu::KEY_PACE);
+        daemon.advance_reload_menu().await;
+        let queued = status(&mut daemon, "grok-restart", &owner).await;
+        assert!(queued.phase == Phase::Queued && daemon.supervisor_commands.restart.is_none(), "{queued:?}");
+        assert!(daemon.supervisor_commands.records.values().all(|record| record.menu.is_none()));
+        daemon.advance_reload_menu().await;
+        pass_until(&mut daemon, |daemon| daemon.supervisor_commands.restart.is_some()).await;
+        let restarting = status(&mut daemon, "grok-restart", &owner).await;
+        assert_eq!(restarting.phase, Phase::Submitted);
+    }
+    /// Grok prints plan usage only in its `/usage` panel: Commander types it, reads the panel,
+    /// records the snapshot, and closes the panel itself.
+    #[tokio::test(flavor = "current_thread")]
+    async fn grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed() {
+        use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::grok_usage_is_read_from_its_panel_recorded_and_the_panel_closed") { return; }
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
+        let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
+        let name = daemon.app.supervisor_name().to_owned();
+        let idle = "\x1bc\x1b[20;1H│ ❯ │";
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        quiet_for(&mut daemon, &name, COMMAND_SETTLE);
+        let sent = daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "grok-usage".into(), owner.clone()).await.unwrap();
+        assert!(matches!(sent, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while daemon.app.mux.pane_inject_busy(&name) || !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/usage").count(), 1);
+        let panel = "\x1bc\x1b[3;1H  Weekly limit (X Premium+)\r\n\r\n  ░░░░░░░░  12%\r\n  Resets: December 17, 08:25\r\n\r\n  Credits: $100.00\x1b[20;1H│ ❯ │";
+        daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-usage".into(), owner.clone()).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(receipt.phase == Phase::Submitted && receipt.output.contains("12% used"), "{receipt:?}");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\x1b") { tokio::task::yield_now().await; }
+        }).await.expect("the panel is closed with Escape");
+        let home = dirs::home_dir().unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(home.join(".grok/.cas-grok-usage.json")).unwrap()).unwrap();
+        assert_eq!(stored["windows"][0]["used_percent"].as_f64(), Some(12.0));
+        assert!(crate::cli::limits::grok_usage(&home).observed_at.is_some(), "the reader finds what the daemon wrote");
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = daemon.dispatch_supervisor_command(Request::Status, "grok-usage".into(), owner).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(receipt.phase == Phase::Observed && !receipt.interactive, "{receipt:?}");
+    }
     /// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
     /// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per
     /// installed build, at the turn boundary and never into an open turn.
@@ -1601,7 +2106,7 @@ mod tests {
                 assert!(daemon.dispatch_supervisor_command(Request::Status, "finish-background".into(), foreign).await.is_err());
                 // Waiting on a long turn cannot expire the not-yet-submitted command.
                 daemon.supervisor_commands.records.get_mut(&("device-a".into(), "finish-background".into())).unwrap().started = Instant::now() - REPLAY_WINDOW - Duration::from_secs(1);
-                assert!(daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "another-command".into(), owner.clone()).await.is_err());
+                assert!(daemon.dispatch_supervisor_command(Request::Run { command: Command::Compact, confirmed: false }, "another-command".into(), owner.clone()).await.is_err());
                 // Replay is caller-owned and cannot create another queued mutation.
                 daemon.dispatch_supervisor_command(Request::Run { command: Command::Finish, confirmed: true }, "finish-background".into(), owner.clone()).await.unwrap();
                 std::fs::write(&transcript, format!("{start}\n{end}\n")).unwrap();
@@ -1681,12 +2186,12 @@ mod tests {
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "dismiss-chooser".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "dismiss-chooser".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while daemon.app.mux.pane_inject_busy(&name) || !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
         let input = std::fs::read(root.path().join("input")).unwrap();
-        daemon.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\nOpus\r\nSonnet").unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(rewind_picker().as_bytes()).unwrap();
         let chooser = daemon.dispatch_supervisor_command(Request::Status, "dismiss-chooser".into(), owner.clone()).await.unwrap();
         assert!(matches!(chooser, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && receipt.interactive));
         let cancelled = daemon.dispatch_supervisor_command(Request::Cancel, "dismiss-chooser".into(), owner.clone()).await.unwrap();
@@ -1714,32 +2219,32 @@ mod tests {
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
-        let request = Request::Run { command: Command::Model, confirmed: false };
+        let request = Request::Run { command: Command::Rewind, confirmed: true };
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H✢ Flambéing… (7s · ↓ 633 tokens)\r\n❯".as_bytes()).unwrap();
-        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-model".into(), owner.clone()).await.is_err());
+        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), owner.clone()).await.is_err());
         assert!(std::fs::read(root.path().join("input")).unwrap().is_empty());
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         let mut untrusted = owner.clone(); untrusted.operator_verified = false;
-        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-model".into(), untrusted).await.is_err());
-        let first = daemon.dispatch_supervisor_command(request.clone(), "cmd-model".into(), owner.clone()).await.unwrap();
+        assert!(daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), untrusted).await.is_err());
+        let first = daemon.dispatch_supervisor_command(request.clone(), "cmd-panel".into(), owner.clone()).await.unwrap();
         assert!(matches!(first, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
-        daemon.dispatch_supervisor_command(request, "cmd-model".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(request, "cmd-panel".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
         let writes = std::fs::read(root.path().join("input")).unwrap();
-        assert_eq!(String::from_utf8_lossy(&writes).matches("/model").count(), 1);
+        assert_eq!(String::from_utf8_lossy(&writes).matches("/rewind").count(), 1);
         let mut foreign = owner.clone(); foreign.device_id = Some("device-b".into());
-        assert!(daemon.dispatch_supervisor_command(Request::Status, "cmd-model".into(), foreign).await.is_err());
-        daemon.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\nOpus\r\nSonnet").unwrap();
-        let opened = daemon.dispatch_supervisor_command(Request::Status, "cmd-model".into(), owner.clone()).await.unwrap();
+        assert!(daemon.dispatch_supervisor_command(Request::Status, "cmd-panel".into(), foreign).await.is_err());
+        daemon.app.mux.get_mut(&name).unwrap().feed(rewind_picker().as_bytes()).unwrap();
+        let opened = daemon.dispatch_supervisor_command(Request::Status, "cmd-panel".into(), owner.clone()).await.unwrap();
         assert!(matches!(opened, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && receipt.interactive));
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         // cas-f1a2: Commander stops polling observed choosers. A new Run must
         // discover that the native pane closed it without a Step or Status.
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-usage".into(), owner).await.unwrap();
-        let closed = &daemon.supervisor_commands.records[&("device-a".into(), "cmd-model".into())].receipt;
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "cmd-rewind".into(), owner).await.unwrap();
+        let closed = &daemon.supervisor_commands.records[&("device-a".into(), "cmd-panel".into())].receipt;
         assert_eq!(closed.phase, Phase::Observed);
         assert!(!closed.interactive);
         // Pane names are human names; the registry's primary key is a different ID.
@@ -1776,7 +2281,7 @@ mod tests {
         assert!(supervisor_transcript(codex.app.cas_dir(), &codex.session_name, &name, cas_mux::SupervisorCli::Codex).is_some());
         quiet_for(&mut codex, &name, COMMAND_SETTLE);
         let input = std::fs::read(root.path().join("input")).unwrap();
-        let streaming = codex.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "cmd-streaming".into(), owner.clone()).await.unwrap();
+        let streaming = codex.dispatch_supervisor_command(Request::Run { command: Command::Compact, confirmed: false }, "cmd-streaming".into(), owner.clone()).await.unwrap();
         assert!(matches!(streaming, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Queued));
         assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "a streaming turn must receive no command");
         codex.dispatch_supervisor_command(Request::Cancel, "cmd-streaming".into(), owner.clone()).await.unwrap();
@@ -1784,27 +2289,29 @@ mod tests {
         quiet_for(&mut codex, &name, COMMAND_SETTLE);
         agent.metadata.insert("supervisor_model".into(), "old-model".into());
         store.update(&agent).unwrap();
-        codex.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "cmd-select".into(), owner.clone()).await.unwrap();
+        // Only a model and effort the account's list holds reach the pane (cas-b8cf).
+        std::fs::write(root.path().join("models_cache.json"), serde_json::json!({"models":[
+            {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","supported_reasoning_levels":[{"effort":"high"},{"effort":"xhigh"}]},
+        ]}).to_string()).unwrap();
+        let pick = |id: &str, effort| Request::Model { pick: ModelPick { id: Some(id.into()), effort, speed: None } };
+        for unlisted in [pick("not-a-model", None), pick("gpt-6.1-sol", Some(ModelEffort::Low))] {
+            assert!(codex.dispatch_supervisor_command(unlisted, "cmd-unlisted".into(), owner.clone()).await.is_err());
+        }
+        assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "an unlisted pick types nothing");
+        codex.dispatch_supervisor_command(pick("gpt-6.1-sol", Some(ModelEffort::Xhigh)), "cmd-select".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
-            while codex.app.mux.pane_inject_busy(&name) { tokio::task::yield_now().await; }
+            while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
-        codex.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\ngpt-6.1-sol").unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/model gpt-6.1-sol --reasoning=xhigh").count(), 1);
+        // The old history line already on screen is not this pick's answer.
+        let waiting = codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
+        assert!(matches!(waiting, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
         assert_eq!(store.get("single-sup").unwrap().metadata.get("supervisor_model").map(String::as_str), Some("old-model"));
-        codex.dispatch_supervisor_command(Request::Step { key: Key::Select }, "cmd-select".into(), owner.clone()).await.unwrap();
-        // The old chat history reappears after a failed save. It is not a new selection.
-        codex.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[19;1H• Model changed to old-model high for this conversation\r\n• Failed to save default model: denied\r\n›".as_bytes()).unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
-        assert!(!store.get("single-sup").unwrap().metadata.contains_key("supervisor_effort"), "resurfaced history cannot invent a fresh observation");
-        codex.dispatch_supervisor_command(Request::Run { command: Command::Model, confirmed: false }, "cmd-select-2".into(), owner.clone()).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while codex.app.mux.pane_inject_busy(&name) { tokio::task::yield_now().await; }
-        }).await.unwrap();
-        codex.app.mux.get_mut(&name).unwrap().feed(b"\x1bcSelect model\r\ngpt-6.1-sol").unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select-2".into(), owner.clone()).await.unwrap();
-        codex.dispatch_supervisor_command(Request::Step { key: Key::Select }, "cmd-select-2".into(), owner.clone()).await.unwrap();
-        codex.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H• Model changed to gpt-6.1-sol xhigh for this conversation\r\n›".as_bytes()).unwrap();
-        codex.dispatch_supervisor_command(Request::Status, "cmd-select-2".into(), owner.clone()).await.unwrap();
+        let changed = "\x1bc\x1b[19;1H• Model changed to gpt-6.1-sol xhigh for this session only\r\n›";
+        codex.app.mux.get_mut(&name).unwrap().feed(changed.as_bytes()).unwrap();
+        codex.buffer_pane_output(&name, changed.as_bytes());
+        let settled = codex.dispatch_supervisor_command(Request::Status, "cmd-select".into(), owner.clone()).await.unwrap();
+        assert!(matches!(settled, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Observed), "{settled:?}");
         let observed = store.get("single-sup").unwrap();
         assert_eq!(observed.metadata.get("supervisor_model").map(String::as_str), Some("gpt-6.1-sol"));
         assert_eq!(observed.metadata.get("supervisor_effort").map(String::as_str), Some("xhigh"));
@@ -1830,11 +2337,11 @@ mod tests {
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
-        let usage = Request::Run { command: Command::Usage, confirmed: false };
+        let compact = Request::Run { command: Command::Compact, confirmed: false };
         let aged = Instant::now().checked_sub(REPLAY_WINDOW + Duration::from_secs(1)).unwrap();
         for n in 0..=RECEIPT_CAP {
             let reference = format!("cmd-{n}");
-            let sent = daemon.dispatch_supervisor_command(usage.clone(), reference.clone(), owner.clone()).await
+            let sent = daemon.dispatch_supervisor_command(compact.clone(), reference.clone(), owner.clone()).await
                 .unwrap_or_else(|error| panic!("command {n} refused: {error:#}"));
             assert!(matches!(sent, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Submitted));
             tokio::time::timeout(Duration::from_secs(5), async {
@@ -1845,22 +2352,22 @@ mod tests {
             record.receipt.phase = Phase::Observed;
             if n < RECEIPT_CAP { record.started = aged; }
         }
-        let runs = || String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/usage").count();
+        let runs = || String::from_utf8_lossy(&std::fs::read(root.path().join("input")).unwrap()).matches("/compact").count();
         tokio::time::timeout(Duration::from_secs(5), async { while runs() < RECEIPT_CAP + 1 { tokio::task::yield_now().await; } }).await.unwrap();
         assert_eq!(runs(), RECEIPT_CAP + 1);
         let newest = format!("cmd-{RECEIPT_CAP}");
-        let replay = daemon.dispatch_supervisor_command(usage, newest, owner).await.unwrap();
+        let replay = daemon.dispatch_supervisor_command(compact, newest, owner).await.unwrap();
         assert!(matches!(replay, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed),
             "a replay inside the window returns the stored receipt");
         assert_eq!(runs(), RECEIPT_CAP + 1, "a replay inside the window must not run the command again");
     }
-    /// cas-4039: Commander's `!` line is typed once, exactly as the operator
-    /// would type it, only Claude Code has a shell mode, and the harness's own
-    /// record of the run (not the echo) brings the unescaped output back.
+    /// cas-4039: Commander's `!` line is typed once, exactly as the operator would type it.
+    /// Claude's own transcript brings the unescaped output back; Codex's screen does the same
+    /// for its history cell.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_bang_line_is_typed_once_into_claude_and_its_output_comes_back_cas_4039() {
+    async fn a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture, fixture_for};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_into_claude_and_its_output_comes_back_cas_4039") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_bang_line_is_typed_once_and_its_output_comes_back_cas_4039") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
         // The line from the live Claude Code 2.1.332 probe: stdout, stderr and a failing status.
@@ -1868,10 +2375,21 @@ mod tests {
         let bang = || Request::Shell { input: ShellInput::try_from(line.to_owned()).unwrap() };
 
         let (codex_root, mut codex) = fixture_for(cas_mux::SupervisorCli::Codex).await;
-        let refused = codex.dispatch_supervisor_command(bang(), "bang-codex".into(), owner.clone()).await.unwrap_err();
-        assert!(refused.to_string().contains("codex"), "the refusal names the harness: {refused}");
-        assert!(std::fs::read(codex_root.path().join("input")).unwrap().is_empty());
-        assert!(codex.supervisor_commands.records.is_empty());
+        let codex_name = codex.app.supervisor_name().to_owned();
+        codex.app.mux.get_mut(&codex_name).unwrap().feed("\x1bc\x1b[20;1H› Ask Codex to do anything".as_bytes()).unwrap();
+        quiet_for(&mut codex, &codex_name, COMMAND_SETTLE);
+        codex.dispatch_supervisor_command(bang(), "bang-codex".into(), owner.clone()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while codex.app.mux.pane_inject_busy(&codex_name) || !std::fs::read(codex_root.path().join("input")).unwrap().ends_with(b"\r") { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let typed = String::from_utf8_lossy(&std::fs::read(codex_root.path().join("input")).unwrap()).into_owned();
+        assert_eq!(typed.matches(&format!("!{line}")).count(), 1, "{typed:?}");
+        let ran = format!("\x1bc• You ran {line}\r\n  └ a<b>&c\r\n    one\r\n    two\r\n\x1b[20;1H› Ask Codex to do anything");
+        codex.app.mux.get_mut(&codex_name).unwrap().feed(ran.as_bytes()).unwrap();
+        let DaemonMessage::SupervisorCommandReceipt { receipt } = codex.dispatch_supervisor_command(Request::Status, "bang-codex".into(), owner.clone()).await.unwrap()
+            else { panic!("status returns a receipt") };
+        assert!(receipt.phase == Phase::Observed && receipt.output == "a<b>&c\none\ntwo", "{}", receipt.detail);
+        assert_eq!(receipt.detail, shell_detail(&receipt.output, false));
 
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -1919,6 +2437,8 @@ mod tests {
         }).await.expect("the shell run is read back from the harness transcript");
         assert_eq!(receipt.phase, Phase::Observed, "{}", receipt.detail);
         assert_eq!(receipt.output, "a<b>&c\none\ntwo");
+        assert_eq!(receipt.detail, shell_detail(&receipt.output, true));
+        assert_ne!(shell_detail(&receipt.output, true), shell_detail(&receipt.output, false));
     }
     #[tokio::test(flavor = "current_thread")]
     async fn finish_resolves_after_the_native_turn_outlasts_the_timeout_cas_5b8a() {
@@ -2009,10 +2529,11 @@ mod tests {
         assert_eq!(codex_turn_open(&path), Some(false));
     }
     #[test]
-    fn command_echo_is_not_execution_and_native_dialogs_do_not_claim_model_changes() {
+    fn command_echo_is_not_execution_and_codex_model_selection_reads_only_its_own_info_cell() {
         let reload: Command = serde_json::from_str("\"mcp\"").expect("Commander must accept its semantic Reload Cassy command");
         assert_eq!(reload.mapping(cas_mux::SupervisorCli::Claude), Some("/mcp reconnect cas"));
-        for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::OpenCode] {
+        assert_eq!((reload.mapping(cas_mux::SupervisorCli::Grok), reload.mapping(cas_mux::SupervisorCli::Agy)), (Some("/mcps"), Some("/mcp")));
+        for cli in [cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::OpenCode] {
             assert_eq!(reload.mapping(cli), None);
         }
         for cli in [cas_mux::SupervisorCli::Claude, cas_mux::SupervisorCli::Codex, cas_mux::SupervisorCli::Grok, cas_mux::SupervisorCli::Agy] {
@@ -2020,33 +2541,51 @@ mod tests {
         }
         assert_eq!(Command::Clear.mapping(cas_mux::SupervisorCli::OpenCode), None);
         assert!(native_observation(reload, "❯", "❯ /mcp reconnect cas\nSuccessfully reconnected to cas\n❯", "").is_none(), "only registry process/version evidence may confirm reload");
-        assert!(native_observation(Command::Usage, "❯", "Current session\nCurrent week (all models)\nResets tomorrow", "").is_some_and(|(_, open)| open));
+        assert!(native_observation(Command::Rewind, "❯", "Rewind\nRestore conversation\nNever mind", "").is_some_and(|(_, open)| open));
+        assert!(native_observation(Command::Rewind, "│ ❯ │", "│ ❯ │\nSelect a message to rewind to", "").is_some_and(|(_, open)| open), "Grok keeps its prompt drawn under an overlay");
+        assert!(native_observation(Command::Rewind, "❯", "❯", "").is_none(), "an unchanged idle prompt opened nothing");
+        assert!(native_observation(Command::Rewind, ">", "> /rewind\n>", "").is_none(), "agy echoes the typed line, which is not a picker");
+        for (cli, capture) in [
+            (cas_mux::SupervisorCli::Codex, include_str!("fixtures/native-models/codex-082842-shell.txt")),
+            (cas_mux::SupervisorCli::Grok, include_str!("fixtures/native-models/grok-083113-shell.txt")),
+            (cas_mux::SupervisorCli::Agy, include_str!("fixtures/native-models/agy-083344-shell.txt")),
+        ] {
+            assert_eq!(shell_screen_output(cli, capture, "echo probe-shell").as_deref(), Some("probe-shell"), "{cli:?}");
+            assert_eq!(shell_screen_output(cli, capture, "echo another-line"), None, "{cli:?}: another line's run is not this one's output");
+        }
+        for (command, capture) in [
+            (Command::Compact, include_str!("fixtures/native-models/grok-083108-compact.txt")),
+            (Command::Compact, include_str!("fixtures/native-models/agy-083329-compact.txt")),
+            (Command::Clear, include_str!("fixtures/native-models/grok-083120-clear.txt")),
+            (Command::Clear, include_str!("fixtures/native-models/agy-083347-clear.txt")),
+        ] {
+            assert!(native_observation(command, "", capture, "").is_some(), "{command:?}: {capture}");
+        }
         assert!(native_observation(Command::Compact, "❯", "❯ /compact\n❯", "").is_none());
         assert!(native_observation(Command::Compact, "›", "• Context compacted · 44s\n›", "").is_some());
-        assert!(native_observation(Command::Model, "Set model to Sonnet\n❯", "Set model to Sonnet\n❯ /model", "").is_none());
-        let opened = native_observation(Command::Model, "❯", "Select model\nOpus\nSonnet", "").unwrap();
-        assert!(opened.1);
-        assert!(opened.0.contains("chooser opened"));
-        assert!(native_observation(Command::Model, "Select model\nOpus\nSonnet", "Select model\nOpus\nSonnet", "").is_none());
-        let confirmed = native_observation(Command::Model, "Select model", "Set model to Sonnet\n❯", "").unwrap();
-        assert!(!confirmed.1);
-        assert_eq!(codex_model_selection("Select model", "• Model changed to gpt-6.1-sol xhigh for this conversation\n›"), Some(("gpt-6.1-sol".into(), Some("xhigh".into()))));
+        for (text, expected) in [
+            ("• Model changed to gpt-6.1-sol xhigh for this conversation\n›", ("gpt-6.1-sol", Some("xhigh"))),
+            ("• Model changed to gpt-6.2-sol high fast for this session only\n›", ("gpt-6.2-sol", Some("high"))),
+            ("• Model changed to gpt-6-luna for this session only\n›", ("gpt-6-luna", None)),
+        ] {
+            assert_eq!(codex_model_selection("", text), Some((expected.0.to_owned(), expected.1.map(str::to_owned))), "{text}");
+        }
         for text in ["Select model\ngpt-6.1-sol", "› /model gpt-6.1-sol", "Model changed to gpt-6.1-sol xhigh", "• Failed to save default model: error"] {
             assert!(codex_model_selection("", text).is_none(), "{text}");
         }
         assert!(codex_model_selection("• Model changed to gpt-6.1-sol high", "• Model changed to gpt-6.1-sol high\n›").is_none());
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn captured_claude_usage_can_be_observed_and_closed_even_after_timeout() {
+    async fn a_rewind_picker_can_be_observed_and_closed_even_after_timeout() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::captured_claude_usage_can_be_observed_and_closed_even_after_timeout") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_rewind_picker_can_be_observed_and_closed_even_after_timeout") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture().await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner = MessageAttribution { device_id: Some("device-a".into()), operator_verified: true, ..Default::default() };
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "rewind-capture".into(), owner.clone()).await.unwrap();
         // A real view can only open after the paced command submit reaches
         // the harness. Do not race that submit with this fixture's Escape.
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -2055,41 +2594,41 @@ mod tests {
                 tokio::task::yield_now().await;
             }
         }).await.unwrap();
-        // The original 90-second outcome expired before the Usage view arrived.
-        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap().started -= Duration::from_secs(91);
-        let expired = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
+        // The original 90-second outcome expired before the picker arrived.
+        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap().started -= Duration::from_secs(91);
+        let expired = daemon.dispatch_supervisor_command(Request::Status, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(expired, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Unconfirmed));
-        // Real Claude 2.1.312, 24x80, 2026-10-31. No "Current session".
-        let captured = include_str!("fixtures/claude-2.1.312-usage.txt");
-        let view = format!("\x1bc{}", captured.replace('\n', "\r\n"));
-        daemon.app.mux.get_mut(&name).unwrap().feed(view.as_bytes()).unwrap();
-        let observed = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(rewind_picker().as_bytes()).unwrap();
+        let observed = daemon.dispatch_supervisor_command(Request::Status, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { ref receipt } if receipt.phase == Phase::Observed && receipt.interactive), "{observed:?}");
         // Commander stops polling at Unconfirmed: its recovery Close must work
         // without first receiving the late observation above.
-        let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap();
+        let record = daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap();
         record.receipt.phase = Phase::Unconfirmed;
         record.receipt.interactive = false;
-        assert!(daemon.dispatch_supervisor_command(Request::Step { key: Key::Next }, "usage-capture".into(), owner.clone()).await.is_err());
-        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "usage-capture".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "rewind-capture".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap().ends_with(b"\x1b") { tokio::task::yield_now().await; }
         }).await.unwrap();
         daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H❯".as_bytes()).unwrap();
-        let closed = daemon.dispatch_supervisor_command(Request::Status, "usage-capture".into(), owner.clone()).await.unwrap();
+        let closed = daemon.dispatch_supervisor_command(Request::Status, "rewind-capture".into(), owner.clone()).await.unwrap();
         assert!(matches!(closed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed && !receipt.interactive));
         let input = std::fs::read(root.path().join("input")).unwrap();
-        assert_eq!(String::from_utf8_lossy(&input).matches("/usage").count(), 1, "Close must not replay the uncertain command");
-        // A stale recovery control must not send Escape to the idle prompt.
-        daemon.supervisor_commands.records.get_mut(&("device-a".into(), "usage-capture".into())).unwrap().receipt.phase = Phase::Unconfirmed;
-        daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "usage-capture".into(), owner.clone()).await.unwrap();
-        assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input);
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "usage-next".into(), owner).await.unwrap();
+        assert_eq!(String::from_utf8_lossy(&input).matches("/rewind").count(), 1, "Close must not replay the uncertain command");
+        // A stale recovery control must not send Escape to the idle prompt, nor into a turn the
+        // operator started after the picker closed.
+        for stale in ["\x1bc\x1b[10;1H✢ Working… (esc to interrupt)\x1b[20;1H❯", "\x1bc\x1b[20;1H❯"] {
+            daemon.app.mux.get_mut(&name).unwrap().feed(stale.as_bytes()).unwrap();
+            daemon.supervisor_commands.records.get_mut(&("device-a".into(), "rewind-capture".into())).unwrap().receipt.phase = Phase::Unconfirmed;
+            daemon.dispatch_supervisor_command(Request::Step { key: Key::Cancel }, "rewind-capture".into(), owner.clone()).await.unwrap();
+            assert_eq!(std::fs::read(root.path().join("input")).unwrap(), input, "{stale:?}");
+        }
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Rewind, confirmed: true }, "rewind-next".into(), owner).await.unwrap();
     }
     #[tokio::test(flavor = "current_thread")]
-    async fn native_clear_and_a_repeat_codex_status_are_observed() {
+    async fn native_clear_and_a_repeat_codex_compact_are_observed() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::native_clear_and_a_repeat_codex_status_are_observed") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::native_clear_and_a_repeat_codex_compact_are_observed") { return; }
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Codex).await;
         let name = daemon.app.supervisor_name().to_owned();
@@ -2108,13 +2647,13 @@ mod tests {
         ).unwrap();
         let observed = daemon.dispatch_supervisor_command(Request::Status, "cmd-clear".into(), owner.clone()).await.unwrap();
         assert!(matches!(observed, DaemonMessage::SupervisorCommandReceipt { receipt } if receipt.phase == Phase::Observed));
-        // A repeat /status prints the same cell; its old copy scrolls away and
+        // A repeat /compact prints the same cell; its old copy scrolls away and
         // the screen is unchanged, so only the pane's new output proves it (cas-7ec8).
-        let status = "\x1bc\x1b[12;1H• Model: gpt-6.1-sol (reasoning high)\r\n• Context window: 72% left\r\n\x1b[20;1H› Ask Codex to do anything";
+        let status = "\x1bc\x1b[12;1H• Context compacted · 44s\r\n\x1b[20;1H› Ask Codex to do anything";
         daemon.app.mux.get_mut(&name).unwrap().feed(status.as_bytes()).unwrap();
         quiet_for(&mut daemon, &name, COMMAND_SETTLE);
         let input = std::fs::read(root.path().join("input")).unwrap().len();
-        daemon.dispatch_supervisor_command(Request::Run { command: Command::Usage, confirmed: false }, "cmd-status".into(), owner.clone()).await.unwrap();
+        daemon.dispatch_supervisor_command(Request::Run { command: Command::Compact, confirmed: false }, "cmd-status".into(), owner.clone()).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
             while !std::fs::read(root.path().join("input")).unwrap()[input..].ends_with(b"\r") { tokio::task::yield_now().await; }
         }).await.unwrap();
@@ -2130,7 +2669,81 @@ mod tests {
         assert_eq!(daemon_status(&mut daemon, "cmd-status", &owner).await, Phase::Observed);
     }
     #[test]
+    fn a_model_pick_types_only_what_the_served_list_holds_in_each_harness_own_form() {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok, OpenCode};
+        let model = |id: &str, efforts: &[&str], speeds: &[&str]| ModelOption {
+            id: id.into(), label: id.into(), group: String::new(),
+            efforts: efforts.iter().map(|effort| (*effort).to_owned()).collect(),
+            speeds: speeds.iter().map(|speed| crate::ui::factory::model_catalog::ModelSpeed { id: (*speed).to_owned(), label: (*speed).to_owned() }).collect(),
+        };
+        let list = [model("alpha", &["low", "high"], &["standard", "priority"]), model("beta", &[], &[])];
+        let pick = |id: Option<&str>, effort: Option<ModelEffort>, speed: Option<ModelSpeed>| ModelPick { id: id.map(str::to_owned), effort, speed };
+        let (low, high, priority) = (Some(ModelEffort::Low), Some(ModelEffort::High), Some(ModelSpeed::Priority));
+        for (cli, picked, typed) in [
+            (Claude, pick(Some("alpha"), None, None), "/model alpha"),
+            (Claude, pick(None, high, None), "/effort high"),
+            (Codex, pick(Some("alpha"), high, priority), "/model alpha --reasoning=high --speed=priority"),
+            (Codex, pick(Some("beta"), None, None), "/model beta"),
+            (Grok, pick(Some("alpha"), low, None), "/model alpha low"),
+            (Agy, pick(Some("alpha"), high, None), "/model alpha-high"),
+            (Agy, pick(Some("beta"), None, None), "/model beta"),
+        ] {
+            assert_eq!(model_line(cli, &picked, &list), Ok(typed.to_owned()), "{cli:?}");
+        }
+        for (cli, picked) in [
+            (Claude, pick(Some("gamma"), None, None)),
+            (Claude, pick(Some("alpha\r/exit"), None, None)),
+            (Claude, pick(Some("alpha"), high, None)),
+            (Claude, pick(None, None, None)),
+            (Claude, pick(None, Some(ModelEffort::Xhigh), None)),
+            (Codex, pick(None, high, None)),
+            (Codex, pick(Some("alpha"), Some(ModelEffort::Xhigh), None)),
+            (Codex, pick(Some("beta"), None, priority)),
+            (Grok, pick(Some("alpha"), high, priority)),
+            (Agy, pick(Some("alpha"), None, None)),
+            (OpenCode, pick(Some("alpha"), None, None)),
+        ] {
+            assert!(model_line(cli, &picked, &list).is_err(), "{cli:?} {picked:?}");
+        }
+        assert!(model_line(Codex, &pick(Some("alpha"), None, None), &[]).is_err(), "an unreadable list types nothing");
+    }
+    #[test]
+    fn each_harness_settles_a_typed_model_line_on_its_own_captured_reply() {
+        use cas_mux::SupervisorCli::{Agy, Claude, Codex, Grok};
+        macro_rules! capture { ($file:literal) => { include_str!(concat!("fixtures/native-models/", $file, ".txt")) }; }
+        // The pane's output since the line was typed is the screen's new lines.
+        let reply = |cli, before: &str, current: &str| {
+            let new = current.lines().filter(|line| !before.lines().any(|old| old == *line)).collect::<Vec<_>>().join("\n");
+            model_outcome(cli, before, current, &new)
+        };
+        for (cli, before, current, phase, detail) in [
+            (Codex, capture!("codex-082703-model-arg-entered"), capture!("codex-082714-model-arg-reasoning"), Phase::Observed, "Model changed to gpt-6-sol high for this session only"),
+            (Codex, capture!("codex-082714-model-arg-reasoning"), capture!("codex-082722-model-arg-only"), Phase::Observed, "Model changed to gpt-6-luna medium for this session only"),
+            (Codex, capture!("codex-082722-model-arg-only"), capture!("codex-082726-model-arg-bogus"), Phase::Rejected, "Model 'not-a-model' is unavailable."),
+            (Claude, capture!("claude-084111-iso-boot"), capture!("claude-084119-iso-model-arg"), Phase::Observed, "Set model to Sonnet 5.5 and saved"),
+            (Claude, capture!("claude-084119-iso-model-arg"), capture!("claude-084124-iso-effort"), Phase::Observed, "Set effort level to high"),
+            (Claude, capture!("claude-084124-iso-effort"), capture!("claude-082405-effort-set"), Phase::Rejected, "API error: 400 unknown provider for model not-a-model"),
+            (Grok, "", capture!("grok-082940-model-arg"), Phase::Observed, "Switched to Grok 4.6 (high effort)"),
+            (Grok, capture!("grok-082940-model-arg"), capture!("grok-082948-model-arg-effort"), Phase::Rejected, "unknown effort level 'xhigh'"),
+            (Grok, capture!("grok-082948-model-arg-effort"), capture!("grok-082951-model-bogus"), Phase::Rejected, "Unknown model: not-a-model"),
+            (Agy, "", capture!("agy-083227-model-arg"), Phase::Observed, "Model set to Gemini 4 Hydrogen (Medium)"),
+            (Agy, capture!("agy-083227-model-arg"), capture!("agy-083235-model-bogus"), Phase::Rejected, "Invalid model \"not-a-model\""),
+            (Agy, capture!("agy-084001-model-arg2"), capture!("agy-084011-effort-arg2"), Phase::Observed, "Effort set to medium"),
+            (Agy, capture!("agy-084011-effort-arg2"), capture!("agy-084015-effort-bogus"), Phase::Rejected, "Invalid effort \"bogus\""),
+        ] {
+            let (settled, said) = reply(cli, before, current).unwrap_or_else(|| panic!("{cli:?}: {detail}"));
+            assert!(settled == phase && said.starts_with(detail), "{cli:?}: {settled:?} {said}");
+        }
+        let echoed = capture!("claude-084119-iso-model-arg");
+        assert!(model_outcome(Claude, echoed, echoed, "").is_none(), "an unchanged screen and no new output prove nothing");
+        assert!(model_outcome(Claude, echoed, &format!("{echoed}\n❯ /model sonnet"), "❯ /model sonnet").is_none(), "the typed echo is not a reply");
+    }
+    #[test]
     fn prompt_readiness_refuses_busy_and_modal_screens() {
+        assert!(idle_prompt("Switched to Grok 4.5 (low effort)\n╭──╮\n│ ❯                │\n╰──╯\nShift+Tab:mode"), "Grok boxes its prompt");
+        assert!(!idle_prompt("╭──╮\n│ ❯ draft          │\n╰──╯"));
+        assert!(idle_prompt("──\n>\n──\n? for shortcuts"), "agy's prompt is a bare >");
+        assert!(!idle_prompt("> /model draft\n──"));
         assert!(idle_prompt("A reply\n❯\n? for shortcuts"));
         assert!(idle_prompt("❯ Try \"fix lint errors\"\n? for shortcuts"));
         assert!(!idle_prompt("✽ Compacting conversation… (14s · ↓ 975 tokens)\n❯"));
@@ -2140,5 +2753,7 @@ mod tests {
         assert!(!idle_prompt("Working · esc to interrupt\n❯"));
         assert!(!idle_prompt("Select model\n❯"));
         assert!(!idle_prompt("Still booting"));
+        assert!(!idle_prompt("Compacting conversation…\n│ ❯                │"), "Grok mid-compaction");
+        assert!(idle_prompt("Compacting conversation…\nCompaction completed in 5.5s.\n│ ❯                │"), "Grok's finished compaction leaves its start line in history");
     }
 }

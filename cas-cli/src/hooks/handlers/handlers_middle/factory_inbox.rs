@@ -176,9 +176,6 @@ fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
         });
 
     let mut body = format!("Action: {}", action.chars().take(70).collect::<String>());
-    if let Some(task) = &task {
-        body.push_str(&format!(" · Task: {task}"));
-    }
     if let Some(sha) = sha.filter(|sha| sha.len() <= 64) {
         body.push_str(&format!(" · SHA: {sha}"));
     }
@@ -192,6 +189,9 @@ fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
             )),
         }
     } else {
+        if let Some(task) = &task {
+            body.push_str(&format!(" · Task: {task}"));
+        }
         body.push_str(&format!("\nFull message: coordination action=inbox_poll notification_id={}", row.id));
     }
     let preview = row.prompt.trim();

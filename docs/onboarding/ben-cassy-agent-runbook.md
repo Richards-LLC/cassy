@@ -22,7 +22,7 @@ then any further Mac or Linux machine joins the same setup.
 - Your Bash tool has no terminal for prompts. Pass the non-interactive flags
   given here; when a command still waits for input, it belongs to Ben.
 - Never print, echo, log or paste a key value. Refer to keys by slot name. Keys
-  arrive from Daniel in `~/Desktop/ben-keys.txt` (phase 5).
+  arrive from Daniel in `~/ben-keys.txt` (phase 5).
 - After a step edits a shell startup file, run later commands through
   `zsh -lc '<command>'` (or ask Ben to restart Claude Code) so they see the new
   environment.
@@ -37,26 +37,30 @@ password or create the agent itself.
 2. Install Homebrew. It installs the Xcode Command Line Tools on the way and
    asks for Ben's password:
    `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`
-   then add it to login shells:
-   `echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile && eval "$(/opt/homebrew/bin/brew shellenv)"`
+   then add it to login shells (safe to rerun):
+   `grep -q 'brew shellenv' ~/.zprofile 2>/dev/null || echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile; eval "$(/opt/homebrew/bin/brew shellenv)"`
 3. Install Claude Code with Anthropic's native installer, then sign in with
    Ben's own Claude account (subscription login in the browser):
-   `curl -fsSL https://claude.ai/install.sh | bash`, then `claude`.
-4. Save Daniel's keys file as `~/Desktop/ben-keys.txt` (phase 5), start
-   Claude Code in `~`, and give it this file.
+   `curl -fsSL https://claude.ai/install.sh | bash`, then
+   `command -v claude || export PATH="$HOME/.local/bin:$PATH"`, then `claude`.
+4. Save Daniel's keys file as `~/ben-keys.txt` (home folder, not Desktop:
+   macOS asks a separate permission for Desktop files), start Claude Code in
+   `~`, and give it this file.
 
 ## Phase 1 — Verify the base Mac
 
 1. **Run:** `uname -m && sw_vers -productVersion`
-   **Expect:** `arm64` and a version of 14 or later. **Stop** on `x86_64`.
+   **Expect:** `arm64` and a version of 15 or later (Homebrew's supported
+   floor). **Stop** on `x86_64`; below 15, Ben updates macOS first.
 2. **Run:** `xcode-select -p && git --version && brew --version | head -1`
    **Expect:** a path (`/Library/Developer/CommandLineTools` or an Xcode path),
    `git version …`, `Homebrew …`. If `xcode-select -p` fails: **Ben** runs
    `xcode-select --install` and clicks Install; verify again.
 3. **Run:** `claude --version`
    **Expect:** a version string. Done.
-4. **Run:** `brew install gh jq`
-   **Verify:** `gh --version | head -1 && jq --version`
+4. **Run:** `brew install gh jq && brew install --cask google-chrome`
+   (Chrome is for Commander pairing and Cassy's browser tools.)
+   **Verify:** `gh --version | head -1 && jq --version && test -d "/Applications/Google Chrome.app" && echo chrome ok`
 5. **Ben** runs `gh auth login` (GitHub.com, HTTPS, browser) with the GitHub
    account that has access to the Richards-LLC repositories.
    **Verify:** `gh auth status` **Expect:** `Logged in to github.com account <ben's login>`.
@@ -72,8 +76,10 @@ password or create the agent itself.
    `Location: /Users/<ben>/.local/bin/cas`. If it prints
    `Cassy is installed, but a new terminal cannot run \`cas\` yet.`, add
    `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshenv` and re-verify.
-2. **Verify:** `zsh -lc 'command -v cas && cas --version'`
+2. **Verify:** `zsh -c 'command -v cas' && zsh -lc 'cas --version'`
    **Expect:** `/Users/<ben>/.local/bin/cas` and `cas 4.92.0 (…)` or newer.
+   The first command reads only `~/.zshenv`, like Claude Code's MCP launch;
+   if it prints nothing, the PATH line is missing from `~/.zshenv`.
 3. **Verify the signature** (keeps macOS permissions across updates):
    `codesign -d -r- ~/.local/bin/cas 2>&1 | grep -o 'identifier "dev.cassy.cas"'`
    **Expect:** `identifier "dev.cassy.cas"`. If empty, the install continues
@@ -95,7 +101,7 @@ Precondition: Daniel has added Ben's Cloud account (`BEN_CLOUD_EMAIL`) to the
    the printed URL. Fallback only when Daniel supplied `CAS_CLOUD_TOKEN`; this
    keeps the value out of the command text (`cas login` reads
    `CAS_CLOUD_TOKEN` as its `--token`):
-   `CAS_CLOUD_TOKEN="$(sed -n 's/^CAS_CLOUD_TOKEN=//p' ~/Desktop/ben-keys.txt)" cas login`
+   `CAS_CLOUD_TOKEN="$(sed -n 's/^CAS_CLOUD_TOKEN=//p' ~/ben-keys.txt)" cas login`
    **Verify:** `cas whoami` **Expect:** `Logged in as: <BEN_CLOUD_EMAIL>`.
    The login is machine-wide in `~/.cas/cloud.json`; every project inherits it.
 2. **Run:** `cas cloud team default petra-stella`
@@ -132,9 +138,9 @@ Precondition: Daniel has added Ben's Cloud account (`BEN_CLOUD_EMAIL`) to the
 ## Phase 5 — Keys
 
 Daniel fills a keys template and sends it out of band. Ben saves it as
-`~/Desktop/ben-keys.txt`. Format: `SLOT=value` per line; empty means skip.
+`~/ben-keys.txt`. Format: `SLOT=value` per line; empty means skip.
 
-1. **Verify:** `test -f ~/Desktop/ben-keys.txt && grep -c '=' ~/Desktop/ben-keys.txt`
+1. **Verify:** `test -f ~/ben-keys.txt && grep -c '=' ~/ben-keys.txt`
    **Expect:** a count. If the file is missing, ask Ben whether Daniel sent
    one; without it, skip this phase (every slot here is optional).
 2. Copy each non-empty optional provider slot (`GITHUB_TOKEN`,
@@ -147,11 +153,11 @@ Daniel fills a keys template and sends it out of band. Ben saves it as
 
    `mkdir -p ~/.config/cas && umask 077 && touch ~/.config/cas/credentials.env && chmod 600 ~/.config/cas/credentials.env`
 
-   `grep -E '^(GITHUB_TOKEN|GEMINI_API_KEY|OPENAI_API_KEY|EXA_API_KEY|NEON_API_KEY|VERCEL_TOKEN|POSTHOG_PERSONAL_API_KEY)=.+' ~/Desktop/ben-keys.txt | while IFS='=' read -r k v; do grep -q "^export $k=" ~/.config/cas/credentials.env || printf "export %s='%s'\n" "$k" "$v" >> ~/.config/cas/credentials.env; done`
+   `grep -E '^(GITHUB_TOKEN|GEMINI_API_KEY|OPENAI_API_KEY|EXA_API_KEY|NEON_API_KEY|VERCEL_TOKEN|POSTHOG_PERSONAL_API_KEY)=.+' ~/ben-keys.txt | while IFS='=' read -r k v; do v="${v#\"}"; v="${v%\"}"; grep -q "^export $k=" ~/.config/cas/credentials.env || printf "export %s='%s'\n" "$k" "$v" >> ~/.config/cas/credentials.env; done`
 
    **Verify:** `stat -f '%Lp %Su' ~/.config/cas/credentials.env && sed -E 's/=.*//' ~/.config/cas/credentials.env`
    **Expect:** `600 <ben>` and only `export NAME` lines (names, no values).
-3. After phase 8 passes, delete the keys file: `rm -P ~/Desktop/ben-keys.txt`.
+3. After phase 8 passes, delete the keys file: `rm ~/ben-keys.txt`.
 
 ### Key locations
 
@@ -168,7 +174,7 @@ Daniel fills a keys template and sends it out of band. Ben saves it as
 | `OPENAI_API_KEY` | Factory session summaries | credentials.env | 0600 | Daniel | same pattern |
 | `EXA_API_KEY` | Exa web search | credentials.env | 0600 | Daniel | `cas limits` shows `exa` without `auth-needed` |
 | `NEON_API_KEY`, `VERCEL_TOKEN` | `cas integrate neon` / `vercel` per project | credentials.env | 0600 | Daniel | same pattern |
-| Tailscale | Commander reaches the hub over the tailnet | Tailscale app sign-in | managed | Ben's account on `BEN_TAILNET` | `tailscale status` |
+| Tailscale | Commander reaches the hub over the tailnet | Tailscale app sign-in | managed | Ben's account on `BEN_TAILNET` | `/Applications/Tailscale.app/Contents/MacOS/Tailscale status` |
 | Device identity | This machine's Cloud device record | `~/.config/cas/device.json` | user | `cas device register` | `cas device info` |
 | Hub identity | Commander pairing identity | `~/.cas/hub/` | user | `cas hub` | `cas hub status` |
 | macOS signing | Stable code signature across updates | `~/.cas/macos-signing` (own keychain, generated password) | user | installer / `cas update` | phase 2 step 3 |
@@ -240,6 +246,9 @@ project, repeat phases 6 and 8 with its path.
 1. **Ben** installs the Tailscale standalone app from
    <https://tailscale.com/download/mac>, opens it, and signs in to
    `BEN_TAILNET`. **Verify:** `/Applications/Tailscale.app/Contents/MacOS/Tailscale status | head -3`
+   **Ben** approves the VPN configuration and system extension prompts
+   (System Settings if asked). Do not also install the Homebrew `tailscale`
+   formula; one Tailscale per Mac.
    **Expect:** this Mac listed with a `100.x` address. **Stop** if Ben does not
    know which tailnet: Daniel decides.
    Tailnet requirements (MagicDNS and HTTPS certificates on) are Daniel's; see
@@ -402,14 +411,15 @@ print, edit or invent an env value.
    and `neonctl auth` (browser). Use Neon through `neonctl`; do not add a Neon
    or Vercel MCP server (Daniel's rule).
 6. **Verify, read-only.** These read keys from `apps/backend/.env` into the
-   command's environment without printing them:
+   command's environment without printing them. Shell state does not carry
+   between Bash calls, so run each check as one call that starts with:
 
-   `cd ~/Petrastella/gabber-studio && envget() { sed -nE "s/^(export )?$1=//p" apps/backend/.env | head -1 | sed -E "s/^[\"']//; s/[\"']$//"; }`
+   `cd ~/Petrastella/gabber-studio && envget() { sed -nE "s/^(export )?$1=//p" apps/backend/.env | head -1 | sed -E "s/^[\"']//; s/[\"']$//"; };`
 
    | Check | Command | Expect |
    | --- | --- | --- |
    | GitHub | `gh repo view Richards-LLC/gabber-studio --json defaultBranchRef -q .defaultBranchRef.name` | `staging` |
-   | AWS identity | `AWS_ACCESS_KEY_ID="$(envget AWS_ACCESS_KEY_ID)" AWS_SECRET_ACCESS_KEY="$(envget AWS_SECRET_ACCESS_KEY)" aws sts get-caller-identity --region us-east-1 --query Arn --output text` | an `arn:aws:iam::…` line |
+   | AWS identity | `env -u AWS_PROFILE -u AWS_SESSION_TOKEN AWS_ACCESS_KEY_ID="$(envget AWS_ACCESS_KEY_ID)" AWS_SECRET_ACCESS_KEY="$(envget AWS_SECRET_ACCESS_KEY)" aws sts get-caller-identity --region us-east-1 --query Arn --output text` | an `arn:aws:iam::…` line |
    | SES | same prefix, `aws ses get-send-quota --region us-east-1` | JSON with `Max24HourSend` |
    | Stripe | `STRIPE_API_KEY="$(envget STRIPE_SECRET_KEY)" stripe balance retrieve \| jq .livemode` | `true` or `false`; tell Daniel which |
    | Vercel | `vercel whoami && vercel project ls --scope richards-llc` | Ben's username; `gabber-studio-backend` and `gabber-studio-frontend` listed |

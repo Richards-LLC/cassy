@@ -53,7 +53,7 @@ impl PublishRoots {
 /// registers it in this repository and the candidate actually resolves there.
 /// The toplevel check prevents a stale registration redirected by a symlink
 /// from treating repository internals as checkout content.
-fn registered_checkout_root(candidate: &Path, project_root: &Path) -> Option<PathBuf> {
+pub(crate) fn registered_checkout_root(candidate: &Path, project_root: &Path) -> Option<PathBuf> {
     let git = |directory: &Path, args: &[&str]| {
         let output = crate::bounded_process::Command::new("git")
             .arg("-C")

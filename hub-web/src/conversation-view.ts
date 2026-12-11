@@ -6,7 +6,7 @@ import { joinSpoken, spokenSupervisor, supervisorDescription } from "./spoken-na
 import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
-import { hydrateReplyImages } from "./reply-images";
+import { hydrateReplyFiles, hydrateReplyImages } from "./reply-images";
 import { hydrateReplyLinks, parseReplyLink, replyLinksAnswered } from "./reply-links";
 import type { ProgressTask } from "./progress-model";
 import { syncReplyFold } from "./reply-fold";
@@ -708,7 +708,7 @@ export class ConversationView {
       const grew = this.lastContentHeight !== undefined && contentHeight !== this.lastContentHeight;
       this.lastContentHeight = contentHeight;
       if (grew && this.following) { this.pin(); return; }
-      this.following = shouldFollowTail(this.element);
+      this.following = !this.focusHeld() && shouldFollowTail(this.element);
       this.jump.hidden = this.following;
       this.scrolledTo = this.element.scrollTop;
       // The reader scrolled their focused control away: their scroll is the place now.
@@ -1650,6 +1650,11 @@ export class ConversationView {
           const kept = nested[index];
           if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
         });
+        const cards = [...(previous?.querySelectorAll<HTMLElement>(".reply-file-card") ?? [])];
+        for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
+          const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
+          if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+        }
         bubble.classList.add("conversation-turn");
         bubble.dataset.testid = "conversation-turn";
         bubble.dataset.key = turn.key;
@@ -2239,7 +2244,9 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
 /** Without a machine to ask, an inline image stays the reply's own text. */
 function withReplyImages(nodes: HTMLElement[], context: TurnRenderContext | undefined): HTMLElement[] {
   const resolve = replyImageResolver;
-  hydrateReplyImages(nodes, reference => context && resolve ? resolve(reference, context) : Promise.resolve(undefined));
+  const resolveMedia = (reference: string) => context && resolve ? resolve(reference, context) : Promise.resolve(undefined);
+  hydrateReplyImages(nodes, resolveMedia);
+  hydrateReplyFiles(nodes, resolveMedia);
   return nodes;
 }
 

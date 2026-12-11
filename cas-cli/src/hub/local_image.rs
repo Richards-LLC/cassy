@@ -1,14 +1,7 @@
-//! Images a supervisor reply names by path (cas-85bfb): only a PNG, JPEG,
-//! WebP or GIF file inside the session project's own artifacts directory.
-//!
-//! The browser sends the path as written, base64url-encoded after
-//! [`LOCAL_IMAGE_PREFIX`], through the existing session media ticket and
-//! content routes. This module is the only place it becomes a file, and it
-//! is not a file-read primitive: the path must lie under
-//! `[factory] artifacts_root/<project-key>/`, every component is opened with
-//! O_NOFOLLOW beneath that directory (no `..`, no symlinks, no re-resolution
-//! race), and the bytes themselves must be one of four image formats whose
-//! extension agrees, within a size cap.
+//! Reply media, resolved only on the owning machine through session media tickets.
+//! Legacy image references retain their artifacts-only policy. File cards admit
+//! previewable files beneath project write roots after canonicalization, then
+//! open the canonical relative path with O_NOFOLLOW to prevent symlink races.
 use super::composer_upload::open_beneath;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -20,6 +13,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Artifact references starting with this name a local image path.
 pub(crate) const LOCAL_IMAGE_PREFIX: &str = "local-";
+pub(crate) const LOCAL_FILE_PREFIX: &str = "file-";
 /// An inline reply image is a screenshot, not a download.
 pub(crate) const LOCAL_IMAGE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -60,9 +54,14 @@ fn below_same_directory(_written: &Path, _project: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Resolve a `local-…` reference for the project whose `.cas` is `cas_root`.
+/// Resolve a `local-…` image or `file-…` card reference for the project whose `.cas` is `cas_root`.
 /// Every refusal is the same opaque error; the route answers a generic 404.
 pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Result<(PublishedArtifact, File)> {
+    if let Some(encoded) = reference.strip_prefix(LOCAL_FILE_PREFIX) {
+        anyhow::ensure!(!encoded.is_empty() && encoded.len() <= 4_096, "file unavailable");
+        let written = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded)?)?;
+        return open_reply_file(cas_root, Path::new(&written), reference);
+    }
     let encoded = reference.strip_prefix(LOCAL_IMAGE_PREFIX).filter(|value| !value.is_empty() && value.len() <= 4_096);
     let encoded = encoded.ok_or_else(|| anyhow::anyhow!("image unavailable"))?;
     let written = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded)?)?;
@@ -116,6 +115,68 @@ pub(crate) fn open_local_image(cas_root: &Path, reference: &str) -> anyhow::Resu
         },
         file,
     ))
+}
+
+/// The same grants as the write guard, without granting session transcripts.
+fn open_reply_file(cas_root: &Path, written: &Path, reference: &str) -> anyhow::Result<(PublishedArtifact, File)> {
+    anyhow::ensure!(written.is_absolute() && written.components().all(|part| matches!(part, Component::RootDir | Component::Normal(_))), "file unavailable");
+    let resolved = written.canonicalize()?;
+    let project = cas_root.parent().ok_or_else(|| anyhow::anyhow!("file unavailable"))?.canonicalize()?;
+    let config = crate::config::Config::load(cas_root)?;
+    let factory = config.factory();
+    let mut roots = crate::config::operator_policy::effective_write_roots(&factory.write_roots, &crate::config::operator_policy::user_write_roots(), cas_root);
+    let artifacts = crate::config::resolved_factory_artifacts_root(factory.artifacts_root.as_deref());
+    let scoped = crate::config::project_factory_artifacts_root(cas_root, &artifacts);
+    let scoped = crate::config::canonical_factory_task_artifact_dir(&artifacts, &scoped);
+    if let Ok(base) = artifacts.canonicalize() {
+        // An operator grant cannot widen the artifact namespace. Also check
+        // the written path so an aliased project slice cannot escape the base.
+        if resolved.starts_with(&base) || written.starts_with(&base) || written.starts_with(&artifacts) {
+            anyhow::ensure!(scoped.as_ref().is_some_and(|root| resolved.starts_with(root)), "file unavailable");
+        }
+    }
+    roots.extend(scoped);
+    let checkout = crate::artifacts::paths::registered_checkout_root(&resolved, &project)
+        .unwrap_or_else(|| project.clone());
+    roots.push(checkout);
+    anyhow::ensure!(!resolved.components().any(|part| matches!(part, Component::Normal(name) if name == "transcripts" || name == "sessions")), "file unavailable");
+    let base = roots.into_iter().filter_map(|root| root.canonicalize().ok())
+        .filter(|root| resolved.starts_with(root)).max_by_key(|root| root.components().count())
+        .ok_or_else(|| anyhow::anyhow!("file unavailable"))?;
+    let relative = resolved.strip_prefix(&base)?;
+    // Granted roots may themselves live under .cas (artifacts and worktrees).
+    // Private components below the matched root are forbidden for every grant.
+    anyhow::ensure!(!relative.components().any(|part| matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| name.eq_ignore_ascii_case(".cas") || name.eq_ignore_ascii_case(".git")))), "file unavailable");
+    let mut file = open_beneath(&base, relative)?;
+    let metadata = file.metadata()?;
+    anyhow::ensure!(metadata.is_file() && metadata.len() > 0 && metadata.len() <= LOCAL_IMAGE_MAX_BYTES, "file unavailable");
+    // Gate on the real target's extension and bytes, never the symlink's name.
+    let extension = resolved.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mut head = [0u8; 512];
+    let read = file.read(&mut head)?;
+    let mime = if let Some((mime, extensions)) = sniff(&head[..read]) {
+        anyhow::ensure!(extensions.contains(&extension.as_str()), "file unavailable");
+        mime
+    } else if extension == "pdf" && head[..read].starts_with(b"%PDF-") {
+        "application/pdf"
+    } else if matches!(extension.as_str(), "html" | "htm" | "md" | "markdown") {
+        file.rewind()?;
+        let mut text = String::new();
+        (&mut file).take(LOCAL_IMAGE_MAX_BYTES + 1).read_to_string(&mut text)?;
+        anyhow::ensure!(text.len() as u64 <= LOCAL_IMAGE_MAX_BYTES, "file unavailable");
+        anyhow::ensure!(!text.chars().any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')), "file unavailable");
+        if matches!(extension.as_str(), "html" | "htm") { "text/html" } else { "text/markdown" }
+    } else {
+        anyhow::bail!("file unavailable");
+    };
+    file.rewind()?;
+    Ok((PublishedArtifact {
+        id: reference.to_owned(), task_id: String::new(),
+        name: resolved.file_name().and_then(|name| name.to_str()).unwrap_or("File").to_owned(),
+        mime: mime.to_owned(), size_bytes: metadata.len(), sha256: String::new(),
+        cloud_artifact_id: None, status: "local".to_owned(), cloud_url: None,
+        slack_permalink: None, created_at: String::new(), revocation: None,
+    }, file))
 }
 
 pub(super) fn read_published_image(
@@ -190,6 +251,137 @@ mod tests {
         }
         assert!(open_local_image(&root, "local-%2e%2e").is_err());
         assert!(open_local_image(&root, "art-shot").is_err());
+    }
+
+    #[test]
+    fn file_cards_gate_real_targets_by_write_root_type_and_registered_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let project = base.join("project");
+        let root = project.join(".cas");
+        let downloads = base.join("Downloads");
+        let artifacts = base.join(".cas/artifacts");
+        for dir in [&root, &downloads, &artifacts] { std::fs::create_dir_all(dir).unwrap(); }
+        std::fs::write(root.join("config.toml"), format!("[factory]\nartifacts_root = {:?}\nwrite_roots = [{:?}]\n", artifacts, downloads)).unwrap();
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").arg("-C").arg(&project)
+                .args(["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"])
+                .args(args).env_remove("GIT_DIR").env_remove("GIT_WORK_TREE").env_remove("GIT_COMMON_DIR").env_remove("GIT_INDEX_FILE").output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init"]);
+        git(&["commit", "--allow-empty", "-m", "fixture"]);
+        let checkout = project.join(".cas/worktrees/worker");
+        git(&["worktree", "add", "--detach", checkout.to_str().unwrap(), "HEAD"]);
+        let project_artifacts = crate::config::project_factory_artifacts_root(&root, &artifacts);
+        std::fs::create_dir_all(&project_artifacts).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n0000";
+        let allowed: Vec<(PathBuf, &[u8], &str)> = vec![
+            (checkout.join("shot.png"), png, "image/png"),
+            (downloads.join("report.pdf"), b"%PDF-1.7\n", "application/pdf"),
+            (project.join("report.html"), b"<h1>Report</h1><script>bad()</script>", "text/html"),
+            (project_artifacts.join("notes.md"), b"# Report", "text/markdown"),
+        ];
+        let reference = |path: &Path| format!("{LOCAL_FILE_PREFIX}{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
+        for (path, bytes, mime) in &allowed {
+            std::fs::write(path, bytes).unwrap();
+            let (record, _) = open_local_image(&root, &reference(path)).unwrap();
+            assert_eq!(record.mime, *mime, "{}", path.display());
+        }
+        let outside = base.join("outside.png");
+        std::fs::write(&outside, png).unwrap();
+        let private = root.join("transcript.md");
+        std::fs::write(&private, "private session").unwrap();
+        let mut refused = vec![outside.clone(), private, checkout.join("missing.png")];
+        // Broad write roots must not expose sibling stores or Git metadata;
+        // artifacts admit only this project's slice, even under a .cas base.
+        for path in [
+            downloads.join("sibling/.cas/knowledge/current-state.md"),
+            downloads.join("sibling/.git/config.md"),
+            downloads.join("sibling/.CAS/knowledge/current-state.md"),
+            downloads.join("sibling/.Git/config.md"),
+            checkout.join(".cas/private.md"),
+            checkout.join("nested/.git/private.md"),
+            project_artifacts.join(".cas/private.md"),
+            project_artifacts.join(".git/private.md"),
+            artifacts.join("other-project/notes.md"),
+            artifacts.join("notes.md"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "# Private").unwrap();
+            refused.push(path);
+        }
+        for name in [".env", "key.pem", "session.log", "fake.pdf"] {
+            let path = checkout.join(name);
+            std::fs::write(&path, png).unwrap();
+            refused.push(path);
+        }
+        #[cfg(unix)]
+        {
+            let escape = checkout.join("escape.png");
+            std::os::unix::fs::symlink(&outside, &escape).unwrap();
+            refused.push(escape);
+            let private_alias = checkout.join("private-alias.md");
+            std::os::unix::fs::symlink(downloads.join("sibling/.cas/knowledge/current-state.md"), &private_alias).unwrap();
+            refused.push(private_alias);
+            let foreign_alias = checkout.join("foreign-artifacts.md");
+            std::os::unix::fs::symlink(artifacts.join("other-project/notes.md"), &foreign_alias).unwrap();
+            refused.push(foreign_alias);
+            let disguised = checkout.join("disguised.md");
+            std::os::unix::fs::symlink(checkout.join(".env"), &disguised).unwrap();
+            refused.push(disguised);
+        }
+        for path in refused {
+            assert!(open_local_image(&root, &reference(&path)).is_err(), "{} must be refused", path.display());
+        }
+    }
+
+    #[test]
+    fn file_artifact_namespace_overrides_user_and_project_write_grants() {
+        let env = crate::test_support::TestEnvGuard::temp_home();
+        let home = env.home().canonicalize().unwrap();
+        let root = home.join("project/.cas");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(home.join(".cas")).unwrap();
+        let reference = |path: &Path| format!("{LOCAL_FILE_PREFIX}{}", URL_SAFE_NO_PAD.encode(path.to_str().unwrap()));
+        for configured in ["~/.cas/artifacts", "~"] {
+            let base = crate::config::resolved_factory_artifacts_root(Some(configured));
+            std::fs::create_dir_all(&base).unwrap();
+            let own = crate::config::project_factory_artifacts_root(&root, &base);
+            let collision = base.join(format!("{}-other", own.file_name().unwrap().to_str().unwrap()));
+            let foreign = base.join("other-project");
+            let knowledge = home.join("sibling/.cas/knowledge");
+            for dir in [&own, &collision, &foreign, &knowledge] {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join("notes.md"), "# Private report").unwrap();
+            }
+            // Use the real user-config reader, not a fake merged-root list.
+            // The explicit foreign roots also prove a more-specific matched
+            // root cannot override the artifacts boundary (including '~').
+            std::fs::write(home.join(".cas/config.toml"), format!(
+                "[factory]\nwrite_roots = [{:?}, {:?}, {:?}, {:?}]\n", base, foreign, collision, knowledge
+            )).unwrap();
+            std::fs::write(root.join("config.toml"), format!(
+                "[factory]\nartifacts_root = {configured:?}\nwrite_roots = [{base:?}]\n"
+            )).unwrap();
+            let user_roots = crate::config::operator_policy::user_write_roots();
+            let effective = crate::config::operator_policy::effective_write_roots(&[], &user_roots, &root);
+            if configured != "~" { assert!(effective.contains(&base.canonicalize().unwrap())); }
+            assert!(effective.contains(&foreign.canonicalize().unwrap()));
+            assert!(effective.contains(&collision.canonicalize().unwrap()));
+            assert!(effective.contains(&knowledge.canonicalize().unwrap()));
+            assert_eq!(open_local_image(&root, &reference(&own.join("notes.md"))).unwrap().0.mime, "text/markdown");
+            for refused in [foreign.join("notes.md"), collision.join("notes.md")] {
+                assert!(open_local_image(&root, &reference(&refused)).is_err(), "{} under {configured} must be refused", refused.display());
+            }
+            #[cfg(unix)]
+            {
+                std::fs::remove_dir_all(&own).unwrap();
+                std::os::unix::fs::symlink(&knowledge, &own).unwrap();
+                assert!(open_local_image(&root, &reference(&own.join("notes.md"))).is_err(), "an aliased artifacts slice must not borrow another grant");
+                std::fs::remove_file(&own).unwrap();
+            }
+        }
     }
 
     fn aliased_project() -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {

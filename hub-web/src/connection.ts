@@ -824,7 +824,10 @@ export class HubConnectionSupervisor {
         url.searchParams.set("t", body.ticket);
         // Convert the hub's clock to this browser's clock for the expiry fast path.
         const expiresAt = new Date(Date.parse(body.expires_at) - this.clockOffsetMs).toISOString();
-        return { ok: true, view: { artifact_id: artifactId, url: url.href, expires_at: expiresAt } };
+        return { ok: true, view: { artifact_id: artifactId, url: url.href, expires_at: expiresAt,
+          ...(typeof body.name === "string" ? { name: body.name } : {}),
+          ...(typeof body.mime === "string" ? { mime: body.mime } : {}),
+        } };
       }
       return { ok: false, status: response.ok ? 502 : response.status, code: typeof body?.error === "string" ? body.error : "preview_unavailable" };
     });

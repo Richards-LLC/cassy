@@ -64,13 +64,19 @@ interface SelectField extends FieldCommon {
   readonly value?: string;
 }
 
+interface RangeField extends FieldCommon {
+  readonly kind: "range";
+  readonly value?: string;
+  readonly hideLabel?: boolean;
+}
+
 interface ChoiceField<Kind extends "radios" | "checkboxes"> extends FieldCommon {
   readonly kind: Kind;
   readonly options: readonly Choice[];
   readonly value?: string | readonly string[];
 }
 
-type MarkupSpec = TextField<Exclude<TextKind, "secret">> | SelectField | ChoiceField<"radios"> | ChoiceField<"checkboxes">;
+type MarkupSpec = TextField<Exclude<TextKind, "secret">> | SelectField | RangeField | ChoiceField<"radios"> | ChoiceField<"checkboxes">;
 type FieldSpec = MarkupSpec | TextField<"secret">;
 interface Built<Control extends HTMLElement> { readonly root: HTMLElement; readonly control: Control }
 
@@ -107,6 +113,9 @@ function markup(spec: FieldSpec): string {
   if (spec.kind === "select") {
     const options = spec.options.map(([value, text]) => `<option${attributes({ value, selected: value === spec.value })}>${escapeHtml(text)}</option>`).join("");
     return `<div class="${fieldClass}">${label}<select${attributes({ ...shared, ...spec.attrs })}>${options}</select>${hint}</div>`;
+  }
+  if (spec.kind === "range") {
+    return `<div class="${fieldClass}">${label}<input${attributes({ ...shared, type: "range", value: spec.value, ...spec.attrs })}>${hint}</div>`;
   }
   const { type, ...hints } = TEXT_KINDS[spec.kind];
   const own = { ...shared, ...hints, enterkeyhint: spec.enter };

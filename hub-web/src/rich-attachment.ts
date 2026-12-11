@@ -7,6 +7,7 @@ type Preview = HTMLElement & {
   retryPreview?: () => void;
   machineId?: string;
   available?: () => boolean;
+  loadEagerly?: boolean;
   previewStateChanged?: (state: string) => void;
 };
 
@@ -25,7 +26,8 @@ const INLINE_IMAGE_MIME = /^image\/(png|jpeg|gif|webp|avif|svg\+xml)$/;
 export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchView: () => Promise<ArtifactViewResult | undefined>, options: { machineId?: string; available?: () => boolean; gallery?: readonly ArtifactRef[]; fetchImage?: (file: ArtifactRef) => Promise<ArtifactViewResult | undefined>; explain?: (refusal: Extract<ArtifactViewResult, { ok: false }>) => string } = {}): HTMLElement {
   const mime = file.mime.split(";")[0]!.trim().toLowerCase();
   const image = INLINE_IMAGE_MIME.test(mime);
-  if (!image && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
+  const textDocument = file.artifact_id.startsWith("file-") && /^text\/(html|markdown)$/.test(mime);
+  if (!image && !textDocument && !/^(video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/.test(mime)) return sheet;
   const document = sheet.ownerDocument;
   const note = document.createElement("span"); note.className = "preview-note"; note.setAttribute("role", "status"); note.setAttribute("aria-label", "Preview status");
   let viewerUnavailable = false, previewReason = "";
@@ -60,6 +62,7 @@ export function inlineAttachment(sheet: HTMLElement, file: ArtifactRef, fetchVie
   const root = document.createElement("div"); root.className = "rich-attachment"; root.dataset.testid = "rich-attachment"; root.style.width = image ? "40rem" : "640px"; root.style.maxWidth = "100%"; root.style.minWidth = "0";
   const viewport = document.createElement("commander-media-preview") as Preview; viewport.className = "rich-media"; viewport.dataset.testid = "rich-media";
   viewport.machineId = options.machineId; viewport.available = options.available;
+  viewport.loadEagerly = file.artifact_id.startsWith("file-");
   viewport.dataset.previewState = "pending";
   if (image) viewport.classList.add("rich-inline-image");
   else {

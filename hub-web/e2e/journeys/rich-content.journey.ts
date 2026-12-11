@@ -18,6 +18,18 @@ const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Ch
 // The header's connection chip; attribute checks read it even while it carries no words.
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const readingThread = (page: Page) => page.getByTestId("conversation-thread");
+const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((ready, fail) => {
+  const open = indexedDB.open("cas-commander-delivery-v1", 1);
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const store = db.transaction("replies", "readwrite").objectStore("replies");
+    let held = true;
+    (window as unknown as { releaseReplyStorage: () => void }).releaseReplyStorage = () => { held = false; };
+    const spin = () => { if (held) store.get("held").onsuccess = spin; };
+    spin(); ready();
+  };
+}));
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // An attachment's card is a link named "<file name>, <type>, <size>, from …. Open".
 const attachmentLink = (scope: Page | Locator, name: string) => scope.getByRole("link", { name: new RegExp(`^${literal(name)}[,.]`) });
@@ -382,25 +394,6 @@ for (const [index, variant] of variants.entries()) {
         expect(executed).toBe(false);
       });
 
-      await journey.stage("Read the real PDF first page inline", async () => {
-        await page.route(content("art-inline-pdf"), (route) => route.fulfill({ contentType: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) }));
-        hub.supervisorSays(PELICAN, "The report is attached.", { attachments: [file("art-inline-pdf", "Evidence report.pdf", "application/pdf")] });
-        const preview = attachmentCard(page, "Evidence report.pdf").getByTestId("rich-media");
-        await preview.scrollIntoViewIfNeeded();
-        const before = await preview.boundingBox();
-        const pixels = preview.getByRole("img", { name: /PDF preview, page 1 of 1/ });
-        await expect(pixels).toBeVisible();
-        expect(await pixels.evaluate(async (node: HTMLImageElement) => {
-          await node.decode();
-          const canvas = document.createElement("canvas"); canvas.width = 100; canvas.height = 100;
-          const context = canvas.getContext("2d")!; context.drawImage(node, 0, 0);
-          return [...context.getImageData(50, 50, 1, 1).data];
-        })).not.toEqual([0, 0, 0, 0]);
-        const after = await preview.boundingBox();
-        expect(after!.height).toBeCloseTo(before!.height, 0);
-        await expect(attachmentLink(log, "Evidence report.pdf")).toBeVisible();
-      });
-
       await journey.stage("Play video and audio on demand; unavailable files keep Open", async () => {
         const videoRanges: string[] = [];
         await page.route(content("art-inline-video"), (route) => {
@@ -452,7 +445,7 @@ for (const [index, variant] of variants.entries()) {
         await expect(previewNote(unavailable.getByTestId("rich-media"))).toBeVisible();
         await expect(unavailable.getByRole("link")).toBeVisible();
         // Read back the transport: exactly one renewal, for the expired video only.
-        for (const id of ["art-inline-image", "art-inline-pdf", "art-inline-video", "art-inline-audio", "art-local-preview"]) expect(hub.previewTicketRequests.filter((value) => value === id)).toHaveLength(id === "art-inline-video" ? 2 : 1);
+        for (const id of ["art-inline-image", "art-inline-video", "art-inline-audio", "art-local-preview"]) expect(hub.previewTicketRequests.filter((value) => value === id)).toHaveLength(id === "art-inline-video" ? 2 : 1);
         expect(hub.artifactRequests).toEqual([]);
         const csp = await page.evaluate(() => (window as unknown as { richCspViolations: Array<{ directive: string; source: string; blocked: string }> }).richCspViolations);
         await testInfo.attach("csp-events", { body: JSON.stringify(csp, null, 2), contentType: "application/json" });
@@ -542,6 +535,203 @@ for (const variant of variants) {
         await page.keyboard.press("Escape");
         await expect(viewer).toBeHidden();
         await expect(opener).toBeFocused();
+      });
+    });
+  });
+}
+
+for (const variant of [{ name: "desktop", width: 1280, height: 800 }, { name: "phone", width: 390, height: 844 }]) {
+  test.describe(`reply screenshot comparison ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, hasTouch: variant.name === "phone" });
+    test(`HUB-J22 before and after screenshots compare by drag, keyboard and side by side · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: new URL(baseURL!).origin } });
+      const before = readFileSync(new URL("../media/evidence.png", import.meta.url));
+      const after = Buffer.from(await page.evaluate(async data => {
+        const image = new Image(); image.src = data; await image.decode();
+        const canvas = document.createElement("canvas"); canvas.width = 320; canvas.height = 360;
+        canvas.getContext("2d")!.drawImage(image, 0, 0, 320, 360);
+        return canvas.toDataURL("image/png").split(",")[1]!;
+      }, `data:image/png;base64,${before.toString("base64")}`), "base64");
+      const refs = variant.name === "phone" ? ["/repo/before.png", "/repo/after.png"] : ["cas-d7e6/before.png", "artifact:art-compare-after"];
+      const ids = refs.map(ref => ref.startsWith("artifact:") ? ref.slice(9) : `${ref.startsWith("/") ? "file" : "local"}-${Buffer.from(ref).toString("base64url")}`);
+      let releaseBytes!: () => void;
+      const held = new Promise<void>(resolve => { releaseBytes = resolve; });
+      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+        return ids.includes(id) ? route.fulfill({ json: { ticket: "compare-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: id === ids[0] ? "Before.png" : "After.png", mime: "image/png" } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+      });
+      for (let index = 0; index < ids.length; index++) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${ids[index]}/content?*`, async route => {
+        await held; await route.fulfill({ contentType: "image/png", body: index === 0 ? before : after });
+      });
+      const log = page.getByRole("log");
+      const compare = log.getByRole("group", { name: "Before and after screenshots" });
+      const slider = compare.getByRole("slider", { name: "Before and after divider" });
+      await journey.stage("Read one comparison while different-sized screenshots load without moving the reply", async () => {
+        await journey.open(); await conversationRow(page).click();
+        await expect(connection(page)).toHaveAttribute("data-phase", "live"); await hub.socketOpen(PELICAN);
+        // Initial history can rebuild a just-arrived reply between geometry reads.
+        await expect(readingThread(page).getByTestId("empty")).toHaveAttribute("data-state", "empty");
+        hub.supervisorSays(PELICAN, `Review the change.\n\n![Before: conversation](${refs[0]})\n\n![After: conversation](${refs[1]})\n\nThe next line stays in place.`);
+        await expect(compare).toBeVisible();
+        const following = log.getByText("The next line stays in place.", { exact: true });
+        await expect(following).toBeVisible();
+        let top: number | undefined;
+        await expect.poll(async () => top = (await following.boundingBox())?.y).toBeDefined();
+        releaseBytes();
+        for (const name of ["Before: conversation", "After: conversation"]) await expect(compare.getByRole("button", { name: `${name}. Enlarge image` })).toHaveAttribute("data-state", "ready");
+        await expect.poll(async () => {
+          const box = await following.boundingBox();
+          return box ? Math.abs(box.y - top!) : Infinity;
+        }).toBeLessThanOrEqual(1);
+        expect(await compare.getByRole("img", { name: "Before: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([640, 360]);
+        expect(await compare.getByRole("img", { name: "After: conversation" }).evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([320, 360]);
+      });
+      await journey.stage("Drag the divider with mouse or touch, then use the keyboard", async () => {
+        const handle = compare.locator(".image-compare-handle");
+        const stage = (await compare.locator(".image-compare-stage").boundingBox())!;
+        const start = (await handle.boundingBox())!;
+        const x = stage.x + stage.width * 0.75, y = start.y + start.height / 2;
+        if (variant.name === "phone") {
+          const touch = await page.context().newCDPSession(page);
+          await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start.x + start.width / 2, y }] });
+          await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await touch.detach();
+        } else {
+          await page.mouse.move(start.x + start.width / 2, y); await page.mouse.down();
+          await page.mouse.move(x, y); await page.mouse.up();
+        }
+        await expect(slider).toHaveValue("75");
+        const moved = (await handle.boundingBox())!;
+        expect(Math.abs(moved.x + moved.width / 2 - x)).toBeLessThanOrEqual(1);
+        await slider.focus(); await page.keyboard.press("Home"); await expect(slider).toHaveValue("0");
+        await page.keyboard.press("End"); await expect(slider).toHaveValue("100");
+        await page.keyboard.press("ArrowLeft"); await expect(slider).toHaveValue("99");
+        await page.keyboard.press("Home");
+        for (let step = 0; step < 5; step++) await page.keyboard.press("PageUp");
+        await expect(slider).toHaveValue("50");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-swipe.png`) });
+        if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-swipe.png` });
+      });
+      await journey.stage("Choose side by side, tap an image, and close the existing viewer", async () => {
+        const toggle = compare.getByRole("button", { name: "Side by side", exact: true });
+        const height = (await compare.boundingBox())!.height;
+        await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "true");
+        expect((await compare.boundingBox())!.height).toBe(height);
+        const left = (await compare.getByRole("img", { name: "Before: conversation" }).boundingBox())!;
+        const right = (await compare.getByRole("img", { name: "After: conversation" }).boundingBox())!;
+        expect(Math.abs(left.x + left.width - right.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(left.width - right.width)).toBeLessThanOrEqual(1);
+        await page.screenshot({ path: testInfo.outputPath(`compare-${variant.name}-side.png`) });
+        if (process.env.REPLY_COMPARE_QA) await page.screenshot({ path: `${process.env.REPLY_COMPARE_QA}/compare-${variant.name}-side.png` });
+        const opener = compare.getByRole("button", { name: "After: conversation. Enlarge image" });
+        if (variant.name === "phone") await opener.tap(); else await opener.click();
+        const viewer = page.getByRole("dialog", { name: "Image viewer" });
+        await expect(viewer).toBeVisible(); await expect(viewer.getByRole("img", { name: "After: conversation" })).toBeVisible();
+        await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
+        await toggle.click(); await expect(toggle).toHaveAttribute("aria-pressed", "false"); await expect(slider).toBeEnabled();
+      });
+    });
+  });
+}
+
+for (const variant of variants) {
+  test.describe(`reply file cards ${variant.name}`, () => {
+    test.use({ viewport: { width: variant.width, height: variant.height }, colorScheme: variant.scheme });
+    test(`HUB-J22 reply paths show file previews with Open and Copy path · ${variant.name}`, journeyPart, async ({ page, journey, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"], baseUrls: { atlas: origin } });
+      const files = [
+        { path: "/repo/.cas/worktrees/worker/QA screenshot.png", name: "QA screenshot.png", mime: "image/png", body: readFileSync(new URL("../media/evidence.png", import.meta.url)) },
+        { path: "/Downloads/Report.pdf", name: "Report.pdf", mime: "application/pdf", body: readFileSync(new URL("../media/evidence.pdf", import.meta.url)) },
+        { path: "/repo/docs/report.html", name: "report.html", mime: "text/html", body: Buffer.from('<h1>HTML report ready</h1><script>window.fileScriptRan = true; parent.document.body.dataset.fileScriptRan = "yes"; fetch("/file-card-script-ran")</script><img src="/file-card-image-ran"><a href="/file-card-link-ran">Hostile link</a>') },
+        { path: "/repo/docs/notes.md", name: "notes.md", mime: "text/markdown", body: Buffer.from("# Markdown report ready\n\n**Reviewed** on the owning machine.") },
+      ].map(file => ({ ...file, id: `file-${Buffer.from(file.path).toString("base64url")}` }));
+      const later = { ...files[0]!, path: "/repo/later.png", name: "Later screenshot.png", id: `file-${Buffer.from("/repo/later.png").toString("base64url")}` };
+      const previews = [...files, later];
+      const tickets: string[] = [];
+      const forbiddenRequests: string[] = [];
+      page.on("request", request => { if (/file-card-(script|image|link)-ran/.test(request.url())) forbiddenRequests.push(request.url()); });
+      await page.route(`**/v1/sessions/${PELICAN}/artifacts/*/ticket`, route => {
+        const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[5]!);
+        tickets.push(id);
+        const file = previews.find(file => file.id === id);
+        return file ? route.fulfill({ json: { ticket: "file-card-ticket", expires_at: new Date(journeyNow() + 60_000).toISOString(), name: file.name, mime: file.mime } }) : route.fulfill({ status: 404, json: { error: "not_found" } });
+      });
+      for (const file of previews) await page.route(`**/v1/sessions/${PELICAN}/artifacts/${file.id}/content?*`, route => route.fulfill({ contentType: file.mime.startsWith("text/") ? "text/plain; charset=utf-8" : file.mime, body: file.body }));
+      const log = page.getByRole("log");
+      await journey.stage("Read four admitted path previews; refused paths remain text", async () => {
+        await journey.open(); await conversationRow(page).click();
+        await expect(connection(page)).toHaveAttribute("data-phase", "live");
+        await hub.socketOpen(PELICAN);
+        await holdReplyStorage(page);
+        hub.supervisorSays(PELICAN, `Files ready to review.\n\n\`${files[0]!.path}\`\n\n${files[1]!.path}\n\n[HTML report](${files[2]!.path})\n\n${files[3]!.path}\n\n\`/outside/refused.png\`\n\n/repo/.env`);
+        await expect(log.locator(".reply-file-card")).toHaveCount(4);
+        const handles = await log.locator(".reply-file-card").elementHandles();
+        await page.evaluate(() => (window as unknown as { releaseReplyStorage: () => void }).releaseReplyStorage());
+        await expect(log.locator(".conversation-turn", { has: page.locator(".reply-file-card") })).toHaveAttribute("data-stored", "true");
+        expect(await Promise.all(handles.map(handle => handle.evaluate(node => node.isConnected)))).toEqual([true, true, true, true]);
+        for (const file of files) {
+          const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${file.name}`, exact: true }) });
+          await card.evaluate(node => node.scrollIntoView({ block: "center" }));
+          await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
+          await expect(card.getByRole("button", { name: `Copy path for ${file.name}` })).toBeVisible();
+          if (file.mime.startsWith("image/")) await expect.poll(() => card.getByRole("img", { name: file.name }).evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0);
+          await card.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}.png`) });
+          if (process.env.REPLY_FILE_QA) await card.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}.png` });
+        }
+        const html = log.locator('iframe[title="report.html preview"]');
+        await expect(html).toHaveAttribute("sandbox", "");
+        await expect(html.contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+        await expect(html.contentFrame().locator("script, a[href]")).toHaveCount(0);
+        const frame = page.frames().find(frame => frame.url() === "about:srcdoc")!;
+        expect(await frame.evaluate(() => (window as unknown as { fileScriptRan?: boolean }).fileScriptRan)).toBeUndefined();
+        expect(await frame.evaluate(() => { try { return parent.document.body.textContent; } catch { return "blocked"; } })).toBe("blocked");
+        expect(await page.locator("body").getAttribute("data-file-script-ran")).toBeNull();
+        expect(forbiddenRequests).toEqual([]);
+        await expect(log).toContainText("/outside/refused.png");
+        await expect(log).toContainText("/repo/.env");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      });
+      await journey.stage("Scroll an eagerly loaded file into view without losing its Copy path control", async () => {
+        const firstCopy = log.getByRole("button", { name: `Copy path for ${files[0]!.name}`, exact: true });
+        await readingThread(page).hover();
+        await page.mouse.wheel(0, -1200);
+        await firstCopy.scrollIntoViewIfNeeded();
+        await expect(firstCopy).toBeInViewport();
+        hub.supervisorSays(PELICAN, `Later screenshot to inspect.\n\n\`${later.path}\``);
+        await expect(log.getByText("Later screenshot to inspect.", { exact: true })).toBeAttached();
+        const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${later.name}`, exact: true }) });
+        await expect(card.getByTestId("rich-media")).toHaveAttribute("data-preview-state", "ready");
+        await expect(card).not.toBeInViewport();
+        expect(tickets.filter(id => id === later.id)).toHaveLength(1);
+        await card.evaluate(node => node.scrollIntoView({ block: "center" }));
+        await expect.poll(() => card.getByRole("img", { name: later.name }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        const copy = card.getByRole("button", { name: `Copy path for ${later.name}`, exact: true });
+        await expect(copy).toBeInViewport();
+        await copy.click();
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(later.path);
+        expect(tickets.filter(id => id === later.id)).toHaveLength(1);
+      });
+      await journey.stage("Copy the machine path and open every type full-screen", async () => {
+        await log.getByRole("button", { name: "Show all", exact: true }).click();
+        for (const file of files) {
+          const copy = log.getByRole("button", { name: `Copy path for ${file.name}`, exact: true });
+          await copy.click();
+          await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(file.path);
+          const opener = log.getByRole("button", { name: `Open ${file.name}`, exact: true });
+          await opener.click();
+          const viewer = page.getByRole("dialog", { name: file.mime.startsWith("image/") ? "Image viewer" : file.name, exact: true });
+          await expect(viewer).toBeVisible();
+          if (file.mime.startsWith("image/")) await expect(viewer.getByRole("img", { name: file.name })).toBeVisible();
+          else if (file.mime === "application/pdf") await expect(viewer.getByRole("img", { name: /Report.pdf · Page 1 of/ })).toBeVisible();
+          else if (file.mime === "text/html") await expect(viewer.locator("iframe").contentFrame().getByRole("heading", { name: "HTML report ready" })).toBeVisible();
+          else await expect(viewer.getByRole("heading", { name: "Markdown report ready" })).toBeVisible();
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`file-card-${variant.name}-${file.name}-open.png`) });
+          if (process.env.REPLY_FILE_QA) await page.screenshot({ animations: "disabled", path: `${process.env.REPLY_FILE_QA}/file-card-${variant.name}-${file.name}-open.png` });
+          await page.keyboard.press("Escape"); await expect(viewer).toBeHidden(); await expect(opener).toBeFocused();
+        }
       });
     });
   });

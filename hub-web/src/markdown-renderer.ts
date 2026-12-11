@@ -6,7 +6,7 @@ import { appendEmojiText } from "./emoji-text";
  * innerHTML, which keeps tags, entities, and unsupported link schemes literal.
  */
 import { createCodeFrame } from "./code-frame";
-import { imagePlaceholder, imageReference } from "./reply-images";
+import { bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference, pairReplyImages } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
 import { replyLinkElement } from "./reply-links";
 
@@ -160,7 +160,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         const code = document.createElement("code");
         code.className = "markdown-inline-code";
         code.textContent = source.slice(index + 1, close);
-        parent.append(code);
+        parent.append(filePlaceholder(document, code.textContent, code) ?? code);
         index = close + 1;
         plainStart = index;
         continue;
@@ -176,7 +176,7 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         const text = source.slice(index, urlEnd + 1);
         const reference = imageReference(source.slice(labelEnd + 2, urlEnd));
         flush(index);
-        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text) : document.createTextNode(text));
+        parent.append(reference ? imagePlaceholder(document, source.slice(index + 2, labelEnd).trim(), reference, text, fileReference(source.slice(labelEnd + 2, urlEnd))) : document.createTextNode(text));
         index = urlEnd + 1;
         plainStart = index;
         continue;
@@ -200,12 +200,23 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
         } else {
           // Unsupported schemes remain one literal text node, including the
           // markdown markers, rather than becoming a partially parsed link.
-          parent.append(document.createTextNode(source.slice(index, urlEnd + 1)));
+          const fallback = document.createTextNode(source.slice(index, urlEnd + 1));
+          const path = url.startsWith("<") && url.endsWith(">") ? url.slice(1, -1) : url;
+          parent.append(filePlaceholder(document, path, fallback) ?? fallback);
         }
         index = urlEnd + 1;
         plainStart = index;
         continue;
       }
+    }
+
+    const path = source[index] === "/" ? bareFilePathAt(source, index) : undefined;
+    if (path) {
+      flush(index);
+      parent.append(filePlaceholder(document, path, document.createTextNode(path))!);
+      index += path.length;
+      plainStart = index;
+      continue;
     }
 
     const bare = source[index] === "h" ? bareUrlAt(source, index) : undefined;
@@ -336,7 +347,7 @@ function renderList(document: Document, lines: string[], start: number, baseInde
 
 /** Render the supported reply subset as safe DOM nodes. */
 export function renderMarkdown(document: Document, source: string): HTMLElement[] {
-  return renderBlocks(document, source, true);
+  return pairReplyImages(renderBlocks(document, source, true));
 }
 
 function renderBlocks(document: Document, source: string, allowCallouts: boolean): HTMLElement[] {

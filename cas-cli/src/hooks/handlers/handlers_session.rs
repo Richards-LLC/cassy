@@ -277,7 +277,6 @@ pub fn handle_session_start(
     // (role guidance + Cassy header + memories/tasks) is protected.
     // gate[N-56 notice]: Messages newer than this handoff
     let context = crate::hooks::handoff_updates::inject(context, cas_root);
-    let context = resume_context_delta(cas_root, input, context);
     let mut assembler = SessionContextAssembler::new(context);
     // gate[N-55 notice]: Supervisor lane handoff
     // cas-516f: a large predecessor lane used to ride protected and push the
@@ -606,7 +605,11 @@ pub fn handle_session_start(
 
     // Render under the aggregate budget before the worktree assertion, which
     // must stay verbatim at the very top of whatever survives.
-    let context = assembler.render();
+    let context = if suppress_custom_profile_context {
+        assembler.render()
+    } else {
+        resume_context_delta(cas_root, input, assembler.render_sections())
+    };
     let context = snapshot_reset_error.map(|error| format!("{error}\n{context}")).unwrap_or(context);
 
     // ========================================================================
@@ -687,81 +690,92 @@ pub fn handle_session_start(
     Ok(output)
 }
 
-/// Hash only base context; current safety and operational banners are always rebuilt.
-/// Only explicit resume promises retained history. Clear/compact/unknown starts
-/// reload everything. Cache errors fail open, and no recalled text is persisted.
-fn resume_context_delta(cas_root: &Path, input: &HookInput, context: String) -> String {
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SessionContextSnapshot {
+    scope: String,
+    sections: Vec<String>,
+}
+
+/// Compare the assembled, budgeted sections. Only explicit resume promises
+/// retained history. Cache errors fall back to full context and only hashes
+/// are persisted.
+fn resume_context_delta(cas_root: &Path, input: &HookInput, sections: Vec<String>) -> String {
     use sha2::{Digest, Sha256};
-    if context.is_empty() || input.session_id.trim().is_empty() {
-        return context;
+    if input.session_id.trim().is_empty() {
+        return sections.join("\n");
     }
     let role = std::env::var("CAS_AGENT_ROLE").unwrap_or_default();
-    let mut key = Sha256::new();
+    let prefix = crate::harness_policy::own_tool_prefix();
+    let mut scope = Sha256::new();
     for part in [
-        input.session_id.as_str(),
         input.cwd.as_str(),
-        crate::harness_policy::own_tool_prefix(),
+        prefix,
         &role,
         input.permission_mode.as_deref().unwrap_or_default(),
     ] {
-        key.update(part.len().to_le_bytes());
-        key.update(part.as_bytes());
+        scope.update(part.len().to_le_bytes());
+        scope.update(part.as_bytes());
     }
     for root in [Path::new(&input.cwd), cas_root.parent().unwrap_or(cas_root)] {
         for name in ["AGENTS.md", "CLAUDE.md"] {
             match std::fs::read(root.join(name)) {
                 Ok(bytes) => {
-                    key.update(bytes.len().to_le_bytes());
-                    key.update(bytes);
+                    scope.update(bytes.len().to_le_bytes());
+                    scope.update(bytes);
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => key.update([0]),
-                Err(_) => return context,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => scope.update([0]),
+                Err(_) => return sections.join("\n"),
             }
         }
     }
     let directory = cas_root.join("session-context-fingerprints");
-    let path = directory.join(format!("{:x}.json", key.finalize()));
-    let previous: Vec<String> = std::fs::read(&path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let mut sections = Vec::new();
-    let mut start = 0;
-    for (offset, _) in context.match_indices('\n') {
-        if context[offset + 1..].starts_with("# ") || context[offset + 1..].starts_with("## ") {
-            sections.push(&context[start..offset + 1]);
-            start = offset + 1;
-        }
-    }
-    sections.push(&context[start..]);
-    let fingerprints: Vec<String> = sections
-        .iter()
-        .map(|section| format!("{:x}", Sha256::digest(section.as_bytes())))
-        .collect();
+    let path = directory.join(format!("{:x}.json", Sha256::digest(&input.session_id)));
+    let current = SessionContextSnapshot {
+        scope: format!("{:x}", scope.finalize()),
+        sections: sections
+            .iter()
+            .map(|section| format!("{:x}", Sha256::digest(section.as_bytes())))
+            .collect(),
+    };
+    let previous: Option<SessionContextSnapshot> = if input.source.as_deref() == Some("resume") {
+        std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .filter(|snapshot: &SessionContextSnapshot| {
+                snapshot.scope == current.scope && !snapshot.sections.is_empty()
+            })
+    } else {
+        None
+    };
     let save = || -> std::io::Result<()> {
-        use std::io::Write;
         std::fs::create_dir_all(&directory)?;
         let mut file = tempfile::NamedTempFile::new_in(&directory)?;
-        file.write_all(&serde_json::to_vec(&fingerprints)?)?;
+        serde_json::to_writer(&mut file, &current)?;
         file.persist(&path).map_err(|error| error.error)?;
         Ok(())
     };
-    if save().is_err() || input.source.as_deref() != Some("resume") || previous.is_empty() {
-        return context;
-    }
-    let changed: String = sections
-        .iter()
-        .zip(&fingerprints)
-        .filter(|(_, fingerprint)| !previous.contains(fingerprint))
-        .map(|(section, _)| *section)
-        .collect();
+    let saved = save().is_ok();
+    let Some(previous) = previous.filter(|_| saved) else {
+        return sections.join("\n");
+    };
+
     // gate[N-80 notice]: Resume unchanged
-    if changed.is_empty() {
-        "Cassy resume: base context unchanged; previously delivered guidance still applies.\n"
-            .into()
-    } else {
-        changed
+    if previous.sections == current.sections {
+        return "Cassy resume: context unchanged. Previously delivered guidance still applies."
+            .into();
     }
+    let mut changed = format!(
+        "Cassy resume: startup context changed. Check current assignments with `{prefix}task action=mine`."
+    );
+    for (section, _) in sections
+        .iter()
+        .zip(&current.sections)
+        .filter(|(_, fingerprint)| !previous.sections.contains(fingerprint))
+    {
+        changed.push('\n');
+        changed.push_str(section);
+    }
+    changed
 }
 
 fn active_peer_supervisor_banner(cas_root: &Path, current_name: Option<&str>) -> Option<String> {
@@ -1196,59 +1210,104 @@ mod large_artifact_staging_tests {
     #[test]
     fn session_start_resume_replays_only_changed_context_cas_ea0c() {
         let tmp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(tmp.path()).unwrap();
         let mut env = staging_env("worker");
         env.set("CAS_AGENT_NAME", "resume-worker");
-        let mut input = session_input(tmp.path().to_str().unwrap());
-        input.source = Some("startup".into());
-        let first = additional_context(handle_session_start(&input, Some(tmp.path())).unwrap());
-        input.source = Some("resume".into());
-        let resumed = additional_context(handle_session_start(&input, Some(tmp.path())).unwrap());
-        eprintln!(
-            "SESSION_REPLAY first_bytes={} resume_bytes={}",
-            first.len(),
-            resumed.len()
-        );
-        assert!(
-            resumed.len() < first.len() / 2,
-            "unchanged resume repeats context: {resumed}"
-        );
-        assert!(!resumed.contains("# Factory Worker"));
-
-        // Dynamic safety context must be evaluated even when base guidance is cached.
+        env.set("CAS_FACTORY_WORKER_CLI", "codex");
+        env.set("CAS_HOOK_HARNESS", "codex");
         env.set(
             "CAS_CLONE_PATH",
-            tmp.path().join("other-worktree").to_str().unwrap(),
+            tmp.path().join("assigned-worktree").to_str().unwrap(),
         );
-        let warning = additional_context(handle_session_start(&input, Some(tmp.path())).unwrap());
-        assert!(
-            warning.contains(tmp.path().join("other-worktree").to_str().unwrap()),
-            "resume lost current safety warning: {warning}"
-        );
-        env.remove("CAS_CLONE_PATH");
+        let hold_path = root.join(cas_store::project_hold::STATE_FILE);
+        std::fs::create_dir_all(hold_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            hold_path,
+            r#"{"active":{"reason":"Review the plan","operator":"Fixture","set_at":"2026-11-03T14:00:00Z"},"history":[]}"#,
+        )
+        .unwrap();
 
-        // Changed instructions invalidate the retained base, even in the same session.
+        let tasks = crate::store::open_task_store(&root).unwrap();
+        tasks.init().unwrap();
+        let mut task = Task::new("cas-resume".into(), "Prepare the draft".into());
+        task.status = TaskStatus::InProgress;
+        tasks.add(&task).unwrap();
+        let set_staging = |dir| {
+            std::fs::write(
+                root.join("config.toml"),
+                format!("[staging]\nlarge_artifact_dir = '{dir}'\n"),
+            )
+            .unwrap();
+        };
+        set_staging("/mnt/original");
+
+        let context = |input: &HookInput| {
+            let output = handle_session_start(input, Some(&root)).unwrap();
+            let wire = serde_json::to_value(output).unwrap();
+            let details = &wire["hookSpecificOutput"];
+            assert!(details.get("reloadSkills").is_none());
+            assert!(details.get("sessionTitle").is_none());
+            details["additionalContext"].as_str().unwrap().to_owned()
+        };
+        let assert_headers = |text: &str| {
+            assert!(
+                text.starts_with("## Project hold\nProject hold: Review the plan\n"),
+                "{text}"
+            );
+            assert!(
+                text.split_once("\n\n")
+                    .unwrap()
+                    .1
+                    .starts_with("<worker-worktree-alert"),
+                "{text}"
+            );
+        };
+        let assert_full = |text: &str, active_task: &str| {
+            assert_headers(text);
+            for required in ["# Factory Worker", "Your tools (worker):", active_task] {
+                assert!(text.contains(required), "{text}");
+            }
+        };
+
+        let mut input = session_input(tmp.path().to_str().unwrap());
+        input.source = Some("startup".into());
+        let first = context(&input);
+        assert_full(&first, "Prepare the draft");
+        input.source = Some("resume".into());
+        let resumed = context(&input);
+        eprintln!(
+            "SESSION_REPLAY first_chars={} resume_chars={}",
+            first.chars().count(),
+            resumed.chars().count()
+        );
+        assert_headers(&resumed);
+        assert!(resumed.chars().count() <= 800, "{resumed}");
+        assert!(resumed.contains("Cassy resume:"), "{resumed}");
+
+        task.title = "Review the draft".into();
+        tasks.update(&task).unwrap();
+        set_staging("/mnt/updated");
+        let changed = context(&input);
+        assert_headers(&changed);
+        for required in ["Cassy resume:", "Review the draft", "/mnt/updated"] {
+            assert!(changed.contains(required), "{changed}");
+        }
+        for unchanged in ["# Factory Worker", "Your tools (worker):", "Codex skills:"] {
+            assert!(!changed.contains(unchanged), "{changed}");
+        }
+        let repeated = context(&input);
+        assert_eq!(repeated, resumed);
+
+        // Changed instructions and history resets require a full reload.
         std::fs::write(tmp.path().join("AGENTS.md"), "New project guidance").unwrap();
-        let changed = additional_context(handle_session_start(&input, Some(tmp.path())).unwrap());
-        assert!(changed.contains("# Factory Worker"));
+        assert_full(&context(&input), "Review the draft");
         for source in ["compact", "clear", "startup"] {
             input.source = Some(source.into());
-            let reset = additional_context(handle_session_start(&input, Some(tmp.path())).unwrap());
-            assert!(
-                reset.contains("# Factory Worker"),
-                "{source} needs a full reload"
-            );
+            assert_full(&context(&input), "Review the draft");
         }
         input.source = Some("resume".into());
         input.session_id = "new-session".into();
-        assert!(
-            additional_context(handle_session_start(&input, Some(tmp.path())).unwrap())
-                .contains("# Factory Worker")
-        );
-        env.set("CAS_AGENT_ROLE", "supervisor");
-        assert!(
-            !additional_context(handle_session_start(&input, Some(tmp.path())).unwrap())
-                .contains("unchanged")
-        );
+        assert_full(&context(&input), "Review the draft");
     }
 
     /// WP2 (audit cas-1660 M30): the assembled SessionStart payload must fit

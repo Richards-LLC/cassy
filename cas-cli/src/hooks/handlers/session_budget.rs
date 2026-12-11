@@ -16,9 +16,9 @@
 //! This module enforces the aggregate bound with **deterministic degradation**,
 //! never blind truncation:
 //!
-//! * Protected segments (role guidance + the Cassy context header, plus safety
-//!   assertions such as the worker worktree warning) are emitted verbatim,
-//!   always, whatever the budget says.
+//! * Protected segments (role guidance and the Cassy context header) survive
+//!   budget fitting verbatim. The caller may omit unchanged sections on
+//!   resume. Safety headers are prepended separately on every startup.
 //! * Degradable segments carry a pre-authored *compact summary* — counts plus
 //!   the remediation command — that replaces the full rendering when the
 //!   payload is over budget.
@@ -155,7 +155,7 @@ fn compact_section(lines: &[&str], remediation: &str, prefix: &str) -> String {
     )
 }
 
-/// Split the base context into budget segments at its `## ` headings.
+/// Split the base context into budget segments at its section headings.
 ///
 /// Returns `(full, compact, priority)` tuples in document order; `compact` is
 /// `None` for protected sections. Splitting is lossless: joining the full
@@ -184,7 +184,8 @@ fn split_base_context(base: &str) -> Vec<(String, Option<String>, DegradationPri
     };
 
     for line in base.split(SEP) {
-        let heading = line.starts_with("## ");
+        let heading =
+            line.starts_with("## ") || (current_remediation.is_none() && line.starts_with("# "));
         if heading {
             flush(
                 &mut segments,
@@ -373,13 +374,20 @@ impl SessionContextAssembler {
         self.push(true, full, Some(compact), priority, Some(label.into()));
     }
 
-    fn joined(&self) -> String {
+    fn rendered(&self) -> impl Iterator<Item = &str> {
         self.segments
             .iter()
             .map(Segment::rendered)
             .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(SEP)
+    }
+
+    fn rendered_len(&self) -> usize {
+        let mut sections = self.rendered();
+        let first_len = sections.next().map_or(0, str::len);
+        first_len
+            + sections
+                .map(|section| SEP.len() + section.len())
+                .sum::<usize>()
     }
 
     /// Measure the payload before any degradation is applied.
@@ -423,17 +431,24 @@ impl SessionContextAssembler {
         order
     }
 
-    /// Render the payload, degrading variable sections until it fits.
+    pub(crate) fn render(self) -> String {
+        self.fit().rendered().collect::<Vec<_>>().join(SEP)
+    }
+
+    /// Keep section boundaries for comparing the budgeted payload on resume.
+    pub(crate) fn render_sections(self) -> Vec<String> {
+        self.fit().rendered().map(str::to_owned).collect()
+    }
+
+    /// Degrade variable sections until the rendered payload fits.
     ///
-    /// Returns the assembled string. When protected content alone exceeds the
-    /// budget the result can still be over — by design: guidance and the Cassy
-    /// context header are never truncated. A diagnostic is written to stderr in
-    /// that case so the overflow is attributable instead of mysterious.
-    pub(crate) fn render(mut self) -> String {
+    /// When protected content alone exceeds the budget the result can still be
+    /// over. A diagnostic identifies the overflow without truncating guidance.
+    fn fit(mut self) -> Self {
         let budget = self.budget.unwrap_or(SESSION_START_BUDGET_BYTES);
-        let mut out = self.joined();
-        if out.len() <= budget {
-            return out;
+        let mut len = self.rendered_len();
+        if len <= budget {
+            return self;
         }
 
         let order = self.degradation_order();
@@ -441,14 +456,13 @@ impl SessionContextAssembler {
         for &idx in &order {
             self.segments[idx].level = Level::Compact;
             compacted += 1;
-            out = self.joined();
-            if out.len() <= budget {
+            len = self.rendered_len();
+            if len <= budget {
                 eprintln!(
                     "cas: SessionStart payload over {budget}B budget — compacted {compacted} \
-                     section(s) to summaries ({} bytes)",
-                    out.len()
+                     section(s) to summaries ({len} bytes)"
                 );
-                return out;
+                return self;
             }
         }
 
@@ -461,24 +475,22 @@ impl SessionContextAssembler {
             }
             self.segments[idx].level = Level::Dropped;
             dropped += 1;
-            out = self.joined();
-            if out.len() <= budget {
+            len = self.rendered_len();
+            if len <= budget {
                 eprintln!(
                     "cas: SessionStart payload over {budget}B budget — compacted {compacted} \
-                     and dropped {dropped} section(s) ({} bytes)",
-                    out.len()
+                     and dropped {dropped} section(s) ({len} bytes)"
                 );
-                return out;
+                return self;
             }
         }
 
         eprintln!(
-            "cas: SessionStart payload is {} bytes with every optional section dropped — \
+            "cas: SessionStart payload is {len} bytes with every optional section dropped — \
              protected guidance/context and handoff pointer exceed the {budget}B budget. Trim role guidance \
-             (see test_supervisor_guidance_under_8kb) rather than truncating it here.",
-            out.len()
+             (see test_supervisor_guidance_under_8kb) rather than truncating it here."
         );
-        out
+        self
     }
 }
 

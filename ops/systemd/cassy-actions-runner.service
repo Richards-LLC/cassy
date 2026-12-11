@@ -11,6 +11,7 @@ User=cassy-actions
 Group=cassy-actions
 WorkingDirectory=/var/lib/cassy-actions/runner
 ExecStartPre=/var/lib/cassy-actions/check-cache-mount.sh
+ExecStartPre=/usr/bin/install -d -m 0700 /var/lib/cassy-actions/tmp-1
 ExecStart=/usr/bin/ionice -c 2 -n 7 /var/lib/cassy-actions/run-service.sh
 Restart=always
 RestartSec=10s
@@ -28,6 +29,7 @@ IOWeight=25
 # during the archive's parallel fan-out (cas-aada).
 TasksMax=2048
 Environment=HOME=/var/lib/cassy-actions
+Environment=TMPDIR=/var/lib/cassy-actions/tmp-1
 Environment=CARGO_HOME=/var/lib/cassy-actions/.cargo
 Environment=RUSTUP_HOME=/var/lib/cassy-actions/.rustup
 Environment=CARGO_TARGET_DIR=/var/lib/cassy-actions/cache/cargo-target
@@ -35,7 +37,7 @@ Environment=SCCACHE_DIR=/var/lib/cassy-actions/cache/sccache
 Environment=CARGO_INCREMENTAL=0
 Environment=CASSY_ACTIONS_RUNNER_SLOT=1
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/var/lib/cassy-actions/cache-job-started.sh
-Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/var/lib/cassy-actions/cache-job-completed.sh
+Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/var/lib/cassy-actions/job-completed.sh
 # sccache otherwise discovers the operator's machine-global server on its
 # default port and crosses Unix-user/cache boundaries. A dedicated port keeps
 # runner traffic and statistics inside this service account.

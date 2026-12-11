@@ -954,6 +954,7 @@ pub(super) fn commander_control_from_message(
             use crate::ui::factory::supervisor_commands::{SupervisorCommand, SupervisorCommandRequest as Request};
             let request = match message {
                 ClientMessage::SupervisorCommand { command: SupervisorCommand::Shell, input: Some(input), .. } => Request::Shell { input: input.clone() },
+                ClientMessage::SupervisorCommand { command: SupervisorCommand::Model, model: Some(pick), .. } => Request::Model { pick: pick.clone() },
                 ClientMessage::SupervisorCommand { command, confirmed, .. } => Request::Run { command: *command, confirmed: *confirmed },
                 ClientMessage::SupervisorCommandStep { key, .. } => Request::Step { key: *key },
                 ClientMessage::SupervisorCommandCancel { .. } => Request::Cancel,
@@ -1929,6 +1930,35 @@ impl FactoryDaemon {
         self.pty_nudge(target, source, notification_id).await
     }
 
+    pub(crate) fn context_reset_preflight(
+        &self,
+        target: &str,
+    ) -> Result<(String, &'static str), ContextResetDelivery> {
+        use crate::factory_context_reset::context_reset_command;
+
+        let pane_target = if target == "supervisor" {
+            self.app.supervisor_name().to_string()
+        } else {
+            target.to_string()
+        };
+        let harness = self.app.harness_for(&pane_target);
+        let Some(command) = context_reset_command(harness) else {
+            return Err(ContextResetDelivery::Unsupported {
+                detail: crate::factory_context_reset::unsupported_reason(harness),
+            });
+        };
+
+        if !self.app.mux.pane_ready_for_injection(&pane_target)
+            || self.app.mux.pane_composer_dirty(&pane_target)
+            || self.app.mux.pane_inject_busy(&pane_target)
+            || (pane_target == self.app.supervisor_name()
+                && super::supervisor_commands::command_turn_idle(self.app.cas_dir(), &self.session_name, &pane_target, harness) != Some(true))
+        {
+            return Err(ContextResetDelivery::NotReady);
+        }
+        Ok((pane_target, command))
+    }
+
     /// cas-dffe (GH #145): execute a queued context-reset control command.
     ///
     /// This is deliberately NOT part of the message-delivery path. A context
@@ -1944,28 +1974,11 @@ impl FactoryDaemon {
     /// Returns the queue bookkeeping the caller should apply, so the decision
     /// stays in one place and can't drift from the log lines that explain it.
     pub(crate) async fn deliver_context_reset(&mut self, target: &str) -> ContextResetDelivery {
-        use crate::factory_context_reset::context_reset_command;
-
-        let pane_target = if target == "supervisor" {
-            self.app.supervisor_name().to_string()
-        } else {
-            target.to_string()
+        let (pane_target, command) = match self.context_reset_preflight(target) {
+            Ok(ready) => ready,
+            Err(outcome) => return outcome,
         };
         let harness = self.app.harness_for(&pane_target);
-        let Some(command) = context_reset_command(harness) else {
-            return ContextResetDelivery::Unsupported {
-                detail: crate::factory_context_reset::unsupported_reason(harness),
-            };
-        };
-
-        if !self.app.mux.pane_ready_for_injection(&pane_target)
-            || self.app.mux.pane_composer_dirty(&pane_target)
-            || self.app.mux.pane_inject_busy(&pane_target)
-            || (pane_target == self.app.supervisor_name()
-                && super::supervisor_commands::command_turn_idle(self.app.cas_dir(), &self.session_name, &pane_target, harness) != Some(true))
-        {
-            return ContextResetDelivery::NotReady;
-        }
 
         let settle = self.urgent_settle_duration(&pane_target);
         tracing::info!(
@@ -2349,7 +2362,7 @@ mod tests {
 
         let command = ClientMessage::SupervisorCommand {
             command: crate::ui::factory::supervisor_commands::SupervisorCommand::Finish,
-            client_ref: "cmd-finish".into(), confirmed: true, input: None, attribution: commander_attribution(),
+            client_ref: "cmd-finish".into(), confirmed: true, input: None, model: None, attribution: commander_attribution(),
         };
         for relay in [false, true] {
             let Some(CommanderControl::SupervisorCommand { attribution, .. }) = commander_control_from_message(&command, relay) else { panic!("command control expected") };

@@ -88,7 +88,11 @@ pub(crate) enum UrgentInject {
         claim_token: cas_store::ClaimToken,
     },
     /// A queued context-reset command (cas-dffe).
-    ContextReset { row: i64, target: String },
+    ContextReset {
+        row: i64,
+        target: String,
+        claim_token: cas_store::ClaimToken,
+    },
     /// An operator's urgent inject from a GUI or WebSocket client.
     Operator { pane: String },
 }
@@ -285,7 +289,7 @@ impl FactoryDaemon {
                         self.urgent_injects.broadcasts.insert(row, tally);
                     }
                 }
-                UrgentInject::ContextReset { row, target } => {
+                UrgentInject::ContextReset { row, target, claim_token } => {
                     let outcome = match result {
                         Ok(cas_mux::InjectOutcome::Delivered) => {
                             super::delivery::ContextResetDelivery::Injected
@@ -297,7 +301,7 @@ impl FactoryDaemon {
                             detail: format!("pane inject failed: {error}"),
                         },
                     };
-                    self.finish_context_reset(row, &target, outcome);
+                    self.finish_context_reset(row, &target, outcome, Some(claim_token));
                 }
                 UrgentInject::Operator { pane } => match result {
                     Ok(outcome) => tracing::info!(

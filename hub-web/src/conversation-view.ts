@@ -784,13 +784,14 @@ export class ConversationView {
 
   /** Re-derive the thread from the history; nodes are keyed so grouping survives. */
   update(): void {
-    this.render(false);
     const receipts = this.options.commandReceipts?.() ?? [];
     const signature = JSON.stringify(receipts);
-    if (signature === this.commandSignature) return;
-    this.commandSignature = signature;
-    this.commands.hidden = !receipts.length;
-    updateCommandReceipts(this.commands, receipts, (ref, key) => this.options.commandStep?.(ref, key), this.options.commandDismiss);
+    if (signature !== this.commandSignature) {
+      this.commandSignature = signature;
+      this.commands.hidden = !receipts.length;
+      updateCommandReceipts(this.commands, receipts, (ref, key) => this.options.commandStep?.(ref, key), this.options.commandDismiss);
+    }
+    this.render(false);
   }
 
   /** Scroll-only window changes reuse the last data/state presentation. */

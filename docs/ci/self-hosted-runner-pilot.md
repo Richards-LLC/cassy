@@ -2,7 +2,7 @@
 
 > **Current route (cas-dab7, cas-4d76).** cas-f95b deleted the pilot workflow
 > and the release lanes' self-hosted routing. Every canonical push to `main`,
-> and a `merge_group` run while `CI_RUNNER_ROUTE=local`, sends only the suite
+> and a `merge_group` run while `CI_RUNNER_ROUTE=local`, sends the suite
 > archive build to one `cas-ci-32core` slot as `ci.yml`'s `suite-archive-heavy`
 > job (warm, incremental). It routes there only while no other run holds the slot; a
 > busy slot sends the run hosted at once. The hosted archive job adopts the
@@ -72,9 +72,11 @@ fork can persistently compromise the machine. This runner therefore has three
 layered restrictions:
 
 1. `ci.yml` selects a Linux slot only for a canonical-repository push to
-   `main` or `factory/**`, or a merge-queue entry while `CI_RUNNER_ROUTE` is
-   `local`. Pull-request, pull-request-target, workflow-run, and comment events
-   always run hosted.
+   `main` or `factory/**`, a merge-queue entry while `CI_RUNNER_ROUTE` is
+   `local`, or the one Fast Validation job of a same-repository `release/v*`
+   pull request into `main` (`CI_RUNNER_ROUTE` not `hosted`). Every other
+   pull-request, pull-request-target, workflow-run, and comment event always
+   runs hosted.
 2. The `cassy-public-trusted` organization runner group selects only repository
    `Richards-LLC/cassy`; it deliberately has `restricted_to_workflows=false`.
    GitHub matches that policy against the synthetic
@@ -150,7 +152,22 @@ units alone does not establish that the new services are online.
 The ruleset in `docs/branch-protection/main-ruleset.json` requires only the
 `Fast Validation` rollup. For ordinary PRs, and whenever `CI_RUNNER_ROUTE` is not
 `local`, every Fast Validation component runs hosted. Only the suite archive
-build may use the box; the exhaustive shards stay hosted and parallel.
+build and the suite shards may use the box.
+
+The shards (cas-2759) use it only when a free slot proves itself at the archive
+build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe run
+(`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that
+start a probe job within 15 seconds of its queueing, and cancels the rest. The shard matrix then shrinks to that
+many shards (at most two), each on a `cas-ci-32core` slot; with no free slot the
+six hosted shards run as before. Only canonical `main` and `factory/**` pushes,
+and merge-queue entries while `CI_RUNNER_ROUTE=local`, probe.
+
+A same-repository `release/v*` PR into `main` runs no other job: the classifier
+and the pipeline behind it are skipped, so the rollup is its only job. It runs
+`scripts/check-release-pr-admission.sh` on a heavy slot so it never waits behind
+GitHub Free's 20 hosted jobs, and a PR that changes anything but release files
+fails there. `CI_RUNNER_ROUTE=hosted` runs that one job hosted instead; set it
+before stopping the listeners.
 
 GitHub cannot reassign a job after it has been scheduled on an offline
 self-hosted label, so a busy, offline or slow slot must never hold a required

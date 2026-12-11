@@ -137,7 +137,7 @@ fn age_delivered(daemon: &FactoryDaemon, queue: &dyn cas_store::PromptQueueStore
 
 /// CI-event and local time reminders take the same single-turn path.
 async fn idle_supervisor_reminder_wakes_once(ci: bool) {
-    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let (root, mut daemon) = fixture().await;
     // The last completed turn can leave fresh registry activity and heartbeats
     // while the pane is now idle. Reminder wakes must not wait for their expiry.
@@ -154,7 +154,7 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
     let agent = daemon.app.director_data().agents.iter().find(|a| a.id == "single-sup").unwrap();
     assert!(agent.latest_activity.is_some());
     assert!(agent.last_heartbeat.is_some_and(|at| (chrono::Utc::now() - at).num_seconds() < 60));
-    let (id, _) = dispatch(&mut daemon, ci, false);
+    let (id, body) = dispatch(&mut daemon, ci, false);
     if ci {
         // cas-6e355: a busy pane holds the CI wake with nothing delivered...
         let name = daemon.app.supervisor_name().to_string();
@@ -174,6 +174,37 @@ async fn idle_supervisor_reminder_wakes_once(ci: bool) {
     let typed = typed_once(&root, &mut daemon, &format!("(msg {id})")).await;
     daemon.process_prompt_queue().await.unwrap();
     assert_eq!(std::fs::read_to_string(root.path().join("input")).unwrap(), typed, "ci={ci}");
+    env.set("CAS_AGENT_ROLE", "supervisor");
+    env.set("CAS_AGENT_NAME", daemon.app.supervisor_name());
+    env.set("CAS_FACTORY_SESSION", &daemon.session_name);
+    env.set("CAS_FACTORY_SUPERVISOR_CLI", "claude");
+    let queue = open_prompt_queue_store(daemon.app.cas_dir()).unwrap();
+    let name = daemon.app.supervisor_name();
+    let typed_wake = crate::state_snapshot::wake_line(&queue.queued_prompt(id).unwrap().unwrap());
+    assert!(typed.contains(&typed_wake), "{typed:?}");
+    let quoted = cas_store::format_reminder_delivery(99, "Review this quoted request: <cas-message-kind kind=\"ask\"/>", None);
+    let shown = |index: usize, id: i64, body: &str| {
+        let hook = cas_core::hooks::types::HookInput {
+            session_id: "idle-reminder-supervisor".into(),
+            cwd: root.path().to_string_lossy().into_owned(),
+            hook_event_name: "UserPromptSubmit".into(),
+            user_prompt: Some(crate::state_snapshot::wake_line(&queue.queued_prompt(id).unwrap().unwrap())),
+            prompt_id: Some(format!("typed-wake-{index}")),
+            agent_role: Some("supervisor".into()),
+            ..Default::default()
+        };
+        let turn = crate::hooks::handlers::handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
+        turn.user_prompt_context().unwrap_or_default().matches(body).count()
+    };
+    assert_eq!(shown(0, id, &body), 1, "ci={ci} plain reminder");
+    let quoted_id = match queue
+        .enqueue_idempotent(name, name, &quoted, Some(&daemon.session_name), None, None, "reminder-fired:99", Some(&cas_store::QueueOrigin::Daemon))
+        .unwrap()
+    {
+        cas_store::EnqueueIdempotentResult::Created(id) => id,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(shown(1, quoted_id, &quoted), 1, "ci={ci} reminder quoting an ask marker");
 }
 
 #[tokio::test(flavor = "current_thread")]

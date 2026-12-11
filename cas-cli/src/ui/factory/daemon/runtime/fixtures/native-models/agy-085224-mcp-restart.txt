@@ -1,0 +1,24 @@
+# 2026-12-10 08:52:24 AM EST agy mcp-restart
+
+      ▄▀▀▄        Antigravity CLI 1.5.28
+     ▀▀▀▀▀▀       Gemini 4 Neon (High)
+    ▀▀▀▀▀▀▀▀      /mnt/rewind/cas/scratch/0e24c/agy
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+> /mcp
+  ⎿  Restarted server: cas
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+MCP Servers
+
+Plugins (~/.gemini/config/plugins)
+>  ✗ cas  error: [ERROR] no Cassy store here; run `cas init`
+: connection closed: calling "initialize": EOF
+
+Keyboard: ↑/↓ Navigate  enter Actions  esc Exit
+
+                                                                                                                           auto · Gemini 4 Neon · high
+

@@ -1822,6 +1822,7 @@ mod tests {
                     epic_title: None, cols: 80, rows: 24 },
                 scrollback: None, protocol_version: PROTOCOL_VERSION,
                 capabilities: local_gui_capabilities(), pane_bootstrap: vec![],
+                supervisor_commands: Vec::new(),
             }).unwrap()).unwrap();
             let mut header = [0; FRAME_HEADER_SIZE];
             client.read_exact(&mut header).unwrap();
@@ -1993,6 +1994,7 @@ mod tests {
                             epic_title: None, cols: 80, rows: 24 },
                         scrollback: None, protocol_version: PROTOCOL_VERSION,
                         capabilities, pane_bootstrap: vec![],
+                        supervisor_commands: Vec::new(),
                     }).unwrap()).unwrap();
                     let Some(message) = reply else { continue };
                     let mut header = [0; FRAME_HEADER_SIZE];
@@ -2046,6 +2048,7 @@ mod tests {
                         epic_title: None, cols: 80, rows: 24 },
                     scrollback: None, protocol_version: PROTOCOL_VERSION,
                     capabilities: local_gui_capabilities(), pane_bootstrap: vec![],
+                    supervisor_commands: Vec::new(),
                 }).unwrap()).unwrap();
                 let mut header = [0; FRAME_HEADER_SIZE];
                 client.read_exact(&mut header).unwrap();
@@ -3157,6 +3160,7 @@ exec "$CAS_TEST_HUB_PATH/codex" "$@"
                         epic_title: None, cols: 80, rows: 24 },
                     scrollback: None, protocol_version: PROTOCOL_VERSION,
                     capabilities: local_gui_capabilities(), pane_bootstrap: vec![],
+                    supervisor_commands: Vec::new(),
                 }).unwrap()).unwrap();
                 let mut header = [0; FRAME_HEADER_SIZE];
                 client.read_exact(&mut header).unwrap();

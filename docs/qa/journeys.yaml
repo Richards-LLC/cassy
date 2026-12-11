@@ -4550,6 +4550,15 @@ invariants:
   HUB-J22-CHART-FENCES:
     statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
     check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
+  HUB-J27-DAEMON-COMMAND-LIST:
+    statement: The command menu is drawn from the list the running supervisor reports, with no client-side list per harness; a command the CLI lacks stays as an Unavailable row with its reason, and a harness nobody measured shows one sentence and a plain model label.
+    check: Run supervisor-commands.test.ts and the HUB-J27 command-list stages for all four harnesses and OpenCode at desktop and 390 px; read the rows, the Unavailable reason and the absence of pills for the unmeasured harness.
+  HUB-J27-MODEL-PICK:
+    statement: One tap on a model, effort or speed sends exactly one supervisor command whose payload fits the harness (Claude model or effort alone, Codex id with effort and speed, Grok id, Antigravity id with an effort); the current row is aria-current, arrows move, Enter picks, Escape returns focus to the pill, and the receipt is the harness's own line or Not changed when the CLI refuses.
+    check: Run supervisor-controls.test.ts, then the HUB-J27 model stages for Claude, Codex, Grok and Antigravity at desktop and 390 px; read the one SupervisorCommand frame per tap from the double and the receipt title, including the refused pick.
+  HUB-J27-USAGE-CARD:
+    statement: The usage card draws every window the account reports with its reset in Eastern 12-hour time, the source and read time; an unknown reading is one sentence, never a coloured pill, and Grok reads its panel only on demand.
+    check: Run supervisor-controls.test.ts and the HUB-J27 usage stages at desktop and 390 px; read the windows, reset text and source line, the no-reading sentence, and the one usage frame from Read from Grok.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -4853,6 +4862,7 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
+  - hub-web/src/hub-build-reload.ts
   - hub-web/src/firework-pattern.ts
   - hub-web/src/firework-paint.ts
   - hub-web/src/firework-show.ts
@@ -6608,7 +6618,10 @@ journeys:
     url: /commander/
     trigger: Open a paired Claude or Codex conversation at desktop or 390 px.
   steps:
-  - Type a slash, filter the curated palette, and run Usage by keyboard.
+  - Read the model and usage pills in the header (desktop) or the first two rows of the more sheet (phone), for Claude, Codex, Grok and Antigravity.
+  - Open Model, move with arrows, pick with Enter; one command is sent and the harness's own line returns as the receipt. A refused pick reads Not changed and Escape returns focus to the pill.
+  - Open Usage and read each window, its Eastern reset time and the source; Grok reads its panel on demand.
+  - Type a slash, filter the command list the supervisor reported, and run Compact by keyboard.
   - In Claude, reload from a skewed supervisor card or type /mcp; read the replacement server PID and version. Session actions retains reload; other harnesses name Claude Code.
   - Open the header command dropdown beside its button; dismiss terminal receipts without replaying commands.
   - Read submission separately from an observed native outcome without repeating a mutation.
@@ -6621,6 +6634,8 @@ journeys:
   owner_groups: [commander_runtime, commander_dependencies]
   owners:
   - hub-web/src/supervisor-commands.ts
+  - hub-web/src/supervisor-controls.ts
+  - hub-web/e2e/journeys/controls-world.ts
   - hub-web/src/menu.ts
   - hub-web/src/supervisor-commands.brief.md
   - hub-web/e2e/journeys/supervisor-commands.journey.ts
@@ -6629,9 +6644,9 @@ journeys:
   edge_paths:
   - Busy prompts and operator drafts refuse injection.
   - Finish remains queued during a native turn; background footer repaint does not delay it after the turn ends.
-  - Clear, Exit and Finish require confirmation; unsupported harnesses offer no commands.
+  - Clear, Exit and Finish require confirmation; a command the CLI lacks stays as an Unavailable row with its reason; a harness nobody measured says so in one sentence and shows a plain model label.
   - A lost outcome stays unconfirmed and never automatically repeats a mutation.
-  invariants: [HUB-J27-DISMISS-CANCEL, HUB-J27-CARD-RELOAD, HUB-J27-GOAL, HUB-J27-ALLOWLIST, HUB-J27-OBSERVED-OUTCOME, HUB-J27-EXIT-END-CONSISTENCY, HUB-J27-EXIT-WORKER-RECOVERY, HUB-J27-REFUSAL-ROW, HUB-J27-CONFIRM-SHEET, HUB-J27-FINISH-NATIVE-TURN, HUB-J27-FINISH-BACKGROUND-CLEANUP, HUB-J27-NATIVE-IDLE-COMMANDS]
+  invariants: [HUB-J27-DISMISS-CANCEL, HUB-J27-CARD-RELOAD, HUB-J27-GOAL, HUB-J27-ALLOWLIST, HUB-J27-OBSERVED-OUTCOME, HUB-J27-EXIT-END-CONSISTENCY, HUB-J27-EXIT-WORKER-RECOVERY, HUB-J27-REFUSAL-ROW, HUB-J27-CONFIRM-SHEET, HUB-J27-FINISH-NATIVE-TURN, HUB-J27-FINISH-BACKGROUND-CLEANUP, HUB-J27-NATIVE-IDLE-COMMANDS, HUB-J27-MODEL-PICK, HUB-J27-USAGE-CARD, HUB-J27-DAEMON-COMMAND-LIST]
   traffic:
     share_pct: null
     basis: New controls; no production traffic attribution yet.

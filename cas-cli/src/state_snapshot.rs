@@ -587,6 +587,11 @@ fn notice_wake_line(kind: &str, detail: &str, id: i64) -> String {
     }
 }
 
+pub(crate) fn fired_reminder(row: &cas_store::QueuedPrompt) -> bool {
+    row.origin == Some(cas_store::QueueOrigin::Daemon)
+        && cas_store::parse_reminder_delivery_id(&row.prompt).is_some()
+}
+
 /// The hook's compact rendering: typed wakes become their wake line; legacy
 /// untyped mail keeps its body.
 pub(crate) fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
@@ -594,6 +599,7 @@ pub(crate) fn wake(row: &cas_store::QueuedPrompt) -> Option<String> {
         row.origin,
         Some(cas_store::QueueOrigin::PairedDevice { .. })
     ) || blocker(row)
+        || fired_reminder(row)
     {
         return None;
     }

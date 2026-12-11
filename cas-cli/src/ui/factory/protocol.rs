@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use cas_types::ArtifactRef;
-use super::supervisor_commands::{ShellInput, SupervisorCommand, SupervisorCommandKey, SupervisorCommandReceipt};
+use super::supervisor_commands::{ModelPick, ShellInput, SupervisorCommand, SupervisorCommandEntry, SupervisorCommandKey, SupervisorCommandReceipt};
 
 /// Original daemon protocol version used before explicit negotiation existed.
 pub const LEGACY_PROTOCOL_VERSION: u32 = 1;
@@ -573,6 +573,9 @@ pub enum ClientMessage {
         /// Only `Shell` carries text: the operator's `!` line (cas-4039).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input: Option<ShellInput>,
+        /// Only `Model` carries a pick: the model, effort or speed a tap chose.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<ModelPick>,
         #[serde(default)]
         attribution: MessageAttribution,
     },
@@ -765,6 +768,9 @@ daemon_message! {
         /// Content-free attach metadata used by protocol v3 clients.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pane_bootstrap: Vec<PaneBootstrap>,
+        /// What this session's supervisor harness offers Commander, each command with its reason when unavailable.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        supervisor_commands: Vec<SupervisorCommandEntry>,
     },
 
     {
@@ -1609,6 +1615,7 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             capabilities: daemon_capabilities(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
         let json = serde_json::to_value(&current).unwrap();
         assert_eq!(
@@ -1789,6 +1796,7 @@ mod tests {
             protocol_version: PROTOCOL_VERSION,
             capabilities: daemon_capabilities(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
         let json = serde_json::to_string(&current).unwrap();
         let legacy: LegacyDaemonMessage = serde_json::from_str(&json).unwrap();

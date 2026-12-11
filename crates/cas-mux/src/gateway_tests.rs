@@ -227,7 +227,20 @@ fn agy_routes_through_the_hub_on_a_gemini_model_and_starts_direct_when_the_hub_h
     assert_eq!(env(GATEWAY_KEY_FILE_ENV), Some(key.to_str().unwrap()));
     assert_eq!(model_args(&routed), ["gemini-3-flash"], "not the image model, not gpt");
     assert!(!routed.env.iter().any(|(_, v)| v.contains(KEY)) && !routed.args.iter().any(|a| a.contains(KEY)));
-    assert_eq!(model_args(&route(hub_serving(gemini), Some("gemini-3.8-flash-tiered"))), ["gemini-3.8-flash-tiered"]);
+    assert_eq!(model_args(&route(hub_serving(gemini), Some("gemini-3-flash-xhigh"))), ["gemini-3-flash-xhigh"]);
+    assert_eq!(refusal(&routed), None);
+
+    let unserved = route(hub_serving(gemini), Some("gemini-4-neon-xhigh"));
+    assert_eq!(refusal(&unserved), Some("hub does not serve agy model gemini-4-neon; it serves gemini-3-flash"));
+    assert!(!unserved.env.iter().any(|(k, _)| k == "AGY_LLM_GATEWAY_URL"));
+    let supervisor = Pane::build_supervisor_config(
+        "gw-probe", temp.path().to_path_buf(), Some(&cas_root), SupervisorCli::Agy, SupervisorCli::Agy, &[], Some("gemini-4-neon-xhigh"), None, None,
+    );
+    assert_eq!(refusal(&supervisor), refusal(&unserved));
+    assert_eq!(
+        refusal(&route(hub(), Some("gemini-4-neon-xhigh"))),
+        Some("hub does not serve agy model gemini-4-neon; it serves no Gemini model")
+    );
 
     let direct = route(hub(), None);
     assert!(transport(&direct).unwrap().starts_with("direct"), "{:?}", transport(&direct));

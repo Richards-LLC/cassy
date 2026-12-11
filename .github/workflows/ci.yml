@@ -84,6 +84,11 @@ jobs:
   # cheap docs check.
   ci-diff:
     name: Classify CI diff
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name != github.repository
+      || github.base_ref != github.event.repository.default_branch
+      || !startsWith(github.head_ref, 'release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # actions: write dispatches and cancels the Mac slot probe (mac-route).
@@ -155,8 +160,9 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
           GH_TOKEN: ${{ github.token }}
-        # cas-dab7: only the suite archive may use the soundwave heavy slots;
-        # every other job, and the archive's takeover, is hosted. cas-4d76: a
+        # cas-dab7: only the suite archive and, once the archive build probes
+        # free slots (cas-2759), the suite shards may use the soundwave heavy
+        # slots; every other job, and the archive's takeover, is hosted. cas-4d76: a
         # canonical main push routes there, a queue entry opts in, and either
         # goes hosted at once while another run holds the slot. cas-ceca: a
         # factory push routes there only while no run holds it, and a main
@@ -1111,6 +1117,9 @@ jobs:
       || startsWith(github.ref, 'refs/heads/factory/')
       || startsWith(github.ref, 'refs/tags/'))))
     needs: [ci-diff]
+    permissions:
+      contents: read
+      actions: write
     runs-on: ubuntu-latest
     # Both routes allow 25 min: hosted p99 was 14.8 min, and 2 of 31 main
     # builds hit the old 15 min limit. The heavy-slot route can spend up to
@@ -1134,7 +1143,8 @@ jobs:
       # full-set) keeps the whole archive and six shards.
       suite-scope: ${{ steps.suite-select.outputs.scope || 'full' }}
       suite-filter: ${{ steps.suite-select.outputs.filter }}
-      shards: ${{ steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
+      shards: ${{ steps.slots.outputs.shards || steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
+      shard-slots: ${{ steps.slots.outputs.shard-slots }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -1328,6 +1338,19 @@ jobs:
           else
             echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
           fi
+
+      - name: Probe the heavy slots for the suite shards
+        id: slots
+        if: >-
+          ${{ steps.job-receipt.outputs.reused != 'true' && steps.classify-diff.outputs.rust-unaffected != 'true'
+          && steps.suite-select.outputs.shards != '[]'
+          && github.repository == 'Richards-LLC/cassy'
+          && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/factory/')))
+          || (github.event_name == 'merge_group' && vars.CI_RUNNER_ROUTE == 'local')) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARDS: ${{ steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
+        run: ./scripts/heavy-suite-archive.sh slots
 
       # A selected archive is never reused: a requeue reading this receipt
       # would treat it as the full archive.
@@ -1527,7 +1550,7 @@ jobs:
       contents: read
       issues: read
       actions: read
-    runs-on: ubuntu-latest
+    runs-on: ${{ needs.fast-validation-suite-build.outputs.shard-slots == 'true' && fromJSON('["self-hosted","Linux","X64","cas-ci-32core"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       SUITE_SCOPE: ${{ needs.fast-validation-suite-build.outputs.suite-scope }}
@@ -1567,8 +1590,17 @@ jobs:
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') }}"
 
       - name: Install nextest
-        if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') }}"
+        if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') && runner.environment != 'self-hosted' }}"
         uses: taiki-e/install-action@nextest
+
+      - name: Prepare the self-hosted slot
+        if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') && runner.environment == 'self-hosted' }}"
+        run: |
+          ./scripts/check-cassy-actions-runner-isolation.sh
+          ./scripts/setup-cassy-actions-rust.sh
+          bash scripts/install-cassy-actions-nextest.sh
+          echo 'RUSTC_WRAPPER=' >> "$GITHUB_ENV"
+          echo 'NEXTEST_TEST_THREADS=12' >> "$GITHUB_ENV"
 
       - name: Download full suite archive
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true') }}"
@@ -1742,7 +1774,14 @@ jobs:
       issues: write
       actions: read
       statuses: write
-    runs-on: ubuntu-latest
+    runs-on: >-
+      ${{ github.event_name == 'pull_request'
+      && github.repository == 'Richards-LLC/cassy'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.base_ref == github.event.repository.default_branch
+      && startsWith(github.head_ref, 'release/v')
+      && vars.CI_RUNNER_ROUTE != 'hosted'
+      && fromJSON('["self-hosted","Linux","X64","cas-ci-32core"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     env:
       FACTORY_TREE_RECEIPT: >-
@@ -1829,7 +1868,7 @@ jobs:
       # cas-3169: no merge queue validates a pull request's tree, so nothing
       # vouches for an ordinary PR before it lands; main's own run does after.
       - name: Admit a pull request that is not a release PR
-        if: (github.event_name == 'pull_request' && env.RELEASE_PR != 'true') || needs.ci-diff.result != 'success'
+        if: env.RELEASE_PR != 'true' && (github.event_name == 'pull_request' || needs.ci-diff.result != 'success')
         env:
           CI_DIFF: ${{ needs.ci-diff.result }}
         run: |
@@ -1841,14 +1880,14 @@ jobs:
       # push built and tested green; it never rebuilds the same code. The
       # script comes from the base revision, not the PR head.
       - name: Check out main for the release PR admission
-        if: env.RELEASE_PR == 'true' && needs.ci-diff.result == 'success'
+        if: env.RELEASE_PR == 'true'
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Admit a release PR whose main base is validated
-        if: env.RELEASE_PR == 'true' && needs.ci-diff.result == 'success'
+        if: env.RELEASE_PR == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}

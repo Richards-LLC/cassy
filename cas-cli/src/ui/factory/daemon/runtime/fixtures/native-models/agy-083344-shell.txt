@@ -1,0 +1,42 @@
+# 2026-12-10 08:33:44 AM EST agy shell
+
+      ▄▀▀▄        Antigravity CLI 1.5.28
+     ▀▀▀▀▀▀       Gemini 4 Hydrogen (Low)
+    ▀▀▀▀▀▀▀▀      /mnt/rewind/cas/scratch/0e24c/agy
+   ▄▀▀    ▀▀▄
+  ▄▀▀      ▀▀▄
+
+> /model
+  ⎿  Model set to Gemini 4 Hydrogen (Medium)
+
+> /model
+  ⎿  Invalid model "not-a-model" (available: gemini-4-neon-high, gemini-4-neon-xhigh, gemini-4-neon-medium, gemini-4-neon-low,
+     gemini-4-carbon-medium, gemini-4-carbon-high, gemini-4-carbon-low, gemini-4-hydrogen-high, gemini-4-hydrogen-xhigh, gemini-4-hydrogen-medium,
+     gemini-4-hydrogen-low, gemini-pro-orchestrator-neon, gemini-pro-orchestrator, gemini-pro-orchestrator-argon, claude-opus-5-5-low,
+     claude-opus-5-5-medium, claude-opus-5-5-high, claude-sonnet-5-5-low, claude-sonnet-5-5-medium, claude-sonnet-5-5-high)
+
+> /effort
+  ⎿  Effort set to high
+
+> /model
+  ⎿  Model set to Gemini 4 Hydrogen (Low)
+
+────────────────────────────────────────────────────────────
+> Reply with the single word: ok
+
+  ok
+
+────────────────────────────────────────────────────────────
+> /compact
+
+────────────────────────────────────────────────────────────── Conversation compacted ───────────────────────────────────────────────────────────────
+                                         4 steps summarized · context 20.8k → ~25.2k (649 summary) · took 4s
+
+● ! echo probe-shell
+  ⎿  probe-shell
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                         auto · Gemini 4 Hydrogen · low
+

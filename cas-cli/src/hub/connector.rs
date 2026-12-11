@@ -536,6 +536,7 @@ mod tests {
                     protocol_version: crate::ui::factory::PROTOCOL_VERSION,
                     capabilities: crate::ui::factory::daemon_capabilities(),
                     pane_bootstrap: vec![],
+                    supervisor_commands: Vec::new(),
                 };
                 socket
                     .send(Message::Binary(serde_json::to_vec(&welcome).unwrap()))
@@ -655,6 +656,7 @@ mod tests {
             protocol_version: 2,
             capabilities: Vec::new(),
             pane_bootstrap: Vec::new(),
+            supervisor_commands: Vec::new(),
         };
 
         let WelcomePreparation::Legacy {
@@ -718,6 +720,7 @@ mod tests {
                 scrollback_start_row: 0,
                 scrollback_end_row: 900,
             }],
+            supervisor_commands: Vec::new(),
         };
 
         assert_eq!(

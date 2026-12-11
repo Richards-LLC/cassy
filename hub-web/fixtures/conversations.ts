@@ -24,6 +24,7 @@ import evidenceImage from '../e2e/media/evidence.png?url';
 import { WorkEventStream, workEventsPage } from '../src/work-events';
 import type { WorkRowsContext } from '../src/work-rows-view';
 import { renderWorkerTimeline, workerTimelineDialog } from '../src/worker-timeline';
+import { controlsFixtureHeader, isControlsFixture } from './supervisor-controls';
 import './pairs.css';
 // Real operator row 20812 (1,079 characters): the long status D2 measured.
 import LONG_STATUS from './hub-row-20812.txt?raw';
@@ -151,7 +152,7 @@ export function renderConversationFixture(app: HTMLElement, state: string): void
       : state === 'conversation-sessions' || state === 'conversation-earlier'
         ? { id: 'atlas-linux', label: 'Atlas', host: 'Atlas · Linux', projectDir: '/projects/gabber-studio', project: 'gabber-studio' }
       : { id: 'atlas-linux', label: 'Atlas', host: 'Atlas · Linux', projectDir: '/projects/cas-src', project: 'cas-src' };
-  app.innerHTML = conversationShellMarkup({ selected, supervisor, connectionLabel: state === "conversation" ? "Live" : undefined, projectDir: machine.projectDir, harness: "claude", model: "claude-opus-5-5", effort: "high", host: machine.host, loaded: !loading, paired: !loading && !unpaired, explorerHref: explorerUrl(DEFAULT_EXPLORER_ORIGIN, selected ? "github.com/richards-llc/cassy" : null) });
+  app.innerHTML = conversationShellMarkup({ selected, supervisor, connectionLabel: state === "conversation" ? "Live" : undefined, projectDir: machine.projectDir, ...(isControlsFixture(state) ? controlsFixtureHeader(state) : { harness: "claude", model: "claude-opus-5-5", effort: "high" }), host: machine.host, loaded: !loading, paired: !loading && !unpaired, explorerHref: explorerUrl(DEFAULT_EXPLORER_ORIGIN, selected ? "github.com/richards-llc/cassy" : null) });
   // cas-b452: Atlas's pairing was revoked with its conversation open; its rows stay listed, reading Needs pairing.
   const needsPairing = state === 'conversation-needs-pairing';
   const lanes = state === 'conversations-lanes';

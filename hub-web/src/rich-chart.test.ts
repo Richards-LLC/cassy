@@ -38,6 +38,7 @@ it("keeps malformed, unsupported and oversized chart fences as selectable source
   const cases = [
     "{broken", "kind,x,y\nline,Mon,4", "null",
     JSON.stringify({ ...sample, kind: "pie" }),
+    JSON.stringify({ ...sample, kind: ["line"] }),
     JSON.stringify({ ...sample, labels: Array.from({ length: 25 }, (_, i) => `Day ${i}`) }),
     JSON.stringify({ ...sample, series: [{ name: "Mismatch", values: [1] }] }),
     JSON.stringify({ ...sample, series: [{ name: "Too large", values: [1e13, 1, 2] }] }),

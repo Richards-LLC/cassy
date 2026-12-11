@@ -945,7 +945,7 @@ pub fn task_in_project(task: &Task, project_id: &str) -> bool {
 // Keep this aggregation read-only and use the dispatch default when settings
 // are unavailable, without depending on the CLI's Config type.
 fn qa_reviewer_round_limit(cas_dir: &Path) -> u32 {
-    std::fs::read_to_string(cas_dir.join("config.toml"))
+    cas_types::fs_stamp::read_cached_text(&cas_dir.join("config.toml"))
         .ok()
         .and_then(|text| toml::from_str::<toml::Value>(&text).ok())
         .and_then(|config| config.get("qa")?.get("max_rounds")?.as_integer())

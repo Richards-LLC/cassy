@@ -280,7 +280,7 @@ fn read_table(path: &Path) -> FactoryGatewayConfig {
     struct Document {
         factory: Factory,
     }
-    std::fs::read_to_string(path)
+    cas_types::fs_stamp::read_cached_text(path)
         .ok()
         .and_then(|raw| toml::from_str::<Document>(&raw).ok())
         .map(|document| document.factory.gateway)

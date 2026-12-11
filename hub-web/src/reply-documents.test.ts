@@ -42,11 +42,11 @@ it("never lets an HTML preview's markup name a resource to fetch, whatever order
   const viewport = document.createElement("div"); document.body.append(viewport);
   const dot = "data:image/png;base64,iVBORw0KGgo=";
   const source = [
-    '<h1>HTML report ready</h1><script>fetch("/file-card-script-ran")</script><img src="/file-card-image-ran"><a href="/file-card-link-ran">Hostile link</a>',
+    '<html style="background-image: url(/root.png)"><body><h1>HTML report ready</h1><script>fetch("/file-card-script-ran")</script><img src="/file-card-image-ran"><a href="/file-card-link-ran">Hostile link</a>',
     '<img src="relative.png" alt="relative"><img src="', dot, '" alt="inline">',
     '<video poster="/poster.png" src="/clip.webm"></video><table background="/table.png"><tr><td>cell</td></tr></table>',
     '<style>@import "/sheet.css"; .a { background: u\\72l(/escaped.png) }</style><style>.b { color: red; content: "\\2014" }</style>',
-    '<p style="background-image: url(/inline.png)">p</p><p style="color: blue">q</p>',
+    '<p style="background-image: url(/inline.png)">p</p><p style="color: blue">q</p></body></html>',
   ].join("");
   vi.stubGlobal("fetch", vi.fn(async () => new Response(source)));
   await documentPreview(viewport, { artifact_id: "file-report", name: "report.html", mime: "text/html", size_bytes: 0, sha256: "" }, "https://machine.test/content");
@@ -55,7 +55,7 @@ it("never lets an HTML preview's markup name a resource to fetch, whatever order
   const page = new DOMParser().parseFromString(frame.srcdoc, "text/html");
   const references = [...page.querySelectorAll("[src], [poster], [background]")].flatMap(element => ["src", "poster", "background"].map(name => element.getAttribute(name))).filter(Boolean);
   expect(references).toEqual([dot]);
-  expect(frame.srcdoc).not.toMatch(/-ran|\.png"|\.webm|\.css|inline\.png|escaped/);
+  expect(frame.srcdoc).not.toMatch(/-ran|\.png"|\.webm|\.css|inline\.png|root\.png|escaped/);
   expect(frame.srcdoc).toContain("color: red");
   expect(frame.srcdoc).toContain("color: blue");
   expect(frame.srcdoc.indexOf("Content-Security-Policy")).toBeLessThan(frame.srcdoc.indexOf("HTML report ready"));

@@ -3821,11 +3821,7 @@ pub(crate) fn preferred_epic_focus_from_session_metadata() -> SessionEpicFocus {
 pub(crate) fn preferred_epic_focus_from_session_metadata_named(
     session_name: &str,
 ) -> SessionEpicFocus {
-    let path = metadata_path(session_name);
-    let Some(data) = fs::read_to_string(path).ok() else {
-        return SessionEpicFocus::default();
-    };
-    let Some(metadata) = serde_json::from_str::<SessionMetadata>(&data).ok() else {
+    let Some(metadata) = session_metadata_named(session_name) else {
         return SessionEpicFocus::default();
     };
     preferred_epic_focus_from_metadata(&metadata)
@@ -3957,8 +3953,7 @@ pub(crate) fn cancel_worker_reminders(
 pub(crate) fn worker_holds_from_session_metadata_named(
     session_name: &str,
 ) -> Option<HashSet<String>> {
-    let data = fs::read_to_string(metadata_path(session_name)).ok()?;
-    let metadata = serde_json::from_str::<SessionMetadata>(&data).ok()?;
+    let metadata = session_metadata_named(session_name)?;
     Some(metadata.held_workers.into_iter().collect())
 }
 
@@ -4010,8 +4005,7 @@ pub(crate) fn supervisor_progress_from_session_metadata_named(
     Option<chrono::DateTime<chrono::Utc>>,
     crate::ui::factory::director::SupervisorStallTracker,
 )> {
-    let data = fs::read_to_string(crate::ui::factory::session::metadata_path(session)).ok()?;
-    let metadata = serde_json::from_str::<SessionMetadata>(&data).ok()?;
+    let metadata = session_metadata_named(session)?;
     Some((
         metadata.last_supervisor_mcp_call_at,
         metadata.supervisor_stall,
@@ -4117,12 +4111,14 @@ pub(crate) struct SessionProgressRead {
     pub(crate) assembled_epic: Option<String>,
 }
 
+fn session_metadata_named(session: &str) -> Option<SessionMetadata> {
+    let json = crate::config::read_cached_text(&metadata_path(session)).ok()?;
+    serde_json::from_str(&json).ok()
+}
+
 /// Read [`SessionProgressRead`] for one factory session. Blocks on the file.
 pub(crate) fn session_progress_named(session: &str) -> SessionProgressRead {
-    let Some(metadata) = fs::read_to_string(crate::ui::factory::session::metadata_path(session))
-        .ok()
-        .and_then(|data| serde_json::from_str::<SessionMetadata>(&data).ok())
-    else {
+    let Some(metadata) = session_metadata_named(session) else {
         return SessionProgressRead::default();
     };
     SessionProgressRead {

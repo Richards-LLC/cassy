@@ -186,7 +186,7 @@ pub fn resolve_canonical_id_with_source(cas_root: &Path) -> Option<(String, Cano
 /// failure falls through to the next resolution step.
 pub fn canonical_id_from_config_toml(cas_root: &Path) -> Option<String> {
     let toml_path = cas_root.join("config.toml");
-    let content = crate::config::read_config_text(&toml_path).ok()?;
+    let content = crate::config::read_cached_text(&toml_path).ok()?;
     let parsed: toml::Value = toml::from_str(&content).ok()?;
     parsed
         .get("project")?
@@ -370,7 +370,7 @@ fn project_id_aliases(candidate: &str, pinned: &str) -> bool {
 /// which degrades to the pre-#669 syntax-only matching rather than to a wrong
 /// attribution.
 pub fn project_aliases_from_config_toml(cas_root: &Path) -> Vec<String> {
-    let Ok(content) = crate::config::read_config_text(&cas_root.join("config.toml")) else {
+    let Ok(content) = crate::config::read_cached_text(&cas_root.join("config.toml")) else {
         return Vec::new();
     };
     let Ok(parsed) = toml::from_str::<toml::Value>(&content) else {
@@ -1587,7 +1587,7 @@ impl CloudConfig {
         if let Some(parent) = path.parent() {
             let project_config = parent.join("config.toml");
             if project_config.exists() {
-                let source = fs::read_to_string(&project_config)?;
+                let source = crate::config::read_cached_text(&project_config)?;
                 let value: toml::Value = toml::from_str(&source).map_err(|error| {
                     CasError::Other(format!("Failed to parse {}: {error}", project_config.display()))
                 })?;

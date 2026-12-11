@@ -366,31 +366,28 @@ impl SessionManager {
 
     /// A status receipt must not create session state just to inspect it.
     pub(crate) fn list_sessions_read_only(&self) -> std::io::Result<Vec<SessionInfo>> {
-        let entries = match fs::read_dir(&self.sessions_dir) {
-            Ok(entries) => entries,
+        let paths = match crate::fs_stamp::listed(&self.sessions_dir, |path| {
+            path.extension().is_some_and(|ext| ext == "json")
+        }) {
+            Ok(paths) => paths,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
 
         let mut sessions = Vec::new();
 
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
+        for path in paths {
+            if let Ok(metadata) = self.load_metadata(&path) {
+                // Check if daemon is still running
+                let is_running = daemon_identity_is_live(&metadata);
+                let socket_exists = Path::new(&metadata.socket_path).exists();
 
-            if path.extension().is_some_and(|ext| ext == "json") {
-                if let Ok(metadata) = self.load_metadata(&path) {
-                    // Check if daemon is still running
-                    let is_running = daemon_identity_is_live(&metadata);
-                    let socket_exists = Path::new(&metadata.socket_path).exists();
-
-                    sessions.push(SessionInfo {
-                        name: metadata.name.clone(),
-                        metadata,
-                        is_running,
-                        socket_exists,
-                    });
-                }
+                sessions.push(SessionInfo {
+                    name: metadata.name.clone(),
+                    metadata,
+                    is_running,
+                    socket_exists,
+                });
             }
         }
 
@@ -592,7 +589,7 @@ impl SessionManager {
 
     /// Load session metadata from a file
     fn load_metadata(&self, path: &Path) -> std::io::Result<SessionMetadata> {
-        let json = fs::read_to_string(path)?;
+        let json = crate::config::read_cached_text(path)?;
         serde_json::from_str(&json)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
@@ -666,15 +663,13 @@ impl SessionManager {
         let Some(base) = self.sessions_dir.parent() else {
             return Ok(());
         };
-        for entry in fs::read_dir(base)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            if name
-                .to_str()
+        let sockets = crate::fs_stamp::listed(base, |path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("factory-") && name.ends_with(".sock"))
-            {
-                socket_cleanup::remove_if_unheld(&entry.path(), &self.sessions_dir)?;
-            }
+        })?;
+        for socket in sockets {
+            socket_cleanup::remove_if_unheld(&socket, &self.sessions_dir)?;
         }
         Ok(())
     }

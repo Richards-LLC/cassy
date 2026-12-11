@@ -1,5 +1,6 @@
-//! Long-lived processes (hub, factory daemon) read `config.toml` many times a
-//! second through unrelated callers. One read per file version is enough.
+//! Long-lived processes (hub, factory daemon) read `config.toml` and session
+//! records many times a second through unrelated callers. One read per file
+//! version is enough.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use crate::fs_stamp::Stamp;
 
 /// The file's text, reread whenever its stamp changes or is not settled.
-pub fn read_config_text(path: &Path) -> std::io::Result<Arc<str>> {
+pub fn read_cached_text(path: &Path) -> std::io::Result<Arc<str>> {
     static CACHE: Mutex<Option<HashMap<PathBuf, (Stamp, Arc<str>)>>> = Mutex::new(None);
     let lock = || CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let stamp = crate::fs_stamp::settled(path);
@@ -32,17 +33,17 @@ pub fn read_config_text(path: &Path) -> std::io::Result<Arc<str>> {
 
 #[cfg(test)]
 mod tests {
-    use super::read_config_text;
+    use super::read_cached_text;
 
     #[test]
     fn rereads_a_changed_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "a = 1\n").unwrap();
-        assert_eq!(&*read_config_text(&path).unwrap(), "a = 1\n");
+        assert_eq!(&*read_cached_text(&path).unwrap(), "a = 1\n");
         std::fs::write(&path, "a = 2\n").unwrap();
-        assert_eq!(&*read_config_text(&path).unwrap(), "a = 2\n", "same size, same clock tick");
+        assert_eq!(&*read_cached_text(&path).unwrap(), "a = 2\n", "same size, same clock tick");
         std::fs::remove_file(&path).unwrap();
-        assert!(read_config_text(&path).is_err());
+        assert!(read_cached_text(&path).is_err());
     }
 }

@@ -37,8 +37,6 @@ pub(crate) struct CommandState {
     auto_reload: AutoReload,
     /// The supervisor's Cassy PID, read off-loop right before a queued reload types its command.
     reload_pid: Option<tokio::task::JoinHandle<Option<u32>>>,
-    /// A panel walk lost the pane with its MCP panel still up: nothing is typed beneath it until it is gone.
-    panel_left_open: bool,
 }
 /// How often the daemon asks whether its supervisor's Cassy MCP still runs an older build than the installed one.
 const AUTO_RELOAD_SCAN: Duration = Duration::from_secs(15);
@@ -1003,14 +1001,12 @@ impl FactoryDaemon {
         let walking = self.supervisor_commands.records.values().any(|record| record.menu.as_ref().is_some_and(|menu| menu.stage != Stage::Verifying));
         let Some(pane) = self.app.mux.supervisor().filter(|pane| !pane.has_exited()) else {
             for record in self.supervisor_commands.records.values_mut() { record.menu = None; }
-            self.supervisor_commands.panel_left_open = false;
             return;
         };
         let owner = self.supervisor_commands.records.iter().find(|(_, record)| record.menu.is_some()).map(|(owner, _)| owner.clone());
-        if owner.is_none() && !self.supervisor_commands.panel_left_open { pane.hold_for_panel_walk(false); return; }
+        if owner.is_none() && !matches!(pane.harness(), cas_mux::SupervisorCli::Grok | cas_mux::SupervisorCli::Agy) { pane.hold_for_panel_walk(false); return; }
         let text = screen(pane);
-        self.supervisor_commands.panel_left_open &= reload_menu::panel_visible(pane.harness(), &text);
-        pane.hold_for_panel_walk(walking || self.supervisor_commands.panel_left_open);
+        pane.hold_for_panel_walk(walking || reload_menu::panel_visible(pane.harness(), &text));
         let Some(owner) = owner else { return };
         let seen = Seen { cli: pane.harness(), pane: (pane.id(), pane.spawned_at()), seq: pane.input_seq(),
             inject_pending: self.app.mux.inject_pending(pane.id()), restarting: self.supervisor_commands.restart.is_some(), screen: &text };
@@ -1026,7 +1022,6 @@ impl FactoryDaemon {
                 record.at = Utc::now(); record.started = Instant::now();
             }
             record.menu = None;
-            self.supervisor_commands.panel_left_open = reload_menu::panel_visible(seen.cli, &text);
             if let Err(error) = self.persist_supervisor_commands() { tracing::warn!(%error, "command receipt update deferred"); }
             return;
         }
@@ -1823,17 +1818,23 @@ mod tests {
             else { panic!("status returns a receipt") };
         assert!(receipt.phase == Phase::Observed && !receipt.interactive, "{receipt:?}");
     }
-    /// A walk that loses the pane stops its keys, but its MCP panel is still up and takes typed
-    /// bytes as panel controls: nothing may be typed beneath it until the panel is gone.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_reload_walk_that_loses_the_pane_keeps_the_pane_held_while_its_panel_stays_up() {
+    async fn an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it() {
         use super::super::supervisor_single_turn_tests::{fixture_child, fixture_for};
-        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::a_reload_walk_that_loses_the_pane_keeps_the_pane_held_while_its_panel_stays_up") { return; }
+        if !fixture_child("ui::factory::daemon::runtime::supervisor_commands::tests::an_mcp_panel_on_screen_keeps_the_pane_held_whoever_owns_it") { return; }
         let _env = crate::test_support::TestEnvGuard::temp_home();
         let (_root, mut daemon) = fixture_for(cas_mux::SupervisorCli::Grok).await;
         let name = daemon.app.supervisor_name().to_owned();
         let owner: Owner = ("device-a".into(), "reload".into());
         let panel = "\x1bc\x1b[3;1H  MCP Servers\r\n\r\n  › cas [ready]\r\n  Tab tabs | r refresh | x remove\x1b[20;1H│ ❯ │";
+        let idle = "\x1bc\x1b[20;1H│ ❯ │";
+        let held = |daemon: &FactoryDaemon| daemon.app.mux.get(&name).unwrap().is_composer_dirty();
+        daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
+        daemon.advance_reload_menu().await;
+        assert!(held(&daemon), "a panel no record knows of, as after a daemon reexec");
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
+        daemon.advance_reload_menu().await;
+        assert!(!held(&daemon), "the panel is gone");
         daemon.app.mux.get_mut(&name).unwrap().feed(panel.as_bytes()).unwrap();
         daemon.record_command(owner.clone(), Command::ReloadCassy, None, Phase::Submitted, "submitted".into()).unwrap();
         let menu = Menu::new(daemon.app.mux.get(&name).unwrap());
@@ -1843,11 +1844,11 @@ mod tests {
             daemon.advance_reload_menu().await;
             let record = &daemon.supervisor_commands.records[&owner];
             assert!(record.receipt.phase == Phase::Cancelled && record.menu.is_none(), "{:?}", record.receipt);
-            assert!(daemon.app.mux.get(&name).unwrap().is_composer_dirty(), "the panel is still up");
+            assert!(held(&daemon), "the walk lost the pane and its panel is still up");
         }
-        daemon.app.mux.get_mut(&name).unwrap().feed("\x1bc\x1b[20;1H│ ❯ │".as_bytes()).unwrap();
+        daemon.app.mux.get_mut(&name).unwrap().feed(idle.as_bytes()).unwrap();
         daemon.advance_reload_menu().await;
-        assert!(!daemon.app.mux.get(&name).unwrap().is_composer_dirty(), "the panel is gone");
+        assert!(!held(&daemon), "the panel is gone");
     }
     /// cas-cc14: an install leaves a supervisor that is always mid-turn on its old Cassy MCP, and
     /// the front cannot swap it (the tool schemas changed). The daemon reconnects it once per

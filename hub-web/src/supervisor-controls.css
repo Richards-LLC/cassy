@@ -26,9 +26,3 @@
 .controls-read { flex: 1 1 12rem; min-width: 0; color: var(--ink-mid); font: var(--weight-regular) var(--fs-xs)/var(--line-ui) var(--font-ui); }
 .controls-action { flex: none; width: auto; margin-inline-start: auto; min-height: 44px; padding: 0 var(--space-4); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-pill); background: var(--color-transparent); color: var(--ink); font: var(--weight-medium) var(--fs-meta)/1 var(--font-ui); cursor: pointer; }
 .controls-action.primary { border-color: transparent; background: var(--you-bg); color: var(--you-fg); font-weight: var(--weight-semibold); }
-@media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
-  .conversation-model .conversation-pill { display: none; }
-  :root .conversation-more-menu .conversation-control-row { display: flex; align-items: center; gap: var(--space-3); }
-  .conversation-control-row .action-label { display: inline; flex: none; }
-  .conversation-control-row .control-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mid); text-align: end; white-space: nowrap; }
-}

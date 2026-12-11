@@ -3500,6 +3500,12 @@ dialog.context-sheet[data-section="progress"] .context-sheet-where { display: bl
 .conversation-pill[aria-expanded="true"] { background: var(--bg-hover); }
 .conversation-identity .conversation-host.model-aside .conversation-pill { display: none; }
 :root .conversation-more-menu .conversation-control-row { display: none; }
+@media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
+  .conversation-model .conversation-pill { display: none; }
+  :root .conversation-more-menu .conversation-control-row { display: flex; align-items: center; gap: var(--space-3); }
+  .conversation-control-row .action-label { display: inline; flex: none; }
+  .conversation-control-row .control-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-mid); text-align: end; white-space: nowrap; }
+}
 /* Native color glyphs, with whole Unicode sequences kept together. */
 .emoji-text { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji", emoji, sans-serif; font-variant-emoji: emoji; font-weight: normal; font-style: normal; letter-spacing: normal; }
 .message[data-read-only] #message-emoji { display: none; }

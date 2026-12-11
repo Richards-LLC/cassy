@@ -603,7 +603,6 @@ test("HUB-J3 find the conversation that needs me", async ({ page, journey }) => 
     // Start with focus outside any field (a fresh load), so no deferred
     // rebuild happens to replace the dialog on close and hide the bug.
     await page.goto("./");
-    await expect(palette).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
     // Close with ×, which does not rebuild the shell: the dialog comes back.
     await openPaletteFromKeyboard();

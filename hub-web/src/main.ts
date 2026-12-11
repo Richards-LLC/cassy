@@ -5060,6 +5060,9 @@ function render(captureDraft = true, stoppedSelection = false): void {
   openRail?.remove();
   const currentGrid = document.querySelector<HTMLElement>("#conversation-stage");
   const priorHeaderMenu = document.querySelector<HTMLElement>("#conversation-more-menu");
+  // Keep the phone's existing rows (and the tapped row's identity) while
+  // the thread is on screen. Their full redraw waits until the list returns.
+  const preservedList = selectedThreadKey && phoneLayout() ? document.getElementById("conversation-list") : null;
   const keepHeaderMenu = Boolean(typeof priorHeaderMenu?.showPopover === "function" && selectedThreadKey
     && currentGrid?.dataset.sessionKey === selectedThreadKey && priorHeaderMenu.matches(":popover-open"));
   const priorPalette = document.querySelector<HTMLDialogElement>("#command-palette");
@@ -5081,6 +5084,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
     for (const key of [...mountedThreads]) releaseThread(key);
   }
   const paletteWasOpen = priorPalette?.open === true;
+  preservedList?.remove();
   for (const prior of [priorPalette, priorPairDialog]) if (prior?.open) closeModal(prior, { restoreFocus: false });
   app.innerHTML = `
     ${browserNotice ? `<p class="browser-unsupported" role="alert">${escapeHtml(browserNotice)}</p>` : ""}
@@ -5090,6 +5094,15 @@ function render(captureDraft = true, stoppedSelection = false): void {
   // grid, the composer, the session's status and its own attention.
   const regions = selectedSession ? conversationRegions(preservedGrid, selectedThreadKey, supervisor) : {};
   app.append(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
+  if (preservedList && selectedThreadKey) {
+    const current = preservedList.querySelector('.conversation-row[aria-current="true"]');
+    const next = preservedList.querySelector(`.conversation-row[data-thread-key="${CSS.escape(selectedThreadKey)}"]`);
+    if (current !== next) {
+      current?.setAttribute("aria-current", "false");
+      next?.setAttribute("aria-current", "true");
+    }
+    document.getElementById("conversation-list")?.replaceWith(preservedList);
+  }
   if (preservedAttention) document.querySelector<HTMLElement>("#attention-panel")?.replaceWith(preservedAttention);
   // A toast raised before the shell changed (a conversation opening while
   // "connected" is up) follows the new layout rather than covering a heading.
@@ -5491,9 +5504,9 @@ function renderConversationRows(container: HTMLElement, rows: ConversationRow[])
     const open = () => {
       if (selection === from) landAfterOpen(openSession(row.machineId, row.session), event);
     };
-    // Let the browser finish pointer dispatch before it builds and lays out
-    // the compact thread. Keyboard activation hands over the composer now.
-    if (event?.detail && phoneLayout()) window.setTimeout(open, 0);
+    // Yield before a compact-layout mouse click opens and focuses the new
+    // thread. A touch must mark the tapped row before the next frame.
+    if (event?.detail && phoneLayout() && finePointerClick(event)) window.setTimeout(open, 0);
     else open();
   }, endConversationSession, { bestow: bestowProjectCrown, canBestow: row => {
     const session = sessions.get(row.machineId)?.find(item => item.name === row.session);

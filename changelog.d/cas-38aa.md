@@ -1,0 +1,3 @@
+### Fixed — Production QA
+
+- **A walk of an earlier build of the candidate records when nothing rendered changed since** — Was: `batch_receipt` refused a complete production walk with `PRODUCTION_BATCH_QA_BUILD_MISMATCH` as soon as the candidate gained any commit after the walked build, even a `docs/qa/journeys.yaml`-only change that left `hub-web/dist` untouched, so the whole walk (about 7 minutes plus a candidate build) was repeated. Now: a ledger whose `build:` is an ancestor of the candidate is accepted when no rendered path and no committed asset differ between them, and the receipt records the walked build and the paths that changed; a rendered change since still refuses and names the drifted paths.

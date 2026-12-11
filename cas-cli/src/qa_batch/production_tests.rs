@@ -274,7 +274,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     let walked = sweep(&anchor);
     receive(&anchor, &anchor, Some(&walked)).unwrap();
     refused();
-    assert_eq!(code(receive(&source, &anchor, Some(&walked)).unwrap_err()), "PRODUCTION_BATCH_QA_BUILD_MISMATCH");
+    assert_eq!(code(receive(&source, &base, Some(&walked)).unwrap_err()), "PRODUCTION_BATCH_QA_BUILD_MISMATCH");
     assert_eq!(code(receive(&source, &source, Some(&walked)).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
     let walked = sweep(&source);
     assert_eq!(code(receive(&source, &source, None).unwrap_err()), "PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED");
@@ -393,6 +393,7 @@ fn production_batch_requires_the_walked_candidate_and_carries_it_through_landing
     assert_eq!(carried.production_candidate, Some(candidate.clone()));
     assert_eq!(carried.production_carry, Some(cas_store::ProductionCarry {
         base_sha: moved.clone(), changed_paths: git(repo, &["diff", "--name-only", "--no-renames", &base, &moved]).lines().count(),
+        built_sha: None,
     }));
     assert_eq!(raw_merge("supervisor", "main", &moved, &pinned), None);
     git(repo, &["checkout", "-q", "main"]);
@@ -571,7 +572,7 @@ struct BehindMain {
     production_walk: Option<String>,
 }
 
-fn walk_then_main_moves(change: &str) -> BehindMain {
+fn walk_then_moves(change: &str, on_branch: bool) -> BehindMain {
     let mut env = crate::test_support::TestEnvGuard::temp_home();
     let directory = tempfile::tempdir().unwrap();
     let origin = tempfile::tempdir().unwrap();
@@ -617,17 +618,19 @@ fn walk_then_main_moves(change: &str) -> BehindMain {
     let walked = write_sweep(repo, &source);
     let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &owner, &task.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
 
-    git(repo, &["checkout", "-q", "--detach", &base]);
+    git(repo, &["checkout", "-q", "--detach", if on_branch { &source } else { &base }]);
     std::fs::create_dir_all(repo.join(change).parent().unwrap()).unwrap();
-    std::fs::write(repo.join(change), "changed\n").unwrap();
+    std::fs::write(repo.join(change), "version: 1\n").unwrap();
     git(repo, &["add", change]);
     git(repo, &["commit", "-qm", "advance production"]);
     let moved = git(repo, &["rev-parse", "HEAD"]);
     git(repo, &["checkout", "-q", "factory/worker"]);
-    for reference in ["refs/heads/main", "refs/remotes/origin/main"] {
-        git(repo, &["update-ref", reference, &moved]);
+    if !on_branch {
+        for reference in ["refs/heads/main", "refs/remotes/origin/main"] {
+            git(repo, &["update-ref", reference, &moved]);
+        }
     }
-    let receipt = prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], &source,
+    let receipt = prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], if on_branch { &moved } else { &source },
         &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA);
     let production_walk = crate::cli::qa_ledger::check_task(&root, &ledger, &owner).diagnostics.into_iter()
         .find(|diagnostic| diagnostic.code == "production_walk").map(|diagnostic| diagnostic.message);
@@ -636,21 +639,35 @@ fn walk_then_main_moves(change: &str) -> BehindMain {
 
 #[test]
 fn a_walked_candidate_behind_main_records_as_carried_when_the_missing_commits_render_nothing() {
-    let walk = walk_then_main_moves("scripts/ci/build-reload.sh");
+    let walk = walk_then_moves("scripts/ci/build-reload.sh", false);
     let receipt = walk.receipt.unwrap();
     assert_eq!(receipt.production_candidate.map(|candidate| (candidate.base_sha, candidate.source_sha)), Some((walk.base, walk.source)));
-    assert_eq!(receipt.production_carry, Some(cas_store::ProductionCarry { base_sha: walk.moved, changed_paths: 1 }));
+    assert_eq!(receipt.production_carry, Some(cas_store::ProductionCarry { base_sha: walk.moved, changed_paths: 1, built_sha: None }));
     assert_eq!(walk.production_walk, None);
 }
 
 #[test]
 fn a_walked_candidate_behind_main_is_refused_when_the_missing_commits_change_hub_web() {
-    let walk = walk_then_main_moves("hub-web/src/panel.ts");
+    let walk = walk_then_moves("hub-web/src/panel.ts", false);
     let error = walk.receipt.unwrap_err();
     assert!(error.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED"), "{error}");
     assert!(error.contains(&walk.moved), "{error}");
     assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=hub-web/src/panel.ts"), "{error}");
     assert!(walk.production_walk.is_some_and(|message| message.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED")));
+}
+
+#[test]
+fn a_walk_of_an_earlier_build_records_as_carried_unless_a_rendered_path_changed_since() {
+    let carried = walk_then_moves("docs/qa/journeys.yaml", true);
+    let receipt = carried.receipt.unwrap();
+    assert_eq!(receipt.staging_sha, carried.moved);
+    assert_eq!(receipt.production_candidate.map(|candidate| (candidate.base_sha, candidate.source_sha)), Some((carried.base.clone(), carried.moved)));
+    assert_eq!(receipt.production_carry, Some(cas_store::ProductionCarry { base_sha: carried.base, changed_paths: 1, built_sha: Some(carried.source) }));
+    let refused = walk_then_moves("hub-web/src/panel.ts", true);
+    let error = refused.receipt.unwrap_err();
+    assert!(error.starts_with("PRODUCTION_BATCH_QA_BUILD_MISMATCH"), "{error}");
+    assert!(error.split_ascii_whitespace().any(|field| field == format!("walked_build={}", refused.source)), "{error}");
+    assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=hub-web/src/panel.ts"), "{error}");
 }
 
 #[test]

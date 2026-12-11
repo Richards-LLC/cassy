@@ -136,7 +136,7 @@ fn recording_candidate(
             return Err(format!("{} walked_base_sha={walked} drifted_paths={}", cause(), drifted.join(",")));
         }
         let moved = changed_paths(repo, walked, &base).ok_or_else(cause)?.len();
-        Some(ProductionCarry { base_sha: base.clone(), changed_paths: moved })
+        Some(ProductionCarry { base_sha: base.clone(), changed_paths: moved, built_sha: None })
     };
     Ok(Some((ProductionCandidate { base_sha: walked.into(), source_sha: source.into(), tree }, journeys, carry)))
 }
@@ -290,15 +290,26 @@ impl Walk {
         let assets = asset_hash(&repo, &qa, &candidate.tree);
         let required = requirements(head, &qa, assets.as_deref(), Some(&self.owed));
         let mut builds = body.lines().filter_map(|line| line.strip_prefix("build: ")).map(str::trim);
-        if builds.next() != Some(head) || builds.next().is_some() {
-            return Err(format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head} {required}"));
+        let mismatch = || format!("PRODUCTION_BATCH_QA_BUILD_MISMATCH candidate_sha={head} {required}");
+        let (Some(built), None) = (builds.next(), builds.next()) else { return Err(mismatch()) };
+        if built != head {
+            if commit(&repo, built).as_deref() != Some(built) || ancestor(&repo, built, head) != Some(true) {
+                return Err(mismatch());
+            }
+            let drifted = rendered_drift(&repo, &qa, built, head).ok_or_else(mismatch)?;
+            if !drifted.is_empty() {
+                return Err(format!("{} walked_build={built} drifted_paths={}", mismatch(), drifted.join(",")));
+            }
+            let moved = changed_paths(&repo, built, head).ok_or_else(mismatch)?.len();
+            let carried = self.carry.take().unwrap_or(ProductionCarry { base_sha: candidate.base_sha.clone(), changed_paths: 0, built_sha: None });
+            self.carry = Some(ProductionCarry { changed_paths: carried.changed_paths + moved, built_sha: Some(built.into()), ..carried });
         }
         let refused = |problem: String| format!("PRODUCTION_BATCH_QA_BROWSER_PASS_REQUIRED candidate_sha={head} {required} — {problem}");
         let asset_hash = assets.ok_or_else(|| refused("cannot read the candidate asset tree".into()))?;
         let dir = ledger.parent().ok_or("ledger has no directory")?.canonicalize().map_err(|error| refused(error.to_string()))?;
-        let not_before = crate::qa_evidence::committer_time(&repo, head).ok_or_else(|| refused("cannot read the candidate commit time".into()))?;
+        let not_before = crate::qa_evidence::committer_time(&repo, built).ok_or_else(|| refused("cannot read the candidate commit time".into()))?;
         let swept = |sweep_dir: &Path, states: &[Option<String>], templates_only: bool| -> Result<crate::qa_evidence::BatchSweep, String> {
-            let sweep = crate::qa_evidence::batch_visual_evidence(sweep_dir, not_before, head, Some(&candidate.base_sha), &repo, &qa.registry.path).map_err(&refused)?;
+            let sweep = crate::qa_evidence::batch_visual_evidence(sweep_dir, not_before, built, Some(&candidate.base_sha), &repo, &qa.registry.path).map_err(&refused)?;
             match if templates_only && sweep.template_only { None } else { missing_frame(&sweep.captures, states) } {
                 Some(frame) => Err(refused(format!("the sweep in {} has no readable frame at {frame}; the walk matrix is {}", sweep_dir.display(), batch_matrix()))),
                 None => Ok(sweep),
@@ -317,7 +328,7 @@ impl Walk {
             return Err(refused("at least one PASS row must cite a capture of the changed state from this candidate's browser run".into()));
         }
         let native = if self.owed.journeys.keys().any(|id| !self.template_journeys.contains(id)) {
-            crate::qa_evidence::batch_journey_captures(&dir, not_before, head).map_err(&refused)?
+            crate::qa_evidence::batch_journey_captures(&dir, not_before, built).map_err(&refused)?
         } else { Vec::new() };
         for (journey, steps) in &self.owed.journeys {
             if self.template_journeys.contains(journey) { continue; }

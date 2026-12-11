@@ -349,6 +349,10 @@ mod tests {
 
         let mut env = crate::test_support::TestEnvGuard::temp_home();
         let root = crate::store::init_cas_dir(&env.home().join("project")).unwrap();
+        // An absent project proxy config installs the managed user upstream.
+        // Keep this fixture's only network traffic on its Cloud mock.
+        #[cfg(feature = "mcp-proxy")]
+        std::fs::write(root.join("proxy.toml"), "[servers]\n").unwrap();
         let id = "standby-supervisor-cas-1045";
         env.set("CAS_ROOT", &root);
         env.set("CAS_SESSION_ID", id);

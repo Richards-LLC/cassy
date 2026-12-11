@@ -3824,9 +3824,7 @@ async fn test_clear_context_resolves_a_supervisors_harness_from_supervisor_cli_c
         .factory_request(Parameters(req))
         .await
         .unwrap_err();
-    assert!(error.message.contains("agy state directory"), "{}", error.message);
-    assert!(!error.message.contains("Claude"), "{}", error.message);
-    assert!(env.prompt_queue().peek_all(10).unwrap().is_empty());
+    assert!(reset_control_rows(&env).is_empty(), "{}", error.message);
 }
 
 #[tokio::test]

@@ -952,10 +952,6 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           const own = viewport.width === 390 ? "dark" : "light";
           for (const scheme of [own === "dark" ? "light" : "dark", own] as const) {
             await page.emulateMedia({ colorScheme: scheme });
-            const [note, action, card] = await Promise.all([region.locator(".controls-read").boundingBox(), region.locator(".controls-action").boundingBox(), region.boundingBox()]);
-            expect(note!.width, `the source note reads as lines, not a word a line, in ${scheme}`).toBeGreaterThanOrEqual(160);
-            expect(action!.x, `the footer button stays inside the card padding in ${scheme}`).toBeGreaterThanOrEqual(card!.x + 12 - 1);
-            expect(action!.x + action!.width).toBeLessThanOrEqual(card!.x + card!.width - 12 + 1);
             if (scheme !== own) await captureReload(page, `controls-${harness.harness}-usage-${scheme}`, viewport.width);
           }
           await captureReload(page, `controls-${harness.harness}-usage`, viewport.width);

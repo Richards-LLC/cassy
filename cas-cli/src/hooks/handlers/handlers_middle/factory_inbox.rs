@@ -164,7 +164,8 @@ fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
         .map(|event| event.task_id.clone())
         .or_else(|| worker_action.and_then(|event| event.task_id))
         .or_else(|| first_task_id_token(&row.prompt))
-        .or_else(|| row.summary.as_deref().and_then(first_task_id_token));
+        .or_else(|| row.summary.as_deref().and_then(first_task_id_token))
+        .filter(|task| task.len() <= 80);
     let sha = lifecycle
         .as_ref()
         .and_then(|event| event.branch_tip.as_deref())
@@ -175,14 +176,21 @@ fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
         });
 
     let mut body = format!("Action: {}", action.chars().take(70).collect::<String>());
-    if let Some(task) = task.filter(|task| task.len() <= 80) {
+    if let Some(task) = &task {
         body.push_str(&format!(" · Task: {task}"));
     }
     if let Some(sha) = sha.filter(|sha| sha.len() <= 64) {
         body.push_str(&format!(" · SHA: {sha}"));
     }
     if let Some(artifact) = row.attachments.first().filter(|artifact| artifact.artifact_id.len() <= 80) {
-        body.push_str(&format!("\nEvidence: artifact action=fetch id={}", artifact.artifact_id));
+        match task {
+            Some(task) => body.push_str(&format!(
+                "\nEvidence: artifact action=fetch task_id={task} id={}", artifact.artifact_id
+            )),
+            None => body.push_str(&format!(
+                "\nEvidence: artifact action=show id={}", artifact.artifact_id
+            )),
+        }
     } else {
         body.push_str(&format!("\nFull message: coordination action=inbox_poll notification_id={}", row.id));
     }
@@ -1388,6 +1396,19 @@ mod tests {
         assert!(preview.contains(&format!("coordination action=inbox_poll notification_id={id}")));
         let named = queue.poll_named_for_recipient("worker-1", Some("session"), &[id]).unwrap();
         assert_eq!(named[0].prompt, body);
+
+        let mut attached = drained.rows[0].clone();
+        attached.attachments.push(cas_types::ArtifactRef {
+            artifact_id: "art-12345678".into(),
+            name: "proof.txt".into(),
+            mime: "text/plain".into(),
+            size_bytes: 2048,
+            sha256: "a".repeat(64),
+        });
+        let preview = render_surfaced(&[attached]);
+        assert!(preview.chars().count() <= 800);
+        let fetch = "artifact action=fetch task_id=cas-eb51 id=art-12345678";
+        assert!(preview.contains(fetch));
 
         let detail = "Details for the recipient. ".repeat(50);
         let blocker = crate::prompt_revalidation::attach_blocker_envelope(&detail, "peer", Some("cas-eb51"));

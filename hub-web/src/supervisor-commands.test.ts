@@ -212,6 +212,23 @@ describe("supervisor slash commands", () => {
     commands.dispose();
   });
 
+  it("keeps an unsent draft when a header command opens a control or Shell; only the typed command is consumed", () => {
+    document.body.innerHTML = '<button id="conversation-commands"></button><section><textarea></textarea></section>';
+    const anchor = document.querySelector<HTMLButtonElement>("#conversation-commands")!;
+    const input = document.querySelector("textarea")!;
+    const openControl = vi.fn();
+    const commands = commandComposer("claude", vi.fn(), { openControl }).mount(input);
+    const choose = (id: string, from?: HTMLElement) => { commands.show(from); document.querySelector<HTMLButtonElement>(`[data-supervisor-command="${id}"]`)!.click(); };
+    input.value = "/usage report is due"; choose("model", anchor);
+    expect(openControl).toHaveBeenLastCalledWith("model");
+    expect(input.value).toBe("/usage report is due");
+    input.value = "ship the fix"; choose("shell", anchor);
+    expect(input.value).toBe("! ship the fix");
+    input.value = "/sh"; input.dispatchEvent(new Event("input")); choose("shell");
+    expect(input.value).toBe("! ");
+    commands.dispose();
+  });
+
   it("sends an ordinary chat message with a command confirmation open", () => {
     document.body.innerHTML = '<section><textarea></textarea></section>';
     const input = document.querySelector("textarea")!;

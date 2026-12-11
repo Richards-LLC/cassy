@@ -1,0 +1,4 @@
+title: Reply choices retain delivery uncertainty and task replies keep their place
+tasks: [cas-0d23]
+journeys: [HUB-J4, HUB-J7, HUB-J15]
+statement: Unconfirmed chip sends lock choices; confirmed sends settle them and refusals permit a new answer. Unrelated task snapshots preserve the reply node, chips show their sent text and reported states, and embedded previews do not disable reply folding.

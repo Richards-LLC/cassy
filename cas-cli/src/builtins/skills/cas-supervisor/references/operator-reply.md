@@ -11,10 +11,23 @@ Routing (pane reply versus `target=operator`): [verified Commander messages](ref
 | Content | Form | Write | Terminal pane shows |
 |---|---|---|---|
 | A flow, dependency, state change or timeline | Diagram | a `mermaid` fence; `flowchart TD` stays narrow on a phone | the Mermaid source as a code block |
+| Numbers over time or across categories | Chart | a `chart` fence with JSON: `kind` (`line` or `bar`), `title`, `xLabel`, `yLabel`, `labels`, and `series` (`name`, numeric `values`); example below | the JSON source as a code block |
 | Bad news, a blocker, a risk or a decision | Callout | `> [!WARNING]` for bad news or a blocker, `> [!CAUTION]` for a destructive or irreversible step, `> [!NOTE]` for a decision or context, each body line also starting with `>` | a quote block with the marker as text |
 | A command, config or code | Code block | a fence with a language tag; `bash`, `ts`, `js`, `json`, `python` and `rust` are colored, `diff` opens a change view | a code block |
 | A comparison of options, workers, gates or before/after | Table | a pipe table with a header and dash rule row; start and end every row with a pipe | the table |
 | A screenshot or other picture of a delivery | Image | `![alt](artifact:<id>)` for a published artifact, or `![alt](<path>)` for a PNG, JPEG, WebP or GIF under `[factory] artifacts_root/<project-key>/` (absolute, or relative to that directory), at most 10 MiB; the operator taps it to enlarge | the Markdown as text |
+| A short choice | Reply chips | `[Ship it](reply:Ship%20it) [Hold](reply:Hold)`; make the label match the exact answer, percent-encoded after `reply:` | the same answer text and Markdown targets; the operator types their choice |
+| Current work | Live task chip | `[Docs lane](task:cas-1234)`; Commander adds the task's reported state and opens Tasks & progress on tap | the label and task ID |
+| A clock time | Device-local time | `[Release at 10:30 AM ET](time:2026-12-10T15:30:00Z)`; use an ISO instant with `Z` or an explicit offset | the descriptive fallback label and ISO instant |
+
+Reply chips send only on a tap, through the same message path as the composer.
+One answer retires all choices in that reply; a later free-form operator message
+also retires them, and history preserves that state after reload. A refused send
+leaves the choices available; an unconfirmed send keeps them locked until its outcome is known. Keep each set in one reply and offer short answers. Commander displays the decoded target as the chip text.
+Task chips refresh from the conversation's task snapshot; an unknown task stays
+as its label. Times use the viewing device's zone and a 12-hour clock, so always
+give the label enough context for a terminal reader. Invalid Cassy targets stay
+as labels and never become browser navigation links.
 
 ## Examples
 
@@ -45,6 +58,16 @@ gh run list --branch "main" --limit 3
 |---|---|---|
 | Lane CI | checks on the exact tip | no |
 | CI on the merged tree | full suite and browser checks | yes |
+````
+
+## Charts
+
+Use a line for change over time, or bars for category comparisons. Supply a claim as the title and units in the axis label. Chart JSON is limited to 16 KiB, 1–24 unique labels, and 1–2 uniquely named series with one finite value per label (absolute value at most one trillion). Axis names are at most 24 characters; labels and series names 80; title 160. Invalid input stays source. CSV is not supported. The chart's Data table disclosure exposes every exact value; Source keeps the original JSON available.
+
+````markdown
+```chart
+{"kind":"line","title":"CI duration fell over 7 days","xLabel":"Day","yLabel":"Minutes","labels":["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],"series":[{"name":"CI","values":[12,11,13,9,8,7,6]}]}
+```
 ````
 
 ## Showing a UI delivery

@@ -1,0 +1,6 @@
+.reply-fold-content { position: relative; display: flow-root; }
+.reply-fold-content[data-folded="true"] { overflow: hidden; }
+.reply-fold-content[data-fade="true"]::after { content: ""; position: absolute; inset: auto 0 0; height: var(--space-8); background: var(--sup-bg); opacity: 0.85; pointer-events: none; }
+.reply-fold-toggle { min-height: var(--rail-item-min); margin-top: var(--space-2); padding: 0 var(--space-4); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-pill); background: var(--sup-bg); color: var(--color-action); font: inherit; overflow-anchor: none; }
+.reply-fold-toggle:hover { background: var(--bg-hover); }
+.reply-fold-toggle:focus-visible { outline: var(--focus-ring-width) solid var(--color-focus); outline-offset: var(--space-1); }

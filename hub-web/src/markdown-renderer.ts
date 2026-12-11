@@ -8,6 +8,7 @@ import { appendEmojiText } from "./emoji-text";
 import { createCodeFrame } from "./code-frame";
 import { imagePlaceholder, imageReference } from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
+import { replyLinkElement } from "./reply-links";
 
 interface ListMarker {
   indent: number;
@@ -185,11 +186,14 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
     if (source[index] === "[") {
       const labelEnd = source.indexOf("](", index + 1);
       const urlEnd = labelEnd < 0 ? -1 : source.indexOf(")", labelEnd + 2);
-      if (labelEnd > index + 1 && urlEnd > labelEnd + 2) {
+      if (labelEnd > index + 1 && urlEnd >= labelEnd + 2) {
         const label = source.slice(index + 1, labelEnd);
         const url = source.slice(labelEnd + 2, urlEnd);
         flush(index);
-        if (isSafeLinkUrl(url)) {
+        const cassyLink = replyLinkElement(document, label, url);
+        if (cassyLink) {
+          parent.append(cassyLink);
+        } else if (isSafeLinkUrl(url)) {
           const link = linkElement(document, url);
           nested(link, label);
           parent.append(link);
@@ -360,7 +364,7 @@ function renderBlocks(document: Document, source: string, allowCallouts: boolean
       if (index < lines.length) index += 1;
       const { frame, pre } = createCodeFrame(document, { source: literal, language: tag, filename });
       nodes.push(frame);
-      if (["mermaid", "diff", "patch"].includes(language)) {
+      if (["mermaid", "diff", "patch", "chart"].includes(language)) {
         void import("./rich-code").then(({ enhanceCode }) => enhanceCode(pre, language)).catch(() => { pre.dataset.richState = "fallback"; });
       }
       continue;

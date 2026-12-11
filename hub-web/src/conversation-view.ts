@@ -7,6 +7,9 @@ import { machineMonogram } from "./machine-accent";
 import { providerAvatarMarkup } from "./provider-mark";
 import { appendInline, plainTextMarkdown, renderMarkdown } from "./markdown-renderer";
 import { hydrateReplyImages } from "./reply-images";
+import { hydrateReplyLinks, parseReplyLink, replyLinksAnswered } from "./reply-links";
+import type { ProgressTask } from "./progress-model";
+import { syncReplyFold } from "./reply-fold";
 import type { ArtifactViewResult } from "./artifact-open";
 import { refusal } from "./refusal";
 import { shouldFollowTail } from "./transcript";
@@ -72,7 +75,10 @@ export interface TurnRenderContext {
   /** The thread's history: lets an ask read the send that answered it. */
   readonly history?: ConversationHistory;
   /** Sends `text` as the operator's reply to `reply` (in_reply_to = its notification_id). Absent when this view cannot send. */
-  readonly respond?: (reply: OperatorReply, text: string) => void;
+  readonly respond?: (reply: OperatorReply, text: string) => void | Promise<void>;
+  readonly tasks?: readonly ProgressTask[];
+  readonly openTask?: (id: string) => void;
+  readonly replyLinkPending?: () => boolean;
   /** Answers a secret request over the hub's secrets route, never as a message (cas-1996). Absent when this view cannot send. */
   readonly answerSecret?: SecretAnswerer;
   /** The machine this thread's session runs on, as the operator knows it. */
@@ -191,7 +197,10 @@ export interface ConversationViewOptions {
    * sends with in_reply_to = the ask's notification_id and records the send
    * in the history with the same replyTo, which is what marks the ask answered.
    */
-  respond?: (ask: OperatorReply, text: string) => void;
+  respond?: (ask: OperatorReply, text: string) => void | Promise<void>;
+  /** Current task snapshot for inline task links, scoped to this conversation. */
+  tasks?: () => readonly ProgressTask[];
+  openTask?: (id: string) => void;
   /**
    * A secret request's Save securely / Decline (cas-1996). The caller POSTs
    * to the hub's secrets route; the value never enters a send, the journal
@@ -496,6 +505,7 @@ export class ConversationView {
   private windowFrame?: number;
   private windowUp = false;
   private model?: readonly ThreadItem[];
+  private foldReplies = new Map<string, { key: string; eligible: boolean }>();
   private earlierIntent = false;
   /** Coalesced status lines the operator opened with "Show full update"; survives repaints. */
   private expanded = new Set<string>();
@@ -506,6 +516,7 @@ export class ConversationView {
    * expanded, and dismissing one message keeps the rest of its run open.
    */
   private readonly reviewedRuns = new Set<string>();
+  private readonly pendingReplyLinks = new Set<number>();
   private unconfirmedByKey = new Map<string, UnconfirmedRun>();
   private following = true;
   /**
@@ -735,6 +746,7 @@ export class ConversationView {
     if (typeof ResizeObserver !== "undefined") {
       this.resize = new ResizeObserver(() => {
         for (const node of this.msgs.querySelectorAll<HTMLElement>(".coalesce-turn")) syncClampPill(node);
+        this.syncReplyFolds();
         this.lastHeight = this.element.clientHeight;
         this.fitEmptyMeta();
         this.noticeReset();
@@ -806,6 +818,17 @@ export class ConversationView {
     const work = this.options.work?.();
     if (!reuseModel || !this.model) {
       const events = this.history.visibleEvents();
+      const replies = events.filter(event => event.kind === "reply");
+      const newest = replies.at(-1);
+      this.foldReplies = new Map(replies.map(event => {
+        const reply = event.value;
+        const kind = reply.kind ?? "answer";
+        const pending = /\]\(reply:/i.test(reply.message) && !replyLinksAnswered(this.history.events, reply.notification_id);
+        return [`reply:${reply.notification_id}`, {
+          key: `commander.reply-expanded:${JSON.stringify([reply.device_id, event.session ?? this.history.currentSession, reply.notification_id])}`,
+          eligible: event !== newest && (kind === "answer" || kind === "status") && !pending && !/^\s*>\s*\[!(?:WARNING|CAUTION)\]/im.test(reply.message),
+        }];
+      }));
       const pairing = this.options.pairing?.();
       const modelOptions = { working, historyEnd: this.options.historyEnd?.() === true, session: this.history.currentSession, ...(work ? { work } : {}), ...(pairing ? { pairing } : {}) };
       // A visual chunk boundary must not split a logical unconfirmed run.
@@ -843,6 +866,7 @@ export class ConversationView {
     // scroll position and selection.
     const same = this.msgs.children.length === children.length && children.every((node, index) => this.msgs.children[index] === node);
     if (!same || window.above > 0 || window.below > 0) reconcileChildren(this.msgs, [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])]);
+    this.syncReplyFolds();
     this.renderPinned(document);
     this.renderUnsent();
     const historyError = this.options.historyError?.();
@@ -1276,12 +1300,31 @@ export class ConversationView {
     return { name: spokenSupervisor(this.options.project, codename), ...(description ? { description } : {}) };
   }
 
+  private respond(reply: OperatorReply, text: string): void | Promise<void> {
+    if (!this.options.respond || this.pendingReplyLinks.has(reply.notification_id)) return;
+    this.pendingReplyLinks.add(reply.notification_id);
+    const finish = () => { this.pendingReplyLinks.delete(reply.notification_id); if (!this.disposed) this.update(); };
+    let result: void | Promise<void>;
+    try { result = this.options.respond(reply, text); }
+    catch (error) { finish(); throw error; }
+    if (result) return result.finally(finish);
+    finish();
+  }
+
+  private replyLinkPending(notificationId: number): boolean {
+    return this.pendingReplyLinks.has(notificationId) || this.history.events.some(event => event.kind === "send"
+      && event.value.replyTo === notificationId && (event.value.state === "sending" || event.value.state === "unconfirmed"));
+  }
+
   private context(document: Document, turn: ThreadTurn, reply: OperatorReply, pinned = false): TurnRenderContext {
     const context: TurnRenderContext = {
       document, turn, reply, supervisor: this.speakerOf(turn.event.session), ...(this.options.project ? { spokenSupervisor: this.spokenSpeakerOf(turn.event.session).name } : {}),
       body: () => renderBody(document, reply, context),
       history: this.history,
-      respond: this.options.respond,
+      respond: !this.options.respond || this.options.sessionEnd?.() || (turn.event.session !== undefined && this.history.currentSession !== undefined && turn.event.session !== this.history.currentSession) ? undefined : (reply, text) => this.respond(reply, text),
+      tasks: this.options.tasks?.(),
+      openTask: this.options.openTask,
+      replyLinkPending: () => this.replyLinkPending(reply.notification_id),
       ...(this.options.answerSecret ? { answerSecret: (request: OperatorReply, answer: Parameters<SecretAnswerer>[1]) => this.answerSecret(request, answer) } : {}),
       ...(this.options.machine ? { machine: this.options.machine } : {}),
       pinned,
@@ -1318,7 +1361,17 @@ export class ConversationView {
     const earlierQuestion = reply?.reply_to_session ? this.earlierQuestion(reply) : undefined;
     // cas-97d58 F18: a live send repaints when its confirmation cue is due.
     const confirming = turn.event.kind === "send" && turn.event.value.state === "sending" ? this.history.awaitsConfirmation(turn.event.value) : undefined;
-    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming]);
+    const linkAnswer = reply && /reply:/i.test(reply.message) ? replyLinksAnswered(this.history.events, reply.notification_id) : undefined;
+    const taskIds = reply ? [...reply.message.matchAll(/\]\((task:[^\n)]+)\)/gi)].flatMap(match => {
+      const link = parseReplyLink(match[1]!);
+      return link?.kind === "task" ? [link.id] : [];
+    }) : [];
+    const tasks = taskIds.length ? this.options.tasks?.() : undefined;
+    const linkTasks = [...new Set(taskIds)].map(id => {
+      const task = tasks?.find(task => task.id === id);
+      return [id, task?.status, task?.delivery_state];
+    });
+    return JSON.stringify([turn.event, earlierQuestion, answered && [answered.id, answered.state, answered.text], waiting, pinned, retired, delivered, held, holder, settled, live, review, confirming, linkAnswer, linkTasks, reply && this.replyLinkPending(reply.notification_id)]);
   }
 
   /**
@@ -1961,6 +2014,27 @@ export class ConversationView {
     return { bubble, sheets };
   }
 
+  private syncReplyFolds(): void {
+    for (const bubble of this.msgs.querySelectorAll<HTMLElement>(".bub.conversation-turn[data-key]")) {
+      const rule = this.foldReplies.get(bubble.dataset.key!);
+      if (!rule) continue;
+      const body = bubble.querySelector(":scope > .reply-fold-content") ?? bubble;
+      const keepVisible = [...body.children].some(node => markdownKeepsVisible.has(node));
+      syncReplyFold(bubble, rule.key, rule.eligible && !keepVisible, () => {
+        this.following = false;
+        this.placePending = false;
+        const top = this.element.scrollTop;
+        return () => {
+          this.element.scrollTop = top;
+          this.scrolledTo = this.element.scrollTop;
+          this.lastContentHeight = this.element.scrollHeight;
+          this.jump.hidden = false;
+          this.notePlace();
+        };
+      });
+    }
+  }
+
   /**
    * Scroll to the tail and follow it again: the composer took focus (the phone
    * keyboard is coming up), so the latest turn and the pinned ask must be the
@@ -2068,6 +2142,8 @@ function paragraphs(document: Document, text: string): HTMLElement[] {
   });
 }
 
+const markdownKeepsVisible = new WeakSet<Element>();
+
 /**
  * Prose paragraphs plus evidence tables. Attachments follow: as sheets when a
  * renderer is registered, as link rows otherwise, or not at all when the
@@ -2138,6 +2214,17 @@ export function renderBody(document: Document, reply: OperatorReply, context?: T
     table.append(scroll, actions, status);
     nodes.push(table);
   }
+  for (const node of nodes) {
+    const selector = '.markdown-callout[data-kind="warning"], .markdown-callout[data-kind="caution"], .code-frame, .evi';
+    if (node.matches(selector) || node.querySelector(selector)) markdownKeepsVisible.add(node);
+  }
+  hydrateReplyLinks(nodes, {
+    answered: () => context?.history ? replyLinksAnswered(context.history.events, reply.notification_id) : false,
+    pending: context?.replyLinkPending,
+    respond: context?.respond ? text => context.respond!(reply, text) : undefined,
+    tasks: context?.tasks,
+    openTask: context?.openTask,
+  });
   if (options.attachments === "none") return withReplyImages(nodes, context);
   const sheet = turnRenderers.get("attachment");
   for (const attachment of reply.attachments ?? []) {

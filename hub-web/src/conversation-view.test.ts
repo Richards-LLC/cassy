@@ -13,6 +13,94 @@ function reply(id: number, kind: OperatorTurnKind, message = `m${id}`, reply_to:
   return { notification_id: id, reply_to, message, summary: "", device_id: "d", kind };
 }
 
+describe("long supervisor reply disclosure", () => {
+  const long = ["The release is ready.", ...Array.from({ length: 9 }, (_, i) => `Evidence ${i + 1}: review the recorded result.`)].join("\n\n");
+  function mount(history: ConversationHistory) {
+    const view = new ConversationView(document, history, "sup");
+    document.body.replaceChildren(view.element);
+    onTestFinished(() => view.dispose());
+    view.update();
+    return view;
+  }
+  function bubble(view: ConversationView, id: number) {
+    return view.element.querySelector<HTMLElement>(`.conversation-turn[data-key="reply:${id}"]`)!;
+  }
+  function control(view: ConversationView, id: number) {
+    return bubble(view, id).querySelector<HTMLButtonElement>(".reply-fold-toggle");
+  }
+  function measuredBlocks() {
+    // jsdom has no layout: model 100px markdown blocks in a phone viewport.
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.querySelectorAll("p").length * 100;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const index = this.tagName === "P" ? [...this.parentElement!.children].indexOf(this) : 0;
+      return { top: index * 100, bottom: (index + 1) * 100, height: 100, left: 0, right: 350, width: 350, x: 0, y: index * 100, toJSON() {} };
+    });
+    localStorage.clear();
+    onTestFinished(() => { vi.restoreAllMocks(); localStorage.clear(); });
+  }
+
+  it("folds an older long reply, keeps its answer, and remembers expansion after remount", () => {
+    measuredBlocks();
+    const history = new ConversationHistory();
+    history.reply(reply(1, "answer", long), at(9, 0));
+    const view = mount(history);
+    expect(control(view, 1)).toBeNull();
+    history.reply(reply(2, "answer", "The latest answer."), at(9, 1));
+    view.update();
+    const show = control(view, 1)!;
+    expect(show.textContent).toBe("Show all");
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(show.getAttribute("aria-controls")!)!.contains(bubble(view, 1).querySelector("p"))).toBe(true);
+    expect(bubble(view, 1).querySelector("p")!.hasAttribute("inert")).toBe(false);
+    expect(bubble(view, 1).querySelector("p:last-child")!.getAttribute("aria-hidden")).toBe("true");
+    expect(bubble(view, 2).querySelector(".reply-fold-content")).toBeNull();
+    show.click();
+    expect(show.getAttribute("aria-expanded")).toBe("true");
+    expect(bubble(view, 1).querySelector("[inert], [aria-hidden]")).toBeNull();
+    view.dispose();
+    const reloaded = mount(history);
+    expect(control(reloaded, 1)!.getAttribute("aria-expanded")).toBe("true");
+    expect(bubble(reloaded, 1).querySelector("[inert]")).toBeNull();
+    control(reloaded, 1)!.click();
+    expect(control(reloaded, 1)!.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("folds the reply when only its embedded preview contains code or a warning", () => {
+    measuredBlocks();
+    const history = new ConversationHistory();
+    history.reply(reply(1, "answer", long), at(9, 0));
+    const view = mount(history);
+    const preview = document.createElement("div");
+    preview.innerHTML = '<div class="code-frame">Preview code</div><aside class="markdown-callout" data-kind="warning">Preview warning</aside><div class="evi">Preview evidence</div>';
+    bubble(view, 1).querySelector("p")!.append(preview);
+    history.reply(reply(2, "answer", "Latest."), at(9, 1));
+    view.update();
+    expect(control(view, 1)?.getAttribute("aria-expanded")).toBe("false");
+    expect(bubble(view, 1).contains(preview)).toBe(true);
+  });
+
+  it.each([
+    ["code", `${long}\n\n\`\`\`ts\nconst own = true;\n\`\`\``, "answer"],
+    ["table", `${long}\n\n| Check | State |\n| --- | --- |\n| CI | Passed |`, "answer"],
+    ["short", "A short answer.", "answer"],
+    ["warning", `> [!WARNING]\n> Check the deployment.\n\n${long}`, "answer"],
+    ["caution", `> [!CAUTION]\n> Check the deployment.\n\n${long}`, "answer"],
+    ["pending decision", `${long}\n\n[Approve](reply:yes)`, "answer"],
+    ["ask", long, "ask"],
+    ["blocker", long, "blocker"],
+  ] as const)("leaves %s replies fully visible", (_name, message, kind) => {
+    measuredBlocks();
+    const history = new ConversationHistory();
+    history.reply(reply(1, kind, message), at(9, 0));
+    history.reply(reply(2, "answer", "Latest."), at(9, 1));
+    const view = mount(history);
+    expect(control(view, 1)).toBeNull();
+    expect(bubble(view, 1).querySelector(".reply-fold-content, [inert]")).toBeNull();
+  });
+});
+
 describe("ConversationView (Pebble thread)", () => {
   it("shows measured lifecycle phases, freezes unavailable clocks and keeps waiting still", () => {
     const history = new ConversationHistory();

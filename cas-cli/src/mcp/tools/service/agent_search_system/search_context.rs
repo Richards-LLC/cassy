@@ -1,3 +1,4 @@
+use crate::mcp::server::CasCore;
 use crate::mcp::tools::service::imports::*;
 
 impl CasService {
@@ -18,15 +19,14 @@ impl CasService {
             scope: req.scope.unwrap_or_else(|| "all".to_string()),
             tags: req.tags,
         };
-        let result = self
-            .inner
-            .cas_search_with_provenance(Parameters(inner_req), provenance_version, session_id)
-            .await?;
-        Ok(if provenance_version.is_some() {
-            result
-        } else {
-            bounded_context_receipt(result, max_tokens)
-        })
+        self.inner
+            .cas_search_with_provenance(
+                Parameters(inner_req),
+                provenance_version,
+                session_id,
+                max_tokens,
+            )
+            .await
     }
 
     pub(in crate::mcp::tools::service) async fn retrieval_feedback_impl(
@@ -374,7 +374,7 @@ impl CasService {
                 .inner
                 .cas_context_for_task(task_id, limit, req.max_tokens)
                 .await?;
-            return Ok(bounded_context_receipt(result, req.max_tokens));
+            return Ok(CasCore::bounded_search_context(result, req.max_tokens));
         }
 
         use crate::mcp::tools::LimitRequest;
@@ -386,7 +386,7 @@ impl CasService {
             team_id: None,
         };
         let result = self.inner.cas_context(Parameters(inner_req)).await?;
-        Ok(bounded_context_receipt(result, req.max_tokens))
+        Ok(CasCore::bounded_search_context(result, req.max_tokens))
     }
 
     pub(in crate::mcp::tools::service) async fn context_for_subagent_impl(
@@ -469,36 +469,4 @@ impl CasService {
         };
         self.inner.cas_entity_extract(Parameters(inner_req)).await
     }
-}
-
-/// Consolidated text reads have a byte budget. Structured provenance and errors
-/// retain their existing complete contracts. Expansion repeats the same request
-/// with a larger budget instead of losing access to the omitted evidence.
-fn bounded_context_receipt(
-    mut result: CallToolResult,
-    max_tokens: Option<usize>,
-) -> CallToolResult {
-    if result.is_error == Some(true) {
-        return result;
-    }
-    let budget = max_tokens.unwrap_or(500).max(64).saturating_mul(4);
-    for content in &mut result.content {
-        if let rmcp::model::ContentBlock::Text(text) = content {
-            if text.text.len() <= budget {
-                continue;
-            }
-            let hint = format!(
-                "\n… Bounded response ({} bytes). Repeat this request with max_tokens={} for full text.",
-                text.text.len(),
-                text.text.len().div_ceil(4)
-            );
-            let mut end = budget.saturating_sub(hint.len());
-            while !text.text.is_char_boundary(end) {
-                end -= 1;
-            }
-            text.text.truncate(end);
-            text.text.push_str(&hint);
-        }
-    }
-    result
 }

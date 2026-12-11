@@ -3265,6 +3265,23 @@ pub trait PromptQueueStore: Send + Sync {
         drain: HookDrain<'_>,
         limit: usize,
         budget_chars: usize,
+    ) -> Result<BudgetedSurface> {
+        self.surface_for_recipient_with_render_cost(
+            recipient, factory_session, drain, limit, budget_chars,
+            |row| hook_surface_cost(&row.prompt),
+        )
+    }
+
+    /// Like the full-body drain, using the caller's rendering cost before
+    /// recording a receipt. The stored body remains available by id.
+    fn surface_for_recipient_with_render_cost(
+        &self,
+        recipient: &str,
+        factory_session: Option<&str>,
+        drain: HookDrain<'_>,
+        limit: usize,
+        budget_chars: usize,
+        render_cost: fn(&QueuedPrompt) -> usize,
     ) -> Result<BudgetedSurface>;
 
     /// cas-1f0c: the receipt `recipient` holds for `prompt_id`, if any. Works
@@ -8298,13 +8315,14 @@ impl PromptQueueStore for SqlitePromptQueueStore {
         )
     }
 
-    fn surface_for_recipient_within_budget(
+    fn surface_for_recipient_with_render_cost(
         &self,
         recipient: &str,
         factory_session: Option<&str>,
         drain: HookDrain<'_>,
         limit: usize,
         budget_chars: usize,
+        render_cost: fn(&QueuedPrompt) -> usize,
     ) -> Result<BudgetedSurface> {
         let (transport, ids, limit) = match drain {
             HookDrain::Unseen => (TransportEligibility::Any, &[][..], limit),
@@ -8314,7 +8332,7 @@ impl PromptQueueStore for SqlitePromptQueueStore {
             HookDrain::PolledBefore(at) => (TransportEligibility::PolledBefore(at), &[][..], limit),
             HookDrain::NoticeDigest => (TransportEligibility::NoticeDigest, &[][..], limit),
         };
-        let budget = (!matches!(drain, HookDrain::NoticeDigest)).then_some(budget_chars);
+        let budget = (!matches!(drain, HookDrain::NoticeDigest)).then_some((budget_chars, render_cost));
         let (rows, over_budget) = self.drain_unseen_for_recipient_budgeted(
             recipient,
             factory_session,
@@ -11295,7 +11313,7 @@ impl SqlitePromptQueueStore {
         source_filter: Option<&[&str]>,
         transport: TransportEligibility,
         only_ids: &[i64],
-        budget_chars: Option<usize>,
+        budget: Option<(usize, fn(&QueuedPrompt) -> usize)>,
     ) -> Result<(Vec<QueuedPrompt>, Vec<(i64, usize)>)> {
         if recipient.trim().is_empty() {
             return Err(StoreError::Other(
@@ -11605,14 +11623,13 @@ impl SqlitePromptQueueStore {
             // cas-1f0c: keep only what the caller can render whole; a row
             // that does not fit gets no receipt and stays unread.
             let mut over_budget: Vec<(i64, usize)> = Vec::new();
-            let prompts: Vec<QueuedPrompt> = match budget_chars {
+            let prompts: Vec<QueuedPrompt> = match budget {
                 None => prompts,
-                Some(budget) => {
-                    let mut left = budget;
+                Some((mut left, render_cost)) => {
                     prompts
                         .into_iter()
                         .filter(|prompt| {
-                            let cost = hook_surface_cost(&prompt.prompt);
+                            let cost = render_cost(prompt);
                             if cost <= left {
                                 left -= cost;
                                 true

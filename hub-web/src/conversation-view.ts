@@ -426,22 +426,29 @@ function earlierSessionNode(document: Document, entry: EarlierSession, now: numb
   const count = document.createElement("span"); count.className = "earlier-count";
   count.textContent = `${entry.events.length} message${entry.events.length === 1 ? "" : "s"}`;
   summary.append(label, count);
-  const list = document.createElement("ol"); list.className = "earlier-turns";
-  for (const event of entry.events) {
-    const item = document.createElement("li"); item.className = `earlier-turn ${event.kind === "send" ? "you" : "supervisor"}`;
-    // cas-8d52: an earlier session's supervisor by its own codename.
-    const who = document.createElement("b"); who.textContent = event.kind === "send" ? (event.value.deviceLabel ? `You · ${event.value.deviceLabel}` : "You") : entry.session ? sessionCodename(entry.session) : "Supervisor";
-    const time = document.createElement("time");
-    if (event.at !== undefined && Number.isFinite(event.at)) {
-      time.dateTime = new Date(event.at).toISOString();
-      time.textContent = stampLabel(event.at, now) ?? "";
+  details.append(summary);
+  const drawTurns = (): void => {
+    if (!details.open) return;
+    details.removeEventListener("toggle", drawTurns);
+    const list = document.createElement("ol"); list.className = "earlier-turns";
+    for (const event of entry.events) {
+      const item = document.createElement("li"); item.className = `earlier-turn ${event.kind === "send" ? "you" : "supervisor"}`;
+      // cas-8d52: an earlier session's supervisor by its own codename.
+      const who = document.createElement("b"); who.textContent = event.kind === "send" ? (event.value.deviceLabel ? `You · ${event.value.deviceLabel}` : "You") : entry.session ? sessionCodename(entry.session) : "Supervisor";
+      const time = document.createElement("time");
+      if (event.at !== undefined && Number.isFinite(event.at)) {
+        time.dateTime = new Date(event.at).toISOString();
+        time.textContent = stampLabel(event.at, now) ?? "";
+      }
+      const text = document.createElement("p");
+      text.textContent = plainTextMarkdown(event.kind === "send" ? sentMessageLabel(event.value.text) : event.value.message);
+      item.append(who, " ", time, text);
+      list.append(item);
     }
-    const text = document.createElement("p");
-    text.textContent = plainTextMarkdown(event.kind === "send" ? sentMessageLabel(event.value.text) : event.value.message);
-    item.append(who, " ", time, text);
-    list.append(item);
-  }
-  details.append(summary, list);
+    details.append(list);
+  };
+  if (open) drawTurns();
+  else details.addEventListener("toggle", drawTurns);
   return details;
 }
 
@@ -842,6 +849,12 @@ export class ConversationView {
       this.model = threadModel(events, { ...modelOptions, groupSize: 4 });
     }
     const model = this.model;
+    // The first history page changes the observed message box from empty to
+    // populated. In a browser its resize callback can fold and pin before
+    // paint, after natural layout, without measuring each intermediate write.
+    const firstPageLayout = this.resize !== undefined && this.following
+      && this.nodes.size === 0 && (this.msgs.hidden || this.lastHeight === undefined)
+      && model.some(item => item.type === "group");
     const focused = documentActiveKey(this.msgs);
     const window = this.window.select(model, this.element.scrollTop, this.element.clientHeight, this.following, focused ?? anchor?.key);
     hasEarlier = this.options.hasEarlier?.() === true || this.window.hasEarlier;
@@ -866,7 +879,6 @@ export class ConversationView {
     // scroll position and selection.
     const same = this.msgs.children.length === children.length && children.every((node, index) => this.msgs.children[index] === node);
     if (!same || window.above > 0 || window.below > 0) reconcileChildren(this.msgs, [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])]);
-    this.syncReplyFolds();
     this.renderPinned(document);
     this.renderUnsent();
     const historyError = this.options.historyError?.();
@@ -890,6 +902,11 @@ export class ConversationView {
       details.hidden = !details.textContent;
       this.endReceipt.replaceChildren(title, summary, details);
     }
+    if (firstPageLayout && !revealHistoryFailure && !this.loadEarlierFocus) {
+      this.contentChanges?.takeRecords();
+      return;
+    }
+    this.syncReplyFolds();
     const held = anchor && this.anchorNode(anchor);
     if (anchor && held) {
       // The button sits above every turn, so the browser's own scroll

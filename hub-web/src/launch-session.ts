@@ -1139,18 +1139,6 @@ function accountRowMarkup(profile: LaunchProfile, checked: boolean): string {
   return optionMarkup(`name="launch-account" value="${name}"`, `${name}${tag ? `<span class="launch-tag">${tag}</span>` : ""}`, escapeHtml(line), checked);
 }
 
-/**
- * A command as code that wraps only between whole tokens (cas-cee5, journey
- * F31): words split at spaces, and a comma list (the scopes) after each
- * comma. Each piece is unbreakable, so "session:launch" never splits.
- */
-export function commandTokensMarkup(command: string): string {
-  return command
-    .split(" ")
-    .map((word) => word.split(/(?<=,)/).map((piece) => `<span class="launch-command-piece">${escapeHtml(piece)}</span>`).join("<wbr>"))
-    .join(" ");
-}
-
 function crumbsMarkup(roots: readonly BrowseRoot[], root: BrowseRoot | undefined, path: string): string {
   if (!root) return `<span class="launch-crumb-current">${roots.length > 1 ? "Choose where to look" : ""}</span>`;
   const parts = path.split("/").filter(Boolean);

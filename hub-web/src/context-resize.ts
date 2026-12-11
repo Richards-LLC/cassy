@@ -27,8 +27,11 @@ export function syncContextResize(shell: HTMLElement, options?: ResizeOptions): 
   const current = () => Math.min(maximum(), Math.max(240, preferred));
   const sync = () => {
     grip.hidden = environment.phone();
-    shell.style.setProperty("--worker-collapsed-width", `${current()}px`);
-    grip.setAttribute("aria-valuemin", "240"); grip.setAttribute("aria-valuemax", String(maximum())); grip.setAttribute("aria-valuenow", String(current()));
+    if (grip.hidden) return;
+    const max = maximum();
+    const width = Math.min(max, Math.max(240, preferred));
+    shell.style.setProperty("--worker-collapsed-width", `${width}px`);
+    grip.setAttribute("aria-valuemin", "240"); grip.setAttribute("aria-valuemax", String(max)); grip.setAttribute("aria-valuenow", String(width));
   };
   const save = (width: number) => {
     preferred = Math.round(Math.max(240, Math.min(maximum(), width))); sync();

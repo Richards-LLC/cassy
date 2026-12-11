@@ -139,7 +139,6 @@ label.launch-opt.is-on { background: var(--bg-active); border-color: var(--color
 .launch-elapsed { flex: none; color: var(--ink-mid); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .launch-sub { margin: calc(2 * var(--space-unit)) 0 var(--space-3); color: var(--ink-mid); font-size: var(--fs-meta); }
 /* cas-cee5 (journey F31): a command wraps between whole tokens only. */
-.launch-command-piece { white-space: nowrap; }
 @media (max-width: 53rem), (max-height: 30rem) and (pointer: coarse) {
   /* The whole screen, inset by the device's safe areas: 48px rows, 44px controls. */
   .launch-sheet { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border-radius: 0; }

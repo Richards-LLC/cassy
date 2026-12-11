@@ -1,7 +1,8 @@
+import { commandTokensMarkup } from "./command-tokens";
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  LaunchSheet, accountLoginCommand, accountStep, commandTokensMarkup, defaultAccount, defaultSupervisorCli,
+  LaunchSheet, accountLoginCommand, accountStep, defaultAccount, defaultSupervisorCli,
   filterProjects, launchReachable, launchRefusal, launchSheetMarkup, sortProjects,
   type BrowseListing, type GatewayRouteOption, type LaunchHost, type LaunchMachine, type LaunchProfiles, type LaunchProject, type LaunchRefusal,
   type LaunchRequest, type LaunchResult, type LaunchTarget, type LaunchTiming, type ProjectCatalog,

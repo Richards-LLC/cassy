@@ -1497,6 +1497,8 @@ fieldset {
   background: var(--panel);
   border-radius: var(--radius-control);
 }
+.launch-command-piece { white-space: nowrap; }
+
 .pair-command-token {
   flex: 1 1 16rem;
   min-width: 0;

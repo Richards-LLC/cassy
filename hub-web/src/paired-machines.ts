@@ -2,7 +2,7 @@ import { cloudBrand, escapeHtml } from './cloud-brand';
 import { machineVersionMarkup } from './machine-version';
 import { BROWSER_BLOCKED, BROWSER_UNSUPPORTED, CANT_REACH_RETRYING, NEEDS_PAIRING, UNREACHABLE, UNSTEADY, machineConnectionLabel, type MachineConnectionLabelState } from './connection-state';
 import type { FleetControlGate } from './fleet-permissions';
-import { commandTokensMarkup } from './launch-session';
+import { commandTokensMarkup } from './command-tokens';
 import { FACTORY_MANAGE_CAPABILITY, FACTORY_OPERATE_CAPABILITY } from './pairing-scopes';
 export { CANT_REACH_RETRYING } from './connection-state';
 

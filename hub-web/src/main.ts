@@ -103,7 +103,7 @@ import { DeferredRenderScheduler } from "./deferred-render";
 import { FirstConnectionAnnouncer, installPairedMachine } from "./first-connection";
 import { isEditableElement, renderDecision, shellSignature, type ShellSignatureParts } from "./render-model";
 import { applyDraftNote, applyMicState, composerMarkup } from "./composer-markup";
-import { countdownLabel, nextCountdown, pairDialogMarkup as renderPairDialogMarkup } from "./pair-dialog-markup";
+import { countdownLabel, nextCountdown } from "./pairing-countdown";
 import { browserLabel } from "./browser-label";
 import type { OperatorInboxController } from "./inbox/controller";
 import type { InboxView } from "./inbox/inbox-view";
@@ -311,7 +311,7 @@ function syncControls(): void {
   const controls = selectedMachineId && selectedSession ? supervisorControlState(selectedMachineId, selectedSession, item) : undefined;
   if (syncModelControls(document, { harness: item?.harness, model: item?.model, effort: item?.effort, controls })) {
     bindControls();
-    fitConversationHost(document);
+    scheduleConversationLayout();
   }
   const words = { model: modelLabel(item?.harness, item?.model, item?.effort), usage: usagePillText(item?.usage) };
   for (const [kind, text] of Object.entries(words)) {
@@ -539,9 +539,10 @@ function syncConversationContext(): void {
     syncContextRail(document, { history: undefined, progress: false, attention: 0 });
     return;
   }
+  scheduleConversationLayout();
+  if (phoneLayout() && !contextSheetOpen()) return;
   const history = conversationHistories.get(sessionKey(selectedMachineId, selectedSession));
   syncContextRail(document, { history, progress: contextProgress || progressSheetOpen(), attention: contextAttention });
-  scheduleConversationLayout();
 }
 
 let conversationLayoutFrame: number | undefined;
@@ -672,7 +673,8 @@ const browserNotice = unsupportedBrowserNotice(browserSupport());
 // One phone definition shared by the stylesheet and the layout state — see
 // viewport.ts. Rotation must not put the CSS and this logic in different
 // modes, which a width-only breakpoint guaranteed it would.
-function phoneLayout(): boolean { return window.matchMedia(PHONE_MEDIA_QUERY).matches; }
+const phoneViewport = window.matchMedia(PHONE_MEDIA_QUERY);
+function phoneLayout(): boolean { return phoneViewport.matches; }
 function keyboardHintOffered(): boolean { return window.matchMedia(KEYBOARD_HINT_MEDIA_QUERY).matches; }
 
 /**
@@ -1025,7 +1027,18 @@ function openRepairDialog(machineId: string): void {
   openPairDialog();
 }
 
+let renderPairDialogMarkup: typeof import("./pair-dialog-markup").pairDialogMarkup | undefined;
+let pairingDialogLoading: Promise<void> | undefined;
 function openPairDialog(opener?: Element | null): void {
+  if (!renderPairDialogMarkup) {
+    pairingDialogLoading ??= import("./pair-dialog-markup").then((module) => {
+      renderPairDialogMarkup = module.pairDialogMarkup;
+      openPairDialog(opener);
+    }).catch(() => toast("Could not open pairing. Try again or reload Commander.", { failure: true })).finally(() => {
+      pairingDialogLoading = undefined;
+    });
+    return;
+  }
   let dialog = app.querySelector<HTMLDialogElement>("#pair-dialog");
   if (!dialog?.open) {
     dialog?.remove();
@@ -2298,6 +2311,12 @@ async function attachSelectedSession(machineId: string, session: string): Promis
   render();
   if (sessions.get(machineId)?.find((item) => item.name === session)?.ended) return;
   renderTerminalConnecting(machineId, session);
+  if (phoneLayout()) {
+    // Let the shell and enabled composer paint before starting authenticated
+    // status and attach work on compact devices.
+    await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+    if (selectedMachineId !== machineId || selectedSession !== session) return;
+  }
   // The project's peer sessions feed Live epics beside this conversation.
   for (const id of machines.keys()) refreshEpicSessions(id, true);
   await Promise.all([loadStatus(machineId, session), loadLease(machineId, session)]);
@@ -3358,7 +3377,7 @@ function shownRepairCommand(): string | undefined {
 }
 
 function pairDialogMarkup(): string {
-  return renderPairDialogMarkup({
+  return renderPairDialogMarkup!({
     repairCommand: shownRepairCommand(),
     cleanupFailed: pairingCleanupFailed,
     cleanupContext: pairingCleanupContext,
@@ -3576,7 +3595,7 @@ function restoreMessageDraft(): void {
   composer.dataset.threadKey = selectedMachineId && selectedSession ? sessionKey(selectedMachineId, selectedSession) : "";
   composer.value = messageDraft;
   const caret = Math.min(messageDraftSelection, messageDraft.length);
-  composer.setSelectionRange(caret, caret);
+  if (composer.selectionStart !== caret || composer.selectionEnd !== caret) composer.setSelectionRange(caret, caret);
   paintDraftNote();
 }
 
@@ -3665,7 +3684,19 @@ function touchActivation(event: MouseEvent | undefined): boolean {
  * lands on the thread to read, without raising a soft keyboard (cas-7eaf).
  */
 function landAfterOpen(opened: Promise<void>, event: MouseEvent | undefined): void {
-  if (!touchActivation(event)) { focusJumpedComposer(opened); return; }
+  if (!touchActivation(event)) {
+    if (event?.detail && phoneLayout()) {
+      // A mouse click in a compact layout can yield before focusing the
+      // new field. Keyboard activation still hands over focus immediately.
+      const key = selectedMachineId && selectedSession ? sessionKey(selectedMachineId, selectedSession) : undefined;
+      const before = document.activeElement;
+      window.setTimeout(() => {
+        if (!selectedMachineId || !selectedSession || sessionKey(selectedMachineId, selectedSession) !== key) return;
+        if (document.activeElement === before || document.activeElement === document.body) focusJumpedComposer(opened);
+      }, 0);
+    } else focusJumpedComposer(opened);
+    return;
+  }
   // The thread may only mount once the session's history loads, so land
   // again when the open settles unless the operator has moved on.
   landFocus([focusTargets.thread, focusTargets.conversationBack], { keep: true, nextTask: true, waitMs: 2_000 });
@@ -3682,7 +3713,7 @@ function focusJumpedComposer(opened: Promise<void>): void {
   const machineId = selectedMachineId;
   const session = selectedSession;
   const composer = document.querySelector<HTMLTextAreaElement>("#message-text");
-  composer?.focus();
+  composer?.focus({ preventScroll: true });
   if (composer && document.activeElement === composer) {
     const landed = composer.value;
     // A focused composer defers structural rebuilds (cas-8434), so the status
@@ -5268,16 +5299,9 @@ function clearConversationSearch(): void {
 /** Re-picks the palette's Enter target from the live list; set while a palette is bound (cas-786a). */
 let refreshPaletteEnterTarget: (() => void) | undefined;
 
-/**
- * The conversation's list row shows an unread count or the waiting dot
- * (cas-786a). The rendered row is read, not a cached row model: an unread
- * reply updates the row in place, and the palette must agree with what the
- * list shows.
- */
+/** The palette uses the same unread and waiting counts as the list. */
 function conversationNeedsYou(machineId: string, session: string): boolean {
   const key = sessionKey(machineId, session);
-  const row = [...document.querySelectorAll<HTMLElement>(".conversation-row")].find((node) => node.dataset.threadKey === key);
-  if (row) return row.dataset.waiting === "true" || Number(row.dataset.unread ?? 0) > 0;
   const model = conversationRows.find((candidate) => candidate.key === key);
   return Boolean(model && (model.attention > 0 || (model.unread ?? 0) > 0));
 }
@@ -5415,6 +5439,35 @@ function renderConversationList(): void {
       key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
   }));
   conversationRows = rows;
+  // The phone sidebar is display:none while reading. Keep the row model
+  // current for the palette and Team; draw the list when it is visible.
+  if (!selectedSession || !phoneLayout()) renderConversationRows(container, rows);
+  themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
+  // A fresh reply or wait changes what Enter picks in an open palette.
+  refreshPaletteEnterTarget?.();
+  const state = document.querySelector<HTMLElement>("#conversation-connection");
+  if (state && selectedMachineId) {
+    const observedConnection = conversationConnection(selectedMachineId, selectedSession);
+    state.dataset.phase = observedConnection?.phase ?? "unknown";
+    state.dataset.degraded = String(observedConnection?.phase === "live" && observedConnection.degraded === true);
+    const label = conversationHeaderLabel(selectedMachineId, selectedSession);
+    // The observed state is a pill beside the project title.
+    // Journey F42: while the reconnect banner says what happened (in its own
+    // live region), the header's one word is not a second announcement of
+    // the same outage. It speaks again for the return to Live.
+    state.setAttribute("aria-live", bannerStatesConnection(selectedMachineId, selectedSession) ? "off" : "polite");
+    if (state.dataset.label !== label) {
+      state.dataset.label = label;
+      state.textContent = label;
+      state.hidden = !label;
+    }
+  }
+  // The state's width changes the room the machine · codename line has.
+  scheduleConversationLayout();
+  refreshConnectionLog?.();
+}
+
+function renderConversationRows(container: HTMLElement, rows: ConversationRow[]): void {
   // cas-55a4: a project's live sessions on one machine sit together, most
   // recent first and marked; End session is offered there and on dormant rows.
   const shown = groupConversationRows(filterConversationRows(rows, conversationSearchQuery)).map((row) => ({
@@ -5439,10 +5492,7 @@ function renderConversationList(): void {
     return gate.allowed ? undefined : gate.reason;
   }, searchActive: Boolean(conversationSearchQuery.trim()) });
   renderStoppedMessageNotices(container);
-  themes.setSceneNeedsYou(rows.filter(row => row.needsYou).length);
   markConversationEnterTarget(container);
-  // cas-786a: an unread reply or a new wait changes what palette Enter picks.
-  refreshPaletteEnterTarget?.();
   const empty = document.querySelector<HTMLElement>("#conversation-empty");
   if (empty) {
     empty.hidden = shown.length > 0;
@@ -5452,26 +5502,6 @@ function renderConversationList(): void {
     else empty.textContent = rows.length > 0 ? listState.text : [listState.text, keptMessagesLine()].filter(Boolean).join(" ");
     empty.dataset.state = listState.kind;
   }
-  const state = document.querySelector<HTMLElement>("#conversation-connection");
-  if (state && selectedMachineId) {
-    const observedConnection = conversationConnection(selectedMachineId, selectedSession);
-    state.dataset.phase = observedConnection?.phase ?? "unknown";
-    state.dataset.degraded = String(observedConnection?.phase === "live" && observedConnection.degraded === true);
-    const label = conversationHeaderLabel(selectedMachineId, selectedSession);
-    // The observed state is a pill beside the project title.
-    // Journey F42: while the reconnect banner says what happened (in its own
-    // live region), the header's one word is not a second announcement of
-    // the same outage. It speaks again for the return to Live.
-    state.setAttribute("aria-live", bannerStatesConnection(selectedMachineId, selectedSession) ? "off" : "polite");
-    if (state.dataset.label !== label) {
-      state.dataset.label = label;
-      state.textContent = label;
-      state.hidden = !label;
-    }
-  }
-  // The state's width changes the room the machine · codename line has.
-  scheduleConversationLayout();
-  refreshConnectionLog?.();
 }
 
 /** Saved words remain reachable even when their last conversation has gone. */
@@ -5568,7 +5598,7 @@ function renderAttention(): void {
   // The open conversation's own attention: its machine's alarms and its session's events.
   const visibleAttention = attention.filter((item) => item.machineId === selectedMachineId && (!item.session || item.session === selectedSession));
   contextAttention = groupAttention(visibleAttention).length;
-  renderAttentionPanel(container, visibleAttention, {
+  if (!phoneLayout() || attentionSheetOpen) renderAttentionPanel(container, visibleAttention, {
     dismiss: acknowledgeAttentionGroup,
     act: performAttentionAction,
     copy: async (payload) => {
@@ -5707,13 +5737,6 @@ function restoreSheetFocus(): void {
     ?? host.querySelector<HTMLElement>(".context-sheet-close");
   back?.focus({ preventScroll: true });
 }
-// cas-0739: a Paired machines register that closes is put back in order
-// (machines that aren't connected first) for its next opening; while it was
-// open, status ticks left its rows where they were.
-document.addEventListener("close", (event) => {
-  if ((event.target as HTMLDialogElement | null)?.id === "paired-machines-dialog") renderMachineRegister();
-}, true);
-
 // Which sheet control holds focus, so a redraw that drops it can put it back.
 document.addEventListener("focusin", (event) => {
   if (!contextSheetOpen() || !(event.target instanceof HTMLElement)) return;
@@ -5723,17 +5746,16 @@ document.addEventListener("focusin", (event) => {
 function openAttentionSheet(): void {
   progressSheetSession = undefined;
   attentionSheetOpen = true;
-  applyAttentionSheet();
+  syncConversationContext();
+  renderAttention();
   document.querySelector<HTMLButtonElement>("#conversation-attention")?.setAttribute("aria-expanded", "true");
 }
 function openProgressSheet(): void {
   if (!selectedMachineId || !selectedSession) return;
   attentionSheetOpen = false;
   progressSheetSession = sessionKey(selectedMachineId, selectedSession);
-  // An Undo dismissed from the floating notice lives in the sheet (cas-2796a
-  // F03): opening it redraws the rail once (closing it needs no redraw).
-  const status = document.querySelector<HTMLElement>("#status-view");
-  if (status && fleetOps.currentUndo(Date.now())) { delete status.dataset.signature; renderStatus(statuses.get(progressSheetSession)); }
+  renderStatus(statuses.get(progressSheetSession));
+  syncConversationContext();
   applyAttentionSheet();
 }
 function closeContextSheet(): void {
@@ -6129,6 +6151,12 @@ function liveEpicsModel(train: string | undefined) {
 function renderStatus(status?: Record<string, unknown>): void {
   const container = document.querySelector<HTMLElement>("#status-view");
   if (!container) return;
+  const phone = phoneLayout();
+  // On a phone, the closed rail has nothing to draw until it opens. Fleet
+  // feedback and a worker timeline can still be visible outside that rail.
+  if (phone && !progressSheetOpen() && !timelineWorker && !fleetFocusNext
+    && !fleetOps.pending.size && !fleetOps.notes.size && !fleetOps.undo
+    && !document.getElementById("fleet-phone-undo")) return;
   const machine = selectedMachineId ? machines.get(selectedMachineId) : undefined;
   const session = selectedMachineId && selectedSession ? sessions.get(selectedMachineId)?.find(item => item.name === selectedSession) : undefined;
   const statusEpics = ((status?.epics as ReleaseEpic[]) ?? []).filter(epic => typeof epic?.id === "string");
@@ -6137,7 +6165,7 @@ function renderStatus(status?: Record<string, unknown>): void {
   const train = status ? releaseProgress(statusEpics, typeof status.focused_epic === "string" ? status.focused_epic : null, statusTasks,
     [session?.supervisor, ...statusAgents.filter(agent => agent.name === session?.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))) : undefined;
   const liveEpics = liveEpicsModel(train?.id);
-  const signature = JSON.stringify([liveEpics, phoneLayout(), selectedMachineId, selectedSession, session?.ended, session?.workers, status ?? null, machine?.scopes ?? null, selectedMachineId && selectedSession ? sessionSummaries.get(sessionKey(selectedMachineId, selectedSession)) ?? null : null, statusPending.size, allProgressTasks.has(`${selectedMachineId}:${selectedSession}`), fleetOpsSignature(), selectedMachineId ? machineInfo.get(selectedMachineId)?.previews ?? null : null]);
+  const signature = JSON.stringify([liveEpics, phone, progressSheetOpen(), selectedMachineId, selectedSession, session?.ended, session?.workers, status ?? null, machine?.scopes ?? null, selectedMachineId && selectedSession ? sessionSummaries.get(sessionKey(selectedMachineId, selectedSession)) ?? null : null, statusPending.size, allProgressTasks.has(`${selectedMachineId}:${selectedSession}`), fleetOpsSignature(), selectedMachineId ? machineInfo.get(selectedMachineId)?.previews ?? null : null]);
   if (container.dataset.signature === signature && container.isConnected && fleetFocusNext === undefined) return;
   container.dataset.signature = signature;
   // A shell replacement preserves this selection's in-flight request ownership.
@@ -6518,7 +6546,7 @@ function bindEvents(): void {
     // A shell rebuild there closed the emoji picker and dropped focus from an
     // open Bestow confirmation.
     applyHeaderMenuLayout = () => {
-      if (phoneLayout()) { phoneMenu(); return; }
+      if (phoneLayout()) return;
       close(false);
       listEvents?.abort();
       listEvents = undefined;
@@ -6536,7 +6564,6 @@ function bindEvents(): void {
       if (open()) moreMenu.hidePopover();
       if (restore) more.focus();
     };
-    if (phoneLayout()) phoneMenu();
     menuButton(more, false, (enter, forceOpen) => {
       if (!phoneLayout()) return;
       const navigation = phoneMenu();
@@ -6770,6 +6797,8 @@ function bindCommandPalette(palette: HTMLDialogElement): void {
     closePalette();
     if (machineId && session) createPairingLink(machineId, session);
   };
+  const palettePairedMachines = palette.querySelector<HTMLButtonElement>("#palette-paired-machines");
+  if (palettePairedMachines) palettePairedMachines.onclick = () => openMachineRegister();
   const paletteLaunch = palette.querySelector<HTMLButtonElement>("[data-palette-action='new-session']");
   if (paletteLaunch) paletteLaunch.onclick = () => { closePalette(); openLaunchSheet(); };
   const paletteDismiss = palette.querySelector<HTMLButtonElement>("[data-palette-action='dismiss-info']");
@@ -7032,7 +7061,7 @@ window.addEventListener("resize", () => scheduleConversationLayout(), { passive:
 // & progress, Attention) are decided in JS at render time. Without this, a
 // phone turned on its side kept the composition it was mounted with until
 // some hub event happened to redraw it.
-window.matchMedia(PHONE_MEDIA_QUERY).addEventListener("change", () => { applyHeaderMenuLayout?.(); render(); });
+phoneViewport.addEventListener("change", () => { applyHeaderMenuLayout?.(); render(); });
 // The search placeholder's Ctrl K hint follows the device too, without
 // waiting for a shell rebuild (journey F10).
 window.matchMedia(KEYBOARD_HINT_MEDIA_QUERY).addEventListener("change", () => {
@@ -7081,8 +7110,10 @@ async function allowManagingWorkers(machineId: string): Promise<void> {
 }
 
 function renderMachineRegister(): void {
+  const footer = selectedSession && phoneLayout() ? null : document.querySelector<HTMLElement>('#hub-footer-badges');
+  const dialog = document.querySelector<HTMLDialogElement>('#paired-machines-dialog[open]');
+  if (!footer && !dialog) return;
   const rows = pairedMachineRows();
-  const footer = document.querySelector<HTMLElement>('#hub-footer-badges');
   if (footer) {
     // cas-d043 G03: before any machine has answered with its sessions (a
     // reload during an outage), the count is unknown, not "0 conversations".
@@ -7107,16 +7138,19 @@ function renderMachineRegister(): void {
       if (meta.innerHTML !== nextMeta.innerHTML) meta.replaceChildren(...nextMeta.childNodes);
     }
   }
-  const dialog = pairedMachinesDialog();
+  const footerToggle = document.getElementById('paired-machines-toggle');
+  if (footerToggle) footerToggle.onclick = () => openMachineRegister(footerToggle);
+  if (dialog) drawMachineRegister(dialog, rows, false);
+}
+
+function drawMachineRegister(dialog: HTMLDialogElement, rows: PairedMachineRow[], reorder: boolean): void {
   const list = dialog.querySelector<HTMLElement>('#paired-machines-list')!;
   let filters = dialog.querySelector<HTMLElement>("#paired-machine-filters");
   if (!filters) { filters = document.createElement("div"); filters.id = "paired-machine-filters"; filters.className = "conversation-filters"; list.before(filters); }
   conversationList.renderMachineFilters(filters, rows.map((row) => ({ id: row.id, label: row.label, online: row.connected })), () => { dismissModal(dialog); });
-  // cas-0739: a closed register is kept in order (not connected first) and
-  // scrolled to its top, so it opens on the machine the footer names; an open
-  // one keeps its order so a status tick never moves a row under the operator.
+  // Keep the open order stable so a tick never moves a row under the operator.
   renderPairedMachines(list, rows, forgetPairedMachine, {
-    reorder: !dialog.open,
+    reorder,
     copy: (text) => navigator.clipboard.writeText(text),
     allowManagingWorkers: allowManagingWorkers,
     restartHub,
@@ -7141,23 +7175,19 @@ function renderMachineRegister(): void {
       })).catch(() => toast("Could not open installations. Try again or reload Commander.", { failure: true }));
     },
   });
-  // Paired machines replaces the palette: clear its open flag too, or the
-  // next render reopens it over whatever the operator opens next (cas-dfc8).
-  const open = (opener?: Element | null) => {
-    commandPaletteOpen = false;
-    const palette = document.querySelector<HTMLDialogElement>('#command-palette');
-    if (palette) closeModal(palette, { restoreFocus: false });
-    openModal(dialog, { opener, fallbackOpener: '#paired-machines-toggle' });
-    // Reset when opened, rather than forcing the conversation's fresh
-    // layout by writing scroll offsets on an invisible register each render.
-    list.scrollTop = 0; dialog.scrollTop = 0;
-  };
-  const footerToggle = document.getElementById('paired-machines-toggle');
-  if (footerToggle) footerToggle.onclick = () => open(footerToggle);
-  const paletteEntry = document.getElementById('palette-paired-machines');
-  if (paletteEntry) paletteEntry.onclick = () => open();
   document.getElementById('paired-machines-close')!.onclick = () => { dismissModal(dialog); };
   document.getElementById('paired-machines-add')!.onclick = () => { closeModal(dialog, { restoreFocus: false }); openPairDialog(); };
+}
+
+function openMachineRegister(opener?: Element): void {
+  const dialog = pairedMachinesDialog();
+  drawMachineRegister(dialog, pairedMachineRows(), true);
+  commandPaletteOpen = false;
+  const palette = document.querySelector<HTMLDialogElement>('#command-palette');
+  if (palette) closeModal(palette, { restoreFocus: false });
+  openModal(dialog, { opener, fallbackOpener: '#paired-machines-toggle' });
+  dialog.querySelector<HTMLElement>('#paired-machines-list')!.scrollTop = 0;
+  dialog.scrollTop = 0;
 }
 
 /** Paired machines lives on the page, outside #app, so a shell rebuild never closes or re-opens it. */

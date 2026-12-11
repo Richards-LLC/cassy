@@ -1176,7 +1176,9 @@ fn handle_pre_tool_use_checked(
     // workers remain restricted to the original roots.
     // A scratchpad may itself be under /tmp, but it is explicitly ephemeral
     // and is rejected later if cited as close evidence.
-    if is_factory_agent {
+    // Read has no workspace write targets. Its read-specific guards still
+    // run on their original paths.
+    if is_factory_agent && tool_name != "Read" {
         // `input.cwd` is the tool's current directory, not the worker's
         // registered checkout. Claude can report a nested cwd (and it may
         // change during a long session), so resolve the durable binding from
@@ -1531,21 +1533,7 @@ fn handle_pre_tool_use_checked(
         .as_ref()
         .and_then(|ti| ti.get("file_path").and_then(|v| v.as_str()));
 
-    // Load proven rules with auto-approve configuration
-    let rule_store = stores.rules()?;
-    let rules = rule_store.list_proven()?;
-
-    // Check if any rule auto-approves this tool call
-    for rule in &rules {
-        if !rule.can_auto_approve() {
-            continue;
-        }
-
-        // Check if this tool is in the rule's auto-approve list
-        if !rule.auto_approves_tool(tool_name) {
-            continue;
-        }
-
+    for rule in stores.rules()?.list_proven_for_auto_approval(tool_name)? {
         // If rule has path patterns, check if the file matches
         if let Some(path) = file_path {
             if rule.matches_auto_approve_path(path) {

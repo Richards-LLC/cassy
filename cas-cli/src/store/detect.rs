@@ -828,12 +828,19 @@ fn open_rule_store_base(cas_dir: &Path, stamp_origin: bool) -> Result<Arc<dyn Ru
 /// Prefer [`open_rule_store_local`] for pull/apply-remote paths.
 pub fn open_rule_store(cas_dir: &Path) -> Result<Arc<dyn RuleStore>> {
     let config = Config::load(cas_dir).unwrap_or_default();
+    open_rule_store_with_sync(cas_dir, &config.sync)
+}
+
+pub(crate) fn open_rule_store_with_sync(
+    cas_dir: &Path,
+    sync: &crate::config::SyncConfig,
+) -> Result<Arc<dyn RuleStore>> {
     let base_store = open_rule_store_base(cas_dir, true)?;
 
     // Wrap with syncing store if sync is enabled
-    if config.sync.enabled && !Config::is_sync_disabled() {
+    if sync.enabled && !Config::is_sync_disabled() {
         let project_root = cas_dir.parent().unwrap_or(Path::new("."));
-        let target_dir = project_root.join(&config.sync.target);
+        let target_dir = project_root.join(&sync.target);
 
         // Check if cloud sync is also enabled. When it is, thread the
         // CloudConfig through so team auto-promotion is active.
@@ -856,7 +863,7 @@ pub fn open_rule_store(cas_dir: &Path) -> Result<Arc<dyn RuleStore>> {
                 SyncingRuleStore::with_cloud_queue(
                     base_store,
                     target_dir,
-                    config.sync.min_helpful,
+                    sync.min_helpful,
                     queue,
                 )
                 .with_cloud_config(cloud_config)
@@ -864,7 +871,7 @@ pub fn open_rule_store(cas_dir: &Path) -> Result<Arc<dyn RuleStore>> {
             ));
         } else {
             return Ok(Arc::new(
-                SyncingRuleStore::new(base_store, target_dir, config.sync.min_helpful)
+                SyncingRuleStore::new(base_store, target_dir, sync.min_helpful)
                     .with_project_root(project_root.to_path_buf()),
             ));
         }

@@ -639,6 +639,13 @@ pub trait RuleStore: Send + Sync {
     /// List only proven rules (status = 'proven')
     fn list_proven(&self) -> Result<Vec<Rule>>;
 
+    /// Proven rules that can auto-approve this tool, in proven-list order.
+    fn list_proven_for_auto_approval(&self, tool: &str) -> Result<Vec<Rule>> {
+        let mut rules = self.list_proven()?;
+        rules.retain(|rule| rule.can_auto_approve() && rule.auto_approves_tool(tool));
+        Ok(rules)
+    }
+
     /// List critical rules (priority = 0, proven or draft)
     fn list_critical(&self) -> Result<Vec<Rule>>;
 

@@ -156,7 +156,9 @@ impl<'a> ToolHookStores<'a> {
     /// Get the rule store (lazy)
     pub fn rules(&mut self) -> Result<&Arc<dyn RuleStore>, MemError> {
         if self.rule_store.is_none() {
-            self.rule_store = Some(open_rule_store(self.cas_root)?);
+            let root = self.cas_root;
+            let sync = &self.config().sync;
+            self.rule_store = Some(crate::store::detect::open_rule_store_with_sync(root, sync)?);
         }
         Ok(self.rule_store.as_ref().unwrap())
     }

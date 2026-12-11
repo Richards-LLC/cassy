@@ -7,7 +7,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::hooks::{HookInput, handle_hook};
+use crate::hooks::{HookInput, handle_hook_with_root};
 use crate::store;
 use crate::ui::components::{Formatter, Header, KeyValue, Renderable, StatusLine};
 use crate::ui::theme::ActiveTheme;
@@ -318,8 +318,11 @@ pub(crate) fn record_worker_push_rejection(
 
 /// Handle a hook event (reads JSON from stdin)
 fn execute_event(event: &str, cli: &Cli) -> anyhow::Result<()> {
-    // Initialize logging for hooks (best-effort, don't fail if it doesn't work)
-    init_hook_logging(cli.verbose);
+    // The CLI already initializes logging. Keep the fallback for a failed
+    // startup initialization or callers that invoke the command directly.
+    if !tracing::dispatcher::has_been_set() {
+        init_hook_logging(store::find_cas_root().ok().as_deref(), cli.verbose);
+    }
 
     // Read JSON from stdin; the guard answers an unreadable stream itself.
     let mut input_json = String::new();
@@ -352,17 +355,19 @@ pub(crate) fn process_hook_input(
     input: Result<String, io::Error>,
     native: bool,
 ) -> anyhow::Result<crate::hooks::HookOutput> {
+    let root = std::cell::OnceCell::new();
+    let resolve_root = || root.get_or_init(|| store::find_cas_root().ok()).as_deref();
     let handled = if native {
         input.map_err(anyhow::Error::from)
-            .and_then(|text| native_pre_tool::process_native_input(&text))
+            .and_then(|text| native_pre_tool::process_native_input(&text, resolve_root))
     } else if agy_adapter::is_agy() && event == "PreToolUse" {
         // A panic exits non-zero, which agy treats as "allow".
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            handle_event_input(event, input)
+            handle_event_input(event, input, resolve_root)
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("PreToolUse hook panicked")))
     } else {
-        handle_event_input(event, input)
+        handle_event_input(event, input, resolve_root)
     };
     let output = match handled {
         Ok(output) => output,
@@ -371,15 +376,16 @@ pub(crate) fn process_hook_input(
         ),
         Err(error) => return Err(error),
     };
-    if let Ok(root) = store::find_cas_root() {
-        crate::gates::facts::observe_hook_output(&root, &output);
+    if let Some(root) = resolve_root() {
+        crate::gates::facts::observe_hook_output(root, &output);
     }
     Ok(output)
 }
 
-fn handle_event_input(
+fn handle_event_input<'a>(
     event: &str,
     input: Result<String, io::Error>,
+    resolve_root: impl FnOnce() -> Option<&'a Path>,
 ) -> anyhow::Result<crate::hooks::HookOutput> {
     let text = input?;
     let text = if agy_adapter::is_agy() {
@@ -396,21 +402,18 @@ fn handle_event_input(
     if input.agent_role.is_none() {
         input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();
     }
-    Ok(handle_hook(event, input)?)
+    Ok(handle_hook_with_root(event, input, resolve_root)?)
 }
 
 /// Initialize logging for hook execution
-fn init_hook_logging(verbose: bool) {
-    // Try to find Cassy root and load config
-    let cas_root = store::find_cas_root().ok();
+fn init_hook_logging(cas_root: Option<&Path>, verbose: bool) {
     let logging_config = cas_root
-        .as_ref()
         .and_then(|root| Config::load(root).ok())
         .and_then(|c| c.logging)
         .unwrap_or_default();
 
     // Initialize logging - ignore errors (may already be initialized)
-    let _ = crate::logging::init(cas_root.as_deref(), verbose, &logging_config);
+    let _ = crate::logging::init(cas_root, verbose, &logging_config);
 }
 
 /// Strip duplicate Cassy hooks from project-level .claude/settings.json files

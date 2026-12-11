@@ -471,6 +471,15 @@ impl RuleStore for SyncingRuleStore {
             .filter(|rule| rule.status == RuleStatus::Proven).collect())
     }
 
+    fn list_proven_for_auto_approval(&self, tool: &str) -> Result<Vec<Rule>> {
+        // Permission checks only need projection state for rules that could
+        // apply. Reconciling an unrelated missing file can walk Git history.
+        let mut rules = self.inner.list_proven_for_auto_approval(tool)?
+            .into_iter().map(|rule| self.reconcile(rule)).collect::<Result<Vec<_>>>()?;
+        rules.retain(|rule| rule.status == RuleStatus::Proven);
+        Ok(rules)
+    }
+
     fn list_critical(&self) -> Result<Vec<Rule>> {
         Ok(self.inner.list_critical()?.into_iter()
             .map(|rule| self.reconcile(rule)).collect::<Result<Vec<_>>>()?

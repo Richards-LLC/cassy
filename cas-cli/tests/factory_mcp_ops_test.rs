@@ -3792,8 +3792,63 @@ async fn test_clear_context_unconfirmed_reset_names_action_without_claiming_succ
     );
     assert!(error.message.contains("UNCONFIRMED"), "{}", error.message);
 
-    assert_eq!(env.prompt_queue().peek_all(10).unwrap().len(), 1);
+    assert!(
+        error.message.contains(cas::factory_context_reset::RESET_WITHDRAWN),
+        "{}",
+        error.message
+    );
+    assert!(env.prompt_queue().peek_all(10).unwrap().is_empty());
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].stage, cas_store::DeliveryStage::Suppressed);
+    assert_eq!(rows[0].pending_reason, Some(cas_store::PendingReason::SupersededStale));
+    assert!(rows[0].delivered_at.is_none());
     assert!(env.spawn_queue().peek(10).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_clear_context_reset_the_daemon_already_took_is_not_reported_withdrawn_cas_3254() {
+    let (guard, fixture) = clear_context_fixture("reset-taken", "claude", "0");
+    let env = FactoryTestEnv::with_agent_id_and_env("test-sup", Some(guard));
+    env.agent_store()
+        .register(&Agent::new("test-sup".into(), "supervisor".into()))
+        .unwrap();
+    env.agent_store().register(&fixture.worker).unwrap();
+    let queue = env.prompt_queue();
+    let worker = fixture.worker.name.clone();
+    let daemon = std::thread::spawn(move || {
+        for _ in 0..600 {
+            if let Some(row) = queue.peek_all(10).unwrap().first() {
+                return queue
+                    .claim_recipient_transport_token(row.id, &worker)
+                    .unwrap()
+                    .is_some();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        false
+    });
+    let mut req = factory_req("clear_context");
+    req.target = Some(fixture.worker.name.clone());
+    let error = env
+        .service
+        .factory_request(Parameters(req))
+        .await
+        .unwrap_err();
+    assert!(daemon.join().unwrap(), "the daemon claimed the queued reset");
+    assert!(
+        error.message.contains(cas::factory_context_reset::RESET_IN_FLIGHT),
+        "{}",
+        error.message
+    );
+    assert!(
+        !error.message.contains(cas::factory_context_reset::RESET_WITHDRAWN),
+        "{}",
+        error.message
+    );
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_ne!(rows[0].stage, cas_store::DeliveryStage::Suppressed);
 }
 
 #[tokio::test]
@@ -6121,6 +6176,14 @@ fn clear_context_fixture(
     )
 }
 
+fn reset_control_rows(env: &FactoryTestEnv) -> Vec<cas_store::MessageDeliveryReport> {
+    let queue = env.prompt_queue();
+    (1..=10)
+        .filter_map(|id| queue.message_delivery_report(id).ok().flatten())
+        .filter(|row| row.prompt == cas::factory_context_reset::CONTEXT_RESET_CONTROL)
+        .collect()
+}
+
 /// A completed turn can leave the current registration Idle while an older
 /// same-name registration still says Active. Harness comes from the current
 /// row's metadata, not the UUID or the stale row's provider.
@@ -6178,19 +6241,15 @@ async fn test_clear_context_queues_a_control_command_not_message_text() {
         "failure must name the missing post-condition: {message}"
     );
 
-    let prompts = env.prompt_queue().peek_all(10).expect("peek");
-    assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0].target, "wolf");
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].target, "wolf");
     assert_ne!(
-        prompts[0].prompt, "/clear",
+        rows[0].prompt, "/clear",
         "a context reset must never be queued as readable message text"
     );
-    assert_eq!(
-        prompts[0].prompt,
-        cas::factory_context_reset::CONTEXT_RESET_CONTROL
-    );
     assert!(
-        prompts[0].urgent,
+        rows[0].urgent,
         "the reset takes the interrupt-and-inject lane so a mid-turn worker is reset too"
     );
     drop(fixture);
@@ -6582,13 +6641,9 @@ async fn test_clear_context_all_workers_fans_out_to_live_workers() {
     // `all_workers` resolves to concrete recipients: a control command is
     // addressed to each worker's pane, never to the un-routable literal
     // "all_workers" target.
-    let prompts = env.prompt_queue().peek_all(10).expect("peek");
-    assert_eq!(prompts.len(), 1);
-    assert_eq!(prompts[0].target, "wolf");
-    assert_eq!(
-        prompts[0].prompt,
-        cas::factory_context_reset::CONTEXT_RESET_CONTROL
-    );
+    let rows = reset_control_rows(&env);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].target, "wolf");
 }
 
 // =============================================================================

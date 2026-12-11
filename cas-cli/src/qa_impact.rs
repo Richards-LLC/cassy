@@ -34,7 +34,7 @@ impl Change {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Impact {
     pub version: u32,
     pub source: String,
@@ -50,7 +50,7 @@ pub struct Impact {
     pub safety: Option<crate::qa_registry::Safety>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct RegistryInfo {
     pub path: String,
     pub present: bool,
@@ -59,7 +59,7 @@ pub struct RegistryInfo {
     pub debt_count: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct JourneyImpact {
     pub id: String,
     pub name: String,
@@ -83,14 +83,14 @@ pub struct JourneyImpact {
     pub evidence_required: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct InvariantImpact {
     pub id: String,
     pub statement: String,
     pub check: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Match {
     pub file: String,
     pub glob: String,
@@ -103,26 +103,26 @@ pub struct CodemapLabel {
     pub summary: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Area {
     pub prefix: String,
     pub summary: String,
     pub files: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Unowned {
     pub file: String,
     pub surface: bool,
     pub codemap: Option<CodemapLabel>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Upkeep {
     pub registry: UpkeepItem,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct UpkeepItem {
     pub required: bool,
     pub reasons: Vec<String>,
@@ -457,36 +457,113 @@ pub fn codemap_labels(text: &str) -> Vec<CodemapLabel> {
         .collect()
 }
 
-/// Predict journeys from paths named in the task, shared by task start and ledger init.
+/// Predict journeys from paths named in the task, shared by task create, show,
+/// start and ledger init.
 pub fn predicted(repo: &Path, qa: &QaConfig, task: &cas_types::Task) -> Result<Impact> {
-    let tracked = io::git(&repo, &["ls-files", "-z", "--cached", "--full-name"])?;
-    let content = format!(
+    let scope = format!(
         "{}\n{}\n{}\n{}",
         task.title,
         task.description,
         task.design,
         task.proof_targets.join("\n")
     );
+    cached_prediction(repo, qa, &scope, || predict_uncached(repo, qa, &scope))
+}
+
+/// Bounds the predictions a long-lived server keeps.
+const PREDICTION_CACHE_ENTRIES: usize = 32;
+
+#[derive(PartialEq, Eq)]
+struct PredictionKey {
+    repo: std::path::PathBuf,
+    /// The task's scope text and the QA config.
+    scope: String,
+    /// HEAD, index, refs and every file the working-tree prediction reads.
+    stamps: Vec<cas_types::fs_stamp::Stamp>,
+}
+
+static PREDICTIONS: std::sync::Mutex<Vec<(PredictionKey, Impact)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// cas-3a2b: task show and start each recomputed the prediction, 13-18 s with
+/// the legacy Python selector. A hit needs the same repository, scope and
+/// unchanged, settled inputs; an input written in the last two seconds skips
+/// the cache. Delivered impact never comes from here: it is `analyze` at an
+/// exact committed head.
+fn cached_prediction(
+    repo: &Path,
+    qa: &QaConfig,
+    scope: &str,
+    compute: impl FnOnce() -> Result<Impact>,
+) -> Result<Impact> {
+    // Stamp before computing, so an input written during the compute misses next time.
+    let key = io::prediction_inputs(repo, &qa.registry.path)
+        .and_then(|inputs| {
+            inputs
+                .iter()
+                .map(|path| cas_types::fs_stamp::settled(path))
+                .collect::<Option<Vec<_>>>()
+        })
+        .map(|stamps| PredictionKey {
+            repo: repo.to_path_buf(),
+            scope: format!("{scope}\0{qa:?}"),
+            stamps,
+        });
+    let lock = || {
+        PREDICTIONS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(key) = &key {
+        let mut cache = lock();
+        if let Some(index) = cache.iter().position(|(seen, _)| seen == key) {
+            let entry = cache.remove(index);
+            let impact = entry.1.clone();
+            cache.push(entry);
+            return Ok(impact);
+        }
+    }
+    let impact = compute()?;
+    if let Some(key) = key {
+        let mut cache = lock();
+        cache.retain(|(seen, _)| *seen != key);
+        if cache.len() >= PREDICTION_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push((key, impact.clone()));
+    }
+    Ok(impact)
+}
+
+fn predict_uncached(repo: &Path, qa: &QaConfig, scope: &str) -> Result<Impact> {
+    let tracked = io::git(repo, &["ls-files", "-z", "--cached", "--full-name"])?;
+    let tracked: Vec<&str> = tracked
+        .split('\0')
+        .filter(|file| !file.is_empty())
+        .collect();
+    let named: std::collections::BTreeSet<&str> = scope
+        .split_whitespace()
+        .map(|word| {
+            let path =
+                word.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | '(' | ')' | ',' | ';'));
+            path.split(':')
+                .next()
+                .unwrap_or(path)
+                .trim_start_matches("./")
+        })
+        .filter(|path| path.contains('/') || path.contains('.'))
+        .collect();
     let mut paths = std::collections::BTreeSet::new();
-    for word in content.split_whitespace() {
-        let path =
-            word.trim_matches(|c: char| matches!(c, '`' | '\'' | '"' | '(' | ')' | ',' | ';'));
-        let path = path
-            .split(':')
-            .next()
-            .unwrap_or(path)
-            .trim_start_matches("./");
-        if !path.contains('/') && !path.contains('.') {
-            continue;
-        }
-        for file in tracked.split('\0').filter(|file| !file.is_empty()) {
-            if file == path
-                || file.starts_with(&format!("{}/", path.trim_end_matches('/')))
-                || crate::qa_registry::matches_path([path], file)
-            {
-                paths.insert(file.to_string());
-            }
-        }
+    for path in named {
+        // Compile each named filter once, not once per tracked file.
+        let directory = format!("{}/", path.trim_end_matches('/'));
+        let matches = crate::qa_registry::path_matcher(path);
+        paths.extend(
+            tracked
+                .iter()
+                .filter(|file| **file == path || file.starts_with(&directory) || matches(**file))
+                .map(|file| (*file).to_owned()),
+        );
     }
     let changes: Vec<_> = paths.into_iter().map(Change::modified).collect();
     analyze(repo, qa, &changes, None, None)

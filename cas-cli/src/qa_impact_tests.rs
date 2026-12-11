@@ -792,3 +792,96 @@ fn qa_impact_still_warns_when_journeys_yaml_itself_is_broken() {
         "{warnings:?}"
     );
 }
+
+/// Backdate the prediction inputs, as if they were written ten seconds ago.
+fn settle(repo: &Path, qa: &QaConfig) {
+    let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    for path in io::prediction_inputs(repo, &qa.registry.path).unwrap() {
+        if let Ok(file) = std::fs::File::open(&path) {
+            file.set_modified(past).unwrap();
+        }
+    }
+}
+
+#[test]
+fn predicted_impact_is_reused_until_task_registry_or_head_changes_cas_3a2b() {
+    let temp = repo();
+    let repo = temp.path();
+    let registry = |owner: &str| {
+        format!(
+            "version: 1\nupdated: '2026-12-11'\nselection: globs\nsurfaces: ['src/**']\ninvariants:\n  INV: {{statement: Saved, check: Read back}}\njourneys:\n  - id: J-SAVE\n    status: live\n    entry: {{url: /save, trigger: Open}}\n    steps: [Save]\n    owners: ['{owner}']\n    invariants: [INV]\n"
+        )
+    };
+    write(
+        repo,
+        crate::qa_registry::DEFAULT_PATH,
+        &registry("src/a.rs"),
+    );
+    write(repo, "src/a.rs", "a");
+    write(repo, "src/b.rs", "b");
+    commit(repo);
+    let qa = QaConfig::default();
+    let computed = std::cell::Cell::new(0);
+    let predict = |scope: &str| {
+        let impact = cached_prediction(repo, &qa, scope, || {
+            computed.set(computed.get() + 1);
+            predict_uncached(repo, &qa, scope)
+        })
+        .unwrap();
+        let journeys: Vec<String> = impact.journeys.into_iter().map(|j| j.id).collect();
+        (journeys, computed.get())
+    };
+    let save = vec!["J-SAVE".to_owned()];
+    settle(repo, &qa);
+    assert_eq!(predict("Edit src/a.rs"), (save.clone(), 1));
+    assert_eq!(
+        predict("Edit src/a.rs"),
+        (save.clone(), 1),
+        "an unchanged read is a hit"
+    );
+    assert_eq!(
+        predict("Edit src/a.rs and src/b.rs"),
+        (save, 2),
+        "task scope changed"
+    );
+
+    write(
+        repo,
+        crate::qa_registry::DEFAULT_PATH,
+        &registry("src/b.rs"),
+    );
+    settle(repo, &qa);
+    assert_eq!(predict("Edit src/a.rs"), (vec![], 3), "registry changed");
+    // Delivered impact reads the committed head, never the warm working-tree prediction.
+    let delivered = analyze(
+        repo,
+        &qa,
+        &[Change::modified("src/a.rs")],
+        None,
+        Some("HEAD"),
+    )
+    .unwrap();
+    assert_eq!(
+        delivered
+            .journeys
+            .iter()
+            .map(|j| j.id.as_str())
+            .collect::<Vec<_>>(),
+        ["J-SAVE"]
+    );
+
+    git(
+        repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "head moves",
+        ],
+    );
+    settle(repo, &qa);
+    assert_eq!(predict("Edit src/a.rs").1, 4, "HEAD moved");
+}

@@ -91,6 +91,53 @@ pub(crate) fn untracked(repo: &Path) -> Result<Vec<Change>> {
     )
 }
 
+/// The prediction cache key's files: Git HEAD, the index and local refs, the
+/// registry and its bug families, CODEMAP, the overview, and the legacy catalog
+/// and selector. Unstaged source edits and remote-tracking refs (the CODEMAP
+/// staleness count) refresh with the next change to one of these. Read without
+/// starting Git; `None` when `repo` is not a repository root.
+pub(crate) fn prediction_inputs(repo: &Path, registry: &str) -> Option<Vec<std::path::PathBuf>> {
+    let dot_git = repo.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let link = std::fs::read_to_string(&dot_git).ok()?;
+        repo.join(link.strip_prefix("gitdir:")?.trim())
+    };
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .map_or_else(|_| git_dir.clone(), |dir| git_dir.join(dir.trim()));
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let registry = repo.join(registry);
+    let families = registry.parent()?.join("bug-families");
+    let mut inputs = vec![
+        git_dir.join("HEAD"),
+        git_dir.join("index"),
+        common.join("packed-refs"),
+        common.join("reftable/tables.list"),
+    ];
+    if let Some(reference) = head.strip_prefix("ref:") {
+        inputs.push(common.join(reference.trim()));
+    }
+    if let Ok(entries) = std::fs::read_dir(&families) {
+        let mut entries: Vec<_> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect();
+        entries.sort();
+        inputs.extend(entries);
+    }
+    inputs.extend([registry, families]);
+    inputs.extend(
+        [
+            ".claude/CODEMAP.md",
+            "docs/PRODUCT_OVERVIEW.md",
+            "docs/qa/journeys.md",
+            LEGACY_SELECTOR_PATH,
+        ]
+        .map(|path| repo.join(path)),
+    );
+    Some(inputs)
+}
+
 struct Snapshot<'a> {
     root: &'a Path,
     head: Option<String>,

@@ -43,7 +43,7 @@
 - `cas-cli/src/cli/first_run.rs` — fresh-machine detection, signing-only macOS state and first-launch routing.
 - `cas-cli/src/accounts.rs`, `cas-cli/src/account_registry/`, `cas-cli/src/account_selection.rs` — account inventory, discovery and recommendations; `account_registry/login.rs` coalesces and caches per-provider login probes.
 - `cas-cli/src/account_lifecycle.rs`, `cas-cli/src/account_links.rs`, `cas-cli/src/cli/account_picker.rs` — account mutations, links and selection.
-- `cas-cli/src/cli/claude.rs`, `cas-cli/src/cli/codex.rs`, `cas-cli/src/agent_model.rs` — harness launches and model observations.
+- `cas-cli/src/cli/claude.rs`, `cas-cli/src/cli/codex.rs`, `cas-cli/src/cli/hook/agy_adapter.rs`, `cas-cli/src/agent_model.rs` — harness launches, Antigravity hook adapter and model observations.
 - `cas-cli/src/worker_sandbox_profile.rs`, `crates/cas-mux/src/worker_sandbox.rs` — macOS Claude worker sandbox profile generation and launch; bypass corpus in `crates/cas-mux/src/worker_sandbox_corpus.json`.
 - `cas-cli/src/cli/wait.rs`, `cas-cli/src/hooks/handlers/handlers_events/wait_loop.rs` — `cas wait` (block on a PID or log line) and the warning for `while pgrep -f` loops that match themselves.
 - `cas-cli/src/cli/doctor/`, `cas-cli/src/cli/update.rs`, `cas-cli/src/ops/` — diagnostics (`doctor/worker_names.rs`: worker branch namespaces), upgrades and operational commands.
@@ -53,7 +53,9 @@
 - `cas-cli/src/claude_lsp.rs`, `cas-cli/src/cli/doctor/language_servers.rs` — language-server plugins enabled in Claude worker settings; doctor row for a missing plugin or server binary.
 - `cas-cli/src/cli/ci_audit.rs`, `cas-cli/src/cli/ci_audit/collect.rs`, `cas-cli/src/cli/ci_audit/detect.rs` — `cas ci audit`: read-only GitHub Actions history collector and nine detectors; skill in `cas-cli/src/builtins/skills/cas-ci-audit/`.
 - `cas-cli/src/cli/fixy_cmd.rs`, `cas-cli/src/fixy/` — `cas fixy`: `sync.rs` pulls assigned tickets as tasks, `writeback.rs` returns status, close note and report, `client.rs` is the API client; `resource.rs` reads and edits items and their child collections; the `fixy` MCP tool is `cas-cli/src/mcp/tools/service/fixy_ops.rs` with its request type in `cas-cli/src/mcp/tools/types/fixy.rs`; skill in `cas-cli/src/builtins/skills/cas-fixy/`.
-- `cas-cli/src/theme/`, `cas-cli/src/cli/theme_cmd.rs`, `cas-cli/src/mcp/tools/service/theme_ops.rs`, `cas-cli/src/hub/theme_routes.rs` — agent-authored Commander themes: `theme/solver.rs` turns a spec into a contrast-checked theme, `css.rs` refuses unsafe CSS, `render.rs` and `capture.rs` measure and screenshot the result, `store.rs` keeps the choice and history; `cas theme read|revert`, the `theme` MCP tool and the hub routes all call this module; skill in `cas-cli/src/builtins/skills/cas-commander-themes/`, design in `docs/design/hub-web/agent-themes.md`.
+- `cas-cli/src/theme/`, `cas-cli/src/cli/theme_cmd.rs`, `cas-cli/src/mcp/tools/service/theme_ops.rs`, `cas-cli/src/hub/theme_routes.rs` — agent-authored Commander themes (`solver.rs`, `surface.rs`, `skin.rs`, `show.rs`, `css.rs`, `render.rs`, `capture.rs`, `store.rs`) and sandboxed scene wrapper (`cas-cli/src/hub/scene_wrapper.html`, `scene_wrapper.js`); skill in `cas-cli/src/builtins/skills/cas-commander-themes/`.
+- `cas-cli/src/footprint_watchdog.rs`, `cas-cli/src/footprint_budget.rs`, `cas-cli/src/fs_stamp.rs`, `cas-cli/src/git_memo.rs`, `cas-cli/src/timings.rs` — idle footprint watchdog, change-keyed file/Git memos and phase timings (`cas-cli/src/cli/timings_cmd.rs`).
+- `cas-cli/src/memory_secrets.rs`, `cas-cli/src/cli/doctor/memory_secrets.rs`, `cas-cli/src/gh_shim.rs` — memory secret scanning and bounded GitHub CLI shims.
 - `cas-cli/src/cli/violet_cmd/draft.rs` — `cas violet draft`: stages a client-channel message on the hub's Dispatch route.
 - `cas-cli/src/cli/release_precheck.rs`, `scripts/release-precheck.py` — exact-SHA prechecks and dispatch recovery.
 - `cas-cli/src/cli/release_automation.rs`, `cas-cli/src/cli/release_adapters.rs` — release inventory, promotion and reconciliation adapters.
@@ -68,7 +70,7 @@
 - `cas-cli/src/builtins/` — canonical skills, agents, harness catalogs and reference-history manifest.
 - `cas-cli/src/builtins/skills/cas-writing-tests/`, `cas-cli/src/builtins/skills/cas-playwright-tests/` — general test quality and browser Faith contracts; brief-warning patterns in `cas-cli/src/builtins/skills/cas-writing-tests/references/brief-test-phrases.txt`; old names redirect.
 - `cas-cli/src/builtins/skills/cas-test-audit/`, `cas-cli/src/builtins/skills/cas-playwright-debug/` — test-value audit and measured failure diagnosis; audit/history scripts live in `cas-cli/src/builtins/skills/cas-test-audit/scripts/`.
-- `cas-cli/src/builtins/skills/cas-no-comments/` — implementation and review guidance for source comments.
+- `cas-cli/src/builtins/skills/cas-no-comments/`, `cas-cli/src/builtins/skills/cas-memory-audit/`, `cas-cli/src/builtins/skills/cas-text-audit/` — source comment review, memory audit and agent-doc ablation skills.
 - `cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/` — local native-UI, forms, accessibility, theming, image-loading and safe-HTML guides adapted from Apache-2.0 Modern Web Guidance (`LICENSE`, `NOTICE.md`).
 - `cas-cli/src/rule_refs.rs`, `cas-cli/src/cli/rules.rs`, `docs/RULE_REFERENCES.md` — rule-marker navigation.
 - `cas-cli/src/model_eval.rs`, `cas-cli/src/phase_outcome.rs`, `fixtures/verification-plan-fit/` — dataset proofs and verifier replay fixtures.
@@ -106,7 +108,8 @@
 - `cas-cli/src/deterministic_red.rs` — repeated same-signature gate failures: one supervisor wake, a diagnose task and a branch hold.
 - `cas-cli/src/pinned_lane.rs` — classifies tasks pinned to a dead epic lane as trunk-retargetable or needing a target.
 - `crates/cas-pty/src/adopt.rs`, `crates/cas-mux/src/pane/handoff.rs`, `cas-cli/src/ui/factory/daemon/reexec.rs` — daemon replacement and terminal adoption.
-- `crates/cas-types/src/factory_gateway.rs`, `crates/cas-mux/src/gateway.rs`, `crates/cas-pty/src/gateway_key.rs` — opt-in home-gateway model transport for workers and its private client key.
+- `crates/cas-mux/src/backend/agy.rs`, `crates/cas-pty/src/agy_config.rs`, `crates/cas-pty/src/parity.rs` — Antigravity PTY backend, settings and harness parity probes.
+- `cas-cli/src/decision_wait.rs`, `cas-cli/src/epic_eta.rs`, `cas-cli/src/ui/factory/model_catalog.rs` — operator decision waits, epic ETAs and model catalog projection.
 
 ## MCP, storage and delivery gates
 
@@ -117,7 +120,7 @@
 - `cas-cli/src/mcp/tools/service/server_handler.rs`, `cas-cli/src/mcp/tools/service/mutation_receipt.rs`, `cas-cli/src/mcp/tools/service/merge_response.rs` — response budgets, mutation receipts and durable merge-state receipts returned before the response deadline (fixtures in `cas-cli/tests/fixtures/merge_outcome.rs`).
 - `cas-cli/src/mcp/tools/service/close_continuation.rs` — late-close ownership journals, restart recovery and durable outcomes.
 - `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs` — park/close orchestration, ownership and timeout recovery.
-- `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/` — attribution, receipts and park checks; `ac_checklist.rs`, `dead_code.rs` and `doc_fragment_gate.rs` own their focused checks; `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/added_comments.rs` lists comment lines a delivery adds outside the keep list, `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/epic_selfclose.rs` closes an epic when its last child closes and `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/epic_spec_acceptance.rs` warns on unbound source-spec criteria.
+- `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/` — attribution, receipts and park checks; `dead_code.rs`, `doc_fragment_gate.rs`, `added_sleeps.rs`, `park_pr.rs` and `parked_push.rs` own focused checks; `added_comments.rs` lists added comments outside the keep list, `epic_selfclose.rs` closes an epic with its last child and `epic_spec_acceptance.rs` warns on unbound spec criteria.
 - `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/task_attribution.rs` — supervisor-approved merge imports and linked-checkout WIP/checkpoint attribution.
 - `cas-cli/src/mcp/tools/core/task/query.rs`, `cas-cli/src/mcp/tools/core/task/lifecycle/report_proof.rs`, `cas-cli/src/mcp/tools/core/task/repeat_review.rs` — structured task reads, verified report snapshots and repeated-rejection admission.
 - `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/registry_upkeep.rs` — shared delivery snapshots and finding-bound decisions used by report quality; registry enforcement is lane lint.
@@ -140,12 +143,11 @@
 
 ## QA, Commander and services
 
-- `cas-cli/src/qa_registry.rs`, `cas-cli/src/qa_impact.rs`, `cas-cli/src/qa_upkeep.rs` — journey validation, diff impact and lane upkeep.
+- `cas-cli/src/qa_registry.rs`, `cas-cli/src/qa_impact.rs`, `cas-cli/src/qa_impact_io.rs`, `cas-cli/src/qa_upkeep.rs` — journey validation, cached diff impact and lane upkeep.
 - `cas-cli/src/qa_ledger.rs`, `cas-cli/src/qa_evidence.rs`, `cas-cli/src/qa_pass/` — ledger parsing, proof manifests and independent QA dispatch.
 - `cas-cli/src/qa_batch/`, `cas-cli/src/qa_post_release.rs`, `cas-cli/src/release_reconcile.rs`, `cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/release_parent.rs` — release membership, batch verdicts, parent acceptance and durable reconciliation.
 - `cas-cli/src/qa_batch/release_close.rs` — release-bound ledger reviews and per-member close/tag evidence.
-- `cas-cli/src/qa_batch/production.rs` — production candidate admission, scoped waivers and browser-run receipts bound to the candidate tree.
-- `cas-cli/src/mcp/tools/core/workflow/premerge_verification/self_review.rs` — worker self-review dispatches (`verification action=self_review`) and their advisory verdicts.
+- `cas-cli/src/qa_batch/production.rs`, `cas-cli/src/qa_batch/frame_review.rs`, `cas-cli/src/qa_batch/templates.rs` — production candidate admission, scoped waivers, frame review and browser-run receipts.
 - `cas-cli/src/fast_lane.rs`, `cas-cli/src/fast_lane_walk.rs` — fast-lane eligibility and post-merge proof.
 - `cas-cli/src/quality_ledger/`, `crates/cas-store/src/quality_event_store.rs`, `docs/ESTIMATES.md` — quality events, delivery metrics and measured estimates.
 - `cas-cli/src/cli/ledger.rs`, `cas-cli/src/cli/ledger_time_sinks.rs`, `cas-cli/src/cli/ledger_window.rs` — quality ledger reports, elapsed-time attribution and dated efficiency windows.
@@ -156,11 +158,11 @@
 - `hub-web/src/conversation-history.ts`, `hub-web/src/thread-window.ts`, `hub-web/src/early-thread.ts` — transcript paging and bounded windows.
 - `hub-web/src/project-navigation.ts`, `hub-web/src/epic-progress.ts`, `hub-web/src/team-view.ts` — project, train and team views.
 - `hub-web/src/work-events.ts`, `hub-web/src/work-picture.ts`, `hub-web/src/worker-timeline.ts` — activity and operation disclosures.
-- `hub-web/src/markdown-renderer.ts`, `hub-web/src/rich-diagram.ts`, `hub-web/src/rich-attachment.ts` — Markdown, diagrams and attachment rendering.
+- `hub-web/src/markdown-renderer.ts`, `hub-web/src/reply-images.ts`, `hub-web/src/reply-documents.ts`, `hub-web/src/reply-file-viewer.ts`, `hub-web/src/reply-links.ts`, `hub-web/src/rich-diagram.ts`, `hub-web/src/rich-chart.ts` — Markdown, local file links, cards, charts and diagrams.
 - `hub-web/src/composer-uploads.ts`, `cas-cli/src/hub/composer_upload.rs` — upload identity and progress.
 - `hub-web/src/pairing-dialog.ts`, `hub-web/src/write-grant.ts`, `hub-web/src/accounts-panel.ts` — pairing, grants and accounts.
 - `hub-web/src/account-meters.ts`, `cas-cli/src/hub/gateway_accounts.rs` — account capacity readings and the read-only gateway account inventory.
-- `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/theme-css.ts`, `hub-web/src/theme-chip.ts`, `hub-web/src/theme-bootstrap.js` — the browser's one theme: strict reader of the hub wire shape, allow-listed property writer, agent CSS sheet, applied-theme chip and pre-paint boot cache.
+- `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/theme-surface.ts`, `hub-web/src/theme-skin.ts`, `hub-web/src/theme-css.ts`, `hub-web/src/scene-layer.ts`, `hub-web/src/firework-show.ts` — Commander theme reader, surface/skin/CSS/scene layers and firework shows.
 - `hub-web/src/appearance-panel.ts`, `hub-web/design-tokens.json`, `hub-web/theme-specimen.html` — Appearance sheet, colour and surface tokens and the specimen page built beside the app by `hub-web/scripts/build.mjs`.
 - `hub-web/src/modal.ts`, `hub-web/src/menu.ts`, `hub-web/src/tabs.ts`, `hub-web/src/field.ts`, `hub-web/src/form-submit.ts`, `hub-web/src/scroll-region.ts` — the one dialog, menu, tablist, labelled-control, form-submit and scroll-region behaviours; `hub-web/src/html.ts` escapes interpolations by default and `hub-web/scripts/lint-markup.mjs` lints markup.
 - `hub-web/src/project-lanes.ts`, `hub-web/src/release-firework.ts`, `hub-web/src/button-system.brief.md` — machine lanes with installed-build and update state, the once-per-release celebration and the button-rank brief.
@@ -178,7 +180,7 @@
 - **Close timing:** `docs/qa/close-gate-timing.md` — bounded park and close checks and timing evidence.
 - **Release/CI:** `scripts/release.sh` prepares from main using push CI or merge-queue proof for the tip; `.github/workflows/ci.yml` checks the lane, `.github/workflows/full-validation.yml` proves the queue tree, and `.github/workflows/release-prebuild.yml` plus `.github/workflows/release.yml` build and publish that tree.
 - **Suite archives:** `scripts/heavy-suite-archive.sh` and `scripts/test-heavy-suite-archive.sh` hold the heavy-runner archive build and its fixture checks.
-- **CI runners:** `scripts/mac-ci-route.sh`, `.github/workflows/mac-ci-runner-probe.yml`, `scripts/install-mac-ci-runners.sh` route Commander journeys to the `cas-mac-runner` Mac slots (`docs/ci/self-hosted-runner-pilot.md`); `scripts/ci-retry.sh`, `scripts/ci_download.py` retry transient git/gh steps and downloads with backoff; `scripts/ci-archive-measure.py` times the suite archive build.
+- **CI runners:** `.github/workflows/mac-ci-runner-probe.yml`, `scripts/install-mac-ci-runners.sh`, `scripts/cassy-actions-job-completed.sh` route and maintain self-hosted CI runners; `scripts/ci-retry.sh`, `scripts/ci_download.py` retry transient git/gh steps; `scripts/ci-archive-measure.py` times suite archive builds.
 - **CI receipts:** `scripts/full-gate-receipts.py`, `scripts/check-workflow-job-graph.py` — exact-tree proof reuse and workflow job removal checks; `scripts/check-release-pr-admission.sh` admits a release PR to `Fast Validation` without rebuilding its tree.
 - **CI selection:** `scripts/ci-test-impact.py`, `scripts/classify-ci-diff.sh` — conservative test selection and diff classes; `scripts/ci_rust_inputs.py` finds Rust sources that consume otherwise documentation-only paths.
 - **Proof/scripts:** `scripts/run-verified-tests.sh`, `scripts/fast-rows-pre-push.sh`, `scripts/check-test-shape.py`, `scripts/check-changed-markdown.py`; `scripts/test-test-audit.py` with `scripts/fixtures/test-audit/` covers the audit detectors; `scripts/test-script-mktemp.py` lints portable `mktemp` templates.

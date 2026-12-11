@@ -3690,6 +3690,21 @@ bug_families:
     tasks: [cas-8634]
     journeys: [HUB-J22]
     invariants: [HUB-J22-REPLY-FILES, HUB-J22-GOAL]
+  commander-history-window-progress:
+    title: A cached day heading can mark progress toward the next Commander history page
+    tasks: [cas-b357]
+    journeys: [HUB-J23]
+    invariants: [HUB-J23-GOAL]
+  hub-theme-access-feedback:
+    title: Linux Hub reads fed the theme watcher
+    statement: Opening stored theme or show state fed the watcher new events and kept an inotify thread busy. Atomic updates still need to reach connected Commander windows once per revision or show.
+    tasks: [cas-87bd]
+    journeys: [HUB-J10]
+  reply-local-file-links:
+    title: Local file links in replies use Commander file cards and inline code
+    tasks: [cas-e5c6]
+    journeys: [HUB-J22]
+    invariants: [HUB-J22-REPLY-FILES]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

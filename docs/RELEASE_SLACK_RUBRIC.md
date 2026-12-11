@@ -88,6 +88,8 @@ It fails closed until the release is published, both required assets
 GitHub's SHA-256 metadata. `--write-draft` requires each digest placeholder
 and replaces every occurrence, so it fails rather than leaving a human to
 transcribe a local build's values.
+Leave the filled, posted draft modified in main's checkout; the next
+`scripts/release.sh` cut commits it with the release.
 The workflow publishes macOS ARM64 from its macOS runner regardless of the host
 that tagged the release; never describe the release as Linux-only because a
 local audit host cannot build Darwin.

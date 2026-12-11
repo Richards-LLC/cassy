@@ -93,6 +93,7 @@ release_manifests=(
     crates/cas-mcp/Cargo.toml
 )
 release_packages='cas|cas-types|cas-search|cas-store|cas-core|cas-mcp'
+posted_drafts='docs/release-notes/*-slack.md'
 release_doc_paths=(
     docs/qa/journeys.yaml
     docs/qa/bug-families
@@ -375,6 +376,7 @@ prepare() {
         git add -- .claude/CODEMAP.md
     fi
     git add -- CHANGELOG.md Cargo.lock "${release_manifests[@]}" hub-web/dist
+    git add -u -- "$posted_drafts"
     local file
     while IFS= read -r -d '' file; do
         ! release_file_for_version "$file" "$version" || git add -A -- "$file"
@@ -651,6 +653,13 @@ recover_prepared_inputs() {
     if ! git diff --quiet "$base" "$tip" -- .claude/CODEMAP.md && git cat-file -e "$tip:.claude/CODEMAP.md" 2>/dev/null; then
         git show "$tip:.claude/CODEMAP.md" >.claude/CODEMAP.md
     fi
+    while IFS= read -r -d '' file; do
+        if git diff --quiet "$base" "$main_sha" -- "$file"; then
+            git show "$tip:$file" >"$file"
+        else
+            say "main changed $file since the cut; keeping main's copy"
+        fi
+    done < <(git diff --no-renames --name-only -z --diff-filter=M "$base" "$tip" -- "$posted_drafts")
     if [[ -z "$notes_file" ]]; then
         mapfile -t drafts < <(git diff --no-renames --name-only --diff-filter=A "$base" "$tip" -- 'docs/release-notes/*-v*-slack.md')
         if ((${#drafts[@]} == 1)); then
@@ -693,6 +702,10 @@ enter_release_worktree() {
         cp "$invoking_root/$file" "$file"
         carried_files+=("$file")
     done < <(git -C "$invoking_root" ls-files --others --exclude-standard -z -- "${release_doc_paths[@]}")
+    while IFS= read -r -d '' file; do
+        cp "$invoking_root/$file" "$file"
+        carried_files+=("$file")
+    done < <(git -C "$invoking_root" ls-files --modified -z -- "$posted_drafts")
     if [[ -f "$invoking_root/.claude/CODEMAP.md" ]] \
         && ! git -C "$invoking_root" diff --quiet HEAD -- .claude/CODEMAP.md; then
         cp "$invoking_root/.claude/CODEMAP.md" .claude/CODEMAP.md
@@ -740,7 +753,7 @@ if "$print_only"; then
     exit 0
 fi
 
-[[ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude).claude/CODEMAP.md')" ]] \
+[[ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude).claude/CODEMAP.md' ":(exclude)$posted_drafts")" ]] \
     || die "the worktree has uncommitted changes; commit or stash them first"
 
 fetch_base

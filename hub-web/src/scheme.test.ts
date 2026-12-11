@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { applyScheme, COLOURWAYS, markAppearanceCommands, setColourway, setScheme } from "./scheme";
+import { applyScheme, COLOURWAYS, markAppearanceCommands, setColourway, setCustomTheme, setScheme } from "./scheme";
 
 afterEach(() => {
   localStorage.clear();
@@ -106,4 +106,22 @@ it("keeps a chosen colourway across boot beside the scheme, and marks its Appear
   localStorage.setItem("commander.colourway", "retired");
   applyScheme();
   expect(document.documentElement.dataset.colourway).toBeUndefined();
+});
+
+it("a crossfade the browser aborts is not an unhandled page error", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {} }));
+  const aborted = Promise.reject(new DOMException("Transition was aborted because of timeout in DOM update", "TimeoutError"));
+  const startViewTransition = vi.fn(() => ({ ready: aborted }));
+  Object.defineProperty(document, "startViewTransition", { value: startViewTransition, configurable: true });
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  try {
+    setCustomTheme({}, true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(startViewTransition).toHaveBeenCalledOnce();
+    expect(unhandled).not.toHaveBeenCalled();
+  } finally {
+    process.off("unhandledRejection", unhandled);
+    Reflect.deleteProperty(document, "startViewTransition");
+  }
 });

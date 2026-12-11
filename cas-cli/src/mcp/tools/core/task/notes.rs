@@ -130,16 +130,42 @@ impl CasCore {
                 task.notes
             )
         };
-        let mut clipping = super::query::ReadClipping::default();
-        let summary = format!("{}{}",
-            super::query::task_read_state(&task, None),
-            if task.notes.is_empty() { full.clone() } else {
-                format!("Notes for task {}\n{}", task.id,
-                    super::query::task_show_notes(&task.notes, &task.id, &mut clipping))
-            });
-        Ok(Self::success(super::query::render_task_read(
-            &full, &summary, &task.id, "notes", clipping.clipped, &req.read,
-        )?))
+        use super::query::{
+            ReadClipping, TASK_PAGE_LIMIT, render_task_page, task_execution_state, task_read_state,
+            task_read_target, task_show_notes,
+        };
+        if let Some(page) = render_task_page(&full, "notes", &req.read)? {
+            return Ok(Self::success(page));
+        }
+        let target = task_read_target(task_store.as_ref(), &task)?;
+        let state = task_execution_state(task_store.as_ref(), &task.id)?;
+        let details = self.task_read_details(&task, target, state.as_ref(), false)?;
+        let navigation = if task.acceptance_criteria.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\nAcceptance Criteria: task show id={} full=true (or offset=0 limit={TASK_PAGE_LIMIT})",
+                task.id
+            )
+        };
+        let mut clipping = ReadClipping::default();
+        let summary = if task.notes.is_empty() {
+            full
+        } else {
+            format!(
+                "Notes for task {}\n{}",
+                task.id,
+                task_show_notes(&task.notes, &task.id, &mut clipping)
+            )
+        };
+        Ok(Self::success(details.render(
+            &task.id,
+            "notes",
+            &task_read_state(&task, None),
+            &navigation,
+            clipping.clipped,
+            |_| summary,
+        )))
     }
 
     // gate-audit[supervisor_override]: bypass G-131 Explicitly accepts an oversized decision/discovery note after supervisor authorization.

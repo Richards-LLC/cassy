@@ -63,26 +63,43 @@ impl ReadClipping {
     }
 }
 
-/// Keep short history intact; for a large timeline retain the latest decision,
-/// proof and checkpoint, each with a byte cursor into the original notes.
+fn note_timestamp(note: &str) -> Option<chrono::NaiveDateTime> {
+    chrono::NaiveDateTime::parse_from_str(note.get(..18)?, "[%Y-%m-%d %H:%M]").ok()
+}
+
+fn task_note_spans(notes: &str) -> impl Iterator<Item = (usize, &str)> {
+    // Anchor on the timestamp opener so a trailing blank line in the previous
+    // note cannot consume the next note's separator.
+    let mut starts = std::iter::once(0)
+        .chain(
+            notes.match_indices("\n\n[")
+                .map(|(offset, _)| offset + 2)
+                .filter(|&offset| note_timestamp(&notes[offset..]).is_some()),
+        )
+        .peekable();
+    std::iter::from_fn(move || {
+        let start = starts.next()?;
+        let end = starts.peek().map_or(notes.len(), |next| next - 2);
+        Some((start, &notes[start..end]))
+    })
+}
+
+/// Keep short history intact; for a large timeline retain the latest proof and
+/// checkpoint, each with a byte cursor into the original notes.
 /// Saved predicted-impact snapshots are left out: the QA summary line carries
 /// the current prediction (cas-3a2b). Full reads remain the source of truth,
 /// including attached artifact receipts and every snapshot.
 pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadClipping) -> String {
-    let mut starts = vec![0];
-    starts.extend(notes.match_indices("\n\n[").map(|(i, _)| i + 2));
-    let entries: Vec<_> = starts
-        .iter()
-        .enumerate()
-        .map(|(i, start)| {
-            (
-                *start,
-                notes[*start..starts.get(i + 1).copied().unwrap_or(notes.len())].trim_end(),
-            )
+    let mut skipped_snapshot = false;
+    let entries: Vec<_> = task_note_spans(notes)
+        .map(|(offset, text)| (offset, text.trim_end()))
+        .filter(|(_, text)| {
+            let snapshot = predicted_impact_snapshot(text);
+            skipped_snapshot |= snapshot;
+            !snapshot
         })
-        .filter(|(_, text)| !predicted_impact_snapshot(text))
         .collect();
-    if notes.len() <= 700 && entries.len() == starts.len() {
+    if notes.len() <= 700 && !skipped_snapshot {
         return notes.to_string();
     }
     let kept = entries
@@ -97,21 +114,10 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
             .collect::<Vec<_>>()
             .join("\n\n");
     }
-    let mut selected = Vec::new();
-    for marker in ["DECISION", "PROOF"] {
-        if let Some((offset, text)) = entries
-            .iter()
-            .rev()
-            .find(|(_, text)| text.lines().next().unwrap_or("").contains(marker))
-        {
-            selected.push((*offset, *text));
-        }
-    }
-    if let Some(last) = entries.last() {
-        selected.push(*last);
-    }
-    selected.sort_by_key(|(offset, _)| *offset);
-    selected.dedup_by_key(|(offset, _)| *offset);
+    let proof = entries
+        .iter()
+        .rfind(|(_, text)| text.lines().next().unwrap_or("").contains("PROOF"));
+    let last = entries.last();
     let mut result = String::new();
     let header_bytes = format!(
         "Notes for task {}\n{}\n\n",
@@ -119,7 +125,10 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
         "=".repeat(task_id.len() + 15)
     )
     .len();
-    for (offset, text) in selected {
+    for (offset, text) in [proof.filter(|entry| Some(*entry) != last), last]
+        .into_iter()
+        .flatten()
+    {
         result.push_str(&format!(
             "[notes offset={}] {}\n",
             header_bytes + offset,
@@ -200,32 +209,30 @@ pub(super) fn excerpt(text: &str, budget: usize) -> String {
     format!("{}…", &text[..end])
 }
 
-pub(super) fn read_hint(id: &str, action: &str, clipped: bool) -> String {
-    let warning = if clipped {
-        "\nRead clipped instructions before acting."
-    } else {
-        ""
-    };
+const DEFAULT_DETAIL_BUDGET: usize = 2_000;
+pub(super) const TASK_PAGE_LIMIT: usize = 1_600;
+const CLIPPED_WARNING: &str = "\nRead clipped instructions before acting.";
+
+fn read_hint(id: &str, action: &str) -> String {
     format!(
-        "{warning}\nFull: task {action} id={id} full=true\nPage: task {action} id={id} offset=0 limit=1600"
+        "\nFull: task {action} id={id} full=true\nPage: task {action} id={id} offset=0 limit={TASK_PAGE_LIMIT}"
     )
 }
 
-/// The summary and navigation together fit the response budget. A page is a
-/// slice of the complete renderer, so following next= is lossless even in UTF-8.
-pub(super) fn render_task_read(
+/// Each explicit page is a slice of the full text, including UTF-8 boundaries.
+pub(super) fn render_task_page(
     full: &str,
-    summary: &str,
-    id: &str,
     action: &str,
-    clipped: bool,
     read: &TaskReadOptions,
-) -> Result<String, McpError> {
+) -> Result<Option<String>, McpError> {
     if read.full {
-        return Ok(full.to_string());
+        return Ok(Some(full.to_string()));
     }
     if read.offset.is_some() || read.limit.is_some() || read.tail {
-        let budget = read.limit.unwrap_or(1600).clamp(4, 1600);
+        let budget = read
+            .limit
+            .unwrap_or(TASK_PAGE_LIMIT)
+            .clamp(4, TASK_PAGE_LIMIT);
         let start = if read.tail {
             // The newest bytes; advancing to a boundary keeps the page within budget.
             let mut start = full.len().saturating_sub(budget);
@@ -251,27 +258,133 @@ pub(super) fn render_task_read(
         } else {
             end.to_string()
         };
-        return Ok(format!(
+        return Ok(Some(format!(
             "Task {action} bytes {start}..{end}/{} next={next}\n\n{}",
             full.len(),
             &full[start..end]
-        ));
+        )));
     }
-    // Reserve the longer warning before deciding whether the final budget clips.
-    let reserve = read_hint(id, action, true).len();
-    let hint = read_hint(id, action, clipped || summary.len() > 2000 - reserve);
-    Ok(format!(
-        "{}{}",
-        excerpt(summary, 2000usize.saturating_sub(hint.len())),
-        hint
-    ))
+    Ok(None)
+}
+
+pub(super) struct TaskReadDetails(Vec<(&'static str, String)>);
+
+impl TaskReadDetails {
+    /// Budget the default text, including navigation. Contract fields fit whole
+    /// or are named explicitly with a route to their complete values.
+    pub(super) fn render(
+        &self,
+        id: &str,
+        action: &str,
+        prefix: &str,
+        navigation: &str,
+        clipped: bool,
+        body: impl FnOnce(usize) -> String,
+    ) -> String {
+        let hint = read_hint(id, action);
+        let budget = DEFAULT_DETAIL_BUDGET
+            .saturating_sub(hint.len() + navigation.len() + CLIPPED_WARNING.len());
+        let mut output = prefix.to_string();
+        let mut deferred = Vec::new();
+        let field_bytes = |label: &str, value: &str| label.len() + value.len() + 3;
+        let fields_size = self
+            .0
+            .iter()
+            .map(|(label, value)| field_bytes(label, value))
+            .sum::<usize>();
+        let overflow = format!("\nFull values: task show id={id} full=true for ");
+        let overflow_page = if action == "notes" {
+            format!("Page: task show id={id} offset=0 limit={TASK_PAGE_LIMIT}\n")
+        } else {
+            String::new()
+        };
+        let reserve = if output.len() + fields_size > budget {
+            overflow.len()
+                + overflow_page.len()
+                + self
+                    .0
+                    .iter()
+                    .map(|(label, _)| label.len() + 2)
+                    .sum::<usize>()
+        } else {
+            0
+        };
+        for (label, value) in &self.0 {
+            if output.len() + field_bytes(label, value) + reserve <= budget {
+                output.push_str(&format!("{label}: {value}\n"));
+            } else {
+                deferred.push(*label);
+            }
+        }
+        if !deferred.is_empty() {
+            output.push_str(&format!(
+                "{overflow}{}.\n{overflow_page}",
+                deferred.join(", ")
+            ));
+        }
+        let remaining = budget.saturating_sub(output.len());
+        let body = body(remaining);
+        output.push_str(&excerpt(&body, remaining));
+        output.push_str(navigation);
+        if clipped || body.len() > remaining || !deferred.is_empty() {
+            output.push_str(CLIPPED_WARNING);
+        }
+        output.push_str(&hint);
+        output
+    }
+
+    fn value(&self, label: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(name, _)| *name == label)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+pub(super) fn task_execution_state(
+    store: &dyn cas_store::TaskStore,
+    id: &str,
+) -> Result<Option<serde_json::Value>, McpError> {
+    store.get_execution_state(id).map_err(|error| {
+        CasCore::error(
+            ErrorCode::INTERNAL_ERROR,
+            format!("Task {id} has unreadable structured execution state: {error}"),
+        )
+    })
+}
+
+fn task_branch(task: &Task) -> &str {
+    task.deliverables
+        .parked_branch
+        .as_deref()
+        .or_else(|| {
+            task.deliverables
+                .factory_branch_start
+                .as_ref()
+                .map(|start| start.branch.as_str())
+        })
+        .or(task.branch.as_deref())
+        .unwrap_or("(unrecorded)")
+}
+
+pub(super) fn task_read_target(
+    store: &dyn cas_store::TaskStore,
+    task: &Task,
+) -> Result<String, McpError> {
+    let parent = store.get_parent_epic(&task.id).map_err(|error| {
+        CasCore::error(
+            ErrorCode::INTERNAL_ERROR,
+            format!("Failed to resolve effective task target: {error}"),
+        )
+    })?;
+    Ok(
+        super::repo_context::effective_task_work_target(task, parent.as_ref())
+            .map(|target| format!("{} @ {}", target.repo_selector, target.target_branch))
+            .unwrap_or_else(|| "(none — trunk fallback)".into()),
+    )
 }
 
 pub(super) fn task_read_state(task: &Task, next: Option<&str>) -> String {
-    let branch = task.deliverables.parked_branch.as_deref()
-        .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()))
-        .or(task.branch.as_deref())
-        .unwrap_or("(unrecorded)");
     let next = next.unwrap_or(match task.status {
         TaskStatus::Open if task.assignee.is_none() => "assign an owner, then start",
         TaskStatus::Open => "assigned owner starts the task",
@@ -280,9 +393,12 @@ pub(super) fn task_read_state(task: &Task, next: Option<&str>) -> String {
         TaskStatus::AwaitingMerge => "supervisor reviews the parked delivery",
         TaskStatus::Closed | TaskStatus::Cancelled => "none (terminal)",
     });
-    format!("Status: {}\nAssignee: {}\nBranch: {}\nNext action: {}\n",
-        task.status, excerpt(task.assignee.as_deref().unwrap_or("(unassigned)"), 80),
-        excerpt(branch, 160), excerpt(next, 200))
+    format!(
+        "Status: {}\nAssignee: {}\nNext action: {}\n",
+        task.status,
+        excerpt(task.assignee.as_deref().unwrap_or("(unassigned)"), 80),
+        excerpt(next, 200)
+    )
 }
 
 pub(super) fn task_scope(task: &Task, clipping: &mut ReadClipping) -> String {
@@ -293,10 +409,9 @@ pub(super) fn task_scope(task: &Task, clipping: &mut ReadClipping) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "Execution Note: {}\nDescription: {}\nAcceptance Criteria: {}\nProof Targets: {}\nRisk: {}\nDoor: {} (recorded only)\n",
+        "Execution Note: {}\nDescription: {}\nProof Targets: {}\nRisk: {}\nDoor: {} (recorded only)\n",
         clipping.excerpt(task.execution_note.as_deref().unwrap_or("(none)"), 40),
         clipping.excerpt(&task.description, 100),
-        clipping.excerpt(&task.acceptance_criteria, 80),
         clipping.excerpt(&task.proof_targets.join(", "), 40),
         clipping.excerpt(&risk, 40),
         task.door
@@ -306,6 +421,68 @@ pub(super) fn task_scope(task: &Task, clipping: &mut ReadClipping) -> String {
 }
 
 impl CasCore {
+    pub(super) fn task_read_details(
+        &self,
+        task: &Task,
+        target: String,
+        state: Option<&serde_json::Value>,
+        include_criteria: bool,
+    ) -> Result<TaskReadDetails, McpError> {
+        let mut fields = vec![("Branch", task_branch(task).into()), ("Target", target)];
+        if let Some(lease) = self
+            .open_agent_store()?
+            .get_lease(&task.id)
+            .map_err(|error| {
+                Self::error(
+                    ErrorCode::INTERNAL_ERROR,
+                    format!("Failed to read task lease: {error}"),
+                )
+            })?
+            .filter(|lease| lease.is_valid())
+        {
+            fields.push((
+                "Active lease",
+                format!(
+                    "{} until {} (epoch {})",
+                    lease.agent_id,
+                    lease.expires_at.to_rfc3339(),
+                    lease.epoch
+                ),
+            ));
+        }
+        if let Some(refusal) = super::close_refusal::from_state(task, state).map_err(|error| {
+            Self::error(
+                ErrorCode::INTERNAL_ERROR,
+                format!("Failed to read close refusal: {error}"),
+            )
+        })? {
+            fields.push((
+                "Latest close refusal",
+                format!(
+                    "{} (next action: {}; operator action required: {})",
+                    refusal.code, refusal.next_action, refusal.operator_action_required
+                ),
+            ));
+        }
+        if include_criteria {
+            fields.push(("Acceptance Criteria", task.acceptance_criteria.clone()));
+        }
+        if let Some((_, decision)) = task_note_spans(&task.notes)
+            .filter_map(|(_, note)| {
+                let time = note_timestamp(note)?;
+                let body = note.get(18..)?.trim_start();
+                (body.starts_with("✅ DECISION ")
+                    || body.starts_with("DECISION ")
+                    || body.starts_with("DECISION:"))
+                .then_some((time, note))
+            })
+            .max_by_key(|(time, _)| *time)
+        {
+            fields.push(("Latest decision", decision.into()));
+        }
+        Ok(TaskReadDetails(fields))
+    }
+
     pub async fn cas_task_show(
         &self,
         Parameters(req): Parameters<TaskShowRequest>,
@@ -334,16 +511,9 @@ impl CasCore {
         let mut batch_summary = String::new();
         let mut delivery_next_action = None;
 
-        let parent_epic = task_store
-            .get_parent_epic(&task.id)
-            .map_err(|error| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Failed to resolve effective task target: {error}")),
-                data: None,
-            })?;
-        let target = super::repo_context::effective_task_work_target(&task, parent_epic.as_ref())
-            .map(|target| format!("{} @ {}", target.repo_selector, target.target_branch))
-            .unwrap_or_else(|| "(none — trunk fallback)".to_string());
+        let target = task_read_target(task_store.as_ref(), &task)?;
+        let state = task_execution_state(task_store.as_ref(), &task.id)?;
+        let details = self.task_read_details(&task, target.clone(), state.as_ref(), true)?;
         let project_id = super::current_project_id(&self.cas_root);
         let origin = task
             .origin_project
@@ -359,7 +529,7 @@ impl CasCore {
         };
 
         let mut output = format!(
-            "Task: {}\n{}\n\nTitle: {}\nStatus: {:?}\nAssignee: {}\nPriority: P{}\nType: {}\nDepth: {}\nDelivery mode: {}\nOrigin project: {}\nTarget: {}\n",
+            "Task: {}\n{}\n\nTitle: {}\nStatus: {:?}\nAssignee: {}\nPriority: P{}\nType: {}\nDepth: {}\nDelivery mode: {}\nOrigin project: {}\nTarget: {}\nBranch: {}\n",
             task.id,
             "=".repeat(task.id.len() + 6),
             task.title,
@@ -370,8 +540,14 @@ impl CasCore {
             task.depth,
             task.delivery_mode,
             origin,
-            target
+            target,
+            task_branch(&task),
         );
+        for label in ["Active lease", "Latest close refusal"] {
+            if let Some(value) = details.value(label) {
+                output.push_str(&format!("{label}: {value}\n"));
+            }
+        }
         let source_readback = recorded_source_readback(&task);
         output.push_str(&source_readback);
         let qa_walk_cadence = task.epic_qa_walk_cadence();
@@ -389,17 +565,7 @@ impl CasCore {
         // Structured execution state is the compact machine resume surface.
         // Prose notes remain below for human/audit history, but are not needed
         // to reconstruct the current worker position.
-        if let Some(state) = task_store
-            .get_execution_state(&task.id)
-            .map_err(|error| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!(
-                    "Task {} has unreadable structured execution state: {error}",
-                    task.id
-                )),
-                data: None,
-            })?
-        {
+        if let Some(state) = state {
             let encoded = serde_json::to_string(&state).map_err(|error| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(format!(
@@ -575,7 +741,7 @@ impl CasCore {
         // §2). Best-effort fetch off the async runtime via spawn_blocking;
         // degrades to nothing when not logged in / no team / offline so it
         // never blocks or fails `task show`.
-        if req.read.full || req.read.offset.is_some() || req.read.limit.is_some() {
+        if req.read.full || req.read.offset.is_some() || req.read.limit.is_some() || req.read.tail {
             let cas_root = self.cas_root.clone();
             let comment_task_id = req.id.clone();
             let comments = tokio::task::spawn_blocking(move || {
@@ -902,20 +1068,18 @@ impl CasCore {
             clipping.excerpt(&origin, 40)
         };
         let header = format!(
-            "Task: {} - {}\nOrigin project: {}\nPriority: P{}; Depth: {}; Delivery mode: {}\nTarget: {}\n",
+            "Task: {} - {}\nOrigin project: {}\nPriority: P{}; Depth: {}; Delivery mode: {}\n",
             task.id,
             clipping.excerpt(&task.title, 60),
             origin_summary,
             task.priority.0,
             task.depth,
             task.delivery_mode,
-            clipping.excerpt(&target, 80),
         );
         // Builtin verifier/epic flows consume Type and Demo from bare show.
         // Name full-only sections so callers cannot silently infer absence.
         let summary = format!(
-            "{}Type: {}\nDemo: {}\n{qa_walk_summary}{qa_summary}Omitted from summary (full=true): Design, Deliverables (files/commit/merge), Dependencies/Epic/Subtasks, Outcome/Terminal reason/Superseded by, worktree.\n{}\n{}{}{}{}\nNotes:\n{}",
-            task_read_state(&view, delivery_next_action),
+            "Type: {}\nDemo: {}\n{qa_walk_summary}{qa_summary}Omitted from summary (full=true): Design, Deliverables (files/commit/merge), Dependencies/Epic/Subtasks, Outcome/Terminal reason/Superseded by, worktree.\n{}\n{}{}{}{}\nNotes:\n{}",
             task.task_type,
             clipping.excerpt(&task.demo_statement, 160),
             clipping.excerpt(&header, 400),
@@ -925,14 +1089,17 @@ impl CasCore {
             batch_summary,
             task_show_notes(&task.notes, &task.id, &mut clipping)
         );
-        let mut answer = Self::success(render_task_read(
-            &output,
-            &summary,
-            &task.id,
-            "show",
-            clipping.clipped,
-            &req.read,
-        )?);
+        let mut answer = Self::success(match render_task_page(&output, "show", &req.read)? {
+            Some(page) => page,
+            None => details.render(
+                &task.id,
+                "show",
+                &task_read_state(&view, delivery_next_action),
+                "",
+                clipping.clipped,
+                |_| summary,
+            ),
+        });
         if req.read.full {
             let mut structured = match current_qa {
                 Ok(impact) => serde_json::json!({"text": output, "qa_impact": impact}),

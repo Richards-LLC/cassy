@@ -516,9 +516,6 @@ for notes in identical differing; do
     fi
 done
 
-# cas-163e: the previous release's draft is filled and posted in the checkout,
-# tracked and modified, when the next cut starts. The cut carries it into the
-# release commit instead of refusing, and the merged release fast-forwards clean.
 fixture "$tmp/posted-draft"
 git init --quiet --bare -b main "$tmp/posted-draft-origin.git"
 git -C "$tmp/posted-draft" remote set-url origin "$tmp/posted-draft-origin.git"

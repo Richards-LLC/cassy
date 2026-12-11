@@ -166,7 +166,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
     tasks.sort_by(|a, b| a.id.cmp(&b.id));
     let mut fingerprint: Vec<String> = tasks.iter()
         .map(|task| format!("{} {} {}", task.id, task.status, task.updated_at.to_rfc3339())).collect();
-    let waiting = tasks.iter().map(|task| {
+    let waiting: Vec<String> = tasks.iter().map(|task| {
         let title: String = task.title.chars().take(70).collect();
         let gate = refusals.get(&task.id).map(|refusal| format!(
             "\n  operator action required; code={}; next_action={}",
@@ -192,7 +192,8 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
         .flat_map(|agent| [format!("refs/heads/factory/{}", agent.name), format!("refs/heads/factory/{}-*", agent.name)])
         .collect();
     lanes.extend(["refs/heads/epic/release-train-*", "refs/remotes/origin/epic/release-train-*"].map(String::from));
-    if let Some(repo) = cas_dir.parent().filter(|repo| repo.join(".git").exists())
+    if !waiting.is_empty()
+        && let Some(repo) = cas_dir.parent().filter(|repo| repo.join(".git").exists())
         && let Ok(output) = crate::bounded_process::Command::new("git").arg("-C").arg(repo)
             .args(["for-each-ref", "--format=%(refname) %(objectname)"]).args(&lanes).output()
     {

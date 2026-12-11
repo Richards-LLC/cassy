@@ -93,6 +93,7 @@ release_manifests=(
     crates/cas-mcp/Cargo.toml
 )
 release_packages='cas|cas-types|cas-search|cas-store|cas-core|cas-mcp'
+posted_drafts='docs/release-notes/*-slack.md'
 release_doc_paths=(
     docs/qa/journeys.yaml
     docs/qa/bug-families
@@ -375,6 +376,7 @@ prepare() {
         git add -- .claude/CODEMAP.md
     fi
     git add -- CHANGELOG.md Cargo.lock "${release_manifests[@]}" hub-web/dist
+    git add -u -- "$posted_drafts"
     local file
     while IFS= read -r -d '' file; do
         ! release_file_for_version "$file" "$version" || git add -A -- "$file"
@@ -693,6 +695,10 @@ enter_release_worktree() {
         cp "$invoking_root/$file" "$file"
         carried_files+=("$file")
     done < <(git -C "$invoking_root" ls-files --others --exclude-standard -z -- "${release_doc_paths[@]}")
+    while IFS= read -r -d '' file; do
+        cp "$invoking_root/$file" "$file"
+        carried_files+=("$file")
+    done < <(git -C "$invoking_root" ls-files --modified -z -- "$posted_drafts")
     if [[ -f "$invoking_root/.claude/CODEMAP.md" ]] \
         && ! git -C "$invoking_root" diff --quiet HEAD -- .claude/CODEMAP.md; then
         cp "$invoking_root/.claude/CODEMAP.md" .claude/CODEMAP.md
@@ -740,7 +746,7 @@ if "$print_only"; then
     exit 0
 fi
 
-[[ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude).claude/CODEMAP.md')" ]] \
+[[ -z "$(git status --porcelain --untracked-files=no -- . ':(exclude).claude/CODEMAP.md' ":(exclude)$posted_drafts")" ]] \
     || die "the worktree has uncommitted changes; commit or stash them first"
 
 fetch_base

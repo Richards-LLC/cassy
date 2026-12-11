@@ -29741,6 +29741,9 @@ mod merge_state_gate_tests {
         local.update(&task).unwrap();
         let syncing = crate::store::open_task_store(root).unwrap();
         let task = syncing.get(&task.id).unwrap();
+        let mut unrelated = Task::new("cas-0ba7-unrelated".into(), "Unrelated queued task".into());
+        unrelated.origin_project = Some(project.into());
+        syncing.add(&unrelated).unwrap();
 
         core.park_task_awaiting_merge(
             syncing.as_ref(), &task, &task, &task, "MERGE REQUIRED", "delivery ready",
@@ -29754,8 +29757,14 @@ mod merge_state_gate_tests {
         let mut body = String::new();
         flate2::read::GzDecoder::new(pushes[0].body.as_slice()).read_to_string(&mut body).unwrap();
         let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["tasks"].as_array().unwrap().len(), 1, "an unrelated queued task rode along");
         assert_eq!(body["tasks"][0]["id"], task.id);
         assert_eq!(body["tasks"][0]["status"], "awaiting_merge");
+        let still_queued: Vec<_> = crate::cloud::SyncQueue::open(root).unwrap()
+            .pending_for_team(team, usize::MAX, i32::MAX).unwrap().into_iter()
+            .filter(|item| item.entity_type == crate::cloud::EntityType::Task)
+            .map(|item| item.entity_id).collect();
+        assert_eq!(still_queued, [unrelated.id], "the published row leaves the queue; the other stays");
     }
 
     #[tokio::test]

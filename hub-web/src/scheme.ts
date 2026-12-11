@@ -60,8 +60,10 @@ const switchAtomically = (root: HTMLElement, scheme: Scheme): void => holdTransi
 function repaint(change: () => void, crossfade = false): void {
   const commit = () => holdTransitions(document.documentElement, () => { change(); renderColourway(); renderScheme(); });
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (crossfade && !still && "startViewTransition" in document) (document as Document & { startViewTransition(update: () => void): unknown }).startViewTransition(commit);
-  else commit();
+  if (crossfade && !still && "startViewTransition" in document) {
+    const transition = (document as Document & { startViewTransition(update: () => void): { ready: Promise<void> } }).startViewTransition(commit);
+    transition.ready.catch(() => {});
+  } else commit();
 }
 
 function renderScheme(): Scheme {

@@ -285,7 +285,6 @@ class PolicyTests(unittest.TestCase):
         summary = self.root / 'summary.md'
         result = self.run_body(refuse['run'], {'GITHUB_STEP_SUMMARY': str(summary)})
         self.assertEqual((result.returncode, bool(summary.read_text().strip())), (1, True))
-        # A pull request never routes the heavy slot, fork or not: ci-diff's route steps skip it.
         pr = {'github.event_name': 'pull_request', 'github.ref': 'refs/pull/1/merge', 'github.event.repository.default_branch': 'main',
               'steps.classify-diff.outputs.class': 'rust-touched', 'steps.classify-diff.outputs.journeys-check-needed': 'true'}
         for step_id in ('route', 'tree-dedupe'):

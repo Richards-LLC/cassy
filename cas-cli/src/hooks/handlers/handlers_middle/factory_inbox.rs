@@ -102,6 +102,100 @@ fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, r
 /// turn. Anything beyond this stays unread and surfaces at the next turn — it
 /// is not dropped.
 const SURFACE_LIMIT: usize = 10;
+const ORDINARY_MAIL_CHARS: usize = 800 - "[incoming messages]\n".len();
+
+fn first_body_required(row: &QueuedPrompt) -> bool {
+    let prompt = row.prompt.trim();
+    crate::state_snapshot::blocker(row)
+        || crate::prompt_revalidation::parse_merge_request_envelope(prompt).is_some()
+        || cas_types::parse_verification_dispatch_envelope(prompt).is_some()
+        || cas_types::parse_lifecycle_envelope(prompt).is_some_and(|event| {
+            event.new_status == cas_types::TaskStatus::AwaitingMerge
+        })
+        || matches!(
+            row.kind.as_deref(),
+            Some("premerge_candidate_ready" | "director_ready_to_merge" | "task_awaiting_merge")
+        )
+}
+
+fn preserve_body(row: &QueuedPrompt) -> bool {
+    first_body_required(row)
+        || row.urgent
+        || row.operator.is_some()
+        || matches!(row.origin, Some(cas_store::QueueOrigin::PairedDevice { .. }))
+        || row.prompt.contains("<cas-assignment ")
+        || matches!(
+            row.source.as_str(),
+            crate::ui::factory::daemon::runtime::queue_and_events::SUPERVISOR_STARTUP_SOURCE
+                | crate::supervisor_auto_clear::SOURCE
+        )
+        || crate::state_snapshot::fired_reminder(row)
+}
+
+fn needs_mail_preview(row: &QueuedPrompt) -> bool {
+    !row.attachments.is_empty() || cas_store::hook_surface_cost(&row.prompt) > ORDINARY_MAIL_CHARS
+}
+
+fn compact_mail_body(row: &QueuedPrompt, budget: usize) -> String {
+    use crate::prompt_revalidation::{WorkerActionKind, first_task_id_token};
+
+    let lifecycle = cas_types::parse_lifecycle_envelope(&row.prompt);
+    let worker_action = crate::prompt_revalidation::parse_worker_action_envelope(&row.prompt);
+    let action = lifecycle
+        .as_ref()
+        .and_then(|event| event.transition.as_deref())
+        .or_else(|| worker_action.as_ref().map(|event| match event.kind {
+            WorkerActionKind::Status => "status",
+            WorkerActionKind::Ready => "ready",
+        }))
+        .or(row.kind.as_deref())
+        .unwrap_or("message");
+    let task = lifecycle
+        .as_ref()
+        .map(|event| event.task_id.clone())
+        .or_else(|| worker_action.and_then(|event| event.task_id))
+        .or_else(|| first_task_id_token(&row.prompt))
+        .or_else(|| row.summary.as_deref().and_then(first_task_id_token))
+        .filter(|task| task.len() <= 80);
+    let sha = lifecycle
+        .as_ref()
+        .and_then(|event| event.branch_tip.as_deref())
+        .or_else(|| {
+            row.prompt
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .find(|word| word.len() == 40 && word.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+
+    let mut body = format!("Action: {}", action.chars().take(70).collect::<String>());
+    if let Some(sha) = sha.filter(|sha| sha.len() <= 64) {
+        body.push_str(&format!(" · SHA: {sha}"));
+    }
+    if let Some(artifact) = row.attachments.first().filter(|artifact| artifact.artifact_id.len() <= 80) {
+        match task {
+            Some(task) => body.push_str(&format!(
+                "\nEvidence: artifact action=fetch task_id={task} id={}", artifact.artifact_id
+            )),
+            None => body.push_str(&format!(
+                "\nEvidence: artifact action=show id={}", artifact.artifact_id
+            )),
+        }
+    } else {
+        if let Some(task) = &task {
+            body.push_str(&format!(" · Task: {task}"));
+        }
+        body.push_str(&format!("\nFull message: coordination action=inbox_poll notification_id={}", row.id));
+    }
+    let preview = row.prompt.trim();
+    let room = budget.saturating_sub(body.chars().count() + 2);
+    if room > 0 && !preview.is_empty() {
+        body.push('\n');
+        body.extend(preview.chars().take(room));
+        if preview.chars().count() > room {
+            body.push('…');
+        }
+    }
+    body
+}
 
 /// cas-bf890 (GH #1215 §3): digest notices one turn may fold into its single
 /// digest row. They cost one line, not a body, so the bound is generous;
@@ -561,6 +655,8 @@ fn surface_factory_inbox_with_transport_delivery(
             if remaining == 0 {
                 break;
             }
+            // Keep the full-body admission budget. In particular a Teams
+            // body too long for any hook must stay unread for its full copy.
             let found = match queue.surface_for_recipient_within_budget(
                 alias,
                 session.as_deref(),
@@ -645,6 +741,8 @@ fn surface_factory_inbox_with_transport_delivery(
                 // fired reminder, whose body no wake line carries and no
                 // unnamed inbox_poll would show.
                 if turn_prompt.is_some_and(|prompt| prompt.contains(&crate::state_snapshot::wake_line(&row)))
+                    && !first_body_required(&row)
+                    && !needs_mail_preview(&row)
                     && crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_none()
                     && !crate::state_snapshot::fired_reminder(&row)
                 {
@@ -777,7 +875,10 @@ fn surface_factory_inbox_with_transport_delivery(
     // the first delivery. A repeat of a polled row had its body from that poll.
     let compact = crate::state_snapshot::enabled(input);
     for row in carried.iter().chain(rows.iter().filter(|row| {
-        compact && !polled_unacked.contains(&row.id) && crate::state_snapshot::wake(row).is_some()
+        !preserve_body(row) && (
+            needs_mail_preview(row)
+            || (compact && !polled_unacked.contains(&row.id) && crate::state_snapshot::wake(row).is_some())
+        )
     })) {
         for alias in &aliases {
             if let Err(error) = queue.record_wake_line_only(row.id, alias) {
@@ -1184,24 +1285,42 @@ fn render_rows(
 ) {
     for (index, row) in rows.iter().enumerate() {
         let label = lanes.get(index).copied().unwrap_or(InboxLane::Ordinary).label();
-        if compact && !polled_unacked.contains(&row.id)
+        let preserve = preserve_body(row);
+        let preview = needs_mail_preview(row);
+        if compact && !preserve && !polled_unacked.contains(&row.id)
             && let Some(wake) = crate::state_snapshot::wake(row)
         {
             out.push_str(&wake);
             out.push('\n');
+            if preview {
+                let budget = ORDINARY_MAIL_CHARS - wake.chars().count() - 2;
+                out.push_str(&compact_mail_body(row, budget));
+                out.push('\n');
+            }
             continue;
         }
         let reply_hint = crate::mcp::tools::service::agent_search_system::message::commander_reply_framing(row)
             .unwrap_or_default();
-        out.push_str(&format!(
-            "\n--- {label}from {} (message {}{}) ---\n{}\n{}{}\n",
+        let mut frame = format!(
+            "\n--- {label}from {} (message {}{}) ---\n{}\n{}",
             row.source,
             row.id,
             if row.urgent { ", urgent" } else { "" },
             crate::mcp::tools::service::agent_search_system::message::first_message_provenance(row),
             reply_hint,
-            row.prompt.trim()
-        ));
+        );
+        if !preserve && frame.chars().count() >= cas_store::HOOK_SURFACE_ROW_OVERHEAD_CHARS {
+            frame = format!("\n--- {label}message {} ---\n", row.id);
+        }
+        if !preserve && preview {
+            let budget = ORDINARY_MAIL_CHARS - frame.chars().count() - 1;
+            out.push_str(&frame);
+            out.push_str(&compact_mail_body(row, budget));
+        } else {
+            out.push_str(&frame);
+            out.push_str(row.prompt.trim());
+        }
+        out.push('\n');
     }
 }
 
@@ -1252,6 +1371,57 @@ mod tests {
         assert!(bodies.contains("--- from peer (message 7641) ---"), "{bodies}");
         assert!(bodies.contains("\nstart cas-7a01\n"), "{bodies}");
         assert!(bodies.ends_with("\nfirst line\nsecond line\n"), "{bodies}");
+    }
+
+    #[test]
+    fn ordinary_mail_uses_a_bounded_preview_and_actionable_mail_keeps_its_body() {
+        let dir = TempDir::new().unwrap();
+        let queue = SqlitePromptQueueStore::open(dir.path()).unwrap();
+        queue.init().unwrap();
+        let sha = "0123456789abcdef0123456789abcdef01234567";
+        let proof = "測".repeat(2_000);
+        let body = format!("Review passed for cas-eb51\n{proof}\nSHA: {sha}");
+        let id = queue.enqueue_with_session("peer", "worker-1", &body, "session").unwrap();
+        let drained = queue.surface_for_recipient_within_budget(
+            "worker-1", Some("session"), cas_store::HookDrain::Unseen, 1, cas_store::HOOK_SURFACE_BUDGET_CHARS,
+        ).unwrap();
+        assert_eq!(drained.rows.len(), 1);
+        let preview = render_surfaced(&drained.rows);
+        assert!(preview.chars().count() <= 800);
+        assert!(preview.contains("Review passed"));
+        assert!(preview.contains("cas-eb51") && preview.contains(sha));
+        assert!(preview.contains(&format!("coordination action=inbox_poll notification_id={id}")));
+        let named = queue.poll_named_for_recipient("worker-1", Some("session"), &[id]).unwrap();
+        assert_eq!(named[0].prompt, body);
+
+        let mut attached = drained.rows[0].clone();
+        attached.attachments.push(cas_types::ArtifactRef {
+            artifact_id: "art-12345678".into(),
+            name: "proof.txt".into(),
+            mime: "text/plain".into(),
+            size_bytes: 2048,
+            sha256: "a".repeat(64),
+        });
+        let preview = render_surfaced(&[attached]);
+        assert!(preview.chars().count() <= 800);
+        let fetch = "artifact action=fetch task_id=cas-eb51 id=art-12345678";
+        assert!(preview.contains(fetch));
+
+        let detail = "Details for the recipient. ".repeat(50);
+        let blocker = crate::prompt_revalidation::attach_blocker_envelope(&detail, "peer", Some("cas-eb51"));
+        let merge = format!(
+            "{detail}\n<cas-merge-request>{{\"task_id\":\"cas-eb51\",\"branch_tip\":\"{sha}\",\"target_branch\":\"main\",\"target_branch_tip\":\"{sha}\"}}</cas-merge-request>"
+        );
+        let dispatch = crate::prompt_revalidation::verification_dispatch_envelope(
+            "dispatch-1", "cas-eb51", "supervisor", "2030-01-01T00:00:00Z",
+            "peer", Some(&detail), Some(sha), None,
+        );
+        for (kind, body) in [("worker_status:blocked", blocker), ("ask", merge), ("task_assignment", dispatch)] {
+            let mut mail = row(7642, "peer", &body);
+            mail.kind = Some(kind.into());
+            let rendered = render_block(&[], &[mail], &[], None, true, &[]).unwrap();
+            assert!(rendered.contains(&body), "{kind} must reach the recipient in full");
+        }
     }
 
     /// cas-7f81: the hook surface renders the same operator header the MCP

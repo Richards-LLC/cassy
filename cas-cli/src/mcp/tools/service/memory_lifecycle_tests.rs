@@ -320,6 +320,44 @@ async fn cas_e29c_search_provenance_never_exposes_unknown_birth_as_a_date() {
 }
 
 #[tokio::test]
+async fn search_and_context_budget_default_text_and_allow_expansion() {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let (dir, service, _, _) = service(false);
+    env.set("CAS_ROOT", dir.path());
+    let tasks = service.inner.open_task_store().unwrap();
+    for index in 0..15 {
+        let mut task = cas_types::Task::new(
+            format!("cas-eb51-{index}"),
+            format!("Findable quasar {index} {}", "Detailed evidence ".repeat(80)),
+        );
+        if index < 5 {
+            task.status = cas_types::TaskStatus::InProgress;
+        }
+        tasks.add(&task).unwrap();
+    }
+    let service = &service;
+    let read = |request: Value| async move {
+        let result = service.search(Parameters(serde_json::from_value(request).unwrap()))
+            .await.unwrap();
+        assert_eq!(result.is_error, Some(false));
+        result.content[0].as_text().unwrap().text.clone()
+    };
+    for mut request in [
+        json!({"action":"search", "query":"quasar", "doc_type":"task"}),
+        json!({"action":"context", "limit":10}),
+    ] {
+        let compact = read(request.clone()).await;
+        assert!(compact.chars().count() <= 1_000, "{}", compact.chars().count());
+        assert!(compact.contains("max_tokens="), "{compact}");
+        assert!(compact.find("cas-eb51-").unwrap() < compact.find("Findable quasar").unwrap());
+        request["max_tokens"] = json!(10_000);
+        let expanded = read(request).await;
+        assert!(expanded.chars().count() > 1_000);
+        assert!(!expanded.contains("Repeat this request with max_tokens="));
+    }
+}
+
+#[tokio::test]
 async fn superseding_a_memory_expires_it_and_removes_it_from_session_start() {
     use cas_core::hooks::{
         config::DefaultHooksConfig,

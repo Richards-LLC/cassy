@@ -379,7 +379,10 @@ impl CasCore {
                 }
                 if supervisor_verification_retry_matches(&existing, &candidate, req.duration_ms) {
                     self.record_review_improvements(&task)?;
-                    return Ok(Self::success(format!("Verification {} for task {} (idempotent retry; already closed).", existing.id, req.task_id)));
+                    return Ok(Self::success(format!(
+                        "Verification {} for task {} (idempotent retry; already closed).\nFull evidence: verification action=show id={}",
+                        existing.id, req.task_id, existing.id
+                    )));
                 }
             }
             return Err(McpError {
@@ -987,14 +990,11 @@ impl CasCore {
                     } else {
                         String::new()
                     };
-                    return Ok(Self::success(format!(
-                        "{} Verification {} for task {} - {}: {} (idempotent retry{})",
-                        verification_status_emoji(existing.status),
-                        existing.id,
-                        req.task_id,
-                        task.title,
-                        existing.summary,
-                        retry_note
+                    return Ok(Self::success(verification_receipt(
+                        format!("{} Verification {} for task {} (idempotent retry)",
+                            verification_status_emoji(existing.status), existing.id, req.task_id),
+                        &existing,
+                        &retry_note,
                     )));
                 }
                 // A question is retained as history, not a final verdict. The
@@ -1475,14 +1475,14 @@ impl CasCore {
 
         crate::quality_ledger::verification_recorded(&self.cas_root, &verification);
 
-        let mut result = Self::success(format!(
-            "{} Verification {} for task {} - {}: {}{}",
-            status_emoji,
-            id,
-            req.task_id,
-            truncate_str(&task.title, 120),
-            verification_receipt_summary(&verification),
-            format!("{close_retry}{}", if candidate.is_some() { peer_guidance.map(|guidance| format!("\n{guidance}")).unwrap_or_default() } else { String::new() })
+        let next = match (candidate.is_some(), peer_guidance) {
+            (true, Some(guidance)) => format!("{close_retry}\n{guidance}"),
+            _ => close_retry,
+        };
+        let mut result = Self::success(verification_receipt(
+            format!("{status_emoji} Verification {id} for task {}", req.task_id),
+            &verification,
+            &next,
         ));
         if repeat_review_held {
             result.structured_content = Some(serde_json::json!({
@@ -1617,6 +1617,11 @@ impl CasCore {
             verifications.len()
         );
 
+        let expansion = format!(
+            "More records: verification action=list task_id={} limit={}",
+            req.task_id, verifications.len()
+        );
+        let mut shown = 0;
         for v in verifications.iter().take(limit) {
             let status_icon = verification_status_emoji(v.status);
             let issues_info = if v.issues.is_empty() {
@@ -1628,14 +1633,22 @@ impl CasCore {
                     v.warning_count()
                 )
             };
-            output.push_str(&format!(
+            let row = format!(
                 "{} {} - {}{}\n   {}\n\n",
                 status_icon,
                 v.id,
                 v.status,
                 issues_info,
                 truncate_str(&v.summary, 80)
-            ));
+            );
+            if req.limit.is_none() && output.len() + row.len() + expansion.len() > VERIFICATION_RECEIPT_BYTES {
+                break;
+            }
+            output.push_str(&row);
+            shown += 1;
+        }
+        if req.limit.is_none() && shown < verifications.len() {
+            output.push_str(&expansion);
         }
 
         Ok(Self::success(output))
@@ -1667,14 +1680,11 @@ impl CasCore {
                         v.warning_count()
                     )
                 };
-                Ok(Self::success(format!(
-                    "{} Latest verification for {}:\n\nID: {}\nStatus: {}\nSummary: {}{}",
-                    status_icon,
-                    req.task_id,
-                    v.id,
-                    v.status,
-                    verification_receipt_summary(&v),
-                    issues_info
+                Ok(Self::success(verification_receipt(
+                    format!("{status_icon} Latest verification for {}:\n\nID: {}\nStatus: {}",
+                        req.task_id, v.id, v.status),
+                    &v,
+                    &issues_info,
                 )))
             }
             None => Ok(Self::success(format!(
@@ -1802,17 +1812,28 @@ impl CasCore {
     // ========================================================================
 }
 
-/// Successful receipts link to the full stored record; findings stay complete.
-fn verification_receipt_summary(verification: &Verification) -> String {
-    if verification.status == VerificationStatus::Approved && verification.issues.is_empty() {
-        format!(
-            "{}\nFull evidence: verification action=show id={}",
-            truncate_str(&verification.summary, 240),
-            verification.id
-        )
-    } else {
-        verification.summary.clone()
+const VERIFICATION_RECEIPT_BYTES: usize = 1_000;
+
+/// Only verdict prose is a preview. Continuation text can be a gate
+/// refusal even after an approval, and carries the required next action.
+fn verification_receipt(mut receipt: String, verification: &Verification, next: &str) -> String {
+    const SUMMARY_LABEL: &str = "\nSummary: ";
+    receipt.push_str(&format!("\nFull evidence: verification action=show id={}", verification.id));
+    if !next.trim().is_empty() {
+        receipt.push('\n');
+        receipt.push_str(next.trim());
     }
+    if matches!(verification.status, VerificationStatus::Approved | VerificationStatus::Skipped) {
+        let room = VERIFICATION_RECEIPT_BYTES.saturating_sub(receipt.len() + SUMMARY_LABEL.len());
+        if room >= 4 && !verification.summary.is_empty() {
+            receipt.push_str(SUMMARY_LABEL);
+            receipt.push_str(&truncate_str(&verification.summary, room - 3));
+        }
+    } else {
+        receipt.push_str(SUMMARY_LABEL);
+        receipt.push_str(&verification.summary);
+    }
+    receipt
 }
 
 fn verification_status_emoji(status: VerificationStatus) -> &'static str {
@@ -1899,6 +1920,50 @@ mod lifecycle_friction_tests {
         )
         .unwrap();
         (dir, core, task, dispatch)
+    }
+
+    #[tokio::test]
+    async fn verification_receipts_budget_approvals_and_keep_rejections_complete() {
+        let mut env = TestEnvGuard::temp_home();
+        for status in ["approved", "rejected"] {
+            let (_dir, core, task, dispatch) = fixture(&mut env);
+            let summary = format!("Review starts. {}Next action: inspect the recorded evidence.", "Evidence. ".repeat(180));
+            let mut request = serde_json::json!({
+                "task_id": task.id, "dispatch_id": dispatch.id, "status": status, "summary": summary,
+                "issues": if status == "approved" {
+                    r#"[{"category":"maintenance","problem":"Optional improvement","severity":"warning"}]"#
+                } else { "[]" },
+            });
+            let add = core.cas_verification_add(Parameters(serde_json::from_value(request.clone()).unwrap())).await.unwrap();
+            let latest = core.cas_verification_latest(Parameters(VerificationListRequest {
+                task_id: task.id.clone(), limit: None,
+            })).await.unwrap();
+            let verdict = cas_store::get_verification_for_dispatch(&core.cas_root, &dispatch.id).unwrap().unwrap();
+            let evidence = format!("verification action=show id={}", verdict.id);
+            for response in [add, latest] {
+                let text = &response.content[0].as_text().unwrap().text;
+                assert!(text.find(&evidence).unwrap() < text.find("Review starts.").unwrap());
+                if status == "approved" {
+                    assert!(text.chars().count() <= 1_000, "{}", text.chars().count());
+                } else {
+                    assert!(text.contains(&summary));
+                }
+            }
+            let expanded = core.cas_verification_show(Parameters(VerificationShowRequest { id: verdict.id.clone() })).await.unwrap();
+            assert!(expanded.content[0].as_text().unwrap().text.contains(&summary));
+            if status == "approved" {
+                let held = format!("Merge refused. {}\n[G-155] Retry the exact merge.", "Gate detail. ".repeat(100));
+                let text = verification_receipt(format!("Verification {}", verdict.id), &verdict, &held);
+                assert!(text.contains(&held));
+
+                request["summary"] = serde_json::json!("Conflicting verdict");
+                let refusal = core.cas_verification_add(Parameters(serde_json::from_value(request).unwrap())).await.unwrap_err();
+                assert_eq!(refusal.code, ErrorCode::INVALID_PARAMS);
+                assert_eq!(crate::gates::codes_in(&refusal.message), ["G-155"]);
+                let next_action = format!("task action=request_changes id={} reason=\"<repair>\"", task.id);
+                assert!(refusal.message.contains(&next_action));
+            }
+        }
     }
 
     #[tokio::test]

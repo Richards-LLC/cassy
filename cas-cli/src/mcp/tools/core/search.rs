@@ -3,6 +3,8 @@ use crate::mcp::tools::service::mutation_receipt;
 use chrono::Utc;
 use serde::Serialize;
 
+const SEARCH_RECEIPT_BYTES: usize = 1_000;
+
 #[derive(Debug, Serialize)]
 struct SearchEnvelopeV1 {
     version: u8,
@@ -107,7 +109,7 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<SearchRequest>,
     ) -> Result<CallToolResult, McpError> {
-        self.cas_search_with_provenance(Parameters(req), None, None)
+        self.cas_search_with_provenance(Parameters(req), None, None, None)
             .await
     }
 
@@ -120,6 +122,7 @@ impl CasCore {
         Parameters(req): Parameters<SearchRequest>,
         provenance_version: Option<usize>,
         session_id: Option<String>,
+        max_tokens: Option<usize>,
     ) -> Result<CallToolResult, McpError> {
         use crate::types::ScopeFilter;
 
@@ -233,7 +236,9 @@ impl CasCore {
         let skill_store = self.open_skill_store().ok();
         let code_store = crate::store::open_code_store(&self.cas_root).ok();
 
-        let mut output = format!("Search results for \"{}\":\n\n", req.query);
+        let mut legacy_text = format!("Search results for \"{}\":\n\n", req.query);
+        let mut handles = String::new();
+        let mut previews = String::new();
         let mut count = 0;
         let mut provenance_hits = Vec::new();
 
@@ -615,36 +620,46 @@ impl CasCore {
 
             if matches_filters {
                 count += 1;
-                provenance_hits.push(SearchHitV1 {
-                    rank: count - 1,
-                    id: result.id.clone(),
-                    document_type: result.doc_type.as_str().to_string(),
-                    preview: preview.clone(),
-                    provenance: SearchProvenanceV1 {
-                        source: SearchSourceV1 {
-                            index: "tantivy_unified_v1",
-                            origin: metadata.origin,
+                if include_provenance {
+                    provenance_hits.push(SearchHitV1 {
+                        rank: count - 1,
+                        id: result.id.clone(),
+                        document_type: result.doc_type.as_str().to_string(),
+                        preview,
+                        provenance: SearchProvenanceV1 {
+                            source: SearchSourceV1 {
+                                index: "tantivy_unified_v1",
+                                origin: metadata.origin,
+                            },
+                            scope: metadata.scope,
+                            scores: SearchScoresV1 {
+                                final_score: result.score,
+                                bm25_score: result.bm25_score,
+                                boosted_score: result.boosted_score,
+                            },
+                            rationale: vec![
+                                "current_default_ranking",
+                                "bm25_component",
+                                "provenance_observational_only",
+                            ],
+                            freshness: metadata.freshness,
+                            conflict: metadata.conflict,
+                            signals: metadata.signals,
                         },
-                        scope: metadata.scope,
-                        scores: SearchScoresV1 {
-                            final_score: result.score,
-                            bm25_score: result.bm25_score,
-                            boosted_score: result.boosted_score,
-                        },
-                        rationale: vec![
-                            "current_default_ranking",
-                            "bm25_component",
-                            "provenance_observational_only",
-                        ],
-                        freshness: metadata.freshness,
-                        conflict: metadata.conflict,
-                        signals: metadata.signals,
-                    },
-                });
-                output.push_str(&format!(
-                    "{}. {} (score: {:.2})\n   ID: {}\n\n",
-                    count, preview, result.score, result.id
-                ));
+                    });
+                } else {
+                    if legacy_text.len() <= SEARCH_RECEIPT_BYTES {
+                        legacy_text.push_str(&format!(
+                            "{}. {} (score: {:.2})\n   ID: {}\n\n",
+                            count, preview, result.score, result.id
+                        ));
+                    }
+                    handles.push_str(&format!(
+                        "{}. ID: {} [{}] (score: {:.2})\n",
+                        count, result.id, result.doc_type.as_str(), result.score
+                    ));
+                    previews.push_str(&format!("{count}. {preview}\n"));
+                }
             }
         }
 
@@ -702,6 +717,46 @@ impl CasCore {
             )?));
         }
 
-        Ok(Self::success(format!("{output}Found {count} results")))
+        let total = format!("Found {count} results");
+        // Keep the versionless format when all results already fit.
+        let text = if legacy_text.len() + total.len() <= SEARCH_RECEIPT_BYTES {
+            legacy_text.push_str(&total);
+            legacy_text
+        } else {
+            format!("{total}\n\n{handles}\n{previews}")
+        };
+        Ok(Self::bounded_search_context(Self::success(text), max_tokens))
+    }
+
+    /// Text reads carry the expansion handle before the preview. Structured
+    /// provenance opts in to its full schema at the search entry point.
+    pub(crate) fn bounded_search_context(
+        mut result: CallToolResult,
+        max_tokens: Option<usize>,
+    ) -> CallToolResult {
+        if result.is_error == Some(true) {
+            return result;
+        }
+        let budget = max_tokens.map_or(SEARCH_RECEIPT_BYTES, |tokens| {
+            tokens.max(64).saturating_mul(4)
+        });
+        for content in &mut result.content {
+            if let rmcp::model::ContentBlock::Text(text) = content
+                && text.text.len() > budget
+            {
+                let hint = format!(
+                    "Repeat this request with max_tokens={} for full text.\n\n",
+                    text.text.len().div_ceil(4)
+                );
+                let mut end = budget - hint.len() - '…'.len_utf8();
+                while !text.text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.text.truncate(end);
+                text.text.insert_str(0, &hint);
+                text.text.push('…');
+            }
+        }
+        result
     }
 }

@@ -1256,7 +1256,7 @@ fn cas_1f0c_a_body_too_long_for_any_hook_reaches_the_agent_once_in_full() {
 }
 
 /// cas-1f0c review item 1: the turn-start block spends a budget that keeps
-/// it under Claude Code's hook cap. A row that does not fit stays unread
+/// it under Claude Code's hook cap. A blocker that does not fit stays unread
 /// (no `hook_surfaced` receipt), the block names it, and the next tool call
 /// shows it in full.
 #[test]
@@ -1267,7 +1267,10 @@ fn cas_1f0c_turn_start_receipts_only_the_rows_it_renders_in_full() {
     let store = store_at_root(&cas_root);
     let mut worker = ClaudeTeamsWorkerDouble::new(&cas_root);
     let bodies: Vec<String> = (1..=3)
-        .map(|n| format!("Row {n} of the backlog: {}", "y".repeat(2_000)))
+        .map(|n| crate::prompt_revalidation::attach_blocker_envelope(
+            &format!("Blocker {n} of the backlog: {}", "y".repeat(1_800)),
+            "supervisor", Some("cas-1f0c"),
+        ))
         .collect();
     let ids: Vec<i64> = bodies
         .iter()

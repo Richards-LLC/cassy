@@ -503,18 +503,18 @@ fn surface_result(root: &Path, input: &HookInput) -> anyhow::Result<Option<Strin
     Ok(Some(snapshot.stamped_text()))
 }
 
-fn blocker(row: &cas_store::QueuedPrompt) -> bool {
+pub(crate) fn blocker(row: &cas_store::QueuedPrompt) -> bool {
     matches!(
         row.kind.as_deref(),
         Some(
-            "blocker" | "notice:blocker" | "worker_status:blocked" | "lifecycle_relay:task_blocked"
+            "blocker" | "notice:blocker" | "peer_message:blocker" | "worker_status:blocked" | "lifecycle_relay:task_blocked"
         )
     ) || crate::prompt_revalidation::parse_blocker_envelope(&row.prompt).is_some()
         || row
             .prompt
             .starts_with("<cas-supervisor-notice kind=\"blocker\"")
         || cas_types::parse_lifecycle_envelope(&row.prompt)
-            .is_some_and(|event| event.transition.as_deref() == Some("task_blocked"))
+            .is_some_and(|event| event.new_status == cas_types::TaskStatus::Blocked)
         || crate::cloud::peer_mailbox::parse_envelope(&row.prompt).is_some_and(|peer| {
             peer.kind == Some(crate::cloud::peer_mailbox::PeerMessageKind::Blocker)
         })

@@ -654,7 +654,11 @@ recover_prepared_inputs() {
         git show "$tip:.claude/CODEMAP.md" >.claude/CODEMAP.md
     fi
     while IFS= read -r -d '' file; do
-        git show "$tip:$file" >"$file"
+        if git diff --quiet "$base" "$main_sha" -- "$file"; then
+            git show "$tip:$file" >"$file"
+        else
+            say "main changed $file since the cut; keeping main's copy"
+        fi
     done < <(git diff --no-renames --name-only -z --diff-filter=M "$base" "$tip" -- "$posted_drafts")
     if [[ -z "$notes_file" ]]; then
         mapfile -t drafts < <(git diff --no-renames --name-only --diff-filter=A "$base" "$tip" -- 'docs/release-notes/*-v*-slack.md')

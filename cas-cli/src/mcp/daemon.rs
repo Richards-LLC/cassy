@@ -1170,7 +1170,6 @@ impl EmbeddedDaemon {
         let mut relevance_sampling_interval = tokio::time::interval(Duration::from_secs(
             self.config.relevance_sampling_interval_secs.max(1),
         ));
-        let mut heartbeat_interval = tokio::time::interval(Duration::from_secs(30)); // Agent heartbeat every 30s
         let mut code_index_interval =
             tokio::time::interval(Duration::from_secs(self.config.code_index_interval_secs));
         // Structural git-history index (EPIC cas-6212 / cas-7a21, spec §4.3).
@@ -1206,7 +1205,6 @@ impl EmbeddedDaemon {
         cloud_sync_interval.tick().await;
         maintenance_interval.tick().await;
         relevance_sampling_interval.tick().await;
-        heartbeat_interval.tick().await;
         code_index_interval.tick().await;
         history_index_interval.tick().await;
         history_docs_interval.tick().await;
@@ -1241,6 +1239,11 @@ impl EmbeddedDaemon {
                 self.kick_cloud_presence(agent.id).await;
             }
         }
+
+        // Liveness starts before any network work. A replacement backend must
+        // heartbeat even while its first sync or a maintenance cycle is pending.
+        let mut heartbeat_worker = tokio::task::JoinSet::new();
+        heartbeat_worker.spawn(Arc::clone(&self).run_heartbeat_worker(shutdown_rx.clone()));
 
         // Initial cloud sync: push any stale items from previous sessions, then pull
         if self.fresh_cloud_syncer().is_some() {
@@ -1336,36 +1339,6 @@ impl EmbeddedDaemon {
                                 ));
                             }
                         }
-                    }
-                }
-
-                // Agent heartbeat - keep agent alive
-                _ = heartbeat_interval.tick() => {
-                    // Binary epoch first, and deliberately NOT inside
-                    // `send_agent_heartbeat` (EPIC cas-6212 / cas-8d2a, spec §9):
-                    // that function returns early whenever the harness client
-                    // behind the agent is gone, and a daemon whose client died
-                    // is exactly the survivor still serving a superseded binary
-                    // — the one whose liveness tail defines the MIXED window.
-                    // Losing its stamp would silently shrink MIXED and let
-                    // both-binaries data read as post-fix.
-                    self.touch_binary_epoch();
-                    self.send_agent_heartbeat().await;
-                    let root = self.config.cas_root.clone();
-                    tokio::task::spawn_blocking(move || {
-                        crate::mcp::tools::service::close_continuation::recover(&root);
-                    });
-                    // cas-1163: workers' automatic database branches are made here,
-                    // by the one process that holds the Neon credential.
-                    let root = self.config.cas_root.clone();
-                    tokio::spawn(async move { crate::db_branch::fulfil_pending(&root).await });
-                    #[cfg(not(test))]
-                    {
-                        let root = self.config.cas_root.clone();
-                        let idle = self.activity.is_idle();
-                        tokio::task::spawn_blocking(move || {
-                            crate::artifacts::retention::host::automatic(&root, idle);
-                        });
                     }
                 }
 
@@ -1494,6 +1467,8 @@ impl EmbeddedDaemon {
                 }
             }
         }
+
+        drop(heartbeat_worker);
 
         // cas-2c75: the worker sees the shutdown on its watch channel. Let an
         // in-flight sync finish so its store lease is free for the final sync;
@@ -2500,7 +2475,9 @@ impl EmbeddedDaemon {
 
                 // cas-5f28: keep this agent's Cassy Cloud task claims alive
                 // while it works; once it stops, they run out on their own.
-                if succeeded && !terminal && self.cloud_coordinator.read().await.is_some() {
+                // Claims and crown use the current login independently of the
+                // coordinator cached for agent presence.
+                if succeeded && !terminal && self.current_cloud_login().is_some() {
                     let cas_root = self.config.cas_root.clone();
                     let agent = id.clone();
                     drop(tokio::task::spawn_blocking(move || {
@@ -2534,6 +2511,40 @@ impl EmbeddedDaemon {
         // Exactly one pass per tick, also when no live identity is owned.
         let presence_id = self.agent_id.read().await.clone().unwrap_or_default();
         self.kick_cloud_presence(presence_id).await;
+    }
+
+    async fn run_heartbeat_worker(self: Arc<Self>, mut shutdown: tokio::sync::watch::Receiver<bool>) {
+        let period = Duration::from_secs(30);
+        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => break,
+                _ = interval.tick() => {
+                    if self.shutdown.load(Ordering::SeqCst) { break; }
+                    // Keep stamping the binary epoch even after the harness dies.
+                    // A surviving daemon still defines the mixed-binary window.
+                    self.touch_binary_epoch();
+                    self.send_agent_heartbeat().await;
+                    let root = self.config.cas_root.clone();
+                    tokio::task::spawn_blocking(move || {
+                        crate::mcp::tools::service::close_continuation::recover(&root);
+                    });
+                    // cas-1163: this process holds the credential to fulfill workers' requests.
+                    let root = self.config.cas_root.clone();
+                    tokio::spawn(async move { crate::db_branch::fulfil_pending(&root).await });
+                    #[cfg(not(test))]
+                    {
+                        let root = self.config.cas_root.clone();
+                        let idle = self.activity.is_idle();
+                        tokio::task::spawn_blocking(move || {
+                            crate::artifacts::retention::host::automatic(&root, idle);
+                        });
+                    }
+                }
+            }
+        }
     }
 
     /// Entity sync has its own scheduler: indexing, maintenance and telemetry

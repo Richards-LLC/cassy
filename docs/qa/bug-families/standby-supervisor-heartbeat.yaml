@@ -1,0 +1,8 @@
+title: A replacement MCP backend keeps the supervisor live
+statement: >-
+  After the front activates a standby backend, the supervisor's heartbeat and
+  Cloud crown renewal continue through slow startup sync and maintenance,
+  even when the supervisor makes no MCP tool calls.
+tasks: [cas-1045]
+journeys: [FACTORY-SUPERVISE, HUB-J28]
+invariants: []

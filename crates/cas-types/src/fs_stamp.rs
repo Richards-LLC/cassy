@@ -1,9 +1,3 @@
-//! Change stamps that let polling loops skip work while nothing changed.
-//!
-//! Long-lived processes (hub, factory daemon) read `config.toml`, session
-//! records and logs many times a second through unrelated callers. One read
-//! per file version is enough.
-
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
@@ -54,13 +48,10 @@ pub fn listed(dir: &Path, keep: fn(&Path) -> bool) -> std::io::Result<Vec<PathBu
     Ok(paths)
 }
 
-/// The file's text, reread whenever its stamp changes or is not settled.
 pub fn read_cached_text(path: &Path) -> std::io::Result<Arc<str>> {
     cached(path, u64::MAX, || std::fs::read_to_string(path))
 }
 
-/// The whole lines in the last `limit` bytes of the file, reread whenever its
-/// stamp changes or is not settled.
 pub fn read_cached_tail_lines(path: &Path, limit: u64) -> std::io::Result<Arc<str>> {
     cached(path, limit, || {
         let mut file = std::fs::File::open(path)?;
@@ -87,8 +78,6 @@ fn cached(path: &Path, limit: u64, load: impl FnOnce() -> std::io::Result<String
     {
         return Ok(text.clone());
     }
-    // Read without the lock: a stalled file (a FIFO, a hung mount) must not
-    // block every other caller's read.
     let text: Arc<str> = load()?.into();
     let mut cache = lock();
     let cache = cache.get_or_insert_default();

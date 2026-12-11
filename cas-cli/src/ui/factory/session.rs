@@ -378,7 +378,6 @@ impl SessionManager {
 
         for path in paths {
             if let Ok(metadata) = self.load_metadata(&path) {
-                // Check if daemon is still running
                 let is_running = daemon_identity_is_live(&metadata);
                 let socket_exists = Path::new(&metadata.socket_path).exists();
 

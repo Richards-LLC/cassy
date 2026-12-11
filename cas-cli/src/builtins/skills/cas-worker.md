@@ -9,54 +9,31 @@ metadata:
 
 Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity.
 
-The launch contract carries the lifecycle. Green lane CI on the exact tip plus named tests is the proof; missing local receipts and upkeep warn at park.
+Follow the launch contract for startup. Work on one assigned task at a time. Start it before editing and honor the brief's scope, non-goals and layer boundaries. Backlog visibility grants no assignment.
 
-## Lifecycle
+## Phase index
 
-1. `task action=start` before editing; success accepts the assignment.
-   QA-pass tasks follow cas-qa-craft; `verification action=qa_record` closes them.
-2. Only when task start's close checks list a Ledger or `Adversarial probe` line,
-   scaffold proof with `cas qa ledger init --task <id>` and validate with
-   `cas qa ledger check <path> --task <id>`. Follow [close-gate.md](references/close-gate.md) and
-   [verify-before-claim](../verify-before-claim/SKILL.md), then close with
-   `task action=close reason="PASS <sha>: <proof>"`.
-3. A park reads `PARKED … awaiting merge verdict; nothing more to do`; the
-   verdict wakes you once. VERIFICATION REQUIRED and MERGE REQUIRED refusals
-   follow [recovery.md](references/recovery.md).
+Read the relevant section when you reach its phase. For a reference unavailable on disk, use `skill action=show id=cas-worker/references/<file>` or the linked skill's ID and resource path.
 
-One event gets one message. A close is the lifecycle report, so send no
-post-close summary; after a merge request, wait for the supervisor's response.
-
-- Never self-dispatch: `ready` and `available` are backlog visibility, not authorization.
-- One task at a time. Scope is frozen. Honor non-goals and layer boundaries; cite the plan section and its metric receipt at close when the brief links one.
-- Worker peer lane: local collision warnings within the same factory session; remote same-epic contracts
-  ([rules](references/details.md#worker-peer-lane)); Cassy sends a copy to the supervisor.
-- The supervisor writes release notes; workers never draft them.
-- `kind=status` requests an action wake; FYIs use `kind=receipt` or `wake=false`.
-- Never block the pane: run long commands in the background with a log.
-- Wait on CI with one `ci_completed` reminder (`coordination action=remind remind_event=ci_completed cross_session=true remind_message="CI done" remind_filter='{"sha":"<40-hex sha>"}'`), then end the turn; never loop `gh run list/view/watch`, which spends the shared GitHub quota.
-- Checkpoint: `kind=respawn` queues your recycle with the same recipe and task bindings
-  ([Interrupted assignment or checkout](references/recovery.md#interrupted-assignment-or-checkout)).
-
-## Phase references
-
-| Phase or trigger | Read before acting |
+| When | Read |
 | --- | --- |
-| Test design/review | [Fewest tests](../cas-writing-tests/SKILL.md#fewest-tests) |
-| Before checks/tests | [discipline.md](references/discipline.md) |
-| Browser changes/journeys | [Browser checks](references/discipline.md#browser-checks) |
-| Delivery (pre-park comment pass, subtract check, same-surface proof) | [close-gate.md](references/close-gate.md); [Batch QA](references/details.md#batch-qa) when `qa.mode=batch` |
-| Capacity refusal (not a blocker) | [Capacity waits](references/discipline.md#capacity-waits) |
-| Review or other blocker | [Blockers and review waits](references/recovery.md#blockers-and-review-waits), before blocking the task or notifying the supervisor |
-| Queued, reused or returned branch | [recovery](references/recovery.md#queued-successor-and-branch-reuse); checkpoint before an allowed `git rebase <target>`; a checkpoint push alone is not a park |
-| Detach or checkpoint | [reminders.md](../cas-supervisor/references/reminders.md) |
-| Human-facing output | [DESIGN.md first](../design-spec/references/design-md-first.md) |
-| Evidence, sync or resume | [details.md](references/details.md) |
-| Bug filing | [Routing](references/details.md#credentials-and-routing): Cassy defects go to `issues.components.cassy`, others to `issues.repo`, `issues.components.violet` or `issues.components.cloud` |
+| Design tests or prepare checks | [Fewest tests](../cas-writing-tests/SKILL.md#fewest-tests) and [worker discipline](references/discipline.md) |
+| Diagnose a bug | [cas-diagnosing-bugs](../cas-diagnosing-bugs/SKILL.md) |
+| Check browser changes | [Browser checks](references/discipline.md#browser-checks) |
+| Handle an admission refusal or wait for a run | [Run and wait](references/discipline.md#run-and-wait) |
+| Prepare evidence, commit, push or park | [Close gate](references/close-gate.md) and [verify-before-claim](../verify-before-claim/SKILL.md). For batch QA, see [Batch QA](references/details.md#batch-qa). |
+| Run an assigned QA pass | [cas-qa-craft](../cas-qa-craft/SKILL.md). Close with `verification action=qa_record`. |
+| Resolve a close refusal or report a blocker | [Recovery](references/recovery.md), including [Blockers and review waits](references/recovery.md#blockers-and-review-waits) |
+| Reuse, rebase or recover a checkout | [Queued successor and branch reuse](references/recovery.md#queued-successor-and-branch-reuse). For conflicts, use [cas-resolving-merge-conflicts](../cas-resolving-merge-conflicts/SKILL.md). |
+| Reach 80% context or receive a compaction warning | [Checkpoint](references/recovery.md#checkpoint) |
+| Produce human-facing output | [DESIGN.md first](../design-spec/references/design-md-first.md) |
+| Read evidence, coordinate with peers or file a defect | [Worker details](references/details.md) |
+
+The close result is the lifecycle report. A `PARKED` delivery waits for the merge verdict. Send no post-close summary and never close it again. Use `merge_request=true` only for `local_merge`. The supervisor writes release notes.
 
 ## Return contract
 
-Status and blocker messages use this block; fix close refusals silently:
+Use this block for status, blockers and checkpoints. Include the SHA, measured evidence and any uncertainty. Keep additional detail in task notes.
 
 ```text
 status: <in_progress|blocked|partial>
@@ -67,5 +44,4 @@ blocker: <cause or none>
 need: <what the supervisor must do, one line, or none>
 ```
 
-Coordination uses the literal string `supervisor` and both `summary` and `message`.
-The send result says whether it woke the recipient.
+Use `target=supervisor` and both `summary` and `message`. Directed messages wake the recipient. Use `kind=status` for action, and `kind=receipt` or `wake=false` for FYIs. The send result says whether it woke.

@@ -16,6 +16,25 @@ tests to them. Record non-Rust exit status and actual test count; zero tests
 are not a pass. Report a subset by what it ran (`412 tests, 38 files`), never as
 "the full suite".
 
+## Run and wait
+
+Background commands expected to take more than two minutes and keep their log.
+Use the background completion notice, or a single delayed reminder if the
+command has no completion notice. A capacity queue stays InProgress. If
+admission refuses a foreground run and prints a background command, run that
+command once and wait for its result. Escalate only a capacity issue that needs
+supervisor action.
+
+When waiting on CI, register one cross-session `ci_completed` reminder for the
+exact pushed SHA and end the turn. Use the
+[reminder decision table](../../cas-supervisor/references/reminders.md#decision-table)
+for other waits. Never use `gh run watch` or a CI polling loop.
+
+## Browser checks
+
+Use [cas-playwright-tests](../../cas-playwright-tests/SKILL.md) for named specs and
+follow the project's instructions for touched files and journeys.
+
 ## Check the committed change before parking
 
 Address fixture contract hints when running changed tests. Follow [the real
@@ -32,7 +51,7 @@ in the close reason.
 Read the diff and trace callers, struct literals and match arms across
 consumers. Before the push, cut the tests you added to the
 [fewest that fail without the change](../../cas-writing-tests/SKILL.md#fewest-tests).
-After a CI failure, rerun only the failing spec.
+After a CI failure, rerun only the failing test or spec.
 
 ## Clean-CI environment
 

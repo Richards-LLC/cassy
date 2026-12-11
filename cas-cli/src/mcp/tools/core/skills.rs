@@ -813,6 +813,32 @@ fn caller_checkout(cas_root: &std::path::Path) -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn omitted_role_skill_can_be_discovered_and_loaded_cas_1a8cc() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let core = CasCore::with_daemon(root, None, None);
+        let skill = "cas-technical-drawing";
+        for harness in ["claude", "codex", "grok", "agy"] {
+            env.set("CAS_FACTORY_WORKER_CLI", harness);
+            let _cwd = env.enter_dir(temp.path());
+            let request = LimitRequest {
+                limit: None,
+                scope: "all".into(),
+                sort: None,
+                sort_order: None,
+                team_id: None,
+            };
+            let listed = core.cas_skill_list_all(Parameters(request)).await.unwrap();
+            assert!(serde_json::to_string(&listed).unwrap().contains(skill), "{harness}");
+            let shown = core.cas_skill_show(Parameters(IdRequest { id: skill.into() })).await.unwrap();
+            let shown = serde_json::to_string(&shown).unwrap();
+            assert!(shown.contains("Source: shipped with Cassy"), "{harness}: {shown}");
+            assert!(shown.contains("Resources (action=show id=<path>)"), "{harness}: {shown}");
+        }
+    }
+
     /// GH #1702: a worker edited `.claude/skills/<name>/SKILL.md` in its
     /// worktree, and `skill action=show` returned the main checkout's body.
     #[tokio::test]

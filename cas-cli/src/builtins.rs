@@ -3056,6 +3056,7 @@ fn project_opencode_content(content: &str) -> String {
 
 static OPENCODE_BUILTIN_AGENTS: OnceLock<Vec<BuiltinFile>> = OnceLock::new();
 static OPENCODE_BUILTIN_SKILLS: OnceLock<Vec<BuiltinFile>> = OnceLock::new();
+static AGY_BUILTIN_SKILLS: OnceLock<Vec<BuiltinFile>> = OnceLock::new();
 
 fn opencode_builtin_agents() -> &'static [BuiltinFile] {
     OPENCODE_BUILTIN_AGENTS
@@ -3067,6 +3068,38 @@ fn opencode_builtin_skills() -> &'static [BuiltinFile] {
     OPENCODE_BUILTIN_SKILLS
         .get_or_init(|| project_opencode_catalog(BUILTIN_SKILLS))
         .as_slice()
+}
+
+// Antigravity reads the same installed catalog for both factory roles. Keep
+// both entry points visible and leave the other skills available by slash
+// command. Project metadata takes precedence over a same-named global copy.
+fn agy_builtin_skills() -> &'static [BuiltinFile] {
+    AGY_BUILTIN_SKILLS.get_or_init(|| {
+        GROK_BUILTIN_SKILLS.iter().copied().map(|mut file| {
+            let Some(name) = skill_entrypoint_id(file.path) else {
+                return file;
+            };
+            if cas_pty::WORKER_ROLE_SKILLS.contains(&name)
+                || matches!(name, "cas-supervisor" | "cas-supervisor-checklist")
+            {
+                return file;
+            }
+            let Some(rest) = file.content.strip_prefix("---\n") else {
+                return file;
+            };
+            let Some((header, body)) = rest.split_once("\n---") else {
+                return file;
+            };
+            let header: Vec<_> = header.lines()
+                .filter(|line| !line.starts_with("disable-model-invocation:"))
+                .collect();
+            file.content = format!(
+                "---\ndisable-model-invocation: true\n{}\n---{body}",
+                header.join("\n"),
+            ).leak();
+            file
+        }).collect()
+    })
 }
 
 /// A factory-critical capability that every harness must resolve from its own
@@ -3417,8 +3450,7 @@ pub fn skill_catalog_for_harness(harness: SupervisorCli) -> &'static [BuiltinFil
         SupervisorCli::Codex => CODEX_BUILTIN_SKILLS,
         SupervisorCli::Grok => GROK_BUILTIN_SKILLS,
         SupervisorCli::OpenCode => opencode_builtin_skills(),
-        // The Grok catalog is prefix-neutral; agy reads it from `.agents/skills`.
-        SupervisorCli::Agy => GROK_BUILTIN_SKILLS,
+        SupervisorCli::Agy => agy_builtin_skills(),
     }
 }
 
@@ -3449,7 +3481,7 @@ pub fn builtin_skill_index(harness: SupervisorCli) -> Vec<(&'static str, &'stati
     let mut index: Vec<_> = skill_catalog_for_harness(harness)
         .iter()
         .filter_map(|file| {
-            let name = file.path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")?;
+            let name = skill_entrypoint_id(file.path)?;
             let description = file
                 .content
                 .lines()
@@ -3460,6 +3492,10 @@ pub fn builtin_skill_index(harness: SupervisorCli) -> Vec<(&'static str, &'stati
         .collect();
     index.sort_unstable();
     index
+}
+
+fn skill_entrypoint_id(path: &str) -> Option<&str> {
+    path.strip_prefix("skills/")?.strip_suffix("/SKILL.md")
 }
 
 /// The agent catalog for a harness (cas-cc8c parity helpers).
@@ -4397,9 +4433,8 @@ pub fn sync_all_builtins_for_harness(
         // OpenCode receives this catalog through OPENCODE_CONFIG_CONTENT; no
         // user-level skill tree is written by the sync command.
         SupervisorCli::OpenCode => Ok(SyncResult::default()),
-        // agy's global customization root is `~/.gemini/config`; skills are
-        // the Grok catalog (prefix-neutral), with no agent files.
-        SupervisorCli::Agy => sync_all_builtins_inner(target_dir, NO_AGENTS, GROK_BUILTIN_SKILLS),
+        // agy's global customization root is `~/.gemini/config`.
+        SupervisorCli::Agy => sync_all_builtins_inner(target_dir, NO_AGENTS, agy_builtin_skills()),
     }
 }
 
@@ -4454,7 +4489,7 @@ pub(crate) fn sync_all_builtins_for_project_excluding(
         }
         // agy reads project skills from `.agents/skills`.
         SupervisorCli::Agy => {
-            let skills = filtered_project_skills(harness, GROK_BUILTIN_SKILLS, project_root);
+            let skills = filtered_project_skills(harness, agy_builtin_skills(), project_root);
             sync_project_catalog(harness, &project_root.join(".agents"), NO_AGENTS, &skills, None, excluded)
         }
     }
@@ -5237,7 +5272,7 @@ pub fn install_parity_for_harness(harness: SupervisorCli, target_dir: &Path) -> 
         }
         SupervisorCli::Grok => install_parity(target_dir, GROK_BUILTIN_AGENTS, GROK_BUILTIN_SKILLS),
         SupervisorCli::OpenCode => InstallParity::default(),
-        SupervisorCli::Agy => install_parity(target_dir, NO_AGENTS, GROK_BUILTIN_SKILLS),
+        SupervisorCli::Agy => install_parity(target_dir, NO_AGENTS, agy_builtin_skills()),
     }
 }
 
@@ -5421,7 +5456,7 @@ pub fn preview_all_builtins_for_harness(
         // OpenCode has no user-level skill tree to preview; its process-local
         // projection is rendered at launch.
         SupervisorCli::OpenCode => Ok(Vec::new()),
-        SupervisorCli::Agy => preview_catalog_changes(NO_AGENTS, GROK_BUILTIN_SKILLS, target_dir),
+        SupervisorCli::Agy => preview_catalog_changes(NO_AGENTS, agy_builtin_skills(), target_dir),
     }
 }
 
@@ -5476,7 +5511,7 @@ pub fn preview_all_builtins_for_project(
         ),
         SupervisorCli::Agy => (
             NO_AGENTS,
-            filtered_project_skills(harness, GROK_BUILTIN_SKILLS, project_root),
+            filtered_project_skills(harness, agy_builtin_skills(), project_root),
         ),
     };
     let mut changes = Vec::new();
@@ -6025,26 +6060,34 @@ This is the body content."#;
 
     #[test]
     fn test_worker_guidance_under_session_start_budget() {
-        use crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES;
+        for guide in [WORKER_GUIDE, &worker_guidance()] {
+            let chars = guide.chars().count();
+            assert!(chars <= 4_000, "worker phase index is {chars} characters");
+        }
+    }
 
-        let guide = worker_guidance();
-        let headroom = SESSION_START_BUDGET_BYTES.saturating_sub(guide.len());
-        assert!(
-            guide.len() <= 8_000,
-            "worker_guidance is {} bytes — over the 8,000B component cap",
-            guide.len()
-        );
-        assert!(
-            guide.len() <= 6_000,
-            "worker guidance needs 2,000B of room under its 8,000B component cap: {}B",
-            guide.len()
-        );
-        assert!(
-            headroom >= 1_024,
-            "worker_guidance is {} bytes — only {headroom}B remains below the \
-             {SESSION_START_BUDGET_BYTES}B SessionStart budget",
-            guide.len()
-        );
+    #[test]
+    fn projected_role_catalog_fits_budget_cas_1a8cc() {
+        for harness in [SupervisorCli::Claude, SupervisorCli::Codex, SupervisorCli::Grok, SupervisorCli::Agy] {
+            let catalog = builtin_skill_index(harness);
+            let visible: Vec<_> = catalog.iter().filter(|(name, _)| {
+                if harness == SupervisorCli::Agy {
+                    let file = builtin_skill_file(harness, name).unwrap();
+                    return !file.content.lines().take_while(|line| !line.is_empty())
+                        .any(|line| line == "disable-model-invocation: true");
+                }
+                cas_pty::WORKER_ROLE_SKILLS.contains(name)
+            }).collect();
+            for name in ["cas-worker", "cas-task-tracking", "cas-qa-craft", "cas-writing-tests", "cas-playwright-tests"] {
+                assert!(visible.iter().any(|(listed, _)| *listed == name), "{harness:?}: {name}");
+            }
+            assert!(catalog.iter().any(|(name, _)| *name == "cas-technical-drawing"));
+            assert!(!visible.iter().any(|(name, _)| *name == "cas-technical-drawing"));
+            let chars: usize = visible.iter()
+                .map(|(name, description)| format!("- {name}: {description}\n").chars().count())
+                .sum();
+            assert!(chars <= 2_500, "{harness:?}: role inventory is {chars} characters");
+        }
     }
 
     #[test]
@@ -7938,13 +7981,20 @@ This is the body content."#;
             ("codex", CODEX_BUILTIN_SKILLS),
             ("grok", GROK_BUILTIN_SKILLS),
         ] {
-            let installed: HashSet<&str> = catalog.iter().map(|b| b.path).collect();
+            let installed: HashMap<_, _> = catalog.iter().map(|b| (b.path, b.content)).collect();
             for builtin in catalog.iter().filter(|b| b.path.ends_with(".md")) {
                 let base = builtin.path.rsplit_once('/').map_or("", |(dir, _)| dir);
                 for (index, _) in builtin.content.match_indices("](") {
                     let rest = &builtin.content[index + 2..];
                     let Some(end) = rest.find(')') else { continue };
-                    let target = rest[..end].split('#').next().unwrap_or_default();
+                    let (target, anchor) = rest[..end].split_once('#').unwrap_or((&rest[..end], ""));
+                    let worker_link = builtin.path.starts_with("skills/cas-worker/");
+                    if target.is_empty() && worker_link && !anchor.is_empty() {
+                        if !heading_exists(builtin.content, anchor) {
+                            broken.push(format!("{label} {}: #{anchor}", builtin.path));
+                        }
+                        continue;
+                    }
                     if target.is_empty()
                         || target.contains(char::is_whitespace)
                         || target.contains("://")
@@ -7963,14 +8013,28 @@ This is the body content."#;
                     }
                     checked += 1;
                     let resolved = normalize(&format!("{base}/{target}"));
-                    if !resolved.as_deref().is_some_and(|path| installed.contains(path)) {
-                        broken.push(format!("{label} {}: {target}", builtin.path));
+                    let linked = resolved.as_deref().and_then(|path| installed.get(path));
+                    if !linked.is_some_and(|content| !worker_link || anchor.is_empty() || heading_exists(content, anchor)) {
+                        broken.push(format!("{label} {}: {}", builtin.path, &rest[..end]));
                     }
                 }
             }
         }
         assert!(checked >= 100, "link scan looks broken: only {checked} links checked");
         assert!(broken.is_empty(), "links broken in the installed layout:\n{}", broken.join("\n"));
+
+        fn heading_exists(content: &str, anchor: &str) -> bool {
+            content.lines().filter(|line| line.starts_with('#')).any(|line| {
+                let slug: String = line.trim_start_matches('#').trim().to_lowercase()
+                    .chars().filter_map(|ch| match ch {
+                        ' ' => Some('-'),
+                        '-' | '_' => Some(ch),
+                        ch if ch.is_alphanumeric() => Some(ch),
+                        _ => None,
+                    }).collect();
+                slug == anchor
+            })
+        }
     }
 
     /// Acceptance: after sync the doctor reports install parity, and it

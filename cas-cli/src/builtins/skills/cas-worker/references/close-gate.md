@@ -56,6 +56,12 @@ Record evidence for each changed surface:
 
 ## Close
 
-Close with `PASS <sha>` or `ISSUES <sha>` plus known non-blocking defects,
-criterion evidence, the plan section and its metric receipt when the brief links one,
-and safety facts. A missed plan metric is never non-blocking.
+When start lists a Ledger or `Adversarial probe` close check, scaffold with
+`cas qa ledger init --task <id>` and validate with `cas qa ledger check <path> --task <id>`.
+Green lane CI on the exact tip plus named tests is the proof. Missing local
+receipts and upkeep warn at park.
+
+Use `task action=close` with `reason="PASS <sha>: <proof>"` or `ISSUES <sha>`.
+Name criterion evidence, known non-blocking defects and safety facts. Cite the
+plan section and metric receipt when the brief links one. A missed plan metric
+blocks delivery.

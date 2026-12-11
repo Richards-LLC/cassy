@@ -214,6 +214,38 @@ describe("supervisor markdown subset", () => {
     expect(plainTextMarkdown("# **Ready**\n\n- one\n- `cargo check`\n\n[receipt](https://example.com)"))
       .toBe("Ready one cargo check receipt");
     expect(plainTextMarkdown("[unsafe](javascript:alert(1))")).toBe("[unsafe](javascript:alert(1))");
+    expect(plainTextMarkdown("See [state.json](file:///home/user/.cas/footprint/state.json) [report](<file://localhost/repo/Report%20draft.md#L10>) [unsafe](data:text/html,x)")).toBe("See state.json report [unsafe](data:text/html,x)");
+  });
+
+  it("renders local code link labels and keeps invalid file links and unsafe schemes literal", () => {
+    const root = document.createElement("div");
+    const literal = [
+      "[remote](file://host/repo/report.pdf)",
+      "[network path](file:////host/repo/report.pdf)",
+      "[control](file:///repo/rep%00ort.pdf)",
+      "[malformed](file:///repo/rep%ZZort.pdf)",
+      "[script](javascript:alert(1))",
+      "[data](data:text/html,x)",
+    ];
+    root.append(...renderMarkdown(document, [
+      "[state.json](file:///home/user/.cas/footprint/state.json)",
+      "[main.rs](file:///repo/src/main.rs#L10-L20)",
+      "[other.rs](/repo/src/other.rs#L12)",
+      "[config.json](/repo/config.json)",
+      "[Draft config](file:///repo/config%23draft.json#preview)",
+      ...literal,
+    ].join(" ")));
+
+    expect([...root.querySelectorAll<HTMLElement>("code.markdown-inline-code")].map(code => [code.textContent, code.title])).toEqual([
+      ["state.json", "/home/user/.cas/footprint/state.json"],
+      ["main.rs", "/repo/src/main.rs"],
+      ["other.rs", "/repo/src/other.rs"],
+      ["config.json", "/repo/config.json"],
+      ["Draft config", "/repo/config#draft.json"],
+    ]);
+    expect(root.querySelector("a, .reply-file-pending")).toBeNull();
+    expect(root.textContent).toBe(`state.json main.rs other.rs config.json Draft config ${literal.join(" ")}`);
+    expect(plainTextMarkdown(literal.join(" "))).toBe(literal.join(" "));
   });
 
   it("turns an older status enumeration into a bold lead and an ordered list", () => {
@@ -387,13 +419,20 @@ it("renders only artifact and artifacts-directory images, and falls back to the 
   expect(pair.textContent).toBe("![After](cas-1/refused.png)");
 });
 
-it("upgrades admitted bare, code and link paths while preserving refused markup and fenced source", async () => {
+it("upgrades admitted bare, code and file URL paths while preserving refused markup and fenced source", async () => {
   const { hydrateReplyFiles } = await import("./reply-images");
   const root = document.createElement("div");
   const paths = ["/repo/shot.png", "/Downloads/Report with spaces.pdf", "/repo/docs/report.html", "/repo/notes.md"];
-  const source = `${paths[0]}\n\n\`${paths[1]}\`\n\n[Report](${paths[2]})\n\n${paths[3]}\n\n\`/repo/missing.png\`\n\n[Refused](/outside/secret.pdf)\n\n/repo/.env\n\n~~~txt\n/repo/fenced.png\n~~~`;
+  const fileLinks = [
+    "[Shot](file:///repo/shot.png#preview)",
+    "[PDF](file://localhost/Downloads/Report%20with%20spaces.pdf#L10-L20)",
+    "[Page](file:///repo/docs/report.html)",
+    "[Notes](file:///repo/notes.md#L10)",
+    "[Refused URL](file:///outside/secret.pdf)",
+  ];
+  const source = `${paths[0]}\n\n\`${paths[1]}\`\n\n[Report](${paths[2]})\n\n${paths[3]}\n\n\`/repo/missing.png\`\n\n[Refused](/outside/secret.pdf)\n\n${fileLinks.join("\n\n")}\n\n/repo/.env\n\n~~~txt\n/repo/fenced.png\n~~~`;
   root.append(...renderMarkdown(document, source));
-  expect(root.querySelectorAll(".reply-file-pending")).toHaveLength(6);
+  expect(root.querySelectorAll(".reply-file-pending")).toHaveLength(11);
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const mime = ["image/png", "application/pdf", "text/html", "text/markdown"];
@@ -403,11 +442,12 @@ it("upgrades admitted bare, code and link paths while preserving refused markup 
     return index >= 0 ? { ok: true as const, view: { artifact_id: reference, url: "https://machine.test/content?t=opaque", name: path.split("/").at(-1)!, mime: mime[index]! } } : { ok: false as const, status: 404 };
   });
   hydrateReplyFiles([root], resolve);
-  expect(resolve).toHaveBeenCalledTimes(6);
-  await vi.waitFor(() => expect(root.querySelectorAll(".reply-file-card")).toHaveLength(4));
+  expect(resolve).toHaveBeenCalledTimes(11);
+  await vi.waitFor(() => expect([...root.querySelectorAll<HTMLElement>(".reply-file-card")].map(card => card.dataset.filePath)).toEqual([...paths, ...paths]));
   expect(root.querySelector(".reply-file-pending")).toBeNull();
   expect(root.querySelector("code.markdown-inline-code")?.textContent).toBe("/repo/missing.png");
   expect(root.textContent).toContain("[Refused](/outside/secret.pdf)");
+  expect(root.querySelector('code[title="/outside/secret.pdf"]')?.textContent).toBe("Refused URL");
   expect(root.textContent).toContain("/repo/.env");
   expect(root.querySelector("pre")?.textContent).toBe("/repo/fenced.png");
   for (const path of paths) {

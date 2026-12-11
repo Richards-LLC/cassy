@@ -1,0 +1,4 @@
+title: Local file links in replies use Commander file cards and inline code
+tasks: [cas-e5c6]
+journeys: [HUB-J22]
+invariants: [HUB-J22-REPLY-FILES]

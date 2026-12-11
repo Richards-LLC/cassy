@@ -1,8 +1,7 @@
 #!/bin/bash
 # Install the Cassy CI runner slots on an Apple Silicon Mac (cas-e870).
-# ci.yml sends the macOS Check, and the OS-neutral queue jobs proven green on
-# macOS, to label cas-mac-runner while repository variable CASSY_MAC_RUNNERS
-# is `enabled`; otherwise they run hosted (docs/ci/self-hosted-runner-pilot.md).
+# ci.yml no longer selects label cas-mac-runner (cas-9a68); see
+# docs/ci/self-hosted-runner-pilot.md.
 #
 # Jobs run as the hidden service account _cassyci. It is outside the staff
 # group, so it cannot enter the login user's 750 home: no agent state, harness

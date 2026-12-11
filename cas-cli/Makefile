@@ -218,7 +218,6 @@ test-ci-tiers:
 	cd .. && bash scripts/test-cassy-actions-cache-job-lock.sh
 	cd .. && bash scripts/test-heavy-suite-archive.sh
 	cd .. && bash scripts/test-check-release-pr-admission.sh
-	cd .. && bash scripts/test-mac-ci-route.sh
 	cd .. && python3 scripts/test-model-boundary.py
 	cd .. && python3 scripts/test-test-audit.py
 	cd .. && node --test scripts/test-walk-kit.mjs

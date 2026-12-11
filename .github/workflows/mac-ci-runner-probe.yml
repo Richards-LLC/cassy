@@ -1,10 +1,7 @@
 name: Mac CI runner probe
 
-# cas-e870: ci.yml's ci-diff dispatches this no-op (scripts/mac-ci-route.sh)
-# and routes the Commander journeys to prowl's cas-mac-runner
-# slots only if a slot starts it in time. GitHub never reassigns a job queued
-# on an offline self-hosted runner, so an unstarted probe is cancelled and
-# those lanes stay hosted.
+# scripts/heavy-suite-archive.sh slots dispatches this no-op to count the
+# soundwave slots that start within its pickup window.
 on:
   workflow_dispatch:
     inputs:
@@ -15,14 +12,6 @@ on:
 permissions: {}
 
 jobs:
-  probe:
-    name: Mac CI runner probe
-    if: inputs.linux != 'true'
-    runs-on: [self-hosted, macOS, ARM64, cas-mac-runner]
-    timeout-minutes: 1
-    steps:
-      - run: echo "Mac CI runner $RUNNER_NAME is online"
-
   linux-probe:
     name: Linux CI slot probe ${{ matrix.slot }}
     if: inputs.linux == 'true'

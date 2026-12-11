@@ -808,7 +808,7 @@ fn fetch_branch_ci(sha: &str, cwd: &Path, repo: &str, binary: &Path) -> GhApiOut
         }
     };
     if output.success
-        && let Some(checks) = without_slot_probe_runs(&output.stdout, || {
+        && let Some(checks) = without_slot_probe_runs(&output.stdout, standing, || {
             read(format!("repos/{repo}/actions/workflows/{SLOT_PROBE_WORKFLOW}/runs?head_sha={sha}"))
         })
     {
@@ -828,13 +828,14 @@ const SLOT_PROBE_WORKFLOW: &str = "mac-ci-runner-probe.yml";
 
 fn without_slot_probe_runs(
     checks: &[u8],
+    standing: bool,
     fetch_probe_runs: impl FnOnce() -> Option<Vec<u8>>,
 ) -> Option<Vec<u8>> {
     let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
     let runs = response.get_mut("check_runs")?.as_array_mut()?;
     if !runs.iter().any(|run| check_run_workflow_id(run).is_some()
-        && (check_run_failed(run)
-            || run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")))
+        && (run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")
+            || !standing && check_run_failed(run)))
     {
         return None;
     }

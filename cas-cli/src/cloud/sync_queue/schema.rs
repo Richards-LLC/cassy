@@ -90,7 +90,8 @@ CREATE TABLE IF NOT EXISTS sync_conflicts (
     -- Nullable: a conflict settled on the timestamp path (either side lacking
     -- a server revision) legitimately has no revisions to record.
     local_revision INTEGER,
-    remote_revision INTEGER
+    remote_revision INTEGER,
+    discarded_body_digest BLOB
 );
 
 CREATE INDEX IF NOT EXISTS idx_sync_conflicts_resolved_at ON sync_conflicts(resolved_at DESC);
@@ -140,13 +141,13 @@ impl SyncQueue {
         Ok(())
     }
 
-    /// Add the conflict-journal revision columns to an existing database.
+    /// Add the conflict-journal revision and retention columns to an existing database.
     ///
     /// `CREATE TABLE IF NOT EXISTS` cannot widen a table that already exists,
     /// so a store created before cas-c32f would otherwise fail every conflict
     /// insert until migration 252 happened to run. The queue owns these writes,
     /// so it repairs its own schema rather than depending on migration order.
-    pub(super) fn migrate_conflict_revisions(&self, conn: &Connection) -> Result<(), CasError> {
+    pub(super) fn migrate_conflict_columns(&self, conn: &Connection) -> Result<(), CasError> {
         for column in ["local_revision", "remote_revision"] {
             let present: bool = conn
                 .query_row(
@@ -161,6 +162,12 @@ impl SyncQueue {
                 ))?;
             }
         }
+        cas_store::shared_db::ensure_column(
+            conn,
+            "sync_conflicts",
+            "discarded_body_digest",
+            "ALTER TABLE sync_conflicts ADD COLUMN discarded_body_digest BLOB",
+        )?;
         Ok(())
     }
 

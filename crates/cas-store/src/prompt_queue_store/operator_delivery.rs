@@ -205,13 +205,9 @@ impl SqlitePromptQueueStore {
         } else if !metadata.urgent && turn.source != "supervisor" {
             let cutoff =
                 (now - chrono::Duration::seconds(PROMPT_DUPLICATE_WINDOW_SECS)).to_rfc3339();
-            if let Some(id) = conn.query_row(
-                "SELECT id FROM prompt_queue WHERE source = ? AND target = ? AND prompt = ?
-                 AND factory_session IS ? AND urgent = 0 AND transport_delivered_at IS NOT NULL
-                 AND acked_at IS NULL AND highest_stage IS NOT 'confirmed' AND transport_delivered_at >= ?
-                 ORDER BY transport_delivered_at DESC, id DESC LIMIT 1",
-                params![turn.source, turn.target, turn.prompt, turn.factory_session, cutoff], |row| row.get(0),
-            ).optional()? {
+            if let Some(id) = super::recent_unacked_duplicate(
+                conn, turn.source, turn.target, turn.prompt, turn.factory_session, &cutoff,
+            )? {
                 return Ok(EnqueueOutcome::SuppressedDuplicate(id));
             }
         }

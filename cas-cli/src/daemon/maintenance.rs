@@ -470,6 +470,15 @@ pub fn run_maintenance(config: &DaemonConfig) -> Result<DaemonRunResult, CasErro
         Err(error) => errors.push(format!("Telemetry event retention failed: {error}")),
     }
 
+    if let Err(error) = (|| -> Result<(), CasError> {
+        let queue = crate::cloud::SyncQueue::open(&config.cas_root)?;
+        queue.init()?;
+        queue.age_resolved_conflict_bodies(started_at)?;
+        Ok(())
+    })() {
+        errors.push(format!("Sync conflict body retention failed: {error}"));
+    }
+
     // Archive old events (30-day live retention).  The archive is written
     // before the live rows are removed, so a failed archive leaves the rows
     // available for the next maintenance cycle.

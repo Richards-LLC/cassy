@@ -1,4 +1,5 @@
 use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
@@ -192,16 +193,19 @@ impl SyncQueue {
         // Lifecycle guards have a latest-state consumer: A -> B -> A must
         // publish A again, while A -> A is still a duplicate.
         let conn = self.conn.lock().unwrap();
+        let digest: [u8; 32] = Sha256::digest(discarded_row_json.as_bytes()).into();
         conn.execute(
             "INSERT INTO sync_conflicts (entity_type, entity_id, discarded_row_json, winner_side, strategy, resolved_at, local_revision, remote_revision)
              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
              WHERE NOT EXISTS (SELECT 1 FROM sync_conflicts
-                 WHERE entity_type=?1 AND entity_id=?2 AND discarded_row_json=?3
+                 WHERE entity_type=?1 AND entity_id=?2
                    AND winner_side=?4 AND strategy=?5
+                   AND ((discarded_body_digest IS NULL AND discarded_row_json=?3)
+                     OR (?5 != 'task_lifecycle_guard' AND discarded_body_digest=?9))
                    AND (?5 != 'task_lifecycle_guard' OR id = (
                        SELECT MAX(id) FROM sync_conflicts
                        WHERE entity_type=?1 AND entity_id=?2 AND strategy=?5)))",
-            rusqlite::params![entity_type, entity_id, discarded_row_json, winner_side, strategy, Utc::now().to_rfc3339(), local_revision, remote_revision],
+            rusqlite::params![entity_type, entity_id, discarded_row_json, winner_side, strategy, Utc::now().to_rfc3339(), local_revision, remote_revision, digest.as_slice()],
         )?;
         if conn.changes() > 0 {
             trim_entity_conflicts(&conn, entity_type, entity_id)?;
@@ -249,6 +253,7 @@ impl SyncQueue {
         Ok(conn.query_row(
             "SELECT discarded_row_json FROM sync_conflicts AS candidate
              WHERE id = ?1 AND entity_type = 'task' AND strategy = 'task_lifecycle_guard'
+               AND discarded_body_digest IS NULL
                AND id = (SELECT MAX(id) FROM sync_conflicts WHERE entity_type = 'task'
                  AND entity_id = candidate.entity_id AND strategy IN (
                     'task_lifecycle_guard', 'parked_retarget_keep_local', 'parked_retarget_accept_peer'))",
@@ -278,7 +283,7 @@ impl SyncQueue {
                  SELECT MAX(id) FROM sync_conflicts
                  WHERE entity_type = 'task' AND strategy = 'task_lifecycle_guard'
                  GROUP BY entity_id
-             ) ORDER BY id",
+             ) AND discarded_body_digest IS NULL ORDER BY id",
         )?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -326,6 +331,54 @@ impl SyncQueue {
                 row.get::<_, i64>(0)
             })? as usize,
         )
+    }
+
+    /// Age one batch of discarded bodies, leaving the journal rows in place.
+    /// `resolved_at` records observation time even for parked pulls. Age only
+    /// known settlements and guards superseded by a newer guard. The latest
+    /// guard and keep-local decision are inputs to later pulls.
+    pub(crate) fn age_resolved_conflict_bodies(&self, now: DateTime<Utc>) -> Result<usize, CasError> {
+        let conn = self.conn.lock().unwrap();
+        let cutoff = (now - chrono::Duration::days(30)).to_rfc3339();
+        let tx = cas_store::shared_db::ImmediateTx::new(&conn)?;
+        let aged = {
+            let mut candidates = tx.prepare(
+                "SELECT candidate.id, candidate.discarded_row_json FROM sync_conflicts AS candidate
+                WHERE julianday(candidate.resolved_at) < julianday(?1)
+                  AND candidate.winner_side <> 'parked'
+                  AND candidate.discarded_body_digest IS NULL
+                  AND (candidate.strategy IN (
+                      'entry_id_collision_rekey', 'local_wins', 'notes_union', 'owner_wins',
+                      'parked_retarget_accept_peer', 'receipted_terminal', 'remote_wins',
+                      'revision_settlement', 'terminal_status_guard', 'timestamp_lww',
+                      'unattributed_rule_keeps_local'
+                  ) OR (candidate.entity_type = 'task' AND candidate.strategy = 'task_lifecycle_guard'
+                    AND EXISTS (
+                        SELECT 1 FROM sync_conflicts AS newer
+                        WHERE newer.entity_type = candidate.entity_type
+                          AND newer.entity_id = candidate.entity_id
+                          AND newer.strategy = candidate.strategy AND newer.id > candidate.id
+                    )))
+                ORDER BY candidate.resolved_at LIMIT 256",
+            )?;
+            let rows = candidates.query_map([cutoff], |row| {
+                let id: i64 = row.get(0)?;
+                let body: String = row.get(1)?;
+                let digest = <[u8; 32]>::from(Sha256::digest(body.as_bytes()));
+                Ok((id, digest))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut update = tx.prepare(
+            "UPDATE sync_conflicts SET discarded_row_json = '', discarded_body_digest = ?2
+             WHERE id = ?1",
+        )?;
+        for (id, digest) in &aged {
+            update.execute(params![id, digest.as_slice()])?;
+        }
+        drop(update);
+        tx.commit()?;
+        Ok(aged.len())
     }
 
     pub fn prune_conflicts(&self, older_than_days: i64) -> Result<usize, CasError> {

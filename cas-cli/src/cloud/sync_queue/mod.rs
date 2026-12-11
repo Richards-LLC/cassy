@@ -153,7 +153,7 @@ impl SyncQueue {
 
         // Migration: add team_id column if missing (for existing databases)
         self.migrate_team_id(&conn)?;
-        self.migrate_conflict_revisions(&conn)?;
+        self.migrate_conflict_columns(&conn)?;
 
         // Migration: add the per-row cloud verdict columns. This runs after the
         // team_id migration because that path can rebuild sync_queue from an

@@ -282,6 +282,8 @@ mod m305_spawn_completed_workers;
 mod m306_prompt_queue_recipient_seen_wake_line_only;
 mod m307_artifact_preview_sources;
 mod m308_tasks_improvements_work_target;
+mod m309_prompt_queue_dedupe_digest;
+mod m310_sync_conflicts_discarded_body_digest;
 pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_noise_queue;
 pub(crate) use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
@@ -602,6 +604,8 @@ pub const MIGRATIONS: &[Migration] = &[
     m306_prompt_queue_recipient_seen_wake_line_only::MIGRATION,
     m307_artifact_preview_sources::MIGRATION,
     m308_tasks_improvements_work_target::MIGRATION,
+    m309_prompt_queue_dedupe_digest::MIGRATION,
+    m310_sync_conflicts_discarded_body_digest::MIGRATION,
 ];
 
 #[cfg(test)]

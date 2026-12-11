@@ -587,6 +587,12 @@ pub fn matches_path<'a>(globs: impl IntoIterator<Item = &'a str>, path: &str) ->
     matched
 }
 
+/// `matches_path([raw], _)` compiled once, for matching one filter against many paths.
+pub(crate) fn path_matcher(raw: &str) -> impl Fn(&str) -> bool {
+    let compiled = (!raw.starts_with('!')).then(|| pattern(raw).ok()).flatten();
+    move |path: &str| compiled.as_ref().is_some_and(|p| pattern_matches(p, path))
+}
+
 impl ValidationReport {
     fn problem(&mut self, code: &str, subject: &str, message: impl Into<String>) {
         self.problems.push(Problem {

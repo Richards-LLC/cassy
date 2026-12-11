@@ -91,6 +91,92 @@ pub(crate) fn untracked(repo: &Path) -> Result<Vec<Change>> {
     )
 }
 
+/// The prediction cache key's files: Git HEAD, the index and local refs, the
+/// registry and its bug families, CODEMAP, the overview, and the legacy catalog
+/// and selector. Unstaged source edits and remote-tracking refs (the CODEMAP
+/// staleness count) refresh with the next change to one of these. Read without
+/// starting Git; `None` when `repo` is not a repository root.
+pub(crate) fn prediction_inputs(repo: &Path, registry: &str) -> Option<Vec<std::path::PathBuf>> {
+    let dot_git = repo.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else {
+        let link = std::fs::read_to_string(&dot_git).ok()?;
+        repo.join(link.strip_prefix("gitdir:")?.trim())
+    };
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .map_or_else(|_| git_dir.clone(), |dir| git_dir.join(dir.trim()));
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    let registry = repo.join(registry);
+    let families = registry.parent()?.join("bug-families");
+    let mut inputs = vec![
+        git_dir.join("HEAD"),
+        git_dir.join("index"),
+        common.join("packed-refs"),
+        common.join("reftable/tables.list"),
+    ];
+    if let Some(reference) = head.strip_prefix("ref:") {
+        inputs.push(common.join(reference.trim()));
+    }
+    if let Ok(entries) = std::fs::read_dir(&families) {
+        let mut entries: Vec<_> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect();
+        entries.sort();
+        inputs.extend(entries);
+    }
+    inputs.extend([registry, families]);
+    inputs.extend(
+        [
+            ".claude/CODEMAP.md",
+            "docs/PRODUCT_OVERVIEW.md",
+            "docs/qa/journeys.md",
+            LEGACY_SELECTOR_PATH,
+        ]
+        .map(|path| repo.join(path)),
+    );
+    Some(inputs)
+}
+
+/// The working tree a prediction read: every directory holding a tracked file
+/// and each non-directory entry in it. The legacy selector follows imports
+/// through working-tree source, so an unstaged edit, or a file added beside
+/// tracked ones, must miss. Untracked subdirectories are not walked. `None`
+/// while an entry is unsettled or unreadable.
+pub(crate) fn tree_stamps(
+    repo: &Path,
+    tracked: &[&str],
+) -> Option<Vec<(std::path::PathBuf, cas_types::fs_stamp::Stamp)>> {
+    let mut directories = std::collections::BTreeSet::new();
+    for file in tracked {
+        let mut path = Path::new(*file);
+        while let Some(parent) = path.parent() {
+            if !directories.insert(parent) {
+                break;
+            }
+            path = parent;
+        }
+    }
+    let mut paths = Vec::new();
+    for directory in directories {
+        let directory = repo.join(directory);
+        // A deleted directory keeps its missing stamp until it returns.
+        if let Ok(entries) = std::fs::read_dir(&directory) {
+            for entry in entries {
+                let entry = entry.ok()?;
+                if !entry.file_type().ok()?.is_dir() {
+                    paths.push(entry.path());
+                }
+            }
+        }
+        paths.push(directory);
+    }
+    paths
+        .into_iter()
+        .map(|path| cas_types::fs_stamp::settled(&path).map(|stamp| (path, stamp)))
+        .collect()
+}
+
 struct Snapshot<'a> {
     root: &'a Path,
     head: Option<String>,

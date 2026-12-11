@@ -65,11 +65,10 @@ impl ReadClipping {
 
 /// Keep short history intact; for a large timeline retain the latest decision,
 /// proof and checkpoint, each with a byte cursor into the original notes.
-/// Full reads remain the source of truth, including attached artifact receipts.
+/// Saved predicted-impact snapshots are left out: the QA summary line carries
+/// the current prediction (cas-3a2b). Full reads remain the source of truth,
+/// including attached artifact receipts and every snapshot.
 pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadClipping) -> String {
-    if notes.len() <= 700 {
-        return notes.to_string();
-    }
     let mut starts = vec![0];
     starts.extend(notes.match_indices("\n\n[").map(|(i, _)| i + 2));
     let entries: Vec<_> = starts
@@ -81,7 +80,23 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
                 notes[*start..starts.get(i + 1).copied().unwrap_or(notes.len())].trim_end(),
             )
         })
+        .filter(|(_, text)| !predicted_impact_snapshot(text))
         .collect();
+    if notes.len() <= 700 && entries.len() == starts.len() {
+        return notes.to_string();
+    }
+    let kept = entries
+        .iter()
+        .map(|(_, text)| text.len() + 2)
+        .sum::<usize>()
+        .saturating_sub(2);
+    if kept <= 700 {
+        return entries
+            .iter()
+            .map(|(_, text)| *text)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    }
     let mut selected = Vec::new();
     for marker in ["DECISION", "PROOF"] {
         if let Some((offset, text)) = entries
@@ -135,6 +150,40 @@ pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadCli
         notes.len()
     ));
     result
+}
+
+/// A whole saved predicted-impact snapshot, tagged or in its legacy form.
+fn predicted_impact_snapshot(note: &str) -> bool {
+    let first = note.lines().next().unwrap_or("");
+    (first.contains("[CAS_GATE_SNAPSHOT predicted-impact ")
+        || first.contains("Predicted QA impact"))
+        && cas_store::task_note_markers::is_gate_snapshot(note)
+}
+
+/// The default read's QA line: counts, live journey ids and where the detail
+/// is, within 160 bytes (cas-3a2b). full=true carries the whole impact.
+fn qa_summary(current: &anyhow::Result<serde_json::Value>) -> String {
+    let Ok(impact) = current else {
+        return "Current QA impact unavailable; full=true includes the diagnostic.\n".into();
+    };
+    let count = |field: &str| impact[field].as_array().map_or(0, Vec::len);
+    let live: Vec<&str> = impact["journeys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|journey| journey["status"] == "live")
+        .filter_map(|journey| journey["id"].as_str())
+        .collect();
+    let line = format!(
+        "Current QA impact (full=true for detail): registry present={}, {} unowned, {} journeys, {} live{}{}",
+        impact["registry"]["present"],
+        count("unowned"),
+        count("journeys"),
+        live.len(),
+        if live.is_empty() { "" } else { ": " },
+        live.join(", ")
+    );
+    format!("{}\n", excerpt(&line, 160))
 }
 
 pub(super) fn excerpt(text: &str, budget: usize) -> String {
@@ -279,11 +328,7 @@ impl CasCore {
         // Creation notes are historical snapshots. Present fresh task-bound
         // metadata independently, including after a queued checkout changes.
         let current_qa = super::lifecycle::qa_impact::predicted_value(self, &task);
-        let qa_summary = match &current_qa {
-            Ok(impact) => format!("Current QA registry: present={} journeys={}\n",
-                impact["registry"]["present"], impact["journeys"].as_array().map_or(0, Vec::len)),
-            Err(_) => "Current QA impact unavailable; full=true includes the diagnostic.\n".into(),
-        };
+        let qa_summary = qa_summary(&current_qa);
         let mut clipping = ReadClipping::default();
         let mut read_status = String::new();
         let mut batch_summary = String::new();
@@ -1425,6 +1470,29 @@ mod tests {
     fn task_show_notes_leaves_short_history_without_paging_line() {
         let rendered = task_show_notes("first\n\nsecond", "cas-9568", &mut ReadClipping::default());
         assert_eq!(rendered, "first\n\nsecond");
+    }
+
+    #[test]
+    fn default_read_omits_prediction_snapshots_and_keeps_qa_line_within_160_bytes_cas_3a2b() {
+        use cas_store::task_note_markers::{GateKind, gate_snapshot_body};
+        let progress = "[2026-12-11 16:14] 📝 PROGRESS cache wired";
+        let table = "| J | live | unknown | walk /save on staging |\n".repeat(20);
+        let snapshot = gate_snapshot_body(
+            GateKind::PredictedImpact,
+            &format!("Predicted QA impact (paths named in title, description, design and proof targets; not a delivery diff):\n\n{table}"),
+        );
+        let notes = format!("{progress}\n\n[2026-12-11 16:15] {snapshot}");
+        assert!(notes.len() > 700);
+        assert_eq!(task_show_notes(&notes, "cas-3a2b", &mut ReadClipping::default()), progress);
+
+        let journeys: Vec<_> = (0..40)
+            .map(|i| serde_json::json!({"id": format!("HUB-J{i}"), "status": "live"}))
+            .collect();
+        let line = qa_summary(&Ok(serde_json::json!({
+            "registry": {"present": true}, "journeys": journeys, "unowned": ["a.rs"]
+        })));
+        assert!(line.trim_end().len() <= 160, "{line}");
+        assert!(line.starts_with("Current QA impact (full=true for detail): registry present=true, 1 unowned, 40 journeys, 40 live: HUB-J0, HUB-J1, "), "{line}");
     }
 
     #[test]

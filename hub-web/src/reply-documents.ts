@@ -38,7 +38,7 @@ export async function documentPreview(viewport: HTMLElement, file: ArtifactRef, 
     FORBID_TAGS: ["script", "iframe", "object", "embed", "base", "meta", "link", "form", "input", "button", "select", "textarea", "svg", "math"],
     FORBID_ATTR: ["href", "srcset", "action", "formaction", "target", "download", "ping"],
   }) as HTMLElement;
-  for (const element of root.querySelectorAll("*")) {
+  for (const element of [root, ...root.querySelectorAll("*")]) {
     for (const name of ["src", "poster", "background"]) {
       if (element.hasAttribute(name) && !/^data:/i.test(element.getAttribute(name)!.trim())) element.removeAttribute(name);
     }

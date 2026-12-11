@@ -18,17 +18,14 @@ export class ReleaseFirework {
       const machineKey = `${STORAGE_PREFIX}.machine.${machineId}`;
       const previous = stableReleaseVersion(this.read(machineKey));
       if (previous && !isNewerRelease(previous, version)) return;
-      this.remember(machineKey, version);
-      if (!previous) {
-        const introducedKey = `${STORAGE_PREFIX}.introduced`;
-        if (this.read(introducedKey)) return;
-        this.remember(introducedKey, "1");
-      }
-
+      const introducedKey = `${STORAGE_PREFIX}.introduced`;
       const versionKey = `${STORAGE_PREFIX}.version.${version}`;
-      if (this.read(versionKey)) return;
+      const baseline = !previous && this.read(introducedKey);
+      if (!baseline && !this.read(versionKey) && !this.play()) return;
+      this.remember(machineKey, version);
+      if (baseline) return;
+      if (!previous) this.remember(introducedKey, "1");
       this.remember(versionKey, "1");
-      this.play();
     };
 
     // Paired machines and open tabs share one receipt for each release.
@@ -50,7 +47,7 @@ export class ReleaseFirework {
   }
 
   /** The release's own show, as the supervisor's shows are played: one preset of the same renderer. */
-  play(): void {
-    this.shows.play(PRESETS.release!);
+  play(): boolean {
+    return this.shows.play(PRESETS.release!);
   }
 }

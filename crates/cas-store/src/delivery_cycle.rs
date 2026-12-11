@@ -306,6 +306,10 @@ pub fn first_park_at(root: &std::path::Path, task_id: &str) -> Result<Option<Str
 pub fn delivery_cycles(root: &std::path::Path, task_id: &str) -> Result<Vec<DeliveryCycle>> {
     let conn = Connection::open(root.join("cas.db"))?;
     crate::shared_db::install_busy_handler(&conn)?;
+    delivery_cycles_with_conn(&conn, task_id)
+}
+
+pub fn delivery_cycles_with_conn(conn: &Connection, task_id: &str) -> Result<Vec<DeliveryCycle>> {
     let mut statement = conn.prepare(
         "SELECT cycle_id, project, task_id, cycle, anchors, start_base, ended_at
          FROM delivery_cycles WHERE task_id = ?1 ORDER BY cycle",

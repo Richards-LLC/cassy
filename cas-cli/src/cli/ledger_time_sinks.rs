@@ -3,8 +3,8 @@ use std::fmt::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use cas_store::{AgentStore, CheckStage, QualityEvent, QualityPayload};
-use cas_types::AgentRole;
+use cas_store::{CheckStage, QualityEvent, QualityPayload};
+use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -204,7 +204,7 @@ fn turn_span(event: &QualityEvent) -> Option<Span> {
         event.occurred_at,
     ))
 }
-fn effective(events: Vec<QualityEvent>) -> Vec<QualityEvent> {
+fn drop_superseded(events: &mut Vec<QualityEvent>) {
     let replaced: BTreeSet<_> = events
         .iter()
         .filter_map(|e| match &e.payload {
@@ -220,31 +220,23 @@ fn effective(events: Vec<QualityEvent>) -> Vec<QualityEvent> {
             _ => None,
         })
         .collect();
-    events
-        .into_iter()
-        .filter(|e| !replaced.contains(&(e.project_id.clone(), e.id.clone())))
-        .collect()
+    events.retain(|e| !replaced.contains(&(e.project_id.clone(), e.id.clone())));
 }
 
-pub(super) fn build(root: &Path, db: &Connection, since: Time, until: Time) -> Result<TimeSinks> {
+pub(super) fn build(
+    root: &Path,
+    db: &Connection,
+    mut events: Vec<QualityEvent>,
+    agents: &[Agent],
+    since: Time,
+    until: Time,
+) -> Result<TimeSinks> {
     let canonical = crate::cloud::canonical_id_from_config_toml(root);
-    let events = effective(
-        cas_store::quality_events_between(root, None, Some(until))?
-            .into_iter()
-            .filter(|e| {
-                e.occurred_at < until
-                    && (!e.from_cloud || canonical.as_ref() == Some(&e.project_id))
-            })
-            .collect(),
-    );
-    let window: Vec<_> = events
-        .iter()
-        .filter(|e| e.occurred_at >= since)
-        .cloned()
-        .collect();
-    let agents = cas_store::SqliteAgentStore::open(root)?.list(None)?;
+    events.retain(|e| e.occurred_at < until && (!e.from_cloud || canonical.as_ref() == Some(&e.project_id)));
+    drop_superseded(&mut events);
+    let window = events.iter().filter(|e| e.occurred_at >= since);
     let mut supervisor = Supervisor::default();
-    for event in &window {
+    for event in window.clone() {
         if let QualityPayload::Turn {
             no_op,
             notice_kind,
@@ -283,7 +275,7 @@ pub(super) fn build(root: &Path, db: &Connection, since: Time, until: Time) -> R
     let mut rounds = BTreeMap::<String, usize>::new();
     let mut review_times = vec![];
     let mut missing_duration = 0;
-    for event in &window {
+    for event in window {
         if let QualityPayload::CheckRun {
             stage: CheckStage::Verifier | CheckStage::Qa,
             minutes,
@@ -307,10 +299,10 @@ pub(super) fn build(root: &Path, db: &Connection, since: Time, until: Time) -> R
         missing_duration,
     };
     let phase_waterfall = measured(waterfall(db, &events, (since, until)));
-    let detail = detail::build(root, db, &events, (since, until), &agents, &phase_waterfall);
+    let detail = detail::build(root, db, &events, (since, until), agents, &phase_waterfall);
     let mut out = TimeSinks {
         phase_waterfall,
-        worker_minutes: measured(workers(root, db, &events, (since, until))),
+        worker_minutes: measured(workers(db, &events, agents, (since, until))),
         refusal_recovery_by_code: measured(recoveries(db, &events, (since, until))),
         supervisor: Measure::Known(supervisor),
         ci: measured(ci(root, (since, until))),
@@ -662,8 +654,7 @@ fn task_states(db: &Connection) -> Result<BTreeMap<String, Vec<(Time, bool)>>> {
     Ok(states)
 }
 
-fn workers(root: &Path, db: &Connection, events: &[QualityEvent], window: Span) -> Result<Workers> {
-    let agents = cas_store::SqliteAgentStore::open(root)?.list(None)?;
+fn workers(db: &Connection, events: &[QualityEvent], agents: &[Agent], window: Span) -> Result<Workers> {
     let (held_all, open) = leases(db, window.1)?;
     let mut leases = BTreeMap::<String, Vec<(String, Span)>>::new();
     for lease in held_all {
@@ -680,7 +671,7 @@ fn workers(root: &Path, db: &Connection, events: &[QualityEvent], window: Span) 
         open_lease_intervals: open,
         coverage: "Alive = registration through last observed heartbeat; completed turns take precedence. TaskBlocked also covers park/cancel in legacy rows. Open leases are censored at window end. Leased silence is not proof of idle work.",
     };
-    for agent in agents.into_iter().filter(|a| a.role == AgentRole::Worker) {
+    for agent in agents.iter().filter(|a| a.role == AgentRole::Worker) {
         let Some(alive) = clipped((agent.registered_at, agent.last_heartbeat), window) else {
             continue;
         };

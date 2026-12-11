@@ -946,13 +946,13 @@ fn retained_rebind_aliases(task: &cas_types::Task) -> HashMap<String, Vec<String
 /// Suppress exact old backfill aliases of a retained rebind, preserving every
 /// stored row. Prefer the live identity even when its timestamp is outside the
 /// report window; unrelated same-minute actions and foreign projects stay apart.
-pub(crate) fn duplicate_rebind_ids(root: &Path, history: &[cas_store::QualityEvent]) -> anyhow::Result<HashSet<String>> {
+pub(crate) fn duplicate_rebind_ids(root: &Path, history: &[cas_store::QualityEvent], tasks: &[cas_types::Task]) -> HashSet<String> {
     let present: HashSet<_> = history.iter().filter(|event| event.project_id.is_empty())
         .map(|event| event.id.as_str()).collect();
     let mut duplicates = HashSet::new();
     let scope = project_scope(root);
-    for task in crate::store::open_task_store(root)?.list(None)? {
-        for (key, aliases) in retained_rebind_aliases(&task) {
+    for task in tasks {
+        for (key, aliases) in retained_rebind_aliases(task) {
             let mut event = NewQualityEvent::new(key, QualityPayload::Intervention {
                 intervention: InterventionKind::Rebind, minutes: None,
             });
@@ -967,7 +967,7 @@ pub(crate) fn duplicate_rebind_ids(root: &Path, history: &[cas_store::QualityEve
             }
         }
     }
-    Ok(duplicates)
+    duplicates
 }
 
 /// History already on disk, as events: nobody types seed data. Natural keys match

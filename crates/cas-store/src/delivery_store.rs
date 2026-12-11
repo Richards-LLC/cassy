@@ -228,6 +228,14 @@ pub fn observed_delivery_merges_into(
 /// which deliveries actually landed and when (cas-3dd7).
 pub fn observed_delivery_merges(root: &Path) -> Result<Vec<ObservedDeliveryMerge>> {
     let conn = open(root)?;
+    observed_delivery_merges_with_conn(&conn)
+}
+
+/// Read merge history from an existing connection without initializing its schema.
+pub fn observed_delivery_merges_with_conn(conn: &Connection) -> Result<Vec<ObservedDeliveryMerge>> {
+    if !conn.table_exists(None, "observed_delivery_merges")? {
+        return Ok(Vec::new());
+    }
     let mut statement = conn.prepare(
         "SELECT task_id, source_branch, source_commit_sha, merge_commit_sha, created_at
          FROM observed_delivery_merges ORDER BY created_at, rowid",

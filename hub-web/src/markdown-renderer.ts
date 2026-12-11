@@ -6,7 +6,10 @@ import { appendEmojiText } from "./emoji-text";
  * innerHTML, which keeps tags, entities, and unsupported link schemes literal.
  */
 import { createCodeFrame } from "./code-frame";
-import { bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference, pairReplyImages } from "./reply-images";
+import {
+  bareFilePathAt, filePlaceholder, fileReference, imagePlaceholder, imageReference,
+  isLocalFilePath, localFileUrlPath, pairReplyImages,
+} from "./reply-images";
 import { URL_PATTERN } from "./terminal-links";
 import { replyLinkElement } from "./reply-links";
 
@@ -116,9 +119,20 @@ function normalizePlainText(source: string): string {
 
 const BARE_URL = new RegExp(URL_PATTERN.source, "y");
 
-/** Only https URLs become anchors; every other scheme stays literal. */
+/** Only https URLs become navigation anchors. */
 function isSafeLinkUrl(url: string): boolean {
   return /^https:\/\//i.test(url) && !/[\s<>]/.test(url);
+}
+
+function unwrapLinkTarget(target: string): string {
+  return target.startsWith("<") && target.endsWith(">") ? target.slice(1, -1) : target;
+}
+
+function inlineCode(document: Document, text: string): HTMLElement {
+  const code = document.createElement("code");
+  code.className = "markdown-inline-code";
+  code.textContent = text;
+  return code;
 }
 
 function linkElement(document: Document, url: string): HTMLAnchorElement {
@@ -157,10 +171,9 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
       const close = source.indexOf("`", index + 1);
       if (close > index + 1) {
         flush(index);
-        const code = document.createElement("code");
-        code.className = "markdown-inline-code";
-        code.textContent = source.slice(index + 1, close);
-        parent.append(filePlaceholder(document, code.textContent, code) ?? code);
+        const path = source.slice(index + 1, close);
+        const code = inlineCode(document, path);
+        parent.append(filePlaceholder(document, path, code) ?? code);
         index = close + 1;
         plainStart = index;
         continue;
@@ -198,11 +211,18 @@ export function appendInline(document: Document, parent: HTMLElement, source: st
           nested(link, label);
           parent.append(link);
         } else {
-          // Unsupported schemes remain one literal text node, including the
-          // markdown markers, rather than becoming a partially parsed link.
-          const fallback = document.createTextNode(source.slice(index, urlEnd + 1));
-          const path = url.startsWith("<") && url.endsWith(">") ? url.slice(1, -1) : url;
-          parent.append(filePlaceholder(document, path, fallback) ?? fallback);
+          const literal = document.createTextNode(source.slice(index, urlEnd + 1));
+          const target = unwrapLinkTarget(url);
+          const path = localFileUrlPath(target) ?? target.replace(/#L\d+(?:-L?\d+)?$/i, "");
+          if (isLocalFilePath(path)) {
+            const code = inlineCode(document, label);
+            code.title = path;
+            // A refused bare path without a line anchor keeps its original markup.
+            const fallback = target === path ? literal : code;
+            parent.append(filePlaceholder(document, path, fallback) ?? code);
+          } else {
+            parent.append(literal);
+          }
         }
         index = urlEnd + 1;
         plainStart = index;
@@ -285,7 +305,7 @@ function inlinePlainText(source: string): string {
       if (labelEnd > index + 1 && urlEnd > labelEnd + 2) {
         const label = source.slice(index + 1, labelEnd);
         const url = source.slice(labelEnd + 2, urlEnd);
-        if (isSafeLinkUrl(url)) {
+        if (isSafeLinkUrl(url) || (source[index - 1] !== "!" && localFileUrlPath(unwrapLinkTarget(url)))) {
           output += inlinePlainText(label); index = urlEnd + 1; continue;
         }
         output += source.slice(index, urlEnd + 1); index = urlEnd + 1; continue;

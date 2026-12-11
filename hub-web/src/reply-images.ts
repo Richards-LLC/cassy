@@ -13,6 +13,7 @@ import type { ArtifactRef } from "./types";
 import { imageCompare } from "./image-compare";
 
 const IMAGE_PATH = /\.(png|jpe?g|webp|gif)$/i;
+const PATH_CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
 function base64Url(text: string): string {
   let binary = "";
@@ -99,10 +100,26 @@ export function hydrateReplyImages(nodes: readonly HTMLElement[], resolve: (refe
   }
 }
 
+export function isLocalFilePath(path: string): boolean {
+  return path.startsWith("/") && !path.startsWith("//") && !PATH_CONTROL.test(path);
+}
+
+/** Strip the URL fragment before decoding so encoded hashes remain part of the path. */
+export function localFileUrlPath(target: string): string | undefined {
+  const match = /^file:\/\/(?:localhost)?(\/[^?#\\]*)(?:#.*)?$/i.exec(target);
+  if (!match || PATH_CONTROL.test(target)) return undefined;
+  try {
+    const path = decodeURIComponent(match[1]!);
+    return isLocalFilePath(path) ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** File cards accept absolute machine paths; the machine decides roots and type. */
 export function fileReference(path: string): string | undefined {
-  return path.startsWith("/") && !path.startsWith("//") && path.length <= 2_048
-    && !/[\x00-\x1f<>]/.test(path) && /\.(png|jpe?g|webp|gif|pdf|html?|md|markdown)$/i.test(path)
+  return isLocalFilePath(path) && path.length <= 2_048
+    && !/[<>]/.test(path) && /\.(png|jpe?g|webp|gif|pdf|html?|md|markdown)$/i.test(path)
     ? `file-${base64Url(path)}` : undefined;
 }
 

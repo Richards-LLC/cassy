@@ -252,26 +252,23 @@ fn excerpt(
         .as_deref()
         .ok_or("transcript session is unavailable")?;
     use crate::mcp::tools::service::factory_ops as ops;
-    let (cli, path) = if agent.role == AgentRole::Worker {
-        (
-            ops::worker_cli_from_agent(&agent),
-            ops::worker_transcript_path_for_agent(root, &agent),
-        )
+    let (cli, account_key) = if agent.role == AgentRole::Worker {
+        (ops::worker_cli_from_agent(&agent), "worker_account_dir")
     } else {
-        let cli = ops::supervisor_cli_from_agent(&agent);
-        // No cwd: a Codex rollout is matched by cwd when its id does not name
-        // the session, and a shared cwd is not authority to disclose that
-        // transcript.
-        let account = agent
-            .metadata
-            .get("supervisor_account_dir")
-            .map(String::as_str);
         (
-            cli,
-            ops::resolve_worker_transcript_path_for_account(None, session, cli, account),
+            ops::supervisor_cli_from_agent(&agent),
+            "supervisor_account_dir",
         )
     };
-    let path = path.ok_or("transcript is unavailable")?;
+    // No cwd: a Codex rollout is matched by cwd when its id does not name the
+    // session, and a shared cwd is not authority to disclose that transcript.
+    let path = ops::resolve_worker_transcript_path_for_account(
+        None,
+        session,
+        cli,
+        agent.metadata.get(account_key).map(String::as_str),
+    )
+    .ok_or("transcript is unavailable")?;
     let mut file = File::open(path).map_err(|_| "transcript is unreadable")?;
     let meta = file
         .metadata()
@@ -454,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn a_supervisor_reads_its_own_agy_worker_only() {
+    fn a_supervisor_reads_its_own_worker_only() {
         let env = TestEnvGuard::temp_home();
         let root = crate::store::init_cas_dir(&env.home().join("proj")).unwrap();
         let state = cas_pty::agy_state_dir().unwrap();
@@ -462,25 +459,44 @@ mod tests {
         std::fs::create_dir_all(&logs).unwrap();
         std::fs::write(
             logs.join("transcript.jsonl"),
-            concat!(r#"{"step":"USER_INPUT","text":"park the widget task"}"#, "\n"),
+            concat!(
+                r#"{"step":"USER_INPUT","text":"park the widget task"}"#,
+                "\n"
+            ),
         )
         .unwrap();
         cas_pty::record_agy_conversation_in(&state, "cas-wrk-1", "conv-worker").unwrap();
         cas_pty::record_agy_conversation_in(&state, "cas-wrk-2", "conv-worker").unwrap();
-        let agent = |id: &str, name: &str, role: AgentRole, factory: &str| {
+        let clone = env.home().join("proj");
+        let agent = |id: &str, name: &str, role: AgentRole, factory: &str, cli: &str| {
             let mut agent = Agent::new(id.into(), name.into());
             agent.role = role;
             agent.factory_session = Some(factory.into());
             agent.cc_session_id = Some(id.into());
-            agent.metadata.insert("worker_cli".into(), "agy".into());
+            agent.metadata.insert("worker_cli".into(), cli.into());
+            agent
+                .metadata
+                .insert("clone_path".into(), clone.to_string_lossy().into_owned());
             crate::store::open_agent_store(&root)
                 .unwrap()
                 .register(&agent)
                 .unwrap();
         };
-        agent("cas-sup-1", "sup", AgentRole::Supervisor, "fs-1");
-        agent("cas-wrk-1", "mine", AgentRole::Worker, "fs-1");
-        agent("cas-wrk-2", "theirs", AgentRole::Worker, "fs-2");
+        agent("cas-sup-1", "sup", AgentRole::Supervisor, "fs-1", "agy");
+        agent("cas-wrk-1", "mine", AgentRole::Worker, "fs-1", "agy");
+        agent("cas-wrk-2", "theirs", AgentRole::Worker, "fs-2", "agy");
+        agent("cas-wrk-3", "codex", AgentRole::Worker, "fs-1", "codex");
+        let rollouts = env.home().join(".codex/sessions/2026/12/11");
+        std::fs::create_dir_all(&rollouts).unwrap();
+        std::fs::write(
+            rollouts.join("rollout-2026-12-11T00-00-00-other-session.jsonl"),
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"type":"session_meta","payload":{"cwd":clone,"source":"cli"}}),
+                serde_json::json!({"type":"user","text":"OTHER_SESSION_MARKER"}),
+            ),
+        )
+        .unwrap();
 
         let Ok(reply) = request(&root, "cas-sup-1", "mine", "current", "widget", 0) else {
             panic!("own worker is read in place");
@@ -492,5 +508,16 @@ mod tests {
             Err(Refused::Forbidden(_))
         ));
         assert!(request(&root, "cas-sup-1", "theirs", "current", "widget", 0).is_err());
+        assert!(
+            request(
+                &root,
+                "cas-sup-1",
+                "codex",
+                "current",
+                "OTHER_SESSION_MARKER",
+                0
+            )
+            .is_err()
+        );
     }
 }

@@ -11409,7 +11409,7 @@ impl SqlitePromptQueueStore {
             // reach the row; every other hook drain (turn start, tool
             // boundary, the task-start gate) does not.
             let renders = source == SurfacingSource::HookSurfaced
-                && !(matches!(transport, TransportEligibility::WakeNamed) && budget_chars.is_none());
+                && !(matches!(transport, TransportEligibility::WakeNamed) && budget.is_none());
             let fallback_sql = if renders {
                 format!(
                     "AND NOT EXISTS (

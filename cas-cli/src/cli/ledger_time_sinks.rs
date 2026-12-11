@@ -1551,12 +1551,12 @@ mod tests {
         release.occurred_at = at + Duration::minutes(50);
         assert!(crate::quality_ledger::emit(&root, &release));
         let mut db = Connection::open(root.join("cas.db")).unwrap();
-        let report = || {
+        let read_report = || {
             let window = super::super::window::build(&root, window.0, window.1).unwrap();
             serde_json::to_value(window).unwrap()
         };
-        let first = report();
-        let s = &first["efficiency"]["time_sinks"];
+        let report = read_report();
+        let s = &report["efficiency"]["time_sinks"];
         assert!(
             s["phase_waterfall"]["tasks"].is_array(),
             "{}",
@@ -1692,7 +1692,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let with_sensors = report();
+        let with_sensors = read_report();
         let s = &with_sensors["efficiency"]["time_sinks"];
         let waterfall = &s["delivery_waterfall"];
         let delivery_row = &waterfall["deliveries"][0];
@@ -1761,7 +1761,7 @@ mod tests {
         std::fs::remove_file(root.join("ledger-sensors").join("fixture.json")).unwrap();
         db.execute_batch("DROP TABLE efficiency_observations; DROP TABLE task_lease_history")
             .unwrap();
-        let without_sensors = report();
+        let without_sensors = read_report();
         let missing = &without_sensors["efficiency"]["time_sinks"];
         assert!(missing["peer_latency"]["unknown"].is_string());
         assert!(missing["worker_minutes"]["unknown"].is_string());

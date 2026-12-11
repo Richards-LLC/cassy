@@ -7,6 +7,51 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.93.0] - 2026-12-11
+
+### Changed — Factory context
+
+- **Shorter worker guidance and skill lists** — Was: worker startup repeated delivery and recovery instructions, and Antigravity listed all synced Cassy skills by default. Now: a single phase index points to the instructions workers need at each step, and the default skill list highlights the factory roles and task entry points. The full catalog stays available on demand.
+
+### Changed — Session startup
+
+- **Shorter SessionStart resumes** — Warm resumes reuse prior guidance and show changed startup sections. Cold and cleared sessions still load the full startup context, and project holds and worker worktree alerts lead every start.
+
+### Fixed — Tasks
+
+- **Task show and start reuse the predicted QA impact** — Was: every
+  `task show` and `task start` recomputed the predicted journey impact; with the
+  legacy Python selector this took 13–18 s and about 14 CPU seconds per read on a
+  broad task. Now: the MCP server keeps the last 32 predictions. A prediction is
+  reused while the task's scope and work target, the QA config, Git HEAD, the
+  index, refs, the registry inputs and the working tree stay unchanged. Each
+  named path's filter is compiled once, not once per tracked file.
+  Authoritative delivered impact at park and close is still computed at the
+  delivered commit.
+- **Default task show drops old prediction tables** — Was: the default read
+  replayed every saved predicted-impact snapshot table, and its QA line showed
+  only the registry state and the journey count. Now: the saved snapshots stay
+  out of the default notes. The QA line, at most 160 characters, gives the
+  unowned, journey and live counts and the live journey ids. `full=true` still
+  returns every snapshot and the structured impact.
+
+### Fixed — Factory
+
+- **Lower idle CPU with Commander attached** — The factory daemon runs fewer control passes while viewers are quiet and wakes for terminal output, client input, and urgent messages.
+
+### Fixed — Hub
+
+- **Theme watcher CPU usage** — On Linux, the Hub ignores file access events while watching for theme and firework updates. The footprint watchdog also recognizes Cassy running through a `current` symlink.
+
+### Fixed — Commander
+
+- **Long conversation paging checks** — The history probe recognizes cached day headings as paging progress. Desktop and phone tests check that older pages load in order without repeating turns or losing focus.
+- **Local file links in replies** — Commander previews supported local files linked by any harness and displays source and JSON links as inline code with the path on hover.
+
+### Fixed — Factory inbox
+
+- **Repeat mail** — Inbox polls return a receipt for ordinary messages already settled by a full-body poll. Hooks and polls use shorter batch headings, and unresolved blockers and merge requests retain full recovery.
+
 ## [4.92.0] - 2026-12-11
 
 ### Fixed — Factory daemon

@@ -1,4 +1,4 @@
-import { clickConversationHeaderAction, test, expect, journeyPart, type Journey } from "./journey";
+import { openConversationActions, clickConversationHeaderAction, test, expect, journeyPart, type Journey } from "./journey";
 import type { Locator, Page, Route } from "@playwright/test";
 import { SCOPES, type FleetWorld, type Machine } from "./hub-double";
 import { ATLAS, STUDIO, PELICAN, OTTER } from "./world";
@@ -496,8 +496,7 @@ async function openPhoneFleet(page: Page, journey: Journey) {
   await journey.stage("Open the first machine's Tasks & progress sheet", async () => {
     await journey.open();
     await conversationRow(page, "cas-src").click();
-    await page.getByRole("button", { name: "More conversation actions", exact: true }).click();
-    await target(page.getByRole("menuitem", { name: "Tasks & progress", exact: true })); await openFleet();
+    await openConversationActions(page); await target(page.getByRole("menuitem", { name: "Tasks & progress", exact: true })); await openFleet();
     await expect(page.getByRole("dialog", { name: "Tasks & progress", exact: true })).toBeVisible();
     // cas-d043 G01: the sheet covers the header, so it names whose tasks these are.
     await expect(sheetWhere(page)).toBeVisible();

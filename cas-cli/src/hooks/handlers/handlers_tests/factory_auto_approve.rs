@@ -167,6 +167,56 @@ fn supervisor_read_is_auto_approved() {
 }
 
 #[test]
+fn factory_read_and_bash_skip_unrelated_rule_projection() {
+    let mut env = TestEnvGuard::temp_home();
+    env.remove("MEM_SYNC_DISABLED");
+    set_role_env(&mut env, Some("worker"));
+    let project = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
+    let config = crate::config::Config::load(&root).unwrap();
+    let rules = crate::store::open_rule_store_local(&root).unwrap();
+    let mut rule = cas_types::Rule::new("rule-unrelated".into(), "Glob fixture".into());
+    rule.status = cas_types::RuleStatus::Proven;
+    rule.helpful_count = config.sync.min_helpful;
+    rule.auto_approve_tools = Some("Glob".into());
+    rules.add(&rule).unwrap();
+    let projection = project.path().join(&config.sync.target).join("rule-unrelated.md");
+
+    for mut input in [input_for("Read", Some("package.json")), bash_input("git status --short")] {
+        input.cwd = project.path().display().to_string();
+        let output = handle_pre_tool_use(&input, Some(&root)).unwrap();
+        assert!(allow_reason(&output).is_some(), "{output:?}");
+        assert!(!projection.exists());
+    }
+
+    let output = handle_pre_tool_use(&input_for("Glob", None), Some(&root)).unwrap();
+    assert!(allow_reason(&output).unwrap().contains(&rule.id));
+    assert!(projection.is_file());
+}
+
+#[test]
+fn read_auto_approval_still_excludes_held_rules() {
+    let mut env = TestEnvGuard::temp_home();
+    env.remove("MEM_SYNC_DISABLED");
+    set_role_env(&mut env, None);
+    let project = tempfile::tempdir().unwrap();
+    let root = crate::store::init_cas_dir(project.path()).unwrap();
+    let config = crate::config::Config::load(&root).unwrap();
+    let rules = crate::store::open_rule_store_local(&root).unwrap();
+    let mut rule = cas_types::Rule::new("rule-held".into(), "Read fixture".into());
+    rule.status = cas_types::RuleStatus::Proven;
+    rule.helpful_count = config.sync.min_helpful;
+    rule.auto_approve_tools = Some("Read".into());
+    rules.add(&rule).unwrap();
+    let receipt = crate::store::SyncingRuleStore::receipt_path(project.path(), &rule.id);
+    std::fs::write(receipt, serde_json::to_vec(&("held", &config.sync.target)).unwrap()).unwrap();
+
+    let output = handle_pre_tool_use(&input_for("Read", None), Some(&root)).unwrap();
+    assert!(allow_reason(&output).is_none(), "{output:?}");
+    assert_eq!(rules.get(&rule.id).unwrap().status, cas_types::RuleStatus::Stale);
+}
+
+#[test]
 fn supervisor_notebook_edit_is_auto_approved() {
     let mut env = TestEnvGuard::new();
     set_role_env(&mut env, Some("supervisor"));

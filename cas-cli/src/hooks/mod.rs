@@ -89,7 +89,8 @@ pub use handlers::{
     handle_user_prompt_submit, handle_verifier_spawn_cleanup,
 };
 
-use std::path::PathBuf;
+use std::ops::Deref;
+use std::path::Path;
 
 use crate::error::MemError;
 use crate::store::find_cas_root;
@@ -116,7 +117,15 @@ pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
 ///
 /// This is the single entry point that resolves cas_root once and passes it
 /// to all handlers, eliminating redundant find_cas_root() calls.
-pub fn handle_hook(event_name: &str, mut input: HookInput) -> Result<HookOutput, MemError> {
+pub fn handle_hook(event_name: &str, input: HookInput) -> Result<HookOutput, MemError> {
+    handle_hook_with_root(event_name, input, || find_cas_root().ok())
+}
+
+pub(crate) fn handle_hook_with_root<R: Deref<Target = Path>>(
+    event_name: &str,
+    mut input: HookInput,
+    resolve_root: impl FnOnce() -> Option<R>,
+) -> Result<HookOutput, MemError> {
     // Cassy-owned headless model calls are implementation details, not user
     // sessions. Their prompts must never be captured as memory and their
     // short-lived harnesses must never register as factory workers.
@@ -124,14 +133,7 @@ pub fn handle_hook(event_name: &str, mut input: HookInput) -> Result<HookOutput,
         return Ok(HookOutput::empty());
     }
 
-    // Resolve cas_root once at entry point using full discovery logic:
-    // 1. CAS_ROOT env var (factory workers use this to share main repo's .cas)
-    // 2. Git worktree detection (worktrees share main repo's .cas)
-    // 3. Walk up directory tree from cwd
-    //
-    // IMPORTANT: We use find_cas_root() not find_cas_root_from() to preserve
-    // CAS_ROOT env var priority for factory mode compatibility.
-    let cas_root: Option<PathBuf> = find_cas_root().ok();
+    let cas_root = resolve_root();
 
     // A headless review can inherit every factory identity variable. Reject
     // its lifecycle before normalizing the native thread ID or writing any

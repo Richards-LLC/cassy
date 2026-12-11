@@ -1,6 +1,7 @@
 //! Native Codex hook entry before CLI telemetry/store initialization.
-use crate::hooks::{HookInput, HookOutput, handle_hook};
+use crate::hooks::{HookInput, HookOutput, handle_hook_with_root};
 use std::io::{self, Read};
+use std::path::Path;
 
 pub fn is_native_codex_pre_tool(args: &[String]) -> bool {
     args.len() == 3
@@ -10,13 +11,14 @@ pub fn is_native_codex_pre_tool(args: &[String]) -> bool {
 }
 
 // gate[H-01 pre-tool]: Codex native entry fail-closed
-fn record_unavailable(input: &HookInput, message: &str) {
-    if let Ok(root) = crate::store::find_cas_root() {
-        crate::hooks::handlers::handlers_events::record_demoted(Some(input), &root, &crate::gates::tag("H-01", message));
+fn record_unavailable(input: &HookInput, cas_root: Option<&Path>, message: &str) {
+    if let Some(root) = cas_root {
+        crate::hooks::handlers::handlers_events::record_demoted(Some(input), root, &crate::gates::tag("H-01", message));
     }
 }
 
 pub fn execute_native_pre_tool_use() -> anyhow::Result<()> {
+    crate::git_memo::enable_for_process();
     let mut text = String::new();
     let input = io::stdin().read_to_string(&mut text).map(|_| text);
     let output = super::process_hook_input("PreToolUse", input, true)?;
@@ -24,7 +26,10 @@ pub fn execute_native_pre_tool_use() -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(super) fn process_native_input(text: &str) -> anyhow::Result<HookOutput> {
+pub(super) fn process_native_input<'a>(
+    text: &str,
+    resolve_root: impl FnOnce() -> Option<&'a Path>,
+) -> anyhow::Result<HookOutput> {
     let mut input: HookInput = match serde_json::from_str(&text) {
         Ok(input) => input,
         Err(_) => {
@@ -38,11 +43,12 @@ pub(super) fn process_native_input(text: &str) -> anyhow::Result<HookOutput> {
         input.agent_role = std::env::var("CAS_AGENT_ROLE").ok();
     }
     let _ = rustls::crypto::ring::default_provider().install_default();
-    super::init_hook_logging(false);
-    let output = match handle_hook("PreToolUse", input.clone()) {
+    let cas_root = resolve_root();
+    super::init_hook_logging(cas_root, false);
+    let output = match handle_hook_with_root("PreToolUse", input.clone(), || cas_root) {
         Ok(output) => output,
         Err(_) => {
-            record_unavailable(&input, "CASSY GUARD UNAVAILABLE: hook processing failed.");
+            record_unavailable(&input, cas_root, "CASSY GUARD UNAVAILABLE: hook processing failed.");
             crate::hooks::handlers::handlers_events::pre_tool_without_stores(&input)
         }
     };
@@ -69,7 +75,7 @@ mod tests {
             r#"{{"session_id":"019a6c1e-7d2b-7c90-8c1e-0f3a5b7d9e21","turn_id":"turn-1","cwd":"{}","hook_event_name":"PreToolUse","model":"gpt-5","permission_mode":"default","tool_name":"Bash","tool_input":{{"command":"ls"#,
             project.path().display()
         );
-        let output = process_native_input(&truncated).unwrap();
+        let output = process_native_input(&truncated, || panic!("invalid payload reached the handler")).unwrap();
         let reason = crate::gates::facts::hook_denial(&output).expect("an unreadable payload cannot be checked, so it stays closed");
         assert!(crate::gates::codes_in(reason).contains(&"H-01"), "{reason}");
 
@@ -91,7 +97,7 @@ mod tests {
         assert!(crate::gates::facts::hook_denial(&ordinary).is_none());
 
         let input = call("Bash", serde_json::json!({"command": "ls"}));
-        record_unavailable(&input, "CASSY GUARD UNAVAILABLE: hook processing failed.");
+        record_unavailable(&input, Some(&cas_root), "CASSY GUARD UNAVAILABLE: hook processing failed.");
         let facts = crate::store::open_event_store(&cas_root).unwrap().list_by_type(EventType::GateRefused, 10).unwrap();
         assert_eq!(facts.len(), 1, "{facts:?}");
         let metadata = facts[0].metadata.as_ref().unwrap();

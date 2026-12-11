@@ -143,8 +143,25 @@ fn startup_cloud_pull(
     )
 }
 
+pub(super) type PreparedService = (
+    crate::mcp::tools::CasService,
+    Option<Arc<crate::mcp::daemon::EmbeddedDaemon>>,
+);
+
 /// Build the active service only after the stable front authorizes activation.
-pub(super) async fn prepare_service(cas_root: std::path::PathBuf) -> anyhow::Result<(crate::mcp::tools::CasService, Option<Arc<crate::mcp::daemon::EmbeddedDaemon>>)> {
+pub(super) async fn prepare_service(cas_root: std::path::PathBuf) -> anyhow::Result<PreparedService> {
+    prepare_service_with_credentials(
+        cas_root,
+        #[cfg(feature = "mcp-proxy")]
+        crate::cli::integrate::violet::load_machine_credentials_into_process_env_except,
+    )
+    .await
+}
+
+pub(super) async fn prepare_service_with_credentials(
+    cas_root: std::path::PathBuf,
+    #[cfg(feature = "mcp-proxy")] load_proxy_credentials: fn(&[String]) -> anyhow::Result<usize>,
+) -> anyhow::Result<PreparedService> {
     let enable_daemon = true;
     use crate::cloud::CloudConfig;
     use crate::mcp::daemon::{EmbeddedDaemonConfig, spawn_daemon};
@@ -342,15 +359,12 @@ pub(super) async fn prepare_service(cas_root: std::path::PathBuf) -> anyhow::Res
                 agent_name,
                 &session_id[..8.min(session_id.len())]
             );
-            match core.register_agent(session_id.clone(), agent_name, None) {
-                Ok(_) => {
-                    // Tell the daemon so it sends heartbeats
-                    if let Some(ref d) = daemon {
-                        let d = Arc::clone(d);
-                        let sid = session_id.clone();
-                        tokio::spawn(async move {
-                            d.set_agent_id(sid).await;
-                        });
+            match core.register_agent(session_id, agent_name, None) {
+                Ok(agent_id) => {
+                    // Bind the canonical owner before activating the service.
+                    // A resumed session may use a different registry ID.
+                    if let Some(ref daemon) = daemon {
+                        daemon.set_agent_id(agent_id).await;
                     }
                 }
                 Err(e) => {
@@ -399,11 +413,9 @@ pub(super) async fn prepare_service(cas_root: std::path::PathBuf) -> anyhow::Res
         let cfg = load_proxy_config_for_process(&cas_root);
         match cfg {
             Ok(cfg) if !cfg.servers.is_empty() => {
-                if let Err(error) =
-                    crate::cli::integrate::violet::load_machine_credentials_into_process_env_except(
-                        &worker_proxy_policy(&cas_root)?.unwrap_or_default().supervisor_only_env
-                    )
-                {
+                if let Err(error) = load_proxy_credentials(
+                    &worker_proxy_policy(&cas_root)?.unwrap_or_default().supervisor_only_env,
+                ) {
                     eprintln!("[Cassy] Failed to load machine-scoped proxy credentials: {error}");
                 }
                 eprintln!(

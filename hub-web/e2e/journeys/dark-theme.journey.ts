@@ -10,9 +10,8 @@ import type { Page } from "@playwright/test";
 
 // A row is named "<project> on <machine>, …"; the row's own controls are not.
 const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Choose a supervisor" }).getByRole("button", { name: /^cas-src on / });
-// The palette stays in the DOM when closed, so its rows are read with includeHidden.
-const commandPalette = (page: Page) => page.getByRole("dialog", { name: "Commands", includeHidden: true });
-const appearanceRow = (page: Page, scheme: string) => commandPalette(page).getByRole("menuitemradio", { name: `Appearance · ${scheme}`, includeHidden: true });
+const commandPalette = (page: Page) => page.getByRole("dialog", { name: "Commands" });
+const appearanceRow = (page: Page, scheme: string) => commandPalette(page).getByRole("menuitemradio", { name: `Appearance · ${scheme}` });
 
 test("HUB-J10 switch to dark and keep reading", async ({ page, journey }) => {
   if (await phoneLayout(page)) { await phoneDark(page, journey); return; }
@@ -49,7 +48,9 @@ test("HUB-J10 switch to dark and keep reading", async ({ page, journey }) => {
   await journey.stage("The choice survives a reload", async () => {
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-scheme", "dark");
+    await page.getByRole("button", { name: "Appearance & commands" }).click();
     await expect(appearanceRow(page, "dark")).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Send to the cas-src supervisor", exact: true })).toBeVisible();
     await expect(page.getByRole("log").getByText("Status: the Linux lane is green; the Mac lane is still running.")).toBeVisible();
   });

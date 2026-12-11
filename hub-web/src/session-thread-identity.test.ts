@@ -65,6 +65,9 @@ describe("session-bound thread history (cas-55a4)", () => {
     expect(details.open).toBe(false);
     expect(details.querySelector(".earlier-label")?.textContent).toContain("wise-lion-31");
     expect(details.querySelector(".earlier-count")?.textContent).toBeTruthy();
+    expect(details.querySelector("time")).toBeNull();
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
     const time = details.querySelector("time")!;
     expect(time.textContent).toMatch(/ 9:20 PM$/);
     expect(time.textContent).not.toBe("9:20 PM");
@@ -72,7 +75,6 @@ describe("session-bound thread history (cas-55a4)", () => {
     expect(details.querySelectorAll("button")).toHaveLength(0);
     // The section sits above the thread, and an opened section stays open on repaint.
     expect(section.nextElementSibling?.classList.contains("conversation-load-earlier")).toBe(true);
-    details.open = true;
     history.hydrateReply(said(12, "Still going.", "Accounting-rapid-gazelle-52", at(30, 9, 5)));
     view.update();
     expect(section.querySelector<HTMLDetailsElement>("details.earlier-session")!.open).toBe(true);

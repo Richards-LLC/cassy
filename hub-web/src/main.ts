@@ -1029,6 +1029,14 @@ function openRepairDialog(machineId: string): void {
 
 let renderPairDialogMarkup: typeof import("./pair-dialog-markup").pairDialogMarkup | undefined;
 let pairingDialogLoading: Promise<void> | undefined;
+function appendDialog(markup: string): HTMLDialogElement {
+  const template = document.createElement("template");
+  setHtml(template, trustedHtml(markup));
+  const dialog = template.content.querySelector("dialog")!;
+  app.append(dialog);
+  return dialog;
+}
+
 function openPairDialog(opener?: Element | null): void {
   if (!renderPairDialogMarkup) {
     pairingDialogLoading ??= import("./pair-dialog-markup").then((module) => {
@@ -1042,8 +1050,7 @@ function openPairDialog(opener?: Element | null): void {
   let dialog = app.querySelector<HTMLDialogElement>("#pair-dialog");
   if (!dialog?.open) {
     dialog?.remove();
-    app.insertAdjacentHTML("beforeend", pairDialogMarkup());
-    dialog = app.querySelector<HTMLDialogElement>("#pair-dialog")!;
+    dialog = appendDialog(pairDialogMarkup());
     bindPairDialog();
     openModal(dialog, { opener, fallbackOpener: "#pair-toggle" });
   }
@@ -6460,20 +6467,13 @@ function openCommandPalette(event?: MouseEvent): void {
   commandPaletteOpen = true;
   if (!wasOpen) {
     document.querySelector("#command-palette")?.remove();
-    app.insertAdjacentHTML("beforeend", currentCommandPaletteMarkup());
-    const palette = app.querySelector<HTMLDialogElement>("#command-palette")!;
+    const palette = appendDialog(currentCommandPaletteMarkup());
     bindCommandPalette(palette);
     openModal(palette, { opener: commandPaletteOpener ?? null, fallbackOpener: "#command-palette-toggle", focus: "#command-palette-query" });
   }
-  // That reused dialog still carries the last filter, its hidden rows and the
-  // no-match line. Every fresh open starts from the full list; Ctrl+K on an
-  // already open palette keeps what is being typed.
-  const query = document.querySelector<HTMLInputElement>("#command-palette-query");
-  if (query && !wasOpen) {
-    query.value = "";
-    query.dispatchEvent(new Event("input"));
-  }
-  query?.focus();
+  // A fresh palette is bound and focused by openModal. Keep the filter if
+  // Ctrl+K brings focus back to a palette that's already open.
+  if (wasOpen) document.querySelector<HTMLInputElement>("#command-palette-query")?.focus();
 }
 
 function globalShortcut(event: KeyboardEvent): void {

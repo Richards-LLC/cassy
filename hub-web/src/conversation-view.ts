@@ -878,7 +878,11 @@ export class ConversationView {
     // Only re-append when the sequence changed: an unchanged list keeps its
     // scroll position and selection.
     const same = this.msgs.children.length === children.length && children.every((node, index) => this.msgs.children[index] === node);
-    if (!same || window.above > 0 || window.below > 0) reconcileChildren(this.msgs, [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])]);
+    if (!same || window.above > 0 || window.below > 0) {
+      const items = [...(window.above > 0 ? [this.above] : []), ...children, ...(window.below > 0 ? [this.below] : [])];
+      if (this.msgs.childElementCount === 0) this.msgs.append(...items);
+      else reconcileChildren(this.msgs, items);
+    }
     this.renderPinned(document);
     this.renderUnsent();
     const historyError = this.options.historyError?.();
@@ -1645,12 +1649,8 @@ export class ConversationView {
     // replacement instead of dropping it to the page body.
     const active = document.activeElement;
     let refocus: { bubble: HTMLElement; className: string } | undefined;
-    const runs = new Map(group.turns.flatMap((turn, index) => {
+    for (const turn of group.turns) {
       const run = this.unconfirmedByKey.get(turn.key);
-      return run ? [[index, run] as const] : [];
-    }));
-    for (const [index, turn] of group.turns.entries()) {
-      const run = runs.get(index);
       const signature = this.turnSignature(turn) + (run ? JSON.stringify(run) : "");
       let bubble = existing.get(turn.key);
       let sheets: HTMLElement[] = [];
@@ -1661,16 +1661,18 @@ export class ConversationView {
         const focusedClass = previous && active instanceof HTMLElement && previous.contains(active) ? active.className : undefined;
         if (turn.event.kind === "send") bubble = this.renderSend(document, turn, turn.event.value, run);
         else ({ bubble, sheets } = this.renderReply(document, turn, turn.event.value));
-        // Ask/blocker bodies carry their attachment nodes inside the object.
-        const nested = [...(previous?.querySelectorAll<HTMLElement>("[data-attachment-signature]") ?? [])];
-        [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
-          const kept = nested[index];
-          if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
-        });
-        const cards = [...(previous?.querySelectorAll<HTMLElement>(".reply-file-card") ?? [])];
-        for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
-          const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
-          if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+        if (previous) {
+          // Ask/blocker bodies carry their attachment nodes inside the object.
+          const nested = [...previous.querySelectorAll<HTMLElement>("[data-attachment-signature]")];
+          [...bubble.querySelectorAll<HTMLElement>("[data-attachment-signature]")].forEach((sheet, index) => {
+            const kept = nested[index];
+            if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
+          });
+          const cards = [...previous.querySelectorAll<HTMLElement>(".reply-file-card")];
+          for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
+            const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
+            if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+          }
         }
         bubble.classList.add("conversation-turn");
         bubble.dataset.testid = "conversation-turn";

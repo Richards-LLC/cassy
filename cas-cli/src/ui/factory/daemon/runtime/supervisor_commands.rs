@@ -473,10 +473,8 @@ fn native_observation(command: Command, before: &str, current: &str, output: &st
 /// Codex's native info cell, emitted after the model selection succeeds.
 /// Source: openai/codex codex-rs/tui/src/app/event_dispatch.rs; the argument form
 /// prints `for this session only` and, on the priority tier, a trailing `fast`.
-fn codex_model_selection(before: &str, current: &str) -> Option<(String, Option<String>)> {
-    current.lines().filter(|line| !before.lines().any(|old| old == *line)).find_map(|line| {
-        let line = line.trim().strip_prefix("• ")?;
-        let selected = line.strip_prefix("Model changed to ")?;
+fn codex_model_selection(current: &str) -> Option<(String, Option<String>)> {
+    current.lines().rev().find_map(|line| line.trim().strip_prefix("• Model changed to ")).and_then(|selected| {
         let selected = selected.strip_suffix(" for this session only").or_else(|| selected.strip_suffix(" for this conversation")).unwrap_or(selected);
         let mut words = selected.split_whitespace().peekable();
         let model = words.next()?;
@@ -1360,7 +1358,7 @@ impl FactoryDaemon {
                 let output = self.pane_buffers.get(pane.id()).and_then(|buffer| buffer.plain_text_since(record.output_from)).unwrap_or_default();
                 if let Some((phase, detail)) = model_outcome(pane.harness(), &record.before, &current, &output) {
                     if phase == Phase::Observed && pane.harness() == cas_mux::SupervisorCli::Codex
-                        && let Some((model, effort)) = codex_model_selection(&record.before_command, &current)
+                        && let Some((model, effort)) = codex_model_selection(&current)
                     {
                         record_supervisor_model(self.app.cas_dir(), &self.session_name, self.app.supervisor_name(), &model, effort.as_deref());
                     }
@@ -2405,12 +2403,14 @@ mod tests {
             ("• Model changed to gpt-6.2-sol high fast for this session only\n›", ("gpt-6.2-sol", Some("high"))),
             ("• Model changed to gpt-6-luna for this session only\n›", ("gpt-6-luna", None)),
         ] {
-            assert_eq!(codex_model_selection("", text), Some((expected.0.to_owned(), expected.1.map(str::to_owned))), "{text}");
+            assert_eq!(codex_model_selection(text), Some((expected.0.to_owned(), expected.1.map(str::to_owned))), "{text}");
         }
         for text in ["Select model\ngpt-6.1-sol", "› /model gpt-6.1-sol", "Model changed to gpt-6.1-sol xhigh", "• Failed to save default model: error"] {
-            assert!(codex_model_selection("", text).is_none(), "{text}");
+            assert!(codex_model_selection(text).is_none(), "{text}");
         }
-        assert!(codex_model_selection("• Model changed to gpt-6.1-sol high", "• Model changed to gpt-6.1-sol high\n›").is_none());
+        assert_eq!(
+            codex_model_selection("• Model changed to gpt-6-sol high for this session only\n• Model changed to gpt-6-luna medium for this session only\n›"),
+            Some(("gpt-6-luna".to_owned(), Some("medium".to_owned()))), "the newest confirmation on screen is this pick");
     }
     #[tokio::test(flavor = "current_thread")]
     async fn a_rewind_picker_can_be_observed_and_closed_even_after_timeout() {

@@ -18,7 +18,6 @@ const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Ch
 // The header's connection chip; attribute checks read it even while it carries no words.
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const readingThread = (page: Page) => page.getByTestId("conversation-thread");
-// An open readwrite transaction on the device's reply store queues the app's own write, so keeping a reply lands after its previews.
 const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((ready, fail) => {
   const open = indexedDB.open("cas-commander-delivery-v1", 1);
   open.onerror = () => fail(open.error);

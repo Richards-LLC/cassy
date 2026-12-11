@@ -78,7 +78,7 @@ struct Issues {
 
 pub(super) fn build(root: &Path, since: DateTime<Utc>, until: DateTime<Utc>) -> Result<WindowReport> {
     ensure!(since < until, "--since must precede --until");
-    let db = cas_store::shared_db::open_read_only(&root.join("cas.db"))?;
+    let db = super::open_report_db(root)?;
     let history = cas_store::quality_report_history(&db)?;
     let events: Vec<_> = history.iter()
         .filter(|row| row.occurred_at >= since && row.occurred_at < until)

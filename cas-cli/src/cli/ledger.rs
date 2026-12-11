@@ -936,8 +936,19 @@ fn release_window(
     Ok((wanted.unwrap_or_else(|| "unreleased".to_string()), false, from, None))
 }
 
+fn open_report_db(cas_root: &Path) -> Result<rusqlite::Connection> {
+    let path = cas_root.join("cas.db");
+    if path.try_exists()? {
+        return Ok(cas_store::shared_db::open_read_only(&path)?);
+    }
+    // Git can still describe a release before this checkout records local rows.
+    let db = rusqlite::Connection::open_in_memory()?;
+    db.pragma_update(None, "query_only", true)?;
+    Ok(db)
+}
+
 fn build_report(cas_root: &Path, repo: &Path, release: Option<&str>) -> Result<LedgerReport> {
-    let db = cas_store::shared_db::open_read_only(&cas_root.join("cas.db"))?;
+    let db = open_report_db(cas_root)?;
     let history = cas_store::quality_report_history(&db)?;
     let has_tasks = db.table_exists(None, "tasks")?;
     let releases: Vec<_> = history.iter().rev()

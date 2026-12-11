@@ -832,10 +832,10 @@ fn without_slot_probe_runs(
 ) -> Option<Vec<u8>> {
     let mut response: serde_json::Value = serde_json::from_slice(checks).ok()?;
     let runs = response.get_mut("check_runs")?.as_array_mut()?;
-    if !runs.iter().any(|run| check_run_workflow_id(run).is_some() && !matches!(
-        run.get("conclusion").and_then(serde_json::Value::as_str),
-        Some("success" | "neutral" | "skipped")
-    )) {
+    if !runs.iter().any(|run| check_run_workflow_id(run).is_some()
+        && (check_run_failed(run)
+            || run.get("conclusion").and_then(serde_json::Value::as_str) == Some("cancelled")))
+    {
         return None;
     }
     let probe: serde_json::Value = serde_json::from_slice(&fetch_probe_runs()?).ok()?;

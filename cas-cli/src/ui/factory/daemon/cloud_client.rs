@@ -205,6 +205,10 @@ impl CloudClientHandle {
         }
         events
     }
+
+    pub(super) async fn recv_relay(&self) -> Option<RelayEvent> {
+        self.relay_rx.lock().await.recv().await
+    }
 }
 
 /// Spawn the cloud client background task.

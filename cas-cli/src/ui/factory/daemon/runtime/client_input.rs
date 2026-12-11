@@ -58,6 +58,12 @@ impl FactoryDaemon {
                         // Failed to send init, skip this client
                         continue;
                     }
+                    let Ok(stream) = tokio::io::unix::AsyncFd::with_interest(
+                        stream,
+                        tokio::io::Interest::READABLE,
+                    ) else {
+                        continue;
+                    };
 
                     self.clients.insert(
                         client_id,
@@ -106,7 +112,7 @@ impl FactoryDaemon {
             if let Some(client) = self.clients.get_mut(&client_id) {
                 let mut buf = [0u8; 4096];
                 loop {
-                    match client.stream.read(&mut buf) {
+                    match client.stream.get_mut().read(&mut buf) {
                         Ok(0) => {
                             disconnected.push(client_id);
                             break;

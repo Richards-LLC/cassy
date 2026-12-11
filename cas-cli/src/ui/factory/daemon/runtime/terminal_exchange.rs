@@ -210,7 +210,7 @@ mod tests {
         (
             WsConnection {
                 sink,
-                stream,
+                stream: stream.peekable(),
                 pane_sizes: HashMap::new(),
                 relay_trusted: false,
             },

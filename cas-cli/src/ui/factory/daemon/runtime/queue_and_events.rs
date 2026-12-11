@@ -14910,7 +14910,7 @@ mod tests {
             0,
             WsConnection {
                 sink,
-                stream,
+                stream: stream.peekable(),
                 pane_sizes: Default::default(),
                 relay_trusted: true,
             },
@@ -15150,7 +15150,7 @@ mod tests {
             0,
             WsConnection {
                 sink,
-                stream,
+                stream: stream.peekable(),
                 pane_sizes: Default::default(),
                 relay_trusted: true,
             },

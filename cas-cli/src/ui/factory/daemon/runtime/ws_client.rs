@@ -1,6 +1,6 @@
 use crate::ui::factory::daemon::imports::*;
 use crate::ui::factory::protocol::{ClientMessage, DaemonMessage, PaneBootstrap};
-use futures_util::{FutureExt, SinkExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 const COMMANDER_WELCOME_WARN_BYTES: usize = 2 * 1024 * 1024;
@@ -173,7 +173,7 @@ impl FactoryDaemon {
                 client_id,
                 WsConnection {
                     sink,
-                    stream,
+                    stream: stream.peekable(),
                     pane_sizes: HashMap::new(),
                     relay_trusted,
                 },

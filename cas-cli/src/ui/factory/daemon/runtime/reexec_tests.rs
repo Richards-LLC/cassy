@@ -286,7 +286,7 @@ fn reexec_adopts_two_panes_and_rolls_back_failed_candidate() {
                         }).unwrap();
                     let cut = crate::ui::factory::protocol::FRAME_HEADER_SIZE + 2;
                     for client in daemon.gui_clients.values_mut() {
-                        client.stream.write_all(&frame[..cut]).unwrap();
+                        client.stream.get_mut().write_all(&frame[..cut]).unwrap();
                         client.write_buf.extend(&frame[cut..]);
                     }
                 }

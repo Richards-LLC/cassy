@@ -248,7 +248,7 @@ mod tests {
             0,
             crate::ui::factory::daemon::WsConnection {
                 sink,
-                stream,
+                stream: stream.peekable(),
                 pane_sizes: Default::default(),
                 relay_trusted: false,
             },

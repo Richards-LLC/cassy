@@ -339,13 +339,13 @@ impl FactoryDaemon {
     ///
     /// Called each tick in the main daemon loop. Handles attach/detach/input/resize
     /// from remote users connected via the cloud relay channel.
-    pub(super) async fn process_relay_events(&mut self) {
+    pub(super) async fn process_relay_events(&mut self, first: Option<RelayEvent>) {
         let events = match self.cloud_handle {
             Some(ref handle) => handle.try_recv_relay(),
             None => return,
         };
 
-        for event in events {
+        for event in first.into_iter().chain(events) {
             match event {
                 RelayEvent::AttachRequest {
                     client_id,

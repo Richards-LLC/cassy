@@ -1177,6 +1177,14 @@ impl Pane {
         self.partial_esc.clear();
     }
 
+    /// Register interest in the PTY's next event without draining this pane.
+    pub fn poll_pty_ready(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<()> {
+        match &mut self.backend {
+            PaneBackend::Pty(pty) => pty.poll_event_ready(cx),
+            PaneBackend::None => std::task::Poll::Pending,
+        }
+    }
+
     pub fn poll(&mut self) -> Option<PtyEvent> {
         let event = match &mut self.backend {
             PaneBackend::Pty(pty) => pty.try_recv(),

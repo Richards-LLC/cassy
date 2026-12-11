@@ -70,19 +70,23 @@ impl SqlitePromptQueueStore {
         let terminal = terminal.or_else(|| {
             (row.target != "all_workers" && legacy_ack).then(|| "acknowledged".to_string())
         });
-        let body_seen: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM prompt_queue_recipient_seen
-             WHERE prompt_id = ?1 AND recipient = ?2
-               AND source IN ('inbox_poll','hook_surfaced','observed_wake'))",
-            params![row.id, recipient],
-            |r| r.get(0),
-        )?;
         let settled = terminal.is_some();
         let status = if let Some(terminal) = terminal {
             terminal
-        } else if needs_full_recovery(&row) || !body_seen || named_read {
-            return Ok(RecipientDelivery::Full(row));
         } else {
+            let (body_seen, poll_settled) = conn.query_row(
+                "SELECT COALESCE(source IN ('inbox_poll','hook_surfaced','observed_wake'), 0), poll_settled
+                 FROM prompt_queue_recipient_seen WHERE prompt_id = ?1 AND recipient = ?2",
+                params![row.id, recipient],
+                |r| Ok((r.get::<_, bool>(0)?, r.get::<_, Option<String>>(1)?)),
+            ).optional()?.unwrap_or_default();
+            let poll_rendered_body = matches!(poll_settled.as_deref(),
+                Some(POLL_NAMED_BODY_RENDERED | POLL_REDELIVERY_BODY_RENDERED));
+            // A first batch poll can race the next turn. References and
+            // provisional handoffs still allow a full read by ID.
+            if needs_full_recovery(&row) || !body_seen || (named_read && !poll_rendered_body) {
+                return Ok(RecipientDelivery::Full(row));
+            }
             "already surfaced; not acknowledged".to_string()
         };
         row.reference_only = true;
@@ -236,6 +240,13 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let store = SqlitePromptQueueStore::open(temp.path()).unwrap();
         store.init().unwrap();
+        let legacy = store.enqueue("supervisor", "legacy-worker", "Legacy message").unwrap();
+        store.conn.lock().unwrap().execute(
+            "INSERT INTO prompt_queue_recipient_seen (prompt_id, recipient, seen_at) VALUES (?1, ?2, ?3)",
+            params![legacy, "legacy-worker", Utc::now().to_rfc3339()],
+        ).unwrap();
+        assert!(store.recipient_delivery(legacy, "legacy-worker").unwrap().unwrap().is_full());
+
         let body = "Named details of the work.\n".repeat(100);
         let id = store.enqueue("supervisor", "worker-a", &body).unwrap();
         // A handoff alone never replaces the first body with a reference.

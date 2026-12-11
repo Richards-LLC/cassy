@@ -3959,7 +3959,6 @@ impl CasService {
         // row is always retained here with its notification id and an
         // operator-readable reason; no suppression may disappear silently.
         let mut withheld: Vec<(i64, String)> = Vec::new();
-        let mut redelivered = 0usize;
         let mut shown_redeliveries: Vec<i64> = Vec::new();
         let mut sent_in_full: Vec<i64> = Vec::new();
         let mut rendered_named: Vec<i64> = Vec::new();
@@ -4188,14 +4187,7 @@ impl CasService {
                         .processed_at
                         .map(|at| (now - at).num_minutes())
                         .unwrap_or_default();
-                    replays.push((
-                        message.id,
-                        format!(
-                            "{} from {}, delivered {age_mins} min ago",
-                            message.summary.as_deref().unwrap_or("no summary"),
-                            message.source
-                        ),
-                    ));
+                    replays.push((message.id, format!("delivered {age_mins} min ago")));
                     continue;
                 }
                 // GH #1799: a body too long for any hook went whole in the
@@ -4223,7 +4215,6 @@ impl CasService {
                     ));
                 }
                 InboxRedelivery::MarkRedelivery => {
-                    redelivered += 1;
                     // cas-6ccb: shown again in full here; no third showing.
                     shown_redeliveries.push(message.id);
                     body.push_str(&format!(
@@ -4269,7 +4260,7 @@ impl CasService {
                 (*id, format!("not replayed by inbox_poll: {what}"))
             }))
             .chain(shown_redeliveries.iter().map(|id| {
-                (*id, "shown again by inbox_poll as an earlier delivery".to_string())
+                (*id, cas_store::POLL_REDELIVERY_BODY_RENDERED.to_string())
             }))
             .chain(sent_in_full.iter().map(|id| {
                 (*id, "named by inbox_poll; the transport carried the full body".to_string())
@@ -4278,7 +4269,7 @@ impl CasService {
             // the batch-poll recovery repeat; this settles rendering only,
             // never an acknowledgement or subsequent model action.
             .chain(rendered_named.iter().map(|id| {
-                (*id, "requested full body rendered by named inbox_poll".to_string())
+                (*id, cas_store::POLL_NAMED_BODY_RENDERED.to_string())
             }))
             .collect();
         if let Err(error) = queue.settle_polled_rows(&aliases, &settled) {
@@ -4290,59 +4281,14 @@ impl CasService {
             );
         }
 
-        let replay_note = (!replays.is_empty()).then(|| {
-            format!(
-                "Not replayed: {} older message(s) your transport delivered more than {} min ago \
-                 and you have had since: {}",
-                replays.len(),
-                INBOX_REPLAY_AFTER_SECS / 60,
-                replays
-                    .iter()
-                    .map(|(id, what)| format!("{id} ({what})"))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            )
-        });
-        if rendered == 0
-            && withheld.is_empty()
-            && let Some(note) = replay_note.as_deref()
-        {
-            return Ok(Self::success(format!(
-                "No new messages for {recipient}. {note}."
-            )));
-        }
-        if rendered == 0 {
-            let ids = withheld
-                .iter()
-                .map(|(id, reason)| format!("{id} ({reason})"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Ok(Self::success(format!(
-                "No unread messages for {recipient} — withheld {} message(s) no longer \
-                 current: {ids}{}",
-                withheld.len(),
-                replay_note
-                    .as_deref()
-                    .map(|note| format!(". {note}"))
-                    .unwrap_or_default()
-            )));
-        }
-
-        let mut output = format!(
-            "Pulled {rendered} unread message(s) for {recipient} (inbox claim: marked seen \
-             now; an unnamed direct message you neither message_ack nor answer is shown once more at \
-             your next turn, except broadcasts and rows withheld or marked already delivered \
-             here; daemon transport delivery is unchanged)"
-        );
-        if redelivered > 0 {
-            output.push_str(&format!(
-                ". {redelivered} marked {INBOX_REDELIVERY_MARKER}: already handed to your \
-                 transport once — treat as a duplicate unless you never acted on it"
-            ));
-        }
+        let mut output = if rendered == 0 {
+            format!("No unread messages for {recipient}")
+        } else {
+            format!("Pulled {rendered} unread message(s)")
+        };
         if !withheld.is_empty() {
             output.push_str(&format!(
-                ". Withheld {} message(s) no longer current: {}",
+                "\n{} withheld: {}",
                 withheld.len(),
                 withheld
                     .iter()
@@ -4351,11 +4297,20 @@ impl CasService {
                     .join(", ")
             ));
         }
-        if let Some(note) = replay_note {
-            output.push_str(&format!(". {note}"));
+        if !replays.is_empty() {
+            output.push_str(&format!(
+                "\nNot replayed: {}",
+                replays
+                    .iter()
+                    .map(|(id, what)| format!("{id} ({what})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
         }
-        output.push_str(":\n\n");
-        output.push_str(&body);
+        if !body.is_empty() {
+            output.push_str("\n\n");
+            output.push_str(&body);
+        }
 
         Ok(Self::success(output))
     }
@@ -7314,6 +7269,7 @@ mod cas_89e1_post_merge_message_type_tests {
         env.set("CAS_AGENT_NAME", "supervisor-a");
         env.set("CAS_AGENT_ROLE", "supervisor");
         for claimed in [false, true] {
+            env.set("CAS_FACTORY_SUPERVISOR_CLI", if claimed { "claude" } else { "codex" });
             let temp = tempfile::tempdir().unwrap();
             let root = crate::store::init_cas_dir(temp.path()).unwrap();
             let core = crate::mcp::server::CasCore::with_daemon(root.clone(), None, None);
@@ -7346,18 +7302,22 @@ mod cas_89e1_post_merge_message_type_tests {
                 assert!(queue.claim_recipient_transport(id, "supervisor-a").unwrap());
             }
             let service = gh_1171_service(&core);
-            let response = response_text(
-                service
+            let named_poll = async |notification_id| {
+                response_text(service
                     .inbox_poll(
                         serde_json::from_value(serde_json::json!({
-                            "action":"inbox_poll", "notification_id":id, "limit":1
+                            "action":"inbox_poll", "notification_id":notification_id, "limit":1
                         }))
                         .unwrap(),
                     )
                     .await
-                    .unwrap(),
-            );
+                    .unwrap())
+            };
+            let response = named_poll(id).await;
             assert!(response.contains(&long));
+            let repeat = named_poll(id).await;
+            assert!(!repeat.contains(&long), "settled named read: {repeat}");
+            assert!(repeat.contains(&format!("[{id}]")), "{repeat}");
             // A scan may have read the old transport claim while this named poll
             // consumed it. Its delayed receipt must not replace the poll or its
             // settlement, including the next-turn recovery decision.
@@ -7406,18 +7366,36 @@ mod cas_89e1_post_merge_message_type_tests {
                     .confirmed_at
                     .is_none()
             );
+            let blocker = "<cas-blocker worker=\"worker-a\" task_id=\"cas-proof\">Choose a repair.</cas-blocker>";
+            let blocker_id = queue
+                .enqueue_with_session("worker-a", "supervisor-a", blocker, "factory-a")
+                .unwrap();
+            let merge = "<cas-merge-request>{\"task_id\":\"cas-proof\",\"branch_tip\":\"abc\",\"target_branch\":\"main\",\"target_branch_tip\":\"def\"}</cas-merge-request>";
+            let merge_id = queue
+                .enqueue_with_session("worker-a", "supervisor-a", merge, "factory-a")
+                .unwrap();
+            let poll_turn = chrono::Utc::now();
             let batch = response_text(
                 service
                     .inbox_poll(
                         serde_json::from_value(serde_json::json!({
-                            "action":"inbox_poll", "limit":1
+                            "action":"inbox_poll", "limit":3
                         }))
                         .unwrap(),
                     )
                     .await
                     .unwrap(),
             );
-            assert!(batch.contains("Another request")); // pin: fixture body must reach the real handler.
+            assert_eq!(batch.matches("Another request").count(), 1, "{batch}");
+            assert_eq!(batch.matches(blocker).count(), 1, "{batch}");
+            assert_eq!(batch.matches(merge).count(), 1, "{batch}");
+            assert_eq!(batch.lines().filter(|line| line.starts_with("**[")).count(), 3, "{batch}");
+            assert!(batch.lines().next().unwrap().chars().count() <= 80, "{batch}");
+            let same_turn =
+                crate::hooks::handlers::handlers_middle::factory_inbox::surface_polled_unacked(
+                    &root, &input, poll_turn, &mut budget,
+                );
+            assert!(same_turn.and_then(|out| out.text).is_none());
             let repeated =
                 crate::hooks::handlers::handlers_middle::factory_inbox::surface_polled_unacked(
                     &root,
@@ -7429,12 +7407,21 @@ mod cas_89e1_post_merge_message_type_tests {
                 .unwrap();
             assert!(!repeated.contains("Another request")); // pin: an ordinary polled body is recovered by reference.
             assert!(repeated.contains(&format!("Message {untouched}:")), "{repeated}");
+            assert_eq!(repeated.matches(blocker).count(), 1, "{repeated}");
+            assert_eq!(repeated.matches(merge).count(), 1, "{repeated}");
             assert!(!repeated.contains(&long));
+
+            for (id, body) in [(blocker_id, blocker), (merge_id, merge)] {
+                queue.acknowledge_for_recipients(id, &["supervisor-a".into()], None).unwrap();
+                let acknowledged = named_poll(id).await;
+                assert!(!acknowledged.contains(body), "{acknowledged}");
+                assert!(acknowledged.contains(&format!("[{id}]")), "{acknowledged}");
+            }
         }
     }
 
     /// cas-bfef: a supervisor pane that was handed only a wake line has not had
-    /// the body. Its first named poll is the first delivery; the next is a replay.
+    /// the body. Its first named poll delivers it; the next names the receipt.
     #[tokio::test(flavor = "current_thread")]
     async fn cas_bfef_named_poll_after_a_wake_line_is_the_first_delivery() {
         let mut env = TestEnvGuard::temp_home();
@@ -7514,9 +7501,8 @@ mod cas_89e1_post_merge_message_type_tests {
         assert!(!first.contains(&format!("marked {INBOX_REDELIVERY_MARKER}")), "{first}");
         assert!(provenance(&first).contains(" first]"), "{first}");
         let second = poll().await;
-        assert!(second.contains(body), "{second}");
-        assert!(header(&second).contains(INBOX_REDELIVERY_MARKER), "{second}");
-        assert!(provenance(&second).contains(" replay]"), "{second}");
+        assert!(!second.contains(body), "{second}");
+        assert!(header(&second).contains(&format!("[{id}]")), "{second}");
     }
 
     /// GH #1171: a worker's `target=supervisor` failed with "Cannot resolve

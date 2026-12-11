@@ -769,6 +769,14 @@ fn recycle_worker_cli(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
     }
 }
 
+fn context_reset_cli(agent: &cas_types::Agent) -> cas_mux::SupervisorCli {
+    if agent.role == cas_types::AgentRole::Supervisor {
+        supervisor_cli_from_agent(agent)
+    } else {
+        recycle_worker_cli(agent)
+    }
+}
+
 /// The harness an account folder belongs to, by its `~/.claude[-*]` or
 /// `~/.codex[-*]` name; `None` for any other folder.
 fn account_dir_harness(dir: &str) -> Option<cas_mux::SupervisorCli> {
@@ -7294,7 +7302,8 @@ impl CasService {
         // cas-24f3: resolve the harness exactly as the recycle recipe does, so
         // a Codex row misrecorded as Claude is not sent down the Claude path.
         if recipients.len() == 1
-            && recycle_worker_cli(&recipients[0]) == cas_mux::SupervisorCli::Codex
+            && recipients[0].role == AgentRole::Worker
+            && context_reset_cli(&recipients[0]) == cas_mux::SupervisorCli::Codex
         {
             let mut recycle_req = req;
             recycle_req.action = "recycle_worker".to_string();
@@ -7333,12 +7342,21 @@ impl CasService {
         let mut refusals: Vec<String> = Vec::new();
 
         for agent in recipients {
-            let cli = recycle_worker_cli(&agent);
+            let cli = context_reset_cli(&agent);
             if reset::context_reset_command(cli).is_none() {
                 refusals.push(format!(
                     "{}: {}",
                     agent.name,
                     reset::unsupported_reason(cli)
+                ));
+                continue;
+            }
+            if cli == cas_mux::SupervisorCli::Codex && agent.role == AgentRole::Supervisor {
+                refusals.push(format!(
+                    "{}: a Codex supervisor's in-place /clear leaves nothing Cassy can attribute to \
+                     it until its next turn, and a supervisor cannot be recycled, so Cassy did not \
+                     attempt a reset.",
+                    agent.name
                 ));
                 continue;
             }

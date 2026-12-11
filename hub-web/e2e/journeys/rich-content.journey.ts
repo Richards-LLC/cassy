@@ -601,6 +601,9 @@ for (const variant of variants) {
         await hub.socketOpen(PELICAN);
         hub.supervisorSays(PELICAN, `Files ready to review.\n\n\`${files[0]!.path}\`\n\n${files[1]!.path}\n\n[HTML report](${files[2]!.path})\n\n${files[3]!.path}\n\n\`/outside/refused.png\`\n\n/repo/.env`);
         await expect(log.locator(".reply-file-card")).toHaveCount(4);
+        const handles = await log.locator(".reply-file-card").elementHandles();
+        await expect(log.locator(".conversation-turn", { has: page.locator(".reply-file-card") })).toHaveAttribute("data-stored", "true");
+        expect(await Promise.all(handles.map(handle => handle.evaluate(node => node.isConnected)))).toEqual([true, true, true, true]);
         for (const file of files) {
           const card = log.locator(".reply-file-card").filter({ has: page.getByRole("button", { name: `Open ${file.name}`, exact: true }) });
           await card.evaluate(node => node.scrollIntoView({ block: "center" }));

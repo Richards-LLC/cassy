@@ -144,6 +144,7 @@ export function hydrateReplyFiles(nodes: readonly HTMLElement[], resolve: (refer
       };
       const preview = inlineAttachment(name, file, fetchView);
       preview.classList.add("reply-file-card");
+      preview.dataset.filePath = holder.dataset.filePath!;
       const original = [...holder.childNodes];
       const viewport = preview.querySelector<HTMLElement & { previewStateChanged?: (state: string) => void }>("commander-media-preview");
       if (viewport) {

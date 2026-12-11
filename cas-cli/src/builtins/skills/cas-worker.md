@@ -9,7 +9,7 @@ metadata:
 
 Cassy tools are named here without a prefix (`task`, `coordination`, `factory`, `memory`, `search`, `verification`). Call them with your harness's prefix: `mcp__cas__` in Claude Code, `mcp__cs__` in Codex, `cas__` in Grok, `cas_` in OpenCode, `mcp_cas_` in Antigravity.
 
-Follow the launch contract for startup. Work on one assigned task at a time. Start it before editing and honor the brief's scope, non-goals and layer boundaries. Backlog visibility grants no assignment.
+Follow the launch contract for startup. Never self-dispatch. One task at a time. Scope is frozen. Start the task before editing. Honor non-goals and layer boundaries.
 
 ## Phase index
 
@@ -20,16 +20,17 @@ Read the relevant section when you reach its phase. For a reference unavailable 
 | Design tests or prepare checks | [Fewest tests](../cas-writing-tests/SKILL.md#fewest-tests) and [worker discipline](references/discipline.md) |
 | Diagnose a bug | [cas-diagnosing-bugs](../cas-diagnosing-bugs/SKILL.md) |
 | Check browser changes | [Browser checks](references/discipline.md#browser-checks) |
-| Handle an admission refusal or wait for a run | [Run and wait](references/discipline.md#run-and-wait) |
-| Prepare evidence, commit, push or park | [Close gate](references/close-gate.md) and [verify-before-claim](../verify-before-claim/SKILL.md). For batch QA, see [Batch QA](references/details.md#batch-qa). |
+| Run a long command, handle an admission refusal or wait | Never block the pane. See [Run and wait](references/discipline.md#run-and-wait). |
+| Prepare evidence, commit, push or park | [Close gate](references/close-gate.md) and [verify-before-claim](../verify-before-claim/SKILL.md). When required, use `cas qa ledger init` and `cas qa ledger check`. For batch QA, see [Batch QA](references/details.md#batch-qa). |
 | Run an assigned QA pass | [cas-qa-craft](../cas-qa-craft/SKILL.md). Close with `verification action=qa_record`. |
-| Resolve a close refusal or report a blocker | [Recovery](references/recovery.md), including [Blockers and review waits](references/recovery.md#blockers-and-review-waits) |
+| Resolve VERIFICATION REQUIRED, MERGE REQUIRED or a blocker | [Recovery](references/recovery.md), including [Blockers and review waits](references/recovery.md#blockers-and-review-waits) |
 | Reuse, rebase or recover a checkout | [Queued successor and branch reuse](references/recovery.md#queued-successor-and-branch-reuse). For conflicts, use [cas-resolving-merge-conflicts](../cas-resolving-merge-conflicts/SKILL.md). |
 | Reach 80% context or receive a compaction warning | [Checkpoint](references/recovery.md#checkpoint) |
 | Produce human-facing output | [DESIGN.md first](../design-spec/references/design-md-first.md) |
-| Read evidence, coordinate with peers or file a defect | [Worker details](references/details.md) |
+| Read evidence or coordinate with peers | [Worker details](references/details.md) |
+| Route a defect | [Routing](references/details.md#credentials-and-routing). Cassy defects go to `issues.components.cassy`. Use `issues.repo`, `issues.components.violet` or `issues.components.cloud` for other defects. |
 
-The close result is the lifecycle report. A `PARKED` delivery waits for the merge verdict. Send no post-close summary and never close it again. Use `merge_request=true` only for `local_merge`. The supervisor writes release notes.
+One event gets one message. The close result is the lifecycle report. A `PARKED` delivery waits for the merge verdict. Send no post-close summary. Never re-close or ask anyone to close for you. Use `merge_request=true` only for `local_merge`. The supervisor writes release notes.
 
 ## Return contract
 

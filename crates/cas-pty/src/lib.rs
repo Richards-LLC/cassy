@@ -96,7 +96,8 @@ pub use error::{Error, Result};
 pub use input_queue::{PTY_INPUT_BUFFER_CAP, PtyInput};
 pub use process::register_spawn_observer;
 pub use pty::{
-    claude_supports_chrome_flag, claude_supports_flag, expand_claude_selector, expand_codex_home,
+    agy_model_effort, claude_supports_chrome_flag, claude_supports_flag, expand_claude_selector,
+    expand_codex_home,
 };
 pub use pty::{
     ContractRole, PROTECTED_OPERATOR_ENV, agy_supervisor_contract, agy_worker_contract,

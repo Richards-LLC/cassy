@@ -120,6 +120,11 @@ fn agy_base_model(model: &str) -> &str {
     ["low", "medium", "high", "xhigh"].iter().find_map(|tier| model.strip_suffix(&format!("-{tier}"))).unwrap_or(model)
 }
 
+fn take_effort(args: &mut Vec<String>) -> Option<String> {
+    let at = args.iter().position(|arg| arg == "--effort").filter(|at| at + 1 < args.len())?;
+    args.drain(at..=at + 1).nth(1)
+}
+
 fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, listed: &[String]) {
     let transport = match plan {
         Plan::Off => return,
@@ -154,7 +159,12 @@ fn apply_plan(config: &mut PtyConfig, cli: &str, worker: &str, plan: Plan, liste
                 if !config.args.iter().any(|arg| arg == "--model")
                     && let Some(model) = agy_default_model(listed)
                 {
-                    config.args.extend(["--model".into(), model]);
+                    let (model, effort) = cas_pty::agy_model_effort(Some(model), take_effort(&mut config.args));
+                    for (flag, value) in [("--model", model), ("--effort", effort)] {
+                        if let Some(value) = value {
+                            config.args.extend([flag.into(), value]);
+                        }
+                    }
                 }
             } else {
                 config.env.push(("ANTHROPIC_BASE_URL".into(), endpoint.clone()));

@@ -95,7 +95,8 @@ fn forbidden<T>(message: &str) -> Result<T, Refused> {
 }
 
 /// A supervisor queues once and the peer daemon sends the redacted result back
-/// to the inbox. A worker reads only its own supervisor, on this machine.
+/// to the inbox, unless it names one of its own workers on this machine. A worker
+/// reads only its own supervisor, on this machine.
 pub fn request(
     root: &Path,
     sender: &str,
@@ -117,7 +118,13 @@ pub fn request(
         return forbidden("registered supervisor or worker required");
     };
     match agent.role {
-        AgentRole::Supervisor => {}
+        AgentRole::Supervisor => {
+            if let Some(worker) = factory_mate(root, &agent, AgentRole::Worker, |a| {
+                a.name.eq_ignore_ascii_case(peer)
+            })? {
+                return own_worker(root, &worker, &query);
+            }
+        }
         AgentRole::Worker => return own_supervisor(root, &agent, peer, &query),
         _ => return forbidden("registered supervisor or worker required"),
     }
@@ -157,36 +164,56 @@ pub fn request(
     )))
 }
 
-/// Same machine, same factory session, current session only: nothing leaves
-/// this machine and no other supervisor's transcript is reachable.
+fn factory_mate(
+    root: &Path,
+    caller: &Agent,
+    role: AgentRole,
+    named: impl Fn(&Agent) -> bool,
+) -> Result<Option<Agent>, Refused> {
+    let Some(factory) = caller.factory_session.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(crate::store::open_agent_store(root)
+        .map_err(|_| "agent registry unavailable")?
+        .list(None)
+        .map_err(|_| "agent registry unavailable")?
+        .into_iter()
+        .filter(|a| {
+            a.role == role
+                && a.factory_session.as_deref() == Some(factory)
+                && a.machine_id == caller.machine_id
+                && named(a)
+        })
+        .max_by_key(|a| a.last_heartbeat))
+}
+
 fn own_supervisor(
     root: &Path,
     worker: &Agent,
     peer: &str,
     query: &Query,
 ) -> Result<Reply, Refused> {
-    const DENIED: &str = "a worker may read only its own supervisor's current transcript";
-    let factory = worker.factory_session.as_deref().filter(|s| !s.is_empty());
-    let (Some(factory), "current") = (factory, query.session.as_str()) else {
-        return forbidden(DENIED);
+    let supervisor = if query.session == "current" {
+        factory_mate(root, worker, AgentRole::Supervisor, |a| {
+            peer.eq_ignore_ascii_case("supervisor") || a.name.eq_ignore_ascii_case(peer)
+        })?
+    } else {
+        None
     };
-    let store = crate::store::open_agent_store(root).map_err(|_| "agent registry unavailable")?;
-    let supervisor = store
-        .list(None)
-        .map_err(|_| "agent registry unavailable")?
-        .into_iter()
-        .filter(|a| {
-            a.role == AgentRole::Supervisor
-                && a.factory_session.as_deref() == Some(factory)
-                && a.machine_id == worker.machine_id
-                && (peer.eq_ignore_ascii_case("supervisor") || a.name.eq_ignore_ascii_case(peer))
-        })
-        .max_by_key(|a| a.last_heartbeat);
     let Some(supervisor) = supervisor else {
-        return forbidden(DENIED);
+        return forbidden("a worker may read only its own supervisor's current transcript");
     };
     let (session, text, scan_truncated) = excerpt(root, &supervisor, query)?;
     let header = format!("Supervisor transcript response: session {session}");
+    Ok(Reply::Excerpt(cap(render(&header, &text, scan_truncated))))
+}
+
+fn own_worker(root: &Path, worker: &Agent, query: &Query) -> Result<Reply, Refused> {
+    if query.session != "current" {
+        return forbidden("a supervisor may read only its own worker's current transcript");
+    }
+    let (session, text, scan_truncated) = excerpt(root, worker, query)?;
+    let header = format!("Worker transcript response: session {session}");
     Ok(Reply::Excerpt(cap(render(&header, &text, scan_truncated))))
 }
 
@@ -223,21 +250,26 @@ fn excerpt(
     let session = agent
         .cc_session_id
         .as_deref()
-        .ok_or("supervisor transcript session is unavailable")?;
-    let cli = crate::mcp::tools::service::factory_ops::supervisor_cli_from_agent(&agent);
+        .ok_or("transcript session is unavailable")?;
+    use crate::mcp::tools::service::factory_ops as ops;
+    let (cli, account_key) = if agent.role == AgentRole::Worker {
+        (ops::worker_cli_from_agent(&agent), "worker_account_dir")
+    } else {
+        (
+            ops::supervisor_cli_from_agent(&agent),
+            "supervisor_account_dir",
+        )
+    };
     // No cwd: a Codex rollout is matched by cwd when its id does not name the
     // session, and a shared cwd is not authority to disclose that transcript.
-    let path = crate::mcp::tools::service::factory_ops::resolve_worker_transcript_path_for_account(
+    let path = ops::resolve_worker_transcript_path_for_account(
         None,
         session,
         cli,
-        agent
-            .metadata
-            .get("supervisor_account_dir")
-            .map(String::as_str),
+        agent.metadata.get(account_key).map(String::as_str),
     )
-    .ok_or("supervisor transcript is unavailable")?;
-    let mut file = File::open(path).map_err(|_| "supervisor transcript is unreadable")?;
+    .ok_or("transcript is unavailable")?;
+    let mut file = File::open(path).map_err(|_| "transcript is unreadable")?;
     let meta = file
         .metadata()
         .map_err(|_| "transcript metadata unavailable")?;
@@ -415,6 +447,77 @@ mod tests {
         assert!(!scan_truncated);
 
         let refused = excerpt(&root, &agy_supervisor("cas-sup-2"), &query("widget")).unwrap_err();
-        assert_eq!(refused, "supervisor transcript is unavailable");
+        assert_eq!(refused, "transcript is unavailable");
+    }
+
+    #[test]
+    fn a_supervisor_reads_its_own_worker_only() {
+        let env = TestEnvGuard::temp_home();
+        let root = crate::store::init_cas_dir(&env.home().join("proj")).unwrap();
+        let state = cas_pty::agy_state_dir().unwrap();
+        let logs = state.join("brain/conv-worker/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("transcript.jsonl"),
+            concat!(
+                r#"{"step":"USER_INPUT","text":"park the widget task"}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        cas_pty::record_agy_conversation_in(&state, "cas-wrk-1", "conv-worker").unwrap();
+        cas_pty::record_agy_conversation_in(&state, "cas-wrk-2", "conv-worker").unwrap();
+        let clone = env.home().join("proj");
+        let agent = |id: &str, name: &str, role: AgentRole, factory: &str, cli: &str| {
+            let mut agent = Agent::new(id.into(), name.into());
+            agent.role = role;
+            agent.factory_session = Some(factory.into());
+            agent.cc_session_id = Some(id.into());
+            agent.metadata.insert("worker_cli".into(), cli.into());
+            agent
+                .metadata
+                .insert("clone_path".into(), clone.to_string_lossy().into_owned());
+            crate::store::open_agent_store(&root)
+                .unwrap()
+                .register(&agent)
+                .unwrap();
+        };
+        agent("cas-sup-1", "sup", AgentRole::Supervisor, "fs-1", "agy");
+        agent("cas-wrk-1", "mine", AgentRole::Worker, "fs-1", "agy");
+        agent("cas-wrk-2", "theirs", AgentRole::Worker, "fs-2", "agy");
+        agent("cas-wrk-3", "codex", AgentRole::Worker, "fs-1", "codex");
+        let rollouts = env.home().join(".codex/sessions/2026/12/11");
+        std::fs::create_dir_all(&rollouts).unwrap();
+        std::fs::write(
+            rollouts.join("rollout-2026-12-11T00-00-00-other-session.jsonl"),
+            format!(
+                "{}\n{}\n",
+                serde_json::json!({"type":"session_meta","payload":{"cwd":clone,"source":"cli"}}),
+                serde_json::json!({"type":"user","text":"OTHER_SESSION_MARKER"}),
+            ),
+        )
+        .unwrap();
+
+        let Ok(reply) = request(&root, "cas-sup-1", "mine", "current", "widget", 0) else {
+            panic!("own worker is read in place");
+        };
+        assert_eq!(reply.status(), "ok");
+        assert!(reply.into_text().contains("park the widget task"));
+        assert!(matches!(
+            request(&root, "cas-sup-1", "mine", "cas-wrk-1", "widget", 0),
+            Err(Refused::Forbidden(_))
+        ));
+        assert!(request(&root, "cas-sup-1", "theirs", "current", "widget", 0).is_err());
+        assert!(
+            request(
+                &root,
+                "cas-sup-1",
+                "codex",
+                "current",
+                "OTHER_SESSION_MARKER",
+                0
+            )
+            .is_err()
+        );
     }
 }

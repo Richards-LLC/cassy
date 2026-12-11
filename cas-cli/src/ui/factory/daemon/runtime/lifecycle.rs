@@ -5162,16 +5162,10 @@ impl FactoryDaemon {
                                 .iter()
                                 .map(|worker| manager.branch_name_for_worker(worker)),
                         );
-                    } else if let Ok(output) = Command::new("git")
-                        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-                        .current_dir(&project)
-                        .output()
-                        && output.status.success()
+                    } else if let Some(branch) = crate::cloud::presence::checked_out_branch(&project)
+                        && branch.starts_with("factory/")
                     {
-                        let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                        if branch.starts_with("factory/") {
-                            watched_branches.insert(branch);
-                        }
+                        watched_branches.insert(branch);
                     }
                     let retry_runtime = tokio::runtime::Handle::current();
                     ci_watch_task = Some(tokio::task::spawn_blocking(move || {

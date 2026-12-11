@@ -34,6 +34,11 @@ fn valid_slug(slug: &str) -> bool {
 }
 
 pub(crate) fn origin_slug(cwd: &Path, timeout: Duration) -> Result<Option<String>, String> {
+    use crate::git_memo::{self, Probe};
+
+    if let Some(known) = git_memo::get(Probe::ConfiguredOrigin, cwd) {
+        return Ok(known);
+    }
     let mut git = Command::new("git");
     // Read the configured identity before Git's url.*.insteadOf transport
     // rewriting (SSH aliases and local fixture servers are not repository IDs).
@@ -50,17 +55,17 @@ pub(crate) fn origin_slug(cwd: &Path, timeout: Duration) -> Result<Option<String
     })?;
     // `git config --get` exits 1 for an unset key. Other failures, such as
     // an unreadable/malformed config, must not masquerade as absent origin.
-    if output.status.code() == Some(1) {
-        return Ok(None);
-    }
-    if !output.status.success() {
+    let slug = if output.status.code() == Some(1) {
+        None
+    } else if !output.status.success() {
         return Err(format!("GitHub origin lookup failed ({})", output.status));
-    }
-    Ok(
+    } else {
         crate::cli::integrate::github::parse_origin_url(&String::from_utf8_lossy(&output.stdout))
             .map(|repo| repo.full_name())
-            .filter(|slug| valid_slug(slug)),
-    )
+            .filter(|slug| valid_slug(slug))
+    };
+    git_memo::put(Probe::ConfiguredOrigin, cwd, slug.clone());
+    Ok(slug)
 }
 
 /// How long a process trusts a resolved canonical repository. A rename or

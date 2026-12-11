@@ -1,10 +1,11 @@
 //! Per-process memo for repeated read-only git probes.
 //!
 //! One `cas hook` process asks git the same two questions about one directory
-//! dozens of times (`rev-parse --show-toplevel`, `remote get-url origin`), and a
-//! spawn costs 30-45 ms on macOS. Hooks retain answers until exit. The MCP
-//! server, daemon and hub retain answers for at most 60 seconds, then ask git
-//! again so global and included configuration changes become visible.
+//! dozens of times (`rev-parse --show-toplevel`, `remote get-url origin`,
+//! `config --get remote.origin.url`), and a spawn costs 30-45 ms on macOS.
+//! Hooks retain answers until exit. The MCP server and hub retain answers for
+//! at most 60 seconds, the factory daemon for ten minutes, then ask git again
+//! so global and included configuration changes become visible.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,9 +18,12 @@ pub(crate) enum Probe {
     Toplevel,
     /// The configured `origin` URL of the repository rooted at the directory.
     OriginUrl,
+    /// `git config --get remote.origin.url` run in the directory.
+    ConfiguredOrigin,
 }
 
 const TTL: Duration = Duration::from_secs(60);
+const DAEMON_TTL: Duration = Duration::from_secs(600);
 
 struct Memo {
     ttl: Option<Duration>,
@@ -40,7 +44,16 @@ pub(crate) fn enable_for_process() {
 
 /// Reuse git's answers for one minute in a long-lived process.
 pub(crate) fn enable_bounded_for_process() {
-    memo().get_or_insert_with(|| Memo { ttl: Some(TTL), answers: HashMap::new() });
+    bound(TTL);
+}
+
+/// Reuse git's answers for ten minutes in the factory daemon.
+pub(crate) fn enable_bounded_for_daemon() {
+    bound(DAEMON_TTL);
+}
+
+fn bound(ttl: Duration) {
+    memo().get_or_insert_with(|| Memo { ttl: Some(ttl), answers: HashMap::new() });
 }
 
 /// The remembered answer (`Some(None)` is a remembered "no answer"), or `None`

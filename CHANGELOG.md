@@ -7,6 +7,60 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.92.0] - 2026-12-11
+
+### Fixed — Factory daemon
+
+- **Idle daemon stops re-reading unchanged repo facts** — Was: every 60 s poll re-spawned git for the origin URL (two ways), the toplevel and HEAD, and the progress watchdog listed release-train refs with nothing waiting, so the quiet-factory soak sat on its 6 spawns/min budget. Now: the daemon reuses git's answers for ten minutes, reads HEAD from the checkout, and lists lane refs only while work is waiting.
+
+### Fixed — Commander
+
+- **Reload Cassy no longer lets a later command type into Grok's or agy's MCP panel** — Was: when someone else typed during a Reload Cassy walk, the walk stopped but dropped its hold on the pane while the MCP panel was still open, so the next command or queued message was typed into the panel and acted as panel controls (enable, disable, remove). Now: the pane stays held while the MCP panel is on screen, even after a daemon restart, and only then takes input again.
+- **Commands menu keeps your unsent message** — Was: choosing Model or Usage from the header Commands menu cleared any draft starting with a slash, and choosing Shell replaced any draft with a bare bang, with no way to get the words back. Now: only a command you typed into the message box is consumed; Model and Usage leave the draft alone, and Shell puts the bang in front of it.
+- **Chart fences with a non-string kind fall back to the code block** — Was: a chart whose `kind` was an array such as `["line"]` hid the source and drew disconnected points labelled as a bar chart. Now: only the exact strings `line` and `bar` draw a chart; anything else stays selectable source.
+- **A theme crossfade the browser aborts no longer throws a page error** — Was: when the browser gave up on a theme crossfade ("Transition was aborted because of timeout in DOM update"), the rejected transition surfaced as an unhandled page error, which failed the connection-diagnostics journey on main. Now: the aborted crossfade is caught where it starts and the theme still repaints.
+- **A hidden tab no longer eats the release fireworks** — Was: a Commander tab hidden or set to reduced motion wrote the release receipt without playing, so a visible tab never played the show. Now: the receipt is written only when the show actually starts.
+
+### Fixed — Releases
+
+- **Posted release notes land on main** — Was: filling a published release's checksums left its draft modified in main's checkout, so the next `release.sh` cut refused with "the worktree has uncommitted changes" and the posted notes never reached the repo. Now: the cut carries that modified draft into the next release commit and the checkout fast-forwards clean.
+
+### Fixed — Epics
+
+- **A closing supervisor can no longer take an epic from a live owner whose status went stale** — Was: when a supervisor's old session had ended and a new session registered under the same name, a stale status on the new session let the old session's end receipt count as proof the owner was gone, so another supervisor adopted and closed the epic. Now: any registered supervisor under that name decides on its harness process alone, and the old receipt only counts when nothing is registered under the name.
+
+### Fixed — Production QA
+
+- **A walked candidate behind main refuses when main changed the journey registry** — Was: `batch_receipt` and `cas qa ledger check` recorded a walk as carried when main's missing commits touched only `docs/qa/journeys.yaml`, so a journey or step main had added or changed shipped without being walked. Now: a change to the registry or its family files in those commits refuses with `PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED` and names the file in `drifted_paths`, as a rendered path does.
+
+### Fixed — Factory
+
+- **`peer_transcript` reads a supervisor's own worker** — Was: a supervisor naming one of its workers, an agy worker included, got "no matching own-account supervisor peer; nothing sent", so a worker's recent records could not be read. Now: it names the worker (current session only) and gets the same redacted, 8 KB-capped excerpt back at once, from that worker's own harness transcript. A worker of another factory session is still not reachable.
+- **agy keeps the hub's default model** — Was: an agy worker on the home gateway with the default model and an effort tier launched with both `--effort` and the hub's `--model`, so agy ignored the model. Now: the tier moves into the model id and the launch passes no `--effort`.
+- **An idle factory stops re-reading files that have not changed** — Was: the hub and factory daemon reopened the project's `config.toml`, the session records, the sessions and `~/.cas` directories and the Commander mirror's start marker on every poll, about 614 opens a minute with nothing happening. Now: each is read again only when its size, inode or timestamps change.
+- **Clearing an agy, Grok or Codex supervisor's context now uses its own harness** — Was: clear_context read the supervisor's harness from the worker record, so every supervisor counted as Claude and an agy supervisor was refused for lacking a Claude project folder (or waited for Claude reset evidence that never came). Now: it reads the supervisor's own harness, so an agy supervisor is reset and confirmed through agy's conversation record, and a Codex supervisor is refused plainly instead of being sent down the Claude path.
+- **A retry record for a task that already moved on is dropped even when its merge had landed** — Was: a stale automatic CI merge retry whose delivery had landed stayed armed forever when no live supervisor could take it over. Now: the retry runner drops any record whose task is no longer awaiting merge at the recorded commit, landed or not.
+
+### Fixed — Merge
+
+- **A cancelled heavy-slot probe run no longer stops a merge on green CI** — Was: when fewer than two heavy slots picked up the "Linux CI slot probe" run, the cancelled probe checks on the delivery SHA read as cancelled code CI, so the merge and its automatic retry stopped with "CI was cancelled" even though the real CI run was green. Now: check runs of the slot-probe workflow are left out of the CI verdict by workflow, so a cancelled or failed probe never holds a merge, while a cancelled CI run still does.
+
+### Fixed — Supervisor controls
+
+- **Returning to an earlier Codex model is recorded** — Was: picking a model and effort whose earlier confirmation was still on screen was applied by Codex but not recorded, so Commander kept showing the previous model. Now: the newest confirmation on screen is the selection, so Commander shows the model Codex switched to.
+
+### Fixed — CI runners
+
+- **Soundwave runner slots stop filling RAM with job temp files** — Was: slots 1 and 2 wrote job temp files (nextest archive extractions of about 3.4 GB each, tempfile directories, linker scratch) into their RAM-backed private `/tmp`, and nothing removed them, so each slot held about 7 GB and kept growing. Now: both slots point `TMPDIR` at their disk-backed private `/var/tmp` and the job-completed hook empties it after every job.
+
+### Fixed — Merge guard
+
+- **A raw merge warning names the verifier hold even when CI is also pending** — Was: when a delivery PR's checks were still running or red and its verifier had not approved, the pre-tool warning showed only the CI line and dropped the task, dispatch and verifier state. Now: the one-line warning carries the verifier hold first and the CI line after it.
+
+### Fixed — Commander HTML file previews
+
+- **The page's own style can't fetch either** — Was: an HTML file card cleaned every element's style except the outermost `<html>` tag's, so a background image address there reached the preview. Now: that tag is cleaned like every other element.
+
 ## [4.91.0] - 2026-12-11
 
 ### Fixed — Commander

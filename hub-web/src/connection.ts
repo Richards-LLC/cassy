@@ -38,6 +38,7 @@ import { sessionRunning, sessionStopped, sessionsPath } from "./worker-visibilit
 import { dormantRevealed } from "./dormant-visibility";
 import type { PaneBootstrap, ScrollbackPage } from "./raw-output";
 import { workEventDetail, workEventSupport, workEventsPage, type WorkEventDetail, type WorkEventsPage, type WorkEventSupport } from "./work-events";
+import { commandEntries } from "./supervisor-controls";
 
 export type ConnectionState = ConnectionSnapshot;
 
@@ -88,7 +89,7 @@ export function messageRejection(error: unknown, envelope?: Record<string, unkno
 }
 
 export interface HubCallbacks {
-  onSupervisorCommandSupport?(session: string, supported: boolean): void;
+  onSupervisorCommandSupport?(session: string, supported: boolean, entries: import("./supervisor-controls").CommandEntry[]): void;
   onSupervisorCommandReceipt?(session: string, receipt: CommandReceipt): void;
   onState(state: ConnectionState): void;
   onAttachState?(session: string, state: AttachSnapshot): void;
@@ -98,6 +99,7 @@ export interface HubCallbacks {
   onAuthFailure?(kind: AuthFailureKind, detail: string): void;
   onCredentialRefreshed?(machine: StoredMachine): Promise<void> | void;
   onMachineInfo?(machine: HubMachineInfo | undefined): void;
+  onHubBuild?(build: string): void;
   onSessions(sessions: HubSession[], freshnessThresholdSecs?: number, stoppedSessions?: HubSession[]): void;
   /** `replaying` is a retained row the hub sends a new event stream before its live events. */
   onMachineEvent(event: Record<string, unknown>, replaying?: boolean): void;
@@ -650,6 +652,8 @@ export class HubConnectionSupervisor {
   private async probeHealth(signal: AbortSignal): Promise<void> {
     const response = await fetch(new URL("/v1/health", this.machine.baseUrl), { signal, cache: "no-store", credentials: "omit" });
     if (!response.ok) throw new HubRequestError(`daemon health failed (${response.status})`, response.status, "health_probe");
+    const { build } = await response.json().catch(() => ({})) as { build?: unknown };
+    if (typeof build === "string") this.callbacks.onHubBuild?.(build);
   }
 
   /**
@@ -787,7 +791,7 @@ export class HubConnectionSupervisor {
   private async refreshMachineInfo(signal?: AbortSignal): Promise<void> {
     try {
       const info = await this.request<HubMachineInfo>("GET", "/v1/machine", undefined, signal);
-      if (typeof info.version === "string") this.diagnostics.build(info.version);
+      if (typeof info.version === "string") { this.diagnostics.build(info.version); this.callbacks.onHubBuild?.(info.version); }
       this.acceptMachineInfo(info);
     } catch (error) {
       if (error instanceof AuthenticationError || error instanceof TransientAuthError) throw error;
@@ -1058,6 +1062,11 @@ export class HubConnectionSupervisor {
   /** The session project's friction ledger per release, for Commander's Quality sheet (cas-3dd7). */
   async quality(session: string): Promise<import("./quality-model").QualityReport> {
     return this.request("GET", `/v1/sessions/${encodeURIComponent(session)}/quality`);
+  }
+
+  /** The models this supervisor's harness offers and the one it runs, for the Model picker. */
+  async sessionModels(session: string): Promise<import("./supervisor-controls").SessionModels> {
+    return this.request("GET", `/v1/sessions/${encodeURIComponent(session)}/models`);
   }
 
   /** A command's retained outcome after its daemon is gone (cas-b521). */
@@ -2322,7 +2331,7 @@ export class HubConnectionSupervisor {
     if (message.Welcome) {
       // Before the attach turns live: its listeners read what the daemon offers.
       this.workEventSupport.set(session, workEventSupport(message.Welcome.capabilities));
-      this.callbacks.onSupervisorCommandSupport?.(session, Array.isArray(message.Welcome.capabilities) && message.Welcome.capabilities.includes("supervisor_commands"));
+      this.callbacks.onSupervisorCommandSupport?.(session, Array.isArray(message.Welcome.capabilities) && message.Welcome.capabilities.includes("supervisor_commands"), commandEntries(message.Welcome.supervisor_commands));
       const socket = this.sockets.get(session);
       if (socket) {
         this.readySockets.add(socket);

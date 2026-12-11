@@ -497,6 +497,8 @@ mod tests {
             effort: None,
             agents: Vec::new(),
             account_email: None,
+            account: None,
+            usage: None,
             project: None,
             project_name: None,
             machine_online: None,

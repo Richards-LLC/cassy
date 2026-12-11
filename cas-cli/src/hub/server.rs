@@ -37,6 +37,8 @@ pub(super) mod gateway_accounts;
 pub(crate) mod artifact_proxy;
 #[path = "command_receipts.rs"]
 mod command_receipts;
+#[path = "session_models.rs"]
+mod session_models;
 #[path = "local_image.rs"]
 mod local_image;
 
@@ -291,6 +293,10 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route(
             "/v1/sessions/{session}/commands/{client_ref}",
             get(command_receipts::read::<R>).options(preflight::<R>),
+        )
+        .route(
+            "/v1/sessions/{session}/models",
+            get(session_models::models::<R>).options(preflight::<R>),
         )
         .route(
             "/v1/sessions/{session}/lease",
@@ -783,6 +789,7 @@ async fn machine<R: SessionReadModel>(
                 "cloud_device_suggestions",
                 "supervisor_commands",
                 "retained_command_receipts",
+                "session_models",
                 "operator_pairing",
             ],
             transport: metadata.transport,
@@ -4304,14 +4311,7 @@ pub(crate) fn admit_correlated_daemon_frame(
         if context.device_id != receipt.device_id { return false; }
         if pending.get(&(session.to_owned(), receipt.client_ref.clone())) != Some(&PendingRefKind::SupervisorCommand) { return false; }
         let detail = serde_json::json!({"client_ref": receipt.client_ref, "command": receipt.command, "phase": receipt.phase}).to_string();
-        if store.audit_operation(context, match receipt.phase {
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Queued => "queued",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Submitted => "submitted",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Observed => "observed",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Refused => "denied",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Unconfirmed => "unconfirmed",
-            crate::ui::factory::supervisor_commands::SupervisorCommandPhase::Cancelled => "cancelled",
-        }, "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
+        if store.audit_operation(context, receipt.phase.audit_outcome(), "supervisor_command_receipt", Scope::PaneRead, session, Some(detail), chrono::Utc::now()).is_err() { return false; }
     }
     match correlate_daemon_frame(pending, session, bytes) {
         Correlation::Refused => false,

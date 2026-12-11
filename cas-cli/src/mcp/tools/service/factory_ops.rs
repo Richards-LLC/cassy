@@ -7327,6 +7327,7 @@ impl CasService {
             agent: cas_types::Agent,
             watch: reset::ResetWatch,
             row: i64,
+            withdrawal: Option<Result<bool, String>>,
         }
         let mut pending: Vec<PendingReset> = Vec::new();
         let mut refusals: Vec<String> = Vec::new();
@@ -7371,21 +7372,24 @@ impl CasService {
                 };
                 reset::ResetWatch::agy(state, clone_path)
             } else if cli == cas_mux::SupervisorCli::Grok {
-                let Some(sessions) = default_grok_sessions_dir() else {
+                use crate::cli::factory::wedged::{ProcessTable, RealProcessTable, find_worker_pid};
+                let Some(pid) = find_worker_pid(&RealProcessTable, &agent.name) else {
                     refusals.push(format!(
-                        "{}: no Grok home directory found, so Cassy could not verify a reset and \
-                         did not attempt one.",
+                        "{}: no running Grok process found for this worker, so Cassy could not \
+                         attribute a new session to it and did not attempt a reset.",
                         agent.name
                     ));
                     continue;
                 };
-                let Some(pid) = crate::cli::factory::wedged::find_worker_pid(
-                    &crate::cli::factory::wedged::RealProcessTable,
-                    &agent.name,
-                ) else {
+                let Some(sessions) = RealProcessTable
+                    .environ(pid)
+                    .as_deref()
+                    .and_then(grok_sessions_dir_from_environ)
+                else {
                     refusals.push(format!(
-                        "{}: no running Grok process found for this worker, so Cassy could not \
-                         attribute a new session to it and did not attempt a reset.",
+                        "{}: could not read a Grok home (GROK_HOME or HOME) from the worker \
+                         process's environment, so Cassy could not verify a reset and did not \
+                         attempt one.",
                         agent.name
                     ));
                     continue;
@@ -7431,7 +7435,7 @@ impl CasService {
                 }
                 reset::ResetWatch::claude(dirs)
             };
-            pending.push(PendingReset { agent, watch, row: 0 });
+            pending.push(PendingReset { agent, watch, row: 0, withdrawal: None });
         }
 
         if pending.is_empty() {
@@ -7481,7 +7485,23 @@ impl CasService {
         let mut outstanding: Vec<PendingReset> = pending;
         loop {
             tokio::time::sleep(reset::CONFIRMATION_POLL).await;
+            let expired = std::time::Instant::now() >= deadline;
+            if expired {
+                for item in &mut outstanding {
+                    item.withdrawal = Some(
+                        queue
+                            .withdraw_unclaimed(
+                                item.row,
+                                "context reset withdrawn: not confirmed before the timeout",
+                            )
+                            .map_err(|error| error.to_string()),
+                    );
+                }
+            }
             outstanding.retain(|item| {
+                if matches!(item.withdrawal, Some(Ok(true))) {
+                    return true;
+                }
                 let injected = queue
                     .message_delivery_report(item.row)
                     .ok()
@@ -7533,7 +7553,7 @@ impl CasService {
                     None => true,
                 }
             });
-            if outstanding.is_empty() || std::time::Instant::now() >= deadline {
+            if outstanding.is_empty() || expired {
                 break;
             }
         }
@@ -7550,10 +7570,30 @@ impl CasService {
             ));
         }
         for item in &outstanding {
+            let fate = match &item.withdrawal {
+                Some(Ok(true)) => format!(
+                    "The queued reset was {}, so it cannot land later; retry clear_context once \
+                     the worker is at its prompt, or if it is wedged use shutdown_workers + \
+                     spawn_workers (same name/worktree).",
+                    reset::RESET_WITHDRAWN
+                ),
+                Some(Ok(false)) => format!(
+                    "The reset was {}, so it may yet land; verify with worker_status, and if the \
+                     worker is wedged use shutdown_workers + spawn_workers (same name/worktree).",
+                    reset::RESET_IN_FLIGHT
+                ),
+                Some(Err(error)) => format!(
+                    "The reset could not be withdrawn ({error}), so it may yet land; verify with \
+                     worker_status, and if the worker is wedged use shutdown_workers + \
+                     spawn_workers (same name/worktree)."
+                ),
+                None => "The reset was not withdrawn, so it may yet land; verify with \
+                     worker_status, and if the worker is wedged use shutdown_workers + \
+                     spawn_workers (same name/worktree)."
+                    .to_string(),
+            };
             output.push_str(&format!(
-                "❌ {}: reset UNCONFIRMED after {}s — no {}. The command is still queued and may yet \
-                 land; verify with worker_status, and if the worker is wedged use shutdown_workers + \
-                 spawn_workers (same name/worktree).\n",
+                "❌ {}: reset UNCONFIRMED after {}s — no {}. {fate}\n",
                 item.agent.name,
                 reset::confirmation_timeout().as_secs(),
                 item.watch.expected(),
@@ -12456,6 +12496,19 @@ pub(crate) fn default_grok_sessions_dir() -> Option<std::path::PathBuf> {
         return Some(std::path::PathBuf::from(grok_home).join("sessions"));
     }
     dirs::home_dir().map(|h| h.join(".grok").join("sessions"))
+}
+
+/// A Grok worker's sessions root from its raw `/proc/<pid>/environ` bytes.
+fn grok_sessions_dir_from_environ(environ: &[u8]) -> Option<std::path::PathBuf> {
+    let var = |name: &str| {
+        environ.split(|byte| *byte == 0).find_map(|entry| {
+            let value = std::str::from_utf8(entry).ok()?.strip_prefix(name)?.strip_prefix('=')?;
+            (!value.is_empty()).then(|| std::path::PathBuf::from(value))
+        })
+    };
+    var("GROK_HOME")
+        .or_else(|| var("HOME").map(|home| home.join(".grok")))
+        .map(|home| home.join("sessions"))
 }
 
 /// Reconstruct the legacy Grok transcript path:
@@ -20669,6 +20722,23 @@ effort = "high"
             got,
             Some(std::path::PathBuf::from("/custom/grok/home/sessions"))
         );
+    }
+
+    #[test]
+    fn grok_sessions_dir_comes_from_the_workers_environment_not_ours_cas_3254() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        env.set("GROK_HOME", "/supervisor/grok");
+
+        assert_eq!(
+            grok_sessions_dir_from_environ(b"PATH=/bin\0GROK_HOME=/worker/grok\0HOME=/home/w\0"),
+            Some(std::path::PathBuf::from("/worker/grok/sessions")),
+        );
+        assert_eq!(
+            grok_sessions_dir_from_environ(b"HOME=/home/w\0"),
+            Some(std::path::PathBuf::from("/home/w/.grok/sessions")),
+            "no GROK_HOME in the worker's environment: its HOME, never ours"
+        );
+        assert_eq!(grok_sessions_dir_from_environ(b"GROK_HOME=\0PATH=/bin\0"), None);
     }
 
     // --- cas-c655: Codex rollout resolution ---------------------------------

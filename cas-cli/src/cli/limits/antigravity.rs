@@ -132,6 +132,10 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, Failur
     }
 }
 
+pub(crate) fn models_text() -> Option<String> {
+    run(PROGRAM, &["models"], TIMEOUT).ok()
+}
+
 /// The one live read, through `usage_cache` and bounded by `TIMEOUT`.
 pub(crate) fn usage() -> AccountUsage {
     cached(Path::new(""), || run(PROGRAM, &["usage", "--json"], TIMEOUT))

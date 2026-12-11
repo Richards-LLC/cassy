@@ -83,6 +83,7 @@ pub(crate) use director::{enqueue_external_message, enqueue_external_message_for
 pub(crate) mod cgroup;
 mod input;
 mod layout;
+pub mod model_catalog;
 mod notification;
 pub(crate) mod orphan_gc;
 pub(crate) mod phoenix;

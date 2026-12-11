@@ -179,8 +179,37 @@ case "$mode" in
             sleep "$poll_seconds"
         done
         ;;
+    slots)
+        : "${SHARDS:?}"
+        total="$(jq length <<<"$SHARDS")"
+        want=$(( total < 2 ? total : 2 ))
+        free=0
+        if run="$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/mac-ci-runner-probe.yml/dispatches" \
+                -f ref="${GITHUB_REF#refs/heads/}" -f 'inputs[linux]=true' -F return_run_details=true --jq .workflow_run_id)" \
+                && [[ -n "$run" ]]; then
+            deadline=$((SECONDS + pickup_seconds))
+            while :; do
+                free="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" \
+                    --jq "[.jobs[] | select(.runner_id != null and .started_at != null
+                        and ((.started_at | fromdateiso8601) - (.created_at | fromdateiso8601)) < $pickup_seconds)
+                        | .runner_id] | unique | length")" || free=0
+                left=$((deadline - SECONDS))
+                (( free >= want || left <= 0 )) && break
+                sleep $(( poll_seconds < left ? poll_seconds : left ))
+            done
+            (( free >= 2 )) || gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/cancel" >/dev/null || true
+        fi
+        use=$(( free < want ? free : want ))
+        if (( use > 0 )); then
+            echo "$use heavy slot(s) started the probe run; the suite shards run there"
+            echo "shards=$(jq -cn --argjson n "$use" '[range(1; $n + 1)]')" >>"$GITHUB_OUTPUT"
+            echo 'shard-slots=true' >>"$GITHUB_OUTPUT"
+        else
+            echo "::notice title=heavy slots::no slot started the probe run within ${pickup_seconds}s; the suite shards run hosted"
+        fi
+        ;;
     *)
-        echo 'usage: heavy-suite-archive.sh route|build|late|adopt' >&2
+        echo 'usage: heavy-suite-archive.sh route|build|late|adopt|slots' >&2
         exit 2
         ;;
 esac

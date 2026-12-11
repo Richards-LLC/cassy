@@ -30,7 +30,8 @@ use serde::{Deserialize, Serialize};
 use crate::cloud::syncer::CloudSyncer;
 use crate::error::CasError;
 use cas_store::{
-    QUALITY_EVENT_BATCH_LIMIT, QualityEventWire, import_quality_events, quality_events_after,
+    QUALITY_EVENT_BATCH_LIMIT, QualityEventWire, QualityPayload, import_quality_events,
+    quality_events_after,
 };
 
 const PULL_PAGE_LIMIT: usize = 500;
@@ -252,20 +253,7 @@ impl CloudSyncer {
                 }
                 continue;
             }
-            let mut payload = serde_json::Map::new();
-            payload.insert("project_canonical_id".into(), serde_json::json!(project_id));
-            payload.insert("events".into(), serde_json::to_value(&wire)?);
-            if let Some(remote) = self.personal_push_git_remote.as_deref() {
-                payload.insert("git_remote".into(), serde_json::json!(remote));
-            }
-            Self::insert_client_version(&mut payload);
-            let body = Self::gzip_json(&serde_json::to_vec(&payload)?)?;
-            let response = crate::cloud::mutation_request("POST", &url)
-                .timeout(self.config.timeout.min(StdDuration::from_secs(30)))
-                .set("Authorization", &format!("Bearer {token}"))
-                .set("Content-Type", "application/json")
-                .set("Content-Encoding", "gzip")
-                .send_bytes(&body);
+            let response = self.post_quality_events(&url, token, project_id, &wire)?;
             // A status alone says nothing about kind support. Preserve and
             // report unrelated validation errors rather than hiding them.
             let response = match response {
@@ -297,7 +285,37 @@ impl CloudSyncer {
                 }
                 Http::Ok(answer) => answer,
             };
-            let answer: PushAnswer = serde_json::from_value(answer).unwrap_or_default();
+            let mut answer: PushAnswer = serde_json::from_value(answer).unwrap_or_default();
+            if lane == PushLane::Turn {
+                let resend: Vec<QualityEventWire> = wire
+                    .iter()
+                    .filter(|row| {
+                        matches!(row.payload, QualityPayload::Turn { spend: Some(_), .. })
+                            && answer.rejected.iter().any(|refusal| {
+                                refusal["id"].as_str() == Some(row.id.as_str())
+                                    && !lane.retries_rejection(refusal["reason"].as_str())
+                            })
+                    })
+                    .cloned()
+                    .map(QualityEventWire::without_spend)
+                    .collect();
+                if !resend.is_empty() {
+                    let Http::Ok(second) = quality_http(
+                        self.post_quality_events(&url, token, project_id, &resend)?,
+                        "push",
+                    )?
+                    else {
+                        return Err(CasError::Other(
+                            "quality events push: spend-less resend was not accepted".into(),
+                        ));
+                    };
+                    let second: PushAnswer = serde_json::from_value(second).unwrap_or_default();
+                    answer.rejected.retain(|refusal| {
+                        !resend.iter().any(|row| refusal["id"].as_str() == Some(row.id.as_str()))
+                    });
+                    answer.rejected.extend(second.rejected);
+                }
+            }
             let retry_from = events.iter().find(|event| {
                 lane.accepts(event.payload.kind())
                     && answer.rejected.iter().any(|row| {
@@ -329,6 +347,29 @@ impl CloudSyncer {
             }
         }
         Ok(false)
+    }
+
+    fn post_quality_events(
+        &self,
+        url: &str,
+        token: &str,
+        project_id: &str,
+        wire: &[QualityEventWire],
+    ) -> Result<Result<ureq::Response, ureq::Error>, CasError> {
+        let mut payload = serde_json::Map::new();
+        payload.insert("project_canonical_id".into(), serde_json::json!(project_id));
+        payload.insert("events".into(), serde_json::to_value(wire)?);
+        if let Some(remote) = self.personal_push_git_remote.as_deref() {
+            payload.insert("git_remote".into(), serde_json::json!(remote));
+        }
+        Self::insert_client_version(&mut payload);
+        let body = Self::gzip_json(&serde_json::to_vec(&payload)?)?;
+        Ok(crate::cloud::mutation_request("POST", url)
+            .timeout(self.config.timeout.min(StdDuration::from_secs(30)))
+            .set("Authorization", &format!("Bearer {token}"))
+            .set("Content-Type", "application/json")
+            .set("Content-Encoding", "gzip")
+            .send_bytes(&body))
     }
 
     fn defer_quality_lane(&self,lane:PushLane) -> Result<(), CasError> {

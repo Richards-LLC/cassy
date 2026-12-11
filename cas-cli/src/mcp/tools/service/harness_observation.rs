@@ -537,6 +537,7 @@ fn scan_grok(path: &Path, after: Option<DateTime<Utc>>, latest: bool) -> Harness
         );
     });
     discard_reaction_before_wake(&mut observations);
+    discard_completion_before_wake(&mut observations);
     observations
 }
 

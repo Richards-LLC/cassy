@@ -18,7 +18,9 @@ use crate::account_registry::UsageSource;
 use crate::cli::Cli;
 
 mod antigravity;
-pub(crate) use antigravity::{state as antigravity_state, usage as antigravity_usage};
+mod grok;
+pub(crate) use antigravity::{models_text as agy_models_text, state as antigravity_state, usage as antigravity_usage};
+pub(crate) use grok::{record as record_grok_usage, usage as grok_usage};
 
 // An observation without a known reset cannot establish capacity indefinitely.
 // Known future windows remain useful after an idle session, with their age shown.

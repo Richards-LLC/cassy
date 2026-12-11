@@ -1,9 +1,10 @@
 import { bindEmojiComposer } from "./emoji-composer";
 import { bindComposerHistory } from "./composer-history";
 import { StatusRefresh } from "./status-refresh";
-import { SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
-import { avatarLetters, providerAvatarMarkup } from "./provider-mark";
-import { sessionEndSummary, syncEndedComposer } from "./conversation-shell";
+import { confirmText, SlashCommands, SupervisorCommandSession } from "./supervisor-commands";
+import { ControlsPanel, usagePillText } from "./supervisor-controls";
+import { avatarLetters, modelLabel, providerAvatarMarkup } from "./provider-mark";
+import { sessionEndSummary, syncEndedComposer, syncModelControls } from "./conversation-shell";
 import { openInstallationInventory } from "./installation-inventory";
 import { closeAppSwitcherAfterFollow, explorerOrigin, explorerUrl } from "./app-switcher";
 import { InstallationAccess, watchInstallations } from "./installation-access";
@@ -21,6 +22,7 @@ import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
 import { FireworkShows } from "./firework-show";
 import { ReleaseFirework } from "./release-firework";
+import { everyDraftKept, watchHubBuild } from "./hub-build-reload";
 import { setHtml, trustedHtml } from "./html";
 import { CANT_REACH_RETRYING, machineFooterMarkup, orderPairedMachines, pairedMachinesDialogMarkup, renderPairedMachines, type PairedMachineRow } from "./paired-machines";
 import { pendingSessionLabel, reconcileCatalog, sessionReachable, sessionRunning, sessionStopped, visibleCatalog } from "./worker-visibility";
@@ -46,7 +48,7 @@ import { clearTransientAttachmentNotes, installAttachmentSheet, isVisualPage, re
 import { inlineAttachment, retryAttachmentPreviews } from "./rich-attachment";
 import { sentAttachments } from "./sent-attachments";
 import { artifactFailureFollowsConnection, artifactFailureIsAboutTheFile, artifactIdFromHref, artifactIsLocalOnly, artifactLinkFor, artifactOpenFailure, openArtifact, type ArtifactMachineReach } from "./artifact-open";
-import { focusConversationAction, applyActionAvailability, arrangeConversationShell, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
+import { focusConversationAction, applyActionAvailability, arrangeConversationShell, type ConversationShellModel, contextSheetWhere, ensureConversationStage, rawOutputDrawerMarkup, type ConversationRegions, bindKeyboardViewport, conversationAttentionBadge, loadedBadgeContent, keyboardViewportHeight, conversationListState, conversationNoMatchText, conversationSearchPlaceholder, conversationSkeletonMarkup, KEYBOARD_HINT_MEDIA_QUERY, fitConversationHost, applePlatform } from "./conversation-shell";
 import { clockLabel } from "./thread-model";
 import { syncContextRail, waitingOnOperator } from "./context-rail";
 import { applyScheme, colourwayPreference, COLOURWAYS, markAppearanceCommands, schemePreference, setScheme, type Colourway, type SchemePreference } from "./scheme";
@@ -165,7 +167,8 @@ const pairingOperations = new PairingOperationCoordinator();
 const pairingCancellations = new PairingCancellationTracker();
 const app = document.querySelector<HTMLDivElement>("#app")!;
 const supervisorCommands = new Map<string, SupervisorCommandSession>();
-let pendingReload: { machineId: string; session: string; birth?: string } | undefined;
+/** `asked`: the card already put this supervisor's own Reload question to the operator. */
+let pendingReload: { machineId: string; session: string; birth?: string; asked: boolean } | undefined;
 let slashCommands: { input: HTMLTextAreaElement; thread: string; palette: SlashCommands } | undefined;
 function supervisorCommandSession(machineId: string, session: string): SupervisorCommandSession {
   const key = sessionKey(machineId, session);
@@ -221,7 +224,7 @@ function supervisorCommandUnavailable(machineId: string, session: string): strin
 async function reloadCassy(row: ConversationRow): Promise<void> {
   const item = sessions.get(row.machineId)?.find(item => item.name === row.session);
   if (!item || item.ended) return;
-  pendingReload = { machineId: row.machineId, session: row.session, birth: item.started_at };
+  pendingReload = { machineId: row.machineId, session: row.session, birth: item.started_at, asked: row.reloadCommand !== undefined };
   renderConversationList();
   try {
     if (selectedMachineId !== row.machineId || selectedSession !== row.session || conversationConnection(row.machineId, row.session)?.phase !== "live") await openSession(row.machineId, row.session);
@@ -253,11 +256,84 @@ function runPendingReload(machineId: string, session: string): void {
   }
   if (conversationConnection(machineId, session)?.phase !== "live") return;
   pendingReload = undefined;
-  if (current.harness !== "claude" && current.harness !== "codex") { toast("Reload Cassy requires Claude Code or Codex."); renderConversationList(); return; }
-  // The row's Restart and reload button is the Codex confirmation (cas-8c4f).
-  void supervisorCommandSession(machineId, session).run("mcp", current.harness === "codex")
+  // The supervisor's own command list decides, as it does for the Commands menu.
+  const commands = supervisorCommandSession(machineId, session);
+  const entry = commands.entries.find(item => item.id === "mcp");
+  if (entry && !entry.available) { toast(entry.reason ?? "Reload Cassy is not available for this supervisor."); renderConversationList(); return; }
+  const asks = entry !== undefined && confirmText(entry, current.harness) !== undefined;
+  if (asks && !intent.asked) {
+    // The card could not know the question before this supervisor was opened: ask it as the Commands menu does.
+    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (input) bindSlashCommands(input);
+    commands.choose("mcp", true, "header");
+    return;
+  }
+  void commands.run("mcp", asks)
     .then(() => countUsage("supervisor.command"))
     .catch(error => { toast(String(error), { failure: true }); renderConversationList(); });
+}
+function selectedSupervisorSession(): HubSession | undefined {
+  return selectedMachineId && selectedSession ? sessions.get(selectedMachineId)?.find(item => item.name === selectedSession) : undefined;
+}
+/** Which header controls this supervisor's harness has measured, from the command list its daemon sent. */
+function supervisorControlState(machineId: string, session: string, item: HubSession | undefined): ConversationShellModel["controls"] {
+  const entries = supervisorCommands.get(sessionKey(machineId, session))?.entries ?? [];
+  if (!entries.some(entry => entry.available)) return undefined;
+  return { model: entries.some(entry => entry.id === "model" && entry.available), usage: true, usageText: usagePillText(item?.usage) };
+}
+const controlsPanel = new ControlsPanel({
+  harness: () => selectedSupervisorSession()?.harness,
+  models: async () => {
+    const machineId = selectedMachineId; const session = selectedSession;
+    const connection = machineId && session ? connections.get(machineId) : undefined;
+    if (!connection || !session) throw new Error("Open a conversation to read its models.");
+    return connection.sessionModels(session);
+  },
+  usage: () => selectedSupervisorSession()?.usage,
+  unavailable: () => selectedMachineId && selectedSession ? supervisorCommandUnavailable(selectedMachineId, selectedSession) : "Open a conversation to pick a model.",
+  sheet: phoneLayout,
+  pick: pick => {
+    const machineId = selectedMachineId; const session = selectedSession;
+    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (!machineId || !session || !input) return;
+    bindSlashCommands(input);
+    controlsPanel.close();
+    supervisorCommandSession(machineId, session).choose("model", false, "header", { pick });
+  },
+  readFromHarness: () => {
+    const machineId = selectedMachineId; const session = selectedSession;
+    const commands = machineId && session ? supervisorCommands.get(sessionKey(machineId, session)) : undefined;
+    const input = document.querySelector<HTMLTextAreaElement>("#message-text");
+    if (!machineId || !session || !commands || !input || selectedSupervisorSession()?.harness !== "grok" || !commands.entries.some(entry => entry.id === "usage" && entry.available)) return undefined;
+    return () => { bindSlashCommands(input); commands.choose("usage", false, "header"); };
+  },
+  refreshUsage: () => { if (selectedMachineId) void connections.get(selectedMachineId)?.refreshSessions(); },
+});
+/** The pills' and phone rows' usage words change with every catalog read; redraw them and any open card without rebuilding the shell. */
+function syncControls(): void {
+  const item = selectedSupervisorSession();
+  const controls = selectedMachineId && selectedSession ? supervisorControlState(selectedMachineId, selectedSession, item) : undefined;
+  if (syncModelControls(document, { harness: item?.harness, model: item?.model, effort: item?.effort, controls })) {
+    bindControls();
+    fitConversationHost(document);
+  }
+  const words = { model: modelLabel(item?.harness, item?.model, item?.effort), usage: usagePillText(item?.usage) };
+  for (const [kind, text] of Object.entries(words)) {
+    for (const [id, part] of [[`conversation-${kind}-pill`, ".pill-text"], [`conversation-${kind}-row`, ".control-value"]] as const) {
+      const control = document.getElementById(id);
+      if (!control || !text) continue;
+      control.querySelector(part)!.textContent = text;
+      control.setAttribute("aria-label", `${kind === "model" ? "Model" : "Usage"}: ${text}`);
+    }
+  }
+  controlsPanel.reconcile();
+}
+function bindControls(): void {
+  for (const view of ["model", "usage"] as const) {
+    for (const control of document.querySelectorAll<HTMLElement>(`#conversation-${view}-pill, #conversation-${view}-row`)) {
+      menuButton(control, false, (enter, forceOpen) => controlsPanel.toggle(view, enter, forceOpen), "dialog");
+    }
+  }
 }
 function bindSlashCommands(input: HTMLTextAreaElement): void {
   const machineId = selectedMachineId; const session = selectedSession;
@@ -270,6 +346,7 @@ function bindSlashCommands(input: HTMLTextAreaElement): void {
     unavailable: () => supervisorCommandUnavailable(machineId, session),
     label: () => supervisorPhrase(machineId, session),
     session: supervisorCommandSession(machineId, session),
+    openControl: view => controlsPanel.show(view),
   });
   slashCommands = { input, thread, palette };
 }
@@ -386,6 +463,11 @@ const conversationList = new ProjectNavigation();
 const latestRelease = new LatestRelease();
 const fireworkShows = new FireworkShows();
 const releaseFirework = new ReleaseFirework(fireworkShows);
+const reloadForHubBuild = (() => {
+  try {
+    return watchHubBuild({ loaded: __HUB_VERSION__, session: window.sessionStorage, holdsWords: reloadWouldLoseWords, reload: () => location.reload() });
+  } catch { return undefined; }
+})();
 const pendingSubmissions = new Set<string>();
 /** cas-400a2 (GH #2321): the end of each thread's line of Sends; a Send made while one is held waits its turn. */
 const submissionTurns = new Map<string, Promise<void>>();
@@ -1130,8 +1212,9 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
         }
       }
     },
+    onHubBuild: (build) => { if (new URL(machine.baseUrl).origin === location.origin) reloadForHubBuild?.observe(build); },
     onMachineInfo: (info) => {
-      releaseFirework.observe(machine.id, info?.version);
+      if (!reloadForHubBuild?.pending()) releaseFirework.observe(machine.id, info?.version);
       machineInfo.set(machine.id, info);
       render();
     },
@@ -1275,7 +1358,13 @@ function createConnection(machine: StoredMachine): HubConnectionSupervisor {
       }
       updateConversationViews(); renderConversationList();
     },
-    onSupervisorCommandSupport: (session, supported) => { supervisorCommandSession(machine.id, session).supported = supported; slashCommands?.palette.sync(); },
+    onSupervisorCommandSupport: (session, supported, entries) => {
+      const commands = supervisorCommandSession(machine.id, session);
+      const changed = JSON.stringify(commands.entries) !== JSON.stringify(entries);
+      commands.supported = supported; commands.entries = entries;
+      slashCommands?.palette.sync();
+      if (changed && selectedMachineId === machine.id && selectedSession === session) render();
+    },
     onSupervisorCommandReceipt: (session, receipt) => {
       const commands = supervisorCommandSession(machine.id, session);
       const requested = commands.receipts.get(receipt.client_ref)?.command;
@@ -3406,6 +3495,11 @@ function purgeMachineConversations(machineId: string, options: { forgetInMemory:
   }
 }
 
+function reloadWouldLoseWords(): boolean {
+  rememberComposerDraft();
+  return draftsNotKept.size > 0 || pendingSubmissions.size > 0 || acceptingUploads.size > 0 || !!composerUploads?.holdsFiles() || !everyDraftKept(conversationDrafts, drafts.load());
+}
+
 /** The composer's text, stored as its thread's draft. */
 function rememberComposerDraft(): void {
   const composer = document.querySelector<HTMLTextAreaElement>("#message-text");
@@ -4858,6 +4952,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
     commandPaletteOpen,
     pairingView,
   };
+  const controls = selected && selectedSession ? supervisorControlState(selected.id, selectedSession, selectedHubSession) : undefined;
   const signatureTail = JSON.stringify([selectedHubSession?.project_dir, selectedHubSession?.harness, selectedHubSession?.model, selectedHubSession?.effort, infoItems.length > 0, launchAvailability()]);
   const signature = shellSignature(signatureParts) + signatureTail;
   const active = document.activeElement;
@@ -4876,6 +4971,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
   const confirming = commandSession?.intent?.phase === "confirming";
   if (decision !== "shell" || (!stoppedSelection && confirming && deferredRender.deferDuringGesture())) {
     slashCommands?.palette.reconcile();
+    syncControls();
     // A deferred rebuild is owed to a structural change that arrived while the
     // operator was mid-sentence; it runs the moment the field is left.
     if (decision === "defer") deferredRender.defer();
@@ -4939,7 +5035,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
   // Only what the conversation shell shows is built (cas-0546): the thread's
   // grid, the composer, the session's status and its own attention.
   const regions = selectedSession ? conversationRegions(preservedGrid, selectedThreadKey, supervisor) : {};
-  app.querySelector("#conversation-shell-anchor")!.replaceWith(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
+  app.querySelector("#conversation-shell-anchor")!.replaceWith(arrangeConversationShell(document, { selected: Boolean(selectedSession), supervisor, projectDir: selectedHubSession?.project_dir, harness: selectedHubSession?.harness, model: selectedHubSession?.model, effort: selectedHubSession?.effort, controls, ended: selectedHubSession?.ended, connectionLabel: selectedMachineId ? conversationHeaderLabel(selectedMachineId, selectedSession) : undefined, host: selected?.label, loaded: machineCatalogLoaded, paired: machines.size > 0, searchQuery: conversationSearchQuery, keyboardHint: keyboardHintOffered(), launch: launchAvailability(), explorerHref: explorerBase ? explorerUrl(explorerBase, selectedHubSession?.cloud_project_id) : null }, regions));
   if (preservedAttention) document.querySelector<HTMLElement>("#attention-panel")?.replaceWith(preservedAttention);
   // A toast raised before the shell changed (a conversation opening while
   // "connected" is up) follows the new layout rather than covering a heading.
@@ -4977,6 +5073,7 @@ function render(captureDraft = true, stoppedSelection = false): void {
     if (restored?.closest("#conversation-more, #conversation-more-menu")) restored.focus({ preventScroll: true });
   }
   slashCommands?.palette.reconcile();
+  syncControls();
   if (attentionFocus?.isConnected && document.activeElement === document.body) attentionFocus.focus({ preventScroll: true });
   // After the regions, not before: a control can be hidden in fresh shell
   // markup until its region shows it (the phone Attention badge, cas-a5c6),
@@ -5292,7 +5389,7 @@ function renderConversationList(): void {
       mcp_reload_needed: session.mcp_reload_needed,
       supervisor_build: session.supervisor_build,
       crown: projectCrown([session, { crown: bestowedCrowns.get(key) }]),
-      key, reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
+      key, reloadCommand: supervisorCommands.get(key)?.entries.find(entry => entry.id === "mcp"), reloadReceipt: (supervisorCommands.get(key)?.visibleReceipts ?? []).filter(receipt => receipt.command === "mcp").at(-1), reloadPending: pendingReload?.machineId === machine.id && pendingReload.session === session.name, reloadUnavailable: !machine.scopes.includes("pane-input") ? "This browser was paired without command control. Pair again with pane:input." : undefined, mcp_version: !session.dormant && session.liveness === "live" ? session.mcp_version : undefined, mcp_loaded_at: !session.dormant && session.liveness === "live" ? session.mcp_loaded_at : undefined, installed_version: session.installed_version, installed_at: session.installed_at, ended: session.ended, dismissed: session.dismissed, harness: session.harness, account_email: session.account_email, project: session.project, projectName: session.project_name, machine_online: machineOnline, workerCount: session.workers.length, needsYou, operatorReason: waiting > 0 ? "Waiting for your answer" : undefined, operatorQuestion: waiting > 0 ? waitingQuestion(history) : undefined, statusLine: projectStatusLine(statuses.get(key), [session.supervisor, ...((statuses.get(key)?.agents as FleetAgent[] | undefined) ?? []).filter(agent => agent.name === session.supervisor).map(agent => agent.id)].filter((name): name is string => Boolean(name))),  supervisorState: needsYou ? "needs-you" : !machineOnline ? "offline" : working || (summary && !["idle", "blocked"].includes(summary.phase)) ? "working" : "idle", machineId: machine.id, session: session.name, supervisor: session.supervisor, projectDir: session.project_dir, host: machine.label, activityAt: active, ...(Number.isFinite(started) ? { startedAt: started } : {}), canEnd: !session.ended && fleetControlGate(machine.scopes, "end-session", location.origin).allowed, freshness: activityLabel ?? "No activity seen yet", when: time?.short, whenSpoken: time?.spoken, preview: conversationHistories.get(key)?.preview(), draft: conversationDrafts.get(key)?.text, activityLine: plainActivity(session.last_activity), unreachable: Boolean(session.unreachable), standby: session.standby === true, connection: machineOutage ? "Last known" : pendingSessionLabel(session, machineState?.phase === "live") ?? (session.dormant ? "Dormant" : session.liveness === "live" ? `${conversationStatusLabel(machine.id, session.name)}${session.stale ? " · last known" : ""}` : "Session unavailable"), interrupted: !machineOutage && session.liveness === "live" && (session.stale === true || INTERRUPTED_LABELS.has(conversationStatusLabel(machine.id, session.name))), attention: waiting, unread: unreadCount, selected };
   }));
   conversationRows = rows;
   // cas-55a4: a project's live sessions on one machine sit together, most
@@ -6410,6 +6507,7 @@ function bindEvents(): void {
     }, { capture: true });
   }
   if (commands) menuButton(commands, false, showCommands);
+  bindControls();
   const interrupt = document.querySelector<HTMLButtonElement>("#conversation-interrupt");
   if (interrupt) interrupt.onclick = () => { void interruptSupervisor(); };
   const rawOutputToggle = document.querySelector<HTMLButtonElement>("#conversation-raw-output");

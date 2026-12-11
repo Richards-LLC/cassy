@@ -161,6 +161,10 @@ describe("conversation header identity (DESIGN.md Conversation header)", () => {
     expect(header.querySelector(".conversation-host")!.textContent).toMatch(/^Claude Code/);
     header.innerHTML = conversationHeaderMarkup({ selected: true, loaded: true, paired: true, supervisor: "calm-swan-15", projectDir: "/home/me/cassy", host: "soundwave", harness: "claude", model: "claude-opus-5-5", effort: "high" });
     expect(header.querySelector(".conversation-model")!.textContent).toBeTruthy();
+    expect(header.querySelector(".conversation-model button")).toBeNull();
+    header.innerHTML = conversationHeaderMarkup({ selected: true, loaded: true, paired: true, supervisor: "calm-swan-15", projectDir: "/home/me/cassy", host: "soundwave", harness: "codex", model: "gpt-6-sol", effort: "high", controls: { model: true, usage: true, usageText: "53% left this week" } });
+    expect([...header.querySelectorAll(".conversation-model button")].map(button => button.id)).toEqual(["conversation-model-pill", "conversation-usage-pill"]);
+    expect([...header.querySelectorAll("#conversation-more-menu > button")].slice(0, 3).map(button => button.id)).toEqual(["conversation-model-row", "conversation-usage-row", "conversation-commands"]);
     header.innerHTML = conversationHeaderMarkup({ selected: true, loaded: true, paired: true, supervisor: "calm-swan-15", host: "soundwave" });
     expect(header.querySelector(".conversation-avatar")!.textContent).toBe("S");
     expect(header.querySelector(".conversation-model")).toBeNull();

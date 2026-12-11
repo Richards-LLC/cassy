@@ -163,7 +163,7 @@ fn merge_refusal_with_owner(
     None
 }
 
-fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
+pub(crate) fn merged_deliveries(cas_root: &Path, subject: &MergeSubject) -> Vec<cas_types::Task> {
     let Ok(store) = crate::store::open_task_store(cas_root) else { return Vec::new(); };
     if let Some(id) = subject.task_id.as_deref() {
         return store.get(id).into_iter().collect();

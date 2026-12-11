@@ -1,0 +1,26 @@
+# 2026-12-10 08:27:22 AM EST codex model-arg-only
+
+  >_ OpenAI Codex (v0.175.0)
+     /mnt/rewind/cas/scratch/0e24c/codex
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+• Model changed to gpt-6-luna low for this session only
+
+■ Unexpected argument 'high'. Use '--reasoning=<level>' or '--speed=<tier>'.
+
+• Model changed to gpt-6-sol high for this session only
+
+• Model changed to gpt-6-luna medium for this session only
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6-Luna medium · /mnt/rewind/cas/scratch/0e24c/codex
+  ← for agents · ? for shortcuts                                                                                            ⚠ 2 warnings · f2 to view

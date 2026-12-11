@@ -11,6 +11,7 @@ import { journeyStamp } from "./clock";
 import { assertHubWire } from "./hub-wire";
 import type { ThemeDouble } from "./theme-double";
 import { sceneCsp, sceneWrapperCsp } from "./scene-csp";
+import { commandList, modelCatalog, modelReceipt } from "./controls-world";
 export const LATEST_RELEASE_URL = "https://api.github.com/repos/Richards-LLC/cassy/releases/latest";
 
 export const RELAY = "https://petra-stella-cloud.vercel.app";
@@ -38,7 +39,13 @@ export type Session = {
   /** The project's Cassy Cloud identity (cas-eaa3), as the hub reports it. */
   cloud_project_id?: string;
   /** Additive catalog identity; older hubs omit these fields. */
-  harness?: "claude" | "codex" | "grok" | "opencode";
+  harness?: "claude" | "codex" | "grok" | "agy" | "opencode";
+  /** The supervisor's model and effort, as the header labels them. */
+  model?: string;
+  effort?: string;
+  /** The supervisor's account and its usage windows (cas-2d35). */
+  account?: string;
+  usage?: import("../../src/types").SessionUsage;
   account_email?: string;
   project?: string;
   /** The project's human name (cas-6f79); older hubs omit it. */
@@ -1407,6 +1414,11 @@ export class HubDouble {
       }
       return fulfillWire(route, "LeaseSummary", { json: this.leaseSummary(callerDeviceId, session) });
     }
+    if (path.endsWith("/models") && method === "GET") {
+      const session = decodeURIComponent(path.split("/")[3] ?? "");
+      const catalog = modelCatalog(session, this.sessionsFor(machineId).find(row => row.name === session)?.harness);
+      return catalog ? route.fulfill({ json: catalog }) : route.fulfill({ status: 404, json: { error: "no_model_list" } });
+    }
     if (path.endsWith("/status")) {
       const session = decodeURIComponent(path.split("/")[3] ?? "");
       const fleet = this.options.fleet?.[session];
@@ -1624,6 +1636,7 @@ export class HubDouble {
         },
         scrollback: null,
         protocol_version: 3,
+        ...(this.options.commands?.includes(session) ? { supervisor_commands: commandList(this.options.machines.flatMap(machine => machine.sessions).find(row => row.name === session)?.harness) } : {}),
         capabilities: ["conversation_history", "paged_scrollback", ...(this.options.commands?.includes(session) ? ["supervisor_commands"] : []), ...(this.options.work?.[session] ? ["work_events", ...(this.options.work[session]!.live === false ? [] : ["work_events_live"])] : [])],
         // cas-f285: the pane's rows are paged, not replayed as bytes.
         pane_bootstrap: [{ pane_id: "supervisor", epoch: PANE_EPOCH, cols: 100, rows: 28, scrollback_start_row: 0, scrollback_end_row: PANE_ROWS.length }],
@@ -1707,8 +1720,11 @@ export class HubDouble {
     }
     if (message.SupervisorCommand) {
       // The daemon's side of /standby: once the supervisor has run it, the session is parked and the catalog says so.
-      const request = message.SupervisorCommand as { client_ref: string; command: string; confirmed?: boolean };
+      const request = message.SupervisorCommand as { client_ref: string; command: string; confirmed?: boolean; model?: { id?: string; effort?: string; speed?: string } };
       const row = this.sessionsFor(machineId).find((candidate) => candidate.name === session);
+      if (request.command === "model" && request.model) {
+        sendSessionFrame(ws, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "model", ...modelReceipt(row?.harness, request.model), output: "", interactive: false } } });
+      }
       if (request.command === "standby" && request.confirmed && row) {
         row.standby = true;
         sendSessionFrame(ws, { SupervisorCommandReceipt: { receipt: { device_id: "journey-device", client_ref: request.client_ref, command: "standby", phase: "observed", detail: "Standby", output: "", interactive: false } } });

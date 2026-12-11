@@ -5,6 +5,7 @@ import { ConversationView, registerTurnRenderer, renderBody } from "./conversati
 import type { OperatorReply, OperatorTurnKind } from "./types";
 import ROW_20812 from "./fixtures/hub-row-20812.txt?raw";
 import { livePhase } from "./live-phase";
+import type { CommandReceipt } from "./supervisor-commands";
 import { clockLabel } from "./thread-model";
 
 const at = (hh: number, mm: number) => new Date(2026, 8, 21, hh, mm).getTime();
@@ -1162,5 +1163,23 @@ describe("a reader scrolling away from the tail is never pinned back (cas-6a9b)"
     view.update();
     expect(view.element.scrollTop).toBe(1300);
     expect(jump.hidden).toBe(true);
+  });
+
+  it("follows a command card that lands under the tail like a new message (cas-9ad9)", () => {
+    frames();
+    const receipts: CommandReceipt[] = [];
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, { supervisor: "sup", commandReceipts: () => receipts });
+    onTestFinished(() => view.dispose());
+    document.body.replaceChildren(view.element);
+    // The card sits in the scroll box below the turns: 90px more content once mounted.
+    layout(view, { get height() { return 1400 + (view.element.querySelector(".supervisor-command-receipts article") ? 90 : 0); } });
+    for (let turn = 1; turn <= 14; turn += 1) history.reply(reply(turn, "answer", `Build step ${turn} of 14`), at(10, turn));
+    view.update();
+    expect(view.element.scrollTop).toBe(1200);
+    receipts.push({ client_ref: "r1", command: "shell", phase: "observed", detail: "The harness ran the shell command.", output: "hi\n", interactive: false });
+    view.update();
+    expect(view.element.scrollTop).toBe(1290);
+    expect(view.element.querySelector<HTMLElement>(".conversation-jump")!.hidden).toBe(true);
   });
 });

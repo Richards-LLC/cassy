@@ -213,7 +213,7 @@ machine gets its own.
 ## Phase 7 — Commander hub service (macOS launchd)
 
 1. **Ben** installs the Tailscale standalone app from
-   https://tailscale.com/download/mac, opens it, and signs in to
+   <https://tailscale.com/download/mac>, opens it, and signs in to
    `BEN_TAILNET`. **Verify:** `/Applications/Tailscale.app/Contents/MacOS/Tailscale status | head -3`
    **Expect:** this Mac listed with a `100.x` address. **Stop** if Ben does not
    know which tailnet: Daniel decides.
@@ -228,7 +228,7 @@ machine gets its own.
    `Tailscale Serve: OK - …`. On `Tailscale Serve: WARN - unavailable; hub
    remains loopback-only`, check step 1, then `cas hub restart`.
    On `not answering`, run `cas hub restart --force`.
-4. **Pair Commander.** **Ben** opens https://hub.petrastella.io/commander/ in
+4. **Pair Commander.** **Ben** opens <https://hub.petrastella.io/commander/> in
    Chrome, allows **Local network access** in the site settings, clicks
    **Pair a machine**, and creates a code. The agent runs
    `cas hub authorize <CODE>` (Ben reads you the eight-character code;
@@ -315,7 +315,7 @@ and hub. Never copy credential files between machines.
    Run the rest on that machine.
 2. **Run:** `sudo apt-get install -y git curl jq` (or the distro's
    equivalent; **Ben** types the sudo password), then GitHub CLI per
-   https://github.com/cli/cli/blob/trunk/docs/install_linux.md and **Ben**
+   <https://github.com/cli/cli/blob/trunk/docs/install_linux.md> and **Ben**
    runs `gh auth login`.
 3. **Run:** `curl -fsSL https://raw.githubusercontent.com/Richards-LLC/cassy/main/scripts/cas-install.sh | CAS_WIRE_PATH=1 bash`
    The PATH guard goes to `~/.bashrc` (or `~/.profile`; `~/.zshenv` under
@@ -351,7 +351,7 @@ agent maps the words to the tool or skill.
 | Search | "Where is …?", "find the code that …" | `search` over memories, tasks, code index and git history |
 | Factory | `cas` or `cas claude` in a project; `cas -w 3` for 3 workers | Supervisor pane plans and dispatches; workers each take one task in their own worktree |
 | Workers in Commander | "Spawn two workers for this" | Supervisor runs the factory; workers appear in Commander |
-| Commander | Open https://hub.petrastella.io/commander/ | Browser and phone view of every paired machine's sessions, tasks and replies |
+| Commander | Open <https://hub.petrastella.io/commander/> | Browser and phone view of every paired machine's sessions, tasks and replies |
 | Reply chips | The supervisor offers a short choice | Tappable answers in Commander; a tap sends that exact reply |
 | Task chips | The supervisor names a live task | Chip shows the task's state; a tap opens Tasks & progress |
 | Commander themes | "Make Commander dark green with rounder corners", "fireworks" | `cas-commander-themes` skill drives the `theme` tool: preview captures, then set; `cas theme` reads or reverts. Workers cannot set themes; the supervisor does |

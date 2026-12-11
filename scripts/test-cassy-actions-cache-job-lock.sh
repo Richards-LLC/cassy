@@ -4,6 +4,7 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 job_lock="$script_dir/cassy-actions-cache-job-lock.sh"
+job_completed="$script_dir/cassy-actions-job-completed.sh"
 pruner="$script_dir/prune-cassy-actions-cache.sh"
 "$script_dir/test-cassy-actions-process-identity.sh"
 # shellcheck source=scripts/cassy-actions-process-identity.sh
@@ -52,6 +53,7 @@ install -m 0755 "$job_lock" "$fixture_root/cache-job-lock.sh"
 install -m 0644 "$script_dir/cassy-actions-process-identity.sh" "$fixture_root/cassy-actions-process-identity.sh"
 ln -s cache-job-lock.sh "$fixture_root/cache-job-started.sh"
 ln -s cache-job-lock.sh "$fixture_root/cache-job-completed.sh"
+install -m 0755 "$job_completed" "$fixture_root/job-completed.sh"
 started_hook="$fixture_root/cache-job-started.sh"
 completed_hook="$fixture_root/cache-job-completed.sh"
 
@@ -84,6 +86,7 @@ common_env=(
     CASSY_ACTIONS_CACHE_ROOT="$cache_root"
     CASSY_ACTIONS_STATE_ROOT="$state_root"
     CASSY_ACTIONS_MOUNT_GUARD_BIN="$fixture_root/mount-guard"
+    CASSY_ACTIONS_JOB_TMP="$fixture_root/slot1-tmp"
     RUNNER_TRACKING_ID=runner-would-reap-this-holder
 )
 
@@ -199,6 +202,22 @@ kill -0 "$live_holder"
 run_completed
 holder_started=0
 printf 'ok   completion from another Worker never releases the live owner lock\n'
+
+mkdir -p "$fixture_root/slot1-tmp/nextest-archive-X/target" "$fixture_root/slot1-tmp/.tmpAbC123" \
+    "$fixture_root/other-tmp/nextest-archive-Y"
+: >"$fixture_root/slot1-tmp/.cas-bounded-process-1-1"
+: >"$fixture_root/slot1-tmp/dotnet-diagnostic-1-2-socket"
+: >"$fixture_root/slot1-tmp/clr-debug-pipe-1-2-in"
+run_started >/dev/null
+holder_started=1
+run_hook "$fixture_root/job-completed.sh" >/dev/null
+holder_started=0
+test ! -e "$state_root/slot-1.pid"
+test -e "$fixture_root/slot1-tmp/dotnet-diagnostic-1-2-socket"
+test -e "$fixture_root/slot1-tmp/clr-debug-pipe-1-2-in"
+test "$(find "$fixture_root/slot1-tmp" -mindepth 1 | wc -l)" -eq 2
+test -d "$fixture_root/other-tmp/nextest-archive-Y"
+printf 'ok   job-completed wrapper empties its own slot tmp, keeps runner pipes and the other slot, then releases the lock\n'
 
 # Deployment may encounter the previous two-field record. Do not reclaim a
 # live legacy holder without ownership evidence; its completed hook still works.

@@ -64,6 +64,7 @@ NAMED = {
         "cas-cli/src/builtins/skills/cas-html-reports/scripts/accounting-journals.py",
         "cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.json",
         "cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-chart.json")},
+    "scripts/cassy-actions-job-completed.sh": "bash scripts/test-cassy-actions-cache-job-lock.sh",
     "ops/install-light-lanes-5-8.sh": "bash scripts/test-cassy-actions-runner-registration.sh",
     "scripts/install-cassy-actions-runner.sh": "bash scripts/test-cassy-actions-runner-registration.sh",
     "hub-web/package.json": "python3 scripts/test-worker-memory.py "

@@ -43,6 +43,8 @@ process_identity_source="$repo_root/scripts/cassy-actions-process-identity.sh"
 process_identity_dest="$runner_root/cassy-actions-process-identity.sh"
 job_started_dest="$runner_root/cache-job-started.sh"
 job_completed_dest="$runner_root/cache-job-completed.sh"
+job_cleanup_source="$repo_root/scripts/cassy-actions-job-completed.sh"
+job_cleanup_dest="$runner_root/job-completed.sh"
 job_lock_state="$runner_root/job-locks"
 prune_service_source="$repo_root/ops/systemd/cassy-actions-cache-prune.service"
 prune_timer_source="$repo_root/ops/systemd/cassy-actions-cache-prune.timer"
@@ -132,6 +134,7 @@ if "$light"; then
 fi
 if [[ ! -f "$unit_source" || ! -f "$wrapper_source" || ! -x "$pruner_source" ||
       ! -x "$mount_guard_source" || ! -x "$job_lock_source" || ! -f "$process_identity_source" ||
+      ! -x "$job_cleanup_source" ||
       ! -f "$prune_service_source" ||
       ! -f "$prune_timer_source" ]]; then
     echo "runner service, cache guard, or pruning files are missing" >&2
@@ -205,6 +208,7 @@ install -o root -g root -m 0644 "$process_identity_source" "$process_identity_de
 install -o root -g root -m 0755 "$job_lock_source" "$job_lock_dest"
 ln -sfn "$(basename -- "$job_lock_dest")" "$job_started_dest"
 ln -sfn "$(basename -- "$job_lock_dest")" "$job_completed_dest"
+install -o root -g root -m 0755 "$job_cleanup_source" "$job_cleanup_dest"
 install -o root -g root -m 0755 "$pruner_source" "$pruner_dest"
 install -o root -g root -m 0644 "$prune_service_source" \
     /etc/systemd/system/cassy-actions-cache-prune.service

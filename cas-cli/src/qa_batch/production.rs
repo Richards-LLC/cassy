@@ -101,36 +101,41 @@ fn recording_candidate(
     let base = commit(repo, &format!("refs/remotes/origin/{branch}"))
         .or_else(|| commit(repo, &format!("refs/heads/{branch}")))
         .ok_or_else(unresolved)?;
+    let lacks = || format!("{} — candidate {head} does not contain origin/{branch} {base}; merge it into the source branch and re-walk", unresolved());
     let Some(journeys) = rendered_journeys(root, repo, task, anchor, &branch, head)? else { return Ok(None) };
     let tree = git_text(repo, &["rev-parse", &format!("{head}^{{tree}}")]).ok_or_else(unresolved)?;
     let parents = git_text(repo, &["show", "-s", "--format=%P", head]).ok_or_else(unresolved)?;
     let parents: Vec<_> = parents.split_ascii_whitespace().collect();
     let prepared = git_text(repo, &["show", "-s", "--format=%s", head])
         .is_some_and(|subject| subject.starts_with(crate::mcp::tools::core::workflow::premerge_verification::CANDIDATE_COMMIT_PREFIX));
+    let fork = (!prepared).then(|| git_text(repo, &["merge-base", &base, head])).flatten();
     let (walked, source) = match parents.as_slice() {
         // Production moved after this candidate was prepared: its first parent is the base it walked.
         [first, second] if prepared && (*first == base || ancestor(repo, first, &base) == Some(true)) => (*first, *second),
         _ if !prepared && (ancestor(repo, &base, head) == Some(true) || merging_changes_no_tree(repo, &base, head, &tree)) => {
             (base.as_str(), head)
         }
-        _ => return Err(format!(
-            "{} — candidate {head} does not contain origin/{branch} {base}; merge it into the source branch and re-walk", unresolved())),
+        _ => match fork.as_deref() {
+            Some(fork) => (fork, head),
+            None => return Err(lacks()),
+        },
     };
     let carry = if walked == base { None } else {
+        let cause = || if prepared { unresolved() } else { lacks() };
         let qa = Config::load(root).map_err(|_| unresolved())?.qa();
         let rebuilt = crate::mcp::tools::core::workflow::premerge_verification::prepared_merge_tree(repo, &base, source);
         let (previous, current) = match rebuilt {
             Some(current) => (tree.clone(), current),
             // Without a new prepared tree, check the base's contribution. Merge admission
             // still compares the receipt with the actual regenerated tree before publication.
-            None => (merged_tree(repo, walked, source).ok_or_else(unresolved)?,
-                merged_tree(repo, &base, source).ok_or_else(unresolved)?),
+            None => (merged_tree(repo, walked, source).ok_or_else(cause)?,
+                merged_tree(repo, &base, source).ok_or_else(cause)?),
         };
-        let drifted = rendered_drift(repo, &qa, &previous, &current).ok_or_else(unresolved)?;
+        let drifted = rendered_drift(repo, &qa, &previous, &current).ok_or_else(cause)?;
         if !drifted.is_empty() {
-            return Err(format!("{} walked_base_sha={walked} drifted_paths={}", unresolved(), drifted.join(",")));
+            return Err(format!("{} walked_base_sha={walked} drifted_paths={}", cause(), drifted.join(",")));
         }
-        let moved = changed_paths(repo, walked, &base).ok_or_else(unresolved)?.len();
+        let moved = changed_paths(repo, walked, &base).ok_or_else(cause)?.len();
         Some(ProductionCarry { base_sha: base.clone(), changed_paths: moved })
     };
     Ok(Some((ProductionCandidate { base_sha: walked.into(), source_sha: source.into(), tree }, journeys, carry)))

@@ -563,6 +563,96 @@ fn production_walk_binds_the_configured_asset_root_of_a_repo_without_hub_web() {
 /// cas-9b3a, `qa.visual_gate=release` (the default): a rendered delivery already merged into
 /// production owes the release walk before the repository's first tag as after its last one, and
 /// only a walk that validated a production candidate discharges it.
+struct BehindMain {
+    base: String,
+    moved: String,
+    source: String,
+    receipt: Result<cas_store::QaBatchReceipt, String>,
+    production_walk: Option<String>,
+}
+
+fn walk_then_main_moves(change: &str) -> BehindMain {
+    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let directory = tempfile::tempdir().unwrap();
+    let origin = tempfile::tempdir().unwrap();
+    let repo = directory.path();
+    env.set_current_dir(repo);
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main"]);
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["config", "user.name", "Fixture"]);
+    git(repo, &["config", "user.email", "fixture@example.test"]);
+    git(repo, &["remote", "add", "origin", origin.path().to_str().unwrap()]);
+    std::fs::write(repo.join(".gitignore"), ".cas/\n").unwrap();
+    git(repo, &["add", ".gitignore"]);
+    git(repo, &["commit", "-qm", "base"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    let base = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-qb", "factory/worker"]);
+    std::fs::create_dir_all(repo.join("hub-web/src")).unwrap();
+    std::fs::write(repo.join("hub-web/src/index.html"), "<h1>Ranking</h1>\n").unwrap();
+    git(repo, &["add", "hub-web/src/index.html"]);
+    git(repo, &["commit", "-qm", "feat(cas-rendered): ranking"]);
+    let source = git(repo, &["rev-parse", "HEAD"]);
+    let root = crate::store::init_cas_dir(repo).unwrap();
+    env.set("CAS_ROOT", &root);
+    env.set("CAS_CLONE_PATH", repo);
+    std::fs::write(root.join("config.toml"), "[project]\ncanonical_id='candidate-fixture'\n[qa]\nuser_facing_paths=['hub-web/**', '!hub-web/dist/**']\n").unwrap();
+    let agents = crate::store::open_agent_store(&root).unwrap();
+    let recorder = Agent::new_with_role("supervisor".into(), "supervisor".into(), AgentRole::Supervisor);
+    agents.register(&recorder).unwrap();
+    agents.register(&Agent::new_with_role("worker".into(), "worker".into(), AgentRole::Worker)).unwrap();
+    let tasks = crate::store::open_task_store(&root).unwrap();
+    let mut task = Task::new("cas-rendered".into(), "Ranking panel".into());
+    task.status = TaskStatus::AwaitingMerge;
+    task.assignee = Some("worker".into());
+    task.origin_project = Some("candidate-fixture".into());
+    task.deliverables.record_park(Some("factory/worker"), Some(&source), Some("worker"));
+    tasks.add(&task).unwrap();
+    let mut owner = Task::new("cas-batch".into(), "Browser walk".into());
+    owner.origin_project = task.origin_project.clone();
+    owner.execution_note = Some("no-code".into());
+    tasks.add(&owner).unwrap();
+    cas_store::defer_qa_batch_evidence(&root, &task.id, &source).unwrap();
+    let artifacts = cas_store::SqliteArtifactStore::open(&root).unwrap();
+    let walked = write_sweep(repo, &source);
+    let (ledger, artifact) = publish_walk(&artifacts, &root, repo, &owner, &task.id, &source, &[(task.id.as_str(), Some(walked.as_str()))]);
+
+    git(repo, &["checkout", "-q", "--detach", &base]);
+    std::fs::create_dir_all(repo.join(change).parent().unwrap()).unwrap();
+    std::fs::write(repo.join(change), "changed\n").unwrap();
+    git(repo, &["add", change]);
+    git(repo, &["commit", "-qm", "advance production"]);
+    let moved = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["checkout", "-q", "factory/worker"]);
+    for reference in ["refs/heads/main", "refs/remotes/origin/main"] {
+        git(repo, &["update-ref", reference, &moved]);
+    }
+    let receipt = prepare_receipt(&root, &recorder, "external-reviewer", &[task.id.clone()], &source,
+        &artifact, &ledger, cas_store::QA_BATCH_RECEIPT_SCHEMA);
+    let production_walk = crate::cli::qa_ledger::check_task(&root, &ledger, &owner).diagnostics.into_iter()
+        .find(|diagnostic| diagnostic.code == "production_walk").map(|diagnostic| diagnostic.message);
+    BehindMain { base, moved, source, receipt, production_walk }
+}
+
+#[test]
+fn a_walked_candidate_behind_main_records_as_carried_when_the_missing_commits_render_nothing() {
+    let walk = walk_then_main_moves("scripts/ci/build-reload.sh");
+    let receipt = walk.receipt.unwrap();
+    assert_eq!(receipt.production_candidate.map(|candidate| (candidate.base_sha, candidate.source_sha)), Some((walk.base, walk.source)));
+    assert_eq!(receipt.production_carry, Some(cas_store::ProductionCarry { base_sha: walk.moved, changed_paths: 1 }));
+    assert_eq!(walk.production_walk, None);
+}
+
+#[test]
+fn a_walked_candidate_behind_main_is_refused_when_the_missing_commits_change_hub_web() {
+    let walk = walk_then_main_moves("hub-web/src/panel.ts");
+    let error = walk.receipt.unwrap_err();
+    assert!(error.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED"), "{error}");
+    assert!(error.contains(&walk.moved), "{error}");
+    assert!(error.split_ascii_whitespace().any(|field| field == "drifted_paths=hub-web/src/panel.ts"), "{error}");
+    assert!(walk.production_walk.is_some_and(|message| message.starts_with("PRODUCTION_BATCH_QA_CANDIDATE_UNRESOLVED")));
+}
+
 #[test]
 fn a_landed_rendered_delivery_owes_the_release_walk_until_a_validated_walk_names_it() {
     let mut env = crate::test_support::TestEnvGuard::temp_home();

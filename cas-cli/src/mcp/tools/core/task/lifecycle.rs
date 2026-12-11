@@ -4319,7 +4319,7 @@ impl CasCore {
             );
             let state = task_execution_state(task_store.as_ref(), &task.id)?;
             let target = task_read_target(task_store.as_ref(), &saved)?;
-            let details = self.task_read_details(&saved, target, state.as_ref())?;
+            let details = self.task_read_details(&saved, target, state.as_ref(), true)?;
             let execution_state = state.map(|state| format!("Structured execution state: {state}"));
             let cited_pointer =
                 crate::github_issue_attach::cited_issue_lines(&self.cas_root, &task)

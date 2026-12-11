@@ -63,26 +63,43 @@ impl ReadClipping {
     }
 }
 
+fn note_timestamp(note: &str) -> Option<chrono::NaiveDateTime> {
+    chrono::NaiveDateTime::parse_from_str(note.get(..18)?, "[%Y-%m-%d %H:%M]").ok()
+}
+
+fn task_note_spans(notes: &str) -> impl Iterator<Item = (usize, &str)> {
+    // Anchor on the timestamp opener so a trailing blank line in the previous
+    // note cannot consume the next note's separator.
+    let mut starts = std::iter::once(0)
+        .chain(
+            notes.match_indices("\n\n[")
+                .map(|(offset, _)| offset + 2)
+                .filter(|&offset| note_timestamp(&notes[offset..]).is_some()),
+        )
+        .peekable();
+    std::iter::from_fn(move || {
+        let start = starts.next()?;
+        let end = starts.peek().map_or(notes.len(), |next| next - 2);
+        Some((start, &notes[start..end]))
+    })
+}
+
 /// Keep short history intact; for a large timeline retain the latest proof and
 /// checkpoint, each with a byte cursor into the original notes.
 /// Saved predicted-impact snapshots are left out: the QA summary line carries
 /// the current prediction (cas-3a2b). Full reads remain the source of truth,
 /// including attached artifact receipts and every snapshot.
 pub(super) fn task_show_notes(notes: &str, task_id: &str, clipping: &mut ReadClipping) -> String {
-    let mut starts = vec![0];
-    starts.extend(notes.match_indices("\n\n[").map(|(i, _)| i + 2));
-    let entries: Vec<_> = starts
-        .iter()
-        .enumerate()
-        .map(|(i, start)| {
-            (
-                *start,
-                notes[*start..starts.get(i + 1).copied().unwrap_or(notes.len())].trim_end(),
-            )
+    let mut skipped_snapshot = false;
+    let entries: Vec<_> = task_note_spans(notes)
+        .map(|(offset, text)| (offset, text.trim_end()))
+        .filter(|(_, text)| {
+            let snapshot = predicted_impact_snapshot(text);
+            skipped_snapshot |= snapshot;
+            !snapshot
         })
-        .filter(|(_, text)| !predicted_impact_snapshot(text))
         .collect();
-    if notes.len() <= 700 && entries.len() == starts.len() {
+    if notes.len() <= 700 && !skipped_snapshot {
         return notes.to_string();
     }
     let kept = entries
@@ -409,6 +426,7 @@ impl CasCore {
         task: &Task,
         target: String,
         state: Option<&serde_json::Value>,
+        include_criteria: bool,
     ) -> Result<TaskReadDetails, McpError> {
         let mut fields = vec![("Branch", task_branch(task).into()), ("Target", target)];
         if let Some(lease) = self
@@ -446,12 +464,12 @@ impl CasCore {
                 ),
             ));
         }
-        fields.push(("Acceptance Criteria", task.acceptance_criteria.clone()));
-        if let Some(decision) = cas_store::task_note_markers::note_blocks(&task.notes)
-            .into_iter()
-            .filter_map(|note| {
-                let stamp = note.get(..18)?;
-                let time = chrono::NaiveDateTime::parse_from_str(stamp, "[%Y-%m-%d %H:%M]").ok()?;
+        if include_criteria {
+            fields.push(("Acceptance Criteria", task.acceptance_criteria.clone()));
+        }
+        if let Some((_, decision)) = task_note_spans(&task.notes)
+            .filter_map(|(_, note)| {
+                let time = note_timestamp(note)?;
                 let body = note.get(18..)?.trim_start();
                 (body.starts_with("✅ DECISION ")
                     || body.starts_with("DECISION ")
@@ -460,7 +478,7 @@ impl CasCore {
             })
             .max_by_key(|(time, _)| *time)
         {
-            fields.push(("Latest decision", decision.1.into()));
+            fields.push(("Latest decision", decision.into()));
         }
         Ok(TaskReadDetails(fields))
     }
@@ -495,7 +513,7 @@ impl CasCore {
 
         let target = task_read_target(task_store.as_ref(), &task)?;
         let state = task_execution_state(task_store.as_ref(), &task.id)?;
-        let details = self.task_read_details(&task, target.clone(), state.as_ref())?;
+        let details = self.task_read_details(&task, target.clone(), state.as_ref(), true)?;
         let project_id = super::current_project_id(&self.cas_root);
         let origin = task
             .origin_project

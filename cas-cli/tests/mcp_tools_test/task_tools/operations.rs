@@ -542,8 +542,7 @@ Keep reading.".into(),
             ] {
                 assert!(text.len() <= 2_000, "{action}: {} bytes", text.len());
                 assert!(
-                    text.lines().any(|line| line.contains("Full values:")
-                        && line.contains("task show id=cas-start-read full=true")
+                    text.lines().any(|line| line.contains("task show id=cas-start-read full=true")
                         && line.contains("Acceptance Criteria")),
                     "{action} omitted oversized criteria without a recovery route: {text}",
                 );
@@ -800,7 +799,6 @@ async fn task_read_byte_budget_and_lossless_pages() {
             "Target: project:read-budget @ staging",
             lease_line.as_str(),
             "Latest close refusal: phase_outcome_gate (next action: provide_outcome_receipt; operator action required: false)",
-            task.acceptance_criteria.as_str(),
             latest_decision.as_str(),
             "art-sanitized",
             "full=true",
@@ -809,6 +807,12 @@ async fn task_read_byte_budget_and_lossless_pages() {
                 brief.contains(required),
                 "{action} lost {required}: {brief}"
             );
+        }
+        if action == "show" {
+            assert!(brief.contains(&task.acceptance_criteria), "{brief}");
+        } else {
+            assert!(!brief.contains(&task.acceptance_criteria), "{brief}");
+            assert!(brief.contains("Acceptance Criteria: task show id=cas-read-budget full=true"), "{brief}");
         }
         let full = extract_text(
             service

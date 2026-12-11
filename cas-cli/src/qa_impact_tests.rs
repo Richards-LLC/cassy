@@ -793,70 +793,117 @@ fn qa_impact_still_warns_when_journeys_yaml_itself_is_broken() {
     );
 }
 
-/// Backdate the prediction inputs, as if they were written ten seconds ago.
-fn settle(repo: &Path, qa: &QaConfig) {
+/// Backdate `path` and everything under it, as if written ten seconds ago.
+fn settle(path: &Path) {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
-    for path in io::prediction_inputs(repo, &qa.registry.path).unwrap() {
-        if let Ok(file) = std::fs::File::open(&path) {
-            file.set_modified(past).unwrap();
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            pending.extend(
+                std::fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
         }
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
     }
 }
 
 #[test]
-fn predicted_impact_is_reused_until_task_registry_or_head_changes_cas_3a2b() {
+fn predicted_impact_is_reused_until_task_tree_registry_or_head_changes_cas_3a2b() {
     let temp = repo();
     let repo = temp.path();
-    let registry = |owner: &str| {
-        format!(
-            "version: 1\nupdated: '2026-12-11'\nselection: globs\nsurfaces: ['src/**']\ninvariants:\n  INV: {{statement: Saved, check: Read back}}\njourneys:\n  - id: J-SAVE\n    status: live\n    entry: {{url: /save, trigger: Open}}\n    steps: [Save]\n    owners: ['{owner}']\n    invariants: [INV]\n"
-        )
-    };
     write(
         repo,
-        crate::qa_registry::DEFAULT_PATH,
-        &registry("src/a.rs"),
+        "scripts/journeys-for-diff.py",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../scripts/journeys-for-diff.py"
+        )),
     );
-    write(repo, "src/a.rs", "a");
-    write(repo, "src/b.rs", "b");
+    let mut catalog = String::from("## hub-web\n\n");
+    let mut yaml = String::from(
+        "version: 1\nupdated: '2026-12-11'\nselection: legacy_catalog\ninvariants:\n  INV: {statement: Arrived, check: Read state}\njourneys:\n",
+    );
+    for (id, name) in [("HUB-J1", "reply"), ("HUB-J2", "theme")] {
+        catalog.push_str(&format!("### {id} · {name}\n\n- **Entry:** `/commander/`\n- **Touches:** `hub-web/src/{name}.ts`\n- **Suite:** `hub-web/e2e/{name}.journey.ts`\n\n"));
+        yaml.push_str(&format!("  - id: {id}\n    status: live\n    entry: {{url: /commander/, trigger: Open}}\n    steps: [Arrive]\n    owners: ['hub-web/src/{name}.ts']\n    invariants: [INV]\n    spec: hub-web/e2e/{name}.journey.ts\n"));
+        write(
+            repo,
+            &format!("hub-web/src/{name}.ts"),
+            "export const value = 1;",
+        );
+        write(
+            repo,
+            &format!("hub-web/e2e/{name}.journey.ts"),
+            &format!("test('{id} {name}', () => {{}});"),
+        );
+    }
+    write(repo, "docs/qa/journeys.md", &catalog);
+    write(repo, crate::qa_registry::DEFAULT_PATH, &yaml);
+    write(repo, "hub-web/src/leaf.ts", "export const leaf = 1;");
+    write(
+        repo,
+        "hub-web/src/reply.ts",
+        "import './leaf'; export const value = 1;",
+    );
     commit(repo);
     let qa = QaConfig::default();
+    let mut task = cas_types::Task::new("cas-fixture".into(), "Cache fixture".into());
+    task.description = "Edit hub-web/src/leaf.ts".into();
     let computed = std::cell::Cell::new(0);
-    let predict = |scope: &str| {
-        let impact = cached_prediction(repo, &qa, scope, || {
+    let predict = |task: &cas_types::Task| {
+        let impact = cached_prediction(repo, &qa, task, |scope, tracked| {
             computed.set(computed.get() + 1);
-            predict_uncached(repo, &qa, scope)
+            predict_uncached(repo, &qa, scope, tracked)
         })
         .unwrap();
         let journeys: Vec<String> = impact.journeys.into_iter().map(|j| j.id).collect();
         (journeys, computed.get())
     };
-    let save = vec!["J-SAVE".to_owned()];
-    settle(repo, &qa);
-    assert_eq!(predict("Edit src/a.rs"), (save.clone(), 1));
-    assert_eq!(
-        predict("Edit src/a.rs"),
-        (save.clone(), 1),
-        "an unchanged read is a hit"
+    let reply = || vec!["HUB-J1".to_owned()];
+    let both = || vec!["HUB-J1".to_owned(), "HUB-J2".to_owned()];
+    settle(repo);
+    assert_eq!(predict(&task), (reply(), 1));
+    assert_eq!(predict(&task), (reply(), 1), "an unchanged read is a hit");
+    let mut scoped = task.clone();
+    scoped.description.push_str(" and hub-web/src/theme.ts");
+    assert_eq!(predict(&scoped), (both(), 2), "task scope changed");
+    let mut retargeted = task.clone();
+    retargeted.deliverables.work_target = Some(cas_types::WorkTarget {
+        repo_selector: "project:fixture".into(),
+        target_branch: "release".into(),
+    });
+    assert_eq!(predict(&retargeted), (reply(), 3), "target branch changed");
+
+    // An unstaged import changes the legacy selector's graph but leaves HEAD,
+    // the index and every QA metadata file as they were.
+    write(
+        repo,
+        "hub-web/src/theme.ts",
+        "import './leaf'; export const value = 1;",
     );
-    assert_eq!(
-        predict("Edit src/a.rs and src/b.rs"),
-        (save, 2),
-        "task scope changed"
-    );
+    settle(&repo.join("hub-web/src/theme.ts"));
+    assert_eq!(predict(&task), (both(), 4), "working tree changed");
 
     write(
         repo,
         crate::qa_registry::DEFAULT_PATH,
-        &registry("src/b.rs"),
+        &yaml.replace(
+            "journeys:\n",
+            "ignore: ['hub-web/src/leaf.ts']\njourneys:\n",
+        ),
     );
-    settle(repo, &qa);
-    assert_eq!(predict("Edit src/a.rs"), (vec![], 3), "registry changed");
+    settle(&repo.join(crate::qa_registry::DEFAULT_PATH));
+    assert_eq!(predict(&task), (vec![], 5), "registry changed");
     // Delivered impact reads the committed head, never the warm working-tree prediction.
     let delivered = analyze(
         repo,
         &qa,
-        &[Change::modified("src/a.rs")],
+        &[Change::modified("hub-web/src/leaf.ts")],
         None,
         Some("HEAD"),
     )
@@ -867,7 +914,7 @@ fn predicted_impact_is_reused_until_task_registry_or_head_changes_cas_3a2b() {
             .iter()
             .map(|j| j.id.as_str())
             .collect::<Vec<_>>(),
-        ["J-SAVE"]
+        ["HUB-J1"]
     );
 
     git(
@@ -882,6 +929,6 @@ fn predicted_impact_is_reused_until_task_registry_or_head_changes_cas_3a2b() {
             "head moves",
         ],
     );
-    settle(repo, &qa);
-    assert_eq!(predict("Edit src/a.rs").1, 4, "HEAD moved");
+    settle(&repo.join(".git"));
+    assert_eq!(predict(&task).1, 6, "HEAD moved");
 }

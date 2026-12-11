@@ -138,6 +138,45 @@ pub(crate) fn prediction_inputs(repo: &Path, registry: &str) -> Option<Vec<std::
     Some(inputs)
 }
 
+/// The working tree a prediction read: every directory holding a tracked file
+/// and each non-directory entry in it. The legacy selector follows imports
+/// through working-tree source, so an unstaged edit, or a file added beside
+/// tracked ones, must miss. Untracked subdirectories are not walked. `None`
+/// while an entry is unsettled or unreadable.
+pub(crate) fn tree_stamps(
+    repo: &Path,
+    tracked: &[&str],
+) -> Option<Vec<(std::path::PathBuf, cas_types::fs_stamp::Stamp)>> {
+    let mut directories = std::collections::BTreeSet::new();
+    for file in tracked {
+        let mut path = Path::new(*file);
+        while let Some(parent) = path.parent() {
+            if !directories.insert(parent) {
+                break;
+            }
+            path = parent;
+        }
+    }
+    let mut paths = Vec::new();
+    for directory in directories {
+        let directory = repo.join(directory);
+        // A deleted directory keeps its missing stamp until it returns.
+        if let Ok(entries) = std::fs::read_dir(&directory) {
+            for entry in entries {
+                let entry = entry.ok()?;
+                if !entry.file_type().ok()?.is_dir() {
+                    paths.push(entry.path());
+                }
+            }
+        }
+        paths.push(directory);
+    }
+    paths
+        .into_iter()
+        .map(|path| cas_types::fs_stamp::settled(&path).map(|stamp| (path, stamp)))
+        .collect()
+}
+
 struct Snapshot<'a> {
     root: &'a Path,
     head: Option<String>,

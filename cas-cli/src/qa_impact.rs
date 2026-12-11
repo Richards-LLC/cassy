@@ -460,14 +460,9 @@ pub fn codemap_labels(text: &str) -> Vec<CodemapLabel> {
 /// Predict journeys from paths named in the task, shared by task create, show,
 /// start and ledger init.
 pub fn predicted(repo: &Path, qa: &QaConfig, task: &cas_types::Task) -> Result<Impact> {
-    let scope = format!(
-        "{}\n{}\n{}\n{}",
-        task.title,
-        task.description,
-        task.design,
-        task.proof_targets.join("\n")
-    );
-    cached_prediction(repo, qa, &scope, || predict_uncached(repo, qa, &scope))
+    cached_prediction(repo, qa, task, |scope, tracked| {
+        predict_uncached(repo, qa, scope, tracked)
+    })
 }
 
 /// Bounds the predictions a long-lived server keeps.
@@ -476,37 +471,52 @@ const PREDICTION_CACHE_ENTRIES: usize = 32;
 #[derive(PartialEq, Eq)]
 struct PredictionKey {
     repo: std::path::PathBuf,
-    /// The task's scope text and the QA config.
-    scope: String,
-    /// HEAD, index, refs and every file the working-tree prediction reads.
+    /// The task's scope text and work target, and the QA config.
+    identity: String,
+    /// HEAD, index, refs and the QA metadata files the prediction reads.
     stamps: Vec<cas_types::fs_stamp::Stamp>,
 }
 
-static PREDICTIONS: std::sync::Mutex<Vec<(PredictionKey, Impact)>> =
-    std::sync::Mutex::new(Vec::new());
+struct Prediction {
+    key: PredictionKey,
+    /// The working tree the legacy selector reads; see `io::tree_stamps`.
+    tree: Vec<(std::path::PathBuf, cas_types::fs_stamp::Stamp)>,
+    impact: Impact,
+}
+
+static PREDICTIONS: std::sync::Mutex<Vec<Prediction>> = std::sync::Mutex::new(Vec::new());
 
 /// cas-3a2b: task show and start each recomputed the prediction, 13-18 s with
-/// the legacy Python selector. A hit needs the same repository, scope and
-/// unchanged, settled inputs; an input written in the last two seconds skips
-/// the cache. Delivered impact never comes from here: it is `analyze` at an
-/// exact committed head.
+/// the legacy Python selector. A hit needs the same repository, task scope,
+/// work target and QA config, and unchanged, settled inputs and working tree;
+/// an input written in the last two seconds skips the cache. Delivered impact
+/// never comes from here: it is `analyze` at an exact committed head.
 fn cached_prediction(
     repo: &Path,
     qa: &QaConfig,
-    scope: &str,
-    compute: impl FnOnce() -> Result<Impact>,
+    task: &cas_types::Task,
+    compute: impl FnOnce(&str, &[&str]) -> Result<Impact>,
 ) -> Result<Impact> {
+    use cas_types::fs_stamp::settled;
+    let scope = format!(
+        "{}\n{}\n{}\n{}",
+        task.title,
+        task.description,
+        task.design,
+        task.proof_targets.join("\n")
+    );
     // Stamp before computing, so an input written during the compute misses next time.
     let key = io::prediction_inputs(repo, &qa.registry.path)
         .and_then(|inputs| {
             inputs
                 .iter()
-                .map(|path| cas_types::fs_stamp::settled(path))
+                .map(|path| settled(path))
                 .collect::<Option<Vec<_>>>()
         })
         .map(|stamps| PredictionKey {
             repo: repo.to_path_buf(),
-            scope: format!("{scope}\0{qa:?}"),
+            // The target is identity, not a path the scope names.
+            identity: format!("{scope}\0{:?}\0{qa:?}", task.deliverables.work_target),
             stamps,
         });
     let lock = || {
@@ -516,31 +526,44 @@ fn cached_prediction(
     };
     if let Some(key) = &key {
         let mut cache = lock();
-        if let Some(index) = cache.iter().position(|(seen, _)| seen == key) {
+        if let Some(index) = cache.iter().position(|seen| {
+            seen.key == *key
+                && seen
+                    .tree
+                    .iter()
+                    .all(|(path, stamp)| settled(path) == Some(*stamp))
+        }) {
             let entry = cache.remove(index);
-            let impact = entry.1.clone();
+            let impact = entry.impact.clone();
             cache.push(entry);
             return Ok(impact);
         }
     }
-    let impact = compute()?;
-    if let Some(key) = key {
-        let mut cache = lock();
-        cache.retain(|(seen, _)| *seen != key);
-        if cache.len() >= PREDICTION_CACHE_ENTRIES {
-            cache.remove(0);
-        }
-        cache.push((key, impact.clone()));
-    }
-    Ok(impact)
-}
-
-fn predict_uncached(repo: &Path, qa: &QaConfig, scope: &str) -> Result<Impact> {
     let tracked = io::git(repo, &["ls-files", "-z", "--cached", "--full-name"])?;
     let tracked: Vec<&str> = tracked
         .split('\0')
         .filter(|file| !file.is_empty())
         .collect();
+    let tree = key
+        .as_ref()
+        .and_then(|_| io::tree_stamps(repo, tracked.as_slice()));
+    let impact = compute(scope.as_str(), tracked.as_slice())?;
+    if let (Some(key), Some(tree)) = (key, tree) {
+        let mut cache = lock();
+        cache.retain(|seen| seen.key != key);
+        if cache.len() >= PREDICTION_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push(Prediction {
+            key,
+            tree,
+            impact: impact.clone(),
+        });
+    }
+    Ok(impact)
+}
+
+fn predict_uncached(repo: &Path, qa: &QaConfig, scope: &str, tracked: &[&str]) -> Result<Impact> {
     let named: std::collections::BTreeSet<&str> = scope
         .split_whitespace()
         .map(|word| {

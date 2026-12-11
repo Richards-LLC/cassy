@@ -734,6 +734,7 @@ for (const variant of variants) {
         expect(tickets.filter(id => id === later.id)).toHaveLength(1);
       });
       await journey.stage("Copy the machine path and open every type full-screen", async () => {
+        await log.getByRole("button", { name: "Show all", exact: true }).click();
         for (const file of files) {
           const copy = log.getByRole("button", { name: `Copy path for ${file.name}`, exact: true });
           await copy.click();

@@ -1597,6 +1597,11 @@ export class ConversationView {
           const kept = nested[index];
           if (kept && kept.dataset.attachmentSignature === sheet.dataset.attachmentSignature) sheet.replaceWith(kept);
         });
+        const cards = [...(previous?.querySelectorAll<HTMLElement>(".reply-file-card") ?? [])];
+        for (const holder of bubble.querySelectorAll<HTMLElement>(".reply-file-pending")) {
+          const kept = cards.findIndex((card) => card.dataset.filePath === holder.dataset.filePath);
+          if (kept >= 0) holder.replaceWith(...cards.splice(kept, 1));
+        }
         bubble.classList.add("conversation-turn");
         bubble.dataset.testid = "conversation-turn";
         bubble.dataset.key = turn.key;

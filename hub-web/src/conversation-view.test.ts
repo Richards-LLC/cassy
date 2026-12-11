@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CONFIRM_CUE_MS, ConversationHistory, RECEIPT_TIMEOUT_MS } from "./conversation-history";
-import { ConversationView, registerTurnRenderer, renderBody } from "./conversation-view";
+import { ConversationView, registerReplyImageResolver, registerTurnRenderer, renderBody } from "./conversation-view";
 import type { OperatorReply, OperatorTurnKind } from "./types";
 import ROW_20812 from "./fixtures/hub-row-20812.txt?raw";
 import { livePhase } from "./live-phase";
@@ -156,6 +156,23 @@ describe("ConversationView (Pebble thread)", () => {
     history.reply(reply(2, "answer"), at(9, 45)); view.update();
     expect(document.activeElement).toBe(link);
     expect(view.element.querySelector(".bub a")).toBe(link);
+  });
+  it("keeps a ready file card in place when the device journal confirms the reply and the turn rebuilds", async () => {
+    const unregister = registerReplyImageResolver(async (reference) => ({ ok: true, view: { artifact_id: reference, url: "https://machine.test/shot.png?t=1", name: "shot.png", mime: "image/png" } }));
+    onTestFinished(unregister);
+    const history = new ConversationHistory();
+    const view = new ConversationView(document, history, "sup"); document.body.replaceChildren(view.element);
+    history.reply({ ...reply(1, "answer", "Shot ready.\n\n`/repo/shot.png`"), device_persisted: false }, at(9, 44)); view.update();
+    await vi.waitFor(() => expect(view.element.querySelector(".reply-file-card")).not.toBeNull());
+    const card = view.element.querySelector(".reply-file-card")!;
+    const bubble = view.element.querySelector(".bub")!;
+    history.markReplyPersisted(1); view.update();
+    expect(view.element.querySelector(".bub")).not.toBe(bubble);
+    expect(view.element.querySelector(".bub")?.getAttribute("data-stored")).toBe("true");
+    expect(view.element.querySelectorAll(".reply-file-card")).toHaveLength(1);
+    expect(view.element.querySelector(".reply-file-card")).toBe(card);
+    await Promise.resolve();
+    expect(view.element.querySelector(".reply-file-pending")).toBeNull();
   });
   it("opens a bounded tail and exposes cached older turns before fetching another page", () => {
     const history = new ConversationHistory();

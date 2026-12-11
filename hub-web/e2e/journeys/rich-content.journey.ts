@@ -18,6 +18,19 @@ const conversationRow = (page: Page) => page.getByRole("navigation", { name: "Ch
 // The header's connection chip; attribute checks read it even while it carries no words.
 const connection = (page: Page) => page.getByRole("status", { name: "Connection", exact: true, includeHidden: true });
 const readingThread = (page: Page) => page.getByTestId("conversation-thread");
+// An open readwrite transaction on the device's reply store queues the app's own write, so keeping a reply lands after its previews.
+const holdReplyStorage = (page: Page) => page.evaluate(() => new Promise<void>((ready, fail) => {
+  const open = indexedDB.open("cas-commander-delivery-v1", 1);
+  open.onerror = () => fail(open.error);
+  open.onsuccess = () => {
+    const db = open.result;
+    const store = db.transaction("replies", "readwrite").objectStore("replies");
+    let held = true;
+    (window as unknown as { releaseReplyStorage: () => void }).releaseReplyStorage = () => { held = false; };
+    const spin = () => { if (held) store.get("held").onsuccess = spin; };
+    spin(); ready();
+  };
+}));
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // An attachment's card is a link named "<file name>, <type>, <size>, from …. Open".
 const attachmentLink = (scope: Page | Locator, name: string) => scope.getByRole("link", { name: new RegExp(`^${literal(name)}[,.]`) });
@@ -599,9 +612,11 @@ for (const variant of variants) {
         await journey.open(); await conversationRow(page).click();
         await expect(connection(page)).toHaveAttribute("data-phase", "live");
         await hub.socketOpen(PELICAN);
+        await holdReplyStorage(page);
         hub.supervisorSays(PELICAN, `Files ready to review.\n\n\`${files[0]!.path}\`\n\n${files[1]!.path}\n\n[HTML report](${files[2]!.path})\n\n${files[3]!.path}\n\n\`/outside/refused.png\`\n\n/repo/.env`);
         await expect(log.locator(".reply-file-card")).toHaveCount(4);
         const handles = await log.locator(".reply-file-card").elementHandles();
+        await page.evaluate(() => (window as unknown as { releaseReplyStorage: () => void }).releaseReplyStorage());
         await expect(log.locator(".conversation-turn", { has: page.locator(".reply-file-card") })).toHaveAttribute("data-stored", "true");
         expect(await Promise.all(handles.map(handle => handle.evaluate(node => node.isConnected)))).toEqual([true, true, true, true]);
         for (const file of files) {

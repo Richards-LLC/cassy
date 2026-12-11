@@ -1948,7 +1948,7 @@ mod lifecycle_friction_tests {
                     assert!(text.contains(&summary));
                 }
             }
-            let expanded = core.cas_verification_show(Parameters(VerificationShowRequest { id: verdict.id })).await.unwrap();
+            let expanded = core.cas_verification_show(Parameters(VerificationShowRequest { id: verdict.id.clone() })).await.unwrap();
             assert!(expanded.content[0].as_text().unwrap().text.contains(&summary));
             if status == "approved" {
                 let held = format!("Merge refused. {}\n[G-155] Retry the exact merge.", "Gate detail. ".repeat(100));

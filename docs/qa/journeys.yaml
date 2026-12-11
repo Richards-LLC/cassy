@@ -3665,6 +3665,31 @@ bug_families:
       covers eight std/Tokio launches plus a PTY launch, construction, failure,
       stdio and Tokio timing. Worker/supervisor PTYs count at the shared cas-pty
       process seam, including relaunches from the mux.
+  reply-choice-delivery:
+    title: Reply choices retain delivery uncertainty and task replies keep their place
+    tasks: [cas-0d23]
+    journeys: [HUB-J4, HUB-J7, HUB-J15]
+    statement: Unconfirmed chip sends lock choices; confirmed sends settle them and refusals permit a new answer. Unrelated task snapshots preserve the reply node, chips show their sent text and reported states, and embedded previews do not disable reply folding.
+  reply-file-card-rebuild:
+    title: A reply's file cards keep their nodes when the turn rebuilds for a receipt
+    tasks: [cas-37aa]
+    journeys: [HUB-J22]
+    invariants: [HUB-J22-REPLY-FILES]
+  reply-file-html-subresources:
+    title: An HTML file preview's markup never names a resource for the browser to fetch
+    tasks: [cas-f234]
+    journeys: [HUB-J22]
+    invariants: [HUB-J22-REPLY-FILES]
+  reply-file-preview-visibility:
+    title: Admitted reply file previews load independently of visibility callbacks
+    tasks: [cas-a89a]
+    journeys: [HUB-J22]
+    invariants: [HUB-J22-REPLY-FILES]
+  reply-file-root-isolation:
+    title: File previews keep private roots isolated and bound document loading
+    tasks: [cas-8634]
+    journeys: [HUB-J22]
+    invariants: [HUB-J22-REPLY-FILES, HUB-J22-GOAL]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

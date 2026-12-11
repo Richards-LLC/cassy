@@ -1,4 +1,0 @@
-title: A reply's file cards keep their nodes when the turn rebuilds for a receipt
-tasks: [cas-37aa]
-journeys: [HUB-J22]
-invariants: [HUB-J22-REPLY-FILES]

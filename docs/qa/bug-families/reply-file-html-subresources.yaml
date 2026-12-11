@@ -1,4 +1,0 @@
-title: An HTML file preview's markup never names a resource for the browser to fetch
-tasks: [cas-f234]
-journeys: [HUB-J22]
-invariants: [HUB-J22-REPLY-FILES]

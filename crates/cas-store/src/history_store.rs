@@ -1300,6 +1300,53 @@ impl SqliteHistoryStore {
         (sql, params)
     }
 
+    fn text_search_sql(query: &HistoryQuery, expr: &str) -> (String, Vec<rusqlite::types::Value>) {
+        use rusqlite::types::Value;
+
+        let (filter, filter_params) = Self::filter_sql(query, 3);
+        let limit_idx = 3 + filter_params.len();
+        let mut values = vec![
+            Value::Text(expr.into()),
+            Value::Text(query.repository.clone()),
+        ];
+        values.extend(filter_params.into_iter().map(Value::Text));
+        values.push(Value::Integer(query.limit.max(1) as i64));
+        let cols = Self::COMMIT_COLUMNS;
+
+        let sql = if query.symbol.is_some() {
+            // Symbol certainty is a leading sort key from the commit row.
+            format!(
+                "SELECT {cols}, bm25(history_commits_fts) AS score
+                   FROM history_commits_fts
+                   JOIN history_commits c ON c.sha = history_commits_fts.sha
+                  WHERE history_commits_fts MATCH ?1
+                    AND c.repository = ?2{filter}
+                  ORDER BY CASE WHEN c.symbol_mapping = 'mapped' THEN 0 ELSE 1 END, score
+                  LIMIT ?{limit_idx}"
+            )
+        } else {
+            // Sort only FTS rowids and scores. Rowid breaks ties in the same
+            // order as the original MATCH scan. The inner LIMIT prevents
+            // flattening, and CROSS JOIN keeps the ordered stream outermost.
+            // Resolve SHAs and apply filters as rows arrive, until LIMIT is met.
+            format!(
+                "SELECT {cols}, ranked.score
+                   FROM (
+                       SELECT rowid, bm25(history_commits_fts) AS score
+                         FROM history_commits_fts
+                        WHERE history_commits_fts MATCH ?1
+                        ORDER BY score, rowid
+                        LIMIT -1
+                   ) ranked
+                   CROSS JOIN history_commits_fts matched ON matched.rowid = ranked.rowid
+                   CROSS JOIN history_commits c ON c.sha = matched.sha
+                  WHERE c.repository = ?2{filter}
+                  LIMIT ?{limit_idx}"
+            )
+        };
+        (sql, values)
+    }
+
     /// Is `name` a real table in this database?
     ///
     /// Every provenance edge lives in another subsystem's table. A store opened
@@ -1820,7 +1867,6 @@ impl HistoryStore for SqliteHistoryStore {
     fn search_commits(&self, query: &HistoryQuery) -> Result<Vec<HistoryCommitHit>> {
         use rusqlite::types::Value;
 
-        let limit = query.limit.max(1);
         let asked_for_text = query.text.as_ref().is_some_and(|t| !t.trim().is_empty());
         let text_expr = query
             .text
@@ -1844,35 +1890,13 @@ impl HistoryStore for SqliteHistoryStore {
             .unwrap_or_default();
 
         let (sql, values) = match &text_expr {
-            Some(expr) => {
-                let (filter, filter_params) = Self::filter_sql(query, 3);
-                let limit_idx = 3 + filter_params.len();
-                let mut values = vec![
-                    Value::Text(expr.clone()),
-                    Value::Text(query.repository.clone()),
-                ];
-                values.extend(filter_params.into_iter().map(Value::Text));
-                values.push(Value::Integer(limit as i64));
-                (
-                    format!(
-                        "SELECT {cols}, bm25(history_commits_fts) AS score
-                           FROM history_commits_fts
-                           JOIN history_commits c ON c.sha = history_commits_fts.sha
-                          WHERE history_commits_fts MATCH ?1
-                            AND c.repository = ?2{filter}
-                          ORDER BY {certainty_order}score
-                          LIMIT ?{limit_idx}",
-                        cols = Self::COMMIT_COLUMNS,
-                    ),
-                    values,
-                )
-            }
+            Some(expr) => Self::text_search_sql(query, expr),
             None => {
                 let (filter, filter_params) = Self::filter_sql(query, 2);
                 let limit_idx = 2 + filter_params.len();
                 let mut values = vec![Value::Text(query.repository.clone())];
                 values.extend(filter_params.into_iter().map(Value::Text));
-                values.push(Value::Integer(limit as i64));
+                values.push(Value::Integer(query.limit.max(1) as i64));
                 (
                     format!(
                         "SELECT {cols}, 0.0 AS score
@@ -3923,29 +3947,146 @@ mod tests {
         assert_eq!(hits[0].commit.sha, b);
     }
 
-    /// cas-461a in this store's dialect: multi-term queries must OR, or recall
-    /// collapses as the question gets more specific.
     #[test]
-    fn multi_term_queries_do_not_require_every_term() {
+    fn text_search_ranks_fts_before_loading_filtered_commits() {
         let (_t, store) = store();
-        let a = "a".repeat(40);
-        store
-            .commit_batch(
+        let date = "2026-08-05T00:00:00Z";
+        let mut allowlist = Vec::new();
+        for (id, repo, path, committed_at, is_merge, subject) in [
+            (
+                "f",
+                "/foreign",
+                "src/lib.rs",
+                date,
+                false,
+                "fix test daemon",
+            ),
+            ("m", "/repo", "src/lib.rs", date, true, "fix test daemon"),
+            ("p", "/repo", "docs/info.md", date, false, "fix test daemon"),
+            (
+                "o",
                 "/repo",
-                &[commit_at(&a, "fix the verifier gate", "", "2026-08-01T00:00:00Z")],
-                &[],
-                &a,
-                true,
+                "src/lib.rs",
+                "2026-08-04T00:00:00Z",
+                false,
+                "fix test daemon",
+            ),
+            (
+                "n",
+                "/repo",
+                "src/lib.rs",
+                "2026-08-06T00:00:00Z",
+                false,
+                "fix test daemon",
+            ),
+            ("x", "/repo", "src/lib.rs", date, false, "fix test daemon"),
+            ("b", "/repo", "src/lib.rs", date, false, "fix other things"),
+            ("a", "/repo", "src/lib.rs", date, false, "fix other things"),
+            (
+                "c",
+                "/repo",
+                "renamed/lib.rs",
+                date,
+                false,
+                "fix test daemon extra",
+            ),
+            ("d", "/repo", "src/lib.rs", date, false, "idempotency"),
+        ] {
+            let sha = id.repeat(40);
+            let mut commit = commit_at(&sha, subject, "", committed_at);
+            commit.repository = repo.into();
+            commit.is_merge = is_merge;
+            let mut file = file_row(&sha, path);
+            if id == "c" {
+                file.old_path = Some("src/lib.rs".into());
+            }
+            store
+                .commit_batch(repo, &[commit], &[file], &sha, true)
+                .unwrap();
+            if id != "x" {
+                allowlist.push(sha);
+            }
+        }
+
+        let broad = HistoryQuery {
+            text: Some("fix test daemon".into()),
+            path: Some("src/".into()),
+            since: Some(date.into()),
+            until: Some(date.into()),
+            shas: Some(allowlist),
+            limit: 2,
+            ..query("/repo")
+        };
+        let selective = HistoryQuery {
+            text: Some("idempotency".into()),
+            ..broad.clone()
+        };
+        for (case, expected) in [(&broad, vec!["c", "b"]), (&selective, vec!["d"])] {
+            let hits = store.search_commits(case).unwrap();
+            let actual: Vec<_> = hits.iter().map(|hit| hit.commit.sha.as_str()).collect();
+            let expected: Vec<_> = expected.into_iter().map(|id| id.repeat(40)).collect();
+            assert_eq!(actual, expected, "{:?}", case.text);
+            assert!(hits.iter().all(|hit| hit.files.len() == 1));
+
+            let expr = crate::fts_query::fts_or_query(case.text.as_deref().unwrap()).unwrap();
+            let (sql, values) = SqliteHistoryStore::text_search_sql(case, &expr);
+            let conn = store.lock();
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+            let plan: Vec<(i64, i64, String)> = stmt
+                .query_map(rusqlite::params_from_iter(values), |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(3)?))
+                })
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let (ranked_id, _, _) = plan
+                .iter()
+                .find(|(_, _, detail)| detail == "CO-ROUTINE ranked")
+                .unwrap_or_else(|| panic!("no ranked co-routine: {plan:?}"));
+            let sort_parents: Vec<_> = plan
+                .iter()
+                .filter(|(_, _, detail)| detail.contains("TEMP B-TREE FOR ORDER BY"))
+                .map(|(_, parent, _)| parent)
+                .collect();
+            assert_eq!(
+                sort_parents,
+                [ranked_id],
+                "only FTS rowids are sorted: {plan:?}"
+            );
+            let scan = plan
+                .iter()
+                .position(|(_, _, detail)| detail == "SCAN ranked");
+            let lookup = plan
+                .iter()
+                .position(|(_, _, detail)| detail.starts_with("SEARCH c "));
+            assert!(
+                matches!((scan, lookup), (Some(a), Some(b)) if a < b),
+                "{plan:?}"
+            );
+        }
+
+        let mapped = "a".repeat(40);
+        store
+            .record_symbol_mapping(
+                &[(mapped.clone(), SymbolMapping::Mapped)],
+                &[HistoryCommitSymbol {
+                    sha: mapped.clone(),
+                    symbol_id: "s1".into(),
+                    qualified_name: "lib::alpha".into(),
+                    file_path: "src/lib.rs".into(),
+                }],
             )
             .unwrap();
-
         let hits = store
             .search_commits(&HistoryQuery {
-                text: Some("verifier scheduler embeddings telemetry".into()),
-                ..query("/repo")
+                symbol: Some("lib::alpha".into()),
+                ..broad
             })
             .unwrap();
-        assert_eq!(hits.len(), 1, "AND semantics would return nothing here");
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].commit.sha, mapped);
+        assert_eq!(hits[1].commit.sha, "c".repeat(40));
+        assert!(hits[0].score > hits[1].score);
     }
 
     /// Punctuation-only input must not degrade into "return everything".

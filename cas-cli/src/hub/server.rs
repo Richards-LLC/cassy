@@ -5682,8 +5682,8 @@ mod upstream_unavailable_tests {
         assert!(rows.iter().any(|row| row["action"] == "supervisor_command_receipt" && row["outcome"] == "observed"));
         // cas-b6bb: a pick the daemon refuses has no receipt; its reason is relayed once and kept.
         pending.insert(("command-session".into(), "cmd-refused".into()), PendingRefKind::SupervisorCommand);
-        let refusal = serde_json::to_vec(&DaemonMessage::Error { client_ref: Some("cmd-refused".into()),
-            message: "supervisor command failed: The supervisor is busy or its empty prompt is not confirmed.".into() }).unwrap();
+        let reason = "supervisor command failed: The supervisor is busy or its empty prompt is not confirmed.";
+        let refusal = serde_json::to_vec(&DaemonMessage::Error { client_ref: Some("cmd-refused".into()), message: reason.into() }).unwrap();
         assert!(admit_correlated_daemon_frame(&mut pending, "command-session", &trusted, &refusal));
         assert!(!admit_correlated_daemon_frame(&mut pending, "command-session", &trusted, &refusal));
         let audit = std::fs::read_to_string(root.join("audit.jsonl")).unwrap();
@@ -5691,8 +5691,7 @@ mod upstream_unavailable_tests {
             .filter(|row| row["action"] == "supervisor_command_receipt" && row["outcome"] == "failed").collect();
         assert_eq!(kept.len(), 1, "{audit}");
         let detail: serde_json::Value = serde_json::from_str(kept[0]["detail"].as_str().unwrap()).unwrap();
-        assert_eq!(detail["client_ref"], "cmd-refused", "{audit}");
-        assert!(detail["error"].as_str().unwrap().starts_with("supervisor command failed: The supervisor is busy"), "{audit}");
+        assert_eq!(detail, serde_json::json!({"client_ref": "cmd-refused", "error": reason}), "{audit}");
     }
 
     /// cas-4039: a `!` line is typed into the supervisor's pane, so the hub

@@ -6,7 +6,7 @@
 
 Cassy is a local-first multi-agent coding factory and persistent context system for developers working in Git repositories.
 Tasks, memories, rules, skills and repository knowledge live in one local store; Cloud sync, the machine hub and the Commander browser app are optional.
-Every delivery is checked before it merges: tests, the journeys a change touches, documentation upkeep and, after release, a live post-release check.
+Delivery checks cover tests, affected journeys and documentation upkeep. Live post-release checks use the released build.
 
 ## Personas
 
@@ -35,6 +35,8 @@ Every delivery is checked before it merges: tests, the journeys a change touches
 - **Plan conformance** - the verifier reads the epic's referenced plan and reports `PLAN-FIT` against the delivery's assigned scope and outcome targets.
 - **DESIGN.md first** - every report, page, chart, note, UI, terminal output, drawing or image an agent produces wears the target project's `DESIGN.md`.
 - **Provider account** - a Claude or Codex subscription identified by provider account and organization/workspace IDs, displayed by login email.
+- **Commander pairing** - a browser pairs with a machine by approving a code on that machine or opening an invitation link. The resulting credential carries grants for reading, control or session launch.
+- **Supervisor controls** - Commander offers commands according to the session's harness and state. On current `main`, the Codex header follows the model and reasoning effort applied in that thread, including terminal changes, and the hub audit keeps refused commands with their reasons.
 - **QA candidate** - an exact-revision binary for a QA walk.
 
 ## Primary Journeys
@@ -46,8 +48,9 @@ Every delivery is checked before it merges: tests, the journeys a change touches
 5. `scripts/release.sh` prepares releases and checks queue admission once.
 6. An operator prepares a client-branded SOW delivery report with before/after evidence for each requested change.
 7. An agent calls `cas serve` tools to find tasks, memories, rules, skills and knowledge while it works.
-8. The Commander shell Accounts icon lists accounts by machine and provider, with login state, capacity and Eastern 12-hour reset times.
-9. The operator invokes the builtin `finish` skill (`/finish` in Claude Code) to stop the background work it started, clean up session work and save a handoff and learnings.
+8. In Commander's New session sheet, the operator selects a paired machine with launch access and a project, then starts a factory session or opens its existing supervisor. The sheet offers a launch grant where the pairing allows it.
+9. The Commander shell Accounts icon lists accounts by machine and provider, with login state, capacity and Eastern 12-hour reset times.
+10. The operator invokes the builtin `finish` skill (`/finish` in Claude Code) to stop the background work it started, clean up session work and save a handoff and learnings.
 
 ## Authoritative Sources
 
@@ -58,7 +61,7 @@ Every delivery is checked before it merges: tests, the journeys a change touches
 - Memory, rule and skill records: `crates/cas-types/src/entry.rs`, `crates/cas-types/src/rule.rs`, `crates/cas-types/src/skill.rs`.
 - Adaptive QA: `cas-cli/src/qa_registry.rs`, `cas-cli/src/qa_impact.rs`, `cas-cli/src/qa_ledger.rs`, `cas-cli/src/qa_post_release.rs`, `docs/qa/impact.md`, `docs/qa/docs-upkeep.md`.
 - CLI and MCP surfaces: `cas-cli/src/cli/` and `cas-cli/src/mcp/tools/`.
-- Commander browser app: `hub-web/`.
+- Commander launch, pairing and supervisor controls: `hub-web/src/launch-session.ts`, `hub-web/src/pairing-scopes.ts`, `hub-web/src/supervisor-controls.ts`, `cas-cli/src/hub/server.rs`.
 - Analysis reports: `cas-cli/src/builtins/skills/cas-html-reports/` (supervisors brief from `references/supervisor-brief.md`).
 - Release and delivery reports: `cas-cli/src/builtins/skills/cas-release-report/`, `cas-cli/src/builtins/skills/cas-sow-delivery-report/`, `cas-cli/src/builtins/skills/cas-feature-report/`, `cas-cli/src/builtins/skills/cas-customer-release-notes/`.
 - Branding of human-facing output: `cas-cli/src/builtins/skills/design-spec/references/design-md-first.md`; `cas deliverable brand` (`cas-cli/src/deliverable/`) resolves it.

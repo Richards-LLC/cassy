@@ -273,6 +273,7 @@ test-ci-tiers:
 	cd .. && ./scripts/test-classify-fast-admission.sh
 	cd .. && ./scripts/test-ci-test-tiers.sh
 	cd .. && ./scripts/test-self-hosted-rust-setup.sh
+	cd .. && ./scripts/test-bootstrap-zig.sh
 	cd .. && python3 scripts/test-release-learning.py
 	cd .. && python3 scripts/test-release-binary-artifact.py
 	cd .. && ./scripts/test-check-operator-launch.sh

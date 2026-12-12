@@ -4161,8 +4161,8 @@ fn client_history_request_ref(bytes: &[u8]) -> Option<String> {
 }
 
 /// What a pending client reference asked the daemon for (cas-3877). The
-/// daemon answers both with a correlated Error, but only a send's answer is a
-/// `commander_send` outcome.
+/// daemon answers each with a correlated Error: a send's is a `commander_send`
+/// outcome, a command's a failed `supervisor_command_receipt`, a read's neither.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PendingRefKind {
     Send,
@@ -4328,6 +4328,8 @@ struct SendAnswer {
     client_ref: String,
     /// The queued notification id, or the daemon's refusal.
     result: Result<i64, String>,
+    /// A refused supervisor command, not a send (cas-b6bb).
+    command: bool,
 }
 
 enum Correlation {
@@ -4344,9 +4346,12 @@ fn correlate_daemon_frame(pending: &mut PendingRefs, session: &str, bytes: &[u8]
         match pending.remove(&(session.to_owned(), client_ref.clone())) {
             // A history request's Error is not a send outcome (cas-3877).
             Some(PendingRefKind::Send) => {
-                Correlation::Consumed(answer.map(|result| SendAnswer { client_ref, result }))
+                Correlation::Consumed(answer.map(|result| SendAnswer { client_ref, result, command: false }))
             }
-            Some(PendingRefKind::History | PendingRefKind::SupervisorCommand) => Correlation::Consumed(None),
+            // cas-b6bb: a command the daemon refuses has no receipt; keep its reason.
+            Some(PendingRefKind::SupervisorCommand) => Correlation::Consumed(
+                answer.filter(Result::is_err).map(|result| SendAnswer { client_ref, result, command: true })),
+            Some(PendingRefKind::History) => Correlation::Consumed(None),
             Some(PendingRefKind::WorkEventsFollower) | None => Correlation::Refused,
         }
     };
@@ -4407,7 +4412,7 @@ fn record_send_answer(
             ("queued", format!("client_ref={client_ref} notification_id={notification_id}"))
         }
         Err(error) => {
-            tracing::warn!(session, client_ref, %error, "Commander send refused by the daemon");
+            tracing::warn!(session, client_ref, command = answer.command, %error, "Commander request refused by the daemon");
             let error: String = error.chars().take(SEND_ERROR_AUDIT_CHARS).collect();
             ("failed", format!("client_ref={client_ref} error={error}"))
         }
@@ -4415,11 +4420,16 @@ fn record_send_answer(
     let Some((store, context)) = auth else {
         return;
     };
+    let (action, scope) = if answer.command {
+        ("supervisor_command_receipt", Scope::PaneRead)
+    } else {
+        ("commander_send", Scope::MessageSend)
+    };
     if let Err(error) = store.audit_operation(
         context,
         outcome,
-        "commander_send",
-        Scope::MessageSend,
+        action,
+        scope,
         session,
         Some(detail),
         chrono::Utc::now(),

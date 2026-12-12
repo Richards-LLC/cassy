@@ -798,7 +798,15 @@ fn apply_codex_fallback_with(
             .as_deref()
             .is_some_and(model_is_claude_compatible)
         {
-            spec.model = default_model.map(str::to_string);
+            // The built-in supervisor is Codex, so a host without Codex
+            // lands here on a bare launch: keep it on the lane's Claude
+            // recipe rather than the account's own default model.
+            spec.model = default_model.map(str::to_string).or_else(|| {
+                (role_label == SUPERVISOR_LABEL)
+                    .then(|| crate::routing::default_supervisor_spec_for_cli(SupervisorCli::Claude))
+                    .flatten()
+                    .and_then(|claude| claude.model)
+            });
         }
         // effort is intentionally left untouched — shared vocabulary
         // (low/medium/high/xhigh) across harnesses per cas-a487.
@@ -1386,6 +1394,11 @@ mod codex_fallback_tests {
         )
         .unwrap();
         assert_eq!(spec.cli, SupervisorCli::Claude);
+        assert_eq!(
+            spec.model.as_deref(),
+            Some("claude-opus-5-5"),
+            "a Codex-less host keeps the supervisor lane's Claude recipe"
+        );
         assert_eq!(
             notices,
             vec![

@@ -2045,8 +2045,8 @@ pub const STOCK_WORKER_REASONING_EFFORT: &str = "high";
 /// harness attempting to run a Codex model string — broken.
 /// This constant plus the `Option<String>` top-level `harness` field give
 /// the worker role its own stock floor, exactly mirroring the model/effort
-/// treatment, while the supervisor and any other role keep resolving to the
-/// literal `"claude"` default when unset.
+/// treatment. The supervisor role's floor is the lane registry's supervisor
+/// harness; any other role resolves to the literal `"claude"` when unset.
 pub const STOCK_WORKER_HARNESS: &str = "codex";
 
 /// LLM configuration for harness and model selection
@@ -2059,8 +2059,9 @@ pub struct LlmConfig {
     /// Which CLI harness to use: "claude" or "codex".
     ///
     /// `None` = use the backend's own default via [`LlmConfig::harness_for_role`]:
-    /// the literal `"claude"` for supervisor/unknown roles, or
-    /// [`STOCK_WORKER_HARNESS`] for the worker role. Mirrors [`model`]'s
+    /// the lane registry's supervisor harness for the supervisor role,
+    /// [`STOCK_WORKER_HARNESS`] for the worker role, or the literal `"claude"`
+    /// for an unknown role. Mirrors [`model`]'s
     /// `Option<String>` shape (added in cas-fbac) so "unset" is
     /// distinguishable from an explicit `harness = "claude"`.
     ///
@@ -2121,11 +2122,12 @@ impl LlmConfig {
     /// Three-step fallback chain (cas-fbac, mirroring [`model_for_role`]):
     /// 1. `[llm.<role>.harness]` — role-specific override (highest priority).
     /// 2. `[llm.harness]` — top-level fallback.
-    /// 3. **Worker-only stock floor:** if `role == "worker"` AND both above
-    ///    are unset, returns [`STOCK_WORKER_HARNESS`] (`"codex"`). Every
-    ///    other role falls back to the literal `"claude"` — harness (unlike
-    ///    model/effort) always resolves to a concrete CLI, never "use the
-    ///    backend's own default", so there is no `None` case here.
+    /// 3. **Stock floor:** with both above unset, the worker role returns
+    ///    [`STOCK_WORKER_HARNESS`] (`"codex"`) and the supervisor role returns
+    ///    the lane registry's supervisor harness. Every other role falls back
+    ///    to the literal `"claude"` — harness (unlike model/effort) always
+    ///    resolves to a concrete CLI, never "use the backend's own default",
+    ///    so there is no `None` case here.
     ///
     /// [`model_for_role`]: LlmConfig::model_for_role
     pub fn harness_for_role(&self, role: &str) -> &str {
@@ -2138,8 +2140,33 @@ impl LlmConfig {
         match (resolved, role) {
             (Some(h), _) => h,
             (None, "worker") => STOCK_WORKER_HARNESS,
+            (None, "supervisor") => cas_factory::default_supervisor_cli().backend().name(),
             (None, _) => "claude",
         }
+    }
+
+    /// Fill each supervisor setting this project leaves unset from the
+    /// user's `~/.cas` `[llm]`, so a project without its own choice launches
+    /// the supervisor the user chose for the machine. Only the supervisor
+    /// role is filled; the user's worker settings never cross over.
+    pub fn inherit_user_supervisor(mut self, user: &LlmConfig) -> Self {
+        let supervisor = |llm: &LlmConfig, field: fn(&LlmRoleConfig) -> &Option<String>| {
+            llm.supervisor.as_ref().and_then(|role| field(role).clone())
+        };
+        let harness = supervisor(&self, |role| &role.harness)
+            .or_else(|| self.harness.clone())
+            .or_else(|| supervisor(user, |role| &role.harness))
+            .or_else(|| user.harness.clone());
+        let model = supervisor(&self, |role| &role.model)
+            .or_else(|| self.model.clone())
+            .or_else(|| supervisor(user, |role| &role.model))
+            .or_else(|| user.model.clone());
+        let reasoning_effort = supervisor(&self, |role| &role.reasoning_effort)
+            .or_else(|| self.reasoning_effort.clone())
+            .or_else(|| supervisor(user, |role| &role.reasoning_effort))
+            .or_else(|| user.reasoning_effort.clone());
+        self.supervisor = Some(LlmRoleConfig { harness, model, reasoning_effort });
+        self
     }
 
     /// Resolve the model for a given role.

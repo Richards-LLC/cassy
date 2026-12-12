@@ -69,7 +69,9 @@ pub(super) fn execute_daemon(
         worker_names.len()
     };
 
-    let llm = cas_config.llm();
+    // Unset supervisor settings come from the user's `~/.cas`, as they do for
+    // a `cas factory` launch.
+    let llm = Config::launch_llm(Some(&cas_root));
 
     // Resolve per-worker specs from the cascade (cas-2992).
     let mut resolved_worker_specs = {
@@ -107,11 +109,9 @@ pub(super) fn execute_daemon(
         // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited, same as
         // resolved_worker_specs above.
         let sources = ConfigSources {
-            cli_flag: if supervisor_cli != cas_mux::SupervisorCli::Claude {
-                Some(supervisor_cli)
-            } else {
-                None
-            },
+            // Every caller passes `--supervisor-cli` (the launching factory,
+            // Commander or the bridge), so it is always a chosen harness.
+            cli_flag: Some(supervisor_cli),
             model_flag: llm.model_for_role("supervisor").map(String::from),
             effort_flag: llm
                 .reasoning_effort_for_role("supervisor")

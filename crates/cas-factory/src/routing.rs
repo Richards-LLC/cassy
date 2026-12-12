@@ -1088,6 +1088,32 @@ pub fn default_worker_effort_for_cli(cli: SupervisorCli) -> Effort {
         )
 }
 
+/// The supervisor lane's first active recipe on `cli`, as a launch spec: the
+/// model and effort a new supervisor on that harness gets when nothing selects
+/// them. `None` for a harness the lane does not name.
+pub fn default_supervisor_spec_for_cli(cli: SupervisorCli) -> Option<WorkerSpec> {
+    supervisor_lane_specs().find(|spec| spec.cli == cli)
+}
+
+/// The harness a new supervisor launches on when nothing selects one.
+pub fn default_supervisor_cli() -> SupervisorCli {
+    supervisor_lane_specs()
+        .next()
+        .expect("embedded supervisor lane has an active recipe")
+        .cli
+}
+
+fn supervisor_lane_specs() -> impl Iterator<Item = WorkerSpec> {
+    let registry = registry().expect("embedded lane registry must be valid");
+    let mut candidates = Vec::new();
+    flattened_candidates(registry, "supervisor", &mut candidates);
+    candidates.into_iter().filter_map(move |recipe_id| {
+        let recipe = &registry.recipes[&recipe_id];
+        (recipe.status == RecipeStatus::Active)
+            .then(|| routing_decision("supervisor", recipe_id, recipe, Vec::new()).spec)
+    })
+}
+
 /// Return the backend that a recognizable model slug belongs to.
 ///
 /// This intentionally classifies only obvious provider families. Unknown

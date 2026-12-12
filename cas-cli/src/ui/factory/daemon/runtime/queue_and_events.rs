@@ -21101,7 +21101,10 @@ mod tests {
         for (has_pane, takes_prompt, long_turn) in
             [(true, false, false), (false, false, false), (true, true, false), (true, true, true)]
         {
-            let temp = tempfile::tempdir().unwrap();
+            // GH #2343: Claude stores a `petra_stella_tools` checkout in a
+            // `petra-stella-tools` folder. The fixture below spells that rule
+            // out itself; it is not derived from the resolver under test.
+            let temp = tempfile::Builder::new().prefix("a_b").tempdir().unwrap();
             let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
             let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
             let worker = "first-prompt-worker";
@@ -21138,7 +21141,7 @@ mod tests {
             agent.metadata.insert("worker_account_dir".into(), account.display().to_string());
             agents.register(&agent).unwrap();
             let transcript = account.join("projects")
-                .join(temp.path().to_str().unwrap().replace(['/', '.'], "-"))
+                .join(temp.path().to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
                 .join(format!("{}.jsonl", agent.id));
             std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
             // Even a recent write of an old turn cannot activate this launch.

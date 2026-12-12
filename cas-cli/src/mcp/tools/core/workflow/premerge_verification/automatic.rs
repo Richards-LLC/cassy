@@ -2648,7 +2648,7 @@ if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
     [ "$account" = .claude-spare ] && { cat "$CAS_TEST_VERIFIER_RESPONSE"; exit 0; }
     if [ -n "$CAS_TEST_CLAUDE_RECORD" ]; then
         while [ "$#" -gt 1 ] && [ "$1" != --session-id ]; do shift; done
-        transcripts="$CLAUDE_CONFIG_DIR/projects/$(pwd -P | tr '/.' '--')"
+        transcripts="$CLAUDE_CONFIG_DIR/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
         mkdir -p "$transcripts" && printf '%s\n' "$CAS_TEST_CLAUDE_RECORD" > "$transcripts/$2.jsonl"
     fi
     echo "${CAS_TEST_CLAUDE_STDOUT-You've hit your limit}"

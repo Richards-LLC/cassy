@@ -10,7 +10,7 @@ if '--help' in sys.argv: print('--dangerously-skip-permissions --model --agent -
 # the submit CR to LF, and canonical buffers can truncate a startup prompt.
 if sys.stdin.isatty(): tty.setcbreak(sys.stdin.fileno())
 sid=sys.argv[sys.argv.index('--session-id')+1] if '--session-id' in sys.argv else str(uuid.uuid4())
-transcript=os.path.join(os.environ['HOME'],'.claude','projects',os.getcwd().replace('/','-').replace('.','-'),sid+'.jsonl')
+transcript=os.path.join(os.environ['HOME'],'.claude','projects',''.join(c if c.isascii() and c.isalnum() else '-' for c in os.getcwd()),sid+'.jsonl')
 os.makedirs(os.path.dirname(transcript),exist_ok=True)
 open(transcript,'a').close()
 def hook(event):

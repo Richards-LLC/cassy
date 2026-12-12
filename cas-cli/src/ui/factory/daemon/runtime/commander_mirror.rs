@@ -1386,7 +1386,7 @@ mod tests {
                     }
                 }
                 let path = if cli == cas_mux::SupervisorCli::Claude {
-                    account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-")).join("native-ledger-session.jsonl")
+                    account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy())).join("native-ledger-session.jsonl")
                 } else {
                     account.join("sessions/2026/11/02/rollout-native-ledger-session.jsonl")
                 };
@@ -1509,7 +1509,7 @@ mod tests {
             agent.metadata.insert("worker_cli".into(), cli.backend().name().into());
             agent.metadata.insert("worker_account_dir".into(), account.to_string_lossy().into_owned());
             let path = if cli == cas_mux::SupervisorCli::Claude {
-                account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-")).join("native-ledger-session.jsonl")
+                account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy())).join("native-ledger-session.jsonl")
             } else { account.join("sessions/2026/11/02/rollout-native-ledger-session.jsonl") };
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "").unwrap();
@@ -2134,7 +2134,7 @@ mod tests {
         ).unwrap();
         let now = Utc::now() + chrono::Duration::seconds(1);
         let at = |offset| (now + chrono::Duration::seconds(offset)).to_rfc3339();
-        let directory = temp.path().join("account/projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+        let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
         std::fs::create_dir_all(&directory).unwrap();
         let error = "API Error: 400 Claude Code 2.1.116 does not support this model; version 2.1.280 or newer is required";
         let records = [
@@ -2204,7 +2204,7 @@ mod tests {
                 "attachment":{"type":"hook_success","hookName":"Stop","hookEvent":"Stop"}}),
             system("stop_hook_summary", 4), system("turn_duration", 4),
         ];
-        let directory = temp.path().join("account/projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+        let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("blocked-turn.jsonl");
         let lines = |records: &[Value]| records.iter().map(|record| format!("{record}\n")).collect::<String>();
@@ -2286,7 +2286,7 @@ mod tests {
             let prompt = format!("<pasted_content id=\"4582\">\n[cas #{} operator Alice@phone verified 2s first]\nreply after replacement\n</pasted_content id=\"4582\">", message.id());
             let now = Utc::now() + chrono::Duration::seconds(1);
             let at = |offset| (now + chrono::Duration::seconds(offset)).to_rfc3339();
-            let directory = account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+            let directory = account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
             std::fs::create_dir_all(&directory).unwrap();
             let path = directory.join("replacement.jsonl");
             let values = [
@@ -2420,7 +2420,7 @@ mod tests {
         ).unwrap();
         let now = Utc::now() + chrono::Duration::seconds(1);
         let at = |offset| (now + chrono::Duration::seconds(offset)).to_rfc3339();
-        let directory = account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+        let directory = account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
         std::fs::create_dir_all(&directory).unwrap();
         let prompt = format!("[cas #{} operator Alice@phone verified 0s first]\noverall status please", message.id());
         let values = [
@@ -3416,7 +3416,7 @@ mod tests {
             supervisor.metadata.insert("supervisor_cli".into(), cli.backend().name().to_owned());
             agents.update(&supervisor).unwrap();
             let path = if cli == cas_mux::SupervisorCli::Claude {
-                let directory = temp.path().join("account/projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+                let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
                 std::fs::create_dir_all(&directory).unwrap();
                 let path = directory.join("supervisor-id.jsonl");
                 std::fs::write(&path, values.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();

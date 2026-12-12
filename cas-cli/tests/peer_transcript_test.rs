@@ -69,7 +69,7 @@ async fn own_account_peer_transcript_is_bounded_redacted_and_daemon_served_cas_0
         agent.cc_session_id = Some("transcript-session".into());
         open_agent_store(root).unwrap().register(&agent).unwrap();
     }
-    let slug = remote.path().to_str().unwrap().replace(['/', '.'], "-");
+    let slug = cas::factory_context_reset::claude_project_slug(remote.path().to_str().unwrap());
     let transcript = env
         .home()
         .join(".claude/projects")
@@ -293,7 +293,7 @@ async fn worker_reads_only_its_own_supervisors_transcript_cas_0fec() {
         json!({"type":"user", "password":"fixture-secret", "message":{"role":"user", "content":"/mcp"}}),
     ];
     records.extend((0..400).map(|i| user(format!("/mcp filler {i} {}", "x".repeat(60)))));
-    let slug = dir.path().to_str().unwrap().replace(['/', '.'], "-");
+    let slug = cas::factory_context_reset::claude_project_slug(dir.path().to_str().unwrap());
     let transcript = env
         .home()
         .join(".claude/projects")

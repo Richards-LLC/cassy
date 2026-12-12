@@ -139,17 +139,14 @@ pub fn claude_config_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Claude Code's project-directory name for a working directory: every `/` and
-/// `.` collapsed to `-`. Mirrors `synthesized_transcript_path` in
-/// `factory_ops`, kept here so the reset verifier does not depend on the MCP
-/// tool module.
+/// Claude Code's project-directory name for a working directory: every
+/// character other than an ASCII letter or digit becomes `-`, so
+/// `petra_stella_tools` is stored as `petra-stella-tools`. The one encoder for
+/// every transcript lookup; a second spelling of this rule resolves no file.
 pub fn claude_project_slug(clone_path: &str) -> String {
     clone_path
         .chars()
-        .map(|c| match c {
-            '/' | '.' => '-',
-            other => other,
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
 }
 

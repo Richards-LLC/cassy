@@ -12,7 +12,7 @@ use crate::bounded_process::Command;
 use std::time::Duration;
 
 use anyhow::Result;
-use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
+use cas_factory::spec_resolver::{ConfigSources, resolve_specs};
 use cas_factory::{CapabilityAvailability, CapabilitySnapshot, CapabilityStatus};
 use cas_mux::SupervisorCli;
 use cas_pty::{
@@ -110,11 +110,10 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>) ->
 fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<SupervisorCli>> {
     let worker_cli = parse_cli(args.worker_cli_or_default())?;
     let supervisor_cli = parse_cli(args.supervisor_cli_or_default())?;
-    let project_config = Some(project_root.join(".cas").join("config.toml"));
     let sources = ConfigSources {
         cli_flag: super::worker_cli_cascade_flag(worker_cli, args.worker_cli.is_some()),
         worker_spec_jsons: args.worker_spec.clone(),
-        project_config: project_config.clone(),
+        project_config: Some(project_root.join(".cas").join("config.toml")),
         ..ConfigSources::default()
     };
     let worker = if let Some(lane) = args.lane.as_deref() {
@@ -137,20 +136,15 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
             anyhow::anyhow!("failed to validate worker config for factory doctor: {error}")
         })?;
     }
-    let sources = ConfigSources {
-        cli_flag: args.supervisor_cli.is_some().then_some(supervisor_cli),
-        supervisor_spec_json: args.supervisor_spec.clone(),
-        project_config,
-        ..ConfigSources::default()
-    };
-    let mut supervisor = resolve_supervisor_spec(sources.clone()).map_err(|error| {
+    // The recipe a launch resolves, so the report names its harness.
+    let (supervisor, _) = super::resolve_launch_supervisor_spec(
+        args.supervisor_cli.is_some().then_some(supervisor_cli),
+        Some(&project_root.join(".cas")),
+        args.supervisor_spec.clone(),
+    )
+    .map_err(|error| {
         anyhow::anyhow!("failed to resolve supervisor config for factory doctor: {error}")
     })?;
-    // As at launch: a chosen harness takes the supervisor lane's recipe for
-    // it instead of failing on the built-in harness's model.
-    super::normalize_supervisor_spec(&mut supervisor, &sources).map_err(
-        |error| anyhow::anyhow!("failed to validate supervisor config for factory doctor: {error}"),
-    )?;
 
     let mut required = Vec::new();
     for harness in worker

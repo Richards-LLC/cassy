@@ -795,10 +795,11 @@ async fn machine<R: SessionReadModel>(
             ],
             transport: metadata.transport,
             cloud_devices: metadata.cloud_devices,
-            // The same resolution a `cas factory` launch uses in a project
-            // with no supervisor harness of its own.
-            default_supervisor_cli: crate::config::Config::launch_llm(None)
-                .harness_for_role("supervisor")
+            // What a `cas factory` launch resolves before a project is chosen.
+            default_supervisor_cli: crate::cli::factory::project_supervisor_cli(None)
+                .unwrap_or_else(|_| cas_factory::default_supervisor_cli())
+                .backend()
+                .name()
                 .to_owned(),
             previews: state
                 .auth
@@ -911,7 +912,7 @@ async fn launch_profiles<R: SessionReadModel>(
         // The supervisor a launch of this project starts when the operator
         // picks none; absent without a target or when its settings do not resolve.
         tokio::task::spawn_blocking(move || {
-            let cli = crate::cli::factory::project_supervisor_cli(&default_root?).ok()?;
+            let cli = crate::cli::factory::project_supervisor_cli(Some(&default_root?)).ok()?;
             Some(cli.backend().name())
         }),
     );
@@ -2316,7 +2317,7 @@ fn launch_session_blocking(
     let project_cas_root = root.join(".cas");
     let supervisor_cli = match picked_cli {
         Some(cli) => cli,
-        None => match crate::cli::factory::project_supervisor_cli(&project_cas_root) {
+        None => match crate::cli::factory::project_supervisor_cli(Some(&project_cas_root)) {
             Ok(cli) if commander_launches(cli) => cli,
             Ok(cli) => {
                 return launch_error(

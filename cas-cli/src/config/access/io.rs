@@ -511,20 +511,6 @@ impl Config {
         Ok(config)
     }
 
-    /// `[llm]` for a factory launch from `cas_dir` (`None` before the project
-    /// has one): the project's settings, with each unset supervisor setting
-    /// taken from the user's `~/.cas/config.toml`. No other user section
-    /// reaches the project.
-    pub fn launch_llm(cas_dir: Option<&std::path::Path>) -> LlmConfig {
-        let llm = |dir: &std::path::Path| {
-            Self::load(dir).map(|config| config.llm()).unwrap_or_default()
-        };
-        cas_dir
-            .map(llm)
-            .unwrap_or_default()
-            .inherit_user_supervisor(&llm(&crate::store::known_repos::host_cas_dir()))
-    }
-
     /// Save configuration to .cas directory as TOML (preferred format)
     pub fn save(&self, cas_dir: &std::path::Path) -> Result<(), MemError> {
         self.save_toml(cas_dir)

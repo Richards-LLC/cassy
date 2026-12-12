@@ -116,23 +116,36 @@ struct FactoryToml {
     supervisor: Option<FactorySupervisorToml>,
 }
 
-/// Minimal wrapper for factory recipes and worker-role LLM fallbacks.
+/// Minimal wrapper for factory recipes and role-level LLM fallbacks.
 #[derive(Debug, Default, Deserialize)]
 struct ConfigFileToml {
     factory: Option<FactoryToml>,
-    llm: Option<WorkerLlmToml>,
+    llm: Option<LlmToml>,
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct WorkerLlmToml {
+struct LlmToml {
     harness: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<String>,
-    worker: Option<WorkerLlmRoleToml>,
+    worker: Option<LlmRoleToml>,
+    supervisor: Option<LlmRoleToml>,
+}
+
+impl LlmToml {
+    /// `[llm.supervisor]`, else `[llm]`.
+    fn supervisor(self) -> LlmRoleToml {
+        let role = self.supervisor.unwrap_or_default();
+        LlmRoleToml {
+            harness: role.harness.or(self.harness),
+            model: role.model.or(self.model),
+            reasoning_effort: role.reasoning_effort.or(self.reasoning_effort),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct WorkerLlmRoleToml {
+struct LlmRoleToml {
     harness: Option<String>,
     model: Option<String>,
     reasoning_effort: Option<String>,
@@ -156,8 +169,8 @@ pub fn configured_worker_llm_defaults(
         .user_config
         .clone()
         .or_else(|| dirs::home_dir().map(|home| home.join(".cas/config.toml")));
-    let mut llm = WorkerLlmToml::default();
-    let mut worker = WorkerLlmRoleToml::default();
+    let mut llm = LlmToml::default();
+    let mut worker = LlmRoleToml::default();
     for path in [user_path.as_deref(), sources.project_config.as_deref()]
         .into_iter()
         .flatten()
@@ -466,6 +479,40 @@ pub fn supervisor_effort_configured(
     })
 }
 
+/// The `[llm]` supervisor effort set without an `[llm]` model: the project's
+/// (`effort_flag`), else the user's. It is a preference for any model, so it
+/// outlives a model repair; an effort set beside a model belongs to that model.
+pub fn supervisor_llm_effort_without_model(
+    sources: &ConfigSources,
+) -> Result<Option<Effort>, SpecResolverError> {
+    if sources.model_flag.is_some() {
+        return Ok(None);
+    }
+    if sources.effort_flag.is_some() {
+        return Ok(sources.effort_flag);
+    }
+    let Some(path) = user_config_path(sources) else {
+        return Ok(None);
+    };
+    let llm = read_config_file(&path)?
+        .and_then(|config| config.llm)
+        .unwrap_or_default()
+        .supervisor();
+    Ok(match llm.model {
+        None => llm
+            .reasoning_effort
+            .and_then(|effort| effort.parse::<Effort>().ok()),
+        Some(_) => None,
+    })
+}
+
+fn user_config_path(sources: &ConfigSources) -> Option<PathBuf> {
+    sources
+        .user_config
+        .clone()
+        .or_else(|| dirs::home_dir().map(|home| home.join(".cas").join("config.toml")))
+}
+
 fn worker_slot_configured(
     slot: usize,
     sources: &ConfigSources,
@@ -534,7 +581,8 @@ fn supervisor_slot_configured(
 /// Uses the same 6-layer cascade as [`resolve_specs`], but reads
 /// `[factory.supervisor]` from the project config (layer 4) instead of
 /// `[[factory.workers]]`, and accepts a single `--supervisor-spec` JSON
-/// override (layer 6) via `sources.supervisor_spec_json`.
+/// override (layer 6) via `sources.supervisor_spec_json`. The user config
+/// (layer 2) also gives its `[llm]` supervisor harness, model and effort.
 ///
 /// # Errors
 ///
@@ -545,19 +593,34 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
         .map_err(|error| SpecResolverError::InvalidSupervisorLane(error.to_string()))?
         .spec;
     let mut cli_chosen = sources.cli_flag.is_some();
+    let mut user_llm_cli = false;
+    let mut model_above_user = sources.model_flag.is_some();
 
-    // ── Layer 2: user config (~/.cas/config.toml [factory.defaults]) ──────
-    let user_path = sources
-        .user_config
-        .clone()
-        .or_else(|| dirs::home_dir().map(|h| h.join(".cas").join("config.toml")));
-
-    if let Some(ref path) = user_path {
-        if let Some((defaults, _per_worker, _supervisor)) = load_config_file(path)? {
-            if let Some(d) = defaults {
-                cli_chosen |= d.cli.is_some();
-                apply_defaults_to_all(std::slice::from_mut(&mut spec), &d)?;
-            }
+    // ── Layer 2: user config (~/.cas/config.toml) ─────────────────────────
+    if let Some(path) = user_config_path(&sources)
+        && let Some(config) = read_config_file(&path)?
+    {
+        // [factory.defaults]
+        if let Some(d) = config.factory.and_then(|factory| factory.defaults) {
+            cli_chosen |= d.cli.is_some();
+            apply_defaults_to_all(std::slice::from_mut(&mut spec), &d)?;
+        }
+        // [llm.supervisor], else [llm]: the machine's supervisor default,
+        // below every project layer.
+        let llm = config.llm.unwrap_or_default().supervisor();
+        if let Some(harness) = llm.harness.as_deref() {
+            spec.cli = parse_cli(harness)?;
+            cli_chosen = sources.cli_flag.is_some();
+            user_llm_cli = true;
+        }
+        if llm.model.is_some() {
+            spec.model = llm.model;
+        }
+        if let Some(effort) = llm
+            .reasoning_effort
+            .and_then(|effort| effort.parse::<Effort>().ok())
+        {
+            spec.effort = Some(effort);
         }
     }
 
@@ -567,11 +630,13 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
             // 3. [factory.defaults]
             if let Some(d) = defaults {
                 cli_chosen |= d.cli.is_some();
+                model_above_user |= d.model.is_some();
                 apply_defaults_to_all(std::slice::from_mut(&mut spec), &d)?;
             }
             // 4. [factory.supervisor] — supervisor-specific overrides
             if let Some(s) = supervisor {
                 cli_chosen |= s.cli.is_some();
+                model_above_user |= s.model.is_some();
                 apply_supervisor_toml(&mut spec, &s)?;
             }
         }
@@ -593,12 +658,15 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
         let parsed: WorkerSpecJson = serde_json::from_str(json_str)
             .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
         cli_chosen |= parsed.cli.is_some();
+        model_above_user |= parsed.model.is_some();
         apply_json_spec(&mut spec, &parsed)?;
     }
 
     // A model chosen without a harness runs on the harness it belongs to,
-    // not on the built-in supervisor harness.
+    // not on the built-in supervisor harness, nor on the user's `[llm]`
+    // harness when a layer above it names the model.
     if !cli_chosen
+        && (!user_llm_cli || model_above_user)
         && let Some(cli) = spec.model.as_deref().and_then(crate::routing::model_harness)
     {
         spec.cli = cli;

@@ -732,6 +732,66 @@ model = "claude-opus-5"
 }
 
 #[test]
+fn user_llm_supervisor_is_the_default_below_every_project_layer() {
+    let user = toml_file(
+        r#"
+[llm]
+harness = "codex"
+model = "gpt-6.1-sol"
+
+[llm.supervisor]
+harness = "claude"
+model = "claude-opus-5-5"
+reasoning_effort = "low"
+
+[llm.worker]
+harness = "grok"
+"#,
+    );
+    let resolve = |project: &str, cli_flag: Option<SupervisorCli>| {
+        let project = toml_file(project);
+        let spec = resolve_supervisor_spec(ConfigSources {
+            user_config: Some(user.path().to_path_buf()),
+            project_config: Some(project.path().to_path_buf()),
+            cli_flag,
+            ..Default::default()
+        })
+        .unwrap();
+        (spec.cli, spec.model, spec.effort)
+    };
+    let recipe = |cli, model: &str, effort| (cli, Some(model.to_string()), Some(effort));
+
+    assert_eq!(
+        resolve("", None),
+        recipe(SupervisorCli::Claude, "claude-opus-5-5", Effort::Low),
+        "[llm.supervisor] of the user config, not its [llm] or [llm.worker]"
+    );
+    assert_eq!(
+        resolve(
+            "[factory.supervisor]\ncli = \"codex\"\nmodel = \"gpt-6.3-astra\"\neffort = \"xhigh\"\n",
+            None
+        ),
+        recipe(SupervisorCli::Codex, "gpt-6.3-astra", Effort::XHigh),
+        "project [factory.supervisor] outranks the user's [llm]"
+    );
+    assert_eq!(
+        resolve("[factory.defaults]\ncli = \"codex\"\n", None).0,
+        SupervisorCli::Codex,
+        "project [factory.defaults] outranks the user's [llm]"
+    );
+    assert_eq!(
+        resolve("[factory.supervisor]\nmodel = \"gpt-6.3-astra\"\n", None),
+        recipe(SupervisorCli::Codex, "gpt-6.3-astra", Effort::Low),
+        "a project model named without a harness outranks the user's harness"
+    );
+    assert_eq!(
+        resolve("", Some(SupervisorCli::Grok)).0,
+        SupervisorCli::Grok,
+        "a picked harness outranks the user's [llm]"
+    );
+}
+
+#[test]
 fn supervisor_spec_cli_flag_overrides_toml_supervisor() {
     let project = toml_file(
         r#"

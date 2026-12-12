@@ -69,9 +69,7 @@ pub(super) fn execute_daemon(
         worker_names.len()
     };
 
-    // Unset supervisor settings come from the user's `~/.cas`, as they do for
-    // a `cas factory` launch.
-    let llm = Config::launch_llm(Some(&cas_root));
+    let llm = cas_config.llm();
 
     // Resolve per-worker specs from the cascade (cas-2992).
     let mut resolved_worker_specs = {
@@ -106,10 +104,9 @@ pub(super) fn execute_daemon(
 
     // Resolve supervisor spec from the cascade (cas-1948).
     let (mut resolved_supervisor_spec, _) = super::resolve_launch_supervisor_spec(
-        super::daemon_supervisor_cli_flag(supervisor_cli, &llm)?,
-        &llm,
+        supervisor_cli,
+        Some(&cas_root),
         supervisor_spec_json,
-        cas_root.join("config.toml"),
     )?;
     if let Some(home) = dirs::home_dir() {
         crate::account_registry::resolve_worker_accounts(std::slice::from_mut(&mut resolved_supervisor_spec), &home)?;

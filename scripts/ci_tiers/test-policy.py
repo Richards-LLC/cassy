@@ -1092,7 +1092,8 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertFalse((fixture / 'github-env').exists())
 
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
-        job = self.ci()['jobs']['fast-validation']
+        jobs = self.ci()['jobs']
+        job = jobs['fast-validation']
         pr = next(s for s in job['steps'] if 'SCOPED' in s.get('env', {}))
         self.assertIn('scoped-validation-fast', job['needs'])
         for state in ['success', 'skipped', 'failure', 'cancelled', '']:
@@ -1105,7 +1106,28 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         step = next(s for s in job['steps'] if 'SELECTED_SUITE_EVENT' in s.get('env', {}))
         results = {key: match[1] for key, value in step['env'].items()
                    if (match := re.fullmatch(r'\$\{\{ needs\.([\w-]+)\.result \}\}', value))}
-        self.assertEqual(set(results.values()) | {'ci-diff', 'scoped-validation-fast'}, set(job['needs']))
+        self.assertEqual(set(results.values()) | {'ci-diff', 'docs-lint', 'scoped-validation-fast'}, set(job['needs']))
+        # Docs Lint has its own check because the native lanes only gate non-docs changes.
+        reject = next(s for s in job['steps'] if s.get('name') == 'Reject failed docs-only dependencies')
+        for event, ref, classification, lint_runs, gate_runs in [
+                ('pull_request', 'refs/pull/1/merge', 'docs-only', True, True),
+                ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'docs-only', True, True),
+                ('push', 'refs/heads/factory/w', 'docs-only', True, False),
+                ('workflow_dispatch', 'refs/heads/main', 'docs-only', False, False),
+                ('pull_request', 'refs/pull/1/merge', 'rust-touched', False, True),
+                ('pull_request', 'refs/pull/2/merge', '', False, True)]:  # Release PR with classifier skipped.
+            context = {'github.event_name': event, 'github.ref': ref, 'github.base_ref': 'main',
+                       'github.event.repository.default_branch': 'main',
+                       'needs.ci-diff.outputs.class': classification,
+                       'needs.ci-diff.result': 'success' if classification else 'skipped'}
+            with self.subTest(event=event, classification=classification):
+                self.assertEqual(self.gh_expr(jobs['docs-lint']['if'], context), lint_runs)
+                self.assertEqual(self.gh_expr(job['if'], context), gate_runs)
+                for result in ('success', 'failure', 'cancelled', 'skipped') if lint_runs else ('skipped',):
+                    with self.subTest(lint_result=result):
+                        rejects = self.gh_expr(reject['if'], {**context, 'needs.docs-lint.result': result})
+                        exit_code = self.run_body(reject['run'], {}).returncode if rejects else 0
+                        self.assertEqual(exit_code, int(lint_runs and result != 'success'))
         healthy = {**dict.fromkeys(results, 'success'), 'SUITE_SHARDS': '[1, 2, 3]', 'FULL_SUITE_EVENT': 'false',
                    'SELECTED_SUITE_EVENT': 'true'}
         self.assertEqual(self.run_body(step['run'], healthy).returncode, 0)

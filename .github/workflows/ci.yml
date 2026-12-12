@@ -1718,6 +1718,7 @@ jobs:
       || startsWith(github.ref, 'refs/tags/'))))
     needs:
       - ci-diff
+      - docs-lint
       - scoped-validation-fast
       - fast-validation-light
       - fast-validation-journeys
@@ -1801,8 +1802,7 @@ jobs:
           path: target/queue-flake-receipts/publication.json
           if-no-files-found: ignore
 
-      # cas-614f: a pull request runs no other lane, so a red journeys lane is
-      # the only thing that can fail its Fast Validation.
+      # cas-614f: a selected journeys lane gates a pull request.
       - name: Require the Commander journeys on a pull request
         if: always() && github.event_name == 'pull_request'
         env:
@@ -1842,7 +1842,7 @@ jobs:
           CI_DIFF: ${{ needs.ci-diff.result }}
         run: |
           test "$CI_DIFF" = success
-          echo "Not a release PR: Fast Validation validates only the Commander journeys here; main's run validates the merged tree."
+          echo "Fast Validation checks the selected lanes. Main's run validates the merged tree."
 
       # cas-3169: a release PR changes only release files, so its code is the
       # main commit it was cut from. It passes only when that commit's own main
@@ -1868,7 +1868,11 @@ jobs:
       - name: Reject failed docs-only dependencies
         if: >-
           needs.ci-diff.outputs.class == 'docs-only'
-          && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+          && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+          || (needs.docs-lint.result != 'success'
+          && (github.event_name == 'pull_request'
+          || github.event_name == 'merge_group'
+          || github.event_name == 'push')))
         run: exit 1
 
       - name: Require durable test repair publication

@@ -624,7 +624,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
     def gh_value(expression, context):
         """Evaluate a GitHub expression over a flat context mapping."""
         import re
-        if isinstance(expression, bool):
+        if isinstance(expression, (bool, int)):
             return expression
         body = expression.strip()
         if body in ('true', 'false'):
@@ -1603,8 +1603,18 @@ done
         missing = [name for name in sorted(selected) if 'timeout-minutes' not in jobs[name]]
         missing += [name for name, job in caller.items() if 'uses' not in job and 'timeout-minutes' not in job]
         self.assertEqual(missing, [])
+        # cas-3daae: the hosted takeover of run 48868759225 (job 150279693656)
+        # took 1313 s after its adopt step. Every pickup grace the route can
+        # grant, plus one adopt poll, leaves the job at least that long.
+        script = (self.root / 'scripts/heavy-suite-archive.sh').read_text()
+        default, poll, *graces = map(int, re.findall(r'^(?:pickup_seconds="\$\{HEAVY_PICKUP_SECONDS:-|poll_seconds="\$\{HEAVY_POLL_SECONDS:-|(?:yield|shard)_pickup_seconds=)(\d+)', script, re.M))
+        self.assertEqual(len(graces), 2)
         archive = jobs['fast-validation-suite-build']['timeout-minutes']
-        self.assertEqual(archive, 25)
+        self.assertEqual(self.gh_value(archive, {}), 25)
+        for grace in (default, *graces):
+            minutes = self.gh_value(archive, {'needs.ci-diff.outputs.heavy-pickup-seconds': str(grace)})
+            self.assertGreaterEqual(minutes * 60 - grace - poll, 1313, grace)
+            self.assertLessEqual(minutes, 30, 'the merge queue check window')
 
     def mac_route(self, values):
         # Fake gh: the dispatch prints a run id (or fails), the jobs query

@@ -172,7 +172,10 @@ two were cancelled at 30 minutes. Two slot shards save about half a minute over
 six hosted ones (median 349 seconds against 377) and one slot shard is slower
 (502), so with another run active the shards stay hosted. A `main` push or
 queue entry that still meets shards on the slots waits up to four minutes for
-one before the hosted build takes over; the 10-minute limit is unchanged.
+one before the hosted build takes over; the 10-minute limit is unchanged. That
+run's hosted archive job gets 29 minutes instead of 25, so the takeover keeps
+the budget it had: the slowest hosted build that day took 1313 seconds after
+its adopt step.
 
 A same-repository `release/v*` PR into `main` runs no other job: the classifier
 and the pipeline behind it are skipped, so the rollup is its only job. It runs

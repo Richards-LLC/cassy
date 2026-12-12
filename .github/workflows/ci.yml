@@ -1096,7 +1096,9 @@ jobs:
     # builds hit the old 15 min limit. The heavy-slot route can spend up to
     # 10 min on its own slot build before takeover. The daemon requeues builds
     # stopped by GitHub's "exceeded the maximum execution time" annotation.
-    timeout-minutes: 25
+    # cas-3daae: a run that waits four minutes for a slot suite shards hold
+    # gets those four minutes on top, so the hosted takeover keeps its budget.
+    timeout-minutes: ${{ needs.ci-diff.outputs.heavy-pickup-seconds == '240' && 29 || 25 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:

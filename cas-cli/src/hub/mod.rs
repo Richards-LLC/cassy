@@ -1118,7 +1118,7 @@ fn hub_session(session: &SessionInfo) -> HubSession {
     }
 }
 
-fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::AgentModel> {
+pub(crate) fn session_agent_models(session: &SessionInfo) -> Vec<crate::agent_model::AgentModel> {
     let agents = session_cas_root(session)
         .and_then(|root| open_agent_store(&root).ok())
         .and_then(|store| store.list(None).ok())

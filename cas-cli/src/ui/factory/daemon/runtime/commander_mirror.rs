@@ -1569,11 +1569,16 @@ mod tests {
         f.agents.push(answering_earlier_registration);
         let store = crate::store::open_agent_store(&f.root).unwrap();
         for agent in &f.agents { store.register(agent).unwrap(); }
+        let session = crate::ui::factory::SessionInfo {
+            name: "factory-1".into(),
+            metadata: crate::ui::factory::create_metadata("factory-1", std::process::id(), "turn-worker", &[], None, f.temp.path().to_str(), None),
+            is_running: true,
+            socket_exists: true,
+        };
         let recorded = || {
-            let shown = crate::mcp::tools::service::factory_ops::dedupe_authoritative_agents(store.list(None).unwrap()).0;
+            let shown = crate::hub::session_agent_models(&session);
             assert_eq!(shown.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(), ["turn-agent-earlier"]);
-            let identity = crate::agent_model::AgentModel::from_agent(&shown[0]);
-            (identity.model, identity.effort)
+            (shown[0].model.clone(), shown[0].effort.clone())
         };
         let wake = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", "Review the task", Some("factory-1"),
             None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();

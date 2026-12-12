@@ -148,8 +148,12 @@ pub struct HubReapDaemonArgs {
     pub cwd: std::path::PathBuf,
     #[arg(long)]
     pub workers: u8,
+    /// Passed only for a supervisor the operator picked.
     #[arg(long)]
-    pub supervisor_cli: String,
+    pub supervisor_cli: Option<String>,
+    /// A hub that predates this flag meant the supervisor's CLI.
+    #[arg(long)]
+    pub worker_cli: Option<String>,
 }
 
 #[derive(Args, Debug, Clone)]
@@ -1378,34 +1382,37 @@ fn reap_factory_daemon(args: &HubReapDaemonArgs) -> Result<()> {
     let executable = std::env::current_exe()?;
     let store = crate::hub::DaemonExitEvidenceStore::default_for_user()
         .ok_or_else(|| anyhow::anyhow!("home directory unavailable for daemon exit receipts"))?;
-    let supervisor_cli = args
-        .supervisor_cli
-        .parse::<cas_mux::SupervisorCli>()
-        .map_err(|error| anyhow::anyhow!(error))?;
-    anyhow::ensure!(
-        matches!(
-            supervisor_cli,
-            cas_mux::SupervisorCli::Claude
-                | cas_mux::SupervisorCli::Codex
-                | cas_mux::SupervisorCli::Grok
-                | cas_mux::SupervisorCli::Agy
-        ),
-        "unsupported supervisor CLI"
-    );
-    let child = Command::new(executable)
+    let launched = |value: &Option<String>| -> Result<Option<cas_mux::SupervisorCli>> {
+        let Some(value) = value else { return Ok(None) };
+        let cli = value
+            .parse::<cas_mux::SupervisorCli>()
+            .map_err(|error| anyhow::anyhow!(error))?;
+        anyhow::ensure!(
+            matches!(
+                cli,
+                cas_mux::SupervisorCli::Claude
+                    | cas_mux::SupervisorCli::Codex
+                    | cas_mux::SupervisorCli::Grok
+                    | cas_mux::SupervisorCli::Agy
+            ),
+            "unsupported supervisor CLI"
+        );
+        Ok(Some(cli))
+    };
+    let supervisor_cli = launched(&args.supervisor_cli)?;
+    let worker_cli = launched(&args.worker_cli)?.or(supervisor_cli);
+    let mut command = Command::new(executable);
+    command
         .args(["factory", "daemon", "--session", &args.session, "--cwd"])
         .arg(&args.cwd)
-        .args([
-            "--workers",
-            &args.workers.to_string(),
-            "--supervisor-cli",
-            supervisor_cli.backend().name(),
-            "--worker-cli",
-            supervisor_cli.backend().name(),
-            "--foreground",
-        ])
-        .stdin(Stdio::null())
-        .spawn()?;
+        .args(["--workers", &args.workers.to_string()]);
+    if let Some(cli) = supervisor_cli {
+        command.args(["--supervisor-cli", cli.backend().name()]);
+    }
+    if let Some(cli) = worker_cli {
+        command.args(["--worker-cli", cli.backend().name()]);
+    }
+    let child = command.arg("--foreground").stdin(Stdio::null()).spawn()?;
     let receipt = crate::hub::reap_spawned_daemon(&args.session, child, store)?;
     let code = match receipt.exit {
         crate::hub::ProcessExit::Code(code) => code,

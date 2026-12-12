@@ -1591,6 +1591,7 @@ function openLaunchSheet(): void {
     launchSheet = new LaunchSheet({
       machines: () => [...machines.values()].map((machine) => ({
         id: machine.id, label: machine.label, scopes: machine.scopes, defaultCli: machineInfo.get(machine.id)?.default_supervisor_cli,
+        startsProjectSupervisor: machineInfo.get(machine.id)?.capabilities.includes("launch_supervisor_default") === true,
         // cas-0e14 F30: the header's words for the machine's connection.
         connection: fleetConnectionLabel(connectionStates.get(machine.id), machine.id),
         launchDropped: launchDroppedMachines.has(machine.id),

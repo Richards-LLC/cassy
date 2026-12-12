@@ -880,6 +880,7 @@ async fn launch_profiles_follow_the_resolved_projects_account_policy() {
         (Some(serde_json::to_string(&browse).unwrap()), "[accounts]\nselection = 'soonest-reset'\n", "soon"),
     ] {
         std::fs::write(project.join(".cas/config.toml"), config).unwrap();
+        let project_default = query_target.as_ref().map(|_| "codex");
         let query = query_target.map(|target| url::form_urlencoded::Serializer::new(String::new()).append_pair("target", &target).finish());
         let uri = format!("/v1/launch/profiles{}", query.map(|q| format!("?{q}")).unwrap_or_default());
         let response = app.clone().oneshot(Request::get(&uri).header("origin", "https://controller.example").body(Body::empty()).unwrap()).await.unwrap();
@@ -888,7 +889,14 @@ async fn launch_profiles_follow_the_resolved_projects_account_policy() {
         assert_eq!(body["agy"], serde_json::json!({"installed": false, "profiles": []}), "{body}");
         let chosen = body["codex"]["profiles"].as_array().unwrap().iter().find(|row| row.get("recommendation").is_some());
         assert_eq!(chosen.map(|row| row["name"].as_str().unwrap()), Some(expected), "{body}");
+        assert_eq!(body["default_supervisor_cli"], serde_json::json!(project_default), "{body}");
     }
+    // The project's own supervisor is the default New Session offers for it.
+    std::fs::write(project.join(".cas/config.toml"), "[factory.supervisor]\ncli = \"claude\"\n").unwrap();
+    let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("target", &serde_json::to_string(&target).unwrap()).finish();
+    let response = app.clone().oneshot(Request::get(format!("/v1/launch/profiles?{query}")).header("origin", "https://controller.example").body(Body::empty()).unwrap()).await.unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body["default_supervisor_cli"], "claude", "{body}");
     for target in ["not-json", r#"{"kind":"project","id":"missing"}"#, r#"{"kind":"browse","root_id":"missing","path":"../escape"}"#] {
         let query = url::form_urlencoded::Serializer::new(String::new()).append_pair("target", target).finish();
         let response = app.clone().oneshot(Request::get(format!("/v1/launch/profiles?{query}")).header("origin", "https://controller.example").body(Body::empty()).unwrap()).await.unwrap();

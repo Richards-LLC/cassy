@@ -734,7 +734,17 @@ fn normalize_supervisor_spec(
         });
     let default = default_spec_for_harness(spec.cli, true)?;
     cas_factory::normalize_spec_for_harness(spec, &default, model_explicit, effort_explicit)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if !effort_explicit
+        && sources.model_flag.is_none()
+        && let Some(effort) = sources.effort_flag
+    {
+        let repaired = spec.effort.replace(effort);
+        if cas_factory::routing::validate_explicit(spec, &CapabilitySnapshot::default()).is_err() {
+            spec.effort = repaired;
+        }
+    }
+    Ok(())
 }
 
 /// Resolve the supervisor's launch recipe from the cascade (cas-1948): the
@@ -768,17 +778,34 @@ fn resolve_launch_supervisor_spec(
     Ok((spec, fallback_model))
 }
 
-/// The cascade's harness layer for `cas factory daemon --supervisor-cli
-/// <cli>`. Commander and the bridge always pass the flag, filled with the
-/// default when the user picked nothing, so the stock harness with no `[llm]`
-/// choice behind it counts as no choice and leaves the slot to
-/// `[factory.supervisor]`, as a bare `cas factory` does.
+/// The cascade's harness layer for `cas factory daemon`: `--supervisor-cli`
+/// when the launcher passed one, else the harness `[llm]` chooses. `None`
+/// leaves the slot to `[factory.supervisor]`, as a bare `cas factory` does.
 fn daemon_supervisor_cli_flag(
-    cli: cas_mux::SupervisorCli,
+    flag: Option<cas_mux::SupervisorCli>,
     llm: &crate::config::LlmConfig,
-) -> Option<cas_mux::SupervisorCli> {
-    (llm.chosen_supervisor_harness().is_some() || cli != cas_factory::default_supervisor_cli())
-        .then_some(cli)
+) -> Result<Option<cas_mux::SupervisorCli>> {
+    match flag {
+        Some(cli) => Ok(Some(cli)),
+        None => llm
+            .chosen_supervisor_harness()
+            .map(parse_supervisor_cli)
+            .transpose(),
+    }
+}
+
+/// The harness `cas factory daemon` launches this project's supervisor on
+/// when no `--supervisor-cli` is passed. Commander shows it as the project's
+/// default and launches it for an operator who picked none.
+pub(crate) fn project_supervisor_cli(cas_root: &std::path::Path) -> Result<cas_mux::SupervisorCli> {
+    let llm = Config::launch_llm(Some(cas_root));
+    let (spec, _) = resolve_launch_supervisor_spec(
+        daemon_supervisor_cli_flag(None, &llm)?,
+        &llm,
+        None,
+        cas_root.join("config.toml"),
+    )?;
+    Ok(spec.cli)
 }
 
 /// Convert a resolved recipe into the scalar fields consumed by the pane
@@ -1017,9 +1044,10 @@ pub enum FactoryCommands {
         #[arg(long)]
         notify: bool,
 
-        /// Supervisor CLI to use (claude, codex, grok, opencode or agy)
-        #[arg(long, default_value = "claude")]
-        supervisor_cli: String,
+        /// Supervisor CLI to use (claude, codex, grok, opencode or agy).
+        /// Default: the project's and the user's supervisor settings.
+        #[arg(long)]
+        supervisor_cli: Option<String>,
 
         /// Worker CLI to use (claude, codex, grok, opencode or agy)
         #[arg(long, default_value = "claude")]
@@ -1573,7 +1601,10 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
                 *tabbed,
                 *record,
                 !*no_phone_home,
-                parse_supervisor_cli(supervisor_cli)?,
+                supervisor_cli
+                    .as_deref()
+                    .map(parse_supervisor_cli)
+                    .transpose()?,
                 parse_supervisor_cli(worker_cli)?,
                 *foreground,
                 *boot_progress,
@@ -3235,23 +3266,24 @@ mod tests {
 
     /// The supervisor recipe and pane arguments of a launch in `project`
     /// (`None` before it has a `.cas`): `cas factory [--supervisor-cli
-    /// <flag>]` resolved the way `execute` resolves it, or with `commander`
-    /// the daemon launch Commander makes with that harness.
+    /// <flag>]` resolved the way `execute` resolves it, or with `daemon`
+    /// `cas factory daemon [--supervisor-cli <flag>]`, which Commander runs
+    /// with the flag only for a supervisor the operator picked.
     fn supervisor_launch(
         flag: Option<&str>,
-        commander: bool,
+        daemon: bool,
         project: Option<&std::path::Path>,
     ) -> (cas_mux::WorkerSpec, Vec<String>) {
         let cas_dir = project.map(|project| project.join(".cas"));
         let llm = Config::launch_llm(cas_dir.as_deref());
-        let cli = flag
-            .map(str::to_string)
-            .unwrap_or_else(|| llm.harness_for_role("supervisor").to_string())
-            .parse::<cas_mux::SupervisorCli>()
-            .unwrap();
-        let cli_flag = if commander {
-            daemon_supervisor_cli_flag(cli, &llm)
+        let cli_flag = if daemon {
+            let flag = flag.map(|flag| parse_supervisor_cli(flag).unwrap());
+            daemon_supervisor_cli_flag(flag, &llm).unwrap()
         } else {
+            let cli = flag
+                .unwrap_or_else(|| llm.harness_for_role("supervisor"))
+                .parse::<cas_mux::SupervisorCli>()
+                .unwrap();
             (flag.is_some() || llm.chosen_supervisor_harness().is_some()).then_some(cli)
         };
         let (spec, _) = resolve_launch_supervisor_spec(
@@ -3299,21 +3331,19 @@ mod tests {
         std::fs::create_dir_all(project.join(".cas")).unwrap();
         std::fs::write(&project_config, "").unwrap();
 
-        // Commander offers the hub's default and launches the daemon with it
-        // as `--supervisor-cli`.
-        let commander_default = Config::launch_llm(None)
-            .harness_for_role("supervisor")
-            .to_string();
-        assert_eq!(commander_default, "codex");
-        let commander_default = Some(commander_default.as_str());
+        assert_eq!(
+            Config::launch_llm(None).harness_for_role("supervisor"),
+            "codex",
+            "the default Commander offers before a project is chosen"
+        );
         let project_root = Some(project.as_path());
-        for (launch, flag, commander, root) in [
+        for (launch, flag, daemon, root) in [
             ("bare launch in a fresh project", None, false, None),
             ("bare launch", None, false, project_root),
             ("explicit Codex without a model", Some("codex"), false, project_root),
-            ("Commander default", commander_default, true, project_root),
+            ("Commander default", None, true, project_root),
         ] {
-            let (spec, args) = supervisor_launch(flag, commander, root);
+            let (spec, args) = supervisor_launch(flag, daemon, root);
             assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex, "{launch}");
             assert_eq!(model_arg(&args), Some("gpt-6.3-astra"), "{launch}: {args:?}");
             assert!(
@@ -3324,12 +3354,40 @@ mod tests {
 
         // Another harness, by flag or picked in Commander, keeps the
         // supervisor lane's recipe for it.
-        for commander in [false, true] {
-            let (spec, args) = supervisor_launch(Some("claude"), commander, project_root);
+        for daemon in [false, true] {
+            let (spec, args) = supervisor_launch(Some("claude"), daemon, project_root);
             assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
             assert_eq!(model_arg(&args), Some("claude-opus-5-5"), "{args:?}");
             assert_eq!(spec.effort, Some(cas_mux::Effort::High));
         }
+
+        // A project that names its supervisor keeps it on a launch that
+        // picks none, from Commander too, and a picked Codex still wins.
+        std::fs::write(&project_config, "[factory.supervisor]\ncli = \"claude\"\n").unwrap();
+        assert_eq!(
+            project_supervisor_cli(&project.join(".cas")).unwrap(),
+            cas_mux::SupervisorCli::Claude,
+            "the default Commander offers for this project"
+        );
+        for daemon in [false, true] {
+            let (spec, args) = supervisor_launch(None, daemon, project_root);
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+            assert_eq!(model_arg(&args), Some("claude-opus-5-5"), "{args:?}");
+            let (spec, args) = supervisor_launch(Some("codex"), daemon, project_root);
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Codex);
+            assert_eq!(model_arg(&args), Some("gpt-6.3-astra"), "{args:?}");
+        }
+
+        // An effort set without a model stays on the harness's own model.
+        std::fs::write(
+            &project_config,
+            "[llm.supervisor]\nharness = \"claude\"\nreasoning_effort = \"low\"\n",
+        )
+        .unwrap();
+        let (spec, args) = supervisor_launch(None, false, project_root);
+        assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
+        assert_eq!(model_arg(&args), Some("claude-opus-5-5"), "{args:?}");
+        assert_eq!(spec.effort, Some(cas_mux::Effort::Low));
 
         // The project's own model and effort win.
         std::fs::write(
@@ -3354,8 +3412,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Config::launch_llm(None).harness_for_role("supervisor"), "claude");
-        for (flag, commander) in [(None, false), (Some("claude"), true)] {
-            let (spec, args) = supervisor_launch(flag, commander, project_root);
+        for daemon in [false, true] {
+            let (spec, args) = supervisor_launch(None, daemon, project_root);
             assert_eq!(spec.cli, cas_mux::SupervisorCli::Claude);
             assert_eq!(model_arg(&args), Some("claude-opus-5-5"), "{args:?}");
         }

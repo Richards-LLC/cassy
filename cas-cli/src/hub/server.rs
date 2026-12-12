@@ -791,6 +791,7 @@ async fn machine<R: SessionReadModel>(
                 "retained_command_receipts",
                 "session_models",
                 "operator_pairing",
+                "launch_supervisor_default",
             ],
             transport: metadata.transport,
             cloud_devices: metadata.cloud_devices,
@@ -895,7 +896,8 @@ async fn launch_profiles<R: SessionReadModel>(
     };
     let claude_root = project_cas_root.clone();
     let gateway_root = project_cas_root.clone();
-    let (claude, codex, grok, agy, gateway) = tokio::join!(
+    let default_root = project_cas_root.clone();
+    let (claude, codex, grok, agy, gateway, default_supervisor_cli) = tokio::join!(
         tokio::task::spawn_blocking(move || super::launch_env::profiles_for_project(cas_mux::SupervisorCli::Claude, claude_root.as_deref())),
         tokio::task::spawn_blocking(move || super::launch_env::profiles_for_project(cas_mux::SupervisorCli::Codex, project_cas_root.as_deref())),
         tokio::task::spawn_blocking(|| {
@@ -906,6 +908,12 @@ async fn launch_profiles<R: SessionReadModel>(
         }),
         // New Session's worker route for this project; absent without a target.
         tokio::task::spawn_blocking(move || gateway_root.map(|root| gateway_route_option(&root))),
+        // The supervisor a launch of this project starts when the operator
+        // picks none; absent without a target or when its settings do not resolve.
+        tokio::task::spawn_blocking(move || {
+            let cli = crate::cli::factory::project_supervisor_cli(&default_root?).ok()?;
+            Some(cli.backend().name())
+        }),
     );
     with_cors(
         Json(serde_json::json!({
@@ -914,6 +922,7 @@ async fn launch_profiles<R: SessionReadModel>(
             "grok": profile_envelope(grok),
             "agy": profile_envelope(agy),
             "gateway": gateway.ok().flatten(),
+            "default_supervisor_cli": default_supervisor_cli.ok().flatten(),
         }))
         .into_response(),
         &headers,
@@ -1198,7 +1207,8 @@ async fn sessions<R: SessionReadModel>(
 #[serde(deny_unknown_fields)]
 struct LaunchSessionRequest {
     target: super::projects::LaunchTarget,
-    supervisor_cli: String,
+    /// The supervisor the operator picked. Absent launches the project's own.
+    supervisor_cli: Option<String>,
     workers: Option<u8>,
     name: Option<String>,
     profile: Option<String>,
@@ -2192,6 +2202,10 @@ mod launch_profile_tests {
         let body = r#"{"target":{"kind":"project","id":"known"},"supervisor_cli":"claude","profile":"support@petrastella.io"}"#;
         let request: LaunchSessionRequest = serde_json::from_str(body).unwrap();
         assert_eq!(request.profile.as_deref(), Some("support@petrastella.io"));
+        assert_eq!(request.supervisor_cli.as_deref(), Some("claude"));
+        let unpicked = r#"{"target":{"kind":"project","id":"known"}}"#;
+        let request: LaunchSessionRequest = serde_json::from_str(unpicked).unwrap();
+        assert_eq!(request.supervisor_cli, None);
         let extra = r#"{"target":{"kind":"project","id":"known"},"supervisor_cli":"claude","profile":"main","args":[]}"#;
         assert!(serde_json::from_str::<LaunchSessionRequest>(extra).is_err());
     }
@@ -2253,14 +2267,14 @@ fn launch_session_blocking(
 ) -> Response {
     let mut trace = crate::timings::Trace::new(crate::timings::Kind::Launch);
     trace.mark("accepted");
-    let supervisor_cli = match request.supervisor_cli.parse::<cas_mux::SupervisorCli>() {
-        Ok(
-            cli @ (cas_mux::SupervisorCli::Claude
-            | cas_mux::SupervisorCli::Codex
-            | cas_mux::SupervisorCli::Grok
-            | cas_mux::SupervisorCli::Agy),
-        ) => cli,
-        _ => {
+    let picked_cli = match request
+        .supervisor_cli
+        .as_deref()
+        .map(str::parse::<cas_mux::SupervisorCli>)
+    {
+        None => None,
+        Some(Ok(cli)) if commander_launches(cli) => Some(cli),
+        Some(_) => {
             return launch_error(
                 StatusCode::BAD_REQUEST,
                 "invalid_supervisor_cli",
@@ -2300,6 +2314,30 @@ fn launch_session_blocking(
     };
     trace.mark("resolve_target");
     let project_cas_root = root.join(".cas");
+    let supervisor_cli = match picked_cli {
+        Some(cli) => cli,
+        None => match crate::cli::factory::project_supervisor_cli(&project_cas_root) {
+            Ok(cli) if commander_launches(cli) => cli,
+            Ok(cli) => {
+                return launch_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_supervisor_cli",
+                    &format!(
+                        "this project's supervisor is {}; pick claude, codex, grok, or agy",
+                        cli.backend().name()
+                    ),
+                );
+            }
+            Err(error) => {
+                return launch_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_supervisor_cli",
+                    &error.to_string(),
+                );
+            }
+        },
+    };
+    let clis = LaunchClis::for_pick(picked_cli);
     match request.routing.as_deref() {
         None | Some("direct") => {}
         Some("gateway") => {
@@ -2484,7 +2522,7 @@ fn launch_session_blocking(
         &root,
         &name,
         workers,
-        supervisor_cli,
+        clis,
         &environment,
         &log_path,
     ) {
@@ -2519,20 +2557,63 @@ fn launch_session_blocking(
         .into_response()
 }
 
+fn commander_launches(cli: cas_mux::SupervisorCli) -> bool {
+    matches!(
+        cli,
+        cas_mux::SupervisorCli::Claude
+            | cas_mux::SupervisorCli::Codex
+            | cas_mux::SupervisorCli::Grok
+            | cas_mux::SupervisorCli::Agy
+    )
+}
+
+/// The harness flags of one Commander launch. `--supervisor-cli` is passed
+/// only for a supervisor the operator picked, so an untouched default leaves
+/// the slot to the project's and the user's settings.
+#[derive(Clone, Copy)]
+struct LaunchClis {
+    supervisor: Option<cas_mux::SupervisorCli>,
+    worker: cas_mux::SupervisorCli,
+}
+
+impl LaunchClis {
+    /// `--worker-cli` stays what Commander has always sent, so the
+    /// supervisor's stock default never reaches worker routing: the picked
+    /// supervisor, else the host's `[llm]` supervisor harness, else Claude.
+    fn for_pick(picked: Option<cas_mux::SupervisorCli>) -> Self {
+        let worker = picked.unwrap_or_else(|| {
+            crate::config::Config::load(&crate::store::known_repos::host_cas_dir())
+                .ok()
+                .and_then(|config| config.llm)
+                .and_then(|llm| llm.supervisor.and_then(|role| role.harness).or(llm.harness))
+                .and_then(|harness| harness.parse::<cas_mux::SupervisorCli>().ok())
+                .filter(|cli| commander_launches(*cli))
+                .unwrap_or(cas_mux::SupervisorCli::Claude)
+        });
+        Self { supervisor: picked, worker }
+    }
+}
+
 fn factory_daemon_args(
     root: &std::path::Path,
     name: &str,
     workers: u8,
-    cli: cas_mux::SupervisorCli,
+    clis: LaunchClis,
 ) -> Vec<std::ffi::OsString> {
     use std::ffi::OsString;
-    vec![
+    let mut args: Vec<OsString> = vec![
         "factory".into(), "daemon".into(), "--session".into(), name.into(),
         "--cwd".into(), root.as_os_str().to_owned(), "--workers".into(),
-        workers.to_string().into(), "--supervisor-cli".into(),
-        OsString::from(cli.backend().name()), "--worker-cli".into(),
-        OsString::from(cli.backend().name()), "--foreground".into(),
-    ]
+        workers.to_string().into(),
+    ];
+    if let Some(cli) = clis.supervisor {
+        args.push("--supervisor-cli".into());
+        args.push(cli.backend().name().into());
+    }
+    args.push("--worker-cli".into());
+    args.push(clis.worker.backend().name().into());
+    args.push("--foreground".into());
+    args
 }
 
 fn apply_launch_environment(
@@ -2549,7 +2630,7 @@ fn systemd_unit_command(
     root: &std::path::Path,
     name: &str,
     workers: u8,
-    cli: cas_mux::SupervisorCli,
+    clis: LaunchClis,
     environment: &super::launch_env::LaunchEnvironment,
     log_path: &std::path::Path,
 ) -> crate::bounded_process::Command {
@@ -2580,9 +2661,12 @@ fn systemd_unit_command(
         .args([
             "--workers",
             &workers.to_string(),
-            "--supervisor-cli",
-            cli.backend().name(),
+            "--worker-cli",
+            clis.worker.backend().name(),
         ]);
+    if let Some(cli) = clis.supervisor {
+        command.args(["--supervisor-cli", cli.backend().name()]);
+    }
     apply_launch_environment(&mut command, environment);
     command
 }
@@ -2605,16 +2689,16 @@ fn spawn_factory_daemon(
     root: &std::path::Path,
     name: &str,
     workers: u8,
-    cli: cas_mux::SupervisorCli,
+    clis: LaunchClis,
     environment: &super::launch_env::LaunchEnvironment,
     log_path: &std::path::Path,
 ) -> anyhow::Result<String> {
     use crate::bounded_process::Command;
     use std::process::Stdio;
-    let args = factory_daemon_args(root, name, workers, cli);
+    let args = factory_daemon_args(root, name, workers, clis);
     #[cfg(target_os = "linux")]
     {
-        let output = systemd_unit_command(executable, root, name, workers, cli, environment, log_path).output();
+        let output = systemd_unit_command(executable, root, name, workers, clis, environment, log_path).output();
         match output {
             Ok(output) if output.status.success() => {
                 return Ok(format!("systemd:cas-factory-{name}.service"));
@@ -2731,7 +2815,7 @@ mod launch_tests {
             let command = systemd_unit_command(
                 std::path::Path::new("/usr/bin/cas"),
                 std::path::Path::new("/projects/chosen"), "chosen", 0,
-                cas_mux::SupervisorCli::Grok, &environment,
+                LaunchClis { supervisor: None, worker: cas_mux::SupervisorCli::Grok }, &environment,
                 std::path::Path::new("/tmp/chosen.log"),
             );
             assert!(command.get_args().any(|arg| arg == "--property=UnsetEnvironment=CAS_ROOT"),
@@ -2745,11 +2829,69 @@ mod launch_tests {
             std::path::Path::new("/tmp/project; touch /tmp/escape"),
             "safe-session",
             2,
-            cas_mux::SupervisorCli::Codex,
+            LaunchClis {
+                supervisor: Some(cas_mux::SupervisorCli::Codex),
+                worker: cas_mux::SupervisorCli::Codex,
+            },
         );
         assert_eq!(args[5], std::ffi::OsString::from("/tmp/project; touch /tmp/escape"));
         assert_eq!(args[9], std::ffi::OsString::from("codex"));
         assert_eq!(args.len(), 13);
+    }
+
+    /// The harness flags both daemon launch paths pass for a request.
+    #[cfg(target_os = "linux")]
+    fn launch_flags(picked: Option<cas_mux::SupervisorCli>) -> [Vec<String>; 2] {
+        let clis = LaunchClis::for_pick(picked);
+        let root = std::path::Path::new("/projects/demo");
+        let environment = super::super::launch_env::LaunchEnvironment {
+            executable: "/usr/bin/codex".into(),
+            set: Vec::new(),
+            remove: Vec::new(),
+        };
+        let unit = systemd_unit_command(
+            std::path::Path::new("/usr/bin/cas"), root, "demo-1", 1, clis, &environment,
+            std::path::Path::new("/tmp/demo.log"),
+        );
+        let flags = |args: Vec<String>| {
+            args.windows(2)
+                .filter(|pair| pair[0] == "--supervisor-cli" || pair[0] == "--worker-cli")
+                .map(|pair| pair.join(" "))
+                .collect::<Vec<_>>()
+        };
+        let text = |arg: &std::ffi::OsStr| arg.to_string_lossy().into_owned();
+        let mut unit = flags(unit.get_args().map(text).collect());
+        unit.sort();
+        [
+            flags(factory_daemon_args(root, "demo-1", 1, clis).iter().map(|arg| text(arg.as_os_str())).collect()),
+            unit,
+        ]
+    }
+
+    /// Commander passes `--supervisor-cli` only for a supervisor the operator
+    /// picked, and `--worker-cli` exactly as it did before the supervisor's
+    /// stock default became Codex: the pick, else the host's `[llm]`
+    /// supervisor harness, else Claude.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launch_passes_a_supervisor_override_only_when_picked_and_keeps_worker_routing() {
+        use cas_mux::SupervisorCli::{Claude, Codex};
+        let env = crate::test_support::TestEnvGuard::temp_home();
+        let flags = |list: &[&str]| list.iter().map(|flag| flag.to_string()).collect::<Vec<_>>();
+
+        assert_eq!(launch_flags(None), [flags(&["--worker-cli claude"]), flags(&["--worker-cli claude"])]);
+        let picked = flags(&["--supervisor-cli codex", "--worker-cli codex"]);
+        assert_eq!(launch_flags(Some(Codex)), [picked.clone(), picked]);
+        let picked = flags(&["--supervisor-cli claude", "--worker-cli claude"]);
+        assert_eq!(launch_flags(Some(Claude)), [picked.clone(), picked]);
+
+        std::fs::create_dir_all(env.home().join(".cas")).unwrap();
+        std::fs::write(
+            env.home().join(".cas/config.toml"),
+            "[llm.supervisor]\nharness = \"codex\"\n",
+        )
+        .unwrap();
+        assert_eq!(launch_flags(None), [flags(&["--worker-cli codex"]), flags(&["--worker-cli codex"])]);
     }
 
     #[cfg(target_os = "linux")]
@@ -2763,7 +2905,7 @@ mod launch_tests {
         let command = systemd_unit_command(
             std::path::Path::new("/usr/bin/cas"),
             std::path::Path::new("/projects/demo"), "demo-1", 0,
-            cas_mux::SupervisorCli::Codex, &environment,
+            LaunchClis { supervisor: None, worker: cas_mux::SupervisorCli::Codex }, &environment,
             std::path::Path::new("/tmp/demo.log"),
         );
         let args = command.get_args().map(|arg| arg.to_string_lossy().to_string()).collect::<Vec<_>>();
@@ -2781,7 +2923,12 @@ mod launch_tests {
     #[test]
     fn cassy_scope_fallback_uses_requested_project_as_working_directory() {
         let root = std::path::Path::new("/projects/launchproj");
-        let args = factory_daemon_args(root, "demo-1", 0, cas_mux::SupervisorCli::Codex);
+        let args = factory_daemon_args(
+            root,
+            "demo-1",
+            0,
+            LaunchClis { supervisor: None, worker: cas_mux::SupervisorCli::Codex },
+        );
         let command = cassy_scope_command(std::path::Path::new("/usr/bin/cas"), root, &args);
         assert_eq!(command.get_current_dir(), Some(root));
         assert!(command.get_args().any(|arg| arg == root.as_os_str()));

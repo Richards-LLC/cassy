@@ -18,7 +18,7 @@ pub(super) fn execute_daemon(
     tabbed: bool,
     record: bool,
     phone_home: bool,
-    supervisor_cli: cas_mux::SupervisorCli,
+    supervisor_cli: Option<cas_mux::SupervisorCli>,
     worker_cli: cas_mux::SupervisorCli,
     foreground: bool,
     boot_progress: bool,
@@ -106,7 +106,7 @@ pub(super) fn execute_daemon(
 
     // Resolve supervisor spec from the cascade (cas-1948).
     let (mut resolved_supervisor_spec, _) = super::resolve_launch_supervisor_spec(
-        super::daemon_supervisor_cli_flag(supervisor_cli, &llm),
+        super::daemon_supervisor_cli_flag(supervisor_cli, &llm)?,
         &llm,
         supervisor_spec_json,
         cas_root.join("config.toml"),

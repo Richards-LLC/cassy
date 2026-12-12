@@ -67,11 +67,6 @@ pub(crate) fn handle_factory_start(
     let session_name = start.name.clone().unwrap_or_else(|| {
         crate::ui::factory::generate_session_name(Some(&project_dir.to_string_lossy()))
     });
-    let supervisor_cli = start.supervisor_cli.clone().unwrap_or_else(|| {
-        crate::config::Config::launch_llm(Some(&project_dir.join(".cas")))
-            .harness_for_role("supervisor")
-            .to_string()
-    });
     let worker_cli = start
         .worker_cli
         .clone()
@@ -89,13 +84,14 @@ pub(crate) fn handle_factory_start(
         .arg(&project_dir)
         .arg("--workers")
         .arg(workers.to_string())
-        .arg("--supervisor-cli")
-        .arg(&supervisor_cli)
         .arg("--worker-cli")
         .arg(&worker_cli)
         .current_dir(&project_dir)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    if let Some(supervisor_cli) = start.supervisor_cli.as_deref() {
+        cmd.arg("--supervisor-cli").arg(supervisor_cli);
+    }
 
     if start.no_worktrees {
         cmd.arg("--no-worktrees");

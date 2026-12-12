@@ -11,8 +11,8 @@ import type { AccountWindow, UsageSource } from "./accounts-model";
 // Wire contracts (cas-cli hub/projects.rs, hub/server.rs):
 //   GET  /v1/projects                  {projects[], browse_roots[]}
 //   GET  /v1/projects/browse?root&path {root, path, entries[], truncated}
-//   GET  /v1/launch/profiles?target   {claude, codex, grok, agy}; optional JSON LaunchTarget
-//   POST /v1/sessions {target, supervisor_cli, workers?}
+//   GET  /v1/launch/profiles?target   {claude, codex, grok, agy, default_supervisor_cli?}; optional JSON LaunchTarget
+//   POST /v1/sessions {target, supervisor_cli?, workers?}   no supervisor_cli starts the project's own
 //        202/200 {session, attached} · error {error, detail} · 403 scope_denied
 //   POST /v1/launch/timings {session, click_to_accepted_ms, click_to_close_ms}  best effort, once per landed launch
 import { escapeHtml, projectTitle } from "./cloud-brand";
@@ -63,7 +63,8 @@ export interface BrowseEntry {
 export interface BrowseListing { root: BrowseRoot; path: string; entries: BrowseEntry[]; truncated: boolean }
 
 export type WorkerRoute = "direct" | "gateway";
-export interface LaunchRequest { target: LaunchTarget; supervisor_cli: SupervisorCli; workers?: number; profile?: string; routing?: WorkerRoute }
+/** `supervisor_cli` is sent for a supervisor the operator picked; without it the hub starts the project's own. */
+export interface LaunchRequest { target: LaunchTarget; supervisor_cli?: SupervisorCli; workers?: number; profile?: string; routing?: WorkerRoute }
 
 /** New Session's worker route for the chosen project (GET /v1/launch/profiles `gateway`). Never an address or key. */
 export interface GatewayRouteOption { available: boolean; reason?: string; preselected: WorkerRoute; clients: string[] }
@@ -74,7 +75,8 @@ export interface LaunchProfile { name: string; logged_in: boolean; is_default: b
 /** One CLI's accounts. A missing CLI is installed=false with no error; a failed check keeps installed=true and names the error. */
 export interface CliProfiles { installed: boolean; profiles: LaunchProfile[]; error?: string }
 
-export type LaunchProfiles = Partial<Record<SupervisorCli, CliProfiles>> & { gateway?: GatewayRouteOption | null };
+/** `default_supervisor_cli` is the supervisor the chosen project starts when none is picked; older hubs and no project name none. */
+export type LaunchProfiles = Partial<Record<SupervisorCli, CliProfiles>> & { gateway?: GatewayRouteOption | null; default_supervisor_cli?: string | null };
 
 /**
  * The worker route, or hidden when the machine's hub predates routing or no
@@ -204,6 +206,8 @@ export interface LaunchMachine {
   scopes: readonly Scope[];
   /** The machine's own default supervisor CLI, when its hub says. */
   defaultCli?: string;
+  /** Its hub starts the chosen project's own supervisor when a launch names none. */
+  startsProjectSupervisor?: boolean;
   /**
    * The machine's connection, in the header's words ("Live", "Unsteady",
    * "Reconnecting", "Needs pairing", …) (cas-0e14). Unset reads as live.
@@ -604,6 +608,7 @@ export class LaunchSheet {
       const data = await this.host.profiles(machineId, signal, this.selection?.target);
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "ready", data };
+      if (!this.cliChosen) this.cli = defaultSupervisorCli({ defaultCli: data.default_supervisor_cli ?? this.machine()?.defaultCli });
     } catch {
       if (signal.aborted || this.machineId !== machineId || generation !== this.profilesGeneration) return;
       this.profiles = { status: "failed" };
@@ -1015,7 +1020,11 @@ export class LaunchSheet {
     const cli = this.cli;
     const profile = this.chosenAccount();
     const routing = this.chosenRoute();
-    const request: LaunchRequest = { target: selection.target, supervisor_cli: cli, ...(this.workers ? { workers: this.workers } : {}), ...(profile ? { profile } : {}), ...(routing ? { routing } : {}) };
+    // Until the operator picks one, a hub that can is left to start the project's own supervisor: the one the
+    // strip shows once the project's answer is in. A project default this sheet can't offer is not left to it.
+    const projectDefault = this.profiles.status === "ready" ? this.profiles.data.default_supervisor_cli ?? null : undefined;
+    const hubChooses = !this.cliChosen && machine.startsProjectSupervisor === true && (projectDefault === undefined || projectDefault === cli);
+    const request: LaunchRequest = { target: selection.target, ...(hubChooses ? {} : { supervisor_cli: cli }), ...(this.workers ? { workers: this.workers } : {}), ...(profile ? { profile } : {}), ...(routing ? { routing } : {}) };
     const refuse = (result: { status: number; code?: string; detail?: string }) => {
       this.stopTicker();
       this.view = "form";
@@ -1029,7 +1038,7 @@ export class LaunchSheet {
       (this.dialog!.querySelector<HTMLElement>(`${seat} .launch-acts button`) ?? this.$("#launch-title")).focus();
     };
     this.refusal = undefined;
-    this.showStarting(selection.name, machine.label, `${supervisorCliLabel(cli)}${profile ? ` · ${profile}` : ""}`, routing);
+    this.showStarting(selection.name, machine.label, hubChooses && projectDefault === undefined ? "The project's own" : `${supervisorCliLabel(cli)}${profile ? ` · ${profile}` : ""}`, routing);
     let result: LaunchResult;
     try {
       result = await this.host.launch(machine.id, request);

@@ -366,6 +366,44 @@ describe("LaunchSheet", () => {
     expect(account(dialog(), "main").checked).toBe(true);
     expect(q(dialog(), "[data-launch-workers]").textContent).toBe("0");
   });
+
+  it("leaves the supervisor to a hub that starts the project's own, and names one only once it is picked", async () => {
+    const cliChecked = (dialog: HTMLDialogElement) => q<HTMLInputElement>(dialog, 'input[name="launch-cli"]:checked').value;
+    const options = () => ({
+      machines: [{ ...ATLAS, defaultCli: "codex", startsProjectSupervisor: true }], catalog: CATALOG,
+      profiles: async (target?: LaunchTarget): Promise<LaunchProfiles> => ({ ...ACCOUNTS, default_supervisor_cli: target ? "claude" : null }),
+    });
+    // The strip follows the chosen project's own supervisor, and Start names none.
+    const untouched = sheet(options());
+    untouched.sheet.open();
+    await flush();
+    expect(cliChecked(untouched.dialog())).toBe("codex");
+    pick(untouched.dialog(), 'input[name="launch-project"]');
+    await flush();
+    expect(cliChecked(untouched.dialog())).toBe("claude");
+    submit(untouched.dialog());
+    await vi.waitFor(() => expect(untouched.calls.launches[0]?.request).toEqual({ target: CAS_SRC, profile: "main" }));
+    document.body.innerHTML = "";
+    // A supervisor picked before the project's answer arrives is kept and sent.
+    const picked = sheet(options());
+    picked.sheet.open();
+    await flush();
+    pick(picked.dialog(), 'input[name="launch-cli"][value="grok"]');
+    pick(picked.dialog(), 'input[name="launch-project"]');
+    await flush();
+    expect(cliChecked(picked.dialog())).toBe("grok");
+    submit(picked.dialog());
+    await vi.waitFor(() => expect(picked.calls.launches[0]?.request).toEqual({ target: CAS_SRC, supervisor_cli: "grok" }));
+    document.body.innerHTML = "";
+    // Start before the project's answer: the hub still chooses, and the recap does not name the machine's default.
+    const early = sheet(options());
+    early.sheet.open();
+    await flush();
+    pick(early.dialog(), 'input[name="launch-project"]');
+    submit(early.dialog());
+    expect(q(early.dialog(), '[data-testid="launch-recap"]').textContent).toContain("The project's own");
+    await vi.waitFor(() => expect(early.calls.launches[0]?.request).toEqual({ target: CAS_SRC }));
+  });
 });
 
 describe("the machine line", () => {

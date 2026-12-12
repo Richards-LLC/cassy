@@ -4414,7 +4414,9 @@ fn record_send_answer(
         Err(error) => {
             tracing::warn!(session, client_ref, command = answer.command, %error, "Commander request refused by the daemon");
             let error: String = error.chars().take(SEND_ERROR_AUDIT_CHARS).collect();
-            ("failed", format!("client_ref={client_ref} error={error}"))
+            // A command's rows carry JSON detail, like its receipts.
+            ("failed", if answer.command { serde_json::json!({"client_ref": client_ref, "error": error}).to_string() }
+                else { format!("client_ref={client_ref} error={error}") })
         }
     };
     let Some((store, context)) = auth else {
@@ -5688,7 +5690,9 @@ mod upstream_unavailable_tests {
         let kept: Vec<_> = audit.lines().map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .filter(|row| row["action"] == "supervisor_command_receipt" && row["outcome"] == "failed").collect();
         assert_eq!(kept.len(), 1, "{audit}");
-        assert!(kept[0]["detail"].as_str().unwrap().contains("client_ref=cmd-refused error=supervisor command failed: The supervisor is busy"), "{audit}");
+        let detail: serde_json::Value = serde_json::from_str(kept[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["client_ref"], "cmd-refused", "{audit}");
+        assert!(detail["error"].as_str().unwrap().starts_with("supervisor command failed: The supervisor is busy"), "{audit}");
     }
 
     /// cas-4039: a `!` line is typed into the supervisor's pane, so the hub

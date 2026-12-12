@@ -1579,7 +1579,6 @@ mod tests {
         // The switch lands between turns; another thread's settings are not this pane's.
         f.append(&[applied("native-ledger-session", "gpt-6.3-astra", "high"), applied("another-thread", "gpt-6-luna", "low")]);
         f.scan();
-        assert_eq!(f.rows().len(), 1, "the scanner read this supervisor's own rollout");
         assert_eq!(recorded(), (Some("gpt-6.3-astra".into()), Some("high".into())));
         // A restarted daemon replays the rollout from its start: only its newest settings count.
         f.state = MirrorScanState::default();

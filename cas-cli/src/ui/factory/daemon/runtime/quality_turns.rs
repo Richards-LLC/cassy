@@ -57,6 +57,7 @@ struct Cursor {
     outbox: VecDeque<(NewQualityEvent, Vec<String>)>,
     legacy_actors: Vec<String>,
     native_session: Option<String>,
+    applied_settings: Option<(String, Option<String>)>,
     retry_at: Option<Instant>,
     context_usage: Option<ContextUsage>,
     context_exhausted: bool,
@@ -581,6 +582,7 @@ impl Cursor {
             outbox: VecDeque::new(),
             legacy_actors: Vec::new(),
             native_session: None,
+            applied_settings: None,
             retry_at: None,
             context_usage: None,
             context_exhausted: false,
@@ -862,6 +864,12 @@ impl Cursor {
                         }
                     }
                 }
+                "thread_settings_applied" if payload["thread_id"].as_str().is_some_and(|id| self.native_session.as_deref() == Some(id)) => {
+                    let settings = &payload["thread_settings"];
+                    if let Some(model) = settings["model"].as_str() {
+                        self.applied_settings = Some((model.to_owned(), settings["reasoning_effort"].as_str().map(str::to_owned)));
+                    }
+                }
                 "task_complete" | "turn_complete" | "turn_completed" | "turn_aborted" => {
                     if self.pending.as_ref().is_some_and(|turn| {
                         payload["turn_id"].as_str().is_none_or(|id| id == turn.id)
@@ -1056,6 +1064,7 @@ impl Cursor {
             self.context_usage = None;
             self.context_exhausted = false;
             self.clear_boundary = None;
+            self.applied_settings = None;
         }
         #[cfg(test)]
         if let Some(hook) = self.before_read.take() {
@@ -1089,6 +1098,20 @@ impl Cursor {
         self.caught_up = self.offset == after.len();
         self.created = after.created().ok();
         self.modified = after.modified().ok();
+        if self.caught_up && self.since.is_none()
+            && let Some((model, effort)) = self.applied_settings.take()
+        {
+            let live_registrations_of_this_thread = agents.iter().filter(|row| {
+                row.is_alive() && row.role == agent.role && row.factory_session == agent.factory_session
+                    && self.legacy_actors.contains(&row.id)
+            });
+            for row in live_registrations_of_this_thread {
+                let recorded = crate::agent_model::AgentModel::from_agent(row);
+                if (recorded.model.as_deref(), recorded.effort.as_deref()) != (Some(model.as_str()), effort.as_deref()) {
+                    crate::agent_model::record(root, &row.id, Some(model.as_str()), effort.as_deref());
+                }
+            }
+        }
         Ok(())
     }
 }

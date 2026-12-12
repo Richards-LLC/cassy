@@ -1547,6 +1547,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+        let account = f.temp.path().join("account").to_string_lossy().into_owned();
+        let agent = &mut f.agents[0];
+        agent.role = AgentRole::Supervisor;
+        agent.cc_session_id = Some("codex-turn-agent".into());
+        for (key, value) in [("supervisor_cli", "codex"), ("supervisor_account_dir", account.as_str()),
+            ("supervisor_model", "gpt-6.1-sol"), ("supervisor_effort", "high")] {
+            agent.metadata.insert(key.into(), value.into());
+        }
+        let now = chrono::Utc::now();
+        agent.registered_at = now - chrono::Duration::hours(1);
+        agent.last_heartbeat = now - chrono::Duration::hours(1);
+        let mut answering_earlier_registration = agent.clone();
+        answering_earlier_registration.id = "turn-agent-earlier".into();
+        answering_earlier_registration.registered_at = now - chrono::Duration::hours(2);
+        answering_earlier_registration.last_heartbeat = now;
+        f.agents.push(answering_earlier_registration);
+        let store = crate::store::open_agent_store(&f.root).unwrap();
+        for agent in &f.agents { store.register(agent).unwrap(); }
+        let session = crate::ui::factory::SessionInfo {
+            name: "factory-1".into(),
+            metadata: crate::ui::factory::create_metadata("factory-1", std::process::id(), "turn-worker", &[], None, f.temp.path().to_str(), None),
+            is_running: true,
+            socket_exists: true,
+        };
+        let recorded = || {
+            let shown = crate::hub::session_agent_models(&session);
+            assert_eq!(shown.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(), ["turn-agent-earlier"]);
+            (shown[0].model.clone(), shown[0].effort.clone())
+        };
+        let wake = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", "Review the task", Some("factory-1"),
+            None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
+        let applied = |thread: &str, model: &str, effort: &str| serde_json::json!({"type":"event_msg","timestamp":"2026-11-02T12:00:02Z",
+            "payload":{"type":"thread_settings_applied","thread_id":thread,"thread_settings":{"model":model,"reasoning_effort":effort}}});
+        f.append(&[serde_json::json!({"type":"session_meta","payload":{"id":"native-ledger-session","cwd":f.temp.path(),"source":"cli"}}),
+            applied("native-ledger-session", "gpt-6.1-sol", "high")]);
+        f.append(&f.input("turn-1", &format!("Message from director: [cas #{wake} agent-authored 0s first]\nReview the task"), 0));
+        f.append(&f.end("turn-1", "Done.", 1));
+        f.append(&[applied("native-ledger-session", "gpt-6.3-astra", "high"), applied("another-thread", "gpt-6-luna", "low")]);
+        f.scan();
+        assert_eq!(recorded(), (Some("gpt-6.3-astra".into()), Some("high".into())));
+        f.state = MirrorScanState::default();
+        f.scan();
+        assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
+        for retired in &mut f.agents {
+            *retired = store.get(&retired.id).unwrap();
+            retired.status = cas_types::AgentStatus::Shutdown;
+            store.update(retired).unwrap();
+        }
+        f.append(&[applied("native-ledger-session", "gpt-6-luna", "low")]);
+        f.scan();
+        assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
+    }
+
     /// cas-d511: 29 turns in one release had no role. Every wake now names one.
     #[test]
     fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {

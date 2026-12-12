@@ -211,18 +211,17 @@ mod tests {
         // register. Advance in bounded windows while yielding to the worker,
         // so the test waits on the actual completion state rather than one
         // scheduler-specific ordering.
-        for _ in 0..16 {
-            tokio::time::advance(BATCH_WINDOW).await;
-            for _ in 0..128 {
-                if !events
-                    .history()
-                    .iter()
-                    .any(|event| event.enrichment_pending)
-                {
-                    return;
-                }
-                tokio::task::yield_now().await;
+        let started = std::time::Instant::now();
+        while events
+            .history()
+            .iter()
+            .any(|event| event.enrichment_pending)
+        {
+            if started.elapsed() >= Duration::from_secs(5) {
+                panic!("machine event enrichment still pending after 5 seconds");
             }
+            tokio::time::advance(BATCH_WINDOW).await;
+            tokio::task::yield_now().await;
         }
     }
 

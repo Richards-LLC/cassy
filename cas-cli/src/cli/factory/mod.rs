@@ -3373,6 +3373,7 @@ mod tests {
         // The user's `~/.cas` supervisor is the default of a project that
         // sets none, on the CLI and in Commander alike.
         let user_config = env.home().join(".cas/config.toml");
+        std::fs::create_dir_all(env.home().join(".cas")).unwrap();
         std::fs::write(&project_config, "").unwrap();
         std::fs::write(
             &user_config,

@@ -395,11 +395,7 @@ fn caller_transcript_path(agent: &crate::types::Agent) -> Option<std::path::Path
         return None;
     }
     let cwd = std::env::current_dir().ok()?;
-    let slug: String = cwd
-        .to_string_lossy()
-        .chars()
-        .map(|c| if matches!(c, '/' | '.') { '-' } else { c })
-        .collect();
+    let slug = crate::factory_context_reset::claude_project_slug(&cwd.to_string_lossy());
     let account = agent
         .metadata
         .get("worker_account_dir")
@@ -3265,12 +3261,9 @@ mod tests {
             None,
         );
         let account = temp.path().join("account");
-        let slug: String = std::env::current_dir()
-            .unwrap()
-            .to_string_lossy()
-            .chars()
-            .map(|c| if matches!(c, '/' | '.') { '-' } else { c })
-            .collect();
+        let slug = crate::factory_context_reset::claude_project_slug(
+            &std::env::current_dir().unwrap().to_string_lossy(),
+        );
         let transcripts = account.join("projects").join(slug);
         std::fs::create_dir_all(&transcripts).unwrap();
         std::fs::write(
@@ -3347,12 +3340,9 @@ mod tests {
             None,
         );
         let account = temp.path().join("account");
-        let slug: String = std::env::current_dir()
-            .unwrap()
-            .to_string_lossy()
-            .chars()
-            .map(|c| if matches!(c, '/' | '.') { '-' } else { c })
-            .collect();
+        let slug = crate::factory_context_reset::claude_project_slug(
+            &std::env::current_dir().unwrap().to_string_lossy(),
+        );
         let transcripts = account.join("projects").join(slug);
         let subagents = transcripts.join("parent-session").join("subagents");
         std::fs::create_dir_all(&subagents).unwrap();
@@ -3561,12 +3551,9 @@ mod tests {
             None,
         );
         let account = temp.path().join("account");
-        let slug: String = std::env::current_dir()
-            .unwrap()
-            .to_string_lossy()
-            .chars()
-            .map(|c| if matches!(c, '/' | '.') { '-' } else { c })
-            .collect();
+        let slug = crate::factory_context_reset::claude_project_slug(
+            &std::env::current_dir().unwrap().to_string_lossy(),
+        );
         let transcripts = account.join("projects").join(slug);
         std::fs::create_dir_all(&transcripts).unwrap();
         std::fs::write(

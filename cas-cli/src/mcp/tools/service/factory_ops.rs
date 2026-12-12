@@ -12194,25 +12194,15 @@ pub(crate) enum TranscriptResolution {
 /// `Synthesized` and `Ambiguous` branches of `TranscriptResolution`; also
 /// kept for tests that want to pin the historical escape semantics.
 ///
-/// Observed in the wild: both `/` and `.` collapse to `-`. Underscores and
-/// other characters are preserved. Example:
-/// `/home/a/.cas/worktrees/x` → `-home-a--cas-worktrees-x`.
+/// Observed in the wild: every character other than an ASCII letter or digit
+/// becomes `-` (GH #2343). Example:
+/// `/home/a/.cas/worktrees/x_y` → `-home-a--cas-worktrees-x-y`.
 fn synthesized_transcript_path(clone_path: &str, session_id: &str) -> String {
     let escaped = escaped_project_slug(clone_path);
     format!("~/.claude/projects/{escaped}/{session_id}.jsonl")
 }
 
-/// Claude Code's per-cwd directory name: the absolute path with `/` and `.`
-/// collapsed to `-`.
-fn escaped_project_slug(clone_path: &str) -> String {
-    clone_path
-        .chars()
-        .map(|c| match c {
-            '/' | '.' => '-',
-            other => other,
-        })
-        .collect()
-}
+use crate::factory_context_reset::claude_project_slug as escaped_project_slug;
 
 /// Hard cap on glob candidate collection to bound the worst-case
 /// `worker_status` latency (adversarial cas-900b P1). On a long-lived
@@ -12490,7 +12480,7 @@ fn synthesized_unknown_clone_path(session_id: &str) -> String {
 //
 // xAI Grok Build's on-disk layout is structurally different from Claude's —
 // this is net-new resolution logic, not a match-arm addition:
-//   Claude: ~/.claude/projects/<escaped-cwd '/'&'.'→'-'>/<session-id>.jsonl
+//   Claude: ~/.claude/projects/<escaped-cwd non-alphanumeric→'-'>/<session-id>.jsonl
 //   Grok:   ~/.grok/sessions/<URL-encoded-cwd>/<session-uuid>/{
 //             updates.jsonl   (authoritative ACP log — the "transcript"),
 //             chat_history.jsonl,
@@ -19313,10 +19303,13 @@ effort = "high"
         }
     }
 
+    /// GH #2343, observed on disk: Claude stores `petra_stella_tools` as
+    /// `petra-stella-tools`. Keeping the underscore named a folder that does
+    /// not exist, so the worker's transcript never resolved.
     #[test]
-    fn synthesized_path_escapes_dots_preserves_underscores() {
-        let got = synthesized_transcript_path("/tmp/my_proj.sub", "abc");
-        assert_eq!(got, "~/.claude/projects/-tmp-my_proj-sub/abc.jsonl");
+    fn synthesized_path_replaces_every_non_alphanumeric_character() {
+        let got = synthesized_transcript_path("/tmp/my_proj.sub dir", "abc");
+        assert_eq!(got, "~/.claude/projects/-tmp-my-proj-sub-dir/abc.jsonl");
     }
 
     // --- cas-8240: two-band stale/dead threshold constants ------------------
@@ -20636,8 +20629,8 @@ effort = "high"
     #[test]
     fn synthesized_grok_path_url_encodes_cwd() {
         // Grok URL-encodes the cwd (task description, VERIFIED) — a
-        // structurally different escape scheme from Claude's '/'+'.'→'-'
-        // collapse. Pin the exact encoding contract.
+        // structurally different escape scheme from Claude's
+        // non-alphanumeric→'-' collapse. Pin the exact encoding contract.
         let clone = "/home/alice/workspace one";
         let session = "064e7b23-331d-4dae-9c6a-721cbbe9c024";
         let got = synthesized_grok_transcript_path(clone, session);

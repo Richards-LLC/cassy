@@ -285,7 +285,7 @@ async fn automatic_context_reset_preserves_drafts_and_newer_turns() {
         let transcript = if cli == cas_mux::SupervisorCli::Codex {
             account.join("sessions").join(format!("rollout-{native}.jsonl"))
         } else {
-            account.join("projects").join(root.path().to_string_lossy().replace(['/', '.'], "-")).join(format!("{native}.jsonl"))
+            account.join("projects").join(crate::factory_context_reset::claude_project_slug(&root.path().to_string_lossy())).join(format!("{native}.jsonl"))
         };
         std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         let at = chrono::Utc::now();
@@ -1006,8 +1006,7 @@ async fn claude_first_boot_requires_native_turn_and_retries_only_submit_cas_aa10
         }
         // The authoritative native user record is the turn start. Its appearance,
         // rather than the submitted CR, releases the success receipt.
-        let slug: String = root.path().to_str().unwrap().chars()
-            .map(|c| if matches!(c, '/' | '.') { '-' } else { c }).collect();
+        let slug = crate::factory_context_reset::claude_project_slug(root.path().to_str().unwrap());
         let path = account.join("projects").join(slug).join("first-boot-native-session.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, format!("{}\n", serde_json::json!({

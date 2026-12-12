@@ -54,7 +54,7 @@ impl Lane {
         tasks.append_note("cas-train", APPROVAL).unwrap();
         let transcript = account
             .join("projects")
-            .join(project.to_string_lossy().replace(['/', '.'], "-"))
+            .join(crate::factory_context_reset::claude_project_slug(&project.to_string_lossy()))
             .join("native-5f67.jsonl");
         std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
         std::fs::write(&transcript, "").unwrap();

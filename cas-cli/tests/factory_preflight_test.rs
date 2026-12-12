@@ -407,11 +407,9 @@ fn json_cli_is_bounded_deterministic_and_warnings_exit_zero() {
             .collect::<Vec<_>>()
     );
     let harnesses = report["harnesses"].as_array().unwrap();
-    assert_eq!(harnesses[0]["required"], true);
-    assert_eq!(harnesses[1]["required"], true);
-    assert_eq!(harnesses[2]["required"], false);
-    assert_eq!(harnesses[3]["required"], false);
     for harness in harnesses {
+        // The stock supervisor and worker both run on Codex.
+        assert_eq!(harness["required"], harness["harness"] == "codex", "{harness}");
         assert!(matches!(
             harness["default_probe"].as_str(),
             Some("observed" | "unavailable" | "timed_out")

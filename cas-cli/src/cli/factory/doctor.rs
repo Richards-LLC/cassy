@@ -143,10 +143,12 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         project_config,
         ..ConfigSources::default()
     };
-    let supervisor = resolve_supervisor_spec(sources).map_err(|error| {
+    let mut supervisor = resolve_supervisor_spec(sources.clone()).map_err(|error| {
         anyhow::anyhow!("failed to resolve supervisor config for factory doctor: {error}")
     })?;
-    cas_factory::validate_explicit(&supervisor, &CapabilitySnapshot::default()).map_err(
+    // As at launch: a chosen harness takes the supervisor lane's recipe for
+    // it instead of failing on the built-in harness's model.
+    super::normalize_supervisor_spec(&mut supervisor, &sources).map_err(
         |error| anyhow::anyhow!("failed to validate supervisor config for factory doctor: {error}"),
     )?;
 

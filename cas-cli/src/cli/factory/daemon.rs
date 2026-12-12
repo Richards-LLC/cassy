@@ -104,11 +104,9 @@ pub(super) fn execute_daemon(
         crate::account_registry::resolve_worker_accounts(&mut resolved_worker_specs, &home)?;
     }
 
-    // Resolve supervisor spec from the cascade (cas-1948). Every caller
-    // passes `--supervisor-cli` (the launching factory, Commander or the
-    // bridge), so it is always a chosen harness.
+    // Resolve supervisor spec from the cascade (cas-1948).
     let (mut resolved_supervisor_spec, _) = super::resolve_launch_supervisor_spec(
-        Some(supervisor_cli),
+        super::daemon_supervisor_cli_flag(supervisor_cli, &llm),
         &llm,
         supervisor_spec_json,
         cas_root.join("config.toml"),

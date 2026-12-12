@@ -514,7 +514,7 @@ impl Config {
     /// `[llm]` for a factory launch from `cas_dir` (`None` before the project
     /// has one): the project's settings, with each unset supervisor setting
     /// taken from the user's `~/.cas/config.toml`. No other user section
-    /// reaches the project, and nothing is written.
+    /// reaches the project.
     pub fn launch_llm(cas_dir: Option<&std::path::Path>) -> LlmConfig {
         let llm = |dir: &std::path::Path| {
             Self::load(dir).map(|config| config.llm()).unwrap_or_default()

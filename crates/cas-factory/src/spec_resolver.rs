@@ -544,6 +544,7 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     let mut spec = resolve_lane("supervisor", &CapabilitySnapshot::default())
         .map_err(|error| SpecResolverError::InvalidSupervisorLane(error.to_string()))?
         .spec;
+    let mut cli_chosen = sources.cli_flag.is_some();
 
     // ── Layer 2: user config (~/.cas/config.toml [factory.defaults]) ──────
     let user_path = sources
@@ -554,6 +555,7 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     if let Some(ref path) = user_path {
         if let Some((defaults, _per_worker, _supervisor)) = load_config_file(path)? {
             if let Some(d) = defaults {
+                cli_chosen |= d.cli.is_some();
                 apply_defaults_to_all(std::slice::from_mut(&mut spec), &d)?;
             }
         }
@@ -564,10 +566,12 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
         if let Some((defaults, _per_worker, supervisor)) = load_config_file(path)? {
             // 3. [factory.defaults]
             if let Some(d) = defaults {
+                cli_chosen |= d.cli.is_some();
                 apply_defaults_to_all(std::slice::from_mut(&mut spec), &d)?;
             }
             // 4. [factory.supervisor] — supervisor-specific overrides
             if let Some(s) = supervisor {
+                cli_chosen |= s.cli.is_some();
                 apply_supervisor_toml(&mut spec, &s)?;
             }
         }
@@ -588,7 +592,16 @@ pub fn resolve_supervisor_spec(sources: ConfigSources) -> Result<WorkerSpec, Spe
     if let Some(ref json_str) = sources.supervisor_spec_json {
         let parsed: WorkerSpecJson = serde_json::from_str(json_str)
             .map_err(|e| SpecResolverError::InvalidWorkerSpec(e.to_string()))?;
+        cli_chosen |= parsed.cli.is_some();
         apply_json_spec(&mut spec, &parsed)?;
+    }
+
+    // A model chosen without a harness runs on the harness it belongs to,
+    // not on the built-in supervisor harness.
+    if !cli_chosen
+        && let Some(cli) = spec.model.as_deref().and_then(crate::routing::model_harness)
+    {
+        spec.cli = cli;
     }
 
     Ok(spec)

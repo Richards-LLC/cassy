@@ -1461,8 +1461,11 @@ candidates = ["codex_luna"]
             ["claude_opus_5_5", "claude_opus"]
         );
         assert!(!registry.lanes["taste"].no_fallback);
-        assert_eq!(registry.lanes["supervisor"].candidates, ["claude_opus_5_5"]);
-        assert_eq!(registry.lanes["supervisor"].fallbacks, ["claude_fable_high"]);
+        assert_eq!(registry.lanes["supervisor"].candidates, ["codex_astra_6_3_high"]);
+        assert_eq!(
+            registry.lanes["supervisor"].fallbacks,
+            ["claude_opus_5_5", "claude_fable_high"]
+        );
         assert!(!registry.lanes["supervisor"].no_fallback);
         assert_eq!(registry.lanes["heavy"].candidates, ["claude_opus_5_5_xhigh"]);
         assert_eq!(
@@ -1643,38 +1646,39 @@ candidates = ["codex_luna"]
     }
 
     #[test]
-    fn supervisor_lane_resolves_opus_high_and_falls_back_to_fable_high_when_unavailable() {
-        let registry = registry().unwrap();
-        let recipe = &registry.recipes["claude_opus_5_5"];
-        let now = CapabilitySnapshot::now_ms();
-        let mut available = CapabilitySnapshot::default();
-        available.record(
-            recipe_route_identity(recipe, "default"),
-            CapabilityEvidence::new(CapabilityAvailability::Available, now),
-        );
-        let decision = resolve_lane("supervisor", &available).unwrap();
-        assert_eq!(decision.recipe_id, "claude_opus_5_5");
-        assert_eq!(decision.spec.cli, SupervisorCli::Claude);
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-opus-5-5"));
+    fn supervisor_lane_resolves_astra_6_3_high_and_falls_back_to_opus_high_when_unavailable() {
+        let decision = resolve_lane("supervisor", &CapabilitySnapshot::default()).unwrap();
+        assert_eq!(decision.recipe_id, "codex_astra_6_3_high");
+        assert_eq!(decision.spec.cli, SupervisorCli::Codex);
+        assert_eq!(decision.spec.model.as_deref(), Some("gpt-6.3-astra"));
         assert_eq!(decision.spec.effort, Some(Effort::High));
+        assert_eq!(default_supervisor_cli(), SupervisorCli::Codex);
+        // A supervisor on another harness takes the lane's recipe for it; a
+        // harness the lane does not name has none.
+        let claude = default_supervisor_spec_for_cli(SupervisorCli::Claude).unwrap();
+        assert_eq!(claude.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(claude.effort, Some(Effort::High));
+        assert!(default_supervisor_spec_for_cli(SupervisorCli::Grok).is_none());
 
+        let registry = registry().unwrap();
+        let now = CapabilitySnapshot::now_ms();
         let mut unavailable = CapabilitySnapshot::default();
         unavailable.record(
-            recipe_route_identity(recipe, "default"),
+            recipe_route_identity(&registry.recipes["codex_astra_6_3_high"], "default"),
             CapabilityEvidence::new(CapabilityAvailability::Unavailable, now)
-                .with_reason("Claude Opus account unavailable"),
+                .with_reason("Codex account unavailable"),
         );
         unavailable.record(
-            recipe_route_identity(&registry.recipes["claude_fable_high"], "default"),
+            recipe_route_identity(&registry.recipes["claude_opus_5_5"], "default"),
             CapabilityEvidence::new(CapabilityAvailability::Available, now),
         );
-        let decision = resolve_lane("supervisor", &unavailable).expect("Fable fallback resolves");
-        assert_eq!(decision.recipe_id, "claude_fable_high");
-        assert_eq!(decision.spec.model.as_deref(), Some("claude-fable-5-1"));
+        let decision = resolve_lane("supervisor", &unavailable).expect("Opus fallback resolves");
+        assert_eq!(decision.recipe_id, "claude_opus_5_5");
+        assert_eq!(decision.spec.model.as_deref(), Some("claude-opus-5-5"));
         assert_eq!(decision.spec.effort, Some(Effort::High));
         assert_eq!(
             decision.warnings,
-            ["fallback: claude_fable_high (primary claude_opus_5_5 unavailable: Claude Opus account unavailable)"],
+            ["fallback: claude_opus_5_5 (primary codex_astra_6_3_high unavailable: Codex account unavailable)"],
         );
     }
 

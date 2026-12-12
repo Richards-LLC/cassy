@@ -724,6 +724,11 @@ model = "claude-opus-5"
     .unwrap();
 
     assert_eq!(spec.model.as_deref(), Some("claude-opus-5"));
+    assert_eq!(
+        spec.cli,
+        SupervisorCli::Claude,
+        "a model named without a harness runs on its own harness"
+    );
 }
 
 #[test]

@@ -41,18 +41,23 @@ case "$*" in
     *'/runs/77/artifacts?name=fast-validation-suite-archive'*) printf '{"total_count":%s}\n' "$FAKE_ARTIFACTS" ;;
     *'actions/runs?event=push&status=in_progress'*)
         [[ "${FAKE_RUNS:-}" == error ]] && exit 1
-        printf '{"workflow_runs":[{"id":77,"event":"push","head_branch":"main"}'
-        for run in ${FAKE_RUNS:-}; do printf ',{"id":%s,"event":"push","head_branch":"main"}' "${run%%:*}"; done
-        for run in ${FAKE_FACTORY_RUNS:-}; do printf ',{"id":%s,"event":"push","head_branch":"factory/x"}' "${run%%:*}"; done
+        # Run 70 is the same push's release workflow: it never uses the slots.
+        printf '{"workflow_runs":[{"id":77,"name":"CI","event":"push","head_branch":"main"},{"id":70,"name":"Release Prebuild","event":"push","head_branch":"main"}'
+        for run in ${FAKE_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"main"}' "${run%%:*}"; done
+        for run in ${FAKE_FACTORY_RUNS:-}; do printf ',{"id":%s,"name":"CI","event":"push","head_branch":"factory/x"}' "${run%%:*}"; done
         printf ']}\n' ;;
     *'actions/runs?event=merge_group&status=in_progress'*)
-        printf '{"workflow_runs":[{"id":9,"event":"merge_group","head_branch":"gh-readonly-queue/main/pr-1"}]}\n' ;;
+        printf '{"workflow_runs":[{"id":9,"name":"CI","event":"merge_group","head_branch":"gh-readonly-queue/main/pr-1"}]}\n' ;;
     *'/actions/runs/'*'/jobs?filter=latest'*)
+        # <run id>:<heavy job status>[:<status of a suite shard on a slot>]; every run has a hosted shard running.
         args="$*"; id="${args#*actions/runs/}"; id="${id%%/*}"
-        heavy=queued
-        for run in ${FAKE_RUNS:-} ${FAKE_FACTORY_RUNS:-} ${FAKE_QUEUE_RUN:-}; do [[ "${run%%:*}" == "$id" ]] && heavy="${run#*:}"; done
+        state=queued
+        for run in ${FAKE_RUNS:-} ${FAKE_FACTORY_RUNS:-} ${FAKE_QUEUE_RUN:-}; do [[ "${run%%:*}" == "$id" ]] && state="${run#*:}"; done
+        IFS=: read -r heavy shard <<<"$state"
         [[ "$heavy" == error ]] && exit 1
-        printf '{"jobs":[{"name":"Classify CI diff","status":"in_progress"},{"name":"Merge queue proof / Fast Validation — suite archive build (heavy slot)","status":"%s"}]}\n' "$heavy" ;;
+        printf '{"jobs":[{"name":"Fast Validation — suite shard 3/6","status":"in_progress","labels":["ubuntu-latest"]},'
+        printf '{"name":"Fast Validation — suite shard 1/2","status":"%s","labels":["self-hosted","Linux","X64","cas-ci-32core"]},' "${shard:-completed}"
+        printf '{"name":"Merge queue proof / Fast Validation — suite archive build (heavy slot)","status":"%s","labels":["self-hosted","Linux","X64","cas-ci-32core"]}]}\n' "$heavy" ;;
     *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -99,6 +104,12 @@ expect 'a main push routes to a slot a factory build holds, with the yield grace
 expect 'a factory push routes hosted while another factory build holds the slot' 'archive-mode=hosted' \
     "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:in_progress' run route 0)"
 expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued' run build 0)"
+# cas-3daae: run 48865209932's archive job waited 214 s behind another run's
+# suite shards, lost the slot at 15 s and built hosted in 856 s.
+expect 'a main push waits out suite shards on the slots, with the shard grace' \
+    $'archive-mode=self-hosted\nheavy-pickup-seconds=240' "$(FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
+expect 'a factory push gets no shard grace' 'archive-mode=self-hosted' \
+    "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
 
 # cas-2759: the suite shards collapse onto the slots that started the probe run.
 slots() { FAKE_CALLS="$tmp/calls" HEAVY_PICKUP_SECONDS="${HEAVY_PICKUP_SECONDS:-1}" HEAVY_POLL_SECONDS="${HEAVY_POLL_SECONDS:-0}" SHARDS="${SHARDS:-[1, 2, 3, 4, 5, 6]}" run slots 0; }
@@ -117,6 +128,12 @@ began=$SECONDS
 expect 'a busy slot ends the wait at the pickup grace, not a poll later' '' \
     "$(HEAVY_PICKUP_SECONDS=2 HEAVY_POLL_SECONDS=30 FAKE_PROBE='- -' slots)"
 expect 'the wait for a slot stayed within the pickup grace' 1 "$(( SECONDS - began < 10 ))"
+# cas-3daae: 25 of 33 slot shard placements on 2026-12-11 had another run
+# active, and eight of the nine late main archive pickups waited behind them.
+: >"$tmp/calls"
+expect 'another active run keeps the shards hosted, off free slots' '' "$(FAKE_FACTORY_RUNS='6:completed' FAKE_PROBE='7:0 8:0' slots)"
+expect 'an unreadable run list keeps the shards hosted' '' "$(FAKE_RUNS=error FAKE_PROBE='7:0 8:0' slots)"
+expect 'shards kept hosted dispatch no probe run' 0 "$(grep -c dispatches "$tmp/calls" || true)"
 
 if [[ "$(uname -s)" == Linux ]]; then
     expect 'adopts a successful heavy build that uploaded the archive' 'adopted=true' \
@@ -142,6 +159,13 @@ if [[ "$(uname -s)" == Linux ]]; then
     expect 'builds when picked up inside the grace' 'skip=false' "$(run late 0 'in_progress - 30 5')"
     expect 'skips a pickup after the grace' 'skip=true' "$(run late 0 'in_progress - 300 200')"
     expect 'skips when its own state is unreadable' 'skip=true' "$(run late 0 error)"
+    grace="$(FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0 | sed -n 's/^heavy-pickup-seconds=//p')"
+    expect 'a slot freed by a shard inside the shard grace builds' 'skip=false' \
+        "$(HEAVY_PICKUP_SECONDS="$grace" run late 0 'in_progress - 220 214')"
+    expect 'adopts the archive built after waiting out a shard' 'adopted=true' \
+        "$(HEAVY_PICKUP_SECONDS="$grace" run adopt 1 'queued - 200' 'in_progress - 300 214' 'completed success 450 214')"
+    expect 'takes over when no slot frees inside the shard grace' 'adopted=false' \
+        "$(HEAVY_PICKUP_SECONDS="$grace" run adopt 1 'queued - 200' 'queued - 240')"
     expect 'a factory build yields the slot to a waiting main heavy job' 'yielded=true' \
         "$(REF=refs/heads/factory/y BUILD='sleep 47; true' HEAVY_POLL_SECONDS=1 FAKE_RUNS='6:queued' run build 0)"
 else

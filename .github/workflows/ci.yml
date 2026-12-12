@@ -164,7 +164,9 @@ jobs:
         # canonical main push routes there, a queue entry opts in, and either
         # goes hosted at once while another run holds the slot. cas-ceca: a
         # factory push routes there only while no run holds it, and a main
-        # push waits out a factory build, which yields to it.
+        # push waits out a factory build, which yields to it. cas-3daae: a
+        # main push or queue entry also waits up to four minutes for a slot
+        # that suite shards hold.
         run: |
           if [[ ( "$EVENT_NAME:$REF" == push:refs/heads/main || "$EVENT_NAME:$REF" == push:refs/heads/factory/* ) \
                 && "$REPOSITORY" == Richards-LLC/cassy ]] \
@@ -1149,8 +1151,9 @@ jobs:
 
       # cas-dab7 / cas-4d76 / cas-ceca: a main, factory or merge-queue run
       # routed to the heavy slot adopts its upload. A slot not picked up within 15 seconds
-      # (busy or offline), not done within 10 minutes, or ending without the
-      # archive is taken over here.
+      # (busy or offline; cas-3daae: four minutes while suite shards hold the
+      # slots), not done within 10 minutes, or ending without the archive is
+      # taken over here.
       - name: Adopt the heavy-slot archive
         id: heavy
         if: >-
@@ -1308,6 +1311,9 @@ jobs:
             echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
           fi
 
+      # cas-3daae: the shards use the slots only while no other main, factory
+      # or opted-in queue run is active; otherwise the slots stay free for
+      # archive builds.
       - name: Probe the heavy slots for the suite shards
         id: slots
         if: >-
@@ -1318,6 +1324,7 @@ jobs:
           || (github.event_name == 'merge_group' && vars.CI_RUNNER_ROUTE == 'local')) }}
         env:
           GH_TOKEN: ${{ github.token }}
+          SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
           SHARDS: ${{ steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
         run: ./scripts/heavy-suite-archive.sh slots
 

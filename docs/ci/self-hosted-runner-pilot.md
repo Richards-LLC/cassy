@@ -7,7 +7,8 @@
 > job (warm, incremental). It routes there only while no other run holds the slot; a
 > busy slot sends the run hosted at once. The hosted archive job adopts the
 > slot's upload, or builds the archive itself when the slot job is not picked
-> up within 15 seconds or unfinished at 10 minutes
+> up within 15 seconds (four minutes while suite shards hold the slots) or
+> unfinished at 10 minutes
 > (`scripts/heavy-suite-archive.sh`). The sections below record the pilot's
 > original design and measurements.
 
@@ -154,13 +155,24 @@ The ruleset in `docs/branch-protection/main-ruleset.json` requires only the
 `local`, every Fast Validation component runs hosted. Only the suite archive
 build and the suite shards may use the box.
 
-The shards (cas-2759) use it only when a free slot proves itself at the archive
+The shards (cas-2759) use it only while no other `main`, `factory/**` or
+opted-in merge-queue CI run is active (cas-3daae), and then only when a free
+slot proves itself at the archive
 build's tail: `scripts/heavy-suite-archive.sh slots` dispatches a Linux probe run
 (`mac-ci-runner-probe.yml`, `linux=true`), counts the distinct slots that
 start a probe job within 15 seconds of its queueing, and cancels the rest. The shard matrix then shrinks to that
 many shards (at most two), each on a `cas-ci-32core` slot; with no free slot the
 six hosted shards run as before. Only canonical `main` and `factory/**` pushes,
 and merge-queue entries while `CI_RUNNER_ROUTE=local`, probe.
+
+Archive builds come first on the slots (cas-3daae). On 2026-12-11 nine `main`
+archive jobs waited 42 to 214 seconds behind suite shards and lost the slot at
+15 seconds. Seven built hosted in a median 856 seconds against 238 adopted, and
+two were cancelled at 30 minutes. Two slot shards save about half a minute over
+six hosted ones (median 349 seconds against 377) and one slot shard is slower
+(502), so with another run active the shards stay hosted. A `main` push or
+queue entry that still meets shards on the slots waits up to four minutes for
+one before the hosted build takes over; the 10-minute limit is unchanged.
 
 A same-repository `release/v*` PR into `main` runs no other job: the classifier
 and the pipeline behind it are skipped, so the rollup is its only job. It runs
@@ -172,7 +184,8 @@ before stopping the listeners.
 GitHub cannot reassign a job after it has been scheduled on an offline
 self-hosted label, so a busy, offline or slow slot must never hold a required
 check: `fast-validation-suite-build` adopts the slot's upload, or builds the
-archive hosted itself when the slot job is not picked up within 15 seconds or
+archive hosted itself when the slot job is not picked up within 15 seconds
+(four minutes while suite shards hold the slots) or
 is unfinished at 10 minutes (`scripts/heavy-suite-archive.sh`). Stopping a
 listener therefore needs no route change.
 

@@ -11,7 +11,8 @@
 #          backlog and the newest idle-time push is the one it builds. A main
 #          or queue run ignores factory holders: it routes to the slot with
 #          heavy-pickup-seconds=$yield_pickup_seconds, the time a factory
-#          build needs to yield.
+#          build needs to yield. It also waits out suite shards on the slots,
+#          with heavy-pickup-seconds=$shard_pickup_seconds (cas-3daae).
 #   build  heavy job: run $BUILD. On a factory ref, stop it and print
 #          yielded=true as soon as a main or queue heavy job waits for the
 #          slot; this run's hosted job then builds the archive.
@@ -23,6 +24,12 @@
 #          HEAVY_PICKUP_SECONDS (busy or offline slot), unfinished after
 #          HEAVY_TOTAL_SECONDS (both from its creation), or ending any other
 #          way prints adopted=false and the hosted job builds the archive.
+#   slots  hosted archive job, last step: print the shards that run on the
+#          slots, one per slot that starts a probe job, at most two. Another
+#          active main-push, factory-push or opted-in merge-queue run, or an
+#          unreadable API, keeps every shard hosted (cas-3daae): two slot
+#          shards save half a minute over six hosted ones, and a slot they
+#          hold costs the next archive ten minutes of hosted build.
 set -euo pipefail
 
 mode="${1:-}"
@@ -35,6 +42,10 @@ pickup_seconds="${HEAVY_PICKUP_SECONDS:-15}"
 total_seconds="${HEAVY_TOTAL_SECONDS:-600}"
 poll_seconds="${HEAVY_POLL_SECONDS:-10}"
 yield_pickup_seconds=60
+# cas-3daae: on 2026-12-11 nine main archive jobs waited 42 to 214 seconds
+# behind suite shards and lost the slot at 15. 240 covers them and leaves 360
+# of total_seconds for a build that took 172 to 346.
+shard_pickup_seconds=240
 
 # Selects the heavy job; a merge-queue run calls ci.yml, which prefixes the
 # name ("Merge queue proof / ").
@@ -58,24 +69,34 @@ archive_present() {
 epoch() { date -u -d "$1" +%s; }
 age_of() { echo $(( $(date -u +%s) - $(epoch "$1") )); }
 
-# Prints "<main|factory> <run id> <heavy job status>" for every other active
-# main-push, factory-push or (with SELF_HOSTED_ENABLED=local) merge-queue run
-# whose heavy job has not completed. Returns 1 when the API cannot say.
-slot_holders() {
-    local lists runs id kind jobs
+# Prints "<main|factory> <run id>" for every other active main-push,
+# factory-push or (with SELF_HOSTED_ENABLED=local) merge-queue run of the CI
+# workflows, the only runs that use the slots. Returns 1 when the API cannot say.
+active_runs() {
+    local lists
     lists="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=push&status=in_progress&per_page=100")" || return 1
     if [[ "${SELF_HOSTED_ENABLED:-}" == local ]]; then
         lists+="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=merge_group&status=in_progress&per_page=100")" || return 1
     fi
-    runs="$(jq -rs --arg self "$GITHUB_RUN_ID" '[.[].workflow_runs[] | select((.id | tostring) != $self)
+    jq -rs --arg self "$GITHUB_RUN_ID" '[.[].workflow_runs[] | select(.name == "CI" and (.id | tostring) != $self)
         | if .event == "merge_group" or .head_branch == "main" then "main \(.id)"
           elif ((.head_branch // "") | startswith("factory/")) then "factory \(.id)"
-          else empty end] | .[]' <<<"$lists")" || return 1
+          else empty end] | .[]' <<<"$lists"
+}
+
+# Prints, for every active_runs run, "<main|factory> <run id> <heavy job
+# status>" while its heavy job has not completed and "shard <run id> <status>"
+# for each other unfinished job on the slots. Returns 1 when the API cannot say.
+slot_holders() {
+    local runs id kind jobs
+    runs="$(active_runs)" || return 1
     while read -r kind id; do
         [[ -n "$id" ]] || continue
         jobs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100")" || return 1
-        jq -rs --arg run "$kind $id" "[.[].jobs[] | $heavy_filter | select(.status != \"completed\")][0]
-            | select(.) | \"\\(\$run) \\(.status)\"" <<<"$jobs" || return 1
+        jq -rs --arg kind "$kind" --arg id "$id" "[.[].jobs[] | select(.status != \"completed\")] as \$open
+            | ([\$open[] | $heavy_filter][0] | select(.) | \"\\(\$kind) \\(\$id) \\(.status)\"),
+              (\$open[] | select((.labels // []) | index(\"cas-ci-32core\")) | select([$heavy_filter] == [])
+               | \"shard \\(\$id) \\(.status)\")" <<<"$jobs" || return 1
     done <<<"$runs"
 }
 
@@ -86,14 +107,18 @@ case "$mode" in
         if ! holders="$(slot_holders)"; then
             busy='active runs unreadable'
         elif "$factory"; then
-            busy="$(head -n 1 <<<"$holders")"
+            busy="$(grep -m 1 -E '^(main|factory) ' <<<"$holders" || true)"
         else
             busy="$(grep -m 1 '^main ' <<<"$holders" || true)"
         fi
         if [[ -n "$busy" ]]; then
             echo "::notice title=heavy archive route::heavy slot busy ($busy); building on the hosted runner"
             echo 'archive-mode=hosted' >>"$GITHUB_OUTPUT"
-        elif [[ -n "$holders" ]]; then
+        elif ! "$factory" && shards="$(grep -m 1 '^shard ' <<<"$holders")"; then
+            echo "::notice title=heavy archive route::suite shards hold the heavy slots ($shards); waiting up to ${shard_pickup_seconds}s for one"
+            echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
+            echo "heavy-pickup-seconds=$shard_pickup_seconds" >>"$GITHUB_OUTPUT"
+        elif ! "$factory" && [[ -n "$holders" ]]; then
             echo "a factory build holds the heavy slot and yields; routing the suite archive there"
             echo 'archive-mode=self-hosted' >>"$GITHUB_OUTPUT"
             echo "heavy-pickup-seconds=$yield_pickup_seconds" >>"$GITHUB_OUTPUT"
@@ -181,6 +206,11 @@ case "$mode" in
         ;;
     slots)
         : "${SHARDS:?}"
+        if ! others="$(active_runs)" || [[ -n "$others" ]]; then
+            others="$(head -n 1 <<<"${others:-active runs unreadable}")"
+            echo "::notice title=heavy slots::another run is active ($others); the suite shards run hosted and leave the slots to archive builds"
+            exit 0
+        fi
         total="$(jq length <<<"$SHARDS")"
         want=$(( total < 2 ? total : 2 ))
         free=0

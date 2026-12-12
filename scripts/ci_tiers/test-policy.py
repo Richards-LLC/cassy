@@ -46,7 +46,7 @@ class PolicyTests(unittest.TestCase):
         heavy job holds the slot."""
         bin_dir = self.root / 'route-bin'; bin_dir.mkdir(exist_ok=True)
         gh = bin_dir / 'gh'
-        runs = '{"id":5,"event":"push","head_branch":"main"}' if busy else ''
+        runs = '{"id":5,"name":"CI","event":"push","head_branch":"main"}' if busy else ''
         gh.write_text('#!/usr/bin/env bash\ncase "$*" in\n'
                       '  *"/jobs?"*) echo \'{"jobs":[{"name":"Fast Validation — suite archive build (heavy slot)","status":"in_progress"}]}\' ;;\n'
                       '  *) echo \'{"workflow_runs":[' + runs + ']}\' ;;\n'

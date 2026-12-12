@@ -1547,6 +1547,54 @@ mod tests {
         }
     }
 
+    /// cas-b6bb: Codex has no model-switch hook, so a terminal `/model` reached the recorded
+    /// identity only at the next SessionStart. The rows are the Dec 12 rollout's, sanitized.
+    #[test]
+    fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+        let account = f.temp.path().join("account").to_string_lossy().into_owned();
+        let agent = &mut f.agents[0];
+        agent.role = AgentRole::Supervisor;
+        // Factory Codex registrations keep their synthetic id; the rollout names the thread.
+        agent.cc_session_id = Some("codex-turn-agent".into());
+        for (key, value) in [("supervisor_cli", "codex"), ("supervisor_account_dir", account.as_str()),
+            ("supervisor_model", "gpt-6.1-sol"), ("supervisor_effort", "high")] {
+            agent.metadata.insert(key.into(), value.into());
+        }
+        let store = crate::store::open_agent_store(&f.root).unwrap();
+        store.register(agent).unwrap();
+        let recorded = || {
+            let identity = crate::agent_model::AgentModel::from_agent(&store.get("turn-agent").unwrap());
+            (identity.model, identity.effort)
+        };
+        let wake = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", "Review the task", Some("factory-1"),
+            None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
+        let applied = |thread: &str, model: &str, effort: &str| serde_json::json!({"type":"event_msg","timestamp":"2026-11-02T12:00:02Z",
+            "payload":{"type":"thread_settings_applied","thread_id":thread,"thread_settings":{"model":model,"reasoning_effort":effort}}});
+        f.append(&[serde_json::json!({"type":"session_meta","payload":{"id":"native-ledger-session","cwd":f.temp.path(),"source":"cli"}}),
+            applied("native-ledger-session", "gpt-6.1-sol", "high")]);
+        f.append(&f.input("turn-1", &format!("Message from director: [cas #{wake} agent-authored 0s first]\nReview the task"), 0));
+        f.append(&f.end("turn-1", "Done.", 1));
+        // The switch lands between turns; another thread's settings are not this pane's.
+        f.append(&[applied("native-ledger-session", "gpt-6.3-astra", "high"), applied("another-thread", "gpt-6-luna", "low")]);
+        f.scan();
+        assert_eq!(f.rows().len(), 1, "the scanner read this supervisor's own rollout");
+        assert_eq!(recorded(), (Some("gpt-6.3-astra".into()), Some("high".into())));
+        // A restarted daemon replays the rollout from its start: only its newest settings count.
+        f.state = MirrorScanState::default();
+        f.scan();
+        assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
+        // A retired pane's rollout is history, even when a later row lands in it.
+        let mut retired = store.get("turn-agent").unwrap();
+        retired.status = cas_types::AgentStatus::Shutdown;
+        store.update(&retired).unwrap();
+        f.agents[0] = retired;
+        f.append(&[applied("native-ledger-session", "gpt-6-luna", "low")]);
+        f.scan();
+        assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
+    }
+
     /// cas-d511: 29 turns in one release had no role. Every wake now names one.
     #[test]
     fn turns_without_a_session_queue_row_still_name_who_woke_them_cas_d511() {

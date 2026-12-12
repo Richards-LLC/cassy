@@ -1102,12 +1102,12 @@ impl Cursor {
         self.caught_up = self.offset == after.len();
         self.created = after.created().ok();
         self.modified = after.modified().ok();
-        // A historical replay says what ran then, not what the pane runs now.
-        if self.caught_up && self.since.is_none()
+        // A historical replay or a retired pane says what ran then, not what runs now.
+        if self.caught_up && self.since.is_none() && agent.is_alive()
             && let Some((model, effort)) = self.applied_settings.take()
             && (self.identity.model.as_deref(), self.identity.effort.as_deref()) != (Some(model.as_str()), effort.as_deref())
         {
-            crate::agent_model::record(root, &agent.id, Some(&model), effort.as_deref());
+            crate::agent_model::record(root, &agent.id, Some(model.as_str()), effort.as_deref());
         }
         Ok(())
     }

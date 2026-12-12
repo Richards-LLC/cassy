@@ -2081,7 +2081,7 @@ async fn gh1319_a_logged_out_supervisor_is_refused_not_delivered() {
         supervisor_at(&s, "soundwave", "a");
         // patient-badger-31's real record: every turn it was given ended so.
         let clone = p.parent().unwrap().to_string_lossy().into_owned();
-        let slug: String = clone.chars().map(|c| if c == '/' || c == '.' { '-' } else { c }).collect();
+        let slug = cas::factory_context_reset::claude_project_slug(&clone);
         let dir = home.join(".claude/projects").join(slug);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(

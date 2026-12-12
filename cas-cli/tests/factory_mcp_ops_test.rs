@@ -3915,7 +3915,7 @@ async fn worker_status_usage_limit_names_each_provider() {
     let reset_five = chrono::Utc::now() + chrono::Duration::hours(4);
     let reset_week = chrono::Utc::now() + chrono::Duration::days(4);
     let clone = env.cas_root.parent().unwrap().join("project");
-    let slug = clone.to_string_lossy().replace(['/', '.'], "-");
+    let slug = cas::factory_context_reset::claude_project_slug(&clone.to_string_lossy());
     for cli in ["claude", "codex"] {
         let id = env.register_worker_with_metadata(cli, HashMap::from([
             ("worker_cli".into(), cli.into()),
@@ -6165,10 +6165,7 @@ fn clear_context_fixture(
     let config = TempDir::new().expect("config dir");
     let clone = TempDir::new().expect("clone dir");
     let clone_path = clone.path().to_string_lossy().to_string();
-    let slug: String = clone_path
-        .chars()
-        .map(|c| if c == '/' || c == '.' { '-' } else { c })
-        .collect();
+    let slug = cas::factory_context_reset::claude_project_slug(&clone_path);
     let projects = config.path().join("projects").join(&slug);
     std::fs::create_dir_all(&projects).expect("projects dir");
 

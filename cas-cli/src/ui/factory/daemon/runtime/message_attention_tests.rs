@@ -151,7 +151,7 @@ impl Fixture {
                 ],
             )
         } else {
-            let slug = self.root.path().to_string_lossy().replace(['/', '.'], "-");
+            let slug = crate::factory_context_reset::claude_project_slug(&self.root.path().to_string_lossy());
             (
                 account.join(format!("projects/{slug}/{session_id}.jsonl")),
                 vec![

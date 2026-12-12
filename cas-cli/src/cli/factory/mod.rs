@@ -278,9 +278,12 @@ pub struct FactoryArgs {
     #[arg(long, global = true)]
     pub record: bool,
 
-    /// Supervisor CLI to use (claude, codex, grok, opencode or agy)
-    #[arg(long, default_value = "claude")]
-    pub supervisor_cli: String,
+    // An `Option` for the same reason as `worker_cli` below: an explicit
+    // `--supervisor-cli claude` must be told apart from no flag at all.
+    /// Supervisor CLI to use (claude, codex, grok, opencode or agy). Default:
+    /// [llm.supervisor] harness, else the stock supervisor default.
+    #[arg(long, value_name = "CLI")]
+    pub supervisor_cli: Option<String>,
 
     // cas-2567: an `Option`, not a `"claude"` default, so an explicit
     // `--worker-cli claude` can be told apart from no flag at all. The old
@@ -299,17 +302,6 @@ pub struct FactoryArgs {
     /// Use with `cas factory --supervisor-cli <provider> --default`.
     #[arg(long = "default")]
     pub set_default: bool,
-
-    /// Internal: whether `supervisor_cli` was explicitly specified by the
-    /// caller (provider shortcut or programmatic use) rather than left at the
-    /// clap default. Set to `true` by provider shortcuts so that the
-    /// config-harness override in `execute` does NOT clobber the explicit
-    /// provider choice with the persisted default.
-    ///
-    /// NOT exposed as a CLI flag — callers that need to signal "explicit" set
-    /// this field directly on the `FactoryArgs` value before calling execute.
-    #[arg(skip)]
-    pub supervisor_cli_explicit: bool,
 
     /// Internal account directory selected by a provider shortcut. Keeping
     /// this with the explicit harness choice makes supervisor availability
@@ -363,6 +355,24 @@ impl FactoryArgs {
     pub(crate) fn worker_cli_or_default(&self) -> &str {
         self.worker_cli.as_deref().unwrap_or("claude")
     }
+
+    /// The `--supervisor-cli` value, or the stock supervisor harness when the
+    /// flag was not given.
+    pub(crate) fn supervisor_cli_or_default(&self) -> &str {
+        self.supervisor_cli
+            .as_deref()
+            .unwrap_or_else(|| cas_factory::default_supervisor_cli().backend().name())
+    }
+}
+
+/// The supervisor harness layer handed to the spec cascade. A chosen harness
+/// (flag, shortcut or `[llm]` setting) overrides the config layers below it;
+/// only the stock default leaves the slot to `[factory.supervisor]`.
+pub(crate) fn supervisor_cli_cascade_flag(
+    cli: cas_mux::SupervisorCli,
+    chosen: bool,
+) -> Option<cas_mux::SupervisorCli> {
+    (chosen || cli != cas_factory::default_supervisor_cli()).then_some(cli)
 }
 
 /// cas-2567: the `--worker-cli` layer handed to the spec cascade. An explicit
@@ -478,14 +488,13 @@ impl Default for FactoryArgs {
             bell: false,
             tabbed: false,
             record: false,
-            supervisor_cli: "claude".to_string(),
+            supervisor_cli: None,
             worker_cli: None,
             no_phone_home: false,
             worker_spec: vec![],
             lane: None,
             supervisor_spec: None,
             set_default: false,
-            supervisor_cli_explicit: false,
             supervisor_config_dir: None,
             strict_cli: false,
             check_launch: false,
@@ -606,16 +615,15 @@ fn resolve_lane_worker_specs(
 }
 
 /// Build the registry-backed fallback recipe for a selected harness. The
-/// supervisor keeps the dedicated supervisor lane's Claude recipe (Fable),
-/// while workers use the per-harness stock defaults.
+/// supervisor takes the supervisor lane's recipe for that harness (Astra 6.3
+/// on Codex, Opus 5.5 on Claude); workers, and a supervisor on a harness the
+/// lane does not name, use the per-harness stock defaults.
 fn default_spec_for_harness(
     cli: cas_mux::SupervisorCli,
     supervisor: bool,
 ) -> Result<cas_mux::WorkerSpec> {
-    if supervisor && cli == cas_mux::SupervisorCli::Claude {
-        return cas_factory::resolve_lane("supervisor", &CapabilitySnapshot::default())
-            .map(|decision| decision.spec)
-            .map_err(|error| anyhow::anyhow!(error.to_string()));
+    if supervisor && let Some(spec) = cas_factory::default_supervisor_spec_for_cli(cli) {
+        return Ok(spec);
     }
 
     Ok(cas_mux::WorkerSpec {
@@ -1774,12 +1782,22 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             None
         }
     });
+    // A project without its own supervisor harness, or without a `.cas` yet,
+    // takes the user's `~/.cas` choice and then the stock default, so it
+    // agrees with what Commander offers for this machine.
+    let supervisor_llm = Config::launch_llm(effective_cas_dir);
+    let supervisor_cli_chosen = args.supervisor_cli.is_some()
+        || supervisor_llm
+            .supervisor
+            .as_ref()
+            .is_some_and(|role| role.harness.is_some());
+    if effective_args.supervisor_cli.is_none() {
+        effective_args.supervisor_cli =
+            Some(supervisor_llm.harness_for_role("supervisor").to_string());
+    }
     if let Some(cas_dir) = effective_cas_dir {
         if let Ok(cfg) = Config::load(cas_dir) {
             let llm = cfg.llm();
-            if !effective_args.supervisor_cli_explicit {
-                effective_args.supervisor_cli = llm.harness_for_role("supervisor").to_string();
-            }
             if effective_args.worker_cli.is_none() {
                 effective_args.worker_cli = Some(llm.harness_for_role("worker").to_string());
             }
@@ -1799,13 +1817,13 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             // Do not turn a malformed host config into defaults before this
             // mutation: saving those defaults would destroy the original.
             let mut global_cfg = Config::load(&host_dir)?;
-            set_supervisor_harness(&mut global_cfg, &effective_args.supervisor_cli);
+            set_supervisor_harness(&mut global_cfg, effective_args.supervisor_cli_or_default());
             if let Err(e) = global_cfg.save(&host_dir) {
                 eprintln!("Warning: could not persist supervisor default: {e}");
             } else {
                 println!(
                     "supervisor default set to {}",
-                    effective_args.supervisor_cli
+                    effective_args.supervisor_cli_or_default()
                 );
             }
         }
@@ -1887,7 +1905,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
 
     let cas_config = Config::load(&preflight.cas_root).unwrap_or_default();
     let auto_prompt = cas_config.orchestration().auto_prompt;
-    let llm = cas_config.llm();
+    let llm = Config::launch_llm(Some(&preflight.cas_root));
     // cas-9829: activity-based stall detection threshold, `[factory]
     // stall_threshold_secs` in `.cas/config.toml`.
     let stall_threshold_secs = cas_config.factory().stall_threshold_secs;
@@ -2006,11 +2024,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
         // resolved_worker_specs above: harness-agnostic, Grok flows through
         // as Some(Grok) correctly.
         let sources = ConfigSources {
-            cli_flag: if preflight.supervisor_cli != cas_mux::SupervisorCli::Claude {
-                Some(preflight.supervisor_cli)
-            } else {
-                None
-            },
+            cli_flag: supervisor_cli_cascade_flag(preflight.supervisor_cli, supervisor_cli_chosen),
             model_flag: llm.model_for_role("supervisor").map(String::from),
             effort_flag: llm
                 .reasoning_effort_for_role("supervisor")
@@ -2379,7 +2393,7 @@ fn prepare_factory_session(
     cas_root: Option<&std::path::Path>,
 ) -> Result<FactorySessionAction> {
     let mut replacement = None;
-    let codex_home = codex_account_home_suffix(&args.supervisor_cli);
+    let codex_home = codex_account_home_suffix(args.supervisor_cli_or_default());
     if !codex_home.is_empty() {
         let theme = crate::ui::theme::ActiveTheme::default();
         let mut stdout = std::io::stdout();
@@ -2637,7 +2651,7 @@ fn check_factory_launch(
 
     let supervisor_cli = match resolve_cli_choice(
         "Supervisor CLI",
-        &args.supervisor_cli,
+        args.supervisor_cli_or_default(),
         claude_installed || args.worker_host.is_some(),
         grok_installed || args.worker_host.is_some(),
         || args.worker_host.is_some() || cas_factory::probe::codex_available(),
@@ -2910,7 +2924,7 @@ mod tests {
         let mut args = FactoryArgs {
             attach: true,
             // Attaching reuses a daemon; it must not probe a new launch's harness.
-            supervisor_cli: "invalid-harness".into(),
+            supervisor_cli: Some("invalid-harness".into()),
             no_worktrees: true,
             ..Default::default()
         };
@@ -2984,7 +2998,7 @@ mod tests {
         .unwrap();
         let args = FactoryArgs {
             name: Some("preflight-diagnostics".into()),
-            supervisor_cli: "invalid-harness".into(),
+            supervisor_cli: Some("invalid-harness".into()),
             no_worktrees: true,
             ..Default::default()
         };

@@ -67,10 +67,11 @@ pub(crate) fn handle_factory_start(
     let session_name = start.name.clone().unwrap_or_else(|| {
         crate::ui::factory::generate_session_name(Some(&project_dir.to_string_lossy()))
     });
-    let supervisor_cli = start
-        .supervisor_cli
-        .clone()
-        .unwrap_or_else(|| "claude".to_string());
+    let supervisor_cli = start.supervisor_cli.clone().unwrap_or_else(|| {
+        crate::config::Config::launch_llm(Some(&project_dir.join(".cas")))
+            .harness_for_role("supervisor")
+            .to_string()
+    });
     let worker_cli = start
         .worker_cli
         .clone()

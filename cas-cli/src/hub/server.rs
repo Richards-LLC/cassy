@@ -794,16 +794,11 @@ async fn machine<R: SessionReadModel>(
             ],
             transport: metadata.transport,
             cloud_devices: metadata.cloud_devices,
-            default_supervisor_cli: crate::config::Config::load(
-                &crate::store::known_repos::host_cas_dir(),
-            )
-            .ok()
-            .and_then(|config| {
-                config
-                    .llm
-                    .map(|llm| llm.harness_for_role("supervisor").to_owned())
-            })
-            .unwrap_or_else(|| "claude".into()),
+            // The same resolution a `cas factory` launch uses in a project
+            // with no supervisor harness of its own.
+            default_supervisor_cli: crate::config::Config::launch_llm(None)
+                .harness_for_role("supervisor")
+                .to_owned(),
             previews: state
                 .auth
                 .as_ref()

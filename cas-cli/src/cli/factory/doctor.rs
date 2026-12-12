@@ -109,7 +109,7 @@ pub(super) fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&Path>) ->
 /// explicitly requests it, rather than hiding the condition it is reporting.
 fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<SupervisorCli>> {
     let worker_cli = parse_cli(args.worker_cli_or_default())?;
-    let supervisor_cli = parse_cli(&args.supervisor_cli)?;
+    let supervisor_cli = parse_cli(args.supervisor_cli_or_default())?;
     let project_config = Some(project_root.join(".cas").join("config.toml"));
     let sources = ConfigSources {
         cli_flag: super::worker_cli_cascade_flag(worker_cli, args.worker_cli.is_some()),
@@ -138,7 +138,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         })?;
     }
     let sources = ConfigSources {
-        cli_flag: (supervisor_cli != SupervisorCli::Claude).then_some(supervisor_cli),
+        cli_flag: super::supervisor_cli_cascade_flag(supervisor_cli, args.supervisor_cli.is_some()),
         supervisor_spec_json: args.supervisor_spec.clone(),
         project_config,
         ..ConfigSources::default()

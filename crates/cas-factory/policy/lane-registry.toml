@@ -186,6 +186,17 @@ allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
 status = "active"
 required_capability = "codex-account"
 
+# Every new supervisor's default (operator, 2026-12-12). The Codex 0.177.3
+# catalogue (`codex debug models`) lists `gpt-6.3-astra`.
+[recipes.codex_astra_6_3_high]
+harness = "codex"
+provider = "openai"
+model = "gpt-6.3-astra"
+default_effort = "high"
+allowed_efforts = ["low", "medium", "high", "xhigh", "max"]
+status = "active"
+required_capability = "codex-account"
+
 [recipes.codex_sol]
 harness = "codex"
 provider = "openai"
@@ -240,9 +251,11 @@ candidates = ["claude_fable_5_2_high"]
 fallbacks = ["claude_opus_5_5", "claude_opus"]
 no_fallback = false
 
+# The first recipe on a harness is that harness's supervisor default, so an
+# explicit Claude supervisor still launches on Opus 5.5/high.
 [lanes.supervisor]
-candidates = ["claude_opus_5_5"]
-fallbacks = ["claude_fable_high"]
+candidates = ["codex_astra_6_3_high"]
+fallbacks = ["claude_opus_5_5", "claude_fable_high"]
 no_fallback = false
 
 [lanes.heavy]

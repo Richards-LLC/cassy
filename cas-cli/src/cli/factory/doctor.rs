@@ -138,7 +138,7 @@ fn required_harnesses(args: &FactoryArgs, project_root: &Path) -> Result<Vec<Sup
         })?;
     }
     let sources = ConfigSources {
-        cli_flag: super::supervisor_cli_cascade_flag(supervisor_cli, args.supervisor_cli.is_some()),
+        cli_flag: args.supervisor_cli.is_some().then_some(supervisor_cli),
         supervisor_spec_json: args.supervisor_spec.clone(),
         project_config,
         ..ConfigSources::default()

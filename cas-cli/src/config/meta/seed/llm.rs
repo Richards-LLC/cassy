@@ -6,7 +6,7 @@ pub(super) fn register_llm(registry: &mut ConfigRegistry) {
         key: "llm.harness",
         section: "llm",
         name: "Harness",
-        description: "Which CLI harness to use for spawning agents. 'claude' uses Claude Code CLI, 'codex' uses Codex CLI, 'agy' uses Antigravity. If not set, supervisor/unknown roles default to 'claude'; workers default to the stock floor 'codex' (see llm.worker.harness).",
+        description: "Which CLI harness to use for spawning agents. 'claude' uses Claude Code CLI, 'codex' uses Codex CLI, 'agy' uses Antigravity. If not set, supervisors default to 'codex' (or the harness of a configured supervisor model) and workers to the stock floor 'codex' (see llm.worker.harness); unknown roles default to 'claude'.",
         value_type: ConfigType::String,
         default: "(default)",
         constraint: Constraint::OneOf(vec![

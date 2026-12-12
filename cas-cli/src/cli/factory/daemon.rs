@@ -4,7 +4,7 @@ use crate::ui::factory::{
     daemon_log_path, daemonize, fork_first_daemon, run_boot_screen_client,
 };
 use anyhow::{Result, bail};
-use cas_factory::spec_resolver::{ConfigSources, resolve_specs, resolve_supervisor_spec};
+use cas_factory::spec_resolver::{ConfigSources, resolve_specs};
 use std::time::Duration;
 
 #[allow(clippy::too_many_arguments)]
@@ -104,29 +104,15 @@ pub(super) fn execute_daemon(
         crate::account_registry::resolve_worker_accounts(&mut resolved_worker_specs, &home)?;
     }
 
-    // Resolve supervisor spec from the cascade (cas-1948).
-    let mut resolved_supervisor_spec = {
-        // EPIC cas-8888 (cas-9a31, Phase 1) SILENT SITE — audited, same as
-        // resolved_worker_specs above.
-        let sources = ConfigSources {
-            // Every caller passes `--supervisor-cli` (the launching factory,
-            // Commander or the bridge), so it is always a chosen harness.
-            cli_flag: Some(supervisor_cli),
-            model_flag: llm.model_for_role("supervisor").map(String::from),
-            effort_flag: llm
-                .reasoning_effort_for_role("supervisor")
-                .and_then(|s| s.parse().ok()),
-            config_dir_flag: None,
-            worker_spec_jsons: vec![],
-            supervisor_spec_json,
-            user_config: None, // auto-resolve from home dir
-            project_config: Some(cas_root.join("config.toml")),
-        };
-        let mut spec = resolve_supervisor_spec(sources.clone())
-            .map_err(|e| anyhow::anyhow!("Failed to resolve supervisor spec: {e}"))?;
-        super::normalize_supervisor_spec(&mut spec, &sources)?;
-        spec
-    };
+    // Resolve supervisor spec from the cascade (cas-1948). Every caller
+    // passes `--supervisor-cli` (the launching factory, Commander or the
+    // bridge), so it is always a chosen harness.
+    let (mut resolved_supervisor_spec, _) = super::resolve_launch_supervisor_spec(
+        Some(supervisor_cli),
+        &llm,
+        supervisor_spec_json,
+        cas_root.join("config.toml"),
+    )?;
     if let Some(home) = dirs::home_dir() {
         crate::account_registry::resolve_worker_accounts(std::slice::from_mut(&mut resolved_supervisor_spec), &home)?;
     }

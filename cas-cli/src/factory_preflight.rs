@@ -2893,9 +2893,7 @@ mod tests {
         std::fs::write(project.path().join(".cas/config.toml"), "").unwrap();
         assert_eq!(
             required_harnesses(project.path()),
-            [Harness::ClaudeCode, Harness::CodexCli]
-                .into_iter()
-                .collect()
+            [Harness::CodexCli].into_iter().collect()
         );
     }
 

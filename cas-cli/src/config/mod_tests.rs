@@ -934,8 +934,8 @@ fn test_worktrees_global_sweep_debounce_secs_invalid() {
 // `cas config reset` / the TUI 'd' key / the interactive editor send — and
 // plain `set(key, "")` both failed OneOf validation instead of clearing the
 // field. These tests pin the fix: both spellings must clear `harness` back
-// to `None` without error, which restores the worker-stock-floor / literal-
-// claude split from `harness_for_role`.
+// to `None` without error, which restores the stock floors from
+// `harness_for_role`.
 
 #[test]
 fn test_llm_harness_reset_sentinel_clears_to_stock_floor() {
@@ -960,7 +960,7 @@ fn test_llm_harness_reset_sentinel_clears_to_stock_floor() {
         "reset must clear harness back to unset, not persist the literal \"(default)\" string"
     );
     assert_eq!(config.llm().harness_for_role("worker"), "codex");
-    assert_eq!(config.llm().harness_for_role("supervisor"), "claude");
+    assert_eq!(config.llm().harness_for_role("supervisor"), "codex");
 }
 
 #[test]
@@ -974,7 +974,7 @@ fn test_llm_harness_set_empty_string_clears_to_stock_floor() {
 
     assert_eq!(config.llm().harness, None);
     assert_eq!(config.llm().harness_for_role("worker"), "codex");
-    assert_eq!(config.llm().harness_for_role("supervisor"), "claude");
+    assert_eq!(config.llm().harness_for_role("supervisor"), "codex");
 }
 
 #[test]

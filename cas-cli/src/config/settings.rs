@@ -2140,32 +2140,52 @@ impl LlmConfig {
         match (resolved, role) {
             (Some(h), _) => h,
             (None, "worker") => STOCK_WORKER_HARNESS,
-            (None, "supervisor") => cas_factory::default_supervisor_cli().backend().name(),
+            (None, "supervisor") => self
+                .chosen_supervisor_harness()
+                .unwrap_or_else(|| cas_factory::default_supervisor_cli().backend().name()),
             (None, _) => "claude",
         }
     }
 
-    /// Fill each supervisor setting this project leaves unset from the
+    /// The supervisor harness these settings select: `[llm.supervisor]
+    /// harness`, else `[llm] harness`, else the harness the supervisor model
+    /// belongs to. `None` when nothing here selects one.
+    pub fn chosen_supervisor_harness(&self) -> Option<&str> {
+        self.supervisor
+            .as_ref()
+            .and_then(|role| role.harness.as_deref())
+            .or(self.harness.as_deref())
+            .or_else(|| {
+                cas_factory::model_harness(self.model_for_role("supervisor")?)
+                    .map(|cli| cli.backend().name())
+            })
+    }
+
+    /// Fill the supervisor settings this project leaves unset from the
     /// user's `~/.cas` `[llm]`, so a project without its own choice launches
-    /// the supervisor the user chose for the machine. Only the supervisor
+    /// the supervisor the user chose for the machine. The user's model and
+    /// effort are taken only onto the user's harness. Only the supervisor
     /// role is filled; the user's worker settings never cross over.
     pub fn inherit_user_supervisor(mut self, user: &LlmConfig) -> Self {
-        let supervisor = |llm: &LlmConfig, field: fn(&LlmRoleConfig) -> &Option<String>| {
-            llm.supervisor.as_ref().and_then(|role| field(role).clone())
+        let own_harness = self.chosen_supervisor_harness();
+        let user_harness = user.chosen_supervisor_harness();
+        let same_harness = own_harness.is_none() || own_harness == user_harness;
+        let inherited = |own: Option<&str>, user: Option<&str>| {
+            own.map(str::to_string)
+                .or_else(|| user.filter(|_| same_harness).map(str::to_string))
         };
-        let harness = supervisor(&self, |role| &role.harness)
-            .or_else(|| self.harness.clone())
-            .or_else(|| supervisor(user, |role| &role.harness))
-            .or_else(|| user.harness.clone());
-        let model = supervisor(&self, |role| &role.model)
-            .or_else(|| self.model.clone())
-            .or_else(|| supervisor(user, |role| &role.model))
-            .or_else(|| user.model.clone());
-        let reasoning_effort = supervisor(&self, |role| &role.reasoning_effort)
-            .or_else(|| self.reasoning_effort.clone())
-            .or_else(|| supervisor(user, |role| &role.reasoning_effort))
-            .or_else(|| user.reasoning_effort.clone());
-        self.supervisor = Some(LlmRoleConfig { harness, model, reasoning_effort });
+        let supervisor = LlmRoleConfig {
+            harness: own_harness.or(user_harness).map(str::to_string),
+            model: inherited(
+                self.model_for_role("supervisor"),
+                user.model_for_role("supervisor"),
+            ),
+            reasoning_effort: inherited(
+                self.reasoning_effort_for_role("supervisor"),
+                user.reasoning_effort_for_role("supervisor"),
+            ),
+        };
+        self.supervisor = Some(supervisor);
         self
     }
 
@@ -2967,8 +2987,8 @@ harness = "codex"
     }
 
     /// cas-fbac guardrail: a genuinely empty `[llm]` section round-trips
-    /// (serialize -> deserialize) to worker=codex / supervisor=claude —
-    /// pinning both sides of the stock-floor split in a single test, via a
+    /// (serialize -> deserialize) to worker=codex / supervisor=codex —
+    /// pinning both stock floors in a single test, via a
     /// real serialize+deserialize cycle rather than just `LlmConfig::default()`.
     ///
     /// Also confirms the `skip_serializing_if = "Option::is_none"` attribute
@@ -2977,7 +2997,7 @@ harness = "codex"
     /// point of distinguishing "unset" from "explicitly claude"), matching
     /// the `model`/`reasoning_effort` precedent this field now mirrors.
     #[test]
-    fn harness_empty_config_roundtrips_and_resolves_worker_codex_supervisor_claude() {
+    fn harness_empty_config_roundtrips_and_resolves_worker_and_supervisor_codex() {
         let llm = LlmConfig::default();
         let serialized = toml::to_string(&llm).expect("serialize default LlmConfig");
         assert!(
@@ -3001,8 +3021,8 @@ harness = "codex"
         );
         assert_eq!(
             llm.harness_for_role("supervisor"),
-            "claude",
-            "round-tripped empty config: supervisor must stay on the literal claude default"
+            "codex",
+            "round-tripped empty config: supervisor must resolve to the supervisor lane's harness"
         );
     }
 
@@ -3011,8 +3031,8 @@ harness = "codex"
     // nothing is configured. New installs and upgraders without an
     // `[llm.worker]` block pick this up automatically; explicit config at
     // either level still wins. Supervisor MUST stay on `None` (model/effort)
-    // / literal `"claude"` (harness) so future regressions can't silently
-    // switch the supervisor lane onto the worker stock.
+    // so future regressions can't silently switch the supervisor lane onto
+    // the worker stock.
 
     /// Empty config → worker resolves to the stock harness + model + effort.
     /// The whole point of cas-05e3/cas-fbac is that brand-new installs work
@@ -3119,21 +3139,15 @@ harness = "codex"
         assert_eq!(llm.reasoning_effort_for_role("worker"), Some("low"));
     }
 
-    /// Supervisor stock-leak guard. `model_for_role("supervisor")` and
-    /// `reasoning_effort_for_role("supervisor")` MUST return None when
-    /// nothing is configured, and `harness_for_role("supervisor")` MUST stay
-    /// on the literal `"claude"` default. The stock is a worker-only concept;
-    /// a future change that accidentally applies it to supervisor would break
-    /// the supervisor's default-Opus lane (`teams.rs:402,526`) or silently
-    /// spawn the supervisor under Codex (cas-fbac).
+    /// Supervisor stock-leak guard. The worker stock model and effort are a
+    /// worker-only concept: an empty config leaves the supervisor's model and
+    /// effort unset, so the launch takes them from the supervisor lane, and
+    /// its harness is that lane's harness.
     #[test]
     fn supervisor_does_not_receive_worker_stock_default() {
         let llm = LlmConfig::default();
-        assert_eq!(
-            llm.harness_for_role("supervisor"),
-            "claude",
-            "supervisor harness must stay \"claude\" on empty config — stock is worker-only"
-        );
+        assert_eq!(llm.harness_for_role("supervisor"), "codex");
+        assert_eq!(llm.chosen_supervisor_harness(), None);
         assert_eq!(
             llm.model_for_role("supervisor"),
             None,
@@ -3144,6 +3158,64 @@ harness = "codex"
             None,
             "supervisor effort must stay None on empty config — stock is worker-only"
         );
+    }
+
+    #[test]
+    fn supervisor_model_named_without_a_harness_selects_its_harness() {
+        let llm = LlmConfig {
+            supervisor: Some(LlmRoleConfig {
+                model: Some("claude-opus-5-5".to_string()),
+                ..LlmRoleConfig::default()
+            }),
+            ..LlmConfig::default()
+        };
+        assert_eq!(llm.harness_for_role("supervisor"), "claude");
+        assert_eq!(llm.harness_for_role("worker"), STOCK_WORKER_HARNESS);
+    }
+
+    #[test]
+    fn project_inherits_only_unset_supervisor_settings_from_the_user() {
+        let role = |harness: Option<&str>, model: Option<&str>, effort: Option<&str>| {
+            Some(LlmRoleConfig {
+                harness: harness.map(str::to_string),
+                model: model.map(str::to_string),
+                reasoning_effort: effort.map(str::to_string),
+            })
+        };
+        let user = LlmConfig {
+            supervisor: role(Some("codex"), Some("gpt-6.1-sol"), Some("xhigh")),
+            worker: role(Some("claude"), Some("claude-sonnet-5-5"), Some("low")),
+            ..LlmConfig::default()
+        };
+
+        let fresh = LlmConfig::default().inherit_user_supervisor(&user);
+        assert_eq!(fresh.harness_for_role("supervisor"), "codex");
+        assert_eq!(fresh.model_for_role("supervisor"), Some("gpt-6.1-sol"));
+        assert_eq!(fresh.reasoning_effort_for_role("supervisor"), Some("xhigh"));
+        assert_eq!(fresh.harness_for_role("worker"), STOCK_WORKER_HARNESS);
+        assert_eq!(fresh.model_for_role("worker"), Some(STOCK_WORKER_MODEL));
+
+        // The project's harness wins, and the user's Codex model does not
+        // follow it onto Claude.
+        let claude = LlmConfig {
+            supervisor: role(Some("claude"), None, None),
+            ..LlmConfig::default()
+        }
+        .inherit_user_supervisor(&user);
+        assert_eq!(claude.harness_for_role("supervisor"), "claude");
+        assert_eq!(claude.model_for_role("supervisor"), None);
+        assert_eq!(claude.reasoning_effort_for_role("supervisor"), None);
+
+        // The project's model wins on the shared harness; the unset effort
+        // is still the user's.
+        let model = LlmConfig {
+            supervisor: role(None, Some("gpt-6.3-astra"), None),
+            ..LlmConfig::default()
+        }
+        .inherit_user_supervisor(&user);
+        assert_eq!(model.harness_for_role("supervisor"), "codex");
+        assert_eq!(model.model_for_role("supervisor"), Some("gpt-6.3-astra"));
+        assert_eq!(model.reasoning_effort_for_role("supervisor"), Some("xhigh"));
     }
 
     /// cas-499c (operator ruling): the tree-sitter symbol index is ON by default. It had never

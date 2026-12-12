@@ -1547,8 +1547,6 @@ mod tests {
         }
     }
 
-    /// cas-b6bb: Codex has no model-switch hook, so a terminal `/model` reached the recorded
-    /// identity only at the next SessionStart. The rows are the Dec 12 rollout's, sanitized.
     #[test]
     fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
         let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -1556,16 +1554,25 @@ mod tests {
         let account = f.temp.path().join("account").to_string_lossy().into_owned();
         let agent = &mut f.agents[0];
         agent.role = AgentRole::Supervisor;
-        // Factory Codex registrations keep their synthetic id; the rollout names the thread.
         agent.cc_session_id = Some("codex-turn-agent".into());
         for (key, value) in [("supervisor_cli", "codex"), ("supervisor_account_dir", account.as_str()),
             ("supervisor_model", "gpt-6.1-sol"), ("supervisor_effort", "high")] {
             agent.metadata.insert(key.into(), value.into());
         }
+        let now = chrono::Utc::now();
+        agent.registered_at = now - chrono::Duration::hours(1);
+        agent.last_heartbeat = now - chrono::Duration::hours(1);
+        let mut answering_earlier_registration = agent.clone();
+        answering_earlier_registration.id = "turn-agent-earlier".into();
+        answering_earlier_registration.registered_at = now - chrono::Duration::hours(2);
+        answering_earlier_registration.last_heartbeat = now;
+        f.agents.push(answering_earlier_registration);
         let store = crate::store::open_agent_store(&f.root).unwrap();
-        store.register(agent).unwrap();
+        for agent in &f.agents { store.register(agent).unwrap(); }
         let recorded = || {
-            let identity = crate::agent_model::AgentModel::from_agent(&store.get("turn-agent").unwrap());
+            let shown = crate::mcp::tools::service::factory_ops::dedupe_authoritative_agents(store.list(None).unwrap()).0;
+            assert_eq!(shown.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(), ["turn-agent-earlier"]);
+            let identity = crate::agent_model::AgentModel::from_agent(&shown[0]);
             (identity.model, identity.effort)
         };
         let wake = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", "Review the task", Some("factory-1"),
@@ -1576,19 +1583,17 @@ mod tests {
             applied("native-ledger-session", "gpt-6.1-sol", "high")]);
         f.append(&f.input("turn-1", &format!("Message from director: [cas #{wake} agent-authored 0s first]\nReview the task"), 0));
         f.append(&f.end("turn-1", "Done.", 1));
-        // The switch lands between turns; another thread's settings are not this pane's.
         f.append(&[applied("native-ledger-session", "gpt-6.3-astra", "high"), applied("another-thread", "gpt-6-luna", "low")]);
         f.scan();
         assert_eq!(recorded(), (Some("gpt-6.3-astra".into()), Some("high".into())));
-        // A restarted daemon replays the rollout from its start: only its newest settings count.
         f.state = MirrorScanState::default();
         f.scan();
         assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
-        // A retired pane's rollout is history, even when a later row lands in it.
-        let mut retired = store.get("turn-agent").unwrap();
-        retired.status = cas_types::AgentStatus::Shutdown;
-        store.update(&retired).unwrap();
-        f.agents[0] = retired;
+        for retired in &mut f.agents {
+            *retired = store.get(&retired.id).unwrap();
+            retired.status = cas_types::AgentStatus::Shutdown;
+            store.update(retired).unwrap();
+        }
         f.append(&[applied("native-ledger-session", "gpt-6-luna", "low")]);
         f.scan();
         assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));

@@ -1,0 +1,4 @@
+title: A Codex model applied from the supervisor's own terminal reaches the Commander header on every live registration of that thread, and a refused supervisor command keeps its reason in the hub audit
+tasks: [cas-b6bb]
+invariants: [HUB-J27-MODEL-PICK, HUB-J13-GOAL]
+journeys: [HUB-J27, HUB-J13]

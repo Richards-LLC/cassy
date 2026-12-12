@@ -4348,7 +4348,6 @@ fn correlate_daemon_frame(pending: &mut PendingRefs, session: &str, bytes: &[u8]
             Some(PendingRefKind::Send) => {
                 Correlation::Consumed(answer.map(|result| SendAnswer { client_ref, result, command: false }))
             }
-            // cas-b6bb: a command the daemon refuses has no receipt; keep its reason.
             Some(PendingRefKind::SupervisorCommand) => Correlation::Consumed(
                 answer.filter(Result::is_err).map(|result| SendAnswer { client_ref, result, command: true })),
             Some(PendingRefKind::History) => Correlation::Consumed(None),
@@ -4414,7 +4413,6 @@ fn record_send_answer(
         Err(error) => {
             tracing::warn!(session, client_ref, command = answer.command, %error, "Commander request refused by the daemon");
             let error: String = error.chars().take(SEND_ERROR_AUDIT_CHARS).collect();
-            // A command's rows carry JSON detail, like its receipts.
             ("failed", if answer.command { serde_json::json!({"client_ref": client_ref, "error": error}).to_string() }
                 else { format!("client_ref={client_ref} error={error}") })
         }
@@ -5680,7 +5678,6 @@ mod upstream_unavailable_tests {
         let clear: Vec<_> = rows.iter().filter(|row| row["action"] == "supervisor_command_clear").map(|row| row["outcome"].as_str().unwrap()).collect();
         assert_eq!(clear, ["denied"], "{audit}");
         assert!(rows.iter().any(|row| row["action"] == "supervisor_command_receipt" && row["outcome"] == "observed"));
-        // cas-b6bb: a pick the daemon refuses has no receipt; its reason is relayed once and kept.
         pending.insert(("command-session".into(), "cmd-refused".into()), PendingRefKind::SupervisorCommand);
         let reason = "supervisor command failed: The supervisor is busy or its empty prompt is not confirmed.";
         let refusal = serde_json::to_vec(&DaemonMessage::Error { client_ref: Some("cmd-refused".into()), message: reason.into() }).unwrap();

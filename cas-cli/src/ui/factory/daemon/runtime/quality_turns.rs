@@ -57,8 +57,6 @@ struct Cursor {
     outbox: VecDeque<(NewQualityEvent, Vec<String>)>,
     legacy_actors: Vec<String>,
     native_session: Option<String>,
-    /// Codex's newest applied model and effort for this rollout's own thread,
-    /// held until the read catches up so a replay records only the last one.
     applied_settings: Option<(String, Option<String>)>,
     retry_at: Option<Instant>,
     context_usage: Option<ContextUsage>,
@@ -866,8 +864,6 @@ impl Cursor {
                         }
                     }
                 }
-                // cas-b6bb: Codex writes this when a selection takes effect, also between
-                // turns, and has no model-switch hook. Another thread's row is not this pane's.
                 "thread_settings_applied" if payload["thread_id"].as_str().is_some_and(|id| self.native_session.as_deref() == Some(id)) => {
                     let settings = &payload["thread_settings"];
                     if let Some(model) = settings["model"].as_str() {
@@ -1102,12 +1098,19 @@ impl Cursor {
         self.caught_up = self.offset == after.len();
         self.created = after.created().ok();
         self.modified = after.modified().ok();
-        // A historical replay or a retired pane says what ran then, not what runs now.
-        if self.caught_up && self.since.is_none() && agent.is_alive()
+        if self.caught_up && self.since.is_none()
             && let Some((model, effort)) = self.applied_settings.take()
-            && (self.identity.model.as_deref(), self.identity.effort.as_deref()) != (Some(model.as_str()), effort.as_deref())
         {
-            crate::agent_model::record(root, &agent.id, Some(model.as_str()), effort.as_deref());
+            let live_registrations_of_this_thread = agents.iter().filter(|row| {
+                row.is_alive() && row.role == agent.role && row.factory_session == agent.factory_session
+                    && self.legacy_actors.contains(&row.id)
+            });
+            for row in live_registrations_of_this_thread {
+                let recorded = crate::agent_model::AgentModel::from_agent(row);
+                if (recorded.model.as_deref(), recorded.effort.as_deref()) != (Some(model.as_str()), effort.as_deref()) {
+                    crate::agent_model::record(root, &row.id, Some(model.as_str()), effort.as_deref());
+                }
+            }
         }
         Ok(())
     }

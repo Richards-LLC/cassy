@@ -500,7 +500,8 @@ fn idle_hub_and_daemon_stay_inside_idle_footprint_budgets() {
     owned.0.push(
         command(&[
             "factory", "daemon", "--session", LIVE, "--cwd", alpha.to_str().unwrap(),
-            "--workers", "0", "--no-worktrees", "--foreground", "--no-phone-home",
+            "--workers", "0", "--supervisor-cli", "claude", "--no-worktrees", "--foreground",
+            "--no-phone-home",
         ])
         .current_dir(alpha)
         .env("CAS_ROOT", alpha.join(".cas"))

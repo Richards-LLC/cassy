@@ -1253,6 +1253,10 @@ mod tests {
             "action": "set", "preview_id": before["current"]["id"], "intent": "requested",
         });
         tool(original_preview.clone(), None).await;
+        let replay_pending = tool(read.clone(), None).await;
+        tool(json!({"action": "rename", "name": "Other", "new_name": "Photo"}), None).await;
+        tool(json!({"action": "rename", "name": "Photo", "new_name": "Other"}), None).await;
+        assert_eq!(tool(read.clone(), None).await["current"], replay_pending["current"]);
         drain().await;
         let reapplied = tool(read.clone(), None).await;
         assert_eq!(reapplied["current"]["id"], current["id"]);

@@ -203,7 +203,8 @@ impl ThemeStore {
         let lock = self.autosave_lock()?;
         lock.lock_exclusive().map_err(unwritable)?;
 
-        let jobs = self.read_stored().map_err(unwritable)?.pending_saves;
+        let before = self.read_stored().map_err(unwritable)?;
+        let jobs = before.pending_saves;
         let candidates = jobs.iter().filter_map(|job| {
             job.destination_for(self, library, name)
                 .map(|destination| (job, destination))
@@ -215,7 +216,10 @@ impl ThemeStore {
             && let Ok(previous) = content.solve()
         {
             for (job, destination) in candidates {
-                if same_look(&job.theme, &previous.theme) {
+                if same_look(&job.theme, &previous.theme)
+                    && job.linked_id(&destination, &before.recent_saves)
+                        .is_none_or(|id| id == source.metadata.id.as_str())
+                {
                     job.clone().bind_existing(
                         self,
                         library,
@@ -235,9 +239,12 @@ impl ThemeStore {
                 let bound = job.existing_id.as_ref() == Some(&entry.metadata.id);
                 // Jobs added after the checkpoint cannot have staged an upload
                 // while we hold the autosave lock.
-                let new_match = !jobs.iter().any(|old| old.id == job.id)
-                    && previous.as_ref().is_some_and(|old| same_look(&job.theme, old));
-                if (bound || new_match) && let Some(destination) = job.destination_for(self, library, name) {
+                if let Some(destination) = job.destination_for(self, library, name)
+                    && (bound || (!jobs.iter().any(|old| old.id == job.id)
+                        && previous.as_ref().is_some_and(|old| same_look(&job.theme, old))
+                        && job.linked_id(&destination, &state.recent_saves)
+                            .is_none_or(|id| id == entry.metadata.id.as_str())))
+                {
                     settled.push((job.id, job.theme_id.clone(), destination));
                     return false;
                 }
@@ -318,10 +325,10 @@ impl ThemeStore {
                 return true;
             }
             look.as_ref().is_some_and(|look| same_look(&job.theme, look))
-                && (job.linked_id(destination, links) == Some(id.as_str())
-                    || job.names(job.theme.name.trim())
-                        .iter()
-                        .any(|candidate| candidate == name))
+                && job.linked_id(destination, links).map_or_else(
+                    || job.names(job.theme.name.trim()).iter().any(|candidate| candidate == name),
+                    |linked| linked == id.as_str(),
+                )
         };
         for job in &before.pending_saves {
             if let Some(destination) = job.target_in(self, library)

@@ -74,6 +74,16 @@ impl ThemeLibrary {
         Self::from_config(config, team)
     }
 
+    pub(super) fn for_shows(cas_root: Option<&Path>) -> Result<Self, Refusal> {
+        let mut library = match cas_root {
+            Some(root) => Self::for_project(root),
+            None => Self::for_user(),
+        }?;
+        library.url.path_segments_mut().expect("team library URL has path segments")
+            .pop().push("shows");
+        Ok(library)
+    }
+
     fn from_config(config: CloudConfig, team: Option<String>) -> Result<Self, Refusal> {
         let token = config
             .token
@@ -94,7 +104,11 @@ impl ThemeLibrary {
         Ok(Self { url, token })
     }
 
-    fn entry_url(&self, name: &str) -> Url {
+    pub(super) fn collection_url(&self) -> &Url {
+        &self.url
+    }
+
+    pub(super) fn entry_url(&self, name: &str) -> Url {
         let mut url = self.url.clone();
         url.path_segments_mut()
             .expect("team library URL has path segments")
@@ -113,9 +127,7 @@ impl ThemeLibrary {
         require_portable(&spec)?;
         let url = self.entry_url(&spec.name);
         let response: ThemeResponse<LibraryTheme> = decode(
-            mutation_request("PUT", url.as_str())
-                .timeout(TIMEOUT)
-                .set("Authorization", &format!("Bearer {}", self.token))
+            self.request("PUT", &url)
                 .cloud_send_json(json!({"spec": spec, "description": description.unwrap_or_default(), "machine": machine})),
         )?;
         Ok(response.theme)
@@ -134,16 +146,24 @@ impl ThemeLibrary {
     }
 
     fn read<T: DeserializeOwned>(&self, url: &Url) -> Result<T, Refusal> {
-        decode(
+        decode(self.request("GET", url).cloud_call())
+    }
+
+    pub(super) fn request(&self, method: &str, url: &Url) -> ureq::Request {
+        let request = if method == "GET" {
             ureq::get(url.as_str())
-                .timeout(TIMEOUT)
-                .set("Authorization", &format!("Bearer {}", self.token))
-                .cloud_call(),
-        )
+        } else {
+            mutation_request(method, url.as_str())
+        };
+        request.timeout(TIMEOUT).set("Authorization", &format!("Bearer {}", self.token))
     }
 }
 
 fn library_name(name: &str) -> Result<&str, Refusal> {
+    checked_name(name, "theme")
+}
+
+pub(super) fn checked_name<'a>(name: &'a str, resource: &str) -> Result<&'a str, Refusal> {
     let name = name.trim();
     if matches!(name, "." | "..")
         || !(1..=40).contains(&name.chars().count())
@@ -151,7 +171,7 @@ fn library_name(name: &str) -> Result<&str, Refusal> {
     {
         return Err(Refusal::new(
             RefusalCode::OutOfBounds,
-            "give a theme name of 1 to 40 characters on one line, other than `.` or `..`",
+            format!("give a {resource} name of 1 to 40 characters on one line, other than `.` or `..`"),
         ));
     }
     Ok(name)
@@ -203,18 +223,26 @@ fn unavailable(message: impl Into<String>) -> Refusal {
 }
 
 fn decode<T: DeserializeOwned>(result: Result<ureq::Response, ureq::Error>) -> Result<T, Refusal> {
+    decode_for(result, "theme")
+}
+
+pub(super) fn decode_for<T: DeserializeOwned>(
+    result: Result<ureq::Response, ureq::Error>,
+    resource: &str,
+) -> Result<T, Refusal> {
     let response = result.map_err(|error| match error {
-        ureq::Error::Status(400, _) => Refusal::new(RefusalCode::OutOfBounds, "Cloud rejected the theme library request; check the name, description, spec and machine label"),
+        ureq::Error::Status(400, _) => Refusal::new(RefusalCode::OutOfBounds, format!("Cloud rejected the {resource} library request; check the name, description, spec and machine label")),
         ureq::Error::Status(401, _) => unavailable(crate::cloud::auth::EXPIRED_MESSAGE),
-        ureq::Error::Status(403, _) => unavailable("this Cloud account cannot access the team's theme library (HTTP 403)"),
-        ureq::Error::Status(404, _) => Refusal::new(RefusalCode::LibraryNotFound, "Cloud could not find this entry in the team's theme library"),
-        ureq::Error::Status(413, _) => Refusal::new(RefusalCode::LibrarySpecTooLarge, "Cloud limits library theme specs to 64 KiB of JSON"),
-        ureq::Error::Status(status, _) => unavailable(format!("Cloud returned HTTP {status} for the theme library")),
-        ureq::Error::Transport(error) => unavailable(format!("could not reach the theme library: {error}")),
+        ureq::Error::Status(403, _) => unavailable(format!("this Cloud account cannot access the team's {resource} library (HTTP 403)")),
+        ureq::Error::Status(404, _) => Refusal::new(RefusalCode::LibraryNotFound, format!("Cloud could not find this entry in the team's {resource} library")),
+        ureq::Error::Status(409, _) if resource == "show" => Refusal::new(RefusalCode::LibraryNameTaken, "a saved show already uses that name"),
+        ureq::Error::Status(413, _) => Refusal::new(RefusalCode::LibrarySpecTooLarge, format!("Cloud limits library {resource} specs to 64 KiB of JSON")),
+        ureq::Error::Status(status, _) => unavailable(format!("Cloud returned HTTP {status} for the {resource} library")),
+        ureq::Error::Transport(error) => unavailable(format!("could not reach the {resource} library: {error}")),
     })?;
     response
         .into_json()
-        .map_err(|error| unavailable(format!("invalid theme library response: {error}")))
+        .map_err(|error| unavailable(format!("invalid {resource} library response: {error}")))
 }
 
 #[cfg(test)]

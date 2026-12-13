@@ -8,6 +8,10 @@
 //! newest shows with their authors beside the theme state; the hub watches it
 //! and announces each new one as `show_fired` (see `hub::watch_theme`).
 
+mod saved;
+
+pub(crate) use saved::{delete_saved, list_saved, play_saved, rename_saved, save};
+
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -291,6 +295,7 @@ pub fn duration_ms(show: &Value) -> u64 {
 pub fn vocabulary() -> Value {
     json!({
         "what": "theme action=celebrate show={...} fires a firework show in every Commander open on this machine's hub, at once: a list of shells, each one burst. The preset names and the example below are shows too.",
+        "library": "Use list_shows to see named team shows, and play_show with name to fire one. Use save_show with name, optional description, and either show or a show_seq from recent shows. Use rename_show with name and new_name, and delete_show with name. The built-in release show is always available and immutable.",
         "limits": table()["limits"],
         "timing": table()["timing"],
         "shapes": table()["shapes"],

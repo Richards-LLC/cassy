@@ -288,6 +288,7 @@ fn prepare_finish(harness: SupervisorCli, target_dir: &Path) -> std::io::Result<
 
 /// All built-in skills managed by Cassy
 pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("builtins/skills/cas-playwright-tests/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("builtins/skills/cas-playwright-tests/references/configuration.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
@@ -1211,6 +1212,7 @@ pub const BUILTIN_WORKFLOWS: &[BuiltinFile] = &[
 /// (prefix-neutral, audit D1) files plus the Codex-tailored
 /// `cas-codex-supervisor-checklist` and the `agents/openai.yaml` policies.
 pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("builtins/skills/cas-playwright-tests/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("builtins/skills/cas-playwright-tests/references/configuration.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
@@ -2136,6 +2138,7 @@ pub const GROK_BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// supervisor checklist is the Claude one (not Codex's tailored twin), since
 /// Grok's SessionStart hooks follow the Claude contract.
 pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
+    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("builtins/skills/cas-browser-audit/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("builtins/skills/cas-playwright-tests/SKILL.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("builtins/skills/cas-playwright-tests/references/configuration.md") },
     BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
@@ -8185,7 +8188,7 @@ This is the body content."#;
             assert!(!legacy_refs.join("tests.md").exists());
             assert_eq!(std::fs::read(legacy_refs.join("custom.md")).unwrap(), custom);
             assert!(project.path().join(dir).join("skills/cas-tdd/SKILL.md").is_file());
-            for name in ["cas-writing-tests", "cas-playwright-tests"] {
+            for name in ["cas-writing-tests", "cas-playwright-tests", "cas-browser-audit"] {
                 let skill_dir = project.path().join(dir).join("skills").join(name);
                 let body = std::fs::read_to_string(skill_dir.join("SKILL.md")).unwrap();
                 let frontmatter = body.strip_prefix("---\n").unwrap().split("\n---").next().unwrap();

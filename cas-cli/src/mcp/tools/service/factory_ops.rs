@@ -8725,8 +8725,9 @@ impl CasService {
         // cas-9452: merged-to-epic is not shipped. Same determination epic
         // close refuses on, printed as one token.
         let shipping = crate::mcp::tools::core::task::lifecycle::close_ops::epic_shipping(
-            &close_project_root, epic.branch.as_deref(),
+            &close_project_root, &epic,
             declared_repo_context.as_ref().map(|context| context.target_branch.as_str()),
+            None,
         ).status_token();
         report.push_str(&format!("\n{shipping}\n"));
         if let Some(gain) = crate::mcp::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {

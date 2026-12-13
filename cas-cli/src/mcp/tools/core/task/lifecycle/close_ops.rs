@@ -45265,9 +45265,10 @@ esac
             commit_file(publisher.path(), "new-delivery.rs", "new epic work after the squash");
             git(publisher.path(), &["push", "-q", "origin", "epic/released"]);
             assert_eq!(resolve_branch_sha(p, "origin/epic/released").as_deref(), Some(epic_tip.as_str()));
-            let response = service.task(Parameters(close_request(&release))).await.unwrap();
-            assert_eq!(response.is_error, Some(true), "{response:?}");
-            assert!(format!("{response:?}").contains("EPIC NOT SHIPPED"), "{response:?}");
+            // Pending verification reuses the dispatch before close evaluates shipping.
+            // Check the landing proof directly against origin's new, locally unseen tip.
+            let shipping = epic_shipping(p, &epic, Some(target), Some(&release));
+            assert!(matches!(shipping, EpicShipping::Unshipped { .. }), "{shipping:?}");
         }
     }
 

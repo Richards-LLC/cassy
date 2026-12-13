@@ -627,39 +627,119 @@ pub(crate) fn effective_epic_branch(epic: &cas_types::Task) -> Option<&str> {
     epic.effective_epic_branch()
 }
 
+/// An epic start can temporarily put its worktree branch in `task.branch`.
+/// Once cleanup removes it, use the independently recorded delivery lane.
+fn removed_epic_worktree_target<'a>(
+    cas_root: &Path,
+    repo: &Path,
+    epic: &'a cas_types::Task,
+    probe: Option<&BoundedRepoProbe>,
+) -> Option<&'a str> {
+    let worktree_id = epic.worktree_id.as_deref()?;
+    let temporary = epic.branch.as_deref()?;
+    let durable = &epic.deliverables.work_target.as_ref()?.target_branch;
+    let origin = epic.deliverables.epic_branch_origin.as_ref()?;
+    if !durable.starts_with("epic/") || origin.branch != *durable || temporary == durable {
+        return None;
+    }
+    let worktree = crate::store::open_worktree_store(cas_root).ok()?.get(worktree_id).ok()?;
+    if worktree.epic_id.as_deref() != Some(epic.id.as_str())
+        || worktree.branch != temporary
+        || worktree.status != cas_types::WorktreeStatus::Removed
+        || worktree.path.try_exists().ok()?
+    {
+        return None;
+    }
+    // Cleanup can mark a worktree removed even if its branch deletion failed.
+    let temporary_local = format!("refs/heads/{temporary}");
+    let temporary_remote = format!("refs/remotes/origin/{temporary}");
+    let durable_local = format!("refs/heads/{durable}");
+    let durable_remote = format!("refs/remotes/origin/{durable}");
+    let args = [
+        "for-each-ref", "--format=%(refname)", "--",
+        &temporary_local, &temporary_remote, &durable_local, &durable_remote,
+    ];
+    let refs = match probe {
+        Some(probe) => probe.output(repo, &args).ok()?,
+        None => git_output(repo, &args).ok()?,
+    };
+    let temporary_exists = refs.lines().any(|name| name == temporary_local || name == temporary_remote);
+    let durable_exists = refs.lines().any(|name| name == durable_local || name == durable_remote);
+    (!temporary_exists && durable_exists).then_some(durable.as_str())
+}
+
+/// Resolve the lane when the caller already verified the epic's repository.
+pub(crate) fn effective_epic_branch_in_repo<'a>(
+    cas_root: &Path,
+    repo: &Path,
+    epic: &'a cas_types::Task,
+) -> Option<&'a str> {
+    removed_epic_worktree_target(cas_root, repo, epic, None)
+        .or_else(|| effective_epic_branch(epic))
+}
+
+/// Status and close walk saved child targets directly. Repair their in-memory
+/// view of legacy inherited targets without touching explicit pins or records.
+pub(crate) fn resolve_removed_epic_worktree_targets(
+    cas_root: &Path,
+    repo: &Path,
+    epic: &cas_types::Task,
+    children: &mut [cas_types::Task],
+) -> Option<cas_types::Task> {
+    let durable = removed_epic_worktree_target(cas_root, repo, epic, None)?;
+    let selector = canonical_selector(&epic.deliverables.work_target.as_ref()?.repo_selector);
+    for child in children.iter_mut().filter(|child| !child.deliverables.work_target_pinned) {
+        if let Some(target) = child.deliverables.work_target.as_mut()
+            && epic.branch.as_ref() == Some(&target.target_branch)
+            && selector == canonical_selector(&target.repo_selector)
+        {
+            target.target_branch = durable.into();
+        }
+    }
+    let mut epic = epic.clone();
+    epic.branch = Some(durable.into());
+    Some(epic)
+}
+
 /// Normalize a persisted factory lane even for consumers that have only its
 /// portable WorkTarget (sync, receipts and repository binding). Never infer a
 /// repository or redirect an unrelated explicit pin.
-fn current_epic_work_target(cas_root: &Path, target: &WorkTarget) -> WorkTarget {
-    let Some((_, suffix)) = target.target_branch.rsplit_once("-cas-") else {
-        return target.clone();
+fn current_epic_work_target(
+    cas_root: &Path,
+    repo: &Path,
+    target: &WorkTarget,
+    probe: Option<&BoundedRepoProbe>,
+) -> String {
+    let branch = &target.target_branch;
+    let Some((prefix, suffix)) = branch.rsplit_once("cas-") else {
+        return branch.clone();
     };
-    if !target.target_branch.starts_with("epic/") || suffix.is_empty() {
-        return target.clone();
-    }
-    if !cas_root.join("cas.db").is_file() {
-        return target.clone();
+    let named_lane = prefix.starts_with("epic/") && prefix.ends_with('-');
+    if suffix.is_empty() || !cas_root.join("cas.db").is_file() {
+        return branch.clone();
     }
     let id = format!("cas-{suffix}");
     let epic = crate::store::open_task_store(cas_root)
         .ok()
         .and_then(|store| store.get(&id).ok());
     let Some(epic) = epic.filter(|epic| epic.task_type == cas_types::TaskType::Epic) else {
-        return target.clone();
+        return branch.clone();
     };
     let Some(binding) = epic.deliverables.work_target.as_ref() else {
-        return target.clone();
+        return branch.clone();
     };
     if canonical_selector(&binding.repo_selector) != canonical_selector(&target.repo_selector) {
-        return target.clone();
+        return branch.clone();
     }
-    let Some(branch) = effective_epic_branch(&epic) else {
-        return target.clone();
-    };
-    WorkTarget {
-        repo_selector: target.repo_selector.clone(),
-        target_branch: branch.to_string(),
+    if (named_lane || epic.branch.as_ref() == Some(branch))
+        && let Some(durable) = removed_epic_worktree_target(cas_root, repo, &epic, probe)
+    {
+        return durable.to_string();
     }
+    if named_lane && let Some(lane) = effective_epic_branch(&epic) {
+        return lane.to_string();
+    }
+    branch.clone()
 }
 
 /// Resolve an explicit sync ref only within this repository's task scope.
@@ -672,12 +752,13 @@ pub(crate) fn effective_epic_ref(cas_root: &Path, branch: &str) -> String {
     };
     current_epic_work_target(
         cas_root,
+        &repo,
         &WorkTarget {
             repo_selector,
             target_branch: branch.into(),
         },
+        None,
     )
-    .target_branch
 }
 
 /// Read project metadata from the task's assigned checkout, while repository
@@ -1121,8 +1202,9 @@ pub(crate) fn resolve_repo_context(
     cas_root: &Path,
     target: &WorkTarget,
 ) -> Result<RepoContext, String> {
-    let current_target = current_epic_work_target(cas_root, target);
-    let target = &current_target;
+    let resolve_branch = |repo: &Path| {
+        validate_target_branch(repo, &current_epic_work_target(cas_root, repo, target, None))
+    };
     if let Some(binding) = host_binding(&target.repo_selector)? {
         let (repo_root, git_common_dir) = validate_binding(&binding, &target.repo_selector)
             .map_err(|()| {
@@ -1135,7 +1217,7 @@ pub(crate) fn resolve_repo_context(
                     target.repo_selector
                 )
             })?;
-        let target_branch = validate_target_branch(&repo_root, &target.target_branch)?;
+        let target_branch = resolve_branch(&repo_root)?;
         return Ok(RepoContext {
             repo_selector: target.repo_selector.clone(),
             repo_root,
@@ -1152,7 +1234,7 @@ pub(crate) fn resolve_repo_context(
             canonical_selector(identity) == canonical_selector(&target.repo_selector)
         })
     {
-        let target_branch = validate_target_branch(&local.repo_root, &target.target_branch)?;
+        let target_branch = resolve_branch(&local.repo_root)?;
         return Ok(RepoContext {
             repo_selector: target.repo_selector.clone(),
             repo_root: local.repo_root.clone(),
@@ -1191,7 +1273,7 @@ pub(crate) fn resolve_repo_context(
     matches.dedup();
     match matches.as_slice() {
         [(repo_root, common_dir)] => {
-            let target_branch = validate_target_branch(repo_root, &target.target_branch)?;
+            let target_branch = resolve_branch(repo_root)?;
             Ok(RepoContext {
                 repo_selector: target.repo_selector.clone(),
                 repo_root: repo_root.clone(),
@@ -1248,8 +1330,6 @@ pub(crate) fn resolve_repo_context_from_local_root(
     cas_root: &Path,
     target: &WorkTarget,
 ) -> Result<RepoContext, String> {
-    let current_target = current_epic_work_target(cas_root, target);
-    let target = &current_target;
     let (repo_root, git_common_dir) = match git_checkout_layout(cas_root) {
         Ok(layout) => layout,
         Err(error) => {
@@ -1275,7 +1355,8 @@ pub(crate) fn resolve_repo_context_from_local_root(
         );
         return Err("explicit project root does not match work target selector".to_string());
     }
-    let target_branch = validate_target_branch(&repo_root, &target.target_branch)?;
+    let branch = current_epic_work_target(cas_root, &repo_root, target, None);
+    let target_branch = validate_target_branch(&repo_root, &branch)?;
     tracing::debug!(
         resolution = "local_checkout",
         cas_root = %cas_root.display(),
@@ -1301,22 +1382,19 @@ pub(crate) fn resolve_repo_context_bounded(
     if probe.deadline.remaining().is_zero() {
         return Err(BoundedRepoError::TimedOut);
     }
-    let current_target = current_epic_work_target(cas_root, target);
-    let target = &current_target;
+    let resolve_branch = |repo: &Path| {
+        let branch = current_epic_work_target(cas_root, repo, target, Some(probe));
+        probe.output(repo, &["check-ref-format", "--branch", &branch])
+    };
     if let Some(binding) = bounded_host_binding(&target.repo_selector)? {
         let (repo_root, git_common_dir) =
             validate_binding_bounded(&binding, &target.repo_selector, probe)?;
-        return probe
-            .output(
-                &repo_root,
-                &["check-ref-format", "--branch", &target.target_branch],
-            )
-            .map(|target_branch| RepoContext {
-                repo_selector: target.repo_selector.clone(),
-                repo_root,
-                git_common_dir,
-                target_branch,
-            });
+        return resolve_branch(&repo_root).map(|target_branch| RepoContext {
+            repo_selector: target.repo_selector.clone(),
+            repo_root,
+            git_common_dir,
+            target_branch,
+        });
     }
     let want = canonical_selector(&target.repo_selector);
     let mut matches = Vec::new();
@@ -1336,17 +1414,12 @@ pub(crate) fn resolve_repo_context_bounded(
     matches.sort();
     matches.dedup();
     match matches.as_slice() {
-        [(repo_root, common_dir)] => probe
-            .output(
-                repo_root,
-                &["check-ref-format", "--branch", &target.target_branch],
-            )
-            .map(|target_branch| RepoContext {
-                repo_selector: target.repo_selector.clone(),
-                repo_root: repo_root.clone(),
-                git_common_dir: common_dir.clone(),
-                target_branch,
-            }),
+        [(repo_root, common_dir)] => resolve_branch(repo_root).map(|target_branch| RepoContext {
+            repo_selector: target.repo_selector.clone(),
+            repo_root: repo_root.clone(),
+            git_common_dir: common_dir.clone(),
+            target_branch,
+        }),
         [] => Err(BoundedRepoError::Unavailable),
         _ => Err(BoundedRepoError::Ambiguous),
     }

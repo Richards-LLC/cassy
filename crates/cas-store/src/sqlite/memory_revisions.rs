@@ -29,6 +29,8 @@ pub const MEMORY_REVISION_SCHEMA: &[&str] = &[
         ON memory_revisions (owner_id, project_canonical_id, team_id, entry_id,
                              valid_from DESC, revision DESC)
         WHERE snapshot IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS idx_memory_revisions_visibility
+        ON memory_revisions (project_canonical_id, team_id, entry_id, revision DESC, owner_id)",
 ];
 
 /// Stable entry identity within an authenticated owner/project/team scope.
@@ -58,7 +60,8 @@ impl MemoryIdentity {
     }
 }
 
-/// Immutable server snapshot. Revisions use the protocol's decimal strings.
+/// Server snapshot, with source IDs pruned when a source is deleted.
+/// Revisions use the protocol's decimal strings.
 /// An omitted predecessor (or `"0"`) anchors an initial or adopted record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MemoryRevision {
@@ -84,11 +87,24 @@ pub struct StoredMemoryRevision {
 
 // The first four parameters are the same exact key for every operation.
 const SCOPE: &str = "(owner_id, project_canonical_id, team_id, entry_id) = (?1, ?2, ?3, ?4)";
+const VISIBILITY: &str =
+    "project_canonical_id = ?2 AND team_id = ?3 AND (?3 <> '' OR owner_id = ?1)";
+const PRUNE_DELETED_SOURCES: &str = "json_set(snapshot, '$.source_ids', (
+    SELECT json_group_array(source_id) FROM (
+        SELECT source.value AS source_id FROM json_each(snapshot, '$.source_ids') AS source
+        WHERE NOT EXISTS (
+            SELECT 1 FROM memory_revisions AS fence
+            WHERE fence.project_canonical_id = ?2 AND fence.team_id = ?3
+              AND (?3 <> '' OR fence.owner_id = ?1)
+              AND fence.entry_id = source.value AND fence.snapshot IS NULL
+        ) ORDER BY source.key
+    )
+))";
 
 impl SqliteStore {
     /// Accept a server snapshot in the supplied, already authorized scope.
-    /// Returns `false` for an exact replay. Missing predecessors, competing
-    /// successors, changed payloads at the same revision and fences conflict.
+    /// Returns `false` if the replay matches after pruning deleted sources.
+    /// Missing predecessors, competing successors, changed payloads and fences conflict.
     pub fn accept_memory_revision(
         &self,
         identity: &MemoryIdentity,
@@ -122,29 +138,41 @@ impl SqliteStore {
         with_write_retry(|| {
             let conn = lock_connection(&self.conn)?;
             let tx = ImmediateTx::new(&conn)?;
-            let head = memory_head(&tx, identity)?;
+            let head = memory_head(&tx, [owner, project, team, id])?;
             let current_revision = head.map(|(number, _)| number);
             let conflict = || StoreError::MemoryRevisionConflict { current_revision };
+            if head.is_some_and(|(_, deleted)| deleted) {
+                return Err(conflict());
+            }
+            let payload = if snapshot.source_ids.is_empty() {
+                std::borrow::Cow::Borrowed(payload.as_str())
+            } else {
+                std::borrow::Cow::Owned(tx.query_row(
+                    &format!("SELECT {PRUNE_DELETED_SOURCES} FROM (SELECT ?4 AS snapshot)"),
+                    params![owner, project, team, payload],
+                    |row| row.get::<_, String>(0),
+                )?)
+            };
 
-            if let Some((number, deleted)) = head {
-                if deleted {
-                    return Err(conflict());
-                }
-                if revision <= number {
-                    let stored: Option<String> = tx.query_row(
-                        &format!("SELECT snapshot FROM memory_revisions WHERE {SCOPE} AND revision = ?5"),
+            if current_revision.is_some_and(|number| revision <= number) {
+                let stored: Option<String> = tx
+                    .query_row(
+                        &format!(
+                            "SELECT snapshot FROM memory_revisions WHERE {SCOPE} AND revision = ?5"
+                        ),
                         params![owner, project, team, id, revision],
                         |row| row.get(0),
-                    ).optional()?;
-                    return match stored {
-                        Some(stored)
-                            if serde_json::from_str::<MemoryRevision>(&stored)? == *snapshot =>
-                        {
-                            Ok(false)
-                        }
-                        _ => Err(conflict()),
-                    };
-                }
+                    )
+                    .optional()?;
+                return match stored {
+                    Some(stored)
+                        if serde_json::from_str::<MemoryRevision>(&stored)?
+                            == serde_json::from_str::<MemoryRevision>(&payload)? =>
+                    {
+                        Ok(false)
+                    }
+                    _ => Err(conflict()),
+                };
             }
             if predecessor != current_revision {
                 return Err(conflict());
@@ -172,7 +200,7 @@ impl SqliteStore {
                 "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id,
                                                entry_id, revision, snapshot, valid_from, effective_until)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![owner, project, team, id, revision, payload, valid_from, effective_until],
+                params![owner, project, team, id, revision, payload.as_ref(), valid_from, effective_until],
             )?;
             tx.commit()?;
             Ok(true)
@@ -236,7 +264,8 @@ impl SqliteStore {
         with_write_retry(|| {
             let conn = lock_connection(&self.conn)?;
             let tx = ImmediateTx::new(&conn)?;
-            if let Some((current_revision, deleted)) = memory_head(&tx, identity)? {
+            if let Some((current_revision, deleted)) = memory_head(&tx, [owner, project, team, id])?
+            {
                 if deleted && revision == current_revision {
                     return Ok(false);
                 }
@@ -255,26 +284,40 @@ impl SqliteStore {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![owner, project, team, id, revision],
             )?;
+            // Prune every retained version that references this fence. The same
+            // filter on acceptance handles a snapshot delivered after deletion.
+            tx.execute(
+                &format!(
+                    "UPDATE memory_revisions SET snapshot = {PRUNE_DELETED_SOURCES}
+                          WHERE {VISIBILITY} AND snapshot IS NOT NULL AND EXISTS (
+                              SELECT 1 FROM json_each(snapshot, '$.source_ids') WHERE value = ?4
+                          )"
+                ),
+                params![owner, project, team, id],
+            )?;
             tx.commit()?;
             Ok(true)
         })
     }
 }
 
-fn memory_head(
-    conn: &rusqlite::Connection,
-    identity: &MemoryIdentity,
-) -> Result<Option<(i64, bool)>> {
-    Ok(conn
+fn memory_head(conn: &rusqlite::Connection, key: [&str; 4]) -> Result<Option<(i64, bool)>> {
+    let head: Option<(i64, bool, bool)> = conn
         .query_row(
             &format!(
-                "SELECT revision, snapshot IS NULL FROM memory_revisions
-                  WHERE {SCOPE} ORDER BY revision DESC LIMIT 1"
+                "SELECT revision, snapshot IS NULL, owner_id = ?1 FROM memory_revisions
+                  WHERE {VISIBILITY} AND entry_id = ?4 ORDER BY revision DESC LIMIT 1"
             ),
-            identity.key()?,
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            key,
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
-        .optional()?)
+        .optional()?;
+    match head {
+        Some((revision, _, false)) => Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(revision),
+        }),
+        _ => Ok(head.map(|(revision, deleted, _)| (revision, deleted))),
+    }
 }
 
 fn revision_number(value: &str) -> Result<i64> {

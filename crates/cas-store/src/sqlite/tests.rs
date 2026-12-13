@@ -76,21 +76,42 @@ fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
 
     let foreign = [
         MemoryIdentity {
-            owner_id: "u2".into(),
+            project_canonical_id: "other".into(),
             ..identity.clone()
         },
         MemoryIdentity {
-            project_canonical_id: "other".into(),
+            team_id: Some("t2".into()),
             ..identity.clone()
         },
         MemoryIdentity {
             team_id: None,
             ..identity.clone()
         },
+        MemoryIdentity {
+            team_id: None,
+            owner_id: "u2".into(),
+            ..identity.clone()
+        },
     ];
+    let competing_owner = MemoryIdentity {
+        owner_id: "u2".into(),
+        ..identity.clone()
+    };
     assert!(matches!(
-        store.accept_memory_revision(&foreign[0], &first),
+        store.accept_memory_revision(&competing_owner, &first),
         Err(StoreError::Parse(_))
+    ));
+    assert!(matches!(
+        store.accept_memory_revision(
+            &competing_owner,
+            &MemoryRevision {
+                author_id: "u2".into(),
+                ..first.clone()
+            }
+        ),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(2)
+        })
     ));
     for scope in &foreign {
         assert!(store.memory_revision_history(scope, 1).unwrap().is_empty());
@@ -163,21 +184,124 @@ fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
     let history = store.memory_revision_history(&identity, 2).unwrap();
     assert_eq!(history[1].effective_until, Some(backdated.valid_from));
     assert_eq!(read(second.valid_from).unwrap().snapshot, second);
+
+    let dependent = MemoryIdentity {
+        entry_id: "e2".into(),
+        ..competing_owner.clone()
+    };
+    let sourced = MemoryRevision {
+        author_id: dependent.owner_id.clone(),
+        source_ids: vec!["e1".into(), "keep-1".into(), "e1".into(), "keep-2".into()],
+        ..first.clone()
+    };
+    let sourced_replacement = MemoryRevision {
+        source_ids: sourced.source_ids.clone(),
+        author_id: sourced.author_id.clone(),
+        ..second.clone()
+    };
+    assert!(store.accept_memory_revision(&dependent, &sourced).unwrap());
+    assert!(
+        store
+            .accept_memory_revision(&dependent, &sourced_replacement)
+            .unwrap()
+    );
+    let dependents = foreign.each_ref().map(|scope| MemoryIdentity {
+        entry_id: dependent.entry_id.clone(),
+        ..(*scope).clone()
+    });
+    for scope in &dependents {
+        let snapshot = MemoryRevision {
+            author_id: scope.owner_id.clone(),
+            ..sourced.clone()
+        };
+        assert!(store.accept_memory_revision(scope, &snapshot).unwrap());
+    }
+
     assert!(matches!(
         store.delete_memory_revisions(&identity, "2"),
         Err(StoreError::MemoryRevisionConflict {
             current_revision: Some(4)
         })
     ));
+    assert!(matches!(
+        store.delete_memory_revisions(&competing_owner, "5"),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(4)
+        })
+    ));
+    assert_eq!(
+        store.memory_revision_history(&dependent, 1).unwrap()[0].snapshot,
+        sourced_replacement
+    );
     assert!(store.delete_memory_revisions(&identity, "5").unwrap());
-    for scope in foreign {
+    let bootstrap = MemoryRevision {
+        source_ids: vec!["keep-1".into(), "keep-2".into()],
+        ..sourced_replacement.clone()
+    };
+    let bootstrap_seed = MemoryRevision {
+        source_ids: bootstrap.source_ids.clone(),
+        ..sourced.clone()
+    };
+    let current = store
+        .memory_revision_at(&dependent, second.valid_from)
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.snapshot, bootstrap);
+    let history = store.memory_revision_history(&dependent, 2).unwrap();
+    assert_eq!(history[1].snapshot, bootstrap_seed);
+    assert!(!store.accept_memory_revision(&dependent, &sourced).unwrap());
+    assert!(
+        !store
+            .accept_memory_revision(&dependent, &bootstrap)
+            .unwrap()
+    );
+    let changed = MemoryRevision {
+        source_ids: vec!["keep-2".into()],
+        ..sourced_replacement
+    };
+    assert!(matches!(
+        store.accept_memory_revision(&dependent, &changed),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(2)
+        })
+    ));
+    let reversed = MemoryIdentity {
+        entry_id: "e3".into(),
+        ..dependent
+    };
+    assert!(store.accept_memory_revision(&reversed, &sourced).unwrap());
+    assert_eq!(
+        store.memory_revision_history(&reversed, 1).unwrap()[0].snapshot,
+        bootstrap_seed
+    );
+
+    for (scope, dependent) in foreign.iter().zip(&dependents) {
         assert_eq!(
-            store.memory_revision_history(&scope, 1).unwrap()[0]
+            store.memory_revision_history(scope, 1).unwrap()[0]
                 .snapshot
                 .revision,
             "7"
         );
+        assert_eq!(
+            store.memory_revision_history(dependent, 1).unwrap()[0]
+                .snapshot
+                .source_ids,
+            sourced.source_ids
+        );
     }
+    assert!(store.delete_memory_revisions(&foreign[2], "8").unwrap());
+    assert_eq!(
+        store.memory_revision_history(&dependents[2], 1).unwrap()[0]
+            .snapshot
+            .source_ids,
+        bootstrap.source_ids
+    );
+    assert_eq!(
+        store.memory_revision_history(&dependents[3], 1).unwrap()[0]
+            .snapshot
+            .source_ids,
+        sourced.source_ids
+    );
     let unchanged = store.get(&legacy.id).unwrap();
     assert_eq!(unchanged.content, legacy.content);
     assert_eq!(unchanged.access_count, 1);

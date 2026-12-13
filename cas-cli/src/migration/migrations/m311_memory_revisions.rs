@@ -9,7 +9,8 @@ pub const MIGRATION: Migration = Migration {
     description: "Store accepted memory revisions and deletion fences by scope",
     up: cas_store::MEMORY_REVISION_SCHEMA,
     detect: Some("SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'memory_revisions')
-                     AND EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_memory_revisions_effective')"),
+                     AND (SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index'
+                          AND name IN ('idx_memory_revisions_effective', 'idx_memory_revisions_visibility')) = 2"),
 };
 
 #[cfg(test)]

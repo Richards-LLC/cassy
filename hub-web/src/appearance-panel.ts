@@ -38,13 +38,8 @@ const focusKey = (control: Element | null): string | undefined =>
   (control as HTMLElement | null)?.dataset?.focus ??
   (control instanceof HTMLInputElement && control.name ? `${control.name}=${control.value}` : undefined);
 
-function librarySaveText(save: LibrarySave): string {
-  switch (save.status) {
-    case "pending": return "Team library save queued.";
-    case "saved": return `Saved to the team library as ${save.name}.`;
-    case "refused": return `Couldn’t save to the team library. ${save.message}`;
-  }
-}
+const savedThemes = (history: readonly AppliedTheme[]): string[] =>
+  history.flatMap(item => item.library_save?.status === "saved" ? [item.library_save.name] : []);
 
 /** The Appearance sheet: the one place a theme is both named and shown. Lazy, body-mounted, renders from the controller. */
 export class AppearanceSheet {
@@ -54,30 +49,34 @@ export class AppearanceSheet {
   private loading?: AbortController;
   private selection?: Selection;
   private libraryNotice?: string;
+  private readonly deletedWithWarning = new Set<string>();
   constructor(private readonly source: AppearanceSource, private readonly doc: Document = document) {}
 
   open(): void {
     const dialog = this.ensureDialog();
     this.catalog = undefined;
     this.libraryNotice = undefined;
+    this.deletedWithWarning.clear();
     this.render();
     // A repaint from another browser, or another machine, updates the open sheet in place.
-    let saves = this.savedThemes();
+    let { history } = this.source.snapshot();
     this.release?.();
     this.release = this.source.onChange(() => {
-      if (!dialog.open || this.selection?.edit) return;
-      const current = this.savedThemes();
-      const catalogChanged = current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
-      saves = current;
-      if (this.source.snapshot().hubs && (catalogChanged || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
+      if (!dialog.open) return;
+      const snapshot = this.source.snapshot();
+      const previous = history;
+      history = snapshot.history;
+      if (this.selection?.edit) return;
+      const saves = savedThemes(previous), current = savedThemes(history);
+      // A directly applied theme has a library link without an autosave label.
+      const unlinked = history.some(item => !item.library_id && previous.some(old =>
+        old.library_id && old.id === item.id && old.set_at === item.set_at));
+      const catalogChanged = unlinked || current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
+      if (snapshot.hubs && (catalogChanged || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
       else this.render();
     });
     openModal(dialog, { fallbackOpener: "#command-palette-toggle" });
     if (this.source.snapshot().hubs) void this.loadLibrary();
-  }
-
-  private savedThemes(): string[] {
-    return this.source.snapshot().history.flatMap(item => item.library_save?.status === "saved" ? [item.library_save.name] : []);
   }
 
   private ensureDialog(): HTMLDialogElement {
@@ -201,6 +200,7 @@ export class AppearanceSheet {
       const themes = catalog.themes.flatMap(entry =>
         entry.name !== name ? [entry] : updated.name ? [{ ...entry, name: updated.name }] : []);
       this.catalog = { ...catalog, themes };
+      if (request.action === "delete" && updated.warning) this.deletedWithWarning.add(name);
       this.libraryNotice = updated.warning ?? (updated.name ? `Renamed to ${updated.name}.` : `Deleted ${name} from the team library.`);
       this.backToLibrary(selection);
       if (!updated.name || !this.focus(`swatch-${updated.name}`)) this.focus("library-notice");
@@ -282,6 +282,14 @@ export class AppearanceSheet {
       </form>`;
   }
 
+  private librarySaveText(save?: LibrarySave): string | undefined {
+    switch (save?.status) {
+      case "pending": return "Team library save queued.";
+      case "saved": return this.deletedWithWarning.has(save.name) ? undefined : `Saved to the team library as ${save.name}.`;
+      case "refused": return `Couldn’t save to the team library. ${save.message}`;
+    }
+  }
+
   /** Rebuild in place and put focus back on the same control. */
   private render(): void {
     const dialog = this.dialog!;
@@ -291,11 +299,13 @@ export class AppearanceSheet {
     const schemeChoice = schemePreference(), colour = customActive() ? undefined : colourwayPreference();
     const reachable = snapshot.hubs > 0;
     const reason = !reachable ? "No machine is reachable." : !snapshot.canRevert ? "Nothing to go back to." : "";
+    const saved = this.librarySaveText(snapshot.look?.library_save);
     const entry = (item: AppliedTheme): SafeHtml => {
       const now = snapshot.look?.id === item.id;
+      const saved = this.librarySaveText(item.library_save);
       return html`<li class="appearance-entry" data-testid="appearance-entry"${now ? html` aria-current="true"` : ""}>
         ${chips(chipColours(item.choice, scheme))}
-        <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span>${!now && item.library_save ? html`<span class="appearance-reason">${librarySaveText(item.library_save)}</span>` : ""}</span>
+        <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span>${!now && saved ? html`<span class="appearance-reason">${saved}</span>` : ""}</span>
         ${now ? html`<span class="appearance-now">Now</span>` : html`<button type="button" data-act="apply" data-id="${item.id}" data-focus="apply-${item.id}" aria-label="Apply ${choiceName(item.choice)}">Apply</button>`}
       </li>`;
     };
@@ -305,7 +315,7 @@ export class AppearanceSheet {
         <p data-testid="appearance-verdict">Theme: ${themeVerdict(snapshot.look)}</p>
         <button type="button" data-act="revert" data-focus="revert" ${reason ? html`disabled aria-describedby="appearance-revert-reason"` : ""}>Revert</button>
         ${reason ? html`<span id="appearance-revert-reason" class="appearance-reason">${reason}</span>` : ""}
-        ${snapshot.look?.library_save ? html`<p class="appearance-reason">${librarySaveText(snapshot.look.library_save)}</p>` : ""}
+        ${saved ? html`<p class="appearance-reason">${saved}</p>` : ""}
       </div>
       ${reachable ? "" : html`<p class="appearance-local" role="status">Choices apply on this device only.</p>`}
       ${this.libraryMarkup(scheme, reachable)}

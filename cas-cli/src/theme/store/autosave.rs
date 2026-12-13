@@ -9,7 +9,7 @@ use crate::theme::{
         LibrarySpec, LibraryTheme, SaveCandidate, ThemeImage, ThemeLibrary, library_name,
         portable_spec, require_scene_size, user_team,
     },
-    ops::{LibraryRename, Themes},
+    ops::{LibraryDelete, LibraryRename, Themes},
 };
 use uuid::Uuid;
 
@@ -34,6 +34,13 @@ struct Destination {
     team: String,
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct SavedLink {
+    theme_id: String,
+    destination: Destination,
+    library_id: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct SaveJob {
     id: Uuid,
@@ -44,11 +51,23 @@ pub(super) struct SaveJob {
     staging_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     existing_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prior_id: Option<String>,
 }
 
 impl ThemeStore {
     pub(super) fn queue_save(&self, state: &mut StoredState, entry: &mut AppliedTheme) {
-        self.enqueue(&mut state.pending_saves, entry, || {
+        // Older state kept the Cloud ID only on the applied entry. Capture it
+        // before reapply replaces history, and verify it in the target library.
+        let prior_id = state
+            .theme
+            .history
+            .iter()
+            .find(|old| {
+                old.id == entry.id && matches!(old.library_save, Some(SaveStatus::Saved { .. }))
+            })
+            .and_then(|old| old.library_id.clone());
+        self.enqueue(&mut state.pending_saves, entry, prior_id, || {
             SaveJob::config(self, self.project.as_deref())
                 .ok()
                 .and_then(|(_, target)| target)
@@ -59,6 +78,7 @@ impl ThemeStore {
         &self,
         pending: &mut Vec<SaveJob>,
         entry: &mut AppliedTheme,
+        prior_id: Option<String>,
         destination: impl FnOnce() -> Option<Destination>,
     ) {
         let ThemeChoice::Custom(theme) = &entry.choice else {
@@ -76,6 +96,7 @@ impl ThemeStore {
             destination: destination(),
             staging_id: None,
             existing_id: None,
+            prior_id,
         };
         let id = if let Some(queued) = pending.iter().find(|queued| {
             queued.theme == job.theme
@@ -119,7 +140,7 @@ impl ThemeStore {
                         )
                     })?;
                 if entry.library_id.is_none() && !queued.contains(id) {
-                    self.enqueue(&mut state.pending_saves, entry, || {
+                    self.enqueue(&mut state.pending_saves, entry, None, || {
                         Some(destination.clone())
                     });
                     if let Some(current) = state
@@ -159,8 +180,8 @@ impl ThemeStore {
             .collect())
     }
 
-    /// Cloud renames and autosaves share this lock. Local applies only take the
-    /// state lock, so they can add jobs while Cloud requests are in flight.
+    /// Cloud library edits and autosaves share this lock. Local applies take
+    /// only the state lock and can queue jobs while Cloud requests are in flight.
     fn autosave_lock(&self) -> Result<std::fs::File, Refusal> {
         std::fs::create_dir_all(&self.dir).map_err(unwritable)?;
         std::fs::OpenOptions::new()
@@ -182,7 +203,8 @@ impl ThemeStore {
         let lock = self.autosave_lock()?;
         lock.lock_exclusive().map_err(unwritable)?;
 
-        let jobs = self.read_stored().map_err(unwritable)?.pending_saves;
+        let before = self.read_stored().map_err(unwritable)?;
+        let jobs = before.pending_saves;
         let candidates = jobs.iter().filter_map(|job| {
             job.destination_for(self, library, name)
                 .map(|destination| (job, destination))
@@ -194,8 +216,11 @@ impl ThemeStore {
             && let Ok(previous) = content.solve()
         {
             for (job, destination) in candidates {
-                if same_look(&job.theme, &previous.theme) {
-                    job.clone().bind_before_rename(
+                if same_look(&job.theme, &previous.theme)
+                    && job.linked_id(&destination, &before.recent_saves)
+                        .is_none_or(|id| id == source.metadata.id.as_str())
+                {
+                    job.clone().bind_existing(
                         self,
                         library,
                         destination,
@@ -214,19 +239,26 @@ impl ThemeStore {
                 let bound = job.existing_id.as_ref() == Some(&entry.metadata.id);
                 // Jobs added after the checkpoint cannot have staged an upload
                 // while we hold the autosave lock.
-                let new_match = !jobs.iter().any(|old| old.id == job.id)
-                    && previous.as_ref().is_some_and(|old| same_look(&job.theme, old));
-                let matches = (bound || new_match) && job.destination_for(self, library, name).is_some();
-                if matches {
-                    settled.push(job.id);
+                if let Some(destination) = job.destination_for(self, library, name)
+                    && (bound || (!jobs.iter().any(|old| old.id == job.id)
+                        && previous.as_ref().is_some_and(|old| same_look(&job.theme, old))
+                        && job.linked_id(&destination, &state.recent_saves)
+                            .is_none_or(|id| id == entry.metadata.id.as_str())))
+                {
+                    settled.push((job.id, job.theme_id.clone(), destination));
+                    return false;
                 }
-                !matches
+                true
             });
 
             let mut changed = !settled.is_empty();
+            for (_, theme_id, destination) in &settled {
+                self.remember_save(state, theme_id, destination, &entry.metadata.id);
+            }
             for applied in state.theme.history.iter_mut().chain(&mut state.theme.current) {
                 let ThemeChoice::Custom(theme) = &mut applied.choice else { continue };
-                let saved = matches!(applied.library_save, Some(SaveStatus::Pending { job }) if settled.contains(&job));
+                let saved = matches!(applied.library_save, Some(SaveStatus::Pending { job })
+                    if settled.iter().any(|(id, ..)| *id == job));
                 let matches = match (&applied.library_id, &applied.library_save) {
                     (Some(id), _) => id == &entry.metadata.id,
                     (None, Some(SaveStatus::Pending { .. })) => saved,
@@ -261,6 +293,99 @@ impl ThemeStore {
         })
     }
 
+    pub(in crate::theme) fn delete_library(
+        &self,
+        library: &ThemeLibrary,
+        name: &str,
+    ) -> Result<LibraryDelete, Refusal> {
+        let name = library_name(name)?;
+        let lock = self.autosave_lock()?;
+        lock.lock_exclusive().map_err(unwritable)?;
+
+        let source = library.inspect_save(name)?;
+        let Some(source) = source else {
+            library.delete(name)?;
+            return Ok(LibraryDelete {
+                deleted: true,
+                state: None,
+                warning: None,
+            });
+        };
+        let id = &source.metadata.id;
+        let look = serde_json::from_value::<LibrarySpec>(source.content)
+            .ok()
+            .and_then(|spec| spec.solve().ok())
+            .map(|solved| solved.theme);
+        let before = self.read_stored().map_err(unwritable)?;
+        let matches_source = |job: &SaveJob, destination: &Destination, links: &[SavedLink]| {
+            if let Some(bound) = &job.existing_id {
+                return bound == id;
+            }
+            if job.staging_id.as_ref() == Some(id) {
+                return true;
+            }
+            look.as_ref().is_some_and(|look| same_look(&job.theme, look))
+                && job.linked_id(destination, links).map_or_else(
+                    || job.names(job.theme.name.trim()).iter().any(|candidate| candidate == name),
+                    |linked| linked == id.as_str(),
+                )
+        };
+        for job in &before.pending_saves {
+            if let Some(destination) = job.target_in(self, library)
+                && matches_source(job, &destination, &before.recent_saves)
+            {
+                job.clone().bind_existing(self, library, destination, id)?;
+            }
+        }
+
+        library.delete(name)?;
+        let result = self.update_stored(true, |state| {
+            let mut cancelled = Vec::new();
+            state.pending_saves.retain(|job| {
+                let matches = job.target_in(self, library).is_some_and(|destination| {
+                    let matches = matches_source(job, &destination, &state.recent_saves);
+                    // If cleanup found that an older job had already published
+                    // a different row, let it finish by its own ID.
+                    matches && (job.staging_id.is_none()
+                        || job.staging_id.as_ref() == Some(id)
+                        || job.existing_id.as_ref() == Some(id))
+                });
+                if matches {
+                    cancelled.push(job.id);
+                }
+                !matches
+            });
+            let links = state.recent_saves.len();
+            state.recent_saves.retain(|link| {
+                &link.library_id != id
+                    || !library.matches_destination(&link.destination.endpoint, &link.destination.team)
+            });
+            let mut changed = !cancelled.is_empty() || state.recent_saves.len() != links;
+            for entry in state.theme.history.iter_mut().chain(&mut state.theme.current) {
+                if entry.library_id.as_ref() == Some(id)
+                    || matches!(entry.library_save, Some(SaveStatus::Pending { job }) if cancelled.contains(&job))
+                {
+                    entry.library_id = None;
+                    entry.library_save = None;
+                    changed = true;
+                }
+            }
+            Ok(changed)
+        });
+        let (state, warning) = match result {
+            Ok((state, changed)) => (changed.then_some(state), None),
+            Err(error) => (None, Some(format!(
+                "The team theme was deleted, but this machine could not update its theme history. {}",
+                error.message
+            ))),
+        };
+        Ok(LibraryDelete {
+            deleted: true,
+            state,
+            warning,
+        })
+    }
+
     pub(crate) fn retry_library_saves(&self) -> Result<(), Refusal> {
         if self
             .read_stored()
@@ -281,8 +406,8 @@ impl ThemeStore {
 
         for mut job in self.read_stored().map_err(unwritable)?.pending_saves {
             let result = job.save(self);
-            let (status, library_id) = match result {
-                Ok(entry) => (SaveStatus::Saved { name: entry.name }, Some(entry.id)),
+            let (status, library_id, linked) = match result {
+                Ok((entry, linked)) => (SaveStatus::Saved { name: entry.name }, Some(entry.id), linked),
                 Err(error)
                     if matches!(
                         error.code,
@@ -297,11 +422,15 @@ impl ThemeStore {
                         message: error.message,
                     },
                     None,
+                    false,
                 ),
             };
 
             self.update_stored(true, |state| {
                 state.pending_saves.retain(|queued| queued.id != job.id);
+                if let (Some(id), Some(destination)) = (&library_id, &job.destination) {
+                    self.remember_save(state, &job.theme_id, destination, id);
+                }
                 for entry in state
                     .theme
                     .history
@@ -313,6 +442,12 @@ impl ThemeStore {
                     {
                         entry.library_save = Some(status.clone());
                         entry.library_id = library_id.clone();
+                        if linked
+                            && let (SaveStatus::Saved { name }, ThemeChoice::Custom(theme)) =
+                                (&status, &mut entry.choice)
+                        {
+                            theme.name.clone_from(name);
+                        }
                     }
                     if let (Some(id), SaveStatus::Saved { name }, ThemeChoice::Custom(theme)) =
                         (&job.existing_id, &status, &mut entry.choice)
@@ -328,6 +463,28 @@ impl ThemeStore {
             })?;
         }
         Ok(())
+    }
+
+    fn remember_save(
+        &self,
+        state: &mut StoredState,
+        theme_id: &str,
+        destination: &Destination,
+        id: &str,
+    ) {
+        let previews = self.dir.join("previews");
+        let cached = |id: &str| previews.join(id).join("report.json").is_file();
+        state.recent_saves.retain(|link| {
+            cached(&link.theme_id)
+                && (link.theme_id != theme_id || link.destination != *destination)
+        });
+        if cached(theme_id) {
+            state.recent_saves.push(SavedLink {
+                theme_id: theme_id.to_owned(),
+                destination: destination.clone(),
+                library_id: id.to_owned(),
+            });
+        }
     }
 
     fn checkpoint_save(&self, job: &SaveJob) -> Result<(), Refusal> {
@@ -367,13 +524,17 @@ impl SaveJob {
         if self.theme.name.trim() != name {
             return None;
         }
+        self.target_in(store, library)
+    }
+
+    fn target_in(&self, store: &ThemeStore, library: &ThemeLibrary) -> Option<Destination> {
         self.destination
             .clone()
             .or_else(|| Self::config(store, self.project.as_deref()).ok()?.1)
             .filter(|target| library.matches_destination(&target.endpoint, &target.team))
     }
 
-    fn bind_before_rename(
+    fn bind_existing(
         mut self,
         store: &ThemeStore,
         library: &ThemeLibrary,
@@ -413,8 +574,7 @@ impl SaveJob {
             }
             None => {}
         }
-        // The existing row satisfies this save whether or not PATCH returns a
-        // response. Resume by ID if the process stops before the local rename.
+        // Resume by ID if the Cloud edit commits but its response is lost.
         self.destination = Some(destination);
         self.existing_id = Some(id.to_owned());
         store.checkpoint_save(&self)?;
@@ -470,11 +630,22 @@ impl SaveJob {
         ThemeLibrary::from_config(config, Some(destination.team))
     }
 
-    fn save(&mut self, store: &ThemeStore) -> Result<LibraryTheme, Refusal> {
+    fn linked_id<'a>(
+        &'a self,
+        destination: &Destination,
+        links: &'a [SavedLink],
+    ) -> Option<&'a str> {
+        links.iter()
+            .find(|link| link.theme_id == self.theme_id && link.destination == *destination)
+            .map(|link| link.library_id.as_str())
+            .or(self.prior_id.as_deref())
+    }
+
+    fn save(&mut self, store: &ThemeStore) -> Result<(LibraryTheme, bool), Refusal> {
         if let Some(id) = self.existing_id.clone() {
             let library = self.library(store)?;
             self.remove_stage(&library, &self.stage_name())?;
-            return Self::published_row(&library, &id);
+            return Self::published_row(&library, &id).map(|entry| (entry, true));
         }
         let hub = store.dir.parent().expect("theme directory has a hub root");
         let mut spec = Themes::new(hub).spec_for_save(&self.theme_id, self.theme.clone())?;
@@ -489,6 +660,18 @@ impl SaveJob {
 
         let library = self.library(store)?;
         let stage = self.stage_name();
+        if self.staging_id.is_none() {
+            let state = store.read_stored().map_err(unwritable)?;
+            let destination = self.destination.as_ref().expect("library resolved a destination");
+            if let Some(id) = self.linked_id(destination, &state.recent_saves)
+                && let Some(entry) = library.list_for_save()?.into_iter().find(|entry| entry.id == id)
+                && let Some(candidate) = library.inspect_save(&entry.name)?
+                && candidate.metadata.id == id
+                && self.matches(&candidate, image.as_ref())
+            {
+                return Ok((candidate.metadata, true));
+            }
+        }
         let result = self.publish(store, &library, &stage, &spec, image.as_ref());
         // Refusals after staging may leave a row if Cloud now denies cleanup.
         if let Err(refusal) = &result
@@ -499,7 +682,7 @@ impl SaveJob {
         {
             tracing::warn!(%stage, %error, "could not remove the theme autosave staging entry");
         }
-        result
+        result.map(|entry| (entry, false))
     }
 
     fn publish(

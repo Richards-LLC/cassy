@@ -164,7 +164,11 @@ pub(super) async fn library_choice<R: SessionReadModel>(
                 let announcement = renamed.state.as_ref().map(|theme| (theme.revision, theme.set_at));
                 Ok((json!(renamed), announcement))
             }
-            LibraryChoice::Delete { name } => Ok((library.delete(&name)?, None)),
+            LibraryChoice::Delete { name } => {
+                let deleted = themes.delete_library(&library, &name)?;
+                let announcement = deleted.state.as_ref().map(|theme| (theme.revision, theme.set_at));
+                Ok((json!(deleted), announcement))
+            }
         }
     }).await;
     let response = match result {

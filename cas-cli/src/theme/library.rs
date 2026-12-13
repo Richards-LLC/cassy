@@ -349,21 +349,21 @@ impl ThemeLibrary {
         Ok(response.theme)
     }
 
-    pub(crate) fn delete(&self, name: &str) -> Result<serde_json::Value, Refusal> {
+    pub(super) fn delete(&self, name: &str) -> Result<(), Refusal> {
         self.delete_entry(name, false)
     }
 
     pub(super) fn delete_save_stage(&self, name: &str) -> Result<(), Refusal> {
-        self.delete_entry(name, true).map(|_| ())
+        self.delete_entry(name, true)
     }
 
-    fn delete_entry(&self, name: &str, autosave: bool) -> Result<serde_json::Value, Refusal> {
+    fn delete_entry(&self, name: &str, autosave: bool) -> Result<(), Refusal> {
         let response = self.request("DELETE", &self.entry_url(library_name(name)?)).cloud_call();
         let result: serde_json::Value = if autosave { decode_autosave(response) } else { decode(response) }?;
         if result["deleted"] != true {
             return Err(unavailable("Cloud did not confirm deletion of the saved theme"));
         }
-        Ok(result)
+        Ok(())
     }
 
     fn upload_image(&self, image: &ThemeImage, autosave: bool) -> Result<String, Refusal> {
@@ -1249,10 +1249,24 @@ mod tests {
         assert_eq!(replayed["current"], current);
         assert_eq!(replayed["history"][1]["library_save"]["code"], "out_of_bounds");
 
-        assert_eq!(tool(json!({"action": "delete", "name": "Other"}), None).await, json!({"deleted": true}));
-        tool(json!({"action": "delete", "name": "Other"}), Some("library_not_found")).await;
+        let original_preview = json!({
+            "action": "set", "preview_id": before["current"]["id"], "intent": "requested",
+        });
+        tool(original_preview.clone(), None).await;
+        let replay_pending = tool(read.clone(), None).await;
+        tool(json!({"action": "rename", "name": "Other", "new_name": "Photo"}), None).await;
+        tool(json!({"action": "rename", "name": "Photo", "new_name": "Other"}), None).await;
+        assert_eq!(tool(read.clone(), None).await["current"], replay_pending["current"]);
+        drain().await;
+        let reapplied = tool(read.clone(), None).await;
+        assert_eq!(reapplied["current"]["id"], current["id"]);
+        assert_eq!(reapplied["current"]["choice"], current["choice"]);
+        assert_eq!(reapplied["current"]["library_id"], "theme-photo");
+        assert_eq!(reapplied["current"]["library_save"], current["library_save"]);
+        assert_eq!(tool(list.clone(), None).await["themes"], json!([metadata, catalog["themes"][0]]));
+
+        tool(json!({"action": "delete", "name": "Missing"}), Some("library_not_found")).await;
         tool(json!({"action": "delete", "name": "Offline"}), Some("library_unavailable")).await;
-        assert_eq!(tool(list.clone(), None).await["themes"], json!([metadata]));
 
         // Simulate Cloud committing the rename without the local caller seeing
         // its response. The queued apply can still resume by the original ID.
@@ -1265,12 +1279,29 @@ mod tests {
         tool(json!({"action": "rename", "name": new_name, "new_name": LOST_RENAME}), Some("library_unavailable")).await;
         drain().await;
         metadata["name"] = json!(LOST_RENAME);
-        assert_eq!(tool(list, None).await["themes"], json!([metadata]));
-        let recovered = tool(read, None).await;
+        assert_eq!(tool(list.clone(), None).await["themes"], json!([metadata, catalog["themes"][0]]));
+        let recovered = tool(read.clone(), None).await;
         assert_eq!(recovered["current"]["library_id"], "theme-photo");
         assert_eq!(recovered["current"]["choice"]["custom"]["name"], LOST_RENAME);
         assert_eq!(recovered["history"][0]["name"], LOST_RENAME);
         assert_eq!(recovered["history"][0]["library_save"], json!({"status": "saved", "name": LOST_RENAME}));
+
+        // Delete while another apply of the original preview is queued. The
+        // worker must not recreate the deleted row when it next drains.
+        tool(original_preview, None).await;
+        let queued = tool(read.clone(), None).await;
+        assert_eq!(queued["current"]["library_save"]["status"], "pending");
+        assert_eq!(tool(json!({"action": "delete", "name": LOST_RENAME}), None).await, json!({"deleted": true}));
+        drain().await;
+        let deleted = tool(read, None).await;
+        assert_eq!(deleted["current"]["choice"], queued["current"]["choice"]);
+        assert_eq!(deleted["current"]["set_at"], queued["current"]["set_at"]);
+        assert!(deleted["current"].get("library_id").is_none());
+        assert!(deleted["current"].get("library_save").is_none());
+        assert!(deleted["history"][0].get("library_save").is_none());
+        assert_eq!(deleted["history"][1]["name"], LOST_RENAME);
+        assert!(deleted["history"][1].get("library_save").is_none());
+        assert_eq!(tool(list, None).await["themes"], json!([catalog["themes"][0]]));
 
         tokio::task::spawn_blocking(move || {
             let ThemeChoice::Custom(mut photo) = store.read().unwrap().current.unwrap().choice else {

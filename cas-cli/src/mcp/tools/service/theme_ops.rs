@@ -211,7 +211,9 @@ impl CasService {
                 Refusal::new(RefusalCode::OutOfBounds, "give the library theme's name")
             })?;
             if req.action == "delete" {
-                return ThemeLibrary::for_project(&root)?.delete(name);
+                let mut deleted = Themes::for_user()?.delete_library(&ThemeLibrary::for_project(&root)?, name)?;
+                deleted.state = None;
+                return Ok(json!(deleted));
             }
             let new_name = req.new_name.as_deref().ok_or_else(|| {
                 Refusal::new(RefusalCode::OutOfBounds, "rename needs a new_name")

@@ -123,6 +123,15 @@ pub(crate) struct LibraryRename {
     pub warning: Option<String>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct LibraryDelete {
+    pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<ThemeState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
 impl Themes {
     pub fn new(hub_root: &Path) -> Self {
         Self { store: ThemeStore::new(hub_root), hub_root: hub_root.to_owned() }
@@ -375,6 +384,10 @@ impl Themes {
 
     pub(crate) fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
         self.store.rename_library(library, name, new_name)
+    }
+
+    pub(crate) fn delete_library(&self, library: &ThemeLibrary, name: &str) -> Result<LibraryDelete, Refusal> {
+        self.store.delete_library(library, name)
     }
 
     /// Applies a preview the caller has seen, a history entry or a colourway.

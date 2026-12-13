@@ -168,6 +168,10 @@ impl Store for SyncingEntryStore {
         self.inner.get_archived(id)
     }
 
+    fn record_recall_access(&self, id: &str, promote: bool) -> Result<()> {
+        self.inner.record_recall_access(id, promote)
+    }
+
     fn update(&self, entry: &Entry) -> Result<()> {
         let access_metadata_only = self
             .inner

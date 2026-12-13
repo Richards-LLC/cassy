@@ -20,6 +20,13 @@ fn seed_projection_documents(cas_root: &std::path::Path) {
     )).unwrap();
     let index_dir = cas::hybrid_search::tantivy_index_dir(cas_root);
     drop(cas::hybrid_search::SearchIndex::open(&index_dir).unwrap());
+    SqliteStore::open(cas_root)
+        .unwrap()
+        .add(&Entry::new(
+            "entry-e626".into(),
+            "projectionentrye626".into(),
+        ))
+        .unwrap();
 
     let index = tantivy::Index::open_in_dir(index_dir).unwrap();
     let schema = index.schema();
@@ -471,40 +478,253 @@ async fn artifact_fixture_content_is_searchable_after_backfill() {
 }
 
 #[tokio::test]
-async fn cas_4caa_expired_memory_is_excluded_from_search_recall() {
+async fn applicable_memories_fill_the_limit_while_historical_reads_stay_explicit() {
     let mut test_env = TestEnvGuard::temp_home();
-    let (_temp, service) = setup_cas(&mut test_env);
-    let request = RememberRequest {
-        scope: "project".to_string(),
-        content: "expired search recall marker cas4caa".to_string(),
-        entry_type: "learning".to_string(),
-        tags: None,
-        title: None,
-        importance: 0.5,
-        valid_from: None,
-        valid_until: Some((chrono::Utc::now() - chrono::Duration::seconds(1)).to_rfc3339()),
-        team_id: None,
-        bypass_overlap: None,
-        mode: None,
-        expected_updated_at: None,
-        personal: None,
+    let (temp, core) = setup_cas(&mut test_env);
+    let root = temp.path().join(".cas");
+    let store = SqliteStore::open(&root).unwrap();
+    let now = chrono::Utc::now();
+    let past = now - chrono::Duration::days(1);
+    let mut entries = Vec::new();
+    for i in 0..12 {
+        let mut entry = Entry::new(
+            format!("ineligible-{i}"),
+            "quasar lexicon quasar lexicon".into(),
+        );
+        entry.created = now - chrono::Duration::days(2);
+        match i {
+            0..=5 => entry.valid_from = Some(now + chrono::Duration::days(1)),
+            _ => {
+                entry.valid_until = Some(now - chrono::Duration::hours(1));
+                entry.tags.push("superseded-by:applicable".into());
+            }
+        }
+        store.add(&entry).unwrap();
+        entries.push(entry);
+    }
+    let mut applicable = Entry::new("applicable".into(), "Quasar preview".into());
+    applicable.created = now - chrono::Duration::minutes(59);
+    applicable.valid_from = Some(applicable.created);
+    store.add(&applicable).unwrap();
+    entries.push(applicable.clone());
+    let index =
+        cas::hybrid_search::SearchIndex::open(&cas::hybrid_search::tantivy_index_dir(&root))
+            .unwrap();
+    index.index_entries_batch(&entries).unwrap();
+    let service = CasService::new(core, None);
+    let request = serde_json::json!({
+        "action": "search", "query": "quasar lexicon", "doc_type": "entry", "limit": 1,
+        "provenance_version": 1
+    });
+    let read = |request| {
+        let service = &service;
+        async move {
+            let result = service
+                .search(Parameters(serde_json::from_value(request).unwrap()))
+                .await
+                .unwrap();
+            serde_json::from_str::<serde_json::Value>(&extract_text(result)).unwrap()
+        }
     };
-    service
-        .cas_remember(Parameters(request))
-        .await
-        .expect("remember should succeed");
+    let current = read(request.clone()).await;
+    assert_eq!(current["hits"][0]["id"], applicable.id);
+    assert_eq!(current["hits"].as_array().unwrap().len(), 1);
+    let mut historical = request;
+    historical["as_of"] = serde_json::json!(past.to_rfc3339());
+    let history = read(historical).await;
+    let old_id = history["hits"][0]["id"].as_str().unwrap();
+    assert!(
+        entries[6..12].iter().any(|entry| entry.id == old_id),
+        "{history}"
+    );
+    assert_eq!(store.get(old_id).unwrap().access_count, 0);
+    assert_eq!(store.get(&applicable.id).unwrap().access_count, 1);
+}
 
-    let result = service
-        .cas_search(Parameters(SearchRequest {
-            scope: "all".to_string(),
-            query: "expired search recall marker cas4caa".to_string(),
-            doc_type: Some("entry".to_string()),
-            limit: 10,
-            tags: None,
-        }))
-        .await
-        .expect("search should succeed");
-    assert_eq!(extract_text(result), "No results found");
+#[tokio::test]
+async fn protected_recall_gates_revision_history_and_purges_revoked_text() {
+    use cas_store::{MemoryPageRecord, MemoryRevision, MemorySyncScope};
+
+    let mut test_env = TestEnvGuard::temp_home();
+    let (temp, core) = setup_cas(&mut test_env);
+    let root = temp.path().join(".cas");
+    cas::migration::run_migrations(&root, false).unwrap();
+    let store = SqliteStore::open(&root).unwrap();
+    let mut cloud = cas::cloud::CloudConfig {
+        endpoint: "http://127.0.0.1:0".into(),
+        token: Some("fixture-access".into()),
+        ..Default::default()
+    };
+    cloud.set_team("fixture-team", "fixture-team");
+    cloud.save_to_cas_dir(&root).unwrap();
+    let project = cas::cloud::resolve_canonical_id(&root).unwrap();
+    let scope = MemorySyncScope {
+        viewer_id: "viewer".into(),
+        auth_fingerprint: cloud.memory_auth_fingerprint().unwrap(),
+        endpoint_fingerprint: "fixture-endpoint".into(),
+        project_canonical_id: project,
+        team_id: Some("fixture-team".into()),
+    };
+    let state = store
+        .record_memory_scope_access(&scope, None, true)
+        .unwrap();
+    let now = chrono::Utc::now();
+    let past = now - chrono::Duration::days(2);
+    let make = |id: &str, rev: &str, predecessor: Option<&str>, marker: &str, start, end| {
+        MemoryPageRecord::Snapshot {
+            id: id.into(),
+            revision: MemoryRevision {
+                revision: rev.into(),
+                supersedes_revision: predecessor.map(str::to_string),
+                author_id: "teammate".into(),
+                recorded_at: start,
+                valid_from: start,
+                valid_until: end,
+                change_reason: None,
+                source_ids: Vec::new(),
+                data: serde_json::from_value(serde_json::json!({
+                    "content": format!("recallquasar {marker}")
+                }))
+                .unwrap(),
+            },
+        }
+    };
+    let state = store
+        .apply_memory_sync_page(
+            &scope,
+            &state,
+            &[
+                make("stable", "1", None, "historicalonly", past, None),
+                make(
+                    "stable",
+                    "2",
+                    Some("1"),
+                    "applicable",
+                    now - chrono::Duration::days(1),
+                    None,
+                ),
+                make(
+                    "stable",
+                    "3",
+                    Some("2"),
+                    "futureonly",
+                    now + chrono::Duration::days(1),
+                    None,
+                ),
+                make("gap", "1", None, "obsoleteoriginal", past, None),
+                make(
+                    "gap",
+                    "2",
+                    Some("1"),
+                    "expiredreplacement",
+                    now - chrono::Duration::days(1),
+                    Some(now - chrono::Duration::hours(1)),
+                ),
+            ],
+            "first",
+        )
+        .unwrap();
+    let mut cached = Entry::new(
+        "legacy-projection".into(),
+        "recallquasar legacy fallback".into(),
+    );
+    cached.team_id = scope.team_id.clone();
+    store.add(&cached).unwrap();
+    cas::hybrid_search::SearchIndex::open(&cas::hybrid_search::tantivy_index_dir(&root))
+        .unwrap()
+        .index_entry(&cached)
+        .unwrap();
+
+    let foreign = MemorySyncScope {
+        project_canonical_id: "unrelated".into(),
+        ..scope.clone()
+    };
+    let foreign_state = store
+        .record_memory_scope_access(&foreign, None, true)
+        .unwrap();
+    store
+        .apply_memory_sync_page(
+            &foreign,
+            &foreign_state,
+            &[make("foreign", "1", None, "foreignonly", past, None)],
+            "foreign",
+        )
+        .unwrap();
+
+    let service = CasService::new(core, None);
+    let read = |request| {
+        let service = &service;
+        async move {
+            let result = service
+                .search(Parameters(serde_json::from_value(request).unwrap()))
+                .await
+                .unwrap();
+            assert_eq!(result.is_error, Some(false));
+            extract_text(result)
+        }
+    };
+    let current_request = serde_json::json!({
+        "action": "search", "query": "recallquasar", "doc_type": "entry", "limit": 10
+    });
+    let current = read(current_request.clone()).await;
+    assert!(
+        current.contains("applicable") && current.contains("Found 1 results"),
+        "{current}"
+    );
+    let mut historical = current_request.clone();
+    historical["query"] = serde_json::json!("historicalonly");
+    historical["as_of"] = serde_json::json!(past.to_rfc3339());
+    assert!(read(historical.clone()).await.contains("historicalonly"));
+
+    let context =
+        read(serde_json::json!({"action": "context", "limit": 1, "max_tokens": 768})).await;
+    assert!(context.contains("applicable"), "{context}");
+    for hidden in [
+        "legacy fallback",
+        "futureonly",
+        "expiredreplacement",
+        "obsoleteoriginal",
+        "foreignonly",
+    ] {
+        assert!(!context.contains(hidden), "{context}");
+    }
+
+    cloud.token = Some("different-credential".into());
+    cloud.save_to_cas_dir(&root).unwrap();
+    assert_eq!(read(current_request.clone()).await, "No results found");
+    cloud.token = Some("fixture-access".into());
+    cloud.save_to_cas_dir(&root).unwrap();
+
+    let state = store
+        .apply_memory_sync_page(
+            &scope,
+            &state,
+            &[MemoryPageRecord::Deleted {
+                id: "stable".into(),
+                revision: "4".into(),
+                author_id: "teammate".into(),
+            }],
+            "deleted",
+        )
+        .unwrap();
+    assert_eq!(read(historical).await, "No results found");
+    store
+        .record_memory_scope_access(&scope, Some(&state), false)
+        .unwrap();
+    assert_eq!(read(current_request).await, "No results found");
+
+    let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+    let retained: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM memory_recall_fts WHERE memory_recall_fts MATCH 'recallquasar'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        retained, 1,
+        "revocation and deletion purge only their own search postings"
+    );
 }
 
 #[tokio::test]
@@ -627,7 +847,7 @@ async fn provenance_v1_projects_every_unified_document_type() {
     let service = CasService::new(core, None);
 
     for (document_type, marker, preview_prefix, origin, scope) in [
-        ("entry", "projectionentrye626", "[Entry]", None, "unknown"),
+        ("entry", "projectionentrye626", "[Entry]", None, "project"),
         ("task", "projectiontaske626", "[Task]", None, "project"),
         ("rule", "projectionrulee626", "[Rule]", None, "unknown"),
         ("skill", "projectionskille626", "[Skill]", None, "unknown"),

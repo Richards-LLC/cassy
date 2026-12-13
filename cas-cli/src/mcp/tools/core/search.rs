@@ -33,6 +33,10 @@ struct SearchProvenanceV1 {
     freshness: SearchFreshnessV1,
     conflict: bool,
     signals: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    source_ids: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +68,8 @@ struct HitMetadata {
     freshness: SearchFreshnessV1,
     conflict: bool,
     signals: Vec<String>,
+    revision: Option<String>,
+    source_ids: Vec<String>,
 }
 
 fn query_family(query: &str, document_filter: Option<&str>) -> String {
@@ -109,7 +115,7 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<SearchRequest>,
     ) -> Result<CallToolResult, McpError> {
-        self.cas_search_with_provenance(Parameters(req), None, None, None)
+        self.cas_search_with_provenance(Parameters(req), None, None, None, None)
             .await
     }
 
@@ -123,6 +129,7 @@ impl CasCore {
         provenance_version: Option<usize>,
         session_id: Option<String>,
         max_tokens: Option<usize>,
+        as_of: Option<chrono::DateTime<Utc>>,
     ) -> Result<CallToolResult, McpError> {
         use crate::types::ScopeFilter;
 
@@ -211,27 +218,79 @@ impl CasCore {
                 .all(|filter_tag| item_tags_lower.iter().any(|t| t.contains(filter_tag)))
         };
 
+        let recall = crate::memory_recall::MemoryRecall::open(&self.cas_root, as_of)
+            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+        let store = self.open_store().ok();
+        let entry_matches = |e: &Entry| {
+            (scope_filter == ScopeFilter::All
+                || (scope_filter == ScopeFilter::Global && e.scope == Scope::Global)
+                || (scope_filter == ScopeFilter::Project && e.scope == Scope::Project))
+                && matches_tags(&e.tags)
+        };
+        let recall_entry = |id: &str| {
+            store
+                .as_ref()?
+                .get(id)
+                .ok()
+                .filter(|entry| recall.legacy_eligible(entry) && entry_matches(entry))
+        };
+        let eligible = |doc_type, id: &str| match doc_type {
+            DocType::Entry => recall_entry(id).is_some(),
+            _ => as_of.is_none(),
+        };
         let opts = SearchOptions {
             query: req.query.clone(),
-            limit: req.limit * 2, // Fetch more to account for scope filtering
+            limit: req.limit.saturating_mul(2),
             doc_types,
             ..Default::default()
         };
 
-        let results = {
-            let _phase = mutation_receipt::phase("search_lookup");
-            search.search_unified(&opts).map_err(|e| McpError {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: Cow::from(format!("Search failed: {e}")),
-                data: None,
-            })?
+        let accepted = if opts.doc_types.is_empty() || opts.doc_types.contains(&DocType::Entry) {
+            recall
+                .accepted(Some(&req.query), req.limit, &entry_matches)
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
+        } else {
+            Vec::new()
         };
+        let mut results = {
+            let _phase = mutation_receipt::phase("search_lookup");
+            search
+                .search_unified_with_eligibility(&opts, Some(&eligible))
+                .map_err(|e| McpError {
+                    code: ErrorCode::INTERNAL_ERROR,
+                    message: Cow::from(format!("Search failed: {e}")),
+                    data: None,
+                })?
+        };
+
+        let accepted_by_id = accepted
+            .iter()
+            .map(|memory| (memory.entry.id.as_str(), memory))
+            .collect::<std::collections::HashMap<_, _>>();
+        if !accepted.is_empty() {
+            // Both indexes use BM25 with independent corpora. Interleave ranks
+            // rather than comparing raw scores from their different scales.
+            let legacy = std::mem::take(&mut results);
+            let mut legacy = legacy
+                .into_iter()
+                .filter(|result| !accepted_by_id.contains_key(result.id.as_str()));
+            for memory in &accepted {
+                results.push(crate::hybrid_search::SearchResult {
+                    id: memory.entry.id.clone(),
+                    doc_type: DocType::Entry,
+                    score: memory.score,
+                    bm25_score: memory.score,
+                    boosted_score: memory.score,
+                });
+                results.extend(legacy.by_ref().take(1));
+            }
+            results.extend(legacy);
+        }
 
         if results.is_empty() && !include_provenance {
             return Ok(Self::success("No results found"));
         }
 
-        let store = self.open_store().ok();
         let rule_store = self.open_rule_store().ok();
         let skill_store = self.open_skill_store().ok();
         let code_store = crate::store::open_code_store(&self.cas_root).ok();
@@ -253,85 +312,57 @@ impl CasCore {
             // Get preview and check scope/tags filters
             let (preview, matches_filters, metadata) = match result.doc_type {
                 DocType::Entry => {
-                    if let Some(ref s) = store {
-                        if let Ok(mut e) = s.get(&result.id) {
-                            let scope_ok = scope_filter == ScopeFilter::All
-                                || (scope_filter == ScopeFilter::Global
-                                    && e.scope == Scope::Global)
-                                || (scope_filter == ScopeFilter::Project
-                                    && e.scope == Scope::Project);
-                            let tags_ok = matches_tags(&e.tags);
-                            let expired = e.is_expired();
-                            let now = Utc::now();
-                            let stale = expired
-                                || e.review_after.map(|value| value <= now).unwrap_or(false);
-                            let conflict = e.harmful_count > e.helpful_count && e.harmful_count > 0;
-                            let mut signals = Vec::new();
-                            if expired {
-                                signals.push("expired".to_string());
-                            }
-                            if e.review_after.map(|value| value <= now).unwrap_or(false) {
-                                signals.push("review_due".to_string());
-                            }
-                            if conflict {
-                                signals.push("negative_feedback_conflict".to_string());
-                            }
-                            if scope_ok && tags_ok && !expired {
-                                let promote_on_access = self
-                                    .load_config()
-                                    .memory()
-                                    .decay
-                                    .promote_on_access;
-                                super::memory::record_memory_access(
-                                    &mut e,
-                                    promote_on_access,
-                                );
-                                let _ = s.update(&e);
-                            }
-                            (
-                                format!("[Entry] {}", e.preview(60)),
-                                // Expired facts stay readable by id from the
-                                // store, but must not be surfaced as current
-                                // recall/search evidence.
-                                scope_ok && tags_ok && !expired,
-                                HitMetadata {
-                                    origin: e.source_tool.clone(),
-                                    scope: e.scope.to_string(),
-                                    freshness: SearchFreshnessV1 {
-                                        created_at: e
-                                            .known_creation()
-                                            .map(|created| created.to_rfc3339()),
-                                        updated_at: None,
-                                        valid_until: e.valid_until.map(|value| value.to_rfc3339()),
-                                        review_after: e
-                                            .review_after
-                                            .map(|value| value.to_rfc3339()),
-                                        stale,
-                                    },
-                                    conflict,
-                                    signals,
-                                },
-                            )
-                        } else {
-                            (
-                                format!("[Entry] {}", result.id),
-                                tags_filter.is_empty(),
-                                HitMetadata {
-                                    scope: "unknown".to_string(),
-                                    ..Default::default()
-                                },
-                            )
-                        }
-                    } else {
-                        (
-                            format!("[Entry] {}", result.id),
-                            tags_filter.is_empty(),
-                            HitMetadata {
-                                scope: "unknown".to_string(),
-                                ..Default::default()
-                            },
-                        )
+                    let accepted = accepted_by_id.get(result.id.as_str()).copied();
+                    let Some(e) = accepted
+                        .map(|memory| memory.entry.clone())
+                        .or_else(|| recall_entry(&result.id))
+                    else {
+                        continue;
+                    };
+                    let stale = e.review_after.is_some_and(|value| value <= recall.at);
+                    let conflict = e.harmful_count > e.helpful_count && e.harmful_count > 0;
+                    let mut signals = Vec::new();
+                    if stale {
+                        signals.push("review_due".to_string());
                     }
+                    if conflict {
+                        signals.push("negative_feedback_conflict".to_string());
+                    }
+                    if recall.historical {
+                        signals.push("historical".to_string());
+                    } else if accepted.is_none()
+                        && let Some(store) = &store
+                    {
+                        let promote_on_access = self.load_config().memory().decay.promote_on_access;
+                        let _ = store.record_recall_access(&e.id, promote_on_access);
+                    }
+                    (
+                        format!("[Entry] {}", e.preview(60)),
+                        true,
+                        HitMetadata {
+                            origin: e.source_tool.clone(),
+                            scope: e.scope.to_string(),
+                            freshness: SearchFreshnessV1 {
+                                created_at: e.known_creation().map(|created| created.to_rfc3339()),
+                                updated_at: accepted.map(|memory| memory.recorded_at.to_rfc3339()),
+                                valid_until: e.valid_until.map(|value| value.to_rfc3339()),
+                                review_after: e.review_after.map(|value| value.to_rfc3339()),
+                                stale,
+                            },
+                            conflict,
+                            signals,
+                            revision: accepted.map(|memory| memory.revision.clone()),
+                            source_ids: e
+                                .source_ids
+                                .iter()
+                                .filter(|id| {
+                                    id.len() <= 128 && !id.chars().any(char::is_whitespace)
+                                })
+                                .take(3)
+                                .cloned()
+                                .collect(),
+                        },
+                    )
                 }
                 DocType::Task => {
                     // Tasks are always project-scoped, have labels not tags
@@ -366,6 +397,7 @@ impl CasCore {
                                     } else {
                                         Vec::new()
                                     },
+                                    ..Default::default()
                                 },
                             )
                         } else {
@@ -436,6 +468,7 @@ impl CasCore {
                                     },
                                     conflict,
                                     signals,
+                                    ..Default::default()
                                 },
                             )
                         } else {
@@ -487,6 +520,7 @@ impl CasCore {
                                     } else {
                                         Vec::new()
                                     },
+                                    ..Default::default()
                                 },
                             )
                         } else {
@@ -628,7 +662,11 @@ impl CasCore {
                         preview,
                         provenance: SearchProvenanceV1 {
                             source: SearchSourceV1 {
-                                index: "tantivy_unified_v1",
+                                index: if metadata.revision.is_some() {
+                                    "sqlite_memory_recall"
+                                } else {
+                                    "tantivy_unified_v1"
+                                },
                                 origin: metadata.origin,
                             },
                             scope: metadata.scope,
@@ -645,6 +683,8 @@ impl CasCore {
                             freshness: metadata.freshness,
                             conflict: metadata.conflict,
                             signals: metadata.signals,
+                            revision: metadata.revision,
+                            source_ids: metadata.source_ids,
                         },
                     });
                 } else {

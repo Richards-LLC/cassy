@@ -150,6 +150,7 @@ pub fn current_handoff<'a>(
         .filter(|entry| {
             is_handoff(entry)
                 && !is_superseded(entry)
+                && entry.is_temporally_valid()
                 && handoff_role(entry) == role
                 && belongs_to_lineage(entry, &role, lineage)
         })

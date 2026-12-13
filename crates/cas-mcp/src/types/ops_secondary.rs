@@ -16,6 +16,10 @@ pub struct SearchContextRequest {
     #[serde(default)]
     pub query: Option<String>,
 
+    /// Explicit RFC3339 time for historical memory search.
+    #[serde(default)]
+    pub as_of: Option<String>,
+
     /// Opt into a versioned structured search response with provenance.
     /// Omit for the legacy text response. Currently only version 1 is supported.
     #[schemars(description = "1: structured search with feedback IDs.")]

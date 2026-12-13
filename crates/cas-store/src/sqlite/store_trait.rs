@@ -29,6 +29,19 @@ impl Store for SqliteStore {
         self.store_update(entry)
     }
 
+    fn record_recall_access(&self, id: &str, promote: bool) -> Result<()> {
+        let conn = crate::shared_db::lock_connection(&self.conn)?;
+        conn.execute(
+            "UPDATE entries SET last_accessed = ?2, access_count = access_count + 1,
+                stability = MIN(1.0, stability + (1.0 - stability) * 0.3),
+                memory_tier = CASE WHEN ?3 AND memory_tier IN ('cold', 'archive')
+                    THEN 'working' ELSE memory_tier END
+             WHERE id = ?1 AND archived = 0",
+            rusqlite::params![id, Utc::now().to_rfc3339(), promote],
+        )?;
+        Ok(())
+    }
+
     fn update_if_unmodified(
         &self,
         entry: &Entry,

@@ -7830,6 +7830,7 @@ impl CasCore {
         let mut epic_ci_deliveries: Vec<String> = Vec::new();
         let mut published_epic_proof = None;
         let mut ops_only_epic_note = None;
+        let mut recovered_epic = None;
         // For Epics: Check that all worker branches are merged before verification
         // This ensures epic-level verification runs on the complete merged code
         if task.task_type == TaskType::Epic {
@@ -7850,13 +7851,18 @@ impl CasCore {
                 }
                 None => "master".to_string(),
             };
-            let subtasks = task_store.get_subtasks(&req.id).map_err(|error| McpError {
+            let mut subtasks = task_store.get_subtasks(&req.id).map_err(|error| McpError {
                 code: ErrorCode::INTERNAL_ERROR,
                 message: Cow::from(crate::gates::tag("G-125", format!(
                     "epic-close merge gate: failed to read subtasks of {}: {error}", req.id,
                 ))),
                 data: None,
             })?;
+            recovered_epic = declared_repo_context.as_ref().and_then(|_| {
+                crate::mcp::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
+                    &self.cas_root, &close_project_root, &task, &mut subtasks,
+                )
+            });
             // GH #2377: unbound spec criteria warn; the close proceeds and its response lists them.
             if let Some(warning) = epic_spec_acceptance::at_close(&self.cas_root, &task, &subtasks) {
                 close_notes.record(&mut task, &warning);
@@ -7933,6 +7939,7 @@ impl CasCore {
             // branch, not the default branch. Release closes carry their own
             // batch receipt, so only a close outside one is measured here.
             let unshipped = if crate::qa_batch::release_close::target(&self.cas_root, &task.id).is_none() {
+                let task = recovered_epic.as_ref().unwrap_or(&task);
                 let destination = declared_repo_context.as_ref().map(|context| context.target_branch.as_str());
                 let delivery = task.branch.as_deref().or(destination.is_none().then_some(target_branch.as_str()));
                 match epic_shipping(&close_project_root, delivery, destination) {
@@ -10627,7 +10634,7 @@ impl CasCore {
             }
             // gate[G-71 epic-close integrity]: Epic delivery tip and epic build basis required
             let delivered_tip = match close_task_delivery_tip(
-                &task,
+                recovered_epic.as_ref().unwrap_or(&task),
                 proof_repo,
                 req.commit_receipt.as_deref().or(gone_epic_branch_receipt.as_deref()),
                 if supervisor_closing_merged_anchor {

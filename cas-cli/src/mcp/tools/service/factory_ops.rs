@@ -8644,12 +8644,18 @@ impl CasService {
             .or(epic.branch.as_deref())
             .unwrap_or("master");
 
-        let subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
+        let mut subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to walk subtasks of {epic_id}: {e}"),
             )
         })?;
+        let recovered_epic = declared_repo_context.as_ref().and_then(|_| {
+            crate::mcp::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
+                &self.inner.cas_root, &close_project_root, &epic, &mut subtasks,
+            )
+        });
+        let epic = recovered_epic.unwrap_or(epic);
 
         let status_options = EpicStatusOptions {
             offset: req.offset.unwrap_or(0),

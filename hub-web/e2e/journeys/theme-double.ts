@@ -23,8 +23,10 @@ export const SUPERVISOR: Author = { name: "agile-hawk-33", role: "supervisor" };
 type Answer = { status: number; json: unknown };
 export type ThemeAnnouncement = { revision: number; set_at: string | null };
 type State = ThemeState & { last_mood_set_at: string | null };
+type SavedEntry = LibraryEntry & { id: string };
 
 const refused = (message: string): Answer => ({ status: 422, json: { code: "out_of_bounds", message } });
+const savedEntry = (entry: LibraryEntry): SavedEntry => ({ ...entry, id: `cloud:${entry.name}` });
 const PREVIEW_ID = "ef055a60c84f7244";
 const PREVIEW_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=";
 
@@ -34,13 +36,14 @@ export class ThemeDouble {
   private lastMs = 0;
   private libraryPreviewed = false;
   private libraryUnavailable?: { why: string; fix: string };
-  private libraryEntries: LibraryEntry[];
+  private deleteHistoryWarning?: string;
+  private libraryEntries: SavedEntry[];
   private libraryCandidate?: SolvedTheme;
 
   /** `noBrowserFirst`: the first library preview has no screenshot, as on a machine without a headless browser. */
   constructor(readonly machine: string, library?: { entries: LibraryEntry[]; candidate: SolvedTheme; noBrowserFirst?: { why: string; fix: string } }) {
     this.libraryUnavailable = library?.noBrowserFirst;
-    this.libraryEntries = library?.entries.slice() ?? [];
+    this.libraryEntries = library?.entries.map(savedEntry) ?? [];
     this.libraryCandidate = library?.candidate;
   }
 
@@ -70,9 +73,12 @@ export class ThemeDouble {
   changeLibrarySave(status: LibrarySave): void {
     const current = this.state.current;
     if (!current || !("custom" in current.choice)) throw new Error("No custom theme applied");
-    if (status.status === "saved") this.libraryEntries.push({ name: status.name, description: "", palette: null });
-    this.change(() => this.apply({ ...current, library_save: status }));
+    const entry = status.status === "saved" ? savedEntry({ name: status.name, description: "", palette: null }) : undefined;
+    if (entry) this.libraryEntries.push(entry);
+    this.change(() => this.apply({ ...current, ...(entry && { library_id: entry.id }), library_save: status }));
   }
+
+  failNextDeleteHistory(warning: string): void { this.deleteHistoryWarning = warning; }
 
   answer(method: string, path: string, body: unknown): Answer {
     if (method === "GET" && path === "/v1/theme") return { status: 200, json: this.state };
@@ -83,20 +89,23 @@ export class ThemeDouble {
   }
 
   private libraryAnswer(method: string, body: Record<string, unknown>): Answer {
-    if (method === "GET") return { status: 200, json: { themes: this.libraryEntries } };
+    if (method === "GET") return { status: 200, json: { themes: this.libraryEntries.map(({ name, description, palette }) => ({ name, description, palette })) } };
     const entry = this.libraryEntries.find(theme => theme.name === body.name);
     if (method !== "POST" || !entry) return { status: 404, json: { code: "library_not_found" } };
     if (body.action === "delete") {
       this.libraryEntries = this.libraryEntries.filter(theme => theme !== entry);
-      const clearSave = (applied: AppliedTheme): AppliedTheme =>
-        applied.library_save?.status === "saved" && applied.library_save.name === entry.name
-          ? { ...applied, library_save: undefined } : applied;
-      const history = this.state.history.map(clearSave);
+      const warning = this.deleteHistoryWarning;
+      this.deleteHistoryWarning = undefined;
+      if (warning) return { status: 200, json: { deleted: true, warning } };
+      const unlink = (applied: AppliedTheme): AppliedTheme => applied.library_id === entry.id
+        ? { ...applied, library_id: undefined, library_save: undefined } : applied;
+      const history = this.state.history.map(unlink);
       if (history.some((applied, index) => applied !== this.state.history[index])) {
         this.change(() => {
-          if (this.state.current) this.state.current = clearSave(this.state.current);
+          if (this.state.current) this.state.current = unlink(this.state.current);
           this.state.history = history;
         });
+        return { status: 200, json: { deleted: true, state: this.state } };
       }
       return { status: 200, json: { deleted: true } };
     }
@@ -126,7 +135,7 @@ export class ThemeDouble {
       return { status: 200, json: { preview_id: PREVIEW_ID, can_apply: true, image: PREVIEW_PNG, captures_unavailable: null } };
     }
     if (body.action !== "apply" || body.preview_id !== PREVIEW_ID || !this.libraryPreviewed) return { status: 422, json: { code: "preview_required" } };
-    this.set({ custom: this.libraryCandidate }, PREVIEW_ID, OPERATOR, "requested");
+    this.set({ custom: this.libraryCandidate }, PREVIEW_ID, OPERATOR, "requested", entry.id);
     return { status: 200, json: this.state };
   }
 
@@ -157,10 +166,10 @@ export class ThemeDouble {
     return { status: 200, json: this.state };
   }
 
-  private set(choice: AppliedTheme["choice"], id: string, author: Author, intent: Intent): void {
+  private set(choice: AppliedTheme["choice"], id: string, author: Author, intent: Intent, library_id?: string): void {
     this.change(() => {
       if (intent !== "mood") this.state.owner = "operator";
-      this.apply({ id, choice, author, intent, set_at: this.stamp() });
+      this.apply({ id, choice, author, intent, set_at: this.stamp(), ...(library_id && { library_id }) });
     });
   }
 

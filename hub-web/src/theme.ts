@@ -31,7 +31,7 @@ export interface SolvedTheme {
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
 export type LibrarySave = { status: "pending" } | { status: "saved"; name: string } | { status: "refused"; message: string };
-export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string; library_save?: LibrarySave }
+export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string; library_id?: string; library_save?: LibrarySave }
 export interface ThemeState {
   revision: number;
   set_at: string | null;
@@ -89,12 +89,15 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
 
 function parseApplied(value: unknown): AppliedTheme | undefined {
   if (!isRecord(value) || !isRecord(value.choice) || !isRecord(value.author)) return undefined;
-  const { id, choice, author, intent, set_at } = value;
+  const { id, choice, author, intent, set_at, library_id } = value;
   const parsed: Choice | undefined = isColourway(choice.colourway) ? { colourway: choice.colourway } : parseSolvedChoice(choice.custom);
   if (typeof id !== "string" || !parsed || typeof author.name !== "string" || typeof author.role !== "string") return undefined;
   if (!INTENTS.includes(intent as Intent) || !isTime(set_at)) return undefined;
   const library_save = parseLibrarySave(value.library_save);
-  return { id, choice: parsed, author: { name: author.name, role: author.role }, intent: intent as Intent, set_at, ...(library_save && { library_save }) };
+  return {
+    id, choice: parsed, author: { name: author.name, role: author.role }, intent: intent as Intent, set_at,
+    ...(typeof library_id === "string" && { library_id }), ...(library_save && { library_save }),
+  };
 }
 
 function parseLibrarySave(value: unknown): LibrarySave | undefined {
@@ -362,12 +365,11 @@ export class ThemeController {
 
   async editLibrary(hub: string, request: LibraryEdit): Promise<{ name?: string; warning?: string }> {
     const value = await this.host.libraryChoice(hub, request);
-    if (request.action === "delete" && isRecord(value) && value.deleted === true) return {};
-    if (request.action === "rename" && isRecord(value) && isRecord(value.theme) && typeof value.theme.name === "string") {
-      this.ingest(hub, parseThemeState(value.state));
-      return { name: value.theme.name, warning: typeof value.warning === "string" ? value.warning : undefined };
-    }
-    throw new Error("Invalid theme library update");
+    if (!isRecord(value)) throw new Error("Invalid theme library update");
+    const name = request.action === "rename" && isRecord(value.theme) ? value.theme.name : undefined;
+    if (request.action === "delete" ? value.deleted !== true : typeof name !== "string") throw new Error("Invalid theme library update");
+    this.ingest(hub, parseThemeState(value.state));
+    return { name: typeof name === "string" ? name : undefined, warning: typeof value.warning === "string" ? value.warning : undefined };
   }
 
   private local(pending: Pending): void {

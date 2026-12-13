@@ -17903,8 +17903,8 @@ mod tests {
             assert_eq!(daemon.standby_denies(&worker, "alice", message), !relay_trusted);
         }
 
-        // Exercise the existing isolated spawn and ordered queue when a worker
-        // held tasks. A new click and a transport replay must leave one spawn.
+        // A legacy marker can hold several tasks for one worker. A failed
+        // second spawn must preserve that task without queuing the first again.
         let git = |args: &[&str]| {
             let output = crate::bounded_process::Command::new("git").current_dir(project.path())
                 .args(args).output().unwrap();
@@ -17915,31 +17915,61 @@ mod tests {
             "commit", "--allow-empty", "-qm", "initial checkout"]);
         let tasks = crate::store::open_task_store(&cas).unwrap();
         let task_ids = vec!["cas-held-first".to_string(), "cas-held-next".to_string()];
-        for id in &task_ids {
-            tasks.add(&cas_types::Task::new(id.clone(), "Held work".into())).unwrap();
-        }
+        tasks
+            .add(&cas_types::Task::new(task_ids[0].clone(), "First held task".into()))
+            .unwrap();
         standby::enter(&cas, &Standby {
             session: session.clone(), since: chrono::Utc::now(), handoff: None,
             workers: vec![HeldWorker { name: "stopped-worker".into(), tasks: task_ids.clone(), cli: Some("grok".into()) }],
         }).unwrap();
         let queue = crate::store::open_spawn_queue_store(&cas).unwrap();
         assert!(queue.peek(10).unwrap().is_empty());
-        for client_ref in ["held-resume", "held-resume", "repeat-click"] {
+        daemon.dispatch_commander_control(resume("held-resume", true)).await.unwrap();
+        let partial = standby::read(&cas, &session).unwrap();
+        let [held] = partial.workers.as_slice() else {
+            panic!("expected one remaining held worker");
+        };
+        assert_eq!(held.tasks, task_ids[1..]);
+        let queued = queue.peek(10).unwrap();
+        let [first_spawn] = queued.as_slice() else {
+            panic!("expected one queued replacement, got {queued:?}");
+        };
+        assert_eq!(first_spawn.task_id.as_ref(), task_ids.first());
+
+        tasks
+            .add(&cas_types::Task::new(task_ids[1].clone(), "Second held task".into()))
+            .unwrap();
+        daemon.dispatch_commander_control(resume("held-resume", true)).await.unwrap();
+        assert_eq!(standby::read(&cas, &session), Some(partial));
+        assert_eq!(queue.peek(10).unwrap().len(), 1);
+
+        for client_ref in ["retry-click", "repeat-click"] {
             daemon.dispatch_commander_control(resume(client_ref, true)).await.unwrap();
             assert!(!standby::active(&cas, &session));
             assert!(standby::active(&cas, "other-session"));
         }
-        let queued = queue.peek(10).unwrap();
-        let [spawn] = queued.as_slice() else { panic!("expected one replacement, got {queued:?}") };
-        assert_eq!(spawn.factory_session.as_deref(), Some(session.as_str()));
-        let spec: cas_mux::WorkerSpec = serde_json::from_str(spawn.worker_spec.as_deref().unwrap()).unwrap();
-        assert_eq!(spec.cli, cas_mux::SupervisorCli::Grok);
-        let worker = &spawn.worker_names[0];
+        let restored_spawns = queue.peek(10).unwrap();
+        let [first, second] = restored_spawns.as_slice() else {
+            panic!("expected two replacements, got {restored_spawns:?}");
+        };
+        assert_eq!(first.id, first_spawn.id);
+        assert_ne!(first.worker_names, second.worker_names);
         let worker_queues = SqliteWorkerTaskQueueStore::open(&cas).unwrap();
-        worker_queues.bind_spawn(spawn.id, &session, worker).unwrap();
-        let restored = worker_queues.get(&session, worker).unwrap();
-        assert_eq!(restored.current_task.as_ref(), task_ids.first());
-        assert_eq!(restored.pending, task_ids[1..]);
+        for (spawn, task_id) in restored_spawns.iter().zip(&task_ids) {
+            assert!(spawn.isolate);
+            assert_eq!(spawn.factory_session.as_deref(), Some(session.as_str()));
+            assert_eq!(spawn.task_id.as_ref(), Some(task_id));
+            let spec: cas_mux::WorkerSpec =
+                serde_json::from_str(spawn.worker_spec.as_deref().unwrap()).unwrap();
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Grok);
+            let [worker] = spawn.worker_names.as_slice() else {
+                panic!("expected one worker per task");
+            };
+            worker_queues.bind_spawn(spawn.id, &session, worker).unwrap();
+            let restored = worker_queues.get(&session, worker).unwrap();
+            assert_eq!(restored.current_task.as_ref(), Some(task_id));
+            assert!(restored.pending.is_empty());
+        }
     }
 
     #[test]

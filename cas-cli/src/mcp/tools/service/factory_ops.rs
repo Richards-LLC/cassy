@@ -5107,8 +5107,8 @@ impl CasService {
         self.standby_resume(&mcp_fleet_context(), session, None).await
     }
 
-    /// Resume from standby (cas-94a0): one replacement per worker that held
-    /// tasks, spawned with those task ids, then the marker is cleared. Shared by
+    /// Resume from standby (cas-94a0): queue one replacement per held task,
+    /// including tasks saved together in legacy markers. Shared by
     /// `status=resume`, the supervisor's operator-message hook and Commander.
     pub(crate) async fn standby_resume(
         &self,
@@ -5137,20 +5137,24 @@ impl CasService {
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?,
         };
         let mut respawned = Vec::new();
-        while let Some(held) = parked.workers.first() {
+        parked.workers.retain(|held| !held.tasks.is_empty());
+        while let Some(held) = parked.workers.first_mut() {
             let mut spawn = base.clone();
             spawn.action = "spawn_workers".into();
             spawn.status = None;
             // A stopped worker's branch is preserved, so its name is taken: the
-            // replacement is a fresh worker that inherits the held tasks.
+            // replacement is a fresh worker that inherits one held task.
             spawn.count = Some(1);
             spawn.worker_names = None;
-            spawn.task_ids = Some(held.tasks.clone());
+            spawn.task_ids = Some(vec![held.tasks[0].clone()]);
             spawn.cli = held.cli.clone().or(spawn.cli);
             self.factory_spawn_workers_in(ctx, spawn).await?;
-            respawned.push(format!("{} ({})", held.name, held.tasks.join(", ")));
-            // Keep the remaining workers on standby if a later spawn is refused.
-            parked.workers.remove(0);
+            let task_id = held.tasks.remove(0);
+            respawned.push(format!("{} ({task_id})", held.name));
+            // Keep only tasks still waiting if a later spawn is refused.
+            if held.tasks.is_empty() {
+                parked.workers.remove(0);
+            }
             standby::enter(root, &parked).map_err(internal)?;
         }
         standby::clear(root, session).map_err(internal)?;

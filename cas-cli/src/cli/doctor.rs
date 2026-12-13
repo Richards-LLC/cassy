@@ -2583,6 +2583,21 @@ pub fn execute(args: &DoctorArgs, cli: &Cli, cas_root: Option<&Path>) -> anyhow:
     recorder.mark("Git hooks path", &checks);
     checks.extend(language_servers::checks(project_root));
     recorder.mark("language servers", &checks);
+    let browser = super::integrate::agent_browser::verify(&cas_root);
+    let configured = cas_root.join("agent-browser").exists();
+    checks.push(Check {
+        name: "agent-browser".to_owned(),
+        status: match &browser {
+            Ok(_) => CheckStatus::Ok,
+            Err(_) if configured => CheckStatus::Warning,
+            Err(_) => CheckStatus::Info,
+        },
+        message: match browser {
+            Ok(status) => status.summary(),
+            Err(error) => format!("{error:#}"),
+        },
+    });
+    recorder.mark("agent-browser", &checks);
     if let Some(check) = managed_commits_check(project_root) { checks.push(check); }
     checks.push(managed_file_drift_check(project_root));
     recorder.mark("managed file drift", &checks);

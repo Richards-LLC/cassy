@@ -8,9 +8,12 @@
 //! tasks and removes the marker. The marker is the whole state: standby adds no
 //! second lifecycle beside the existing worker queues and handoff.
 
+use std::fs::{File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 
 /// A worker that held tasks when the session went on standby.
@@ -43,11 +46,8 @@ fn path(cas_root: &Path, session: &str) -> PathBuf {
 
 pub fn enter(cas_root: &Path, standby: &Standby) -> std::io::Result<()> {
     let path = path(cas_root, &standby.session);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let body = serde_json::to_vec_pretty(standby).map_err(std::io::Error::other)?;
-    std::fs::write(path, body)
+    let body = serde_json::to_string_pretty(standby).map_err(io::Error::other)?;
+    crate::cli::integrate::fs::atomic_write_create_dirs(&path, &body).map_err(io::Error::other)
 }
 
 /// The recorded standby, if this session is on standby.
@@ -74,6 +74,26 @@ pub fn clear(cas_root: &Path, session: &str) -> std::io::Result<()> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Serialize resume across the daemon, MCP and terminal hook. Keep the lock
+/// file in place when the marker is replaced or removed.
+pub(crate) fn try_resume_lock(cas_root: &Path, session: &str) -> io::Result<Option<File>> {
+    let file = OpenOptions::new().write(true).create(true).truncate(false)
+        .open(path(cas_root, session).with_extension("lock"))?;
+    match FileExt::try_lock_exclusive(&file) {
+        Ok(()) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Resume the session owned by the daemon that accepted the verified send.
+pub(crate) async fn resume_for_commander(cas_root: &Path, session: &str) -> Result<String, rmcp::ErrorData> {
+    let ctx = crate::ops::fleet::FleetContext::operator(session);
+    let core = crate::mcp::CasCore::with_daemon(cas_root.to_path_buf(), None, None);
+    crate::mcp::CasService::new(core, #[cfg(feature = "mcp-proxy")] None)
+        .standby_resume(&ctx, session, None).await
 }
 
 /// The supervisor's current handoff, the one resume tells it to reload.

@@ -17847,20 +17847,99 @@ mod tests {
     /// drain came from a scheduled sweep instead of the promised push.
     /// cas-94a0: on standby the operator and a CAS lifecycle row still wake the
     /// pane; a peer supervisor's message and an ordinary worker row do not.
-    #[test]
-    fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
+    #[tokio::test]
+    async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
+        use crate::factory_standby::{self as standby, HeldWorker, Standby};
         use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
             LifecycleTransition, lifecycle_prompt_source,
         };
-        let name = "cosmic-bear-43";
+        use crate::ui::factory::{ClientMessage, DaemonMessage, MessageAttribution};
+        use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
+
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        env.set("CAS_FACTORY_BUILD_GUARD", "off");
+        let project = tempfile::tempdir().unwrap();
+        let cas = crate::store::init_cas_dir(project.path()).unwrap();
+        let mut daemon = super::super::provisioning_tests::daemon(&cas);
+        let session = daemon.session_name.clone();
+        for session in [session.as_str(), "other-session"] {
+            standby::enter(&cas, &Standby {
+                session: session.to_string(), since: chrono::Utc::now(), handoff: None, workers: vec![],
+            }).unwrap();
+        }
+        let name = daemon.app.supervisor_name().to_string();
         let lifecycle = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 41);
         let denied = |sender: &WakeSender, source: &str, prompt: &str| {
-            FactoryDaemon::standby_wake_denied(sender, name, source, prompt)
+            daemon.standby_denies(sender, source, prompt)
         };
         assert!(!denied(&WakeSender::Operator, "operator", "status?"));
         assert!(!denied(&WakeSender::Daemon, &lifecycle, &awaiting_merge_payload("cas-f02b")));
         assert!(denied(&supervisor_sender("peer-supervisor"), "peer", "can you merge this?"));
         assert!(denied(&worker_sender("alice"), "alice", "done"));
+
+        // The Resume button sends this frame. A direct client can forge the
+        // attribution fields, but only the authenticated hub relay keeps them.
+        let resume = |client_ref: &str, relay_trusted| {
+            let frame = ClientMessage::SendMessage {
+                target: name.clone(), text: "Resume from standby.".into(),
+                summary: Some("Cassy Cloud message".into()), urgent: false,
+                client_ref: Some(client_ref.into()), in_reply_to: None,
+                attribution: MessageAttribution {
+                    device_id: Some("paired".into()), credential_id: Some("credential".into()),
+                    scopes: vec!["message:send".into()], operator_verified: true, ..Default::default()
+                },
+            };
+            super::super::delivery::commander_control_from_message(&frame, relay_trusted).unwrap()
+        };
+        let worker = worker_sender("alice");
+        let message = "Please review the delivered fix.";
+        assert!(FactoryDaemon::row_is_supervisor_wake(&worker, &name, "alice", message));
+        for (client_ref, relay_trusted) in [("forged-resume", false), ("paired-resume", true)] {
+            let reply = daemon.dispatch_commander_control(resume(client_ref, relay_trusted)).await.unwrap();
+            assert!(matches!(reply, Some(DaemonMessage::MessageQueued { stamped, .. }) if stamped == relay_trusted));
+            assert_eq!(standby::active(&cas, &session), !relay_trusted,
+                "only the verified Commander Resume should clear the selected standby marker");
+            assert!(standby::active(&cas, "other-session"));
+            assert_eq!(daemon.standby_denies(&worker, "alice", message), !relay_trusted);
+        }
+
+        // Exercise the existing isolated spawn and ordered queue when a worker
+        // held tasks. A new click and a transport replay must leave one spawn.
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(project.path())
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+            "commit", "--allow-empty", "-qm", "initial checkout"]);
+        let tasks = crate::store::open_task_store(&cas).unwrap();
+        let task_ids = vec!["cas-held-first".to_string(), "cas-held-next".to_string()];
+        for id in &task_ids {
+            tasks.add(&cas_types::Task::new(id.clone(), "Held work".into())).unwrap();
+        }
+        standby::enter(&cas, &Standby {
+            session: session.clone(), since: chrono::Utc::now(), handoff: None,
+            workers: vec![HeldWorker { name: "stopped-worker".into(), tasks: task_ids.clone(), cli: Some("grok".into()) }],
+        }).unwrap();
+        let queue = crate::store::open_spawn_queue_store(&cas).unwrap();
+        assert!(queue.peek(10).unwrap().is_empty());
+        for client_ref in ["held-resume", "held-resume", "repeat-click"] {
+            daemon.dispatch_commander_control(resume(client_ref, true)).await.unwrap();
+            assert!(!standby::active(&cas, &session));
+            assert!(standby::active(&cas, "other-session"));
+        }
+        let queued = queue.peek(10).unwrap();
+        let [spawn] = queued.as_slice() else { panic!("expected one replacement, got {queued:?}") };
+        assert_eq!(spawn.factory_session.as_deref(), Some(session.as_str()));
+        let spec: cas_mux::WorkerSpec = serde_json::from_str(spawn.worker_spec.as_deref().unwrap()).unwrap();
+        assert_eq!(spec.cli, cas_mux::SupervisorCli::Grok);
+        let worker = &spawn.worker_names[0];
+        let worker_queues = SqliteWorkerTaskQueueStore::open(&cas).unwrap();
+        worker_queues.bind_spawn(spawn.id, &session, worker).unwrap();
+        let restored = worker_queues.get(&session, worker).unwrap();
+        assert_eq!(restored.current_task.as_ref(), task_ids.first());
+        assert_eq!(restored.pending, task_ids[1..]);
     }
 
     #[test]

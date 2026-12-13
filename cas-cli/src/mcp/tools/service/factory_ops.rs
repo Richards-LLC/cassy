@@ -5009,7 +5009,7 @@ impl CasService {
         let root = &self.inner.cas_root;
         let internal = |message: String| Self::error(ErrorCode::INTERNAL_ERROR, message);
         if req.status.as_deref() == Some("resume") {
-            return Ok(Self::success(self.standby_resume(&ctx, &session, req).await?));
+            return Ok(Self::success(self.standby_resume(&ctx, &session, Some(req)).await?));
         }
         if let Some(parked) = standby::read(root, &session) {
             return Ok(Self::success(format!(
@@ -5104,28 +5104,40 @@ impl CasService {
     /// Resume for the supervisor hook: the same body as `status=resume`, with
     /// the fleet context read from the environment.
     pub(crate) async fn standby_resume_from_env(&self, session: &str) -> Result<String, McpError> {
-        let base: FactoryRequest = serde_json::from_value(serde_json::json!({"action": "spawn_workers"}))
-            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        self.standby_resume(&mcp_fleet_context(), session, base).await
+        self.standby_resume(&mcp_fleet_context(), session, None).await
     }
 
     /// Resume from standby (cas-94a0): one replacement per worker that held
     /// tasks, spawned with those task ids, then the marker is cleared. Shared by
-    /// `status=resume` and the supervisor's operator-message hook, so both paths
-    /// bring the same workers back with the same handoff.
+    /// `status=resume`, the supervisor's operator-message hook and Commander.
     pub(crate) async fn standby_resume(
         &self,
         ctx: &crate::ops::fleet::FleetContext,
         session: &str,
-        base: FactoryRequest,
+        base: Option<FactoryRequest>,
     ) -> Result<String, McpError> {
         use crate::factory_standby as standby;
         let root = &self.inner.cas_root;
-        let Some(parked) = standby::read(root, session) else {
-            return Ok(format!("Session '{session}' is not on standby; nothing to resume."));
+        let not_parked = || format!("Session '{session}' is not on standby; nothing to resume.");
+        if !standby::active(root, session) {
+            return Ok(not_parked());
+        }
+        let internal = |error: std::io::Error| {
+            Self::error(ErrorCode::INTERNAL_ERROR, format!("Could not update standby state: {error}"))
+        };
+        let Some(_resume_lock) = standby::try_resume_lock(root, session).map_err(internal)? else {
+            return Ok(format!("Session '{session}' is already resuming."));
+        };
+        let Some(mut parked) = standby::read(root, session) else {
+            return Ok(not_parked());
+        };
+        let base = match base {
+            Some(base) => base,
+            None => serde_json::from_value(serde_json::json!({"action": "spawn_workers"}))
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?,
         };
         let mut respawned = Vec::new();
-        for held in &parked.workers {
+        while let Some(held) = parked.workers.first() {
             let mut spawn = base.clone();
             spawn.action = "spawn_workers".into();
             spawn.status = None;
@@ -5137,9 +5149,11 @@ impl CasService {
             spawn.cli = held.cli.clone().or(spawn.cli);
             self.factory_spawn_workers_in(ctx, spawn).await?;
             respawned.push(format!("{} ({})", held.name, held.tasks.join(", ")));
+            // Keep the remaining workers on standby if a later spawn is refused.
+            parked.workers.remove(0);
+            standby::enter(root, &parked).map_err(internal)?;
         }
-        standby::clear(root, session)
-            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("Could not clear the standby marker: {error}")))?;
+        standby::clear(root, session).map_err(internal)?;
         Ok(format!(
             "Resumed session '{session}': {} worker(s) queued to respawn from their task queues{}. Reload handoff {} next.",
             respawned.len(),

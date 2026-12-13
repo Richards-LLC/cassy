@@ -64,7 +64,7 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   const { name, radius, shadow, motion } = value as { name: unknown; radius: Record<string, unknown>; shadow: unknown; motion: Record<string, unknown> };
   const light = parseRoles(value.light), dark = parseRoles(value.dark);
   const radii = [radius.container, radius.control, radius.tag];
-  if (typeof value.solver !== "number" || typeof name !== "string" || name.length < 1 || name.length > 40 || /[\u0000-\u001f]/.test(name)) return undefined;
+  if (typeof value.solver !== "number" || typeof name !== "string" || !name || [...name].length > 40 || /\p{Cc}/u.test(name)) return undefined;
   if (!light || !dark || !isKey(OVERLAYS, shadow) || !isKey(PACES, motion.pace) || !isKey(EASINGS, motion.easing) || !Array.isArray(motion.effects)) return undefined;
   if (!radii.every(px => allowedProperty("--radius-tag", `${px}px`) && Number.isInteger(px))) return undefined;
   const { css, background, surface, parts, scene } = value;

@@ -75,7 +75,7 @@ pub struct MemoryRevision {
 }
 
 /// A retained snapshot and its end after permanent replacement caps. An end
-/// at or before `snapshot.valid_from` means it never became effective locally.
+/// equal to `snapshot.valid_from` means a higher revision wins at that start.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredMemoryRevision {
     pub snapshot: MemoryRevision,
@@ -95,6 +95,11 @@ impl SqliteStore {
         snapshot: &MemoryRevision,
     ) -> Result<bool> {
         let [owner, project, team, id] = identity.key()?;
+        if snapshot.author_id != owner {
+            return Err(StoreError::Parse(
+                "memory snapshot author does not match owner".into(),
+            ));
+        }
         let revision = revision_number(&snapshot.revision)?;
         let predecessor = snapshot
             .supersedes_revision
@@ -104,7 +109,6 @@ impl SqliteStore {
             .filter(|number| *number != 0);
         if revision == 0
             || predecessor.is_some_and(|number| number >= revision)
-            || snapshot.author_id.is_empty()
             || snapshot
                 .valid_until
                 .is_some_and(|until| until <= snapshot.valid_from)
@@ -146,12 +150,21 @@ impl SqliteStore {
                 return Err(conflict());
             }
 
-            // A backdated replacement can also cap older intervals and
-            // suppress a successor that was scheduled for the future.
+            // All retained revisions are lower than the incoming revision.
+            // Clip earlier and equal starts, then preserve later starts.
+            let next_start: Option<String> = tx.query_row(
+                &format!(
+                    "SELECT MIN(valid_from) FROM memory_revisions WHERE {SCOPE}
+                          AND snapshot IS NOT NULL AND valid_from > ?5"
+                ),
+                params![owner, project, team, id, valid_from],
+                |row| row.get(0),
+            )?;
+            let effective_until = valid_until.iter().chain(next_start.iter()).min();
             tx.execute(
                 &format!(
                     "UPDATE memory_revisions SET effective_until = ?5 WHERE {SCOPE}
-                          AND (effective_until IS NULL OR effective_until > ?5)"
+                          AND valid_from <= ?5 AND (effective_until IS NULL OR effective_until > ?5)"
                 ),
                 params![owner, project, team, id, valid_from],
             )?;
@@ -159,7 +172,7 @@ impl SqliteStore {
                 "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id,
                                                entry_id, revision, snapshot, valid_from, effective_until)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![owner, project, team, id, revision, payload, valid_from, valid_until],
+                params![owner, project, team, id, revision, payload, valid_from, effective_until],
             )?;
             tx.commit()?;
             Ok(true)
@@ -179,7 +192,6 @@ impl SqliteStore {
                 &format!(
                     "SELECT snapshot, effective_until FROM memory_revisions
                       WHERE {SCOPE} AND snapshot IS NOT NULL AND valid_from <= ?5
-                        AND (effective_until IS NULL OR valid_from < effective_until)
                       ORDER BY valid_from DESC, revision DESC LIMIT 1"
                 ),
                 params![owner, project, team, id, effective_time(at)?],

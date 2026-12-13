@@ -88,6 +88,10 @@ fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
             ..identity.clone()
         },
     ];
+    assert!(matches!(
+        store.accept_memory_revision(&foreign[0], &first),
+        Err(StoreError::Parse(_))
+    ));
     for scope in &foreign {
         assert!(store.memory_revision_history(scope, 1).unwrap().is_empty());
         let adopted = MemoryRevision {
@@ -98,7 +102,7 @@ fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
         assert!(store.accept_memory_revision(scope, &adopted).unwrap());
     }
 
-    // A third accepted revision is backdated over the scheduled second one.
+    // A third accepted revision starts before the scheduled second one.
     // The competing input has a higher number but names a stale predecessor.
     let backdated = MemoryRevision {
         revision: "3".into(),
@@ -138,15 +142,34 @@ fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
     assert_eq!(read(before).unwrap().snapshot, first);
     assert_eq!(read(backdated.valid_from).unwrap().snapshot, backdated);
     assert!(read(backdated.valid_until.unwrap()).is_none());
-    assert!(read(second.valid_from).is_none());
+    assert_eq!(read(second.valid_from).unwrap().snapshot, second);
+    assert!(read(second.valid_until.unwrap()).is_none());
     assert!(!store.accept_memory_revision(&identity, &second).unwrap());
+
+    let same_start = MemoryRevision {
+        revision: "4".into(),
+        supersedes_revision: Some("3".into()),
+        valid_until: None,
+        ..backdated.clone()
+    };
+    assert!(
+        store
+            .accept_memory_revision(&identity, &same_start)
+            .unwrap()
+    );
+    let effective = read(same_start.valid_from).unwrap();
+    assert_eq!(effective.snapshot, same_start);
+    assert_eq!(effective.effective_until, Some(second.valid_from));
+    let history = store.memory_revision_history(&identity, 2).unwrap();
+    assert_eq!(history[1].effective_until, Some(backdated.valid_from));
+    assert_eq!(read(second.valid_from).unwrap().snapshot, second);
     assert!(matches!(
         store.delete_memory_revisions(&identity, "2"),
         Err(StoreError::MemoryRevisionConflict {
-            current_revision: Some(3)
+            current_revision: Some(4)
         })
     ));
-    assert!(store.delete_memory_revisions(&identity, "4").unwrap());
+    assert!(store.delete_memory_revisions(&identity, "5").unwrap());
     for scope in foreign {
         assert_eq!(
             store.memory_revision_history(&scope, 1).unwrap()[0]

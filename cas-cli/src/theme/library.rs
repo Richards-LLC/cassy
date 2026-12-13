@@ -1,17 +1,24 @@
 //! Team-scoped Commander theme library in Cassy Cloud.
 
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use url::Url;
 
+use crate::artifacts::{
+    cloud::{ArtifactDigest, ArtifactUploadClient},
+    slack::safe_url,
+};
 use crate::cloud::{CloudConfig, auth::CloudRequestExt, mutation_request};
 
-use super::{Refusal, RefusalCode, ThemeSpec};
+use super::{Background, Refusal, RefusalCode, Solved, ThemeSpec, css, solver};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 // Twice the largest of the first scene, an SVG woodland and a raster-backed
 // canvas pond, rounded up to 16 KiB. Inline assets count as part of the HTML.
 pub(super) const MAX_LIBRARY_SCENE_BYTES: usize = 32 * 1024;
@@ -38,7 +45,128 @@ struct LibraryAuthor {
 pub(crate) struct LibraryThemeSpec {
     #[serde(flatten)]
     pub metadata: LibraryTheme,
+    #[serde(flatten)]
+    pub content: LibrarySpec,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct LibrarySpec {
     pub spec: ThemeSpec,
+    pub(super) background_image: Option<LibraryImage>,
+}
+
+impl LibrarySpec {
+    pub(super) fn solve(&self) -> Result<Solved, Refusal> {
+        let background = self
+            .background_image
+            .as_ref()
+            .map(LibraryImage::background)
+            .transpose()?;
+        solver::solve_with_background(&self.spec, background)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct LibraryImage {
+    artifact_id: String,
+    mime: String,
+    size_bytes: u64,
+    sha256: String,
+}
+
+impl LibraryImage {
+    fn background(&self) -> Result<Background, Refusal> {
+        if !matches!(
+            self.mime.as_str(),
+            "image/png" | "image/jpeg" | "image/webp"
+        ) || !(1..=css::MAX_IMAGE_BYTES).contains(&self.size_bytes)
+            || self.sha256.len() != 64
+            || !self.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(image_refused(
+                "invalid team theme background image metadata",
+            ));
+        }
+        Ok(Background {
+            id: self.sha256[..16].to_ascii_lowercase(),
+            media_type: self.mime.clone(),
+        })
+    }
+
+    pub(super) fn verify(&self, image: &ThemeImage) -> Result<(), Refusal> {
+        if image.size_bytes() != self.size_bytes
+            || !image.sha256.eq_ignore_ascii_case(&self.sha256)
+            || image.mime != self.mime
+        {
+            return Err(image_refused(
+                "the background image does not match the team's declared size, SHA-256 or type",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct ThemeImage {
+    pub(super) bytes: Vec<u8>,
+    mime: &'static str,
+    sha256: String,
+}
+
+impl ThemeImage {
+    pub(super) fn read(path: &Path) -> Result<Self, Refusal> {
+        if !path.is_absolute() {
+            return Err(image_refused(
+                "give the background image's absolute path on this machine",
+            ));
+        }
+        let unreadable = |_| image_refused("could not read the background image");
+        let metadata = std::fs::metadata(path).map_err(unreadable)?;
+        if !metadata.is_file() {
+            return Err(image_refused("the background image must be a regular file"));
+        }
+        if metadata.len() > css::MAX_IMAGE_BYTES {
+            return Err(image_refused(
+                "the background image exceeds the 16 MiB limit",
+            ));
+        }
+        Self::read_bounded(
+            std::fs::File::open(path).map_err(unreadable)?,
+            css::MAX_IMAGE_BYTES,
+        )
+    }
+
+    fn read_bounded(reader: impl Read, limit: u64) -> Result<Self, Refusal> {
+        let mut bytes = Vec::new();
+        reader
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| image_refused("could not read the background image bytes"))?;
+        if bytes.len() as u64 > limit {
+            return Err(image_refused("the background image exceeds its size limit"));
+        }
+        let mime = css::still_image(&bytes).map_err(|why| {
+            image_refused(format!(
+                "the background image is {why}; use a still PNG, JPEG or WebP"
+            ))
+        })?;
+        let sha256 = format!("{:x}", Sha256::digest(&bytes));
+        Ok(Self {
+            bytes,
+            mime,
+            sha256,
+        })
+    }
+
+    fn size_bytes(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    pub(super) fn background(&self) -> Background {
+        Background {
+            id: self.sha256[..16].to_owned(),
+            media_type: self.mime.to_owned(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -54,6 +182,8 @@ struct ListResponse {
 pub(crate) struct ThemeLibrary {
     url: Url,
     token: String,
+    team_id: String,
+    artifacts: ArtifactUploadClient,
 }
 
 impl ThemeLibrary {
@@ -101,7 +231,12 @@ impl ThemeLibrary {
             .map_err(|_| unavailable("invalid Cloud endpoint"))?
             .pop_if_empty()
             .extend(["api", "teams", team, "themes"]);
-        Ok(Self { url, token })
+        Ok(Self {
+            url,
+            artifacts: ArtifactUploadClient::new(endpoint, &token),
+            token,
+            team_id: team.to_owned(),
+        })
     }
 
     pub(super) fn collection_url(&self) -> &Url {
@@ -124,12 +259,16 @@ impl ThemeLibrary {
         machine: &str,
     ) -> Result<LibraryTheme, Refusal> {
         spec.name = library_name(name.unwrap_or(&spec.name))?.to_owned();
-        require_portable(&spec)?;
+        let background = spec.background_image.take();
+        require_scene_size(&spec)?;
         let url = self.entry_url(&spec.name);
-        let response: ThemeResponse<LibraryTheme> = decode(
-            self.request("PUT", &url)
-                .cloud_send_json(json!({"spec": spec, "description": description.unwrap_or_default(), "machine": machine})),
-        )?;
+        let mut body = json!({"spec": spec, "description": description.unwrap_or_default(), "machine": machine});
+        if let Some(path) = background {
+            let artifact_id = self.upload_image(ThemeImage::read(Path::new(&path))?)?;
+            body["background_image"] = json!({"artifact_id": artifact_id});
+        }
+        let response: ThemeResponse<LibraryTheme> =
+            decode(self.request("PUT", &url).cloud_send_json(body))?;
         Ok(response.theme)
     }
 
@@ -141,8 +280,75 @@ impl ThemeLibrary {
     pub(crate) fn get(&self, name: &str) -> Result<LibraryThemeSpec, Refusal> {
         let response: ThemeResponse<LibraryThemeSpec> =
             self.read(&self.entry_url(library_name(name)?))?;
-        require_scene_size(&response.theme.spec)?;
+        let spec = &response.theme.content.spec;
+        if spec.background_image.is_some() {
+            return Err(image_refused(
+                "the team theme contains a local background image path",
+            ));
+        }
+        require_scene_size(spec)?;
         Ok(response.theme)
+    }
+
+    fn upload_image(&self, image: ThemeImage) -> Result<String, Refusal> {
+        let size_bytes = image.size_bytes();
+        let begun = self
+            .artifacts
+            .begin_theme_image(&self.team_id, image.mime, size_bytes, &image.sha256)
+            .map_err(|_| unavailable("Cloud could not reserve a team theme background upload"))?;
+        if !safe_url(&begun.upload_url) {
+            return Err(unavailable(
+                "Cloud returned an invalid background image upload location",
+            ));
+        }
+        self.artifacts
+            .upload(&begun, image.mime, size_bytes, image.bytes.as_slice())
+            .map_err(|_| unavailable("could not upload the team theme background image"))?;
+        self.artifacts
+            .complete(
+                &begun.artifact_id,
+                &ArtifactDigest {
+                    sha256: Some(image.sha256),
+                    size_bytes: Some(size_bytes),
+                },
+            )
+            .map_err(|_| {
+                unavailable("Cloud could not complete the team theme background upload")
+            })?;
+        Ok(begun.artifact_id)
+    }
+
+    pub(super) fn download_image(&self, image: &LibraryImage) -> Result<ThemeImage, Refusal> {
+        image.background()?;
+        let view = self
+            .artifacts
+            .view_url(&image.artifact_id)
+            .map_err(|_| unavailable("Cloud could not locate the team theme background image"))?;
+        if view.artifact_id != image.artifact_id
+            || view.size_bytes.is_some_and(|size| size != image.size_bytes)
+            || view.mime.as_ref().is_some_and(|mime| mime != &image.mime)
+            || !safe_url(&view.url)
+        {
+            return Err(image_refused(
+                "Cloud returned a background image location that does not match the team theme",
+            ));
+        }
+        // The storage URL carries its own authorization. Keep it out of errors.
+        let response = ureq::AgentBuilder::new()
+            .redirects(0)
+            .timeout(IMAGE_DOWNLOAD_TIMEOUT)
+            .build()
+            .get(&view.url)
+            .call()
+            .map_err(|_| unavailable("could not download the team theme background image"))?;
+        if response.status() != 200 {
+            return Err(unavailable(
+                "could not download the team theme background image",
+            ));
+        }
+        let downloaded = ThemeImage::read_bounded(response.into_reader(), image.size_bytes)?;
+        image.verify(&downloaded)?;
+        Ok(downloaded)
     }
 
     fn read<T: DeserializeOwned>(&self, url: &Url) -> Result<T, Refusal> {
@@ -177,13 +383,6 @@ pub(super) fn checked_name<'a>(name: &'a str, resource: &str) -> Result<&'a str,
     Ok(name)
 }
 
-pub(super) fn require_portable(spec: &ThemeSpec) -> Result<(), Refusal> {
-    if spec.background_image.is_some() {
-        return Err(local_background());
-    }
-    require_scene_size(spec)
-}
-
 fn require_scene_size(spec: &ThemeSpec) -> Result<(), Refusal> {
     let Some(scene) = &spec.scene else {
         return Ok(());
@@ -211,11 +410,8 @@ fn require_scene_size(spec: &ThemeSpec) -> Result<(), Refusal> {
     Ok(())
 }
 
-pub(super) fn local_background() -> Refusal {
-    Refusal::new(
-        RefusalCode::ImageRefused,
-        "a library theme cannot use a machine-local background_image path; use a data image in CSS",
-    )
+fn image_refused(message: impl Into<String>) -> Refusal {
+    Refusal::new(RefusalCode::ImageRefused, message)
 }
 
 fn unavailable(message: impl Into<String>) -> Refusal {
@@ -248,7 +444,9 @@ pub(super) fn decode_for<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{body_json, header, method, path};
+    use crate::theme::{capture::Shots, ops::Themes, store::Author};
+    use base64::Engine;
+    use wiremock::matchers::{body_bytes, body_json, header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     #[tokio::test]
@@ -268,6 +466,7 @@ mod tests {
         for scene in [None, Some(scene), Some(boundary)] {
             round_trip(scene).await;
         }
+        round_trip_photo().await;
     }
 
     async fn round_trip(scene: Option<String>) {
@@ -373,7 +572,7 @@ mod tests {
             assert!(json!(listed[0]).get("spec").is_none());
             let second_machine =
                 ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
-            let loaded = second_machine.get(name).unwrap().spec;
+            let loaded = second_machine.get(name).unwrap().content.spec;
             assert_eq!(loaded, spec);
             assert_eq!(
                 super::super::solve(&loaded).unwrap().theme.scene,
@@ -406,6 +605,213 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    async fn round_trip_photo() {
+        let server = MockServer::start().await;
+        let endpoint = server.uri();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0l8AAAAASUVORK5CYII=",
+        ).unwrap();
+        let digest =
+            json!({"size_bytes": bytes.len(), "sha256": format!("{:x}", Sha256::digest(&bytes))});
+        let attachment = json!({"artifact_id": "photo-1"});
+        let spec = json!({
+            "name": "Photo", "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"},
+            "css": ".conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }",
+        });
+        let portable = serde_json::from_value::<ThemeSpec>(spec.clone()).unwrap();
+        let entry = json!({"theme": {
+            "id": "theme-photo", "name": "Photo", "description": "", "machine": "first",
+            "author": {"user_id": "fixture"}, "created_at": "2026-12-07T04:00:00Z",
+            "updated_at": "2026-12-07T04:00:00Z", "spec": portable,
+            "background_image": {"artifact_id": "photo-1", "mime": "image/png",
+                "size_bytes": digest["size_bytes"], "sha256": digest["sha256"]},
+        }});
+        let entry_path = "/api/teams/team-a/themes/Photo";
+        let auth = || header("Authorization", "Bearer fixture-token");
+        Mock::given(method("POST"))
+            .and(path("/api/artifacts/begin"))
+            .and(auth())
+            .and(body_json(json!({
+                "purpose": "theme_image", "team_id": "team-a", "name": "Commander background",
+                "mime": "image/png", "size_bytes": digest["size_bytes"], "sha256": digest["sha256"],
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "artifact_id": "photo-1", "upload_url": format!("{endpoint}/signed/upload?fixture=upload"),
+                "required_headers": {"x-object-fixture": "private"},
+            })))
+            .expect(1).mount(&server).await;
+        Mock::given(method("PUT"))
+            .and(path("/signed/upload"))
+            .and(header("x-object-fixture", "private"))
+            .and(header("Content-Type", "image/png"))
+            .and(body_bytes(bytes.clone()))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/artifacts/photo-1/complete"))
+            .and(auth())
+            .and(body_json(digest.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT")).and(path(entry_path)).and(auth())
+            .and(body_json(json!({"spec": portable, "description": "", "machine": "first", "background_image": attachment})))
+            .respond_with(ResponseTemplate::new(201).set_body_json(entry.clone()))
+            .expect(1).mount(&server).await;
+        Mock::given(method("GET"))
+            .and(path(entry_path))
+            .and(auth())
+            .respond_with(ResponseTemplate::new(200).set_body_json(entry))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET")).and(path("/api/artifacts/photo-1/url")).and(auth())
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "artifact_id": "photo-1", "url": format!("{endpoint}/signed/download?fixture=download"),
+                "mime": "image/png", "size_bytes": digest["size_bytes"],
+            })))
+            .expect(3).mount(&server).await;
+        let mut tampered = bytes.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        let mut too_long = bytes.clone();
+        too_long.push(0);
+        for body in [tampered, too_long, bytes.clone()] {
+            Mock::given(method("GET"))
+                .and(path("/signed/download"))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+
+        tokio::task::spawn_blocking(move || {
+            let fixture = tempfile::tempdir().unwrap();
+            let source = Themes::new(&fixture.path().join("source"));
+            let target_root = fixture.path().join("target");
+            let target = Themes::new(&target_root);
+            let first = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
+            let second = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
+            let now = chrono::Utc::now();
+            let looked = |_: &Path, _: &_| {
+                Ok(Shots {
+                    captures: vec![],
+                    unreadable: vec![],
+                })
+            };
+            let file = fixture.path().join("fixture.png");
+            let mut local = spec;
+            local["background_image"] = json!(file);
+            let local_spec: ThemeSpec = serde_json::from_value(local.clone()).unwrap();
+            std::fs::write(&file, b"GIF89a").unwrap();
+            assert_eq!(
+                first
+                    .save(local_spec.clone(), None, None, "first")
+                    .unwrap_err()
+                    .code,
+                RefusalCode::ImageRefused
+            );
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_len(css::MAX_IMAGE_BYTES + 1)
+                .unwrap();
+            assert_eq!(
+                first
+                    .save(local_spec, None, None, "first")
+                    .unwrap_err()
+                    .code,
+                RefusalCode::ImageRefused
+            );
+            std::fs::write(&file, &bytes).unwrap();
+
+            let preview = source.preview_with(local, now, looked).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(preview.report_path).unwrap()).unwrap();
+            assert!(saved["spec"].get("background_image").is_none());
+            std::fs::remove_file(file).unwrap();
+            first
+                .save(
+                    source.library_spec(Some(&preview.preview_id)).unwrap(),
+                    None,
+                    None,
+                    "first",
+                )
+                .unwrap();
+
+            let get = || second.get("Photo").unwrap().content;
+            let target_preview = |theme| target.preview_library_with(&second, theme, now, looked);
+            let mut oversized = get();
+            oversized.background_image.as_mut().unwrap().size_bytes = css::MAX_IMAGE_BYTES + 1;
+            assert_eq!(
+                target_preview(oversized).unwrap_err().code,
+                RefusalCode::ImageRefused
+            );
+            let mut invalid_css = get();
+            invalid_css.spec.css =
+                Some(".conversation-shell { background: url(https://example.test/file); }".into());
+            assert_eq!(
+                target_preview(invalid_css).unwrap_err().code,
+                RefusalCode::CssLoadsFile
+            );
+            for _ in 0..2 {
+                assert_eq!(
+                    target_preview(get()).unwrap_err().code,
+                    RefusalCode::ImageRefused
+                );
+            }
+            assert!(!target_root.join("theme/images").exists());
+
+            let restored = target_preview(get()).unwrap();
+            assert_eq!(restored.preview_id, preview.preview_id);
+            assert!(restored.report.pairs.iter().all(|pair| pair.pass));
+            let id = restored.theme.background.unwrap().id;
+            let kept = target_root.join("theme/images").join(id);
+            assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+            let apply = || {
+                target.set_from_library(
+                    Author::operator(),
+                    get(),
+                    restored.preview_id.clone(),
+                    Some("requested".into()),
+                    now,
+                )
+            };
+            assert_eq!(apply().unwrap()["id"], restored.preview_id);
+            assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+            let mut corrupt = bytes;
+            *corrupt.last_mut().unwrap() ^= 1;
+            std::fs::write(&kept, corrupt).unwrap();
+            assert_eq!(apply().unwrap_err().code, RefusalCode::ImageRefused);
+            assert_eq!(target.read(now).unwrap()["revision"], 1);
+        })
+        .await
+        .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(
+            requests[..4]
+                .iter()
+                .map(|req| req.url.path())
+                .collect::<Vec<_>>(),
+            [
+                "/api/artifacts/begin",
+                "/signed/upload",
+                "/api/artifacts/photo-1/complete",
+                entry_path
+            ]
+        );
+        assert!(
+            requests
+                .iter()
+                .filter(|req| req.url.path().starts_with("/signed/"))
+                .all(|req| req.headers.get("authorization").is_none())
+        );
     }
 
     #[tokio::test]

@@ -105,7 +105,7 @@ pub(super) async fn library<R: SessionReadModel>(
     let themes: Vec<_> = stream::iter(entries).map(|entry| {
         let library = Arc::clone(&library);
         tokio::task::spawn_blocking(move || {
-            let palette = library.get(&entry.name).ok().and_then(|entry| solve(&entry.spec).ok()).map(|solved| {
+            let palette = library.get(&entry.name).ok().and_then(|entry| solve(&entry.content.spec).ok()).map(|solved| {
                 let colours = |roles: &std::collections::BTreeMap<Role, String>| SWATCH_ROLES.map(|role| roles[&role].clone());
                 json!({"light": colours(&solved.theme.light), "dark": colours(&solved.theme.dark)})
             });
@@ -140,7 +140,7 @@ pub(super) async fn library_choice<R: SessionReadModel>(
         let now = chrono::Utc::now();
         match choice {
             LibraryChoice::Preview { name, viewport, scheme } => {
-                let preview = themes.preview_library(library.get(&name)?.spec, now)?;
+                let preview = themes.preview_library(&library, library.get(&name)?.content, now)?;
                 let image = preview.captures.as_ref().ok().into_iter().flatten()
                     .find(|capture| capture.viewport == viewport && capture.scheme == scheme)
                     .and_then(|capture| std::fs::read(&capture.path).ok())
@@ -149,7 +149,7 @@ pub(super) async fn library_choice<R: SessionReadModel>(
                 Ok((json!({"preview_id": preview.preview_id, "image": image, "can_apply": can_apply, "captures_unavailable": preview.captures.as_ref().err()}), None))
             }
             LibraryChoice::Apply { name, preview_id } => {
-                themes.set_from_library(Author::operator(), library.get(&name)?.spec, preview_id, Some("requested".into()), now)?;
+                themes.set_from_library(Author::operator(), library.get(&name)?.content, preview_id, Some("requested".into()), now)?;
                 let theme = store.read().map_err(|error| Refusal::new(RefusalCode::HubStateUnwritable, error.to_string()))?;
                 let announcement = (theme.revision, theme.set_at);
                 Ok((json!(theme), Some(announcement)))

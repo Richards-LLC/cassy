@@ -786,22 +786,38 @@ for (const [name, viewport] of [["phone", { width: 390, height: 844 }]] as const
       await tab.getByRole("menuitemradio", { name: /^Appearance · System/ }).click();
       await expect(tab.locator("html")).toHaveAttribute("data-scheme", "light");
       await openConversation(tab, "cas-src");
+
+      // Reopening mounts fresh ticketed frames. Let both light documents
+      // commit before the OS switch replaces their initial navigations.
+      const report = visualPage(tab, "Gate report.html");
+      const frame = report.getByTestId("visual-frame");
+      const gate = frame.getByTitle("Gate report.html, a page from the supervisor", { exact: true });
+      const inside = gate.contentFrame();
+      await report.scrollIntoViewIfNeeded();
+      await expect(inside.getByRole("heading", { name: "Gate report" })).toBeVisible();
+      await visualPage(tab, "Flagged page.html").scrollIntoViewIfNeeded();
+      const plain = log.getByTitle("Flagged page.html, a page from the supervisor");
+      const plainHeading = plain.contentFrame().getByRole("heading", { name: "Hostile page" });
+      await expect(plainHeading).toBeVisible();
+
       // cas-2326: the frame chrome follows Commander's scheme and hands it to
       // the page (the iframe's color-scheme); a page without dark styles gets
       // the browser's own opaque backdrop, so it stays legible.
       await tab.emulateMedia({ colorScheme: "dark" });
       await expect(tab.locator("html")).toHaveAttribute("data-scheme", "dark");
-      await visualPage(tab, "Gate report.html").scrollIntoViewIfNeeded();
+      await expect.poll(() => tab.frames().map((loaded) => loaded.url()), {
+        message: "both inline pages commit their ticketed dark navigation",
+      }).toEqual(expect.arrayContaining([
+        expect.stringMatching(/^https:\/\/atlas\.test\/v1\/pages\/ticket-\d+-x+\/art-report\?theme=dark$/),
+        expect.stringMatching(/^https:\/\/atlas\.test\/v1\/pages\/ticket-\d+-x+\/art-hostile\?theme=dark$/),
+      ]));
       const card = fileCard(tab, "Gate report.html");
-      const frame = visualPage(tab, "Gate report.html").getByTestId("visual-frame");
       await expect(frame).toHaveCSS("background-color", await card.evaluate((node) => getComputedStyle(node).backgroundColor));
-      await expect(frame.getByTitle("Gate report.html, a page from the supervisor", { exact: true })).toHaveCSS("color-scheme", "dark");
-      const inside = tab.frameLocator('iframe[title="Gate report.html, a page from the supervisor"]');
+      await expect(gate).toHaveCSS("color-scheme", "dark");
       await expect(inside.locator("body")).toHaveCSS("background-color", "rgb(21, 23, 29)");
       // A page with no dark styles keeps a light backdrop under its dark text.
-      const plain = log.getByTitle("Flagged page.html, a page from the supervisor");
       await plain.scrollIntoViewIfNeeded();
-      await expect(tab.frameLocator('iframe[title="Flagged page.html, a page from the supervisor"]').getByRole("heading", { name: "Hostile page" })).toBeVisible();
+      await expect(plainHeading).toBeVisible();
       await tab.emulateMedia({ colorScheme: "light" });
       await expect(tab.locator("html")).toHaveAttribute("data-scheme", "light");
     });

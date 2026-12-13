@@ -13,6 +13,8 @@ use sha2::{Digest, Sha256};
 
 use super::{Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
 
+mod report;
+
 /// Applied themes kept for revert and re-apply, newest first.
 pub const HISTORY_LIMIT: usize = 10;
 
@@ -161,7 +163,7 @@ impl ThemeStore {
         {
             return Err(Refusal::new(RefusalCode::OutOfBounds, format!("`{key}` is not a built-in colourway")));
         }
-        self.update(|state| {
+        self.update_choice(|state| {
             if intent == Intent::Mood {
                 mood_gate(state, now)?;
                 state.last_mood_set_at = Some(now);
@@ -187,7 +189,7 @@ impl ThemeStore {
     /// The operator's revert is a choice like any other and makes them the
     /// owner; an agent's revert leaves the owner alone.
     pub fn revert(&self, to: RevertTo, author: Author, now: DateTime<Utc>) -> Result<ThemeState, Refusal> {
-        self.update(|state| {
+        self.update_choice(|state| {
             if author.is_operator() {
                 state.owner = Owner::Operator;
             }
@@ -247,6 +249,14 @@ impl ThemeStore {
             }
             Ok(changed)
         }).map(|(state, changed)| changed.then_some(state))
+    }
+
+    fn update_choice(&self, change: impl FnOnce(&mut ThemeState) -> Result<(), Refusal>) -> Result<ThemeState, Refusal> {
+        let state = self.update(change)?;
+        if let (Some(hub_root), Some(current)) = (self.dir.parent(), &state.current) {
+            report::dispatch(hub_root, current);
+        }
+        Ok(state)
     }
 
     fn update(&self, change: impl FnOnce(&mut ThemeState) -> Result<(), Refusal>) -> Result<ThemeState, Refusal> {

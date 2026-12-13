@@ -7523,14 +7523,76 @@ fn hub_restart_command_runs_the_installed_binary_at_the_recorded_address() {
     );
 }
 
-/// A theme chosen in Commander is saved, read back by every device and
-/// announced as ThemeChanged.
+/// The hub and agent apply and revert the local choice, then report its palette.
 #[tokio::test]
 async fn theme_write_is_read_back_and_announced() {
+    use crate::theme::capture::Shots;
+    use crate::theme::ops::{SetRequest, Themes};
+    use crate::theme::store::Author;
+    use chrono::{DateTime, Duration, Utc};
+    use serde_json::{Value, json};
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, Request as CloudRequest, ResponseTemplate};
+
+    async fn next_report(
+        reports: &mut tokio::sync::mpsc::UnboundedReceiver<(Value, bool)>,
+    ) -> (Value, bool) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), reports.recv())
+            .await
+            .expect("Cloud received a theme report")
+            .unwrap()
+    }
+
     let f = ops_fixture([Scope::MachineRead].into_iter().collect());
+    let cloud = MockServer::start().await;
+    crate::cloud::CloudConfig {
+        endpoint: cloud.uri(),
+        token: Some("fixture-token".into()),
+        ..Default::default()
+    }
+    .save_to_cas_dir(f.hub_root.parent().unwrap())
+    .unwrap();
+    let machine = super::MachineIdentityStore::new(&f.hub_root)
+        .load_or_create()
+        .unwrap()
+        .id;
+    let (send, mut reports) = tokio::sync::mpsc::unbounded_channel();
+    let latest = std::sync::Mutex::new(None::<DateTime<Utc>>);
+    Mock::given(method("PUT"))
+        .and(path("/api/me/commander-theme"))
+        .and(header("Authorization", "Bearer fixture-token"))
+        .respond_with(move |request: &CloudRequest| {
+            let body: Value = request.body_json().unwrap();
+            let at: DateTime<Utc> = body["set_at"].as_str().unwrap().parse().unwrap();
+            if body["colourway"] == "graphite" {
+                send.send((body, false)).unwrap();
+                return ResponseTemplate::new(503).set_delay(std::time::Duration::from_secs(4));
+            }
+            let mut latest = latest.lock().unwrap();
+            let applied = latest.is_none_or(|winner| at > winner);
+            if applied {
+                *latest = Some(at);
+            }
+            let lost_response = body["colourway"] == "moss" && applied;
+            send.send((body, applied)).unwrap();
+            if lost_response {
+                ResponseTemplate::new(503)
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({"applied": applied}))
+            }
+        })
+        .expect(7)
+        .mount(&cloud)
+        .await;
+
     let mut events = f.events.subscribe();
-    let (status, body) = f.call("PUT", "/v1/theme", Some(serde_json::json!({"colourway": "moss"}))).await;
+    let (status, body) = f
+        .call("PUT", "/v1/theme", Some(json!({"colourway": "moss"})))
+        .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    let moss = json!({"kind": "colourway", "colourway": "moss", "machine_id": machine, "set_at": body["current"]["set_at"]});
+    assert_eq!(next_report(&mut reports).await, (moss.clone(), true));
+    assert_eq!(next_report(&mut reports).await, (moss, false));
     let event = tokio::time::timeout(std::time::Duration::from_secs(2), events.recv())
         .await
         .expect("ThemeChanged is emitted")
@@ -7539,8 +7601,87 @@ async fn theme_write_is_read_back_and_announced() {
     assert_eq!(event.payload.expect("payload")["revision"], 1);
     let (status, theme) = f.call("GET", "/v1/theme", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(theme["current"]["choice"], serde_json::json!({"colourway": "moss"}));
+    assert_eq!(theme["current"]["choice"], json!({"colourway": "moss"}));
     assert_eq!(theme["owner"], "operator");
+
+    let applied_at: DateTime<Utc> = theme["set_at"].as_str().unwrap().parse().unwrap();
+    let themes = Themes::new(&f.hub_root);
+    let agent = || Author {
+        name: "agent-test".into(),
+        role: "supervisor".into(),
+    };
+    let preview = themes
+        .preview_with(
+            json!({
+                "name": "Fixture Rose",
+                "seeds": {"canvas": "#EFE6EC", "accent": "#C2416B"},
+                "scene": "<!doctype html><svg></svg>",
+            }),
+            applied_at,
+            |_, _| {
+                Ok(Shots {
+                    captures: vec![],
+                    unreadable: vec![],
+                })
+            },
+        )
+        .unwrap();
+    let custom_at = applied_at + Duration::nanoseconds(1);
+    themes
+        .set(
+            agent(),
+            SetRequest {
+                preview_id: Some(preview.preview_id),
+                intent: Some("requested".into()),
+                ..Default::default()
+            },
+            custom_at,
+        )
+        .unwrap();
+    assert_eq!(preview.theme.light.len(), 15);
+    assert_eq!(preview.theme.dark.len(), 15);
+    let custom = json!({"kind": "custom", "name": "Fixture Rose", "machine_id": machine, "set_at": custom_at,
+        "light": preview.theme.light, "dark": preview.theme.dark});
+    assert_eq!(next_report(&mut reports).await, (custom, true));
+
+    // An older report from a local revert cannot replace a newer Cloud choice.
+    let stale_at = applied_at - Duration::nanoseconds(1);
+    themes.revert(agent(), None, stale_at).unwrap();
+    let stale = json!({"kind": "colourway", "colourway": "moss", "machine_id": machine, "set_at": stale_at});
+    assert_eq!(next_report(&mut reports).await, (stale, false));
+
+    let (status, body) = f
+        .call("POST", "/v1/theme/revert", Some(json!({"to": "default"})))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let slate = json!({"kind": "colourway", "colourway": "slate", "machine_id": machine, "set_at": body["current"]["set_at"]});
+    assert_eq!(next_report(&mut reports).await, (slate, true));
+
+    // The local result is readable while Cloud is still unavailable.
+    let changed = tokio::task::spawn_blocking(move || {
+        themes.set(
+            agent(),
+            SetRequest {
+                colourway: Some("graphite".into()),
+                intent: Some("requested".into()),
+                ..Default::default()
+            },
+            Utc::now(),
+        )
+    });
+    let changed = tokio::time::timeout(std::time::Duration::from_secs(3), changed)
+        .await
+        .expect("local apply did not wait for Cloud")
+        .unwrap()
+        .unwrap();
+    let (status, theme) = f.call("GET", "/v1/theme", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(theme["current"]["choice"], json!({"colourway": "graphite"}));
+    assert_eq!(theme["set_at"], changed["set_at"]);
+    let graphite = json!({"kind": "colourway", "colourway": "graphite", "machine_id": machine, "set_at": changed["set_at"]});
+    assert_eq!(next_report(&mut reports).await, (graphite.clone(), false));
+    assert_eq!(next_report(&mut reports).await, (graphite, false));
+    cloud.verify().await;
 }
 
 /// A show a supervisor fires is announced once as ShowFired, with its author,

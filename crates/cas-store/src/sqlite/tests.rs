@@ -10,6 +10,169 @@ use crate::{SqliteRuleStore, SqliteSkillStore, SqliteTaskStore};
 use cas_types::{Rule, Skill, Task};
 
 #[test]
+fn cas_0b24_memory_revision_replay_serializes_and_isolates_scope() {
+    use crate::{MEMORY_REVISION_SCHEMA, MemoryIdentity, MemoryRevision, StoreError};
+    use serde_json::json;
+    use std::sync::Barrier;
+
+    let dir = TempDir::new().unwrap();
+    let store = SqliteStore::open(dir.path()).unwrap();
+    store.init().unwrap();
+    let legacy = Entry::new("e1".into(), "local notes".into());
+    store.add(&legacy).unwrap();
+    {
+        let conn = store.conn.lock().unwrap();
+        for sql in MEMORY_REVISION_SCHEMA {
+            conn.execute(sql, []).unwrap();
+        }
+    }
+
+    let identity = MemoryIdentity {
+        owner_id: "u1".into(),
+        project_canonical_id: "demo".into(),
+        team_id: Some("t1".into()),
+        entry_id: legacy.id.clone(),
+    };
+    let first: MemoryRevision = serde_json::from_value(json!({
+        "revision": "1", "author_id": "u1", "recorded_at": "2027-01-01T00:00:00Z",
+        "valid_from": "2027-01-01T00:00:00Z", "data": {"content": "green"}
+    }))
+    .unwrap();
+    let second: MemoryRevision = serde_json::from_value(json!({
+        "revision": "2", "supersedes_revision": "1", "author_id": "u1",
+        "recorded_at": "2027-01-18T00:00:00Z", "valid_from": "2027-02-01T00:00:00Z",
+        "valid_until": "2027-03-01T00:00:00Z", "change_reason": "corrected colour",
+        "source_ids": ["source-1"], "data": {"content": "blue"}
+    }))
+    .unwrap();
+    assert!(matches!(
+        store.accept_memory_revision(&identity, &second),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: None
+        })
+    ));
+    assert!(store.accept_memory_revision(&identity, &first).unwrap());
+    assert!(store.accept_memory_revision(&identity, &second).unwrap());
+    assert!(!store.accept_memory_revision(&identity, &first).unwrap());
+    let different = MemoryRevision {
+        change_reason: Some("conflicting replay".into()),
+        ..second.clone()
+    };
+    assert!(matches!(
+        store.accept_memory_revision(&identity, &different),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(2)
+        })
+    ));
+
+    let mut legacy_after_access = store.get(&legacy.id).unwrap();
+    legacy_after_access.access_count += 1;
+    legacy_after_access.last_accessed = Some(second.recorded_at);
+    store.update(&legacy_after_access).unwrap();
+    assert!(!store.accept_memory_revision(&identity, &second).unwrap());
+    let retained = store.memory_revision_history(&identity, 1).unwrap();
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].snapshot, second);
+
+    let foreign = [
+        MemoryIdentity {
+            owner_id: "u2".into(),
+            ..identity.clone()
+        },
+        MemoryIdentity {
+            project_canonical_id: "other".into(),
+            ..identity.clone()
+        },
+        MemoryIdentity {
+            team_id: None,
+            ..identity.clone()
+        },
+    ];
+    for scope in &foreign {
+        assert!(store.memory_revision_history(scope, 1).unwrap().is_empty());
+        let adopted = MemoryRevision {
+            revision: "7".into(),
+            author_id: scope.owner_id.clone(),
+            ..first.clone()
+        };
+        assert!(store.accept_memory_revision(scope, &adopted).unwrap());
+    }
+
+    // A third accepted revision is backdated over the scheduled second one.
+    // The competing input has a higher number but names a stale predecessor.
+    let backdated = MemoryRevision {
+        revision: "3".into(),
+        supersedes_revision: Some("2".into()),
+        valid_from: second.valid_from - Duration::days(6),
+        valid_until: Some(second.valid_from - Duration::days(4)),
+        ..second.clone()
+    };
+    let stale = MemoryRevision {
+        revision: "4".into(),
+        supersedes_revision: Some("1".into()),
+        ..backdated.clone()
+    };
+    let ready = Barrier::new(2);
+    let other = SqliteStore {
+        conn: crate::shared_db::dedicated_connection(&dir.path().join("cas.db")).unwrap(),
+        cas_dir: dir.path().into(),
+        origin_project: None,
+    };
+    std::thread::scope(|threads| {
+        let racing = threads.spawn(|| {
+            ready.wait();
+            other.accept_memory_revision(&identity, &stale)
+        });
+        ready.wait();
+        assert!(store.accept_memory_revision(&identity, &backdated).unwrap());
+        assert!(matches!(
+            racing.join().unwrap(),
+            Err(StoreError::MemoryRevisionConflict {
+                current_revision: Some(2 | 3)
+            })
+        ));
+    });
+
+    let before = backdated.valid_from - Duration::nanoseconds(1);
+    let read = |at| store.memory_revision_at(&identity, at).unwrap();
+    assert_eq!(read(before).unwrap().snapshot, first);
+    assert_eq!(read(backdated.valid_from).unwrap().snapshot, backdated);
+    assert!(read(backdated.valid_until.unwrap()).is_none());
+    assert!(read(second.valid_from).is_none());
+    assert!(!store.accept_memory_revision(&identity, &second).unwrap());
+    assert!(matches!(
+        store.delete_memory_revisions(&identity, "2"),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(3)
+        })
+    ));
+    assert!(store.delete_memory_revisions(&identity, "4").unwrap());
+    for scope in foreign {
+        assert_eq!(
+            store.memory_revision_history(&scope, 1).unwrap()[0]
+                .snapshot
+                .revision,
+            "7"
+        );
+    }
+    let unchanged = store.get(&legacy.id).unwrap();
+    assert_eq!(unchanged.content, legacy.content);
+    assert_eq!(unchanged.access_count, 1);
+
+    let deleted_first = MemoryIdentity {
+        entry_id: "deleted-first".into(),
+        ..identity
+    };
+    assert!(store.delete_memory_revisions(&deleted_first, "3").unwrap());
+    assert!(matches!(
+        store.accept_memory_revision(&deleted_first, &first),
+        Err(StoreError::MemoryRevisionConflict {
+            current_revision: Some(3)
+        })
+    ));
+}
+
+#[test]
 fn cas_25eb1_two_sqlite_checkouts_generate_distinct_memory_ids() {
     let a = TempDir::new().unwrap();
     let b = TempDir::new().unwrap();

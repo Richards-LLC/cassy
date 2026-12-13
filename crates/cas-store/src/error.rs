@@ -54,6 +54,9 @@ pub enum StoreError {
     #[error("parse error: {0}")]
     Parse(String),
 
+    #[error("memory revision conflicts with the accepted history (head: {current_revision:?})")]
+    MemoryRevisionConflict { current_revision: Option<i64> },
+
     /// Another close already owns the exact active proof cycle. Preserve its
     /// transactional snapshot so callers can report it without a racy re-read.
     #[error(

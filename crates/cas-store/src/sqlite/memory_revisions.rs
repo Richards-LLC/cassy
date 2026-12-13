@@ -1,0 +1,303 @@
+//! Accepted decision snapshots and deletion fences from a negotiated scope.
+
+use chrono::{DateTime, Datelike, SecondsFormat, Utc};
+use rusqlite::{OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::SqliteStore;
+use crate::shared_db::{ImmediateTx, lock_connection, with_write_retry};
+use crate::{Result, StoreError};
+
+/// Additive schema installed by the migration runner. Ordinary entry reads,
+/// indexing and access metadata never use this table.
+pub const MEMORY_REVISION_SCHEMA: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS memory_revisions (
+        owner_id TEXT NOT NULL,
+        project_canonical_id TEXT NOT NULL,
+        team_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        snapshot TEXT,
+        valid_from TEXT,
+        effective_until TEXT,
+        PRIMARY KEY (owner_id, project_canonical_id, team_id, entry_id, revision),
+        CHECK ((snapshot IS NULL AND valid_from IS NULL AND effective_until IS NULL)
+            OR (snapshot IS NOT NULL AND valid_from IS NOT NULL))
+    ) WITHOUT ROWID",
+    "CREATE INDEX IF NOT EXISTS idx_memory_revisions_effective
+        ON memory_revisions (owner_id, project_canonical_id, team_id, entry_id,
+                             valid_from DESC, revision DESC)
+        WHERE snapshot IS NOT NULL",
+];
+
+/// Stable entry identity within an authenticated owner/project/team scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryIdentity {
+    pub owner_id: String,
+    pub project_canonical_id: String,
+    pub team_id: Option<String>,
+    pub entry_id: String,
+}
+
+impl MemoryIdentity {
+    fn key(&self) -> Result<[&str; 4]> {
+        if self.owner_id.is_empty()
+            || self.project_canonical_id.is_empty()
+            || self.team_id.as_deref() == Some("")
+            || self.entry_id.is_empty()
+        {
+            return Err(StoreError::Parse("incomplete memory identity".into()));
+        }
+        Ok([
+            &self.owner_id,
+            &self.project_canonical_id,
+            self.team_id.as_deref().unwrap_or_default(),
+            &self.entry_id,
+        ])
+    }
+}
+
+/// Immutable server snapshot. Revisions use the protocol's decimal strings.
+/// An omitted predecessor (or `"0"`) anchors an initial or adopted record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MemoryRevision {
+    pub revision: String,
+    pub supersedes_revision: Option<String>,
+    pub author_id: String,
+    pub recorded_at: DateTime<Utc>,
+    pub valid_from: DateTime<Utc>,
+    pub valid_until: Option<DateTime<Utc>>,
+    pub change_reason: Option<String>,
+    #[serde(default)]
+    pub source_ids: Vec<String>,
+    pub data: Map<String, Value>,
+}
+
+/// A retained snapshot and its end after permanent replacement caps. An end
+/// at or before `snapshot.valid_from` means it never became effective locally.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredMemoryRevision {
+    pub snapshot: MemoryRevision,
+    pub effective_until: Option<DateTime<Utc>>,
+}
+
+// The first four parameters are the same exact key for every operation.
+const SCOPE: &str = "(owner_id, project_canonical_id, team_id, entry_id) = (?1, ?2, ?3, ?4)";
+
+impl SqliteStore {
+    /// Accept a server snapshot in the supplied, already authorized scope.
+    /// Returns `false` for an exact replay. Missing predecessors, competing
+    /// successors, changed payloads at the same revision and fences conflict.
+    pub fn accept_memory_revision(
+        &self,
+        identity: &MemoryIdentity,
+        snapshot: &MemoryRevision,
+    ) -> Result<bool> {
+        let [owner, project, team, id] = identity.key()?;
+        let revision = revision_number(&snapshot.revision)?;
+        let predecessor = snapshot
+            .supersedes_revision
+            .as_deref()
+            .map(revision_number)
+            .transpose()?
+            .filter(|number| *number != 0);
+        if revision == 0
+            || predecessor.is_some_and(|number| number >= revision)
+            || snapshot.author_id.is_empty()
+            || snapshot
+                .valid_until
+                .is_some_and(|until| until <= snapshot.valid_from)
+        {
+            return Err(StoreError::Parse("invalid accepted memory snapshot".into()));
+        }
+        let valid_from = effective_time(snapshot.valid_from)?;
+        let valid_until = snapshot.valid_until.map(effective_time).transpose()?;
+        let payload = serde_json::to_string(snapshot)?;
+
+        with_write_retry(|| {
+            let conn = lock_connection(&self.conn)?;
+            let tx = ImmediateTx::new(&conn)?;
+            let head = memory_head(&tx, identity)?;
+            let current_revision = head.map(|(number, _)| number);
+            let conflict = || StoreError::MemoryRevisionConflict { current_revision };
+
+            if let Some((number, deleted)) = head {
+                if deleted {
+                    return Err(conflict());
+                }
+                if revision <= number {
+                    let stored: Option<String> = tx.query_row(
+                        &format!("SELECT snapshot FROM memory_revisions WHERE {SCOPE} AND revision = ?5"),
+                        params![owner, project, team, id, revision],
+                        |row| row.get(0),
+                    ).optional()?;
+                    return match stored {
+                        Some(stored)
+                            if serde_json::from_str::<MemoryRevision>(&stored)? == *snapshot =>
+                        {
+                            Ok(false)
+                        }
+                        _ => Err(conflict()),
+                    };
+                }
+            }
+            if predecessor != current_revision {
+                return Err(conflict());
+            }
+
+            // A backdated replacement can also cap older intervals and
+            // suppress a successor that was scheduled for the future.
+            tx.execute(
+                &format!(
+                    "UPDATE memory_revisions SET effective_until = ?5 WHERE {SCOPE}
+                          AND (effective_until IS NULL OR effective_until > ?5)"
+                ),
+                params![owner, project, team, id, valid_from],
+            )?;
+            tx.execute(
+                "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id,
+                                               entry_id, revision, snapshot, valid_from, effective_until)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![owner, project, team, id, revision, payload, valid_from, valid_until],
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+
+    /// Resolve the fact effective at `at`. Pass `Utc::now()` for the current fact.
+    pub fn memory_revision_at(
+        &self,
+        identity: &MemoryIdentity,
+        at: DateTime<Utc>,
+    ) -> Result<Option<StoredMemoryRevision>> {
+        let [owner, project, team, id] = identity.key()?;
+        let conn = lock_connection(&self.conn)?;
+        let candidate = conn
+            .query_row(
+                &format!(
+                    "SELECT snapshot, effective_until FROM memory_revisions
+                      WHERE {SCOPE} AND snapshot IS NOT NULL AND valid_from <= ?5
+                        AND (effective_until IS NULL OR valid_from < effective_until)
+                      ORDER BY valid_from DESC, revision DESC LIMIT 1"
+                ),
+                params![owner, project, team, id, effective_time(at)?],
+                snapshot_columns,
+            )
+            .optional()?;
+        let candidate = candidate.map(decode_snapshot).transpose()?;
+        Ok(candidate.filter(|revision| revision.effective_until.is_none_or(|until| at < until)))
+    }
+
+    /// Retained snapshots in descending revision order, capped at 100 rows.
+    pub fn memory_revision_history(
+        &self,
+        identity: &MemoryIdentity,
+        limit: usize,
+    ) -> Result<Vec<StoredMemoryRevision>> {
+        let [owner, project, team, id] = identity.key()?;
+        let conn = lock_connection(&self.conn)?;
+        let mut statement = conn.prepare_cached(&format!(
+            "SELECT snapshot, effective_until FROM memory_revisions
+             WHERE {SCOPE} AND snapshot IS NOT NULL ORDER BY revision DESC LIMIT ?5",
+        ))?;
+        let rows = statement.query_map(
+            params![owner, project, team, id, limit.min(100)],
+            snapshot_columns,
+        )?;
+        rows.map(|row| decode_snapshot(row?)).collect()
+    }
+
+    /// Apply an authoritative deletion even if its preceding snapshots are
+    /// missing locally. Returns `false` for an exact fence replay.
+    pub fn delete_memory_revisions(
+        &self,
+        identity: &MemoryIdentity,
+        server_revision: &str,
+    ) -> Result<bool> {
+        let [owner, project, team, id] = identity.key()?;
+        let revision = revision_number(server_revision)?;
+        if revision == 0 {
+            return Err(StoreError::Parse("invalid memory deletion revision".into()));
+        }
+
+        with_write_retry(|| {
+            let conn = lock_connection(&self.conn)?;
+            let tx = ImmediateTx::new(&conn)?;
+            if let Some((current_revision, deleted)) = memory_head(&tx, identity)? {
+                if deleted && revision == current_revision {
+                    return Ok(false);
+                }
+                if deleted || revision <= current_revision {
+                    return Err(StoreError::MemoryRevisionConflict {
+                        current_revision: Some(current_revision),
+                    });
+                }
+            }
+            tx.execute(
+                &format!("DELETE FROM memory_revisions WHERE {SCOPE}"),
+                params![owner, project, team, id],
+            )?;
+            tx.execute(
+                "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id, entry_id, revision)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![owner, project, team, id, revision],
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+    }
+}
+
+fn memory_head(
+    conn: &rusqlite::Connection,
+    identity: &MemoryIdentity,
+) -> Result<Option<(i64, bool)>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT revision, snapshot IS NULL FROM memory_revisions
+                  WHERE {SCOPE} ORDER BY revision DESC LIMIT 1"
+            ),
+            identity.key()?,
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
+fn revision_number(value: &str) -> Result<i64> {
+    value
+        .parse::<i64>()
+        .ok()
+        .filter(|number| *number >= 0 && number.to_string() == value)
+        .ok_or_else(|| StoreError::Parse("invalid decimal memory revision".into()))
+}
+
+fn effective_time(time: DateTime<Utc>) -> Result<String> {
+    if !(0..=9999).contains(&time.year()) {
+        return Err(StoreError::Parse(
+            "memory validity is outside RFC3339 range".into(),
+        ));
+    }
+    // Fixed width and UTC preserve instant order in SQLite, including fractions.
+    Ok(time.to_rfc3339_opts(SecondsFormat::Nanos, true))
+}
+
+fn snapshot_columns(row: &Row<'_>) -> rusqlite::Result<(String, Option<String>)> {
+    Ok((row.get(0)?, row.get(1)?))
+}
+
+fn decode_snapshot(
+    (snapshot, effective_until): (String, Option<String>),
+) -> Result<StoredMemoryRevision> {
+    Ok(StoredMemoryRevision {
+        snapshot: serde_json::from_str(&snapshot)?,
+        effective_until: effective_until
+            .map(|value| value.parse())
+            .transpose()
+            .map_err(|error| {
+                StoreError::Parse(format!("invalid stored memory validity: {error}"))
+            })?,
+    })
+}

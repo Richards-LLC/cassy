@@ -284,6 +284,7 @@ mod m307_artifact_preview_sources;
 mod m308_tasks_improvements_work_target;
 mod m309_prompt_queue_dedupe_digest;
 mod m310_sync_conflicts_discarded_body_digest;
+mod m311_memory_revisions;
 pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_noise_queue;
 pub(crate) use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
@@ -606,6 +607,7 @@ pub const MIGRATIONS: &[Migration] = &[
     m308_tasks_improvements_work_target::MIGRATION,
     m309_prompt_queue_dedupe_digest::MIGRATION,
     m310_sync_conflicts_discarded_body_digest::MIGRATION,
+    m311_memory_revisions::MIGRATION,
 ];
 
 #[cfg(test)]

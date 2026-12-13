@@ -46,6 +46,7 @@ export class AppearanceSheet {
   private dialog?: HTMLDialogElement;
   private release?: () => void;
   private catalog?: LibraryCatalog | null;
+  private catalogStale = false;
   private loading?: AbortController;
   private selection?: Selection;
   private libraryNotice?: string;
@@ -55,6 +56,7 @@ export class AppearanceSheet {
   open(): void {
     const dialog = this.ensureDialog();
     this.catalog = undefined;
+    this.catalogStale = false;
     this.libraryNotice = undefined;
     this.deletedWithWarning.clear();
     this.render();
@@ -66,13 +68,13 @@ export class AppearanceSheet {
       const snapshot = this.source.snapshot();
       const previous = history;
       history = snapshot.history;
-      if (this.selection?.edit) return;
       const saves = savedThemes(previous), current = savedThemes(history);
       // A directly applied theme has a library link without an autosave label.
       const unlinked = history.some(item => !item.library_id && previous.some(old =>
         old.library_id && old.id === item.id && old.set_at === item.set_at));
-      const catalogChanged = unlinked || current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
-      if (snapshot.hubs && (catalogChanged || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
+      this.catalogStale ||= unlinked || current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
+      if (this.selection?.edit) return;
+      if (snapshot.hubs && (this.catalogStale || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
       else this.render();
     });
     openModal(dialog, { fallbackOpener: "#command-palette-toggle" });
@@ -139,6 +141,7 @@ export class AppearanceSheet {
   }
 
   private async loadLibrary(): Promise<void> {
+    this.catalogStale = false;
     this.loading?.abort();
     const request = this.loading = new AbortController();
     this.render();
@@ -146,7 +149,7 @@ export class AppearanceSheet {
     if (this.loading !== request) return;
     this.catalog = catalog;
     this.loading = undefined;
-    if (this.dialog?.open) this.render();
+    if (this.dialog?.open && !this.selection?.edit) this.render();
   }
 
   private async previewLibrary(name: string): Promise<void> {
@@ -172,7 +175,8 @@ export class AppearanceSheet {
   private backToLibrary(selection: Selection): void {
     selection.request.abort();
     this.selection = undefined;
-    this.render();
+    if (this.catalogStale && this.source.snapshot().hubs) void this.loadLibrary();
+    else this.render();
     this.focus(`swatch-${selection.entry.name}`);
   }
 

@@ -476,7 +476,7 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       }
     });
 
-    await journey.stage("A directly applied theme disappears from both open libraries while its look stays", async () => {
+    await journey.stage("A directly applied theme disappears after the peer returns from another theme's rename", async () => {
       await openAppearance(page);
       await openAppearance(other);
       await teamCard(other, ROSE.name).click();
@@ -488,7 +488,20 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       const applied = theme.current!;
       expect(applied.library_id).toBeTruthy();
       const background = await canvas(page);
+      await teamCard(page, unrelated.name).click();
+      const preview = page.getByRole("dialog", { name: `Preview ${unrelated.name}` });
+      await preview.getByRole("button", { name: "Rename" }).click();
+      const rename = page.getByRole("dialog", { name: `Rename ${unrelated.name}` });
+      const name = rename.getByRole("textbox", { name: "New name" });
+      const draft = `${unrelated.name} new`;
+      await name.fill(draft);
+      // The list's theme chip is replaced when the desktop ingests the revision.
+      const chip = await page.getByTestId("theme-chip").locator(".theme-chip-name").elementHandle();
       await deleteTeamTheme(other, ROSE.name);
+      await chip.waitForElementState("hidden", { timeout: 5_000 });
+      await expect(name).toHaveValue(draft);
+      await rename.getByRole("button", { name: "Cancel" }).click();
+      await preview.getByRole("button", { name: "Back" }).click();
 
       for (const tab of [page, other]) {
         await expect(teamCard(tab, ROSE.name)).toHaveCount(0);
@@ -497,10 +510,10 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
         await expect.poll(() => canvas(tab)).toBe(background);
       }
       expect(theme.current).toEqual({ ...applied, library_id: undefined });
-      await appearanceSheet(page).getByRole("button", { name: "Close appearance" }).click();
     });
 
     await journey.stage("Appearance keeps an operator's history choice applied when its library save is refused", async () => {
+      await appearanceSheet(page).getByRole("button", { name: "Close appearance" }).click();
       await openAppearance(page);
       const sheet = appearanceSheet(page);
       await sheet.getByRole("button", { name: `Apply ${FOREST.name}` }).click();

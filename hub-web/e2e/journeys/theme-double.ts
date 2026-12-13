@@ -88,6 +88,16 @@ export class ThemeDouble {
     if (method !== "POST" || !entry) return { status: 404, json: { code: "library_not_found" } };
     if (body.action === "delete") {
       this.libraryEntries = this.libraryEntries.filter(theme => theme !== entry);
+      const clearSave = (applied: AppliedTheme): AppliedTheme =>
+        applied.library_save?.status === "saved" && applied.library_save.name === entry.name
+          ? { ...applied, library_save: undefined } : applied;
+      const history = this.state.history.map(clearSave);
+      if (history.some((applied, index) => applied !== this.state.history[index])) {
+        this.change(() => {
+          if (this.state.current) this.state.current = clearSave(this.state.current);
+          this.state.history = history;
+        });
+      }
       return { status: 200, json: { deleted: true } };
     }
     if (body.action === "rename") {

@@ -67,9 +67,9 @@ export class AppearanceSheet {
     this.release = this.source.onChange(() => {
       if (!dialog.open || this.selection?.edit) return;
       const current = this.savedThemes();
-      const saved = current.some(entry => !saves.includes(entry));
+      const catalogChanged = current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
       saves = current;
-      if (this.source.snapshot().hubs && (saved || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
+      if (this.source.snapshot().hubs && (catalogChanged || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
       else this.render();
     });
     openModal(dialog, { fallbackOpener: "#command-palette-toggle" });

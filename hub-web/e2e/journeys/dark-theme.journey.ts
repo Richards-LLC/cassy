@@ -350,7 +350,8 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
 
 test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f)", journeyPart, async ({ page, journey, browser, baseURL }) => {
   if (await phoneLayout(page)) return;
-  const theme = new ThemeDouble("atlas");
+  const unrelated = TEAM_THEMES[0]!;
+  const theme = new ThemeDouble("atlas", { entries: [unrelated], candidate: ROSE });
   await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
   const second = await browser.newContext({ baseURL, viewport: page.viewportSize() ?? undefined, colorScheme: "light" });
   try {
@@ -407,21 +408,49 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       }
     });
 
-    await journey.stage("Appearance reports queued and completed library saves without repainting the look", async () => {
+    await journey.stage("Appearance follows library saves and a deletion from the phone without changing the applied look", async () => {
+      let catalogReads = 0;
+      page.on("request", request => {
+        if (request.method() === "GET" && new URL(request.url()).pathname === "/v1/theme/library") catalogReads++;
+      });
       await openCommands(page);
       await commandPalette(page).locator('[data-palette-action="appearance"]').click();
       const sheet = appearanceSheet(page);
       const verdict = sheet.getByRole("status", { name: "Current theme" });
+      const library = sheet.getByRole("region", { name: "Team theme library" });
+      const unrelatedCard = library.getByRole("button", { name: unrelated.name, exact: true });
+      await expect(unrelatedCard).toBeVisible();
+      const initialReads = catalogReads;
       const applied = theme.current!;
       theme.changeLibrarySave({ status: "pending" });
       await expect(verdict).toContainText("Team library save queued.");
       await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
+      expect(catalogReads).toBe(initialReads);
       const savedName = "Forest night (c54a2f31)";
+      const savedCard = library.getByRole("button", { name: savedName, exact: true });
       theme.changeLibrarySave({ status: "saved", name: savedName });
       await expect(verdict).toContainText(`Saved to the team library as ${savedName}.`);
-      await expect(sheet.getByRole("region", { name: "Team theme library" }).getByRole("button", { name: savedName, exact: true })).toBeVisible();
-      expect(theme.current?.id).toBe(applied.id);
-      expect(theme.current?.set_at).toBe(applied.set_at);
+      await expect(savedCard).toBeVisible();
+
+      await other.setViewportSize({ width: 390, height: 844 });
+      await openCommands(other);
+      await commandPalette(other).locator('[data-palette-action="appearance"]').click();
+      const phoneSheet = appearanceSheet(other);
+      const phoneLibrary = phoneSheet.getByRole("region", { name: "Team theme library" });
+      const phoneCard = phoneLibrary.getByRole("button", { name: savedName, exact: true });
+      await phoneCard.click();
+      await other.getByRole("dialog", { name: `Preview ${savedName}` }).getByRole("button", { name: "Delete", exact: true }).click();
+      await other.getByRole("dialog", { name: `Delete ${savedName}` }).getByRole("button", { name: "Delete theme" }).click();
+
+      await expect(verdict).not.toContainText("Saved to the team library");
+      await expect(savedCard).toHaveCount(0);
+      await expect(unrelatedCard).toBeVisible();
+      await expect(phoneLibrary.getByRole("button", { name: unrelated.name, exact: true })).toBeVisible();
+      await expect(phoneCard).toHaveCount(0);
+      await expect(phoneSheet.getByRole("status", { name: "Current theme" })).not.toContainText("Saved to the team library");
+      await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
+      expect(theme.current).toEqual(applied);
+      await phoneSheet.getByRole("button", { name: "Close appearance" }).click();
       await sheet.getByRole("button", { name: "Close appearance" }).click();
     });
 

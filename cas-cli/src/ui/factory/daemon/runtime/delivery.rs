@@ -1215,6 +1215,21 @@ impl FactoryDaemon {
                 if receipt.stamped {
                     self.queue_jobs.watch_operator_receipt(receipt.notification_id);
                 }
+                // The Commander card sends this through the verified relay.
+                // Resume even if the pane never starts an operator turn.
+                if matches!(outcome, SendOutcome::Enqueued(_))
+                    && receipt.stamped
+                    && target == self.app.supervisor_name()
+                    && text == "Resume from standby."
+                    && !urgent
+                    && in_reply_to.is_none()
+                    && crate::factory_standby::active(self.app.cas_dir(), &self.session_name)
+                {
+                    match crate::factory_standby::resume_for_commander(self.app.cas_dir(), &self.session_name).await {
+                        Ok(report) => tracing::info!(target: "cas::commander", %report),
+                        Err(error) => tracing::warn!(target: "cas::commander", session = %self.session_name, %error, "Commander could not resume standby"),
+                    }
+                }
                 if let Some(live_view) = live_view {
                     match live_view {
                         Ok(Some(message)) => self.broadcast_daemon_message(

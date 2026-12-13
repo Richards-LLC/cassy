@@ -5391,6 +5391,23 @@ impl CasCore {
         {
             return Err(delivery_merge_in_progress(&holder, &path));
         }
+        // Keep one owner for this delivery through close, including daemon
+        // calls and retries with different MCP arguments. The colon keeps
+        // this key distinct from any Git target ref.
+        let _delivery_owner = if let Some(task_id) = task_id {
+            let owner = crate::worktree::target_lock::try_lock_delivery_target(
+                &cas_root, &canonical_repo, &format!("delivery:{task_id}"),
+            ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            Some(owner.ok_or_else(|| McpError {
+                code: ErrorCode::INVALID_REQUEST,
+                message: Cow::from(format!(
+                    "MERGE IN PROGRESS: another merge of {task_id} is still running. Read the task notes for its outcome before retrying."
+                )),
+                data: Some(serde_json::json!({"reason": "delivery_merge_in_progress"})),
+            })?)
+        } else {
+            None
+        };
         let premerge_approval = if deferred_contained_review {
             None
         } else if let Some(task) = scoped_task.as_deref() {
@@ -6355,7 +6372,6 @@ impl CasCore {
             }
         }
         let push_note = describe_target_push_state(&push_branch, &push_outcome);
-        post_merge_test_delay().await;
         let trunk_notice = if trunk_fallback {
             // cas-7305: without allow_trunk, a pinned task retarget authorized it.
             let authorization = if allow_trunk { "allow_trunk=true" } else { "the task's explicit retarget to trunk" };
@@ -6465,6 +6481,11 @@ impl CasCore {
                 crate::quality_ledger::rendered_merged(&self.cas_root, &cwd, task, &worktree.parent_branch, merge_sha);
             }
         }
+
+        // Publication, target reconciliation and landing evidence are complete.
+        // Keep the delivery owner and recovery intent through the ordinary close.
+        drop(delivery_target_lock);
+        post_merge_test_delay().await;
 
         // Cassy closes a parked delivery after publication, including when
         // CI was advisory. The ordinary close

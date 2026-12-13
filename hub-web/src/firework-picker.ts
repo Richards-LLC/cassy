@@ -1,4 +1,4 @@
-import { HubRequestError, type HubConnectionSupervisor } from "./connection";
+import type { HubConnectionSupervisor } from "./connection";
 import { html, setHtml } from "./html";
 import { closeModal, dismissModal, openModal } from "./modal";
 import "./firework-picker.css";
@@ -109,17 +109,11 @@ export class FireworkPicker {
       list.setAttribute("aria-busy", "true");
       error.textContent = "";
       try {
-        await hub.connection.playSavedShow(show.name);
+        const retryAt = await hub.connection.playSavedShow(show.name);
+        if (retryAt !== undefined) this.retryAt.set(hub.id, retryAt);
         if (dialog.open) closeModal(dialog);
-      } catch (cause) {
-        const retry = cause instanceof HubRequestError && cause.body?.code === "show_rate_limited" && cause.body.retry_at;
-        const waitUntil = typeof retry === "string" ? Date.parse(retry) : NaN;
-        if (Number.isFinite(waitUntil)) {
-          this.retryAt.set(hub.id, waitUntil);
-          if (dialog.open) closeModal(dialog);
-        } else if (dialog.open) {
-          error.textContent = "Couldn’t confirm playback. Try again in a moment.";
-        }
+      } catch {
+        if (dialog.open) error.textContent = "Couldn’t confirm playback. Try again in a moment.";
       } finally {
         this.playing.delete(hub.id);
         list.removeAttribute("aria-busy");

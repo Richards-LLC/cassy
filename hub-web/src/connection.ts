@@ -907,8 +907,18 @@ export class HubConnectionSupervisor {
     return this.request("GET", "/v1/theme/shows", undefined, signal, 60_000);
   }
 
-  playSavedShow(name: string): Promise<unknown> {
-    return this.request("POST", "/v1/theme/shows", { name }, undefined, 60_000);
+  /** Returns the browser-clock retry deadline if the hub asks the operator to wait. */
+  async playSavedShow(name: string): Promise<number | undefined> {
+    try {
+      await this.request("POST", "/v1/theme/shows", { name }, undefined, 60_000);
+    } catch (error) {
+      if (error instanceof HubRequestError && error.status === 429 &&
+          error.body?.code === "show_rate_limited" && typeof error.body.retry_at === "string") {
+        const retryAt = Date.parse(error.body.retry_at) - this.clockOffsetMs;
+        if (Number.isFinite(retryAt)) return retryAt;
+      }
+      throw error;
+    }
   }
 
   themeImage(id: string): Promise<Blob> {

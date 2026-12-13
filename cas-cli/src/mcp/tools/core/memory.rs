@@ -352,10 +352,10 @@ impl CasCore {
     fn run_overlap_check(
         &self,
         store: &dyn Store,
+        scope: Scope,
         content: &str,
         title: Option<&str>,
         tags: &[String],
-        _new_id: &str,
     ) -> Result<Option<OverlapOutcome>, String> {
         let (new_facets, _fm) = build_new_facets(content, title, tags);
 
@@ -372,13 +372,15 @@ impl CasCore {
             .open_search_index()
             .map_err(|e| format!("open_search_index: {e:?}"))?;
         let query = build_overlap_query(&new_facets);
-        let all = store.list().map_err(|e| format!("store.list: {e}"))?;
+        let mut scoped_entries = store.list().map_err(|e| format!("store.list: {e}"))?;
+        scoped_entries.retain(|entry| entry.scope == scope);
         let hits = search
-            .search_for_dedup(&query, 5, &all)
+            .search_for_dedup(&query, 5, &scoped_entries)
             .map_err(|e| format!("search_for_dedup: {e}"))?;
         let candidates: Vec<Entry> = hits
             .into_iter()
             .filter_map(|h| store.get(&h.id).ok())
+            .filter(|entry| entry.scope == scope)
             .collect();
 
         if candidates.is_empty() {
@@ -484,6 +486,12 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<RememberRequest>,
     ) -> Result<CallToolResult, McpError> {
+        let scope: Scope = req.scope.parse().map_err(|_| McpError {
+            code: ErrorCode::INVALID_PARAMS,
+            message: Cow::from("scope must be 'global' or 'project' for remember"),
+            data: None,
+        })?;
+
         // Interactive is deliberately the default. Autofix changes existing
         // durable state, so it must be explicitly requested.
         match req.mode.as_deref() {
@@ -608,10 +616,10 @@ impl CasCore {
         if !bypass {
             match self.run_overlap_check(
                 store.as_ref(),
+                scope,
                 &req.content,
                 req.title.as_deref(),
                 &tags,
-                &id,
             ) {
                 Ok(Some(OverlapOutcome::Block {
                     best,
@@ -823,7 +831,7 @@ impl CasCore {
             origin_project: None,
             source_ids: Vec::new(),
             id: id.clone(),
-            scope: Scope::default(),
+            scope,
             entry_type,
             observation_type: None,
             tags,

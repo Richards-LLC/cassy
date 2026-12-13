@@ -8638,12 +8638,6 @@ impl CasService {
                     .unwrap_or(&self.inner.cas_root)
                     .to_path_buf()
             });
-        let parent_branch = declared_repo_context
-            .as_ref()
-            .map(|context| context.target_branch.as_str())
-            .or(epic.branch.as_deref())
-            .unwrap_or("master");
-
         let mut subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
@@ -8656,6 +8650,11 @@ impl CasService {
             )
         });
         let epic = recovered_epic.unwrap_or(epic);
+        let parent_branch = declared_repo_context
+            .as_ref()
+            .map(|context| context.target_branch.as_str())
+            .or(epic.branch.as_deref())
+            .unwrap_or("master");
 
         let status_options = EpicStatusOptions {
             offset: req.offset.unwrap_or(0),

@@ -6115,6 +6115,7 @@ mod related_recall_response_tests {
             "action": "epic_status", "id": epic.id,
         })).unwrap())).await.unwrap();
         let status = text(status);
+        assert!(status.contains(&format!("Parent branch: {durable}")), "{status}");
         assert!(status.contains(&format!("epic_shipping: shipped default={durable}")), "{status}");
         epic_lane_git(&repo, &["push", "-q", "origin", &format!("{durable}:main")]);
         let close = service.task(Parameters(serde_json::from_value(serde_json::json!({

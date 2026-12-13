@@ -1,0 +1,736 @@
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use cas_store::MemoryIdentity;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+use super::*;
+use crate::cloud::{CloudConfig, CloudSyncerConfig, SyncQueue, set_canonical_id_in_config_toml};
+use crate::store::init_cas_dir;
+use crate::test_support::TestEnvGuard;
+
+const PROJECT: &str = "demo";
+const TEAM: &str = "t1";
+const VIEWER: &str = "u1";
+const TOKEN: &str = "memory-fixture-token";
+
+struct Replica {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    syncer: CloudSyncer,
+}
+
+impl Replica {
+    fn new(endpoint: &str, token: &str) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = init_cas_dir(temp.path()).unwrap();
+        set_canonical_id_in_config_toml(&root, PROJECT).unwrap();
+        let queue = Arc::new(SyncQueue::open(&root).unwrap());
+        queue.init().unwrap();
+        let syncer = CloudSyncer::new_for_project(
+            queue,
+            CloudConfig {
+                endpoint: endpoint.into(),
+                token: Some(token.into()),
+                ..Default::default()
+            },
+            CloudSyncerConfig::default(),
+            PROJECT.into(),
+            &root,
+        );
+        Self {
+            _temp: temp,
+            root,
+            syncer,
+        }
+    }
+
+    fn memory(&self) -> VersionedMemorySync<'_> {
+        self.syncer.versioned_memory(VIEWER, Some(TEAM)).unwrap()
+    }
+
+    fn reopened(&self) -> SqliteStore {
+        SqliteStore::open(&self.root).unwrap()
+    }
+
+    fn cursor(&self) -> Option<String> {
+        rusqlite::Connection::open(self.root.join("cas.db"))
+            .unwrap()
+            .query_row(
+                "SELECT cursor FROM memory_sync_scopes
+                 WHERE owner_id = '' AND project_canonical_id = ?1 AND team_id = ?2",
+                [PROJECT, TEAM],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+}
+
+#[derive(Clone, Default)]
+struct Transcript(Arc<Mutex<VecDeque<(Value, u16, Value)>>>);
+
+impl Transcript {
+    fn exchange(&self, request: Value, status: u16, response: Value) {
+        self.0
+            .lock()
+            .unwrap()
+            .push_back((request, status, response));
+    }
+
+    fn negotiate(&self) {
+        self.exchange(json!({"op":"negotiate"}), 200, json!({"protected":true}));
+    }
+
+    fn page(&self, cursor: Option<&str>, next: &str, rows: Vec<Value>, more: bool) {
+        self.exchange(
+            json!({"op":"pull","cursor":cursor,"limit":50}),
+            200,
+            json!({"entry_versions":rows,"next_cursor":next,"has_more":more}),
+        );
+    }
+
+    fn case(&self, case: &Value, request: Value) {
+        self.exchange(
+            request,
+            case["status"].as_u64().unwrap().try_into().unwrap(),
+            case["response"].clone(),
+        );
+    }
+
+    fn complete(&self) {
+        assert!(
+            self.0.lock().unwrap().is_empty(),
+            "unconsumed HTTP exchanges"
+        );
+    }
+}
+
+impl Respond for Transcript {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let (mut expected, status, mut response) = self
+            .0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected protected memory request");
+        expected["memory_versions"] = json!(1);
+        expected["project_canonical_id"] = json!(PROJECT);
+        if expected.get("team_id").is_none() {
+            expected["team_id"] = json!(TEAM);
+        }
+        assert_eq!(
+            serde_json::from_slice::<Value>(&request.body).unwrap(),
+            expected
+        );
+        response["memory_versions"] = json!(1);
+        ResponseTemplate::new(status).set_body_json(response)
+    }
+}
+
+fn replacement(request: &Value) -> MemoryMutation {
+    MemoryMutation {
+        id: request["id"].as_str().unwrap().into(),
+        revision: request["revision"].as_str().unwrap().into(),
+        client_mutation_id: request["client_mutation_id"].as_str().unwrap().into(),
+        change: MemoryChange::Replace {
+            data: request["data"].as_object().unwrap().clone(),
+            valid_from: serde_json::from_value(request["valid_from"].clone()).unwrap(),
+            valid_until: serde_json::from_value(request["valid_until"].clone()).unwrap(),
+            change_reason: request["change_reason"].as_str().map(str::to_owned),
+            source_ids: request["source_ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|id| id.as_str().unwrap().to_owned())
+                .collect(),
+        },
+    }
+}
+
+fn identity(id: &str, author: &str, team: Option<&str>) -> MemoryIdentity {
+    MemoryIdentity {
+        entry_id: id.into(),
+        owner_id: author.into(),
+        project_canonical_id: PROJECT.into(),
+        team_id: team.map(str::to_owned),
+    }
+}
+
+fn seed() -> (Value, Value) {
+    let fixture: Value = serde_json::from_str(include_str!("wire-v1.json")).unwrap();
+    let mut seed = fixture["seed"].clone();
+    let fields = seed.as_object_mut().unwrap();
+    fields.remove("cursor");
+    fields.insert("recorded_at".into(), fields["valid_from"].clone());
+    (fixture, seed)
+}
+
+#[tokio::test]
+async fn cas_bc76_two_client_memory_v1_transcript() {
+    let _env = TestEnvGuard::temp_home();
+    let server = MockServer::start().await;
+    let auth = format!("Bearer {TOKEN}");
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .and(header("Authorization", auth.as_str()))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"user_id":VIEWER,"teams":[]})),
+        )
+        .mount(&server)
+        .await;
+    let transcript = Transcript::default();
+    Mock::given(method("POST"))
+        .and(path(MEMORY_PATH))
+        .and(header("Authorization", auth.as_str()))
+        .respond_with(transcript.clone())
+        .mount(&server)
+        .await;
+
+    let (fixture, seed) = seed();
+    let cases = fixture["cases"].as_array().unwrap();
+    let second = cases[3]["response"]["entry_versions"][0].clone();
+    let fence = cases[5]["response"]["entry_versions"][0].clone();
+    let e1 = identity("e1", VIEWER, Some(TEAM));
+    let private = identity("e1", VIEWER, None);
+    let linked = identity("e2", "u2", Some(TEAM));
+    let scheduled = identity("e3", VIEWER, Some(TEAM));
+
+    for reverse in [false, true] {
+        let clients = [
+            Replica::new(&server.uri(), TOKEN),
+            Replica::new(&server.uri(), TOKEN),
+        ];
+        let (winner, stale) = if reverse {
+            (&clients[1], &clients[0])
+        } else {
+            (&clients[0], &clients[1])
+        };
+        let personal = stale.syncer.versioned_memory(VIEWER, None).unwrap();
+        transcript.exchange(
+            json!({"op":"negotiate","team_id":null}),
+            200,
+            json!({"protected":false}),
+        );
+        assert_eq!(personal.sync().unwrap(), MemorySyncOutcome::Legacy);
+        assert!(
+            stale
+                .reopened()
+                .memory_sync_state(&personal.scope)
+                .unwrap()
+                .is_none()
+        );
+        for client in &clients {
+            transcript.case(&cases[0], cases[0]["request"].clone());
+            transcript.page(None, "c1", vec![seed.clone()], false);
+            client.memory().sync().unwrap();
+        }
+        transcript.exchange(
+            json!({"op":"negotiate","team_id":null}),
+            200,
+            json!({"protected":true}),
+        );
+        transcript.exchange(
+            json!({"op":"pull","team_id":null,"cursor":null,"limit":50}),
+            200,
+            json!({"entry_versions":[seed.clone()],"next_cursor":"personal-1","has_more":false}),
+        );
+        personal.sync().unwrap();
+
+        let blue = || replacement(&cases[1]["request"]);
+        let red = || replacement(&cases[2]["request"]);
+        let (first, late): (&dyn Fn() -> MemoryMutation, &dyn Fn() -> MemoryMutation) = if reverse {
+            (&red, &blue)
+        } else {
+            (&blue, &red)
+        };
+        let winning_id = first().client_mutation_id;
+        let stale_id = late().client_mutation_id;
+        let mut accepted = second.clone();
+        let mut receipt = cases[1]["response"].clone();
+        if reverse {
+            accepted["data"] = cases[2]["request"]["data"].clone();
+            accepted["valid_from"] = accepted["recorded_at"].clone();
+            accepted["valid_until"] = Value::Null;
+            accepted["change_reason"] = Value::Null;
+            receipt["client_mutation_id"] = json!(winning_id);
+        }
+        stale.memory().enqueue(late()).unwrap();
+        winner.memory().enqueue(first()).unwrap();
+        winner.memory().enqueue(first()).unwrap();
+        let mut changed_payload = first();
+        changed_payload.revision = "0".into();
+        assert!(winner.memory().enqueue(changed_payload).is_err());
+        assert_eq!(winner.memory().drafts().unwrap().len(), 1);
+        assert_eq!(
+            winner
+                .reopened()
+                .memory_revision_history(&e1, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let winning_wire = serde_json::to_value(first()).unwrap();
+        transcript.negotiate();
+        transcript.page(Some("c1"), "c1", vec![], false);
+        // Cloud accepted the first draft, but the first attempt did not receive its receipt.
+        transcript.exchange(
+            winning_wire.clone(),
+            503,
+            json!({"error":"internal_server_error"}),
+        );
+        assert!(winner.memory().sync().is_err());
+        assert_eq!(winner.memory().drafts().unwrap()[0].mutation_id, winning_id);
+        transcript.negotiate();
+        transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
+        transcript.exchange(winning_wire, 200, receipt);
+        transcript.page(Some("c2"), "c2", vec![], false);
+        assert_eq!(
+            winner.memory().sync().unwrap(),
+            MemorySyncOutcome::Protected {
+                pulled: 1,
+                mutations: vec![MemoryMutationOutcome::Accepted {
+                    mutation_id: winning_id,
+                    revision: "2".into(),
+                }],
+            }
+        );
+        assert!(winner.memory().drafts().unwrap().is_empty());
+
+        let mut missing_predecessor = accepted.clone();
+        missing_predecessor["id"] = json!("missing");
+        transcript.negotiate();
+        transcript.page(
+            Some("c1"),
+            "uncommittable",
+            vec![accepted.clone(), missing_predecessor],
+            true,
+        );
+        assert!(matches!(
+            stale.memory().sync(),
+            Err(CasError::StoreErr(
+                cas_store::StoreError::MemoryRevisionConflict {
+                    current_revision: None
+                }
+            ))
+        ));
+        assert_eq!(stale.cursor().as_deref(), Some("c1"));
+        assert_eq!(
+            stale
+                .reopened()
+                .memory_revision_history(&e1, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        transcript.negotiate();
+        transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
+        transcript.case(&cases[2], serde_json::to_value(late()).unwrap());
+        transcript.page(Some("c2"), "c2", vec![], false);
+        assert_eq!(
+            stale.memory().sync().unwrap(),
+            MemorySyncOutcome::Protected {
+                pulled: 1,
+                mutations: vec![MemoryMutationOutcome::Conflict {
+                    mutation_id: stale_id,
+                    current_revision: "2".into(),
+                }],
+            }
+        );
+        let drafts = stale.memory().drafts().unwrap();
+        let conflict: Value =
+            serde_json::from_str(drafts[0].rejection.as_deref().unwrap()).unwrap();
+        assert_eq!(conflict["current_revision"], "2");
+        assert_eq!(
+            stale.reopened().memory_revision_history(&e1, 10).unwrap(),
+            winner.reopened().memory_revision_history(&e1, 10).unwrap()
+        );
+
+        let mut link1 = seed.clone();
+        link1["id"] = json!("e2");
+        link1["author_id"] = json!("u2");
+        link1["source_ids"] = json!(["e1"]);
+        let mut link2 = second.clone();
+        link2["id"] = json!("e2");
+        link2["author_id"] = json!("u2");
+        link2["source_ids"] = json!(["e1"]);
+        let mut schedule1 = seed.clone();
+        schedule1["id"] = json!("e3");
+        let mut schedule2 = second.clone();
+        schedule2["id"] = json!("e3");
+        let mut backdate = schedule2.clone();
+        backdate["revision"] = json!("3");
+        backdate["supersedes_revision"] = json!("2");
+        backdate["recorded_at"] = json!("2027-01-28T00:00:00Z");
+        backdate["valid_from"] = json!("2027-01-26T00:00:00Z");
+        backdate["valid_until"] = json!("2027-01-28T00:00:00Z");
+        backdate["data"]["content"] = json!("yellow");
+        for client in &clients {
+            transcript.negotiate();
+            transcript.page(
+                Some("c2"),
+                "partial",
+                vec![link1.clone(), schedule1.clone()],
+                true,
+            );
+            transcript.page(
+                Some("partial"),
+                "before-delete",
+                vec![link2.clone(), schedule2.clone(), backdate.clone()],
+                false,
+            );
+            client.memory().sync().unwrap();
+            for (day, content) in [
+                ("2027-01-25", Some("green")),
+                ("2027-01-26", Some("yellow")),
+                ("2027-01-28", None),
+                ("2027-01-31", None),
+                ("2027-02-01", Some("blue")),
+            ] {
+                let at = format!("{day}T00:00:00Z").parse().unwrap();
+                let fact = client
+                    .reopened()
+                    .memory_revision_at(&scheduled, at)
+                    .unwrap();
+                assert_eq!(
+                    fact.as_ref()
+                        .and_then(|fact| fact.snapshot.data["content"].as_str()),
+                    content
+                );
+            }
+        }
+
+        let destroy = MemoryMutation {
+            id: "e1".into(),
+            revision: "2".into(),
+            client_mutation_id: "m4".into(),
+            change: MemoryChange::Delete,
+        };
+        winner.memory().enqueue(destroy).unwrap();
+        transcript.negotiate();
+        transcript.page(Some("before-delete"), "before-delete", vec![], false);
+        transcript.case(&cases[4], cases[4]["request"].clone());
+        transcript.exchange(
+            json!({"op":"pull","cursor":"before-delete","limit":50}),
+            503,
+            json!({"error":"internal_server_error"}),
+        );
+        assert!(winner.memory().sync().is_err());
+        assert_eq!(winner.cursor().as_deref(), Some("before-delete"));
+        assert!(
+            winner
+                .reopened()
+                .memory_revision_history(&e1, 10)
+                .unwrap()
+                .is_empty()
+        );
+        transcript.negotiate();
+        transcript.page(Some("before-delete"), "c3", vec![fence.clone()], false);
+        winner.memory().sync().unwrap();
+        transcript.negotiate();
+        transcript.page(Some("before-delete"), "c3", vec![fence.clone()], false);
+        stale.memory().sync().unwrap();
+        assert!(stale.memory().drafts().unwrap().is_empty());
+        assert!(stale.memory().enqueue(red()).is_err());
+
+        let fresh = Replica::new(&server.uri(), TOKEN);
+        link1["source_ids"] = json!([]);
+        link2["source_ids"] = json!([]);
+        transcript.negotiate();
+        transcript.page(
+            None,
+            "c3",
+            vec![link1, schedule1, link2, schedule2, backdate, fence.clone()],
+            false,
+        );
+        fresh.memory().sync().unwrap();
+        for client in [winner, stale, &fresh] {
+            let store = client.reopened();
+            assert!(store.memory_revision_history(&e1, 10).unwrap().is_empty());
+            assert_eq!(store.memory_revision_history(&linked, 10).unwrap().len(), 2);
+            assert_eq!(
+                store.memory_revision_history(&linked, 10).unwrap(),
+                fresh
+                    .reopened()
+                    .memory_revision_history(&linked, 10)
+                    .unwrap()
+            );
+            assert!(
+                store
+                    .memory_revision_history(&linked, 10)
+                    .unwrap()
+                    .iter()
+                    .all(|row| row.snapshot.source_ids.is_empty())
+            );
+        }
+
+        let mut stranded = red();
+        stranded.id = "e3".into();
+        stale.memory().enqueue(stranded).unwrap();
+        transcript.negotiate();
+        transcript.case(&cases[6], json!({"op":"pull","cursor":"c3","limit":50}));
+        assert!(stale.memory().sync().is_err());
+        assert!(stale.memory().drafts().is_err());
+        assert!(stale.cursor().is_none());
+        let db = rusqlite::Connection::open(stale.root.join("cas.db")).unwrap();
+        let drafts: i64 = db
+            .query_row("SELECT COUNT(*) FROM memory_sync_drafts", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(drafts, 0);
+        assert!(
+            stale
+                .reopened()
+                .memory_revision_history(&linked, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            stale
+                .reopened()
+                .memory_revision_history(&private, 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            winner
+                .reopened()
+                .memory_revision_history(&linked, 10)
+                .unwrap()
+                .len(),
+            2
+        );
+
+        transcript.exchange(json!({"op":"negotiate"}), 200, json!({"protected":false}));
+        assert!(
+            stale.memory().sync().is_err(),
+            "known protected scope cannot fall back"
+        );
+        transcript.complete();
+    }
+}
+
+/// Run after starting and resetting Cloud cas-29ce's disposable replay harness.
+/// Set CAS_MEMORY_REPLAY_ENDPOINT, CAS_MEMORY_REPLAY_TOKEN_FILE (the path
+/// returned by its credentials command), and CAS_MEMORY_REPLAY_HARNESS.
+#[test]
+#[ignore = "requires the disposable Cloud loopback replay harness"]
+fn cas_bc76_two_client_memory_v1_loopback() {
+    let _env = TestEnvGuard::temp_home();
+    let endpoint = std::env::var("CAS_MEMORY_REPLAY_ENDPOINT").unwrap();
+    let url = url::Url::parse(&endpoint).unwrap();
+    assert_eq!(url.scheme(), "http");
+    assert!(matches!(url.host(), Some(url::Host::Ipv4(host)) if host.is_loopback()));
+    assert!(url.username().is_empty() && url.password().is_none());
+    assert!(url.path() == "/" && url.query().is_none() && url.fragment().is_none());
+    let port = url.port().expect("an explicit loopback port").to_string();
+    let token_file = std::env::var_os("CAS_MEMORY_REPLAY_TOKEN_FILE").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&token_file).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    let credentials = std::fs::read_to_string(token_file).unwrap();
+    let token = |key: &str| {
+        credentials
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .find_map(|(name, token)| (name == key).then_some(token))
+            .filter(|token| !token.is_empty())
+            .expect("dedicated harness token present")
+    };
+    let winner = Replica::new(&endpoint, token("REPLAY_U1_TOKEN"));
+    let stale = Replica::new(&endpoint, token("REPLAY_U1_TOKEN"));
+    let coauthor = Replica::new(&endpoint, token("REPLAY_U2_TOKEN"));
+
+    assert_eq!(
+        winner.memory().sync().unwrap(),
+        MemorySyncOutcome::Protected {
+            pulled: 0,
+            mutations: vec![],
+        },
+        "reset the disposable Cloud data between runs"
+    );
+    let (fixture, seed) = seed();
+    let cases = fixture["cases"].as_array().unwrap();
+    let e1 = identity("e1", VIEWER, Some(TEAM));
+    let e2 = identity("e2", "u2", Some(TEAM));
+    let personal = identity("e1", VIEWER, None);
+    let seed_mutation = replacement(&json!({
+        "id": "e1", "revision": "0", "client_mutation_id": "m1",
+        "data": seed["data"], "valid_from": seed["valid_from"],
+    }));
+    winner.memory().enqueue(seed_mutation).unwrap();
+    winner.memory().sync().unwrap();
+    stale.memory().sync().unwrap();
+    stale
+        .reopened()
+        .accept_memory_revision(&personal, &serde_json::from_value(seed).unwrap())
+        .unwrap();
+
+    winner
+        .memory()
+        .enqueue(replacement(&cases[1]["request"]))
+        .unwrap();
+    stale
+        .memory()
+        .enqueue(replacement(&cases[2]["request"]))
+        .unwrap();
+    let draft = winner.memory().drafts().unwrap().pop().unwrap();
+    // Submit through the real route, then drop the acknowledgement before
+    // settling the local draft. The restarted sync must reach the same receipt.
+    let reply = winner.memory().post(&draft.payload).unwrap();
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body, cases[1]["response"]);
+    drop(reply);
+    let conflict = MemoryMutationOutcome::Conflict {
+        mutation_id: "m3".into(),
+        current_revision: "2".into(),
+    };
+    assert!(
+        matches!(stale.memory().sync().unwrap(), MemorySyncOutcome::Protected { mutations, .. }
+        if mutations.as_slice() == std::slice::from_ref(&conflict))
+    );
+    let accepted = MemoryMutationOutcome::Accepted {
+        mutation_id: "m2".into(),
+        revision: "2".into(),
+    };
+    assert!(
+        matches!(winner.memory().sync().unwrap(), MemorySyncOutcome::Protected { mutations, .. }
+        if mutations.as_slice() == std::slice::from_ref(&accepted))
+    );
+
+    let other = coauthor.syncer.versioned_memory("u2", Some(TEAM)).unwrap();
+    other.sync().unwrap();
+    for (base, content) in [("0", "derived"), ("1", "updated derivation")] {
+        other
+            .enqueue(replacement(&json!({
+                "id": "e2", "revision": base, "client_mutation_id": format!("u2-e2-{base}"),
+                "data": { "content": content }, "source_ids": ["e1"],
+            })))
+            .unwrap();
+        other.sync().unwrap();
+    }
+
+    winner
+        .memory()
+        .enqueue(replacement(&json!({
+            "id": "e1", "revision": "2", "client_mutation_id": "m-backdate",
+            "data": {"content": "yellow"},
+            "valid_from": "2027-01-26T00:00:00Z", "valid_until": "2027-01-28T00:00:00Z",
+        })))
+        .unwrap();
+    winner.memory().sync().unwrap();
+    stale.memory().sync().unwrap();
+    let winner_history = winner.reopened().memory_revision_history(&e1, 10).unwrap();
+    assert_eq!(winner_history.len(), 3);
+    assert_eq!(
+        stale.reopened().memory_revision_history(&e1, 10).unwrap(),
+        winner_history
+    );
+    for client in [&winner, &stale] {
+        assert_eq!(
+            client
+                .reopened()
+                .memory_revision_history(&e2, 10)
+                .unwrap()
+                .iter()
+                .map(|fact| fact.snapshot.source_ids.clone())
+                .collect::<Vec<_>>(),
+            [vec!["e1".to_owned()], vec!["e1".to_owned()]]
+        );
+        for (at, expected) in [
+            ("2027-01-25T00:00:00Z", Some("green")),
+            ("2027-01-26T00:00:00Z", Some("yellow")),
+            ("2027-01-28T00:00:00Z", None),
+            ("2027-02-01T00:00:00Z", Some("blue")),
+        ] {
+            let value = client
+                .reopened()
+                .memory_revision_at(&e1, at.parse().unwrap())
+                .unwrap();
+            assert_eq!(
+                value
+                    .as_ref()
+                    .and_then(|value| value.snapshot.data["content"].as_str()),
+                expected
+            );
+        }
+    }
+    assert_eq!(winner.cursor(), stale.cursor());
+    assert!(winner.cursor().is_some());
+
+    winner
+        .memory()
+        .enqueue(MemoryMutation {
+            id: "e1".into(),
+            revision: "3".into(),
+            client_mutation_id: "m-delete".into(),
+            change: MemoryChange::Delete,
+        })
+        .unwrap();
+    winner.memory().sync().unwrap();
+    stale.memory().sync().unwrap();
+    let fresh = Replica::new(&endpoint, token("REPLAY_U1_TOKEN"));
+    fresh.memory().sync().unwrap();
+    let fresh_history = fresh.reopened().memory_revision_history(&e2, 10).unwrap();
+    assert_eq!(fresh_history.len(), 2);
+    assert!(
+        fresh_history
+            .iter()
+            .all(|fact| fact.snapshot.source_ids.is_empty())
+    );
+    for client in [&winner, &stale, &fresh] {
+        assert!(
+            client
+                .reopened()
+                .memory_revision_history(&e1, 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            client.reopened().memory_revision_history(&e2, 10).unwrap(),
+            fresh_history
+        );
+        assert_eq!(client.cursor(), fresh.cursor());
+    }
+
+    stale
+        .memory()
+        .enqueue(replacement(&json!({
+            "id": "stranded", "revision": "0", "client_mutation_id": "m-stranded",
+            "data": {"content": "never replay"},
+        })))
+        .unwrap();
+    let harness = std::env::var_os("CAS_MEMORY_REPLAY_HARNESS").unwrap();
+    let revoke = std::process::Command::new(harness)
+        .args(["revoke", &port])
+        .output()
+        .unwrap();
+    assert!(revoke.status.success(), "loopback harness revoke failed");
+    assert!(stale.memory().sync().is_err());
+    assert!(stale.memory().drafts().is_err());
+    assert!(stale.cursor().is_none());
+    assert!(
+        stale
+            .reopened()
+            .memory_revision_history(&e2, 10)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        stale
+            .reopened()
+            .memory_revision_history(&personal, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+}

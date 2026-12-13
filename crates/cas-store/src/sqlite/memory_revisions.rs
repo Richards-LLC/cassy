@@ -87,7 +87,7 @@ pub struct StoredMemoryRevision {
 
 // The first four parameters are the same exact key for every operation.
 const SCOPE: &str = "(owner_id, project_canonical_id, team_id, entry_id) = (?1, ?2, ?3, ?4)";
-const VISIBILITY: &str =
+pub(super) const VISIBILITY: &str =
     "project_canonical_id = ?2 AND team_id = ?3 AND (?3 <> '' OR owner_id = ?1)";
 const PRUNE_DELETED_SOURCES: &str = "json_set(snapshot, '$.source_ids', (
     SELECT json_group_array(source_id) FROM (
@@ -110,101 +110,7 @@ impl SqliteStore {
         identity: &MemoryIdentity,
         snapshot: &MemoryRevision,
     ) -> Result<bool> {
-        let [owner, project, team, id] = identity.key()?;
-        if snapshot.author_id != owner {
-            return Err(StoreError::Parse(
-                "memory snapshot author does not match owner".into(),
-            ));
-        }
-        let revision = revision_number(&snapshot.revision)?;
-        let predecessor = snapshot
-            .supersedes_revision
-            .as_deref()
-            .map(revision_number)
-            .transpose()?
-            .filter(|number| *number != 0);
-        if revision == 0
-            || predecessor.is_some_and(|number| number >= revision)
-            || snapshot
-                .valid_until
-                .is_some_and(|until| until <= snapshot.valid_from)
-        {
-            return Err(StoreError::Parse("invalid accepted memory snapshot".into()));
-        }
-        let valid_from = effective_time(snapshot.valid_from)?;
-        let valid_until = snapshot.valid_until.map(effective_time).transpose()?;
-        let payload = serde_json::to_string(snapshot)?;
-
-        with_write_retry(|| {
-            let conn = lock_connection(&self.conn)?;
-            let tx = ImmediateTx::new(&conn)?;
-            let head = memory_head(&tx, [owner, project, team, id])?;
-            let current_revision = head.map(|(number, _)| number);
-            let conflict = || StoreError::MemoryRevisionConflict { current_revision };
-            if head.is_some_and(|(_, deleted)| deleted) {
-                return Err(conflict());
-            }
-            let payload = if snapshot.source_ids.is_empty() {
-                std::borrow::Cow::Borrowed(payload.as_str())
-            } else {
-                std::borrow::Cow::Owned(tx.query_row(
-                    &format!("SELECT {PRUNE_DELETED_SOURCES} FROM (SELECT ?4 AS snapshot)"),
-                    params![owner, project, team, payload],
-                    |row| row.get::<_, String>(0),
-                )?)
-            };
-
-            if current_revision.is_some_and(|number| revision <= number) {
-                let stored: Option<String> = tx
-                    .query_row(
-                        &format!(
-                            "SELECT snapshot FROM memory_revisions WHERE {SCOPE} AND revision = ?5"
-                        ),
-                        params![owner, project, team, id, revision],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                return match stored {
-                    Some(stored)
-                        if serde_json::from_str::<MemoryRevision>(&stored)?
-                            == serde_json::from_str::<MemoryRevision>(&payload)? =>
-                    {
-                        Ok(false)
-                    }
-                    _ => Err(conflict()),
-                };
-            }
-            if predecessor != current_revision {
-                return Err(conflict());
-            }
-
-            // All retained revisions are lower than the incoming revision.
-            // Clip earlier and equal starts, then preserve later starts.
-            let next_start: Option<String> = tx.query_row(
-                &format!(
-                    "SELECT MIN(valid_from) FROM memory_revisions WHERE {SCOPE}
-                          AND snapshot IS NOT NULL AND valid_from > ?5"
-                ),
-                params![owner, project, team, id, valid_from],
-                |row| row.get(0),
-            )?;
-            let effective_until = valid_until.iter().chain(next_start.iter()).min();
-            tx.execute(
-                &format!(
-                    "UPDATE memory_revisions SET effective_until = ?5 WHERE {SCOPE}
-                          AND valid_from <= ?5 AND (effective_until IS NULL OR effective_until > ?5)"
-                ),
-                params![owner, project, team, id, valid_from],
-            )?;
-            tx.execute(
-                "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id,
-                                               entry_id, revision, snapshot, valid_from, effective_until)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![owner, project, team, id, revision, payload.as_ref(), valid_from, effective_until],
-            )?;
-            tx.commit()?;
-            Ok(true)
-        })
+        self.write_memory(|tx| accept_revision(tx, identity, snapshot, false))
     }
 
     /// Resolve the fact effective at `at`. Pass `Utc::now()` for the current fact.
@@ -255,50 +161,176 @@ impl SqliteStore {
         identity: &MemoryIdentity,
         server_revision: &str,
     ) -> Result<bool> {
-        let [owner, project, team, id] = identity.key()?;
-        let revision = revision_number(server_revision)?;
-        if revision == 0 {
-            return Err(StoreError::Parse("invalid memory deletion revision".into()));
-        }
+        self.write_memory(|tx| delete_revisions(tx, identity, server_revision))
+    }
 
+    pub(super) fn write_memory<T>(
+        &self,
+        write: impl Fn(&rusqlite::Connection) -> Result<T>,
+    ) -> Result<T> {
         with_write_retry(|| {
             let conn = lock_connection(&self.conn)?;
             let tx = ImmediateTx::new(&conn)?;
-            if let Some((current_revision, deleted)) = memory_head(&tx, [owner, project, team, id])?
-            {
-                if deleted && revision == current_revision {
-                    return Ok(false);
-                }
-                if deleted || revision <= current_revision {
-                    return Err(StoreError::MemoryRevisionConflict {
-                        current_revision: Some(current_revision),
-                    });
-                }
-            }
-            tx.execute(
-                &format!("DELETE FROM memory_revisions WHERE {SCOPE}"),
-                params![owner, project, team, id],
-            )?;
-            tx.execute(
-                "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id, entry_id, revision)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![owner, project, team, id, revision],
-            )?;
-            // Prune every retained version that references this fence. The same
-            // filter on acceptance handles a snapshot delivered after deletion.
-            tx.execute(
-                &format!(
-                    "UPDATE memory_revisions SET snapshot = {PRUNE_DELETED_SOURCES}
-                          WHERE {VISIBILITY} AND snapshot IS NOT NULL AND EXISTS (
-                              SELECT 1 FROM json_each(snapshot, '$.source_ids') WHERE value = ?4
-                          )"
-                ),
-                params![owner, project, team, id],
-            )?;
+            let result = write(&tx)?;
             tx.commit()?;
-            Ok(true)
+            Ok(result)
         })
     }
+}
+
+pub(super) fn accept_revision(
+    tx: &rusqlite::Connection,
+    identity: &MemoryIdentity,
+    snapshot: &MemoryRevision,
+    page_replay: bool,
+) -> Result<bool> {
+    let [owner, project, team, id] = identity.key()?;
+    if snapshot.author_id != owner {
+        return Err(StoreError::Parse(
+            "memory snapshot author does not match owner".into(),
+        ));
+    }
+    let revision = revision_number(&snapshot.revision)?;
+    let predecessor = snapshot
+        .supersedes_revision
+        .as_deref()
+        .map(revision_number)
+        .transpose()?
+        .filter(|number| *number != 0);
+    if revision == 0
+        || predecessor.is_some_and(|number| number >= revision)
+        || snapshot
+            .valid_until
+            .is_some_and(|until| until <= snapshot.valid_from)
+    {
+        return Err(StoreError::Parse("invalid accepted memory snapshot".into()));
+    }
+    let valid_from = effective_time(snapshot.valid_from)?;
+    let valid_until = snapshot.valid_until.map(effective_time).transpose()?;
+    let payload = serde_json::to_string(snapshot)?;
+
+    let head = memory_head(tx, [owner, project, team, id])?;
+    let current_revision = head.map(|(number, _)| number);
+    let conflict = || StoreError::MemoryRevisionConflict { current_revision };
+    if let Some((deleted_revision, true)) = head {
+        // A delete acknowledgement may arrive before the cursor reaches the
+        // tombstone. Older records in that stream cannot restore the entry.
+        return if page_replay && revision < deleted_revision {
+            Ok(false)
+        } else {
+            Err(conflict())
+        };
+    }
+    let payload = if snapshot.source_ids.is_empty() {
+        std::borrow::Cow::Borrowed(payload.as_str())
+    } else {
+        std::borrow::Cow::Owned(tx.query_row(
+            &format!("SELECT {PRUNE_DELETED_SOURCES} FROM (SELECT ?4 AS snapshot)"),
+            params![owner, project, team, payload],
+            |row| row.get::<_, String>(0),
+        )?)
+    };
+
+    if current_revision.is_some_and(|number| revision <= number) {
+        let stored: Option<String> = tx
+            .query_row(
+                &format!("SELECT snapshot FROM memory_revisions WHERE {SCOPE} AND revision = ?5"),
+                params![owner, project, team, id, revision],
+                |row| row.get(0),
+            )
+            .optional()?;
+        return match stored {
+            Some(stored)
+                if serde_json::from_str::<MemoryRevision>(&stored)?
+                    == serde_json::from_str::<MemoryRevision>(&payload)? =>
+            {
+                Ok(false)
+            }
+            _ => Err(conflict()),
+        };
+    }
+    if predecessor != current_revision {
+        return Err(conflict());
+    }
+
+    // All retained revisions are lower than the incoming revision.
+    // Clip earlier and equal starts, then preserve later starts.
+    let next_start: Option<String> = tx.query_row(
+        &format!(
+            "SELECT MIN(valid_from) FROM memory_revisions WHERE {SCOPE}
+                  AND snapshot IS NOT NULL AND valid_from > ?5"
+        ),
+        params![owner, project, team, id, valid_from],
+        |row| row.get(0),
+    )?;
+    let effective_until = valid_until.iter().chain(next_start.iter()).min();
+    tx.execute(
+        &format!(
+            "UPDATE memory_revisions SET effective_until = ?5 WHERE {SCOPE}
+                  AND valid_from <= ?5 AND (effective_until IS NULL OR effective_until > ?5)"
+        ),
+        params![owner, project, team, id, valid_from],
+    )?;
+    tx.execute(
+        "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id,
+                                       entry_id, revision, snapshot, valid_from, effective_until)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            owner,
+            project,
+            team,
+            id,
+            revision,
+            payload.as_ref(),
+            valid_from,
+            effective_until
+        ],
+    )?;
+    Ok(true)
+}
+
+pub(super) fn delete_revisions(
+    tx: &rusqlite::Connection,
+    identity: &MemoryIdentity,
+    server_revision: &str,
+) -> Result<bool> {
+    let [owner, project, team, id] = identity.key()?;
+    let revision = revision_number(server_revision)?;
+    if revision == 0 {
+        return Err(StoreError::Parse("invalid memory deletion revision".into()));
+    }
+
+    if let Some((current_revision, deleted)) = memory_head(tx, [owner, project, team, id])? {
+        if deleted && revision == current_revision {
+            return Ok(false);
+        }
+        if deleted || revision <= current_revision {
+            return Err(StoreError::MemoryRevisionConflict {
+                current_revision: Some(current_revision),
+            });
+        }
+    }
+    tx.execute(
+        &format!("DELETE FROM memory_revisions WHERE {SCOPE}"),
+        params![owner, project, team, id],
+    )?;
+    tx.execute(
+        "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id, entry_id, revision)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![owner, project, team, id, revision],
+    )?;
+    // Prune every retained version that references this fence. The same
+    // filter on acceptance handles a snapshot delivered after deletion.
+    tx.execute(
+        &format!(
+            "UPDATE memory_revisions SET snapshot = {PRUNE_DELETED_SOURCES}
+                  WHERE {VISIBILITY} AND snapshot IS NOT NULL AND EXISTS (
+                      SELECT 1 FROM json_each(snapshot, '$.source_ids') WHERE value = ?4
+                  )"
+        ),
+        params![owner, project, team, id],
+    )?;
+    Ok(true)
 }
 
 fn memory_head(conn: &rusqlite::Connection, key: [&str; 4]) -> Result<Option<(i64, bool)>> {

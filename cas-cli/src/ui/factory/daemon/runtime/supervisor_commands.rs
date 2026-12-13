@@ -599,7 +599,7 @@ pub(super) fn supervisor_transcript(cas_dir: &std::path::Path, session: &str, su
     if cli == cas_mux::SupervisorCli::Codex {
         if let Some(native) = agent.cc_session_id.as_deref().filter(|id| !id.starts_with("codex-")) {
             let path = crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
-                cas_dir.parent()?.to_str()?, agent.metadata.get("supervisor_account_dir").map(String::as_str),
+                Some(cas_dir.parent()?.to_str()?), agent.metadata.get("supervisor_account_dir").map(String::as_str),
                 &|path| std::fs::File::open(path).ok()
                     .and_then(|file| std::io::BufRead::lines(std::io::BufReader::new(file)).next())
                     .and_then(Result::ok)

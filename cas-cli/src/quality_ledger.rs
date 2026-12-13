@@ -146,7 +146,7 @@ const RESPAWN_WINDOW_HOURS: i64 = 2;
 
 /// The project every event id is scoped to, resolved once per store. An
 /// unresolvable identity only loses the cross-project salt on that row's id.
-fn project_scope(cas_root: &Path) -> String {
+pub(crate) fn project_scope(cas_root: &Path) -> String {
     static SCOPES: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
     let mut scopes = SCOPES
         .get_or_init(Default::default)

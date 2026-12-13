@@ -793,23 +793,13 @@ fn qa_impact_still_warns_when_journeys_yaml_itself_is_broken() {
     );
 }
 
-/// Backdate `path` and everything under it, as if written ten seconds ago.
+/// Backdate one required fixture path, as if written ten seconds ago.
 fn settle(path: &Path) {
     let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
-    let mut pending = vec![path.to_path_buf()];
-    while let Some(path) = pending.pop() {
-        if path.is_dir() {
-            pending.extend(
-                std::fs::read_dir(&path)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path()),
-            );
-        }
-        std::fs::File::open(&path)
-            .unwrap()
-            .set_modified(past)
-            .unwrap();
-    }
+    std::fs::File::open(path)
+        .unwrap_or_else(|err| panic!("open {}: {err}", path.display()))
+        .set_modified(past)
+        .unwrap();
 }
 
 #[test]
@@ -851,7 +841,18 @@ fn predicted_impact_is_reused_until_task_tree_registry_or_head_changes_cas_3a2b(
         "import './leaf'; export const value = 1;",
     );
     commit(repo);
+    // A stale path inside .git must stay outside the fixture's settling scope.
+    std::os::unix::fs::symlink("missing", repo.join(".git/unused-link")).unwrap();
     let qa = QaConfig::default();
+    let settle_inputs = || {
+        for path in io::prediction_inputs(repo, &qa.registry.path).unwrap() {
+            // Absent optional inputs already have a settled stamp. Leave older
+            // inputs alone so backdating itself does not invalidate the cache.
+            if cas_types::fs_stamp::settled(&path).is_none() {
+                settle(&path);
+            }
+        }
+    };
     let mut task = cas_types::Task::new("cas-fixture".into(), "Cache fixture".into());
     task.description = "Edit hub-web/src/leaf.ts".into();
     let computed = std::cell::Cell::new(0);
@@ -866,7 +867,13 @@ fn predicted_impact_is_reused_until_task_tree_registry_or_head_changes_cas_3a2b(
     };
     let reply = || vec!["HUB-J1".to_owned()];
     let both = || vec!["HUB-J1".to_owned(), "HUB-J2".to_owned()];
-    settle(repo);
+    // The worktree contains only tracked fixture files and their directories.
+    for file in git(repo, &["ls-files"]).lines() {
+        for path in Path::new(file).ancestors() {
+            settle(&repo.join(path));
+        }
+    }
+    settle_inputs();
     assert_eq!(predict(&task), (reply(), 1));
     assert_eq!(predict(&task), (reply(), 1), "an unchanged read is a hit");
     let mut scoped = task.clone();
@@ -929,6 +936,6 @@ fn predicted_impact_is_reused_until_task_tree_registry_or_head_changes_cas_3a2b(
             "head moves",
         ],
     );
-    settle(&repo.join(".git"));
+    settle_inputs();
     assert_eq!(predict(&task).1, 6, "HEAD moved");
 }

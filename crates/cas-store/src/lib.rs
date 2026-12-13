@@ -387,6 +387,9 @@ pub use markdown::{MarkdownRuleStore, MarkdownStore};
 pub use skill_store::{SKILL_SCHEMA, SqliteSkillStore};
 pub use spec_store::{SpecStore, SqliteSpecStore};
 pub use sqlite::{ENTRIES_RULES_SCHEMA, SqliteRuleStore, SqliteStore};
+pub use sqlite::memory_sync::{
+    MEMORY_SYNC_SCHEMA, MemoryPageRecord, MemorySyncDraft, MemorySyncScope, MemorySyncState,
+};
 pub use sqlite::memory_revisions::{
     MEMORY_REVISION_SCHEMA, MemoryIdentity, MemoryRevision, StoredMemoryRevision,
 };

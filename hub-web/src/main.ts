@@ -21,6 +21,7 @@ import { withRequestDeadline } from "./request-deadline";
 import { escapeHtml, projectTitle } from "./cloud-brand";
 import { cassyLoaded, cassyLoadedBadge, LatestRelease, RELEASE_CHECK_INTERVAL, supervisorBuildNotice, supervisorBuildWarning } from "./machine-version";
 import { ReleaseFirework } from "./release-firework";
+import { FireworkPicker } from "./firework-picker";
 import { everyDraftKept, watchHubBuild } from "./hub-build-reload";
 import { setHtml, trustedHtml } from "./html";
 import { CANT_REACH_RETRYING, machineFooterMarkup, orderPairedMachines, pairedMachinesDialogMarkup, renderPairedMachines, type PairedMachineRow } from "./paired-machines";
@@ -465,6 +466,14 @@ function loadFireworks(): Promise<import("./firework-show").FireworkShows> {
   });
 }
 const releaseFirework = new ReleaseFirework(loadFireworks);
+const fireworkPicker = new FireworkPicker(() => {
+  const live = (id: string) => connectionStates.get(id)?.phase === "live";
+  const active = selectedMachineId;
+  const id = active && (selectedSession || live(active)) ? active : [...machines.keys()].find(live) ?? active;
+  const machine = id === undefined ? undefined : machines.get(id);
+  const connection = id === undefined ? undefined : connections.get(id);
+  return machine && connection ? { id: machine.id, label: machine.label, connection } : undefined;
+});
 const reloadForHubBuild = (() => {
   try {
     return watchHubBuild({ loaded: __HUB_VERSION__, session: window.sessionStorage, holdsWords: reloadWouldLoseWords, reload: () => location.reload() });
@@ -6672,6 +6681,7 @@ function bindEvents(): void {
   renderThemeChip();
   const accountsToggle = document.querySelector<HTMLButtonElement>("#accounts-toggle");
   if (accountsToggle) accountsToggle.onclick = openAccounts;
+  fireworkPicker.bind(document.querySelector<HTMLButtonElement>("#fireworks-toggle"));
   const newSession = document.querySelector<HTMLButtonElement>("#new-session-toggle");
   if (newSession) newSession.onclick = openLaunchSheet;
   const pairToggle = document.querySelector<HTMLButtonElement>("#pair-toggle");

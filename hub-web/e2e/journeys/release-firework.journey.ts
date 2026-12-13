@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import rose from "../../fixtures/solved-rose.json" with { type: "json" };
 import type { SolvedTheme } from "../../src/theme";
+import fireworks from "../../firework-show.json" with { type: "json" };
 import { journeyStamp } from "./clock";
 import { test, expect, holdPageClock, journeyPart } from "./journey";
 import { SUPERVISOR, ThemeDouble } from "./theme-double";
@@ -204,4 +205,108 @@ test("HUB-J3 a supervisor's live show plays on the open page, and a hub's replay
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await send([row(4)]);
   expect(await shownCount(page)).toBe(2);
+});
+
+test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone with Cloud unavailable", journeyPart, async ({ page, journey }, testInfo) => {
+  const theme = new ThemeDouble(ATLAS.id);
+  theme.agentSets(rose as SolvedTheme, SUPERVISOR);
+  const hub = await journey.hub({ machines: [ATLAS], paired: [ATLAS.id], theme });
+  await watchShows(page);
+  const builtin = { name: "release", description: "The built-in release celebration.", builtin: true };
+  const saved = { name: "Encore", description: "A heart in pink", builtin: false };
+  const played: unknown[] = [];
+  let library: "saved" | "offline" | "empty" = "saved";
+  await page.route("https://atlas.test/v1/theme/shows", async route => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      await route.fulfill({ json: {
+        shows: library === "saved" ? [builtin, saved] : [builtin],
+        library_error: library === "offline" ? { code: "library_unavailable" } : undefined,
+      } });
+      return;
+    }
+    expect(request.method()).toBe("POST");
+    played.push(request.postDataJSON());
+    if (played.length === 2) {
+      await route.fulfill({ status: 429, json: { code: "show_rate_limited", retry_at: journeyStamp(8_000) } });
+    } else {
+      await route.fulfill({ json: { seq: played.length } });
+    }
+  });
+
+  const connected = () => expect(page.getByTestId("pairing-dot")).toHaveClass(/\bconnected\b/);
+  const trigger = page.getByRole("button", { name: /^Fireworks/ });
+  const dialog = page.getByRole("dialog", { name: "Fireworks" });
+  const release = dialog.getByRole("button", { name: /release celebration/i });
+  const encore = dialog.getByRole("button", { name: /Encore A heart in pink/ });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  await journey.open();
+  await connected();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "custom");
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await trigger.focus();
+  await trigger.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await expect(release).toBeVisible();
+  await expect(encore).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("desktop-after.png"), animations: "disabled" });
+  await dialog.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(played).toEqual([]);
+
+  await trigger.press("Enter");
+  await encore.click();
+  await expect(dialog).toBeHidden();
+  expect(played).toEqual([{ name: "Encore" }]);
+  expect(await shownCount(page)).toBe(0);
+
+  await holdPageClock(page);
+  expect(await hub.sendMachineEvents(ATLAS.id, [{
+    sequence: 1, revision: 0, kind: "show_fired", session: null, pane_id: null, at: journeyStamp(),
+    payload: { seq: 1, author: { name: "operator", role: "operator" }, fired_at: journeyStamp(),
+      show: { name: "Encore", shells: [{ ...fireworks.presets.release.shells[0], shape: "heart", colours: ["#f14b78", "#ff7a9c"] }] } },
+  }])).toBeGreaterThan(0);
+  await drawBurst(page);
+  expect(await painted(page)).toBeGreaterThan(BURST_PIXELS);
+  expect(await shownCount(page)).toBe(1);
+  await page.clock.resume();
+
+  await trigger.click();
+  await release.click();
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toHaveText(/^\d+s$/);
+  await expect(trigger).toBeDisabled();
+  await trigger.press("Enter");
+  await expect(dialog).toBeHidden();
+  expect(played).toEqual([{ name: "Encore" }, { name: "release" }]);
+  await page.clock.fastForward(8_000);
+  await expect(trigger).toBeEnabled();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await journey.open();
+  await connected();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "custom");
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await trigger.click();
+  await expect(dialog.getByText(/Reduced motion is on/)).toBeVisible();
+  await expect(encore).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("phone-after.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  library = "offline";
+  await trigger.click();
+  await expect(dialog.getByRole("status")).toContainText("Saved shows are unavailable");
+  await expect(release).toBeVisible();
+  await expect(encore).toHaveCount(0);
+  await release.click();
+  await expect(dialog).toBeHidden();
+  expect(played[2]).toEqual({ name: "release" });
+
+  library = "empty";
+  await trigger.click();
+  await expect(dialog.getByRole("status")).toBeEmpty();
+  await expect(release).toBeVisible();
 });

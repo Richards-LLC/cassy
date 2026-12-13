@@ -4738,6 +4738,13 @@ fn ops_fixture(scopes: std::collections::BTreeSet<Scope>) -> OpsFixture {
 
 impl OpsFixture {
     async fn call(&self, method: &str, uri: &str, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+        let response = self.response(method, uri, body).await;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    async fn response(&self, method: &str, uri: &str, body: Option<serde_json::Value>) -> axum::response::Response {
         let proof = sign_dpop(
             &self.signing,
             &self.credential,
@@ -4756,10 +4763,7 @@ impl OpsFixture {
             .header("content-type", "application/json")
             .body(body.map_or_else(Body::empty, |body| Body::from(body.to_string())))
             .unwrap();
-        let response = self.app.clone().oneshot(request).await.unwrap();
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+        self.app.clone().oneshot(request).await.unwrap()
     }
 
     async fn operate(&self, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
@@ -7571,6 +7575,90 @@ async fn a_fired_show_is_announced_once_with_its_author() {
         tokio::time::timeout(std::time::Duration::from_millis(500), stream.recv()).await.is_err(),
         "one show is announced once"
     );
+}
+
+#[tokio::test]
+async fn commander_plays_a_saved_show_once_on_two_hub_streams() {
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let cloud = MockServer::start().await;
+    crate::cloud::CloudConfig {
+        endpoint: cloud.uri(),
+        default_team_id: Some("fixture".into()),
+        token: Some("fixture-token".into()),
+        ..Default::default()
+    }.save_user().unwrap();
+    Mock::given(method("GET"))
+        .and(path("/api/teams/fixture/shows"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "shows": [{"name":"Encore", "description":"A heart in pink"}]
+        })))
+        .mount(&cloud).await;
+    Mock::given(method("GET"))
+        .and(path("/api/teams/fixture/shows/Encore"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "show": {"spec":{"name":"Encore", "shells":[{"shape":"heart"}]}}
+        })))
+        .expect(1)
+        .mount(&cloud).await;
+
+    let f = ops_fixture([Scope::MachineRead, Scope::SessionRead].into_iter().collect());
+    let _watch = super::watch_theme(&f.hub_root, f.events.clone()).unwrap();
+    let route = "/v1/theme/shows";
+    let (status, list) = f.call("GET", route, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["shows"][0]["name"], "release");
+    assert_eq!(list["shows"][0]["builtin"], true);
+    assert_eq!(list["shows"][1], json!({"name":"Encore", "description":"A heart in pink", "builtin":false}));
+
+    let mut clients = Vec::new();
+    let timeout = std::time::Duration::from_secs(5);
+    for _ in 0..2 {
+        let response = f.response("GET", "/v1/events", None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        tokio::time::timeout(timeout, async {
+            while let Some(frame) = stream.next().await {
+                if std::str::from_utf8(&frame.unwrap()).unwrap().contains("event: replay_complete") {
+                    return;
+                }
+            }
+            panic!("the event stream ended during replay");
+        }).await.expect("each client completes replay before playback");
+        clients.push(stream);
+    }
+
+    let (status, fired) = f.call("POST", route, Some(json!({"name":"Encore"}))).await;
+    assert_eq!(status, StatusCode::OK, "{fired}");
+    let (status, refused) = f.call("POST", route, Some(json!({"name":"release"}))).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{refused}");
+    assert_eq!(refused["code"], "show_rate_limited");
+    assert!(refused["retry_at"].as_str().is_some());
+    for mut stream in clients {
+        let frame = tokio::time::timeout(timeout, stream.next()).await
+            .expect("each client receives the live event").unwrap().unwrap();
+        let event: serde_json::Value = std::str::from_utf8(&frame).unwrap().lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).unwrap()).unwrap();
+        assert_eq!(event["kind"], "show_fired", "{event}");
+        assert_eq!(event["payload"]["seq"], fired["seq"]);
+        assert_eq!(event["payload"]["author"]["role"], "operator");
+        assert_eq!(event["payload"]["show"]["name"], "Encore");
+        assert_eq!(event["payload"]["show"]["shells"][0]["shape"], "heart");
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(250), stream.next()).await.is_err());
+    }
+
+    drop(cloud);
+    let (status, list) = f.call("GET", route, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["shows"].as_array().unwrap().len(), 1);
+    assert!(list["library_error"].is_object());
+    let fallback = ops_fixture([Scope::MachineRead].into_iter().collect());
+    let (status, body) = fallback.call("POST", route, Some(json!({"name":"release"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

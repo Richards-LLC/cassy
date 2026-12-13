@@ -219,7 +219,8 @@ const durations = (page: Page, selector: string) => page.locator(selector).first
 
 test("HUB-J10 browse and preview a team theme before applying it", journeyPart, async ({ page, journey }, info) => {
   const noBrowserFirst = { why: "no headless browser found", fix: "install Chromium or set CAS_THEME_BROWSER" };
-  const theme = new ThemeDouble("atlas", { entries: TEAM_THEMES, candidate: ROSE, noBrowserFirst });
+  const photoTheme = { ...ROSE, background: { id: "f46ca0905813b778", media_type: "image/png" } };
+  const theme = new ThemeDouble("atlas", { entries: TEAM_THEMES, candidate: photoTheme, noBrowserFirst });
   await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
   const sheet = appearanceSheet(page);
   const library = sheet.getByRole("region", { name: "Team theme library" });
@@ -266,8 +267,79 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
     await preview.getByRole("button", { name: "Apply theme" }).click();
     await expect(html(page)).toHaveAttribute("data-theme", "custom");
     await expect(rose).toBeFocused();
-    expect(theme.current?.choice).toEqual({ custom: ROSE });
+    expect(theme.current?.choice).toEqual({ custom: photoTheme });
     expect(theme.current?.author).toEqual({ name: "operator", role: "operator" });
+  });
+  const newName = "Rose at dusk";
+  const other = TEAM_THEMES[1]!.name;
+  const captureLibrary = async (when: "before" | "after") => {
+    for (const [layout, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]] as const) {
+      await page.setViewportSize(viewport);
+      await sheet.getByTestId("appearance-verdict").evaluate(element => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: info.outputPath(`team-theme-library-${layout}-dark-${when}.png`) });
+    }
+  };
+  await journey.stage("Rename the applied photo theme without disturbing its look", async () => {
+    const background = () => html(page).evaluate(node => (node as HTMLElement).style.getPropertyValue("--theme-background-image"));
+    await expect.poll(background).toContain("blob:");
+    const applied = theme.current!;
+    const appliedBackground = await background();
+    await captureLibrary("before");
+    const rose = gallery.getByRole("button", { name: ROSE.name, exact: true });
+    const occupied = gallery.getByRole("button", { name: other, exact: true });
+    await rose.click();
+    await page.getByRole("button", { name: "Rename", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: `Rename ${ROSE.name}` });
+    const name = rename.getByRole("textbox", { name: "New name" });
+    await expect(name).toBeFocused();
+    await name.fill("a".repeat(41));
+    await rename.getByRole("button", { name: "Save name" }).click();
+    await expect(rename.getByRole("alert")).toContainText("1 to 40 characters");
+    await name.fill(other);
+    await name.press("Enter");
+    await expect(rename.getByRole("alert")).toContainText("already uses that name");
+    await expect(name).toHaveValue(other);
+    await rename.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(rose).toBeVisible();
+    await expect(occupied).toBeVisible();
+    expect(theme.current).toEqual(applied);
+
+    await rose.click();
+    await page.getByRole("button", { name: "Rename", exact: true }).click();
+    await name.fill(newName);
+    await rename.getByRole("button", { name: "Save name" }).click();
+    const renamed = gallery.getByRole("button", { name: newName, exact: true });
+    await expect(renamed).toBeFocused();
+    await expect(renamed).toHaveAccessibleDescription(TEAM_THEMES[0]!.description);
+    await expect(renamed.locator('[data-role="canvas"]')).toHaveAttribute("data-chip", ROSE.dark.canvas.toUpperCase());
+    await expect(sheet.getByTestId("appearance-verdict")).toContainText(newName);
+    expect(theme.current).toEqual({ ...applied, choice: { custom: { ...photoTheme, name: newName } } });
+    expect(await background()).toBe(appliedBackground);
+  });
+  await journey.stage("Confirm deletion of a different saved theme", async () => {
+    const victim = gallery.getByRole("button", { name: other, exact: true });
+    await victim.click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: `Delete ${other}` });
+    await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(victim).toBeVisible();
+    await victim.click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await confirm.getByRole("button", { name: "Delete theme" }).click();
+    await expect(library.getByRole("status")).toContainText(`Deleted ${other}`);
+    await expect(gallery.getByRole("button")).toHaveCount(TEAM_THEMES.length - 1);
+    await expect(victim).toHaveCount(0);
+    await expect(sheet.getByTestId("appearance-verdict")).toContainText(newName);
+    await captureLibrary("after");
+    await sheet.getByRole("button", { name: "Close appearance" }).click();
+    await openCommands(page);
+    await commandPalette(page).locator('[data-palette-action="appearance"]').click();
+    await expect(gallery.getByRole("button")).toHaveCount(TEAM_THEMES.length - 1);
+    await expect(gallery.getByRole("button", { name: newName, exact: true })).toBeVisible();
+    await expect(victim).toHaveCount(0);
   });
 });
 

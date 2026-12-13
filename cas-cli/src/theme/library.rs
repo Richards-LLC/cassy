@@ -26,7 +26,7 @@ pub(super) const MAX_LIBRARY_SPEC_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct LibraryTheme {
-    id: String,
+    pub(crate) id: String,
     pub name: String,
     pub description: String,
     author: LibraryAuthor,
@@ -290,6 +290,22 @@ impl ThemeLibrary {
         Ok(response.theme)
     }
 
+    pub(super) fn rename(&self, name: &str, new_name: &str) -> Result<LibraryThemeSpec, Refusal> {
+        let request = self.request("PATCH", &self.entry_url(library_name(name)?));
+        let response: ThemeResponse<LibraryThemeSpec> =
+            decode(request.cloud_send_json(json!({"name": library_name(new_name)?})))?;
+        Ok(response.theme)
+    }
+
+    pub(crate) fn delete(&self, name: &str) -> Result<serde_json::Value, Refusal> {
+        let result: serde_json::Value =
+            decode(self.request("DELETE", &self.entry_url(library_name(name)?)).cloud_call())?;
+        if result["deleted"] != true {
+            return Err(unavailable("Cloud did not confirm deletion of the saved theme"));
+        }
+        Ok(result)
+    }
+
     fn upload_image(&self, image: ThemeImage) -> Result<String, Refusal> {
         let size_bytes = image.size_bytes();
         let begun = self
@@ -366,14 +382,19 @@ impl ThemeLibrary {
 }
 
 fn library_name(name: &str) -> Result<&str, Refusal> {
-    checked_name(name, "theme")
+    check_name(name, "theme", name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')))
 }
 
 pub(super) fn checked_name<'a>(name: &'a str, resource: &str) -> Result<&'a str, Refusal> {
     let name = name.trim();
+    check_name(name, resource, name.chars().any(char::is_control))
+}
+
+fn check_name<'a>(name: &'a str, resource: &str, has_line_break_or_control: bool) -> Result<&'a str, Refusal> {
+    let name = name.trim();
     if matches!(name, "." | "..")
         || !(1..=40).contains(&name.chars().count())
-        || name.chars().any(char::is_control)
+        || has_line_break_or_control
     {
         return Err(Refusal::new(
             RefusalCode::OutOfBounds,
@@ -431,7 +452,7 @@ pub(super) fn decode_for<T: DeserializeOwned>(
         ureq::Error::Status(401, _) => unavailable(crate::cloud::auth::EXPIRED_MESSAGE),
         ureq::Error::Status(403, _) => unavailable(format!("this Cloud account cannot access the team's {resource} library (HTTP 403)")),
         ureq::Error::Status(404, _) => Refusal::new(RefusalCode::LibraryNotFound, format!("Cloud could not find this entry in the team's {resource} library")),
-        ureq::Error::Status(409, _) if resource == "show" => Refusal::new(RefusalCode::LibraryNameTaken, "a saved show already uses that name"),
+        ureq::Error::Status(409, _) => Refusal::new(RefusalCode::LibraryNameTaken, format!("a saved {resource} already uses that name")),
         ureq::Error::Status(413, _) => Refusal::new(RefusalCode::LibrarySpecTooLarge, format!("Cloud limits library {resource} specs to 64 KiB of JSON")),
         ureq::Error::Status(status, _) => unavailable(format!("Cloud returned HTTP {status} for the {resource} library")),
         ureq::Error::Transport(error) => unavailable(format!("could not reach the {resource} library: {error}")),
@@ -444,10 +465,14 @@ pub(super) fn decode_for<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::{CasCore, CasService};
+    use crate::test_support::TestEnvGuard;
     use crate::theme::{capture::Shots, ops::Themes, store::Author};
     use base64::Engine;
-    use wiremock::matchers::{body_bytes, body_json, header, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use rmcp::handler::server::wrapper::Parameters;
+    use std::{collections::BTreeMap, sync::Mutex};
+    use wiremock::matchers::{body_bytes, body_json, header, method, path, path_regex};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     #[tokio::test]
     async fn theme_library_round_trips_team_entries_and_reports_cloud_refusals() {
@@ -622,12 +647,13 @@ mod tests {
         });
         let portable = serde_json::from_value::<ThemeSpec>(spec.clone()).unwrap();
         let entry = json!({"theme": {
-            "id": "theme-photo", "name": "Photo", "description": "", "machine": "first",
+            "id": "theme-photo", "name": "Photo", "description": "A dusk photo", "machine": "first",
             "author": {"user_id": "fixture"}, "created_at": "2026-12-07T04:00:00Z",
             "updated_at": "2026-12-07T04:00:00Z", "spec": portable,
             "background_image": {"artifact_id": "photo-1", "mime": "image/png",
                 "size_bytes": digest["size_bytes"], "sha256": digest["sha256"]},
         }});
+        const THEMES: &str = "/api/teams/team-a/themes";
         let entry_path = "/api/teams/team-a/themes/Photo";
         let auth = || header("Authorization", "Bearer fixture-token");
         Mock::given(method("POST"))
@@ -660,15 +686,48 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("PUT")).and(path(entry_path)).and(auth())
-            .and(body_json(json!({"spec": portable, "description": "", "machine": "first", "background_image": attachment})))
+            .and(body_json(json!({"spec": portable, "description": "A dusk photo", "machine": "first", "background_image": attachment})))
             .respond_with(ResponseTemplate::new(201).set_body_json(entry.clone()))
             .expect(1).mount(&server).await;
-        Mock::given(method("GET"))
-            .and(path(entry_path))
+        let mut other = entry["theme"].clone();
+        other["id"] = json!("theme-other");
+        other["name"] = json!("Other");
+        other["spec"]["name"] = json!("Other");
+        let rows = Mutex::new(BTreeMap::from([("Photo".to_owned(), entry["theme"].clone()), ("Other".to_owned(), other)]));
+        Mock::given(path_regex(format!("^{THEMES}(?:/[^/]+)?$")))
             .and(auth())
-            .respond_with(ResponseTemplate::new(200).set_body_json(entry))
-            .mount(&server)
-            .await;
+            .respond_with(move |request: &Request| {
+                let reply = |status, body| ResponseTemplate::new(status).set_body_json(body);
+                let missing = || reply(404, json!({"error": "not_found"}));
+                let mut rows = rows.lock().unwrap();
+                let suffix = request.url.path().strip_prefix(THEMES).unwrap();
+                let name = urlencoding::decode(suffix.trim_start_matches('/')).unwrap();
+                if suffix.is_empty() && request.method.as_str() == "GET" {
+                    return reply(200, json!({"themes": rows.values().collect::<Vec<_>>()}));
+                }
+                match request.method.as_str() {
+                    "GET" => rows.get(name.as_ref()).map_or_else(missing, |theme| reply(200, json!({"theme": theme}))),
+                    "PATCH" => {
+                        let body: serde_json::Value = request.body_json().unwrap();
+                        let new_name = body["name"].as_str().unwrap();
+                        assert_eq!(body, json!({"name": new_name}));
+                        if !rows.contains_key(name.as_ref()) { return missing() }
+                        if name != new_name && rows.contains_key(new_name) {
+                            return reply(409, json!({"error": "name_taken"}));
+                        }
+                        let mut theme = rows.remove(name.as_ref()).unwrap();
+                        theme["name"] = json!(new_name);
+                        theme["spec"]["name"] = json!(new_name);
+                        rows.insert(new_name.to_owned(), theme.clone());
+                        reply(200, json!({"theme": theme}))
+                    }
+                    "DELETE" if name == "Offline" => reply(503, json!({"error": "unavailable"})),
+                    "DELETE" if rows.remove(name.as_ref()).is_some() => reply(200, json!({"deleted": true})),
+                    "DELETE" => missing(),
+                    _ => ResponseTemplate::new(405),
+                }
+            })
+            .mount(&server).await;
         Mock::given(method("GET")).and(path("/api/artifacts/photo-1/url")).and(auth())
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "artifact_id": "photo-1", "url": format!("{endpoint}/signed/download?fixture=download"),
@@ -689,13 +748,30 @@ mod tests {
                 .await;
         }
 
+        let env = TestEnvGuard::temp_home();
+        let root = env.home().join(".cas");
+        CloudConfig {
+            endpoint: endpoint.clone(),
+            token: Some("fixture-token".into()),
+            team_id: Some("team-a".into()),
+            ..Default::default()
+        }.save_to_cas_dir(&root).unwrap();
+        let core = CasCore::with_daemon(root, None, None);
+        core.register_agent("theme-fixture".into(), "theme-fixture".into(), None).unwrap();
+        let agent_store = core.open_agent_store().unwrap();
+        let mut agent = agent_store.get("theme-fixture").unwrap();
+        agent.role = crate::types::AgentRole::Standard;
+        agent_store.update(&agent).unwrap();
+        let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
+        let hub = crate::hub::HubRuntimePaths::for_home(env.home());
+        let target_root = hub.root().to_owned();
+        let endpoint_for_preview = endpoint.clone();
         tokio::task::spawn_blocking(move || {
             let fixture = tempfile::tempdir().unwrap();
             let source = Themes::new(&fixture.path().join("source"));
-            let target_root = fixture.path().join("target");
             let target = Themes::new(&target_root);
-            let first = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
-            let second = ThemeLibrary::new(&endpoint, "fixture-token".into(), "team-a").unwrap();
+            let first = ThemeLibrary::new(&endpoint_for_preview, "fixture-token".into(), "team-a").unwrap();
+            let second = ThemeLibrary::new(&endpoint_for_preview, "fixture-token".into(), "team-a").unwrap();
             let now = chrono::Utc::now();
             let looked = |_: &Path, _: &_| {
                 Ok(Shots {
@@ -739,7 +815,7 @@ mod tests {
                 .save(
                     source.library_spec(Some(&preview.preview_id)).unwrap(),
                     None,
-                    None,
+                    Some("A dusk photo"),
                     "first",
                 )
                 .unwrap();
@@ -777,6 +853,7 @@ mod tests {
                 target.set_from_library(
                     Author::operator(),
                     get(),
+                    None, // An applied theme persisted by a version that did not track its library ID.
                     restored.preview_id.clone(),
                     Some("requested".into()),
                     now,
@@ -784,14 +861,53 @@ mod tests {
             };
             assert_eq!(apply().unwrap()["id"], restored.preview_id);
             assert_eq!(std::fs::read(&kept).unwrap(), bytes);
-            let mut corrupt = bytes;
+            let mut corrupt = bytes.clone();
             *corrupt.last_mut().unwrap() ^= 1;
             std::fs::write(&kept, corrupt).unwrap();
             assert_eq!(apply().unwrap_err().code, RefusalCode::ImageRefused);
             assert_eq!(target.read(now).unwrap()["revision"], 1);
+            std::fs::write(kept, bytes).unwrap();
         })
         .await
         .unwrap();
+
+        let tool = async |args: serde_json::Value, error: Option<&str>| {
+            let result = service.theme(Parameters(serde_json::from_value(args).unwrap())).await.unwrap();
+            assert_eq!(result.is_error.unwrap_or(false), error.is_some());
+            let body = result.structured_content.unwrap();
+            assert_eq!(body["code"].as_str(), error, "{body}");
+            body
+        };
+        let read = json!({"action": "read"});
+        let list = json!({"action": "list"});
+        let before = tool(read.clone(), None).await;
+        let catalog = tool(list.clone(), None).await;
+        for invalid in ["", "a\nb", "Photo\n", &"雪".repeat(41)] {
+            tool(json!({"action": "rename", "name": "Photo", "new_name": invalid}), Some("out_of_bounds")).await;
+        }
+        tool(json!({"action": "rename", "name": "Photo", "new_name": "Other"}), Some("library_name_taken")).await;
+        assert_eq!(tool(list.clone(), None).await, catalog);
+        assert_eq!(tool(read.clone(), None).await["current"], before["current"]);
+
+        let new_name = "Dusk / 雪";
+        let renamed = tool(json!({"action": "rename", "name": "Photo", "new_name": new_name}), None).await;
+        let mut metadata = catalog["themes"][1].clone();
+        metadata["name"] = json!(new_name);
+        assert_eq!(renamed["theme"], metadata);
+        assert_eq!(renamed["warning"], serde_json::Value::Null);
+        let after = tool(read.clone(), None).await;
+        let mut current = before["current"].clone();
+        current["choice"]["custom"]["name"] = json!(new_name);
+        current["library_id"] = json!("theme-photo");
+        assert_eq!(after["current"], current);
+        assert_eq!(after["history"][0]["name"], new_name);
+        assert_eq!(after["set_at"], before["set_at"]);
+
+        assert_eq!(tool(json!({"action": "delete", "name": "Other"}), None).await, json!({"deleted": true}));
+        tool(json!({"action": "delete", "name": "Other"}), Some("library_not_found")).await;
+        tool(json!({"action": "delete", "name": "Offline"}), Some("library_unavailable")).await;
+        assert_eq!(tool(list, None).await["themes"], json!([metadata]));
+        assert_eq!(tool(read, None).await["current"], current);
 
         let requests = server.received_requests().await.unwrap();
         assert_eq!(

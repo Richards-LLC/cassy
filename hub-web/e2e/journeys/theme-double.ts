@@ -34,10 +34,14 @@ export class ThemeDouble {
   private lastMs = 0;
   private libraryPreviewed = false;
   private libraryUnavailable?: { why: string; fix: string };
+  private libraryEntries: LibraryEntry[];
+  private libraryCandidate?: SolvedTheme;
 
   /** `noBrowserFirst`: the first library preview has no screenshot, as on a machine without a headless browser. */
-  constructor(readonly machine: string, private readonly library?: { entries: LibraryEntry[]; candidate: SolvedTheme; noBrowserFirst?: { why: string; fix: string } }) {
+  constructor(readonly machine: string, library?: { entries: LibraryEntry[]; candidate: SolvedTheme; noBrowserFirst?: { why: string; fix: string } }) {
     this.libraryUnavailable = library?.noBrowserFirst;
+    this.libraryEntries = library?.entries.slice() ?? [];
+    this.libraryCandidate = library?.candidate;
   }
 
   /** Calls `listener` with `{revision, set_at}` after every change, as the hub's event stream does. */
@@ -46,6 +50,11 @@ export class ThemeDouble {
   }
 
   get current(): AppliedTheme | null { return this.state.current; }
+
+  image(id: string): Buffer | undefined {
+    const choice = this.state.current?.choice;
+    return choice && "custom" in choice && choice.custom.background?.id === id ? Buffer.from(PREVIEW_PNG, "base64") : undefined;
+  }
 
   /** The scene stored with the theme `id` (the hub's ThemeStore::scene). */
   scene(id: string): string | undefined {
@@ -67,8 +76,31 @@ export class ThemeDouble {
   }
 
   private libraryAnswer(method: string, body: Record<string, unknown>): Answer {
-    if (method === "GET") return { status: 200, json: { themes: this.library?.entries ?? [] } };
-    if (!this.library || method !== "POST" || this.library.candidate.name !== body.name) return { status: 404, json: {} };
+    if (method === "GET") return { status: 200, json: { themes: this.libraryEntries } };
+    const entry = this.libraryEntries.find(theme => theme.name === body.name);
+    if (method !== "POST" || !entry) return { status: 404, json: { code: "library_not_found" } };
+    if (body.action === "delete") {
+      this.libraryEntries = this.libraryEntries.filter(theme => theme !== entry);
+      return { status: 200, json: { deleted: true } };
+    }
+    if (body.action === "rename") {
+      const name = String(body.new_name ?? "").trim();
+      if (!name || name === "." || name === ".." || [...name].length > 40 || /[\p{Cc}\u2028\u2029]/u.test(String(body.new_name))) return refused("Enter a name of 1 to 40 characters on one line.");
+      if (this.libraryEntries.some(theme => theme !== entry && theme.name === name)) return { status: 409, json: { code: "library_name_taken" } };
+      this.libraryEntries = this.libraryEntries.map(theme => theme === entry ? { ...entry, name } : theme);
+      if (this.libraryCandidate?.name === entry.name) {
+        this.libraryCandidate = { ...this.libraryCandidate, name };
+        const rename = (applied: AppliedTheme): AppliedTheme => "custom" in applied.choice && applied.choice.custom.name === entry.name
+          ? { ...applied, choice: { custom: { ...applied.choice.custom, name } } } : applied;
+        this.change(() => {
+          if (this.state.current) this.state.current = rename(this.state.current);
+          this.state.history = this.state.history.map(rename);
+        });
+        return { status: 200, json: { theme: { ...entry, name }, state: this.state } };
+      }
+      return { status: 200, json: { theme: { ...entry, name }, state: null } };
+    }
+    if (this.libraryCandidate?.name !== entry.name) return { status: 404, json: { code: "library_not_found" } };
     if (body.action === "preview" && (body.viewport === "desktop" || body.viewport === "phone") && (body.scheme === "light" || body.scheme === "dark")) {
       const unavailable = this.libraryUnavailable;
       this.libraryUnavailable = undefined;
@@ -77,7 +109,7 @@ export class ThemeDouble {
       return { status: 200, json: { preview_id: PREVIEW_ID, can_apply: true, image: PREVIEW_PNG, captures_unavailable: null } };
     }
     if (body.action !== "apply" || body.preview_id !== PREVIEW_ID || !this.libraryPreviewed) return { status: 422, json: { code: "preview_required" } };
-    this.set({ custom: this.library.candidate }, PREVIEW_ID, OPERATOR, "requested");
+    this.set({ custom: this.libraryCandidate }, PREVIEW_ID, OPERATOR, "requested");
     return { status: 200, json: this.state };
   }
 

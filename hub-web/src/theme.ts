@@ -167,7 +167,11 @@ export interface ThemeHost {
 
 export type LibraryRequest =
   | { action: "preview"; name: string; scheme: "light" | "dark"; viewport: "phone" | "desktop" }
-  | { action: "apply"; name: string; preview_id: string };
+  | { action: "apply"; name: string; preview_id: string }
+  | LibraryEdit;
+export type LibraryEdit =
+  | { action: "rename"; name: string; new_name: string }
+  | { action: "delete"; name: string };
 export interface LibraryEntry {
   name: string;
   description: string;
@@ -317,7 +321,11 @@ export class ThemeController {
   }
 
   async library(signal: AbortSignal): Promise<LibraryCatalog> {
-    for (const hub of this.host.hubs()) {
+    const hubs = this.host.hubs();
+    const current = this.leader()?.hub;
+    // The hub that owns the displayed look can update its applied name too.
+    const ordered = current && hubs.includes(current) ? [current, ...hubs.filter(hub => hub !== current)] : hubs;
+    for (const hub of ordered) {
       try {
         const value = await this.host.library(hub, signal);
         if (isRecord(value) && Array.isArray(value.themes)) return { hub, themes: value.themes.map(libraryEntry) };
@@ -340,6 +348,16 @@ export class ThemeController {
     const next = parseThemeState(await this.host.libraryChoice(hub, { action: "apply", name, preview_id }));
     if (!next) throw new Error("Invalid theme state");
     this.ingest(hub, next);
+  }
+
+  async editLibrary(hub: string, request: LibraryEdit): Promise<{ name?: string; warning?: string }> {
+    const value = await this.host.libraryChoice(hub, request);
+    if (request.action === "delete" && isRecord(value) && value.deleted === true) return {};
+    if (request.action === "rename" && isRecord(value) && isRecord(value.theme) && typeof value.theme.name === "string") {
+      this.ingest(hub, parseThemeState(value.state));
+      return { name: value.theme.name, warning: typeof value.warning === "string" ? value.warning : undefined };
+    }
+    throw new Error("Invalid theme library update");
   }
 
   private local(pending: Pending): void {

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
 use super::library::{
-    LibrarySpec, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeImage, ThemeLibrary,
+    LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeImage, ThemeLibrary,
 };
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
@@ -114,6 +114,13 @@ pub struct SetRequest {
 pub struct Themes {
     store: ThemeStore,
     hub_root: PathBuf,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LibraryRename {
+    pub theme: LibraryTheme,
+    pub state: Option<ThemeState>,
+    pub warning: Option<String>,
 }
 
 impl Themes {
@@ -304,6 +311,7 @@ impl Themes {
             })
             .transpose()?;
         if let Some(mut spec) = spec {
+            spec.name = theme.name;
             spec.background_image = background_image;
             return Ok(spec);
         }
@@ -329,6 +337,7 @@ impl Themes {
         &self,
         author: Author,
         theme: LibrarySpec,
+        library_id: Option<String>,
         preview_id: String,
         intent: Option<String>,
         now: DateTime<Utc>,
@@ -343,11 +352,27 @@ impl Themes {
             let image = ThemeImage::read(&capture::image_path(&self.previews(), &background.id))?;
             expected.verify(&image)?;
         }
-        self.set(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, now)
+        self.set_with_library(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, library_id, now)
+    }
+
+    pub(crate) fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
+        let mut entry = library.rename(name, new_name)?;
+        entry.content.spec.name = name.trim().to_owned();
+        let previous = entry.content.solve().ok().map(|solved| solved.theme);
+        let result = self.store.rename_library_theme(&entry.metadata.id, previous.as_ref(), &entry.metadata.name);
+        let (state, warning) = match result {
+            Ok(state) => (state, None),
+            Err(error) => (None, Some(format!("The team theme was renamed, but this machine could not update its theme history. {}", error.message))),
+        };
+        Ok(LibraryRename { theme: entry.metadata, state, warning })
     }
 
     /// Applies a preview the caller has seen, a history entry or a colourway.
     pub fn set(&self, author: Author, request: SetRequest, now: DateTime<Utc>) -> Result<Value, Refusal> {
+        self.set_with_library(author, request, None, now)
+    }
+
+    fn set_with_library(&self, author: Author, request: SetRequest, library_id: Option<String>, now: DateTime<Utc>) -> Result<Value, Refusal> {
         require_role(&author)?;
         if request.spec {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview the spec first, look at the captures, then set from its preview_id"));
@@ -362,7 +387,7 @@ impl Themes {
             (Some(id), None, None) => {
                 let (choice, saw_captures) = self.load_preview(&id, now)?;
                 captured = Some(saw_captures);
-                self.store.set(choice, author, intent, now)?
+                self.store.set_with_library(choice, library_id, author, intent, now)?
             }
             (None, Some(id), None) => self.store.set_from_history(&id, author, intent, now)?,
             (None, None, Some(key)) => self.store.set(ThemeChoice::Colourway(key), author, intent, now)?,
@@ -495,7 +520,7 @@ impl Themes {
     }
 }
 
-pub(super) fn require_role(author: &Author) -> Result<(), Refusal> {
+pub(crate) fn require_role(author: &Author) -> Result<(), Refusal> {
     if may_change(&author.role) {
         Ok(())
     } else {
@@ -865,6 +890,7 @@ mod tests {
                     spec,
                     background_image: None,
                 },
+                None,
                 id.into(),
                 Some("requested".into()),
                 at(1),

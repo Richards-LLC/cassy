@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::cloud::peers::machine_label_for;
 use crate::mcp::tools::service::imports::*;
 use crate::theme::library::{LibraryTheme, ThemeLibrary};
-use crate::theme::ops::{Preview, SetRequest, Themes};
+use crate::theme::ops::{Preview, SetRequest, Themes, require_role};
 use crate::theme::store::Author;
 use crate::theme::{Refusal, RefusalCode, show};
 
@@ -200,6 +200,25 @@ impl CasService {
         }).await?))
     }
 
+    pub(super) async fn theme_edit_library(&self, req: ThemeRequest) -> Result<CallToolResult, McpError> {
+        let author = self.theme_caller()?;
+        let root = self.inner.cas_root.clone();
+        Ok(answered(blocking(move || {
+            require_role(&author)?;
+            let name = req.name.as_deref().ok_or_else(|| {
+                Refusal::new(RefusalCode::OutOfBounds, "give the library theme's name")
+            })?;
+            if req.action == "delete" {
+                return ThemeLibrary::for_project(&root)?.delete(name);
+            }
+            let new_name = req.new_name.as_deref().ok_or_else(|| {
+                Refusal::new(RefusalCode::OutOfBounds, "rename needs a new_name")
+            })?;
+            let renamed = Themes::for_user()?.rename_library(&ThemeLibrary::for_project(&root)?, name, new_name)?;
+            Ok(json!({"theme": renamed.theme, "warning": renamed.warning}))
+        }).await?))
+    }
+
     pub(super) async fn theme_apply_from_library(&self, req: ThemeRequest) -> Result<CallToolResult, McpError> {
         if req.spec.is_some() {
             return Ok(refused(&Refusal::new(RefusalCode::PreviewRequired, "preview the library theme by name, then apply using its local preview_id")));
@@ -212,7 +231,7 @@ impl CasService {
             let author = self.theme_caller()?;
             return Ok(answered(blocking(move || {
                 let entry = ThemeLibrary::for_project(&root)?.get(&name)?;
-                Themes::for_user()?.set_from_library(author, entry.content, preview_id, req.intent, Utc::now())
+                Themes::for_user()?.set_from_library(author, entry.content, Some(entry.metadata.id), preview_id, req.intent, Utc::now())
             }).await?));
         }
         Ok(match blocking(move || {

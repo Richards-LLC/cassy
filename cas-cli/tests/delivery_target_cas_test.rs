@@ -1476,7 +1476,7 @@ async fn transactional_delivery_slow_close_reports_commit_and_close_outcome() {
     assert_eq!(refusal.data.unwrap()["reason"], "delivery_merge_in_progress");
 
     let (peer_id, peer) = park_delivery(&fixture.repo, &fixture.cas_root, &fixture.supervisor_id,
-        "slowclose-peer", &fixture.receipt.repo_selector, "main", "peer.txt", false).await;
+        "secondwriter", &fixture.receipt.repo_selector, "main", "peer.txt", false).await;
     merge.id = Some(peer.source_branch);
     merge.task_id = Some(peer_id.clone());
     let peer_answer = supervisor.factory(Parameters(merge)).await.expect("independent merge");

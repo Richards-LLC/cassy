@@ -64,6 +64,8 @@ fn written<R: SessionReadModel>(
 fn refused(refusal: Refusal) -> Response {
     let status = match refusal.code {
         RefusalCode::HubStateUnwritable => StatusCode::INTERNAL_SERVER_ERROR,
+        RefusalCode::LibraryNotFound => StatusCode::NOT_FOUND,
+        RefusalCode::LibraryNameTaken => StatusCode::CONFLICT,
         RefusalCode::ShowRateLimited => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
@@ -123,6 +125,8 @@ pub(super) async fn library<R: SessionReadModel>(
 pub(super) enum LibraryChoice {
     Preview { name: String, viewport: Viewport, scheme: Scheme },
     Apply { name: String, preview_id: String },
+    Rename { name: String, new_name: String },
+    Delete { name: String },
 }
 
 pub(super) async fn library_choice<R: SessionReadModel>(
@@ -149,11 +153,18 @@ pub(super) async fn library_choice<R: SessionReadModel>(
                 Ok((json!({"preview_id": preview.preview_id, "image": image, "can_apply": can_apply, "captures_unavailable": preview.captures.as_ref().err()}), None))
             }
             LibraryChoice::Apply { name, preview_id } => {
-                themes.set_from_library(Author::operator(), library.get(&name)?.content, preview_id, Some("requested".into()), now)?;
+                let entry = library.get(&name)?;
+                themes.set_from_library(Author::operator(), entry.content, Some(entry.metadata.id), preview_id, Some("requested".into()), now)?;
                 let theme = store.read().map_err(|error| Refusal::new(RefusalCode::HubStateUnwritable, error.to_string()))?;
                 let announcement = (theme.revision, theme.set_at);
                 Ok((json!(theme), Some(announcement)))
             }
+            LibraryChoice::Rename { name, new_name } => {
+                let renamed = themes.rename_library(&library, &name, &new_name)?;
+                let announcement = renamed.state.as_ref().map(|theme| (theme.revision, theme.set_at));
+                Ok((json!(renamed), announcement))
+            }
+            LibraryChoice::Delete { name } => Ok((library.delete(&name)?, None)),
         }
     }).await;
     let response = match result {

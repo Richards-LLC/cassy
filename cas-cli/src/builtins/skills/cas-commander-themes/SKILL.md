@@ -9,7 +9,7 @@ metadata:
 
 A theme is a set of Strata token values, optional surface knobs beyond colour (shape, type, density, depth, motion, icons), and optional CSS and one background image of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
 
-Any session can `read` and `preview`. Supervisors and interactive sessions can `set`, `revert`, `celebrate` and `play_show`. A factory worker gets `role_refused` for those actions, so ask the supervisor.
+Any session can `read` and `preview`. Supervisors and interactive sessions can `set`, `revert`, `rename`, `delete`, `celebrate` and `play_show`. A factory worker gets `role_refused` for those actions, so ask the supervisor.
 
 ## Change the theme
 
@@ -29,8 +29,10 @@ The Cloud theme library uses the active team of the Cassy project. Sign in to Cl
 1. `theme action=save description="<mood or notes>"` saves the current custom theme. Pass `preview_id=<id>` to save a local preview instead. The spec's name is the library name unless you supply `name`. Saving the same name updates the entry and its description.
 2. `theme action=list` shows names, descriptions, authors, machines and timestamps.
 3. On the destination machine, call `theme action=apply_from_library name="<name>"` and look at the local captures. Call it again with the same `name`, the returned `preview_id`, and `intent=requested` or `mood`. An updated theme that changes the preview needs a new preview. The usual role and mood rules apply.
+4. To rename in place, call `theme action=rename name="<old name>" new_name="<new name>"`. Use one line of 1 to 40 characters. Cloud refuses an occupied name with `library_name_taken`. The applied theme on this machine keeps its appearance and shows the new name.
+5. To remove a saved theme, call `theme action=delete name="<name>"`. This removes the entry from the team's library. A machine already using the theme keeps its applied look.
 
-Cloud accepts up to 2,000 characters per description. See Spec bounds for the JSON size limit. Use a CSS data image for portable artwork because `background_image` points to a file on one machine.
+Cloud accepts up to 2,000 characters per description. See Spec bounds for the JSON size limit. Saving a theme uploads its still PNG, JPEG or WebP background so other machines can preview and apply it.
 
 ## Spec bounds
 

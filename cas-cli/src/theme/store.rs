@@ -82,6 +82,8 @@ pub enum Owner {
 pub struct AppliedTheme {
     pub id: String,
     pub choice: ThemeChoice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_id: Option<String>,
     pub author: Author,
     pub intent: Intent,
     pub set_at: DateTime<Utc>,
@@ -152,6 +154,10 @@ impl ThemeStore {
     /// Applies `choice`. A manual or requested choice makes the operator the
     /// owner; a mood choice must pass the mood gate and leaves the owner alone.
     pub fn set(&self, choice: ThemeChoice, author: Author, intent: Intent, now: DateTime<Utc>) -> Result<ThemeState, Refusal> {
+        self.set_with_library(choice, None, author, intent, now)
+    }
+
+    pub(super) fn set_with_library(&self, choice: ThemeChoice, library_id: Option<String>, author: Author, intent: Intent, now: DateTime<Utc>) -> Result<ThemeState, Refusal> {
         if let ThemeChoice::Colourway(key) = &choice
             && !colourways().contains(key)
         {
@@ -164,7 +170,7 @@ impl ThemeStore {
             } else {
                 state.owner = Owner::Operator;
             }
-            apply(state, AppliedTheme { id: choice.id(), choice, author, intent, set_at: now });
+            apply(state, AppliedTheme { id: choice.id(), choice, library_id, author, intent, set_at: now });
             Ok(())
         })
     }
@@ -175,7 +181,7 @@ impl ThemeStore {
         let Some(entry) = state.history.iter().find(|entry| entry.id == id) else {
             return Err(Refusal::new(RefusalCode::OutOfBounds, format!("no theme `{id}` in history")));
         };
-        self.set(entry.choice.clone(), author, intent, now)
+        self.set_with_library(entry.choice.clone(), entry.library_id.clone(), author, intent, now)
     }
 
     /// Goes back one step (the entry keeps its author and intent), or to the
@@ -191,7 +197,7 @@ impl ThemeStore {
                 (RevertTo::Previous, Some(previous)) => AppliedTheme { set_at: now, ..previous.clone() },
                 _ => {
                     let choice = ThemeChoice::Colourway(default_colourway().to_owned());
-                    AppliedTheme { id: choice.id(), choice, author, intent: Intent::Manual, set_at: now }
+                    AppliedTheme { id: choice.id(), choice, library_id: None, author, intent: Intent::Manual, set_at: now }
                 }
             };
             apply(state, entry);
@@ -215,6 +221,36 @@ impl ThemeStore {
         })
     }
 
+    pub(super) fn rename_library_theme(
+        &self,
+        library_id: &str,
+        previous: Option<&SolvedTheme>,
+        name: &str,
+    ) -> Result<Option<ThemeState>, Refusal> {
+        self.update_if(|state| {
+            let rename = |entry: &mut AppliedTheme| {
+                let ThemeChoice::Custom(theme) = &mut entry.choice else { return false };
+                // Older applied themes have no library ID. Match their entire
+                // look, including the photo, so an unrelated look can share a name.
+                let matches = entry.library_id.as_deref().map_or_else(
+                    || previous.is_some_and(|old| old == &*theme),
+                    |id| id == library_id,
+                );
+                if !matches || theme.name == name {
+                    return false;
+                }
+                theme.name = name.to_owned();
+                entry.library_id = Some(library_id.to_owned());
+                true
+            };
+            let mut changed = state.current.as_mut().is_some_and(rename);
+            for entry in &mut state.history {
+                changed |= rename(entry);
+            }
+            Ok(changed)
+        }).map(|(state, changed)| changed.then_some(state))
+    }
+
     fn update_choice(&self, change: impl FnOnce(&mut ThemeState) -> Result<(), Refusal>) -> Result<ThemeState, Refusal> {
         let state = self.update(change)?;
         if let (Some(hub_root), Some(current)) = (self.dir.parent(), &state.current) {
@@ -224,6 +260,13 @@ impl ThemeStore {
     }
 
     fn update(&self, change: impl FnOnce(&mut ThemeState) -> Result<(), Refusal>) -> Result<ThemeState, Refusal> {
+        self.update_if(|state| {
+            change(state)?;
+            Ok(true)
+        }).map(|(state, _)| state)
+    }
+
+    fn update_if(&self, change: impl FnOnce(&mut ThemeState) -> Result<bool, Refusal>) -> Result<(ThemeState, bool), Refusal> {
         std::fs::create_dir_all(&self.dir).map_err(unwritable)?;
         let lock = std::fs::OpenOptions::new()
             .create(true)
@@ -233,13 +276,15 @@ impl ThemeStore {
             .map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
         let mut state = self.read().map_err(unwritable)?;
-        change(&mut state)?;
+        if !change(&mut state)? {
+            return Ok((state, false));
+        }
         state.revision += 1;
         let temporary = tempfile::NamedTempFile::new_in(&self.dir).map_err(unwritable)?;
         serde_json::to_writer_pretty(temporary.as_file(), &state).map_err(unwritable)?;
         temporary.as_file().sync_all().map_err(unwritable)?;
         temporary.persist(self.path()).map_err(unwritable)?;
-        Ok(state)
+        Ok((state, true))
     }
 }
 
@@ -265,7 +310,7 @@ fn mood_gate(state: &ThemeState, now: DateTime<Utc>) -> Result<(), Refusal> {
 }
 
 fn apply(state: &mut ThemeState, entry: AppliedTheme) {
-    state.history.retain(|old| old.id != entry.id);
+    state.history.retain(|old| old.id != entry.id && old.choice != entry.choice);
     state.history.insert(0, entry.clone());
     state.history.truncate(HISTORY_LIMIT);
     state.set_at = Some(entry.set_at);

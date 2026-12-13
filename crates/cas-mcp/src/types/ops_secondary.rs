@@ -598,7 +598,7 @@ pub struct ThemeRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::theme_action_schema",
-        description = "apply_from_library: preview by name, then confirm with name, preview_id and intent."
+        description = "apply_from_library: preview by name, then confirm with name, preview_id and intent. rename: change a saved theme in place. delete: remove a saved theme from the team library."
     )]
     pub action: String,
 
@@ -635,7 +635,7 @@ pub struct ThemeRequest {
     pub to: Option<String>,
 
     /// Name in the team library.
-    #[schemars(description = "Required library name for apply_from_library, save_show, rename_show, delete_show and play_show. For save it defaults to the theme's name.")]
+    #[schemars(description = "Required library name for apply_from_library, rename, delete, save_show, rename_show, delete_show and play_show. For save it defaults to the theme's name.")]
     #[serde(default)]
     pub name: Option<String>,
 
@@ -656,8 +656,8 @@ pub struct ThemeRequest {
     #[serde(default, deserialize_with = "deser::option_u64")]
     pub show_seq: Option<u64>,
 
-    /// New name for a saved show.
-    #[schemars(description = "rename_show: new library name, 1 to 40 characters on one line")]
+    /// New name for a saved theme or show.
+    #[schemars(description = "rename or rename_show: new library name, 1 to 40 characters on one line")]
     #[serde(default)]
     pub new_name: Option<String>,
 }

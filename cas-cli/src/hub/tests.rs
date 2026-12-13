@@ -7591,11 +7591,13 @@ async fn commander_plays_a_saved_show_once_on_two_hub_streams() {
         token: Some("fixture-token".into()),
         ..Default::default()
     }.save_user().unwrap();
+    let cloud_show_list = "/api/teams/fixture/shows";
     Mock::given(method("GET"))
-        .and(path("/api/teams/fixture/shows"))
+        .and(path(cloud_show_list))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "shows": [{"name":"Encore", "description":"A heart in pink"}]
         })))
+        .up_to_n_times(1)
         .mount(&cloud).await;
     Mock::given(method("GET"))
         .and(path("/api/teams/fixture/shows/Encore"))
@@ -7656,11 +7658,17 @@ async fn commander_plays_a_saved_show_once_on_two_hub_streams() {
         assert!(tokio::time::timeout(std::time::Duration::from_millis(250), stream.next()).await.is_err());
     }
 
-    drop(cloud);
+    Mock::given(method("GET"))
+        .and(path(cloud_show_list))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount(&cloud).await;
     let (status, list) = f.call("GET", route, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["shows"].as_array().unwrap().len(), 1);
-    assert!(list["library_error"].is_object());
+    assert_eq!(list["shows"][0]["name"], "release");
+    assert_eq!(list["shows"][0]["builtin"], true);
+    assert_eq!(list["library_error"]["code"], "library_unavailable");
     let fallback = ops_fixture([Scope::MachineRead].into_iter().collect());
     let (status, body) = fallback.call("POST", route, Some(json!({"name":"release"}))).await;
     assert_eq!(status, StatusCode::OK, "{body}");

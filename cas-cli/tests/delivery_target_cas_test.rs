@@ -1336,10 +1336,13 @@ exit 1
         request, Duration::from_secs(1), Duration::ZERO,
     ).await;
     let held = git_stdout(&remote, &["rev-parse", "main"]);
+    let canonical = cas::worktree::GitOperations::new(repo.clone()).canonical_repo_key().unwrap();
+    let peer_lock = cas::worktree::target_lock::try_lock_delivery_target(&fixture.cas_root, &canonical, "main").unwrap();
     std::fs::write(release, []).unwrap();
 
     entered_push.expect("the held Git helper must be on the real publication path");
     assert_eq!(held, before);
+    assert!(peer_lock.is_none(), "a peer could overlap the publication transaction");
     let answer = answer.unwrap();
     let pending = answer.structured_content.as_ref().unwrap();
     let replay = replay.unwrap().structured_content.unwrap();
@@ -1417,24 +1420,26 @@ async fn merge_retry_answers_at_once_while_the_same_delivery_holds_the_target_lo
     assert_eq!(git_stdout(&remote, &["rev-parse", "main"]), before, "the refused retry merged nothing");
 }
 
-/// cas-5a7e: the transactional path records its published merge before its
-/// internal close. Stretch that close on the real MCP response path: the
-/// caller must receive the merge receipt promptly, then find the close's
-/// actual result on the task rather than losing it with the early answer.
+/// The same target serializes publication, but a second delivery can land
+/// while the first delivery's terminal close is still outstanding.
 #[tokio::test]
 async fn transactional_delivery_slow_close_reports_commit_and_close_outcome() {
+    use cas::worktree::target_lock::try_lock_delivery_target;
+    use std::time::Duration;
+
     let mut env = TestEnvGuard::temp_home();
-    let fixture = arm_delivery_with_selector(
-        "slowclose",
-        "slow-close",
-        &mut env,
-        "project:github.com/org/slow-close",
-        false,
-        false,
-    )
-    .await;
-    env.set("CAS_TEST_POST_MERGE_DELAY_MS", "300");
-    let _dir = env.enter_dir(&fixture.repo.root);
+    let fixture = arm_delivery("slowclose", "slow-close", &mut env).await;
+    let repo = &fixture.repo.root;
+    let _dir = env.enter_dir(repo);
+    let remote = repo.join(".git/test-origin.git");
+    let canonical = cas::worktree::GitOperations::new(repo.clone()).canonical_repo_key().unwrap();
+
+    // Hold the real per-task terminal write independently of the target lock.
+    let close_path = fixture.cas_root.join("locks").join(format!("task-close-{}.lock", fixture.task_id));
+    std::fs::create_dir_all(close_path.parent().unwrap()).unwrap();
+    let held_close = std::fs::OpenOptions::new().write(true).create(true).truncate(false)
+        .open(close_path).unwrap();
+    fs2::FileExt::lock_exclusive(&held_close).unwrap();
 
     let supervisor = delivery_service(&fixture.cas_root, &fixture.supervisor_id);
     let mut merge = coord_req("worktree_merge");
@@ -1442,22 +1447,55 @@ async fn transactional_delivery_slow_close_reports_commit_and_close_outcome() {
     merge.task_id = Some(fixture.task_id.clone());
     merge.allow_trunk = Some(true);
     merge.cleanup = Some(false);
-    let started = std::time::Instant::now();
-    let response = supervisor
-        .factory_with_budget_for_testing(merge, std::time::Duration::from_secs(20),
-            std::time::Duration::ZERO)
+    let response = supervisor.factory_with_budget_for_testing(merge.clone(), Duration::from_secs(30), Duration::ZERO)
         .await.expect("transactional merge");
-    assert!(started.elapsed() < std::time::Duration::from_secs(20), "response exceeded its budget");
+    let published = response.structured_content.as_ref().expect("held close returns a continuation receipt");
+    assert_eq!(published["mutation_outcome"], "COMMITTED");
+    let merged = git_stdout(&remote, &["rev-parse", "main"]);
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main^1"]), fixture.receipt.target_sha);
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main^2"]), fixture.receipt.commit_sha);
+
+    let tasks = open_task_store(&fixture.cas_root).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while tasks.get(&fixture.task_id).unwrap().deliverables.green_merge_commit.as_deref() != Some(merged.as_str()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("Cassy started closing the published delivery");
+    assert_eq!(tasks.get(&fixture.task_id).unwrap().status, TaskStatus::AwaitingMerge);
+    assert!(try_lock_delivery_target(&fixture.cas_root, &canonical, "main").unwrap().is_some(),
+        "the published delivery still holds the target during close");
+
+    let replay = supervisor.factory_with_budget_for_testing(merge.clone(), Duration::from_secs(30), Duration::ZERO)
+        .await.unwrap().structured_content.unwrap();
+    assert_eq!(replay["receipt_id"], published["receipt_id"]);
+    assert_eq!(replay["mutation_outcome"], "COMMITTED");
+    let mut retry = merge.clone();
+    retry.reason = Some("retry the published delivery".into());
+    let refusal = supervisor.factory_with_budget_for_testing(retry, Duration::from_secs(20), Duration::ZERO)
+        .await.expect_err("a different MCP payload cannot re-enter this delivery");
+    assert_eq!(refusal.data.unwrap()["reason"], "delivery_merge_in_progress");
+
+    let (peer_id, peer) = park_delivery(&fixture.repo, &fixture.cas_root, &fixture.supervisor_id,
+        "secondwriter", &fixture.receipt.repo_selector, "main", "peer.txt", false).await;
+    merge.id = Some(peer.source_branch);
+    merge.task_id = Some(peer_id.clone());
+    let peer_answer = supervisor.factory(Parameters(merge)).await.expect("independent merge");
+    assert_eq!(peer_answer.is_error, Some(false), "{}", get_text(&peer_answer));
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main^1"]), merged);
+    assert_eq!(git_stdout(&remote, &["rev-parse", "main^2"]), peer.commit_sha);
+    assert_eq!(tasks.get(&peer_id).unwrap().status, TaskStatus::Closed);
+    assert_eq!(tasks.get(&fixture.task_id).unwrap().status, TaskStatus::AwaitingMerge);
+    drop(held_close);
+
     let (answer, receipt) = merge_outcome::completed(&fixture.cas_root, &fixture.task_id, response).await;
-    let receipt = receipt.expect("held close returns a continuation receipt");
+    let receipt = receipt.unwrap();
     assert_eq!(receipt["mutation_outcome"], "COMMITTED");
     assert_eq!(receipt["task_status"], "closed");
     assert!(receipt["merge_close_outcome"].as_str().is_some_and(|outcome| !outcome.is_empty()));
-    let merged = git_stdout(&fixture.repo.root, &["rev-parse", "main"]);
     assert!(receipt["commit"].as_str().unwrap().contains(&merged));
-    let task = open_task_store(&fixture.cas_root).unwrap().get(&fixture.task_id).unwrap();
-    assert_eq!(task.status, TaskStatus::Closed);
-    assert!(cas_git_is_ancestor(&fixture.repo.root, &fixture.receipt.commit_sha, &merged));
+    assert_eq!(tasks.get(&fixture.task_id).unwrap().status, TaskStatus::Closed);
+    assert_eq!(git_stdout(&remote, &["rev-list", "--first-parent", "--count",
+        &format!("{}..main", fixture.receipt.target_sha)]), "2");
     assert_eq!(answer.is_error, Some(false));
 }
 

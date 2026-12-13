@@ -15,7 +15,7 @@ use super::{Refusal, RefusalCode, SolvedTheme, colourways, default_colourway};
 
 mod report;
 pub(super) mod autosave;
-use autosave::{SaveJob, SaveStatus};
+use autosave::{SaveJob, SaveStatus, SavedLink};
 
 /// Applied themes kept for revert and re-apply, newest first.
 pub const HISTORY_LIMIT: usize = 10;
@@ -112,6 +112,8 @@ struct StoredState {
     theme: ThemeState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_saves: Vec<SaveJob>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    recent_saves: Vec<SavedLink>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

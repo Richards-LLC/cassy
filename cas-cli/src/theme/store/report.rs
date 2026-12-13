@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::{AppliedTheme, ThemeChoice};
-use crate::cloud::{CloudConfig, coordinator::mutation_request};
+use crate::cloud::{CloudConfig, mutation_request};
 use crate::hub::{HubRuntimePaths, MachineIdentityStore};
 
 pub(super) fn dispatch(hub_root: &Path, current: &AppliedTheme) {

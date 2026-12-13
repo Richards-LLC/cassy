@@ -515,20 +515,20 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
 }
 
 /// Run after starting and resetting Cloud cas-29ce's disposable replay harness.
-/// Set CAS_MEMORY_REPLAY_ENDPOINT, CAS_MEMORY_REPLAY_TOKEN_FILE (the path
-/// returned by its credentials command), and CAS_MEMORY_REPLAY_HARNESS.
+/// Set CAS_TEST_CLOUD_MEMORY_REPLAY_ENDPOINT, CAS_TEST_CLOUD_MEMORY_REPLAY_TOKEN_FILE (the path
+/// returned by its credentials command), and CAS_TEST_CLOUD_MEMORY_REPLAY_HARNESS.
 #[test]
 #[ignore = "requires the disposable Cloud loopback replay harness"]
 fn cas_bc76_two_client_memory_v1_loopback() {
     let _env = TestEnvGuard::temp_home();
-    let endpoint = std::env::var("CAS_MEMORY_REPLAY_ENDPOINT").unwrap();
+    let endpoint = std::env::var("CAS_TEST_CLOUD_MEMORY_REPLAY_ENDPOINT").unwrap();
     let url = url::Url::parse(&endpoint).unwrap();
     assert_eq!(url.scheme(), "http");
     assert!(matches!(url.host(), Some(url::Host::Ipv4(host)) if host.is_loopback()));
     assert!(url.username().is_empty() && url.password().is_none());
     assert!(url.path() == "/" && url.query().is_none() && url.fragment().is_none());
     let port = url.port().expect("an explicit loopback port").to_string();
-    let token_file = std::env::var_os("CAS_MEMORY_REPLAY_TOKEN_FILE").unwrap();
+    let token_file = std::env::var_os("CAS_TEST_CLOUD_MEMORY_REPLAY_TOKEN_FILE").unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -709,7 +709,7 @@ fn cas_bc76_two_client_memory_v1_loopback() {
             "data": {"content": "never replay"},
         })))
         .unwrap();
-    let harness = std::env::var_os("CAS_MEMORY_REPLAY_HARNESS").unwrap();
+    let harness = std::env::var_os("CAS_TEST_CLOUD_MEMORY_REPLAY_HARNESS").unwrap();
     let revoke = std::process::Command::new(harness)
         .args(["revoke", &port])
         .output()

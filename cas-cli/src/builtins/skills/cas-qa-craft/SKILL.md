@@ -34,9 +34,10 @@ This pass does not replace fixture, unit or integration tests. Time-box every pa
 4. Run `cas qa ledger init --task <id>` and fill the printed project-scoped ledger
    ([evidence guidance](references/evidence-ledger.md)). Drive every cell against the real build
    with the project's locked Playwright and Node. Browser authoring, target/network policy, auth,
-   locks and test agents follow [cas-playwright-tests](../cas-playwright-tests/SKILL.md). Use
-   Playwright CLI by default (MCP for exploratory walks) and `cas-playwright-debug` for failures
-   and for the chrome-devtools tool's perf, network and console evidence.
+   locks and test agents follow [cas-playwright-tests](../cas-playwright-tests/SKILL.md). For
+   optional route discovery before the walk, use guarded agent-browser for compact snapshots
+   and clicks ([cas-browser-audit](../cas-browser-audit/SKILL.md)). Use `cas-playwright-debug`
+   for failures and for the chrome-devtools tool's perf, network and console evidence.
    - Register long-lived servers through `cas-servers`; never substitute fixtures.
    - For a production batch walk, run the project's native journey runner
      on the candidate into the ledger directory. Retain `journey-receipt.json` and its `journeys/`

@@ -7,6 +7,11 @@ metadata:
 
 # Playwright tests
 
+Use [guarded agent-browser](../cas-browser-audit/SKILL.md) for quick exploration, simple smoke
+checks and compact interactive snapshots. Use Playwright for committed regression and CI tests,
+tracing, interception, complex waits, multi-engine coverage, screenshots, PDFs and flows that
+need auth setup or form submissions. Follow the existing suite and evidence requirements below.
+
 ## Faith contract
 
 1. Write the title as a user-visible promise. End with assertions proving that exact outcome: rendered state, a persisted record through its consumer, or a delivered message. A click or request alone does not prove the result; grade a background job on its server status ([async jobs](references/current-api.md#async-jobs)).

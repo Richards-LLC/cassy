@@ -529,16 +529,19 @@ impl SaveJob {
             }
             (None, None) => {}
         }
+        let mut available = Vec::new();
         for name in self.names(&spec.name) {
             match library.inspect_save(&name)? {
                 Some(entry) if self.matches(&entry, image) => {
                     self.remove_stage(library, stage)?;
                     return Ok(entry.metadata);
                 }
-                Some(_) => continue,
-                None => {}
+                Some(_) => {}
+                None => available.push(name),
             }
+        }
 
+        for name in available {
             if name != spec.name {
                 let mut renamed = spec.clone();
                 renamed.name.clone_from(&name);
@@ -583,7 +586,7 @@ impl SaveJob {
 
     fn published_row(library: &ThemeLibrary, id: &str) -> Result<LibraryTheme, Refusal> {
         library
-            .list()?
+            .list_for_save()?
             .into_iter()
             .find(|entry| entry.id == id)
             .ok_or_else(|| {
@@ -628,7 +631,7 @@ impl SaveJob {
             .inspect_save(stage)?
             .is_some_and(|entry| &entry.metadata.id == id)
         {
-            match library.delete(stage) {
+            match library.delete_save_stage(stage) {
                 Err(error) if error.code == RefusalCode::LibraryNotFound => {}
                 result => {
                     result?;

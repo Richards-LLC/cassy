@@ -144,6 +144,7 @@ pub enum UploadFailure {
     /// Anything else, attributed to its step.
     Failed {
         step: UploadStep,
+        http_status: Option<u16>,
         reason: String,
         /// The exact request/response, for a bug report against the cloud
         /// server — which lives in a different repository.
@@ -161,8 +162,18 @@ impl UploadFailure {
     fn failed(step: UploadStep, reason: impl Into<String>, interaction: impl Into<String>) -> Self {
         UploadFailure::Failed {
             step,
+            http_status: None,
             reason: reason.into(),
             interaction: interaction.into(),
+        }
+    }
+
+    fn http_failed(step: UploadStep, status: u16, interaction: String) -> Self {
+        Self::Failed {
+            step,
+            http_status: Some(status),
+            reason: format!("the server answered {status}"),
+            interaction,
         }
     }
 }
@@ -192,6 +203,7 @@ impl fmt::Display for UploadFailure {
                 step,
                 reason,
                 interaction,
+                ..
             } => write!(
                 f,
                 "artifact {step} failed: {reason}\n  Failing interaction: {interaction}"
@@ -628,11 +640,7 @@ impl ArtifactUploadClient {
             {
                 return Err(UploadFailure::TaskNotFound { interaction });
             }
-            return Err(UploadFailure::failed(
-                UploadStep::Begin,
-                format!("the server answered {status}"),
-                interaction,
-            ));
+            return Err(UploadFailure::http_failed(UploadStep::Begin, status, interaction));
         }
 
         let begun: BeginResponse = serde_json::from_str(&body).map_err(|error| {
@@ -742,9 +750,9 @@ impl ArtifactUploadClient {
             });
         }
         if !(200..300).contains(&status) {
-            return Err(UploadFailure::failed(
+            return Err(UploadFailure::http_failed(
                 UploadStep::Complete,
-                format!("the server answered {status}"),
+                status,
                 format!("POST {url} -> {status}: {}", body_excerpt(&body)),
             ));
         }

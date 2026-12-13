@@ -99,8 +99,7 @@ async fn cas_1aa3_memory_list_applies_tags_and_reports_the_filtered_total() {
     // the identical filtered collection.
     assert!(!multi_tag.contains("gamma only"), "{multi_tag}");
 
-    // Populate the adjacent filters through the store to keep this focused on
-    // list semantics (remember currently creates project/working entries).
+    // Seed the cold, global fixture directly to isolate list filtering.
     let store = open_store(&cas_dir).expect("open store");
     let mut alpha = store
         .list()
@@ -736,53 +735,35 @@ async fn cas_8c16_distinct_session_learnings_store_but_real_duplicate_is_explain
 
 #[tokio::test]
 async fn test_overlap_blocks_duplicate_insert() {
+    use serde_json::{Value, json};
+
     let mut test_env = TestEnvGuard::temp_home();
-    let (_temp, service) = setup_cas(&mut test_env);
+    let (temp, core) = setup_cas(&mut test_env);
+    let service = CasService::new(core, None);
+    let remember =
+        |request: Value| service.memory(Parameters(serde_json::from_value(request).unwrap()));
 
     let body =
         "sqlite wal hangs on ntfs3 in cas-mcp/src/server.rs due to posix_lock incompatibility";
-    let content = frontmatter_memory("sqlite wal ntfs3 timeout", "cas-mcp", body);
-
-    let first = RememberRequest {
-        scope: "project".to_string(),
-        content: content.clone(),
-        entry_type: "learning".to_string(),
-        tags: Some("sqlite-wal,ntfs3-fs,mcp-timeout".to_string()),
-        title: Some("sqlite wal ntfs3 timeout".to_string()),
-        importance: 0.7,
-        valid_from: None,
-        valid_until: None,
-        team_id: None,
-        bypass_overlap: Some(true),
-        mode: None,
-        expected_updated_at: None,
-        personal: None,
+    let title = "sqlite wal ntfs3 timeout";
+    let mut request = json!({
+        "action": "remember",
+        "content": frontmatter_memory(title, "cas-mcp", body),
+        "tags": "sqlite-wal,ntfs3-fs,mcp-timeout",
+        "title": title,
+        "importance": 0.7,
+        "personal": true,
+    });
+    let created_id = |result: rmcp::model::CallToolResult| {
+        assert_eq!(result.is_error, Some(false), "{result:?}");
+        let response = result.structured_content.unwrap();
+        assert_eq!(response["status"], "created");
+        response["slug"].as_str().unwrap().to_owned()
     };
-    service
-        .cas_remember(Parameters(first))
-        .await
-        .expect("first insert should succeed (bypass_overlap=true)");
+    let default_id = created_id(remember(request.clone()).await.unwrap());
 
-    // Second insert — identical content, no bypass. Should be blocked.
-    let second = RememberRequest {
-        scope: "project".to_string(),
-        content,
-        entry_type: "learning".to_string(),
-        tags: Some("sqlite-wal,ntfs3-fs,mcp-timeout".to_string()),
-        title: Some("sqlite wal ntfs3 timeout".to_string()),
-        importance: 0.7,
-        valid_from: None,
-        valid_until: None,
-        team_id: None,
-        bypass_overlap: None,
-        mode: None,
-        expected_updated_at: None,
-        personal: None,
-    };
-    let result = service
-        .cas_remember(Parameters(second))
-        .await
-        .expect("duplicate block is now returned as Ok(CallToolResult{is_error:true}) (cas-e382)");
+    request["scope"] = json!("project");
+    let result = remember(request.clone()).await.unwrap();
     assert_eq!(
         result.is_error,
         Some(true),
@@ -794,7 +775,7 @@ async fn test_overlap_blocks_duplicate_insert() {
         .expect("blocked response must carry structured_content");
     assert_eq!(structured["status"], "blocked");
     assert_eq!(structured["reason"], "high_overlap");
-    assert!(structured["existing_slug"].as_str().is_some());
+    assert_eq!(structured["existing_slug"], default_id);
     assert!(structured["dimension_scores"]["net"].as_u64().unwrap() >= 4);
     let text = extract_text(result);
     assert!(
@@ -805,6 +786,64 @@ async fn test_overlap_blocks_duplicate_insert() {
         text.contains("Existing slug:"),
         "text fallback preserved: {text}"
     );
+
+    request["scope"] = json!("global");
+    request["mode"] = json!("autofix");
+    request["importance"] = json!(0.9);
+    let global_id = created_id(remember(request.clone()).await.unwrap());
+
+    request["importance"] = json!(0.2);
+    for invalid in ["all", "unknown"] {
+        request["scope"] = json!(invalid);
+        assert_eq!(
+            remember(request.clone()).await.unwrap_err().code,
+            rmcp::model::ErrorCode::INVALID_PARAMS
+        );
+    }
+
+    let project_id = created_id(
+        remember(json!({
+            "action": "remember", "scope": "project",
+            "content": "Archive the quarterly ntfs3 capacity report",
+            "personal": true,
+        }))
+        .await
+        .unwrap(),
+    );
+    let store = open_store(&temp.path().join(".cas")).unwrap();
+    assert_eq!(store.list().unwrap().len(), 3);
+    let default_entry = store.get(&default_id).unwrap();
+    assert_eq!(default_entry.scope, Scope::Project);
+    assert_eq!(default_entry.importance, 0.7);
+    assert_eq!(store.get(&project_id).unwrap().scope, Scope::Project);
+    let global_entry = store.get(&global_id).unwrap();
+    assert_eq!(global_entry.scope, Scope::Global);
+    assert_eq!(global_entry.importance, 0.9);
+
+    for (scope, mut expected) in [
+        ("global", vec![global_id.as_str()]),
+        ("project", vec![default_id.as_str(), project_id.as_str()]),
+    ] {
+        let search = json!({
+            "action": "search", "query": "ntfs3", "scope": scope,
+            "doc_type": "entry", "provenance_version": 1,
+        });
+        let result = service
+            .search(Parameters(serde_json::from_value(search).unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        let response: Value = serde_json::from_str(&extract_text(result)).unwrap();
+        let mut ids: Vec<_> = response["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["id"].as_str().unwrap())
+            .collect();
+        ids.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(ids, expected, "{scope}");
+    }
 }
 
 #[tokio::test]

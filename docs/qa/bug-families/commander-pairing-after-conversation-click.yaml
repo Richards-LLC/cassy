@@ -1,0 +1,4 @@
+title: Commands offers pairing after a compact conversation click before the thread paints
+tasks: [cas-d243]
+invariants: [HUB-J29-GOAL]
+journeys: [HUB-J29]

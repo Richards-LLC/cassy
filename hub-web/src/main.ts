@@ -2309,9 +2309,14 @@ function syncPairingCountdown(): void {
   pairingCountdownTimer = window.setInterval(update, 1000);
 }
 
-async function openSession(machineId: string, session: string): Promise<void> {
+async function openSession(machineId: string, session: string, deferAttach = false): Promise<void> {
   if (selectedSession !== undefined && selectedMachineId !== undefined && selectedMachineId !== machineId) countUsage("machine.switch");
   commitSelection({ machineId, session });
+  if (deferAttach) {
+    const opened = selection;
+    await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+    if (selection !== opened) return;
+  }
   await attachSelectedSession(machineId, session);
 }
 
@@ -5521,14 +5526,10 @@ function renderConversationRows(container: HTMLElement, rows: ConversationRow[])
     if (conversationSearchQuery) clearConversationSearch();
     countUsage(phoneLayout() ? "phone.conversation.open" : "conversation.open");
     if (row.group && row.group.size > 1) countUsage("session.compare");
-    const from = selection;
-    const open = () => {
-      if (selection === from) landAfterOpen(openSession(row.machineId, row.session), event);
-    };
-    // Yield before a compact-layout mouse click opens and focuses the new
-    // thread. A touch must mark the tapped row before the next frame.
-    if (event?.detail && phoneLayout() && finePointerClick(event)) window.setTimeout(open, 0);
-    else open();
+    // Commit the clicked row before a shortcut can read the selection. A
+    // compact-layout mouse click still yields before painting the thread.
+    const deferAttach = Boolean(event?.detail && phoneLayout() && finePointerClick(event));
+    landAfterOpen(openSession(row.machineId, row.session, deferAttach), event);
   }, endConversationSession, { bestow: bestowProjectCrown, canBestow: row => {
     const session = sessions.get(row.machineId)?.find(item => item.name === row.session);
     return session?.liveness === "live" && !session.dormant && fleetControlGate(machines.get(row.machineId)?.scopes ?? [], "bestow-crown", location.origin).allowed;

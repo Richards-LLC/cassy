@@ -845,7 +845,7 @@ pub(super) fn unbound_codex_supervisor_rollout(
         .map(|row| row.id);
     let ownership = RefCell::new(HashMap::new());
     crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
-        project_path.to_str()?,
+        Some(project_path.to_str()?),
         agent.metadata.get("supervisor_account_dir").map(String::as_str),
         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &ownership),
     )
@@ -991,7 +991,7 @@ pub(super) fn scan_supervisor_replies(
                 // Never cache a same-cwd guess before this pane's rollout exists.
                 if unbound_codex {
                     return crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
-                        project_path.to_str()?, account.as_deref(),
+                        Some(project_path.to_str()?), account.as_deref(),
                         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &state.codex_ownership),
                     );
                 }
@@ -1699,6 +1699,64 @@ mod tests {
         assert_eq!(replay["woken_by"], "daemon");
         assert_eq!(replay["supersedes"].as_str(), Some(rows[0].id.as_str()));
         assert_eq!(rows[1].actor.as_deref(), Some(worker.id.as_str()));
+    }
+
+    #[test]
+    fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0be6() {
+        use cas_store::{NewQualityEvent, QualityPayload, QueueOrigin, SupervisorQueueStore, WakeChannel};
+
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+        let agent = &mut f.agents[0];
+        agent.role = AgentRole::Supervisor;
+        agent.cc_session_id = Some("codex-turn-agent".into());
+        agent.metadata.insert("supervisor_cli".into(), "codex".into());
+        agent.metadata.insert("supervisor_account_dir".into(), f.temp.path().join("account").to_string_lossy().into_owned());
+        let agent = agent.clone();
+        crate::store::open_agent_store(&f.root).unwrap().register(&agent).unwrap();
+        let old_recipient = crate::supervisor_notices::Recipient {
+            id: "previous-supervisor".into(),
+            name: agent.name.clone(),
+            session: agent.factory_session.clone(),
+        };
+        crate::supervisor_notices::enqueue_once(&f.root, &old_recipient, "merge_outcome", "Merge finished", "real-route", None).unwrap();
+        let notices = crate::store::open_supervisor_queue_store(&f.root).unwrap();
+        let good = notices.get_by_transition_key("supervisor-notice:merge_outcome:real-route").unwrap().unwrap();
+        let prompt = f.queue.latest_from_source_to_targets(&format!("supervisor-notice:{}", good.id),
+            &[&agent.name], agent.factory_session.as_deref()).unwrap().unwrap();
+
+        let wrong_route = crate::supervisor_notices::Recipient { session: Some("other-factory".into()), ..old_recipient };
+        crate::supervisor_notices::enqueue_once(&f.root, &wrong_route, "merge_outcome", "Merge finished", "wrong-route", None).unwrap();
+        let wrong = notices.get_by_transition_key("supervisor-notice:merge_outcome:wrong-route").unwrap().unwrap();
+        let mismatched = f.queue.enqueue_urgent_with_outcome(&format!("supervisor-notice:{}", wrong.id),
+            &agent.name, &prompt.prompt, agent.factory_session.as_deref(), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
+
+        f.append(&[serde_json::json!({"type":"session_meta","payload":{"id":"native-ledger-session","cwd":f.temp.path(),"source":"cli"}})]);
+        for (turn, queue_id, end) in [("matching", prompt.id, 1), ("mismatched", mismatched, 3)] {
+            f.append(&f.input(turn, &format!("wake: supervisor notice (msg {queue_id}) · state below"), end - 1));
+            f.append(&f.end(turn, "Done.", end));
+            let mut old = NewQualityEvent::new(format!("turn|codex|native-ledger-session|{turn}"), QualityPayload::Turn {
+                supersedes: None, notice_kind: None, woken_by: WakeChannel::Daemon,
+                no_op: true, actions: vec![], input_tokens: None, output_tokens: None,
+                minutes: None, spend: None,
+            });
+            old.actor = Some(agent.id.clone());
+            old.occurred_at = DateTime::parse_from_rfc3339(&format!("2026-11-02T12:00:{end:02}Z")).unwrap().with_timezone(&Utc);
+            crate::quality_ledger::emit_checked(&f.root, &old).unwrap();
+        }
+        let later = f.queue.enqueue_urgent_with_outcome("cas-startup", &agent.name, "Supervisor startup", agent.factory_session.as_deref(),
+            None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
+        std::fs::write(f.path.with_file_name("rollout-later.jsonl"), format!("{}\n{}\n",
+            serde_json::json!({"type":"session_meta","payload":{"id":"later-session","cwd":f.temp.path(),"source":"cli"}}),
+            f.input("startup", &format!("[cas #{later} daemon-generated 0s first]"), 4)[1])).unwrap();
+
+        assert_eq!(super::super::backfill_quality_turns(&f.root, replay_since()).unwrap(), 1);
+        let rows = cas_store::quality_events_after(&f.root, 0, 20).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(&rows[2].payload, QualityPayload::Turn { supersedes: Some(id),
+            notice_kind: Some(kind), woken_by: WakeChannel::Daemon, .. } if *id == rows[0].id && kind == "merge_outcome"));
+        assert!(matches!(&rows[1].payload, QualityPayload::Turn { notice_kind: None, .. }));
+        assert_eq!(super::super::backfill_quality_turns(&f.root, replay_since()).unwrap(), 0);
     }
 
     /// cas-418f: a registered worker whose ledger holds one old turn, while its

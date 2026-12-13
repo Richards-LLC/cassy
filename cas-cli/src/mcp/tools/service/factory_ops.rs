@@ -13309,18 +13309,18 @@ pub(crate) fn resolve_worker_transcript_path_for_account(
     ))
 }
 
-/// Find the Codex rollout proven to contain this mirror recipient's input.
-/// A cwd match alone can belong to a different pane or a prior generation.
-/// Keep the ordinary worker/status resolver's fallback policy unchanged.
+/// Find a non-exec rollout in this Codex account that passes the caller's
+/// identity check. A recorded turn ID is enough to resolve historical replay
+/// even when the original checkout is gone or the store has been copied.
 pub(crate) fn resolve_codex_mirror_transcript(
-    clone_path: &str,
+    clone_path: Option<&str>,
     account_dir: Option<&str>,
     accepts: &dyn Fn(&std::path::Path) -> bool,
 ) -> Option<std::path::PathBuf> {
     let roots = transcript_roots_for_worker(cas_mux::SupervisorCli::Codex, account_dir);
     collect_codex_rollouts(roots.first()?).into_iter().find(|path| {
         let metadata = codex_rollout_metadata(path);
-        metadata.cwd.as_deref() == Some(clone_path)
+        clone_path.is_none_or(|cwd| metadata.cwd.as_deref() == Some(cwd))
             && metadata.kind() != CodexRolloutKind::Exec
             && accepts(path)
     })

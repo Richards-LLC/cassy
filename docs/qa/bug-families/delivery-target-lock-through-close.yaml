@@ -1,3 +1,0 @@
-title: A published delivery releases its target before closing while retries of that delivery stay serialized
-tasks: [cas-4abb]
-journeys: [FACTORY-MERGE]

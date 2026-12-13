@@ -5,11 +5,16 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use super::SqliteStore;
-use super::memory_revisions::{VISIBILITY, accept_revision, delete_revisions};
+use super::memory_revisions::{
+    DELETED_IDS, MEMORY_UNNUMBERED_DELETIONS_SCHEMA, VISIBILITY, accept_revision,
+    confirm_memory_deletion, delete_revisions,
+};
 use crate::shared_db::lock_connection;
 use crate::{MemoryIdentity, MemoryRevision, Result, StoreError};
 
 pub const MEMORY_SYNC_SCHEMA: &[&str] = &[
+    // Upgrades can already have migration 311 without this table.
+    MEMORY_UNNUMBERED_DELETIONS_SCHEMA,
     "CREATE TABLE IF NOT EXISTS memory_sync_scopes (
         owner_id TEXT NOT NULL,
         project_canonical_id TEXT NOT NULL,
@@ -165,6 +170,10 @@ impl SqliteStore {
                     &format!("DELETE FROM memory_revisions WHERE {VISIBILITY}"),
                     params![owner, project, team],
                 )?;
+                tx.execute(
+                    &format!("DELETE FROM memory_unnumbered_deletions WHERE {VISIBILITY}"),
+                    params![owner, project, team],
+                )?;
             }
             if !authorized
                 || current
@@ -281,10 +290,10 @@ impl SqliteStore {
             }
             let deleted: bool = tx.query_row(
                 &format!(
-                    "SELECT EXISTS (SELECT 1 FROM memory_revisions
-                     WHERE {VISIBILITY} AND snapshot IS NULL AND (entry_id = ?4 OR entry_id IN (
+                    "SELECT EXISTS (SELECT 1 FROM ({DELETED_IDS})
+                     WHERE entry_id = ?4 OR entry_id IN (
                          SELECT value FROM json_each(?5, '$.source_ids')
-                     )))"
+                     ))"
                 ),
                 params![scope.viewer_id, project, team, draft.entry_id, payload],
                 |row| row.get(0),
@@ -363,11 +372,13 @@ impl SqliteStore {
                 return Err(changed_scope());
             }
             let [_, project, team] = scope.key()?;
-            if let Some(revision) = deletion_revision {
-                let identity = scope.identity(&scope.viewer_id, &draft.entry_id)?;
-                delete_revisions(tx, &identity, revision)?;
-            }
             if deleted {
+                let identity = scope.identity(&scope.viewer_id, &draft.entry_id)?;
+                if let Some(revision) = deletion_revision {
+                    delete_revisions(tx, &identity, revision)?;
+                } else {
+                    confirm_memory_deletion(tx, &identity)?;
+                }
                 return purge_deleted_drafts(tx, scope, &draft.entry_id);
             }
             let payload = serde_json::to_string(&draft.payload)?;

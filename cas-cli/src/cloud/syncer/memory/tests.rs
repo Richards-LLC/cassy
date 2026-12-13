@@ -429,11 +429,93 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         transcript.negotiate();
         transcript.page(Some("before-delete"), "c3", vec![fence.clone()], false);
         winner.memory().sync().unwrap();
+
+        let raced = || {
+            replacement(&json!({
+                "id": "e1", "revision": "2", "client_mutation_id": "m-raced",
+                "data": {"content": "offline draft"},
+            }))
+        };
+        let at = "2027-02-15T00:00:00Z".parse().unwrap();
+        assert!(
+            stale
+                .reopened()
+                .memory_revision_at(&e1, at)
+                .unwrap()
+                .is_some()
+        );
+        stale.memory().enqueue(raced()).unwrap();
         transcript.negotiate();
-        transcript.page(Some("before-delete"), "c3", vec![fence.clone()], false);
-        stale.memory().sync().unwrap();
+        transcript.page(Some("before-delete"), "before-delete", vec![], false);
+        transcript.exchange(
+            serde_json::to_value(raced()).unwrap(),
+            410,
+            json!({"error":"entry_deleted"}),
+        );
+        transcript.exchange(
+            json!({"op":"pull","cursor":"before-delete","limit":50}),
+            503,
+            json!({"error":"internal_server_error"}),
+        );
+        assert!(stale.memory().sync().is_err());
+        assert_eq!(stale.cursor().as_deref(), Some("before-delete"));
+        let store = stale.reopened();
+        assert!(store.memory_revision_at(&e1, at).unwrap().is_none());
+        assert!(store.memory_revision_history(&e1, 10).unwrap().is_empty());
+        assert!(
+            store
+                .memory_revision_history(&linked, 10)
+                .unwrap()
+                .iter()
+                .all(|row| row.snapshot.source_ids.is_empty())
+        );
+        assert_eq!(
+            store.memory_revision_history(&private, 10).unwrap().len(),
+            1
+        );
         assert!(stale.memory().drafts().unwrap().is_empty());
-        assert!(stale.memory().enqueue(red()).is_err());
+        assert!(stale.memory().enqueue(raced()).is_err());
+        let stale_revision = serde_json::from_value(accepted.clone()).unwrap();
+        assert!(matches!(
+            store.accept_memory_revision(&e1, &stale_revision),
+            Err(cas_store::StoreError::MemoryRevisionConflict {
+                current_revision: None
+            })
+        ));
+        let db = rusqlite::Connection::open(stale.root.join("cas.db")).unwrap();
+        let server_revisions: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM memory_revisions WHERE team_id = ?1 AND entry_id = 'e1'",
+                [TEAM],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(server_revisions, 0);
+        drop(store);
+
+        transcript.negotiate();
+        transcript.page(
+            Some("before-delete"),
+            "catch-up",
+            vec![accepted.clone(), link2.clone()],
+            false,
+        );
+        stale.memory().sync().unwrap();
+        assert!(
+            stale
+                .reopened()
+                .memory_revision_history(&e1, 10)
+                .unwrap()
+                .is_empty()
+        );
+        transcript.negotiate();
+        transcript.page(Some("catch-up"), "c3", vec![fence.clone()], false);
+        stale.memory().sync().unwrap();
+        let tombstone: (i64, bool) = db.query_row(
+            "SELECT revision, snapshot IS NULL FROM memory_revisions WHERE team_id = ?1 AND entry_id = 'e1'",
+            [TEAM], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).unwrap();
+        assert_eq!(tombstone, (3, true));
 
         let fresh = Replica::new(&server.uri(), TOKEN);
         link1["source_ids"] = json!([]);

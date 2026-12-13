@@ -9,8 +9,17 @@ use super::SqliteStore;
 use crate::shared_db::{ImmediateTx, lock_connection, with_write_retry};
 use crate::{Result, StoreError};
 
+pub(super) const MEMORY_UNNUMBERED_DELETIONS_SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS memory_unnumbered_deletions (
+        owner_id TEXT NOT NULL,
+        project_canonical_id TEXT NOT NULL,
+        team_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        PRIMARY KEY (project_canonical_id, team_id, entry_id, owner_id)
+    ) WITHOUT ROWID";
+
 /// Additive schema installed by the migration runner. Ordinary entry reads,
-/// indexing and access metadata never use this table.
+/// indexing and access metadata never use these tables.
 pub const MEMORY_REVISION_SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS memory_revisions (
         owner_id TEXT NOT NULL,
@@ -31,6 +40,7 @@ pub const MEMORY_REVISION_SCHEMA: &[&str] = &[
         WHERE snapshot IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_memory_revisions_visibility
         ON memory_revisions (project_canonical_id, team_id, entry_id, revision DESC, owner_id)",
+    MEMORY_UNNUMBERED_DELETIONS_SCHEMA,
 ];
 
 /// Stable entry identity within an authenticated owner/project/team scope.
@@ -89,17 +99,12 @@ pub struct StoredMemoryRevision {
 const SCOPE: &str = "(owner_id, project_canonical_id, team_id, entry_id) = (?1, ?2, ?3, ?4)";
 pub(super) const VISIBILITY: &str =
     "project_canonical_id = ?2 AND team_id = ?3 AND (?3 <> '' OR owner_id = ?1)";
-const PRUNE_DELETED_SOURCES: &str = "json_set(snapshot, '$.source_ids', (
-    SELECT json_group_array(source_id) FROM (
-        SELECT source.value AS source_id FROM json_each(snapshot, '$.source_ids') AS source
-        WHERE NOT EXISTS (
-            SELECT 1 FROM memory_revisions AS fence
-            WHERE fence.project_canonical_id = ?2 AND fence.team_id = ?3
-              AND (?3 <> '' OR fence.owner_id = ?1)
-              AND fence.entry_id = source.value AND fence.snapshot IS NULL
-        ) ORDER BY source.key
-    )
-))";
+pub(super) const DELETED_IDS: &str = "SELECT entry_id FROM (
+        SELECT owner_id, project_canonical_id, team_id, entry_id
+          FROM memory_revisions WHERE snapshot IS NULL
+        UNION ALL
+        SELECT owner_id, project_canonical_id, team_id, entry_id FROM memory_unnumbered_deletions
+    ) WHERE project_canonical_id = ?2 AND team_id = ?3 AND (?3 <> '' OR owner_id = ?1)";
 
 impl SqliteStore {
     /// Accept a server snapshot in the supplied, already authorized scope.
@@ -209,6 +214,17 @@ pub(super) fn accept_revision(
     let valid_until = snapshot.valid_until.map(effective_time).transpose()?;
     let payload = serde_json::to_string(snapshot)?;
 
+    if has_unnumbered_deletion(tx, [owner, project, team, id])? {
+        // A 410 confirms deletion even though the cursor may still encounter
+        // earlier snapshots before the authoritative tombstone.
+        return if page_replay {
+            Ok(false)
+        } else {
+            Err(StoreError::MemoryRevisionConflict {
+                current_revision: None,
+            })
+        };
+    }
     let head = memory_head(tx, [owner, project, team, id])?;
     let current_revision = head.map(|(number, _)| number);
     let conflict = || StoreError::MemoryRevisionConflict { current_revision };
@@ -225,7 +241,7 @@ pub(super) fn accept_revision(
         std::borrow::Cow::Borrowed(payload.as_str())
     } else {
         std::borrow::Cow::Owned(tx.query_row(
-            &format!("SELECT {PRUNE_DELETED_SOURCES} FROM (SELECT ?4 AS snapshot)"),
+            &format!("SELECT {} FROM (SELECT ?4 AS snapshot)", pruned_sources()),
             params![owner, project, team, payload],
             |row| row.get::<_, String>(0),
         )?)
@@ -294,13 +310,13 @@ pub(super) fn delete_revisions(
     identity: &MemoryIdentity,
     server_revision: &str,
 ) -> Result<bool> {
-    let [owner, project, team, id] = identity.key()?;
+    let key @ [owner, project, team, id] = identity.key()?;
     let revision = revision_number(server_revision)?;
     if revision == 0 {
         return Err(StoreError::Parse("invalid memory deletion revision".into()));
     }
 
-    if let Some((current_revision, deleted)) = memory_head(tx, [owner, project, team, id])? {
+    if let Some((current_revision, deleted)) = memory_head(tx, key)? {
         if deleted && revision == current_revision {
             return Ok(false);
         }
@@ -310,27 +326,84 @@ pub(super) fn delete_revisions(
             });
         }
     }
+    has_unnumbered_deletion(tx, key)?;
+    tx.execute(&format!("DELETE FROM memory_revisions WHERE {SCOPE}"), key)?;
     tx.execute(
-        &format!("DELETE FROM memory_revisions WHERE {SCOPE}"),
-        params![owner, project, team, id],
+        &format!("DELETE FROM memory_unnumbered_deletions WHERE {SCOPE}"),
+        key,
     )?;
     tx.execute(
         "INSERT INTO memory_revisions (owner_id, project_canonical_id, team_id, entry_id, revision)
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![owner, project, team, id, revision],
     )?;
-    // Prune every retained version that references this fence. The same
-    // filter on acceptance handles a snapshot delivered after deletion.
+    prune_deleted_source(tx, key)?;
+    Ok(true)
+}
+
+/// Invalidate confirmed deletion without guessing the server revision.
+pub(super) fn confirm_memory_deletion(
+    tx: &rusqlite::Connection,
+    identity: &MemoryIdentity,
+) -> Result<()> {
+    let key = identity.key()?;
+    if memory_head(tx, key)?.is_some_and(|(_, deleted)| deleted)
+        || has_unnumbered_deletion(tx, key)?
+    {
+        return Ok(());
+    }
+    tx.execute(
+        "INSERT INTO memory_unnumbered_deletions (owner_id, project_canonical_id, team_id, entry_id)
+         VALUES (?1, ?2, ?3, ?4)",
+        key,
+    )?;
+    tx.execute(&format!("DELETE FROM memory_revisions WHERE {SCOPE}"), key)?;
+    prune_deleted_source(tx, key)
+}
+
+fn has_unnumbered_deletion(conn: &rusqlite::Connection, key: [&str; 4]) -> Result<bool> {
+    match conn
+        .query_row(
+            &format!(
+                "SELECT owner_id = ?1 FROM memory_unnumbered_deletions
+             WHERE {VISIBILITY} AND entry_id = ?4"
+            ),
+            key,
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()?
+    {
+        Some(true) => Ok(true),
+        None => Ok(false),
+        Some(false) => Err(StoreError::MemoryRevisionConflict {
+            current_revision: None,
+        }),
+    }
+}
+
+fn prune_deleted_source(tx: &rusqlite::Connection, key: [&str; 4]) -> Result<()> {
     tx.execute(
         &format!(
-            "UPDATE memory_revisions SET snapshot = {PRUNE_DELETED_SOURCES}
+            "UPDATE memory_revisions SET snapshot = {}
                   WHERE {VISIBILITY} AND snapshot IS NOT NULL AND EXISTS (
                       SELECT 1 FROM json_each(snapshot, '$.source_ids') WHERE value = ?4
-                  )"
+                  )",
+            pruned_sources(),
         ),
-        params![owner, project, team, id],
+        key,
     )?;
-    Ok(true)
+    Ok(())
+}
+
+fn pruned_sources() -> String {
+    format!(
+        "json_set(snapshot, '$.source_ids', (
+            SELECT json_group_array(source_id) FROM (
+                SELECT source.value AS source_id FROM json_each(snapshot, '$.source_ids') AS source
+                 WHERE source.value NOT IN ({DELETED_IDS}) ORDER BY source.key
+            )
+        ))"
+    )
 }
 
 fn memory_head(conn: &rusqlite::Connection, key: [&str; 4]) -> Result<Option<(i64, bool)>> {

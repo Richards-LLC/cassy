@@ -9,8 +9,8 @@
 use super::color::{Hex, Oklch, ratio};
 use super::contrast::{self, ContrastTable, Paint, SchemeTable};
 use super::{
-    Adjustment, ContrastReport, PairCheck, PairKind, Refusal, RefusalCode, Role, Scheme,
-    Solved, SolvedTheme, ThemeSpec, SOLVER_VERSION,
+    Adjustment, Background, ContrastReport, PairCheck, PairKind, Refusal, RefusalCode, Role,
+    SOLVER_VERSION, Scheme, Solved, SolvedTheme, ThemeSpec,
 };
 
 const GRID: u32 = 1000;
@@ -68,6 +68,18 @@ pub fn solve(spec: &ThemeSpec) -> Result<Solved, Refusal> {
     solve_with(spec, contrast::shipped())
 }
 
+pub(super) fn solve_with_background(
+    spec: &ThemeSpec,
+    background: Option<Background>,
+) -> Result<Solved, Refusal> {
+    if background.is_some() && spec.css.is_none() {
+        return Err(background_needs_css());
+    }
+    let mut solved = solve(spec)?;
+    solved.theme.background = background;
+    Ok(solved)
+}
+
 pub(super) fn solve_with(spec: &ThemeSpec, table: &ContrastTable) -> Result<Solved, Refusal> {
     let seeds = validate(spec)?;
     let mut report = ContrastReport::default();
@@ -114,6 +126,10 @@ fn reserved_hue(colour: Oklch) -> bool {
     colour.c >= RESERVED_CHROMA && RESERVED_HUES.contains(&colour.h)
 }
 
+fn background_needs_css() -> Refusal {
+    out_of_bounds("background_image needs css to show it, such as `.conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }`".into())
+}
+
 fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
     let length = spec.name.chars().count();
     if !(1..=40).contains(&length) || spec.name.chars().any(char::is_control) {
@@ -126,11 +142,7 @@ fn validate(spec: &ThemeSpec) -> Result<SeedColours, Refusal> {
     }
     match (&spec.css, &spec.background_image) {
         (Some(css), _) => super::css::check(css)?,
-        (None, Some(_)) => {
-            return Err(out_of_bounds(
-                "background_image needs css to show it, such as `.conversation-shell { background: var(--theme-background-image) center / cover no-repeat; }`".into(),
-            ));
-        }
+        (None, Some(_)) => return Err(background_needs_css()),
         (None, None) => {}
     }
     let hex = |field: &str, value: &str| {

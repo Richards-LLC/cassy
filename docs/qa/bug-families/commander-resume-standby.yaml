@@ -1,0 +1,4 @@
+title: Commander Resume clears the selected standby marker and restores worker wakes and held task queues
+tasks: [cas-fc5d]
+invariants: [HUB-J27-GOAL]
+journeys: [HUB-J27]

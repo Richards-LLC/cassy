@@ -567,7 +567,6 @@ impl ArtifactUploadClient {
     /// Reserve an artifact id and get a place to put the bytes.
     pub fn begin(&self, request: &BeginRequest) -> Result<BeginResponse, UploadFailure> {
         let mime = validate_upload_mime(&request.mime)?;
-        let url = format!("{}/api/artifacts/begin", self.endpoint);
         let mut body = request.clone();
         body.mime = mime;
         if body.team_id.is_none() {
@@ -576,11 +575,33 @@ impl ArtifactUploadClient {
                 body.project_id = body.project_id.or_else(|| self.project_id.clone());
             }
         }
+        self.begin_request(&body)
+    }
+
+    pub(crate) fn begin_theme_image(
+        &self,
+        team_id: &str,
+        mime: &str,
+        size_bytes: u64,
+        sha256: &str,
+    ) -> Result<BeginResponse, UploadFailure> {
+        self.begin_request(&serde_json::json!({
+            "purpose": "theme_image",
+            "team_id": team_id,
+            "name": "Commander background",
+            "mime": mime,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+        }))
+    }
+
+    fn begin_request(&self, body: &impl Serialize) -> Result<BeginResponse, UploadFailure> {
+        let url = format!("{}/api/artifacts/begin", self.endpoint);
         let response = crate::cloud::mutation_request("POST", &url)
             .set("Authorization", &format!("Bearer {}", self.token))
             .set("Content-Type", "application/json")
             .timeout(self.remaining_timeout(self.timeout, UploadStep::Begin)?)
-            .cloud_send_json(&body);
+            .cloud_send_json(body);
 
         let (status, body) = match classify(response) {
             Ok(ok) => ok,

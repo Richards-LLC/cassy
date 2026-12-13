@@ -179,12 +179,13 @@ impl CasService {
             let author = self.theme_caller()?;
             return Ok(answered(blocking(move || {
                 let entry = ThemeLibrary::for_project(&root)?.get(&name)?;
-                Themes::for_user()?.set_from_library(author, entry.spec, preview_id, req.intent, Utc::now())
+                Themes::for_user()?.set_from_library(author, entry.content, preview_id, req.intent, Utc::now())
             }).await?));
         }
         Ok(match blocking(move || {
-            let entry = ThemeLibrary::for_project(&root)?.get(&name)?;
-            let preview = Themes::for_user()?.preview_library(entry.spec, Utc::now())?;
+            let library = ThemeLibrary::for_project(&root)?;
+            let entry = library.get(&name)?;
+            let preview = Themes::for_user()?.preview_library(&library, entry.content, Utc::now())?;
             Ok((preview, entry.metadata))
         }).await? {
             Ok((preview, entry)) => previewed(preview, Some(entry)),

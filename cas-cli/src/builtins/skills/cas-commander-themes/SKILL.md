@@ -9,7 +9,7 @@ metadata:
 
 A theme is a set of Strata token values, optional surface knobs beyond colour (shape, type, density, depth, motion, icons), and optional CSS and one background image of your own. Code solves every colour for contrast, you see rendered captures before anything changes, and every paired browser repaints live. Start from the tokens; add CSS when the request needs something tokens cannot say, such as a gradient or a moving backdrop.
 
-Any session can `read` and `preview`. Supervisors and interactive sessions can `set`, `revert` and `celebrate`. A factory worker gets `role_refused`, so ask the supervisor.
+Any session can `read` and `preview`. Supervisors and interactive sessions can `set`, `revert`, `celebrate` and `play_show`. A factory worker gets `role_refused` for those actions, so ask the supervisor.
 
 ## Change the theme
 
@@ -194,6 +194,15 @@ This is the vocabulary's `example`: a heart, then three willows crossing over it
 ```
 
 One show every 10 seconds: `show_rate_limited` gives `retry_at`. Commander plays nothing under reduced motion or in a hidden tab, and a show takes no clicks; a page opened later does not replay it. `read` lists the recent shows with their authors.
+
+## Save and replay team shows
+
+- `theme action=save_show name="Encore" description="Three crossing willows" show_seq=12` saves a recent show from `read`. For a new show, supply `show={...}` in place of `show_seq`. Saving a name already in the team library replaces that entry.
+- `theme action=list_shows` lists the built-in `release` and the team's saved names and descriptions. If Cloud is unavailable, the result keeps `release` and includes `library_error`.
+- `theme action=rename_show name="Encore" new_name="Finale"` renames the entry. `library_name_taken` means both entries were kept. `theme action=delete_show name="Finale"` removes the saved entry.
+- `theme action=play_show name="Finale"` finds the show in the team library from any machine logged in to that team and plays it on that machine's hub. The same firework bounds, rate limit and reduced-motion behavior apply as for `celebrate`.
+
+Names are case-sensitive and have 1 to 40 characters on one line. The optional description has up to 2,000 characters. `theme action=play_show name=release` works offline. The built-in cannot be overwritten, renamed or deleted.
 
 ## Requested or mood
 

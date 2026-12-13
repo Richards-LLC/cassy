@@ -677,11 +677,16 @@
       "actions": [
         "apply_from_library",
         "celebrate",
+        "delete_show",
         "list",
+        "list_shows",
+        "play_show",
         "preview",
         "read",
+        "rename_show",
         "revert",
         "save",
+        "save_show",
         "set"
       ],
       "fields": [
@@ -691,8 +696,10 @@
         "history_id",
         "intent",
         "name",
+        "new_name",
         "preview_id",
         "show",
+        "show_seq",
         "spec",
         "to"
       ]

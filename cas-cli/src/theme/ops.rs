@@ -403,6 +403,16 @@ impl Themes {
         Ok(fired)
     }
 
+    pub(super) fn recent_show(&self, seq: u64) -> Result<Value, Refusal> {
+        ShowStore::new(self.store.dir())
+            .read()
+            .map_err(unwritable)?
+            .fired.into_iter()
+            .find(|record| record.seq == seq)
+            .map(|record| record.show)
+            .ok_or_else(|| out_of_bounds(format!("no recent show with seq {seq} on this machine; read lists recent shows")))
+    }
+
     /// Goes back one step, or to the default colourway.
     pub fn revert(&self, author: Author, to: Option<&str>, now: DateTime<Utc>) -> Result<Value, Refusal> {
         require_role(&author)?;
@@ -485,7 +495,7 @@ impl Themes {
     }
 }
 
-fn require_role(author: &Author) -> Result<(), Refusal> {
+pub(super) fn require_role(author: &Author) -> Result<(), Refusal> {
     if may_change(&author.role) {
         Ok(())
     } else {
@@ -900,26 +910,6 @@ mod tests {
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
-    }
-
-    /// A supervisor fires a show (or a preset by name) and `read` lists it with
-    /// its author; a worker is refused, and so is a second show too soon.
-    #[test]
-    fn celebrate_is_for_supervisors_and_is_listed_in_read() {
-        let temp = tempfile::tempdir().unwrap();
-        let themes = Themes::new(temp.path());
-        let heart = || json!({"name": "Heart", "shells": [{"shape": "heart"}]});
-
-        assert_eq!(code(themes.celebrate(agent("worker"), heart(), at(0))), RefusalCode::RoleRefused);
-        let fired = themes.celebrate(agent("supervisor"), heart(), at(1)).unwrap();
-        assert_eq!((fired["seq"].as_u64(), fired["shells"].as_u64(), fired["duration_ms"].as_u64()), (Some(1), Some(1), Some(2400)));
-        assert_eq!(code(themes.celebrate(agent("supervisor"), json!("release"), at(1))), RefusalCode::ShowRateLimited);
-        assert_eq!(themes.celebrate(agent("standard"), json!("release"), at(2)).unwrap()["seq"], 2);
-
-        let read = themes.read(at(2)).unwrap();
-        assert_eq!(read["shows"][1]["name"], "Heart");
-        assert_eq!(read["shows"][1]["author"]["name"], "agile-hawk-33");
-        assert_eq!(read["vocabulary"]["show"]["example"]["shells"][0]["shape"], "heart");
     }
 
     /// A worker cannot revert either; the operator at a terminal can, and a

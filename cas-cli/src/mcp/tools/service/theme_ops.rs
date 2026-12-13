@@ -133,12 +133,14 @@ impl CasService {
             colourway: req.colourway,
             intent: req.intent,
         };
-        Ok(answered(blocking(move || Themes::for_user()?.set(author, request, Utc::now())).await?))
+        let root = self.inner.cas_root.clone();
+        Ok(answered(blocking(move || Themes::for_project(&root)?.set(author, request, Utc::now())).await?))
     }
 
     pub(super) async fn theme_revert(&self, req: ThemeRequest) -> Result<CallToolResult, McpError> {
         let author = self.theme_caller()?;
-        Ok(answered(blocking(move || Themes::for_user()?.revert(author, req.to.as_deref(), Utc::now())).await?))
+        let root = self.inner.cas_root.clone();
+        Ok(answered(blocking(move || Themes::for_project(&root)?.revert(author, req.to.as_deref(), Utc::now())).await?))
     }
 
     pub(super) async fn theme_celebrate(&self, req: ThemeRequest) -> Result<CallToolResult, McpError> {

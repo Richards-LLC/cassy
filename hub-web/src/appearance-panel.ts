@@ -7,7 +7,7 @@ import { html, setHtml, type SafeHtml } from "./html";
 import { dismissModal, openModal } from "./modal";
 import { calmPreference, colourwayPreference, COLOURWAYS, setCalm, setScheme, schemePreference, type Colourway, type SchemePreference } from "./scheme";
 import { customActive } from "./theme-paint";
-import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEdit, type LibraryEntry, type LibraryPreview, type ThemeController } from "./theme";
+import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEdit, type LibraryEntry, type LibraryPreview, type LibrarySave, type ThemeController } from "./theme";
 import { PHONE_MEDIA_QUERY } from "./viewport";
 
 /** Everything the sheet needs from the theme controller; fixtures pass a still one. */
@@ -38,6 +38,14 @@ const focusKey = (control: Element | null): string | undefined =>
   (control as HTMLElement | null)?.dataset?.focus ??
   (control instanceof HTMLInputElement && control.name ? `${control.name}=${control.value}` : undefined);
 
+function librarySaveText(save: LibrarySave): string {
+  switch (save.status) {
+    case "pending": return "Team library save queued.";
+    case "saved": return `Saved to the team library as ${save.name}.`;
+    case "refused": return `Couldn’t save to the team library. ${save.message}`;
+  }
+}
+
 /** The Appearance sheet: the one place a theme is both named and shown. Lazy, body-mounted, renders from the controller. */
 export class AppearanceSheet {
   private dialog?: HTMLDialogElement;
@@ -54,14 +62,22 @@ export class AppearanceSheet {
     this.libraryNotice = undefined;
     this.render();
     // A repaint from another browser, or another machine, updates the open sheet in place.
+    let saves = this.savedThemes();
     this.release?.();
     this.release = this.source.onChange(() => {
       if (!dialog.open || this.selection?.edit) return;
-      if (this.catalog === undefined && !this.loading && this.source.snapshot().hubs) void this.loadLibrary();
+      const current = this.savedThemes();
+      const saved = current.some(entry => !saves.includes(entry));
+      saves = current;
+      if (this.source.snapshot().hubs && (saved || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
       else this.render();
     });
     openModal(dialog, { fallbackOpener: "#command-palette-toggle" });
     if (this.source.snapshot().hubs) void this.loadLibrary();
+  }
+
+  private savedThemes(): string[] {
+    return this.source.snapshot().history.flatMap(item => item.library_save?.status === "saved" ? [item.library_save.name] : []);
   }
 
   private ensureDialog(): HTMLDialogElement {
@@ -279,7 +295,7 @@ export class AppearanceSheet {
       const now = snapshot.look?.id === item.id;
       return html`<li class="appearance-entry" data-testid="appearance-entry"${now ? html` aria-current="true"` : ""}>
         ${chips(chipColours(item.choice, scheme))}
-        <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span></span>
+        <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span>${!now && item.library_save ? html`<span class="appearance-reason">${librarySaveText(item.library_save)}</span>` : ""}</span>
         ${now ? html`<span class="appearance-now">Now</span>` : html`<button type="button" data-act="apply" data-id="${item.id}" data-focus="apply-${item.id}" aria-label="Apply ${choiceName(item.choice)}">Apply</button>`}
       </li>`;
     };
@@ -289,6 +305,7 @@ export class AppearanceSheet {
         <p data-testid="appearance-verdict">Theme: ${themeVerdict(snapshot.look)}</p>
         <button type="button" data-act="revert" data-focus="revert" ${reason ? html`disabled aria-describedby="appearance-revert-reason"` : ""}>Revert</button>
         ${reason ? html`<span id="appearance-revert-reason" class="appearance-reason">${reason}</span>` : ""}
+        ${snapshot.look?.library_save ? html`<p class="appearance-reason">${librarySaveText(snapshot.look.library_save)}</p>` : ""}
       </div>
       ${reachable ? "" : html`<p class="appearance-local" role="status">Choices apply on this device only.</p>`}
       ${this.libraryMarkup(scheme, reachable)}

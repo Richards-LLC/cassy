@@ -1,6 +1,6 @@
 //! Reports the current palette to the Cloud account associated with the hub.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::SecondsFormat;
@@ -11,16 +11,18 @@ use super::{AppliedTheme, ThemeChoice};
 use crate::cloud::{CloudConfig, mutation_request};
 use crate::hub::{HubRuntimePaths, MachineIdentityStore};
 
-pub(super) fn dispatch(hub_root: &Path, current: &AppliedTheme) {
+pub(super) fn config_path(hub_root: &Path) -> Option<PathBuf> {
     // The machine hub and its user-level Cloud configuration live together.
     // Explicit hub roots use their own credentials, including disposable hubs.
-    let config_path =
-        if HubRuntimePaths::default_for_user().is_ok_and(|paths| paths.root() == hub_root) {
-            CloudConfig::user_config_path()
-        } else {
-            hub_root.parent().map(|root| root.join("cloud.json"))
-        };
-    let Some(config_path) = config_path.filter(|path| path.is_file()) else {
+    if HubRuntimePaths::default_for_user().is_ok_and(|paths| paths.root() == hub_root) {
+        CloudConfig::user_config_path()
+    } else {
+        hub_root.parent().map(|root| root.join("cloud.json"))
+    }
+}
+
+pub(super) fn dispatch(hub_root: &Path, current: &AppliedTheme) {
+    let Some(config_path) = config_path(hub_root).filter(|path| path.is_file()) else {
         return;
     };
 

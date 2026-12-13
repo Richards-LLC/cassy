@@ -4,7 +4,8 @@
 .appearance-heading h2 { margin: 0; overflow-wrap: anywhere; }
 .appearance-heading button, .appearance-verdict button, .appearance-actions button, .appearance-entry button { min-height: var(--pill-action-height); padding: 0 var(--space-3); border: var(--line-width) var(--line-style) var(--line-strong); border-radius: var(--radius-pill); background: transparent; color: var(--ink); font: var(--weight-medium) var(--fs-meta)/1 var(--font-ui); }
 .appearance-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3); border-radius: var(--radius-container); background: var(--bg-raised); }
-.appearance-verdict p { flex: 1 1 12rem; margin: 0; font: var(--weight-semibold) var(--fs-base)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
+.appearance-verdict p:first-child { flex: 1 1 12rem; margin: 0; font: var(--weight-semibold) var(--fs-base)/var(--line-ui) var(--font-ui); overflow-wrap: anywhere; }
+.appearance-verdict p.appearance-reason { flex-basis: 100%; }
 .appearance-reason, .appearance-local { margin: 0; color: var(--ink-mid); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .appearance-pickers { display: grid; gap: var(--space-3); }
 .appearance-sheet legend.field-label { color: var(--ink-mid); font: var(--weight-semibold) var(--fs-xs)/var(--line-ui) var(--font-ui); letter-spacing: var(--tracking-label); font-variant-caps: all-small-caps; }

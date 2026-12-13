@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use cas_store::{
-    NewQualityEvent, PromptQueueStore, QualityPayload, QueueOrigin, TurnAction, TurnSpend, WakeChannel,
+    NewQualityEvent, PromptQueueStore, QualityEvent, QualityPayload, QueueOrigin, TurnAction,
+    TurnSpend, WakeChannel,
 };
 use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Utc};
@@ -20,15 +21,17 @@ use super::commander_mirror::{RolloutOwnership, codex_rollout_owns_recipient, no
 use super::work_events::{
     SupervisorSource, WorkEventScope, codex_call, published_success, result_facts,
 };
-use crate::mcp::tools::service::factory_ops::{ContextUsage, context_usage, grok_context_window};
+use crate::mcp::tools::service::factory_ops::{
+    ContextUsage, context_usage, grok_context_window, resolve_codex_mirror_transcript,
+};
 use crate::mcp::tools::service::harness_observation::{
     AgyStep, agy_step, agy_step_time, context_limit_exceeded,
 };
 
 #[derive(Default)]
 pub(super) struct Scanner {
-    history: bool,
     since: Option<DateTime<Utc>>,
+    replay_paths: HashMap<String, PathBuf>,
     cursors: HashMap<String, Cursor>,
     misses: HashMap<String, (SupervisorSource, Instant)>,
     ownership: RefCell<HashMap<PathBuf, RolloutOwnership>>,
@@ -298,8 +301,20 @@ fn wake(
     let durable = durable_id.and_then(|id| {
         use cas_store::SupervisorQueueStore;
         let event = cas_store::SqliteSupervisorQueueStore::open(root).ok()?.get(id).ok()??;
-        if event.supervisor_id != agent.id { return None }
         let payload: Value = serde_json::from_str(&event.payload).ok()?;
+        // Supervisor notices are routed by name and factory session. A daemon
+        // relay can reach the replacement registration before the old ID is retired.
+        let same_route = row.origin == Some(QueueOrigin::Daemon)
+            && row.source.starts_with("supervisor-notice:")
+            && event.event_type == "supervisor_notice"
+            && agent.role == AgentRole::Supervisor
+            && row.target == agent.name
+            && row.factory_session.as_deref() == Some(session)
+            && payload["recipient"].as_str() == Some(agent.name.as_str())
+            && payload["factory_session"].as_str() == Some(session);
+        if event.supervisor_id != agent.id && !same_route {
+            return None;
+        }
         Some(payload.get("kind").or_else(|| payload.get("transition")).and_then(Value::as_str)
             .unwrap_or(&event.event_type).to_string())
     });
@@ -1210,7 +1225,9 @@ impl Scanner {
                 }
                 let synthetic = source.cli == cas_mux::SupervisorCli::Codex
                     && source.harness_session.starts_with("codex-");
-                let path = if synthetic {
+                let path = if synthetic && self.since.is_some() {
+                    self.replay_paths.get(&agent.id).cloned()
+                } else if synthetic {
                     let startup_id = queue
                         .latest_from_source_to_targets(
                             super::queue_and_events::SUPERVISOR_STARTUP_SOURCE,
@@ -1230,8 +1247,8 @@ impl Scanner {
                         project.to_str()
                     };
                     cwd.and_then(|cwd| {
-                        crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
-                            cwd,
+                        resolve_codex_mirror_transcript(
+                            Some(cwd),
                             source.account_dir.as_deref(),
                             &|path| {
                                 codex_rollout_owns_recipient(
@@ -1287,7 +1304,7 @@ impl Scanner {
                 if let Err(error) = cursor.refresh(root, agent, session, queue, agents) {
                     tracing::debug!(%error, "turn ledger transcript read deferred");
                 }
-                if !self.history && agent.role == AgentRole::Supervisor && agent.is_alive() {
+                if self.since.is_none() && agent.role == AgentRole::Supervisor && agent.is_alive() {
                     auto_clear(root, session, queue, agent, cursor);
                 }
             }
@@ -1311,23 +1328,79 @@ pub(crate) fn retired_agent(events: &dyn cas_store::EventStore, id: &str) -> Opt
     Some(agent)
 }
 
+/// Match the persisted turn identity when the registration has only a synthetic
+/// Codex session ID. The latest startup envelope belongs to the live generation.
+fn contains_recorded_codex_turn(
+    path: &Path,
+    agent: &Agent,
+    harness_session: &str,
+    scope: &str,
+    recorded: &[QualityEvent],
+) -> bool {
+    let Ok(file) = std::fs::File::open(path) else { return false };
+    let mut native_session = None;
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        if !line.contains("\"session_meta\"") && !line.contains("\"turn_id\"") {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(&line) else { continue };
+        let payload = &value["payload"];
+        match value["type"].as_str() {
+            Some("session_meta") => native_session = payload["id"].as_str().map(str::to_owned),
+            Some("event_msg") if matches!(payload["type"].as_str(),
+                Some("task_complete" | "turn_complete" | "turn_completed" | "turn_aborted")) => {
+                let Some((at, turn)) = timestamp(&value).zip(payload["turn_id"].as_str()) else { continue };
+                for old in recorded.iter().filter(|old| old.occurred_at.timestamp() == at.timestamp()) {
+                    let native_session = native_session.as_deref().unwrap_or(harness_session);
+                    let mut event = NewQualityEvent::new(format!("turn|codex|{native_session}|{turn}"), old.payload.clone());
+                    event.scope = scope.to_owned();
+                    if event.id() == old.id {
+                        return true;
+                    }
+                    event.natural_key = format!("turn|{}|{harness_session}|{turn}", agent.id);
+                    if event.id() == old.id {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Explicit historical replay uses the same readers, never auto-clear or a new
 /// observer. Only retained transcripts and authenticated queue rows can enrich a wake.
 pub(crate) fn backfill_quality_turns(root: &Path, since: DateTime<Utc>) -> anyhow::Result<usize> {
-    let actors: BTreeSet<_> = cas_store::quality_events_between(root, Some(since), None)?.into_iter()
-        .filter(|e| e.project_id.is_empty() && matches!(e.payload, QualityPayload::Turn { notice_kind: None, .. }))
-        .filter_map(|e| e.actor).collect();
+    let mut recorded = HashMap::<String, Vec<QualityEvent>>::new();
+    for event in cas_store::quality_events_between(root, Some(since), None)? {
+        if event.project_id.is_empty() && matches!(event.payload, QualityPayload::Turn { notice_kind: None, .. })
+            && let Some(actor) = &event.actor {
+            recorded.entry(actor.clone()).or_default().push(event);
+        }
+    }
     let mut agents = crate::store::open_agent_store(root)?.list(None)?;
-    agents.retain(|agent| actors.contains(&agent.id));
+    agents.retain(|agent| recorded.contains_key(&agent.id));
     let events = crate::store::open_event_store(root)?;
-    let retired: Vec<_> = actors.iter().filter(|id| !agents.iter().any(|agent| &agent.id == *id))
+    let retired: Vec<_> = recorded.keys().filter(|id| !agents.iter().any(|agent| &agent.id == *id))
         .filter_map(|id| retired_agent(events.as_ref(), id)).collect();
     agents.extend(retired);
     let queue = crate::store::open_prompt_queue_store(root)?;
     let sessions: BTreeSet<_> = agents.iter().filter_map(|a| a.factory_session.clone()).collect();
+    let scope = crate::quality_ledger::project_scope(root);
     let mut inserted = 0;
     for session in sessions {
-        let mut scanner = Scanner { history: true, since: Some(since), ..Scanner::default() };
+        let sources = WorkEventScope::from_agents(&session, &agents);
+        let replay_paths = sources.supervisors.into_iter().chain(sources.workers)
+            .filter(|source| source.cli == cas_mux::SupervisorCli::Codex && source.harness_session.starts_with("codex-"))
+            .filter_map(|source| {
+                let agent = agents.iter().find(|agent| agent.id == source.agent_id)?;
+                let path = resolve_codex_mirror_transcript(None, source.account_dir.as_deref(), &|path| {
+                    contains_recorded_codex_turn(path, agent, &source.harness_session, &scope, &recorded[&agent.id])
+                })?;
+                Some((source.agent_id, path))
+            }).collect();
+        let mut scanner = Scanner { since: Some(since), replay_paths, ..Scanner::default() };
         loop {
             let before: u64 = scanner.cursors.values().map(|c| c.offset).sum();
             scanner.scan(root, root.parent().unwrap_or(root), &session, queue.as_ref(), &agents);

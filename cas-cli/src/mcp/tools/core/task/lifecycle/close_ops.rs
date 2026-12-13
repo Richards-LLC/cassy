@@ -2562,13 +2562,14 @@ fn epic_build_proof_basis(
     tip: Option<&str>,
     deliveries: &[String],
     repo: &std::path::Path,
+    squash_target: Option<&str>,
 ) -> Result<Option<String>, String> {
     let Some(tip) = tip else {
         return Ok(None);
     };
     let short = &tip[..tip.len().min(12)];
-    let landed = resolve_close_gate_default_branch(repo)
-        .ok()
+    let landed = squash_target.map(str::to_owned)
+        .or_else(|| resolve_close_gate_default_branch(repo).ok())
         .and_then(|default| {
             let target = preferred_diff_target_ref(repo, &default);
             (git_ref_exists(repo, &target) && git_commit_is_ancestor(repo, tip, &target))
@@ -7829,6 +7830,7 @@ impl CasCore {
         // the deliveries the epic's CI proof must contain.
         let mut epic_ci_deliveries: Vec<String> = Vec::new();
         let mut published_epic_proof = None;
+        let mut epic_squash_target = None;
         let mut ops_only_epic_note = None;
         // For Epics: Check that all worker branches are merged before verification
         // This ensures epic-level verification runs on the complete merged code
@@ -7934,10 +7936,14 @@ impl CasCore {
             // batch receipt, so only a close outside one is measured here.
             let unshipped = if crate::qa_batch::release_close::target(&self.cas_root, &task.id).is_none() {
                 let destination = declared_repo_context.as_ref().map(|context| context.target_branch.as_str());
-                let delivery = task.branch.as_deref().or(destination.is_none().then_some(target_branch.as_str()));
-                match epic_shipping(&close_project_root, delivery, destination) {
+                match epic_shipping(&close_project_root, &task, destination, req.commit_receipt.as_deref()) {
                     EpicShipping::Unshipped { default_branch, commits } => {
-                        Some((delivery.unwrap_or(target_branch.as_str()).to_string(), default_branch, commits))
+                        Some((task.branch.as_deref().unwrap_or(&target_branch), default_branch, commits))
+                    }
+                    EpicShipping::Shipped { default_branch, squash_receipt: Some(receipt) } => {
+                        published_epic_proof = Some(receipt);
+                        epic_squash_target = Some(default_branch);
+                        None
                     }
                     _ => None,
                 }
@@ -10629,7 +10635,7 @@ impl CasCore {
             let delivered_tip = match close_task_delivery_tip(
                 &task,
                 proof_repo,
-                req.commit_receipt.as_deref().or(gone_epic_branch_receipt.as_deref()),
+                published_epic_proof.as_deref().or(req.commit_receipt.as_deref()).or(gone_epic_branch_receipt.as_deref()),
                 if supervisor_closing_merged_anchor {
                     task.deliverables.factory_branch_anchor.as_deref()
                 } else {
@@ -10644,7 +10650,7 @@ impl CasCore {
             let epic_assembly_basis = if let Some(proof) = crate::qa_batch::release_close::parent_integration(&self.cas_root, &task.id) {
                 Some(proof)
             } else if task.task_type == TaskType::Epic {
-                match epic_build_proof_basis(&task, delivered_tip.as_deref(), &epic_ci_deliveries, proof_repo) {
+                match epic_build_proof_basis(&task, delivered_tip.as_deref(), &epic_ci_deliveries, proof_repo, epic_squash_target.as_deref()) {
                     Ok(basis) => basis,
                     Err(message) => return Ok(Self::tool_error(crate::gates::tag("G-71", message))),
                 }
@@ -18455,20 +18461,21 @@ fn epic_branch_commits_absent_from_default(
 /// tries to close.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum EpicShipping {
-    Shipped { default_branch: String },
+    Shipped { default_branch: String, squash_receipt: Option<String> },
     Unshipped { default_branch: String, commits: usize },
     Unknown,
 }
 
-/// `delivery_branch` is the epic's own branch (where its children landed);
+/// The task's branch is the epic's delivery branch (where its children landed);
 /// `destination` is where it is meant to end up, the declared target or, when
 /// none is declared, the default branch. A destination alone proves nothing:
 /// an epic that names `main` is shipped only once its own branch is on it.
 /// An epic with no branch of its own delivers straight to its destination.
 pub(crate) fn epic_shipping(
     repo_path: &std::path::Path,
-    delivery_branch: Option<&str>,
+    task: &Task,
     destination: Option<&str>,
+    receipt: Option<&str>,
 ) -> EpicShipping {
     let destination = match destination {
         Some(destination) => destination.to_string(),
@@ -18477,12 +18484,19 @@ pub(crate) fn epic_shipping(
             Err(_) => return EpicShipping::Unknown,
         },
     };
-    let Some(delivery_branch) = delivery_branch.filter(|branch| *branch != destination) else {
-        return EpicShipping::Shipped { default_branch: destination };
+    let Some(delivery_branch) = task.branch.as_deref().filter(|branch| *branch != destination) else {
+        return EpicShipping::Shipped { default_branch: destination, squash_receipt: None };
     };
     match epic_branch_commits_absent_from_default(repo_path, delivery_branch, &destination) {
-        Some(0) => EpicShipping::Shipped { default_branch: destination },
-        Some(commits) => EpicShipping::Unshipped { default_branch: destination, commits },
+        Some(0) => EpicShipping::Shipped { default_branch: destination, squash_receipt: None },
+        Some(commits) if task.delivery_mode == cas_types::DeliveryMode::LocalMerge =>
+            EpicShipping::Unshipped { default_branch: destination, commits },
+        Some(commits) => {
+            match epic_autoclose::published_squash_receipt(repo_path, delivery_branch, &destination, receipt) {
+                Some(receipt) => EpicShipping::Shipped { default_branch: destination, squash_receipt: Some(receipt) },
+                None => EpicShipping::Unshipped { default_branch: destination, commits },
+            }
+        }
         None => EpicShipping::Unknown,
     }
 }
@@ -18491,7 +18505,7 @@ impl EpicShipping {
     /// One machine-readable line for `epic_status`.
     pub(crate) fn status_token(&self) -> String {
         match self {
-            Self::Shipped { default_branch } => format!("epic_shipping: shipped default={default_branch}"),
+            Self::Shipped { default_branch, .. } => format!("epic_shipping: shipped default={default_branch}"),
             Self::Unshipped { default_branch, commits } => {
                 format!("epic_shipping: unshipped commits={commits} default={default_branch}")
             }
@@ -19954,9 +19968,15 @@ fn target_reachable_squash_of(
 ) -> bool {
     if !is_safe_git_refname(source)
         || !is_safe_git_refname(receipt)
-        || crate::git_evidence::git_commit_parent_count(repo, receipt) != 1
         || !commit_is_merged_into_parent(repo, receipt, target)
     {
+        return false;
+    }
+    squash_preserves_tree(repo, source, receipt)
+}
+
+fn squash_preserves_tree(repo: &std::path::Path, source: &str, receipt: &str) -> bool {
+    if git_commit_parent_count(repo, receipt) != 1 {
         return false;
     }
     let source_tree = resolve_branch_sha(repo, &format!("{source}^{{tree}}"));
@@ -45073,6 +45093,16 @@ mod zero_change_close_tests {
 
     #[tokio::test]
     async fn released_epic_dispatch_binds_merge_despite_later_main_push_cas_b03c() {
+        released_epic_dispatch_binds_landing(false).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn released_epic_dispatch_binds_identical_tree_squash_cas_6fd8() {
+        released_epic_dispatch_binds_landing(true).await;
+    }
+
+    async fn released_epic_dispatch_binds_landing(squash: bool) {
         use crate::mcp::CasService;
         use crate::test_support::TestEnvGuard;
         use crate::store::{
@@ -45081,16 +45111,55 @@ mod zero_change_close_tests {
         use cas_types::{Agent, AgentRole, WorkTarget};
 
         let mut env = TestEnvGuard::temp_home();
-        let (dir, _origin) = init_worker_repo_with_origin();
+        let (dir, origin) = init_worker_repo_with_origin();
         let p = dir.path();
         git(p, &["checkout", "-q", "-b", "epic/released", "main"]);
-        commit_file(p, "epic.rs", "feat(cas-b03c): epic delivery");
+        let first_delivery = commit_file(p, "epic.rs", "feat(cas-b03c): epic delivery");
+        let epic_tip = if squash {
+            commit_file(p, "second.rs", "second epic delivery")
+        } else {
+            first_delivery.clone()
+        };
         git(p, &["push", "-q", "origin", "epic/released"]);
-        git(p, &["checkout", "-q", "main"]);
-        git(p, &["merge", "-q", "--no-ff", "epic/released", "-m", "release epic"]);
+        let target = if squash { "develop" } else { "main" };
+        if squash {
+            git(p, &["checkout", "-qb", target, "main"]);
+            git(p, &["push", "-q", "origin", target]);
+            git(p, &["merge", "-q", "--squash", "epic/released"]);
+            git(p, &["commit", "-qm", "squash release epic"]);
+        } else {
+            git(p, &["checkout", "-q", target]);
+            git(p, &["merge", "-q", "--no-ff", "epic/released", "-m", "release epic"]);
+        }
         let release = head_sha(p);
-        commit_file(p, "other.rs", "unrelated main work after release");
-        git(p, &["push", "-q", "origin", "main"]);
+        let mut same_tree_non_landing = None;
+        if squash {
+            assert!(!git_commit_is_ancestor(p, &epic_tip, &release));
+            let tree = resolve_branch_sha(p, &format!("{epic_tip}^{{tree}}")).unwrap();
+            assert_eq!(Some(tree), resolve_branch_sha(p, &format!("{release}^{{tree}}")));
+            git(p, &["commit", "-qm", "same tree after release", "--allow-empty"]);
+            same_tree_non_landing = Some(head_sha(p));
+        }
+        let later = commit_file(p, "other.rs", "unrelated work after release");
+
+        let pulls = env.home().join("pulls.json");
+        if squash {
+            let bare = origin.path().display();
+            git(p, &["config", &format!("url.{bare}.insteadOf"), "https://github.com/acme/epic"]);
+            git(p, &["config", "remote.origin.url", "https://github.com/acme/epic"]);
+            let fake_gh = env.home().join("gh");
+            crate::test_paths::warm_stub(&fake_gh, r#"#!/bin/sh
+case "$1 $2" in
+'pr list') cat "$HOME/pulls.json" ;;
+'repo view') printf '%s\n' '{"nameWithOwner":"acme/epic"}' ;;
+'api graphql') printf '%s\n' '{"data":{"repository":{"mergeQueue":{"id":"fixture-queue"}}}}' ;;
+*) exit 97 ;;
+esac
+"#);
+            env.set(crate::github_issue_attach::GH_BIN_ENV, &fake_gh);
+        } else {
+            git(p, &["push", "-q", "origin", target]);
+        }
 
         let cas_dir = p.join(".cas");
         std::fs::create_dir_all(&cas_dir).unwrap();
@@ -45117,31 +45186,89 @@ mod zero_change_close_tests {
         epic.epic_verification_owner = Some(actor.into());
         epic.deliverables.work_target = Some(WorkTarget {
             repo_selector: "project:cas-b03c-fixture".into(),
-            target_branch: "epic/released".into(),
+            target_branch: if squash { target } else { "epic/released" }.into(),
         });
         store.add(&epic).unwrap();
+        if squash {
+            let mut child = Task::new("cas-6fd8-child".into(), "reviewed epic delivery".into());
+            child.status = TaskStatus::Closed;
+            child.deliverables.factory_branch_anchor = Some(first_delivery.clone());
+            child.deliverables.work_target = Some(WorkTarget {
+                repo_selector: "project:cas-b03c-fixture".into(),
+                target_branch: "epic/released".into(),
+            });
+            store.add(&child).unwrap();
+            store.add_dependency(&cas_types::Dependency::new(
+                child.id, epic.id.clone(), cas_types::DependencyType::ParentChild,
+            )).unwrap();
+        }
         let core = CasCore::with_daemon(cas_dir.clone(), None, None);
         core.set_agent_id_for_testing(actor.into());
         let service = CasService::new(core, None);
-        let request: cas_mcp::TaskRequest = serde_json::from_value(serde_json::json!({
-            "action": "close", "id": epic.id, "commit_receipt": release,
+        let close_request = |receipt: &str| serde_json::from_value(serde_json::json!({
+            "action": "close", "id": epic.id, "commit_receipt": receipt,
             "reason": "released epic needs its exact release review",
         })).unwrap();
+        if let Some(same_tree_non_landing) = same_tree_non_landing {
+            let pull = |state, base, source: &str, landing: &str| serde_json::json!([{
+                "state": state, "baseRefName": base, "headRefName": "epic/released",
+                "headRefOid": source, "isCrossRepository": false, "mergeCommit": {"oid": landing},
+            }]);
+            let landed = pull("MERGED", target, &epic_tip, &release);
+            for (case, evidence, receipt) in [
+                ("unpublished landing", landed.clone(), release.as_str()),
+                ("unmerged PR", pull("OPEN", target, &epic_tip, &release), release.as_str()),
+                ("wrong target", pull("MERGED", "main", &epic_tip, &release), release.as_str()),
+                ("stale source", pull("MERGED", target, &first_delivery, &release), release.as_str()),
+                ("different tree", pull("MERGED", target, &epic_tip, &later), later.as_str()),
+                ("wrong receipt with the same tree", landed.clone(), same_tree_non_landing.as_str()),
+            ] {
+                std::fs::write(&pulls, evidence.to_string()).unwrap();
+                let response = service.task(Parameters(close_request(receipt))).await.unwrap();
+                assert_eq!(response.is_error, Some(true), "{case}: {response:?}");
+                assert!(format!("{response:?}").contains("EPIC NOT SHIPPED"), "{case}: {response:?}");
+                if case == "unpublished landing" {
+                    git(p, &["push", "-q", "origin", target]);
+                }
+            }
+            assert!(cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id).unwrap().is_none());
+            std::fs::write(&pulls, landed.to_string()).unwrap();
+        }
+        let request = close_request(&release);
         let response = service.task(Parameters(request.clone())).await.unwrap();
         let dispatch = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id)
             .unwrap().unwrap_or_else(|| panic!("close must dispatch release verification: {response:?}"));
         let repository = dispatch.repository.as_ref().unwrap();
         assert_eq!(repository.head_commit, release,
-            "the review must bind the release merge, excluding later unrelated main work");
+            "the review must bind the landing commit, excluding later unrelated target work");
         assert!(repository.anchor_commits.is_empty());
 
-        commit_file(p, "next.rs", "another unrelated main push during review");
-        git(p, &["push", "-q", "origin", "main"]);
+        if squash {
+            let status = serde_json::from_value(serde_json::json!({
+                "action": "epic_status", "id": epic.id,
+            })).unwrap();
+            let report = service.factory(Parameters(status)).await.unwrap();
+            assert!(format!("{report:?}").contains("epic_shipping: shipped default=develop"), "{report:?}");
+        }
+
+        commit_file(p, "next.rs", "another unrelated target push during review");
+        git(p, &["push", "-q", "origin", target]);
         crate::mcp::tools::core::task::lifecycle::repository_proof::verify_repository_proof(repository)
             .expect("a later main push must not stale the release review");
         service.task(Parameters(request)).await.unwrap();
         let retry = cas_store::get_latest_verification_dispatch(&cas_dir, &epic.id).unwrap().unwrap();
         assert_eq!(retry.id, dispatch.id, "close retries must reuse the release dispatch");
+
+        if squash {
+            let publisher = tempfile::tempdir().unwrap();
+            git(publisher.path(), &["clone", "-q", "-b", "epic/released", origin.path().to_str().unwrap(), "."]);
+            commit_file(publisher.path(), "new-delivery.rs", "new epic work after the squash");
+            git(publisher.path(), &["push", "-q", "origin", "epic/released"]);
+            assert_eq!(resolve_branch_sha(p, "origin/epic/released").as_deref(), Some(epic_tip.as_str()));
+            let response = service.task(Parameters(close_request(&release))).await.unwrap();
+            assert_eq!(response.is_error, Some(true), "{response:?}");
+            assert!(format!("{response:?}").contains("EPIC NOT SHIPPED"), "{response:?}");
+        }
     }
 
     /// cas-defb: a no-code delivery is its validated external proof, not the

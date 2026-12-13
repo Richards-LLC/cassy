@@ -17,6 +17,64 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
+/// A merged same-repository PR ties the live epic tip to its exact landing
+/// commit. Git proves publication on the intended target and full-tree parity.
+pub(super) fn published_squash_receipt(
+    repo: &Path,
+    source: &str,
+    target: &str,
+    requested_receipt: Option<&str>,
+) -> Option<String> {
+    use crate::bounded_process::{Command, Deadline, run_command};
+    use crate::git_evidence::{BoundedFetch, fetch_parent_branch_result};
+    use super::{delivery_git, git_commit_is_ancestor, resolve_branch_sha, squash_preserves_tree};
+    use std::time::Duration;
+
+    let timeout = Duration::from_secs(3);
+    let slug = crate::github_repo::origin_slug(repo, timeout).ok()??;
+    let mut command = Command::new(crate::github_repo::gh_binary());
+    command.current_dir(repo).env("GH_HOST", "github.com").args([
+        "pr", "list", "--repo", &slug, "--state", "merged", "--head", source, "--base", target,
+        "--json", "state,headRefName,headRefOid,baseRefName,mergeCommit,isCrossRepository",
+    ]);
+    let output = run_command(&mut command, Deadline::after(timeout), timeout).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let pulls: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).ok()?;
+    if pulls.is_empty() {
+        return None;
+    }
+    let local_tip = resolve_branch_sha(repo, &format!("refs/heads/{source}"));
+    let git = crate::worktree::GitOperations::new(repo.to_path_buf());
+    let source_tip = git.origin_branch_tip(source, timeout).ok()?.or_else(|| local_tip.clone())?;
+    if delivery_git::commit(repo, &source_tip).is_none()
+        && fetch_parent_branch_result(repo, source) != BoundedFetch::Succeeded
+    {
+        return None;
+    }
+    if local_tip.is_some_and(|tip| !git_commit_is_ancestor(repo, &tip, &source_tip))
+        || fetch_parent_branch_result(repo, target) != BoundedFetch::Succeeded
+    {
+        return None;
+    }
+    let target_tip = resolve_branch_sha(repo, &format!("refs/remotes/origin/{target}"))?;
+    pulls.iter().find_map(|pr| {
+        let landing = pr["mergeCommit"]["oid"].as_str()?;
+        (pr["state"] == "MERGED"
+            && pr["isCrossRepository"] == false
+            && pr["headRefName"] == source
+            && pr["headRefOid"] == source_tip.as_str()
+            && pr["baseRefName"] == target
+            && delivery_git::oid(landing)
+            && landing != source_tip
+            && requested_receipt.is_none_or(|receipt| landing.eq_ignore_ascii_case(receipt))
+            && git_commit_is_ancestor(repo, landing, &target_tip)
+            && squash_preserves_tree(repo, &source_tip, landing))
+            .then(|| landing.to_owned())
+    })
+}
+
 fn age(secs: i64) -> String {
     match secs {
         s if s < 3600 => format!("{}m", s / 60),

@@ -5453,7 +5453,9 @@ journeys:
   - Two windows open the same machine — two browser windows share one hub theme store and both hear its changes
   - Choosing a colourway in one window repaints the other — Moss from the palette lands on both windows and the hub keeps the operator as its author
   - An agent's theme repaints both and names its author — both windows carry the custom theme with its canvas, and the header chip names the supervisor
+  - Appearance shows a queued save become a saved library entry while the custom look stays applied
   - Revert in one window repaints the other — the chip's Revert brings the previous colourway back on both and the chip goes away
+  - Appearance explains a refused library save while the operator's custom history choice stays applied
   - Reduced motion zeroes every duration, an agent theme's too — chrome moves in 120ms under an agent's standard pace and reads 0s once reduced motion is asked for
   - An agent theme's own CSS moves the backdrop inside the rails — its animation runs, stops under reduced motion and under pace still, and the open needs-you card keeps its amber fill against a rule that repaints it
   - Ctrl+Alt+0 restores the default with the hub unreachable — the default look is on screen at once, and the machine takes it when it returns
@@ -5505,6 +5507,9 @@ journeys:
   - hub-web/e2e/journeys/theme-library-seeds.ts
   - cas-cli/src/hub/theme_routes.rs
   - cas-cli/src/theme/library.rs
+  - cas-cli/src/theme/store.rs
+  - cas-cli/src/theme/store/autosave.rs
+  - cas-cli/src/theme/ops.rs
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/viewport.ts
   - hub-web/e2e/journeys/themeability.journey.ts

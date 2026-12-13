@@ -134,6 +134,16 @@ impl Themes {
         Ok(Self::new(paths.root()))
     }
 
+    pub(crate) fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
+        let mut themes = Self::for_user()?;
+        themes.store = themes.store.in_project(cas_root);
+        Ok(themes)
+    }
+
+    pub(crate) fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
+        self.store.save_history(ids, team)
+    }
+
     fn previews(&self) -> PathBuf {
         self.store.dir().join("previews")
     }
@@ -145,7 +155,7 @@ impl Themes {
         let history: Vec<_> = state
             .history
             .iter()
-            .map(|entry| json!({"id": entry.id, "name": name_of(&entry.choice), "author": entry.author, "intent": entry.intent, "set_at": entry.set_at}))
+            .map(describe_entry)
             .collect();
         let shows: Vec<Value> = ShowStore::new(self.store.dir()).read().map_err(unwritable)?.fired.iter().map(show::ShowRecord::summary).collect();
         let next_mood_set_at = state.last_mood_set_at.map(|last| last + mood_interval()).filter(|next| *next > now);
@@ -287,6 +297,14 @@ impl Themes {
             let spec = self.read_preview(&id).ok().and_then(|saved| saved.spec);
             (theme, spec)
         };
+        self.spec_from_theme(theme, spec)
+    }
+
+    pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<ThemeSpec, Refusal> {
+        self.spec_from_theme(theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
+    }
+
+    fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<ThemeSpec, Refusal> {
         let background_image = theme
             .background
             .as_ref()
@@ -356,15 +374,7 @@ impl Themes {
     }
 
     pub(crate) fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
-        let mut entry = library.rename(name, new_name)?;
-        entry.content.spec.name = name.trim().to_owned();
-        let previous = entry.content.solve().ok().map(|solved| solved.theme);
-        let result = self.store.rename_library_theme(&entry.metadata.id, previous.as_ref(), &entry.metadata.name);
-        let (state, warning) = match result {
-            Ok(state) => (state, None),
-            Err(error) => (None, Some(format!("The team theme was renamed, but this machine could not update its theme history. {}", error.message))),
-        };
-        Ok(LibraryRename { theme: entry.metadata, state, warning })
+        self.store.rename_library(library, name, new_name)
     }
 
     /// Applies a preview the caller has seen, a history entry or a colourway.
@@ -494,15 +504,8 @@ impl Themes {
 
     fn prune_images(&self) {
         let Ok(images) = std::fs::read_dir(capture::image_path(&self.previews(), "")) else { return };
-        let mut shown: Vec<String> = Vec::new();
+        let Ok(mut shown) = self.store.held_images() else { return };
         let mut show = |theme: &SolvedTheme| shown.extend(theme.background.iter().map(|background| background.id.clone()));
-        if let Ok(state) = self.store.read() {
-            for applied in state.history.iter().chain(&state.current) {
-                if let ThemeChoice::Custom(theme) = &applied.choice {
-                    show(theme);
-                }
-            }
-        }
         for preview in std::fs::read_dir(self.previews()).into_iter().flatten().flatten() {
             if let Some(saved) = std::fs::read(preview.path().join("report.json")).ok().and_then(|bytes| serde_json::from_slice::<SavedPreview>(&bytes).ok()) {
                 show(&saved.theme);
@@ -542,9 +545,17 @@ fn name_of(choice: &ThemeChoice) -> &str {
 /// What is current after a change: id, name, author and intent.
 fn describe(state: &ThemeState) -> Value {
     match &state.current {
-        Some(applied) => json!({"id": applied.id, "name": name_of(&applied.choice), "author": applied.author, "intent": applied.intent, "set_at": applied.set_at}),
+        Some(applied) => describe_entry(applied),
         None => json!({"id": default_choice().id(), "name": default_colourway(), "default": true}),
     }
+}
+
+fn describe_entry(applied: &AppliedTheme) -> Value {
+    let mut value = json!({"id": applied.id, "name": name_of(&applied.choice), "author": applied.author, "intent": applied.intent, "set_at": applied.set_at});
+    if let Some(save) = &applied.library_save {
+        value["library_save"] = json!(save);
+    }
+    value
 }
 
 const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::after {

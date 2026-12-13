@@ -962,7 +962,8 @@
     "theme": {
       "subcommands": {
         "read": {},
-        "revert": {}
+        "revert": {},
+        "save-history": {}
       }
     },
     "timings": {},

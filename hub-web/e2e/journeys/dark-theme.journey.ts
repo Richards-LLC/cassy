@@ -407,6 +407,24 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       }
     });
 
+    await journey.stage("Appearance reports queued and completed library saves without repainting the look", async () => {
+      await openCommands(page);
+      await commandPalette(page).locator('[data-palette-action="appearance"]').click();
+      const sheet = appearanceSheet(page);
+      const verdict = sheet.getByRole("status", { name: "Current theme" });
+      const applied = theme.current!;
+      theme.changeLibrarySave({ status: "pending" });
+      await expect(verdict).toContainText("Team library save queued.");
+      await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
+      const savedName = "Forest night (c54a2f31)";
+      theme.changeLibrarySave({ status: "saved", name: savedName });
+      await expect(verdict).toContainText(`Saved to the team library as ${savedName}.`);
+      await expect(sheet.getByRole("region", { name: "Team theme library" }).getByRole("button", { name: savedName, exact: true })).toBeVisible();
+      expect(theme.current?.id).toBe(applied.id);
+      expect(theme.current?.set_at).toBe(applied.set_at);
+      await sheet.getByRole("button", { name: "Close appearance" }).click();
+    });
+
     await journey.stage("Revert in one window repaints the other", async () => {
       await page.getByTestId("theme-chip").getByRole("button", { name: "Revert" }).click();
       for (const tab of [page, other]) {
@@ -416,6 +434,20 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
         await expect(tab.getByTestId("theme-chip")).toContainText("you");
         await expect(tab.getByTestId("theme-chip")).not.toContainText(SUPERVISOR.name);
       }
+    });
+
+    await journey.stage("Appearance keeps an operator's history choice applied when its library save is refused", async () => {
+      await openCommands(page);
+      await commandPalette(page).locator('[data-palette-action="appearance"]').click();
+      const sheet = appearanceSheet(page);
+      await sheet.getByRole("button", { name: `Apply ${FOREST.name}` }).click();
+      await expect.poll(() => theme.current?.author.role).toBe("operator");
+      const message = "Cloud limits library theme specs to 64 KiB of JSON";
+      theme.changeLibrarySave({ status: "refused", message });
+      const verdict = sheet.getByRole("status", { name: "Current theme" });
+      await expect(verdict).toContainText(message);
+      await expect(verdict).toContainText(FOREST.name);
+      await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
     });
   } finally {
     await second.close();

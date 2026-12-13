@@ -1,5 +1,5 @@
 import { journeyNow } from "./clock";
-import type { AppliedTheme, Author, Intent, LibraryEntry, SolvedTheme, ThemeState } from "../../src/theme";
+import type { AppliedTheme, Author, Intent, LibraryEntry, LibrarySave, SolvedTheme, ThemeState } from "../../src/theme";
 
 /**
  * One machine's theme store as the journeys see it (cas-cli/src/theme/store.rs,
@@ -65,6 +65,13 @@ export class ThemeDouble {
   /** An agent's `theme set`: a solved custom theme, applied under `author`. */
   agentSets(theme: SolvedTheme, author: Author, intent: Intent = "requested"): void {
     this.set({ custom: theme }, `custom:${theme.name}`, author, intent);
+  }
+
+  changeLibrarySave(status: LibrarySave): void {
+    const current = this.state.current;
+    if (!current || !("custom" in current.choice)) throw new Error("No custom theme applied");
+    if (status.status === "saved") this.libraryEntries.push({ name: status.name, description: "", palette: null });
+    this.change(() => this.apply({ ...current, library_save: status }));
   }
 
   answer(method: string, path: string, body: unknown): Answer {

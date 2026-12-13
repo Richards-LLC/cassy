@@ -30,7 +30,8 @@ export interface SolvedTheme {
   scene?: string;
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
-export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string }
+export type LibrarySave = { status: "pending" } | { status: "saved"; name: string } | { status: "refused"; message: string };
+export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string; library_save?: LibrarySave }
 export interface ThemeState {
   revision: number;
   set_at: string | null;
@@ -92,7 +93,16 @@ function parseApplied(value: unknown): AppliedTheme | undefined {
   const parsed: Choice | undefined = isColourway(choice.colourway) ? { colourway: choice.colourway } : parseSolvedChoice(choice.custom);
   if (typeof id !== "string" || !parsed || typeof author.name !== "string" || typeof author.role !== "string") return undefined;
   if (!INTENTS.includes(intent as Intent) || !isTime(set_at)) return undefined;
-  return { id, choice: parsed, author: { name: author.name, role: author.role }, intent: intent as Intent, set_at };
+  const library_save = parseLibrarySave(value.library_save);
+  return { id, choice: parsed, author: { name: author.name, role: author.role }, intent: intent as Intent, set_at, ...(library_save && { library_save }) };
+}
+
+function parseLibrarySave(value: unknown): LibrarySave | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.status === "pending") return { status: "pending" };
+  if (value.status === "saved" && typeof value.name === "string") return { status: "saved", name: value.name };
+  if (value.status === "refused" && typeof value.message === "string") return { status: "refused", message: value.message };
+  return undefined;
 }
 
 function parseSolvedChoice(custom: unknown): Choice | undefined {

@@ -215,8 +215,8 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
   const builtin = { name: "release", description: "The built-in release celebration.", builtin: true };
   const saved = { name: "Encore", description: "A heart in pink", builtin: false };
   const played: unknown[] = [];
-  let cooldownHubTime = 0;
-  let clockRefusals = 0;
+  let cooldownHubTime: number | undefined;
+  const playProofTimes: number[] = [];
   let library: "saved" | "offline" | "empty" = "saved";
   await page.route("https://atlas.test/v1/theme/shows", async route => {
     const request = route.request();
@@ -228,22 +228,23 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
       return;
     }
     expect(request.method()).toBe("POST");
-    if (played.length === 1) {
+    if (cooldownHubTime !== undefined) {
       const serverTime = cooldownHubTime / 1000;
       const claims = JSON.parse(Buffer.from(request.headers().dpop.split(".")[1], "base64url").toString("utf8"));
+      playProofTimes.push(claims.iat - serverTime);
       // The real hub refuses a future DPoP timestamp and supplies its time.
       if (claims.iat > serverTime) {
-        expect(claims.iat).toBe(serverTime + 30);
-        clockRefusals++;
         await route.fulfill({ status: 401, json: { error: "unauthorized", reason: "stale_proof", retryable: true, server_time: serverTime } });
         return;
       }
-      expect(claims.iat).toBe(serverTime);
-    }
-    played.push(request.postDataJSON());
-    if (played.length === 2) {
-      await route.fulfill({ status: 429, json: { code: "show_rate_limited", retry_at: new Date(cooldownHubTime + 10_000).toISOString() } });
+      played.push(request.postDataJSON());
+      await route.fulfill({ status: 429, json: {
+        code: "show_rate_limited",
+        retry_at: new Date(cooldownHubTime + 10_000).toISOString(),
+        retry_after_ms: 10_000,
+      } });
     } else {
+      played.push(request.postDataJSON());
       await route.fulfill({ json: { seq: played.length } });
     }
   });
@@ -253,6 +254,34 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
   const dialog = page.getByRole("dialog", { name: "Fireworks" });
   const release = dialog.getByRole("button", { name: /release celebration/i });
   const encore = dialog.getByRole("button", { name: /Encore A heart in pink/ });
+  const checkCooldown = async (skew: number, expectedProofTimes: number[]) => {
+    const playCount = played.length;
+    const close = dialog.getByRole("button", { name: "Close" });
+    await trigger.click();
+    await expect(release).toBeVisible();
+    cooldownHubTime = Math.floor(journeyNow() / 1000) * 1000;
+    playProofTimes.length = 0;
+    await page.clock.setSystemTime(cooldownHubTime + skew * 1000);
+    await release.click();
+    await expect(dialog).toBeHidden();
+    expect(playProofTimes).toEqual(expectedProofTimes);
+    await expect(trigger).toHaveText("10s");
+    await expect(trigger).toBeDisabled();
+    await trigger.press("Enter");
+    await expect(dialog).toBeHidden();
+    expect(played.slice(playCount)).toEqual([{ name: "release" }]);
+    await page.clock.fastForward(9_000);
+    await expect(trigger).toHaveText("1s");
+    await expect(trigger).toBeDisabled();
+    await page.clock.fastForward(1000);
+    await expect(trigger).toBeEnabled();
+    await trigger.click();
+    await expect(release).toBeVisible();
+    await close.click();
+    cooldownHubTime = undefined;
+    await page.clock.setSystemTime(journeyNow());
+    await page.clock.resume();
+  };
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
@@ -286,27 +315,7 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
   expect(await painted(page)).toBeGreaterThan(BURST_PIXELS);
   expect(await shownCount(page)).toBe(1);
 
-  cooldownHubTime = Math.floor(journeyNow() / 1000) * 1000;
-  await page.clock.setSystemTime(cooldownHubTime + 30_000);
-  await trigger.click();
-  await release.click();
-  await expect(dialog).toBeHidden();
-  expect(clockRefusals).toBe(1);
-  await expect(trigger).toHaveText("10s");
-  await expect(trigger).toBeDisabled();
-  await trigger.press("Enter");
-  await expect(dialog).toBeHidden();
-  expect(played).toEqual([{ name: "Encore" }, { name: "release" }]);
-  await page.clock.fastForward(9_000);
-  await expect(trigger).toHaveText("1s");
-  await expect(trigger).toBeDisabled();
-  await page.clock.fastForward(1000);
-  await expect(trigger).toBeEnabled();
-  await trigger.click();
-  await expect(release).toBeVisible();
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await page.clock.setSystemTime(journeyNow());
-  await page.clock.resume();
+  await checkCooldown(-30, [-30]);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -319,6 +328,8 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
   await expect(encore).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("phone-after.png"), animations: "disabled" });
   await dialog.getByRole("button", { name: "Close" }).click();
+  await holdPageClock(page);
+  await checkCooldown(30, [30, 0]);
 
   library = "offline";
   await trigger.click();
@@ -327,7 +338,7 @@ test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone 
   await expect(encore).toHaveCount(0);
   await release.click();
   await expect(dialog).toBeHidden();
-  expect(played[2]).toEqual({ name: "release" });
+  expect(played.slice(3)).toEqual([{ name: "release" }]);
 
   library = "empty";
   await trigger.click();

@@ -7633,10 +7633,15 @@ async fn commander_plays_a_saved_show_once_on_two_hub_streams() {
 
     let (status, fired) = f.call("POST", route, Some(json!({"name":"Encore"}))).await;
     assert_eq!(status, StatusCode::OK, "{fired}");
+    let before_retry = chrono::Utc::now();
     let (status, refused) = f.call("POST", route, Some(json!({"name":"release"}))).await;
+    let after_retry = chrono::Utc::now();
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{refused}");
     assert_eq!(refused["code"], "show_rate_limited");
-    assert!(refused["retry_at"].as_str().is_some());
+    let retry_at: chrono::DateTime<chrono::Utc> = serde_json::from_value(refused["retry_at"].clone()).unwrap();
+    let retry_after_ms = refused["retry_after_ms"].as_i64().unwrap();
+    let remaining = |now| (retry_at - now).num_milliseconds().max(0);
+    assert!((remaining(after_retry)..=remaining(before_retry)).contains(&retry_after_ms), "{refused}");
     for mut stream in clients {
         let frame = tokio::time::timeout(timeout, stream.next()).await
             .expect("each client receives the live event").unwrap().unwrap();

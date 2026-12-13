@@ -67,6 +67,17 @@ fn refused(refusal: Refusal) -> Response {
         RefusalCode::ShowRateLimited => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
+    if status == StatusCode::TOO_MANY_REQUESTS && let Some(retry_at) = refusal.retry_at {
+        #[derive(Serialize)]
+        struct ShowRateLimit {
+            #[serde(flatten)]
+            refusal: Refusal,
+            retry_after_ms: i64,
+        }
+
+        let retry_after_ms = (retry_at - chrono::Utc::now()).num_milliseconds().max(0);
+        return (status, Json(ShowRateLimit { refusal, retry_after_ms })).into_response();
+    }
     (status, Json(refusal)).into_response()
 }
 

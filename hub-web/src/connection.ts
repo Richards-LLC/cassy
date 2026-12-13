@@ -907,15 +907,19 @@ export class HubConnectionSupervisor {
     return this.request("GET", "/v1/theme/shows", undefined, signal, 60_000);
   }
 
-  /** Returns the browser-clock retry deadline if the hub asks the operator to wait. */
+  /** Returns the remaining wait in milliseconds if the hub asks the operator to wait. */
   async playSavedShow(name: string): Promise<number | undefined> {
     try {
       await this.request("POST", "/v1/theme/shows", { name }, undefined, 60_000);
     } catch (error) {
       if (error instanceof HubRequestError && error.status === 429 &&
-          error.body?.code === "show_rate_limited" && typeof error.body.retry_at === "string") {
-        const retryAt = Date.parse(error.body.retry_at) - this.clockOffsetMs;
-        if (Number.isFinite(retryAt)) return retryAt;
+          error.body?.code === "show_rate_limited") {
+        const retryAfterMs = error.body.retry_after_ms;
+        if (typeof retryAfterMs === "number" && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) return retryAfterMs;
+        if (typeof error.body.retry_at === "string") {
+          const retryAt = Date.parse(error.body.retry_at) - this.clockOffsetMs;
+          if (Number.isFinite(retryAt)) return Math.max(0, retryAt - Date.now());
+        }
       }
       throw error;
     }

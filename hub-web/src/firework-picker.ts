@@ -40,7 +40,7 @@ export class FireworkPicker {
   }
 
   private remaining(id: string): number {
-    const seconds = Math.max(0, Math.ceil(((this.retryAt.get(id) ?? 0) - Date.now()) / 1000));
+    const seconds = Math.max(0, Math.ceil(((this.retryAt.get(id) ?? 0) - performance.now()) / 1000));
     if (!seconds) this.retryAt.delete(id);
     return seconds;
   }
@@ -109,8 +109,8 @@ export class FireworkPicker {
       list.setAttribute("aria-busy", "true");
       error.textContent = "";
       try {
-        const retryAt = await hub.connection.playSavedShow(show.name);
-        if (retryAt !== undefined) this.retryAt.set(hub.id, retryAt);
+        const retryAfterMs = await hub.connection.playSavedShow(show.name);
+        if (retryAfterMs !== undefined) this.retryAt.set(hub.id, performance.now() + retryAfterMs);
         if (dialog.open) closeModal(dialog);
       } catch {
         if (dialog.open) error.textContent = "Couldn’t confirm playback. Try again in a moment.";

@@ -46,6 +46,7 @@
 //! `ProxyClient::call(tool, args)` and a per-platform parser. Neon uses the
 //! authenticated `neonctl` CLI with JSON output instead.
 
+pub(super) mod agent_browser;
 pub mod contradictions;
 pub mod doctor;
 pub mod fs;
@@ -80,6 +81,11 @@ use types::{IntegrationAction, IntegrationOutcome};
 /// `cas integrate <platform>` — pick a platform.
 #[derive(Subcommand, Debug)]
 pub enum IntegrateCommands {
+    /// Install, check, or use the project's guarded, headless agent-browser.
+    AgentBrowser {
+        #[command(subcommand)]
+        action: agent_browser::BrowserAction,
+    },
     /// Integrate the project with Vercel (project, team, env→branch mappings).
     Vercel {
         #[command(subcommand)]
@@ -140,6 +146,9 @@ impl From<PlatformAction> for IntegrationAction {
 /// the shared human renderer.
 pub fn execute(cmd: &IntegrateCommands, _cli: &Cli) -> anyhow::Result<()> {
     let outcome = match cmd {
+        IntegrateCommands::AgentBrowser { action } => {
+            return agent_browser::execute(action, _cli.json);
+        }
         IntegrateCommands::Doctor => return contradictions::execute(),
         IntegrateCommands::Vercel { action } => vercel::execute((*action).into())?,
         IntegrateCommands::Neon { action } => neon::execute(action.clone())?,
@@ -190,6 +199,9 @@ mod tests {
 
     fn dispatch(cmd: &IntegrateCommands) -> anyhow::Result<IntegrationOutcome> {
         match cmd {
+            IntegrateCommands::AgentBrowser { .. } => {
+                anyhow::bail!("agent-browser is exercised in agent_browser::tests")
+            }
             IntegrateCommands::Doctor => anyhow::bail!("doctor is exercised in contradictions::tests"),
             IntegrateCommands::Vercel { action } => vercel::execute((*action).into()),
             IntegrateCommands::Neon { action } => neon::execute(action.clone()),
@@ -264,14 +276,26 @@ mod tests {
         }
     }
 
-    // GitHub handler is no longer a stub (cas-f425). Its full test coverage
-    // lives in `super::github::tests`. We just sanity-check that the clap
-    // surface still parses all three actions and that the `--repo` override
-    // round-trips into the action enum.
     #[test]
-    fn github_clap_surface_parses_all_actions() {
+    fn integration_clap_surface_only_accepts_supported_actions() {
         for action in ["init", "refresh", "verify"] {
             let _ = parse(&["github", action]);
+        }
+        for args in [
+            &["agent-browser", "init"][..],
+            &["agent-browser", "verify"],
+            &["agent-browser", "run", "snapshot", "-i"],
+        ] {
+            let _ = parse(args);
+        }
+        for args in [
+            ["run", "snapshot", "--headed"],
+            ["run", "snapshot", "--max-output=0"],
+            ["run", "eval", "1+1"],
+        ] {
+            assert!(
+                TestCli::try_parse_from(["test", "agent-browser"].into_iter().chain(args)).is_err()
+            );
         }
     }
 

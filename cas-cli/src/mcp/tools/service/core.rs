@@ -1,7 +1,7 @@
 use crate::mcp::tools::service::imports::*;
 
 impl CasService {
-    fn missing_id(&self, tool: &str, action: &str) -> McpError {
+    pub(super) fn missing_id(&self, tool: &str, action: &str) -> McpError {
         let prefix = self.inner.guidance_prefix();
         Self::error(
             ErrorCode::INVALID_PARAMS,

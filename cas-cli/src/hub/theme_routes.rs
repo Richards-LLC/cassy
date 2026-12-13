@@ -2,7 +2,7 @@ use super::*;
 use crate::theme::capture::Viewport;
 use crate::theme::library::ThemeLibrary;
 use crate::theme::ops::Themes;
-use crate::theme::show::ShowStore;
+use crate::theme::show::{ShowStore, list_saved, play_saved};
 use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore};
 use crate::theme::{Refusal, RefusalCode, Role, Scheme, solve};
 use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp, scene_wrapper_csp};
@@ -64,8 +64,20 @@ fn written<R: SessionReadModel>(
 fn refused(refusal: Refusal) -> Response {
     let status = match refusal.code {
         RefusalCode::HubStateUnwritable => StatusCode::INTERNAL_SERVER_ERROR,
+        RefusalCode::ShowRateLimited => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
+    if status == StatusCode::TOO_MANY_REQUESTS && let Some(retry_at) = refusal.retry_at {
+        #[derive(Serialize)]
+        struct ShowRateLimit {
+            #[serde(flatten)]
+            refusal: Refusal,
+            retry_after_ms: i64,
+        }
+
+        let retry_after_ms = (retry_at - chrono::Utc::now()).num_milliseconds().max(0);
+        return (status, Json(ShowRateLimit { refusal, retry_after_ms })).into_response();
+    }
     (status, Json(refusal)).into_response()
 }
 
@@ -152,6 +164,49 @@ pub(super) async fn library_choice<R: SessionReadModel>(
             Json(body).into_response()
         }
         Ok(Err(error)) => refused(error),
+        Err(error) => internal_error(error.into()),
+    };
+    with_cors(response, &headers)
+}
+
+const SHOWS: &str = "/v1/theme/shows";
+
+pub(super) async fn shows<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = store(&state, HubAction::MachineRead, "GET", SHOWS, &headers) {
+        return response;
+    }
+    let response = match tokio::task::spawn_blocking(|| list_saved(None)).await {
+        Ok(catalog) => Json(catalog).into_response(),
+        Err(error) => internal_error(error.into()),
+    };
+    with_cors(response, &headers)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PlayShow {
+    name: String,
+}
+
+pub(super) async fn play_show<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+    Json(request): Json<PlayShow>,
+) -> Response {
+    let store = match store(&state, HubAction::Mutation, "POST", SHOWS, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let themes = Themes::new(store.dir().parent().expect("theme directory has a hub root"));
+        play_saved(&themes, None, Author::operator(), &request.name)
+    }).await;
+    let response = match result {
+        Ok(Ok(show)) => Json(show).into_response(),
+        Ok(Err(refusal)) => refused(refusal),
         Err(error) => internal_error(error.into()),
     };
     with_cors(response, &headers)

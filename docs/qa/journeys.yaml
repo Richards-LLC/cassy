@@ -4596,6 +4596,9 @@ invariants:
   HUB-J3-SUPERVISOR-SHOW:
     statement: A firework show a supervisor fires plays on every open Commander within two seconds, takes no clicks, and plays nothing under reduced motion, in a hidden tab, or when the hub replays it to a page opened later.
     check: Run the live-show part of release-firework.journey.ts and the firework-pattern, firework-paint and firework-show tests in hub-web, then the Rust show, ops and hub tests for celebrate. Inspect docs/design/commander/2026-12-07-firework-shows/ for every shape and knob.
+  HUB-J3-SAVED-SHOW-PICKER:
+    statement: An operator can choose a saved show from the themed Fireworks dialog on desktop and phone. The selected hub broadcasts one show, the button shows the remaining wait after a rate limit, and the built-in release is available when the team library is unavailable or empty.
+    check: Run the saved-show picker case in release-firework.journey.ts and commander_plays_a_saved_show_once_on_two_hub_streams. Inspect the desktop and phone captures and verify the reduced-motion explanation.
   HUB-J22-CHART-FENCES:
     statement: Bounded chart JSON fences lazily render labeled, accessible line and grouped bar SVG in theme colors, retain exact source and table values, and preserve invalid or oversized input as code on desktop and phone in light and dark.
     check: Run rich-chart.test.ts and the chart fences parts of rich-content.journey.ts; set REPLY_CHART_QA to the task artifacts directory for desktop/390px light/dark line and bar screenshots, then inspect labels, contrast and overflow.
@@ -4918,6 +4921,8 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
+  - hub-web/src/firework-picker.ts
+  - hub-web/src/firework-picker.css
   - hub-web/src/hub-build-reload.ts
   - hub-web/src/firework-pattern.ts
   - hub-web/src/firework-paint.ts
@@ -4965,6 +4970,7 @@ journeys:
   - HUB-J3-MACHINE-VERSIONS
   - HUB-J3-RELEASE-FIREWORK
   - HUB-J3-SUPERVISOR-SHOW
+  - HUB-J3-SAVED-SHOW-PICKER
   - HUB-J3-SUPERVISOR-VERSIONS
   - HUB-J3-MACHINE-CHIP-FOCUS
   traffic:

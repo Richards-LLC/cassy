@@ -232,17 +232,25 @@ impl ThemeLibrary {
     }
 
     fn new(endpoint: &str, token: String, team: &str) -> Result<Self, Refusal> {
+        Ok(Self {
+            url: Self::library_url(endpoint, team)?,
+            artifacts: ArtifactUploadClient::new(endpoint, &token),
+            token,
+            team_id: team.to_owned(),
+        })
+    }
+
+    fn library_url(endpoint: &str, team: &str) -> Result<Url, Refusal> {
         let mut url = Url::parse(endpoint).map_err(|_| unavailable("invalid Cloud endpoint"))?;
         url.path_segments_mut()
             .map_err(|_| unavailable("invalid Cloud endpoint"))?
             .pop_if_empty()
             .extend(["api", "teams", team, "themes"]);
-        Ok(Self {
-            url,
-            artifacts: ArtifactUploadClient::new(endpoint, &token),
-            token,
-            team_id: team.to_owned(),
-        })
+        Ok(url)
+    }
+
+    pub(super) fn matches_destination(&self, endpoint: &str, team: &str) -> bool {
+        Self::library_url(endpoint, team).is_ok_and(|url| url == self.url)
     }
 
     pub(super) fn collection_url(&self) -> &Url {
@@ -850,6 +858,9 @@ mod tests {
     }
 
     async fn round_trip_photo() {
+        use crate::theme::store::{Intent, ThemeChoice, ThemeStore};
+
+        const LOST_RENAME: &str = "Dusk after reconnect";
         let server = MockServer::start().await;
         let endpoint = server.uri();
         let bytes = base64::engine::general_purpose::STANDARD.decode(
@@ -936,7 +947,15 @@ mod tests {
                         theme["name"] = json!(new_name);
                         theme["spec"]["name"] = json!(new_name);
                         rows.insert(new_name.to_owned(), theme.clone());
+                        if new_name == LOST_RENAME {
+                            return reply(503, json!({"error": "unavailable"}));
+                        }
                         reply(200, json!({"theme": theme}))
+                    }
+                    "PUT" if is_staging_name(&name) => {
+                        let body: serde_json::Value = request.body_json().unwrap();
+                        assert_ne!(body["spec"]["seeds"]["canvas"], "#EFE6EC", "the old photo must not be saved again");
+                        reply(403, json!({"error": "forbidden"}))
                     }
                     "DELETE" if name == "Offline" => reply(503, json!({"error": "unavailable"})),
                     "DELETE" if rows.remove(name.as_ref()).is_some() => reply(200, json!({"deleted": true})),
@@ -971,6 +990,7 @@ mod tests {
             endpoint: endpoint.clone(),
             token: Some("fixture-token".into()),
             team_id: Some("team-a".into()),
+            default_team_id: Some("team-a".into()),
             ..Default::default()
         }.save_to_cas_dir(&root).unwrap();
         let core = CasCore::with_daemon(root, None, None);
@@ -982,6 +1002,7 @@ mod tests {
         let service = CasService::new(core, #[cfg(feature = "mcp-proxy")] None);
         let hub = crate::hub::HubRuntimePaths::for_home(env.home());
         let target_root = hub.root().to_owned();
+        let store = ThemeStore::new(&target_root);
         let endpoint_for_preview = endpoint.clone();
         tokio::task::spawn_blocking(move || {
             let fixture = tempfile::tempdir().unwrap();
@@ -1066,6 +1087,12 @@ mod tests {
             let id = restored.theme.background.unwrap().id;
             let kept = target_root.join("theme/images").join(id);
             assert_eq!(std::fs::read(&kept).unwrap(), bytes);
+            let competing = target.preview_with(json!({
+                "name": "Photo", "seeds": {"canvas": "#101A15", "accent": "#6FCF97"},
+            }), now, looked).unwrap();
+            ThemeStore::new(&target_root).set(
+                ThemeChoice::Custom(competing.theme), Author::operator(), Intent::Manual, now,
+            ).unwrap();
             let apply = || {
                 target.set_from_library(
                     Author::operator(),
@@ -1082,7 +1109,7 @@ mod tests {
             *corrupt.last_mut().unwrap() ^= 1;
             std::fs::write(&kept, corrupt).unwrap();
             assert_eq!(apply().unwrap_err().code, RefusalCode::ImageRefused);
-            assert_eq!(target.read(now).unwrap()["revision"], 1);
+            assert_eq!(target.read(now).unwrap()["revision"], 2);
             std::fs::write(kept, bytes).unwrap();
         })
         .await
@@ -1098,6 +1125,8 @@ mod tests {
         let read = json!({"action": "read"});
         let list = json!({"action": "list"});
         let before = tool(read.clone(), None).await;
+        assert_eq!(before["current"]["library_save"]["status"], "pending");
+        assert_eq!(before["history"][1]["library_save"]["status"], "pending");
         let catalog = tool(list.clone(), None).await;
         for invalid in ["", "a\nb", "Photo\n", &"雪".repeat(41)] {
             tool(json!({"action": "rename", "name": "Photo", "new_name": invalid}), Some("out_of_bounds")).await;
@@ -1116,15 +1145,44 @@ mod tests {
         let mut current = before["current"].clone();
         current["choice"]["custom"]["name"] = json!(new_name);
         current["library_id"] = json!("theme-photo");
+        current["library_save"] = json!({"status": "saved", "name": new_name});
         assert_eq!(after["current"], current);
         assert_eq!(after["history"][0]["name"], new_name);
+        assert_eq!(after["history"][0]["library_save"], current["library_save"]);
+        assert_eq!(after["history"][1], before["history"][1]);
         assert_eq!(after["set_at"], before["set_at"]);
+
+        let drain = async || {
+            let store = store.clone();
+            tokio::task::spawn_blocking(move || store.retry_library_saves().unwrap()).await.unwrap();
+        };
+        drain().await;
+        let replayed = tool(read.clone(), None).await;
+        assert_eq!(replayed["current"], current);
+        assert_eq!(replayed["history"][1]["library_save"]["code"], "out_of_bounds");
 
         assert_eq!(tool(json!({"action": "delete", "name": "Other"}), None).await, json!({"deleted": true}));
         tool(json!({"action": "delete", "name": "Other"}), Some("library_not_found")).await;
         tool(json!({"action": "delete", "name": "Offline"}), Some("library_unavailable")).await;
+        assert_eq!(tool(list.clone(), None).await["themes"], json!([metadata]));
+
+        // Simulate Cloud committing the rename without the local caller seeing
+        // its response. The queued apply can still resume by the original ID.
+        let reapply = store.clone();
+        tokio::task::spawn_blocking(move || {
+            let choice = reapply.read().unwrap().current.unwrap().choice;
+            reapply.set(choice, Author::operator(), Intent::Manual, chrono::Utc::now()).unwrap();
+        }).await.unwrap();
+        assert_eq!(tool(read.clone(), None).await["current"]["library_save"]["status"], "pending");
+        tool(json!({"action": "rename", "name": new_name, "new_name": LOST_RENAME}), Some("library_unavailable")).await;
+        drain().await;
+        metadata["name"] = json!(LOST_RENAME);
         assert_eq!(tool(list, None).await["themes"], json!([metadata]));
-        assert_eq!(tool(read, None).await["current"], current);
+        let recovered = tool(read, None).await;
+        assert_eq!(recovered["current"]["library_id"], "theme-photo");
+        assert_eq!(recovered["current"]["choice"]["custom"]["name"], LOST_RENAME);
+        assert_eq!(recovered["history"][0]["name"], LOST_RENAME);
+        assert_eq!(recovered["history"][0]["library_save"], json!({"status": "saved", "name": LOST_RENAME}));
 
         let requests = server.received_requests().await.unwrap();
         assert_eq!(

@@ -246,39 +246,6 @@ impl ThemeStore {
         })
     }
 
-    pub(super) fn rename_library_theme(
-        &self,
-        library_id: &str,
-        previous: Option<&SolvedTheme>,
-        name: &str,
-    ) -> Result<Option<ThemeState>, Refusal> {
-        self.update_if(|state| {
-            let rename = |entry: &mut AppliedTheme| {
-                let ThemeChoice::Custom(theme) = &mut entry.choice else { return false };
-                // Older applied themes have no library ID. Match their entire
-                // look, including the photo, so an unrelated look can share a name.
-                let matches = entry.library_id.as_deref().map_or_else(
-                    || previous.is_some_and(|old| old == &*theme),
-                    |id| id == library_id,
-                );
-                if !matches || theme.name == name {
-                    return false;
-                }
-                theme.name = name.to_owned();
-                entry.library_id = Some(library_id.to_owned());
-                if let Some(SaveStatus::Saved { name: saved_name }) = &mut entry.library_save {
-                    *saved_name = name.to_owned();
-                }
-                true
-            };
-            let mut changed = state.current.as_mut().is_some_and(rename);
-            for entry in &mut state.history {
-                changed |= rename(entry);
-            }
-            Ok(changed)
-        }).map(|(state, changed)| changed.then_some(state))
-    }
-
     fn apply(&self, state: &mut StoredState, mut entry: AppliedTheme) {
         self.queue_save(state, &mut entry);
         apply(&mut state.theme, entry);

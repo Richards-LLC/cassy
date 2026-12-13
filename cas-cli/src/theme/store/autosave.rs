@@ -9,7 +9,7 @@ use crate::theme::{
         LibrarySpec, LibraryTheme, SaveCandidate, ThemeImage, ThemeLibrary, library_name,
         portable_spec, require_scene_size, user_team,
     },
-    ops::Themes,
+    ops::{LibraryRename, Themes},
 };
 use uuid::Uuid;
 
@@ -42,6 +42,8 @@ pub(super) struct SaveJob {
     project: Option<PathBuf>,
     destination: Option<Destination>,
     staging_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    existing_id: Option<String>,
 }
 
 impl ThemeStore {
@@ -73,6 +75,7 @@ impl ThemeStore {
             project: self.project.clone(),
             destination: destination(),
             staging_id: None,
+            existing_id: None,
         };
         let id = if let Some(queued) = pending.iter().find(|queued| {
             queued.theme == job.theme
@@ -156,8 +159,108 @@ impl ThemeStore {
             .collect())
     }
 
-    /// A separate lock covers Cloud operations and their local checkpoints. Apply
-    /// only takes the state lock, so it is free to add jobs during a request.
+    /// Cloud renames and autosaves share this lock. Local applies only take the
+    /// state lock, so they can add jobs while Cloud requests are in flight.
+    fn autosave_lock(&self) -> Result<std::fs::File, Refusal> {
+        std::fs::create_dir_all(&self.dir).map_err(unwritable)?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("autosave.lock"))
+            .map_err(unwritable)
+    }
+
+    pub(in crate::theme) fn rename_library(
+        &self,
+        library: &ThemeLibrary,
+        name: &str,
+        new_name: &str,
+    ) -> Result<LibraryRename, Refusal> {
+        let name = library_name(name)?;
+        let new_name = library_name(new_name)?;
+        let lock = self.autosave_lock()?;
+        lock.lock_exclusive().map_err(unwritable)?;
+
+        let jobs = self.read_stored().map_err(unwritable)?.pending_saves;
+        let candidates = jobs.iter().filter_map(|job| {
+            job.destination_for(self, library, name)
+                .map(|destination| (job, destination))
+        });
+        let mut candidates = candidates.peekable();
+        if candidates.peek().is_some()
+            && let Some(source) = library.inspect_save(name)?
+            && let Ok(content) = serde_json::from_value::<LibrarySpec>(source.content)
+            && let Ok(previous) = content.solve()
+        {
+            for (job, destination) in candidates {
+                if same_look(&job.theme, &previous.theme) {
+                    job.clone().bind_before_rename(
+                        self,
+                        library,
+                        destination,
+                        &source.metadata.id,
+                    )?;
+                }
+            }
+        }
+
+        let mut entry = library.rename(name, new_name)?;
+        entry.content.spec.name = name.to_owned();
+        let previous = entry.content.solve().ok().map(|solved| solved.theme);
+        let result = self.update_stored(true, |state| {
+            let mut settled = Vec::new();
+            state.pending_saves.retain(|job| {
+                let bound = job.existing_id.as_ref() == Some(&entry.metadata.id);
+                // Jobs added after the checkpoint cannot have staged an upload
+                // while we hold the autosave lock.
+                let new_match = !jobs.iter().any(|old| old.id == job.id)
+                    && previous.as_ref().is_some_and(|old| same_look(&job.theme, old));
+                let matches = (bound || new_match) && job.destination_for(self, library, name).is_some();
+                if matches {
+                    settled.push(job.id);
+                }
+                !matches
+            });
+
+            let mut changed = !settled.is_empty();
+            for applied in state.theme.history.iter_mut().chain(&mut state.theme.current) {
+                let ThemeChoice::Custom(theme) = &mut applied.choice else { continue };
+                let saved = matches!(applied.library_save, Some(SaveStatus::Pending { job }) if settled.contains(&job));
+                let matches = match (&applied.library_id, &applied.library_save) {
+                    (Some(id), _) => id == &entry.metadata.id,
+                    (None, Some(SaveStatus::Pending { .. })) => saved,
+                    (None, _) => theme.name.trim() == name
+                        && previous.as_ref().is_some_and(|old| same_look(theme, old)),
+                };
+                if matches && (theme.name != entry.metadata.name || saved) {
+                    theme.name.clone_from(&entry.metadata.name);
+                    applied.library_id = Some(entry.metadata.id.clone());
+                    if saved || matches!(applied.library_save, Some(SaveStatus::Saved { .. })) {
+                        applied.library_save = Some(SaveStatus::Saved { name: theme.name.clone() });
+                    }
+                    changed = true;
+                }
+            }
+            Ok(changed)
+        });
+        let (state, warning) = match result {
+            Ok((state, changed)) => (changed.then_some(state), None),
+            Err(error) => (
+                None,
+                Some(format!(
+                    "The team theme was renamed, but this machine could not update its theme history. {}",
+                    error.message
+                )),
+            ),
+        };
+        Ok(LibraryRename {
+            theme: entry.metadata,
+            state,
+            warning,
+        })
+    }
+
     pub(crate) fn retry_library_saves(&self) -> Result<(), Refusal> {
         if self
             .read_stored()
@@ -167,12 +270,7 @@ impl ThemeStore {
         {
             return Ok(());
         }
-        let lock = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.dir.join("autosave.lock"))
-            .map_err(unwritable)?;
+        let lock = self.autosave_lock()?;
         if let Err(error) = lock.try_lock_exclusive() {
             return if error.kind() == std::io::ErrorKind::WouldBlock {
                 Ok(())
@@ -210,9 +308,20 @@ impl ThemeStore {
                     .iter_mut()
                     .chain(&mut state.theme.current)
                 {
-                    if entry.library_save == Some(SaveStatus::Pending { job: job.id }) {
+                    if entry.library_id.is_none()
+                        && entry.library_save == Some(SaveStatus::Pending { job: job.id })
+                    {
                         entry.library_save = Some(status.clone());
                         entry.library_id = library_id.clone();
+                    }
+                    if let (Some(id), SaveStatus::Saved { name }, ThemeChoice::Custom(theme)) =
+                        (&job.existing_id, &status, &mut entry.choice)
+                        && entry.library_id.as_ref() == Some(id)
+                    {
+                        theme.name.clone_from(name);
+                        if matches!(entry.library_save, Some(SaveStatus::Saved { .. })) {
+                            entry.library_save = Some(status.clone());
+                        }
                     }
                 }
                 Ok(true)
@@ -241,7 +350,83 @@ fn retry(message: &str) -> Refusal {
     Refusal::new(RefusalCode::LibraryUnavailable, message)
 }
 
+fn same_look(local: &SolvedTheme, previous: &SolvedTheme) -> bool {
+    let mut previous = previous.clone();
+    previous.name.clone_from(&local.name);
+    previous.solver = local.solver;
+    previous == *local
+}
+
 impl SaveJob {
+    fn destination_for(
+        &self,
+        store: &ThemeStore,
+        library: &ThemeLibrary,
+        name: &str,
+    ) -> Option<Destination> {
+        if self.theme.name.trim() != name {
+            return None;
+        }
+        self.destination
+            .clone()
+            .or_else(|| Self::config(store, self.project.as_deref()).ok()?.1)
+            .filter(|target| library.matches_destination(&target.endpoint, &target.team))
+    }
+
+    fn bind_before_rename(
+        mut self,
+        store: &ThemeStore,
+        library: &ThemeLibrary,
+        destination: Destination,
+        id: &str,
+    ) -> Result<(), Refusal> {
+        let stage = self.stage_name();
+        if let Some(bound) = &self.existing_id {
+            if bound == id {
+                self.remove_stage(library, &stage)?;
+            }
+            return Ok(());
+        }
+        match library.inspect_save(&stage)? {
+            Some(row) => {
+                let owned = self.staging_id.as_ref().map_or_else(
+                    || {
+                        serde_json::from_value::<LibrarySpec>(row.content)
+                            .ok()
+                            .and_then(|content| content.solve().ok())
+                            .is_some_and(|solved| same_look(&self.theme, &solved.theme))
+                    },
+                    |staged_id| staged_id == &row.metadata.id,
+                );
+                if !owned {
+                    return Ok(());
+                }
+                self.staging_id = Some(row.metadata.id);
+            }
+            None if self
+                .staging_id
+                .as_deref()
+                .is_some_and(|staged_id| staged_id != id) =>
+            {
+                // The job had already published a different row.
+                return Ok(());
+            }
+            None => {}
+        }
+        // The existing row satisfies this save whether or not PATCH returns a
+        // response. Resume by ID if the process stops before the local rename.
+        self.destination = Some(destination);
+        self.existing_id = Some(id.to_owned());
+        store.checkpoint_save(&self)?;
+        // A timed-out publish can still reach Cloud. Retire the stage before
+        // the old public name becomes available again.
+        self.remove_stage(library, &stage)
+    }
+
+    fn stage_name(&self) -> String {
+        format!("{STAGING_PREFIX}{}", self.id.simple())
+    }
+
     fn config(
         store: &ThemeStore,
         project: Option<&Path>,
@@ -270,18 +455,7 @@ impl SaveJob {
         Ok((config, target))
     }
 
-    fn save(&mut self, store: &ThemeStore) -> Result<LibraryTheme, Refusal> {
-        let hub = store.dir.parent().expect("theme directory has a hub root");
-        let mut spec = Themes::new(hub).spec_for_save(&self.theme_id, self.theme.clone())?;
-        spec.name = library_name(&spec.name)?.to_owned();
-        let (spec, image) = portable_spec(spec)?;
-        if image.as_ref().map(ThemeImage::background) != self.theme.background {
-            return Err(Refusal::new(
-                RefusalCode::ImageRefused,
-                "The saved photo is missing or no longer matches this theme.",
-            ));
-        }
-
+    fn library(&mut self, store: &ThemeStore) -> Result<ThemeLibrary, Refusal> {
         let (config, destination) = Self::config(store, self.project.as_deref())?;
         let destination =
             destination.ok_or_else(|| retry("Choose a Cloud team to save this theme."))?;
@@ -293,8 +467,28 @@ impl SaveJob {
             self.destination = Some(destination.clone());
             store.checkpoint_save(self)?;
         }
-        let library = ThemeLibrary::from_config(config, Some(destination.team))?;
-        let stage = format!("{STAGING_PREFIX}{}", self.id.simple());
+        ThemeLibrary::from_config(config, Some(destination.team))
+    }
+
+    fn save(&mut self, store: &ThemeStore) -> Result<LibraryTheme, Refusal> {
+        if let Some(id) = self.existing_id.clone() {
+            let library = self.library(store)?;
+            self.remove_stage(&library, &self.stage_name())?;
+            return Self::published_row(&library, &id);
+        }
+        let hub = store.dir.parent().expect("theme directory has a hub root");
+        let mut spec = Themes::new(hub).spec_for_save(&self.theme_id, self.theme.clone())?;
+        spec.name = library_name(&spec.name)?.to_owned();
+        let (spec, image) = portable_spec(spec)?;
+        if image.as_ref().map(ThemeImage::background) != self.theme.background {
+            return Err(Refusal::new(
+                RefusalCode::ImageRefused,
+                "The saved photo is missing or no longer matches this theme.",
+            ));
+        }
+
+        let library = self.library(store)?;
+        let stage = self.stage_name();
         let result = self.publish(store, &library, &stage, &spec, image.as_ref());
         // Refusals after staging may leave a row if Cloud now denies cleanup.
         if let Err(refusal) = &result
@@ -331,16 +525,7 @@ impl SaveJob {
             // Reconcile a lost PATCH response by stable id, even after a
             // further rename. If the row was deleted, respect that deletion.
             (Some(id), None) => {
-                return library
-                    .list()?
-                    .into_iter()
-                    .find(|entry| entry.id == id)
-                    .ok_or_else(|| {
-                        Refusal::new(
-                            RefusalCode::LibraryNotFound,
-                            "The library removed this theme during the save.",
-                        )
-                    });
+                return Self::published_row(library, id);
             }
             (None, None) => {}
         }
@@ -396,6 +581,19 @@ impl SaveJob {
         ))
     }
 
+    fn published_row(library: &ThemeLibrary, id: &str) -> Result<LibraryTheme, Refusal> {
+        library
+            .list()?
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(|| {
+                Refusal::new(
+                    RefusalCode::LibraryNotFound,
+                    "The library removed this theme during the save.",
+                )
+            })
+    }
+
     fn names(&self, desired: &str) -> [String; 3] {
         let suffixed = |length| {
             let suffix = self.theme_id.get(..length).unwrap_or(&self.theme_id);
@@ -417,11 +615,9 @@ impl SaveJob {
             (None, None) => {}
             _ => return false,
         }
-        content.solve().is_ok_and(|mut solved| {
-            solved.theme.name.clone_from(&self.theme.name);
-            solved.theme.solver = self.theme.solver;
-            solved.theme == self.theme
-        })
+        content
+            .solve()
+            .is_ok_and(|solved| same_look(&self.theme, &solved.theme))
     }
 
     fn remove_stage(&self, library: &ThemeLibrary, stage: &str) -> Result<(), Refusal> {

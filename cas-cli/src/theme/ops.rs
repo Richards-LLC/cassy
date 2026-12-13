@@ -374,15 +374,7 @@ impl Themes {
     }
 
     pub(crate) fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
-        let mut entry = library.rename(name, new_name)?;
-        entry.content.spec.name = name.trim().to_owned();
-        let previous = entry.content.solve().ok().map(|solved| solved.theme);
-        let result = self.store.rename_library_theme(&entry.metadata.id, previous.as_ref(), &entry.metadata.name);
-        let (state, warning) = match result {
-            Ok(state) => (state, None),
-            Err(error) => (None, Some(format!("The team theme was renamed, but this machine could not update its theme history. {}", error.message))),
-        };
-        Ok(LibraryRename { theme: entry.metadata, state, warning })
+        self.store.rename_library(library, name, new_name)
     }
 
     /// Applies a preview the caller has seen, a history entry or a colourway.

@@ -7,6 +7,40 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.94.1] - 2026-12-13
+
+### Fixed — Factory
+
+- **Independent deliveries can land while a published task closes** — The
+  target lock is released after publication and its evidence are recorded.
+  Cassy keeps ownership of the published delivery while its close runs.
+- **Working Claude workers are no longer stopped after five minutes** — Was: in
+  a project whose path contains an underscore, a space or another special
+  character, Cassy looked for each Claude worker's transcript under the wrong
+  folder name, saw no first turn and stopped the worker 300 seconds after
+  registration as "harness failed during boot", even mid-task. Now: Cassy names
+  the folder the way Claude does, so the first turn is seen and the worker
+  keeps running. A worker that never takes its first prompt is still stopped
+  (GH #2343).
+
+### Fixed — Commander
+
+- **The Codex model label follows a switch made in the terminal** — Was: after
+  `/model` in a Codex supervisor's own terminal, Commander kept showing the
+  earlier model until that supervisor's next session start, minutes later.
+  Now: Cassy reads the setting Codex applied from the supervisor's own session
+  record on its usual one-second read, so the header follows on the next
+  refresh. A retired supervisor's record and another thread's settings never
+  change the label, and a pick that was only requested still does not.
+- **A refused supervisor command keeps its reason** — Was: when a supervisor
+  refused a Commander command such as a model pick, the hub audit kept only the
+  request, so the reason could not be read afterwards. Now: the hub audit keeps
+  a `supervisor_command_receipt` row with outcome `failed` and the reason
+  Commander showed.
+- **Resume clears the selected supervisor's standby state** — The daemon
+  restores held workers and lets eligible worker messages wake the supervisor
+  again, even if the Resume message starts no turn in the harness.
+
 ## [4.94.0] - 2026-12-11
 
 ### Fixed — Commander

@@ -3714,6 +3714,20 @@ bug_families:
     tasks: [cas-1045]
     journeys: [FACTORY-SUPERVISE, HUB-J28]
     invariants: []
+  commander-codex-terminal-model-switch:
+    title: A Codex model applied from the supervisor's own terminal reaches the Commander header on every live registration of that thread, and a refused supervisor command keeps its reason in the hub audit
+    tasks: [cas-b6bb]
+    invariants: [HUB-J27-MODEL-PICK, HUB-J13-GOAL]
+    journeys: [HUB-J27, HUB-J13]
+  commander-resume-standby:
+    title: Commander Resume clears the selected standby marker and restores worker wakes and held task queues
+    tasks: [cas-fc5d]
+    invariants: [HUB-J27-GOAL]
+    journeys: [HUB-J27]
+  delivery-target-lock-through-close:
+    title: A published delivery releases its target before closing while retries of that delivery stay serialized
+    tasks: [cas-4abb]
+    journeys: [FACTORY-MERGE]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

@@ -7640,7 +7640,7 @@ async fn commander_plays_a_saved_show_once_on_two_hub_streams() {
     assert_eq!(refused["code"], "show_rate_limited");
     let retry_at: chrono::DateTime<chrono::Utc> = serde_json::from_value(refused["retry_at"].clone()).unwrap();
     let retry_after_ms = refused["retry_after_ms"].as_i64().unwrap();
-    let remaining = |now| (retry_at - now).num_milliseconds().max(0);
+    let remaining = |now| retry_at.signed_duration_since(now).num_milliseconds().max(0);
     assert!((remaining(after_retry)..=remaining(before_retry)).contains(&retry_after_ms), "{refused}");
     for mut stream in clients {
         let frame = tokio::time::timeout(timeout, stream.next()).await

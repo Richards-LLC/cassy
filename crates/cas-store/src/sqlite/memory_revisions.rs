@@ -209,15 +209,14 @@ impl SqliteStore {
         limit: usize,
     ) -> Result<Vec<StoredMemoryRevision>> {
         let [owner, project, team, id] = identity.key()?;
+        let limit = limit.min(100) as i64;
         let conn = lock_connection(&self.conn)?;
         let mut statement = conn.prepare_cached(&format!(
             "SELECT snapshot, effective_until FROM memory_revisions
              WHERE {SCOPE} AND snapshot IS NOT NULL ORDER BY revision DESC LIMIT ?5",
         ))?;
-        let rows = statement.query_map(
-            params![owner, project, team, id, limit.min(100)],
-            snapshot_columns,
-        )?;
+        let rows =
+            statement.query_map(params![owner, project, team, id, limit], snapshot_columns)?;
         rows.map(|row| decode_snapshot(row?)).collect()
     }
 

@@ -118,15 +118,18 @@ export class ControlsPanel {
   reconcile(): void {
     if (!this.view || this.panel.hidden) return;
     const anchor = this.visibleAnchor(this.view);
-    if (anchor !== this.anchor) {
-      const refocus = this.panel.contains(document.activeElement);
+    const reanchor = anchor !== this.anchor;
+    const redraw = this.view === "usage";
+    const refocus = (reanchor || redraw) && this.panel.contains(document.activeElement);
+    if (reanchor) {
       this.anchor = anchor;
       this.stop?.();
       this.stop = watchMenu(this.panel, anchor, restore => this.close(restore));
       this.place();
-      if (refocus) this.focusIn();
     }
-    if (this.view === "usage") this.render();
+    if (redraw) this.render();
+    // Restore focus after the redraw so watchMenu does not treat it as focus leaving the card.
+    if (refocus) this.focusIn();
   }
   private visibleAnchor(view: ControlView): HTMLElement {
     const candidates = [...PILL[view], "conversation-more"].map(id => document.getElementById(id));

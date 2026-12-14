@@ -871,7 +871,7 @@ impl DeferredWorkerCleanup {
             "cleanup intent directory is not a real directory"
         );
         let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
-        crate::footprint_watchdog::note_write();
+        crate::footprint_budget::note_write();
         serde_json::to_writer(temporary.as_file_mut(), self)?;
         temporary.flush()?;
         temporary.as_file().sync_all()?;

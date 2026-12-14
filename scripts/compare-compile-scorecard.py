@@ -53,11 +53,11 @@ def read_archive_time(path, log):
 
 def read_time(path, host_os):
     log = path.read_text(errors="replace")
-    if re.search(r"^[ \t]*(?:Wall seconds:|Peak RSS \(GiB\):)", log, re.MULTILINE):
-        return read_archive_time(path, log)
     failed = r"^(?:[ \t]*Exit status: [1-9]|Command (?:exited with non-zero|terminated by signal)|time: command terminated)"
     if re.search(failed, log, re.MULTILINE):
         raise ValueError(f"{path}: the timed command failed")
+    if re.search(r"^[ \t]*(?:Wall seconds:|Peak RSS \(GiB\):)", log, re.MULTILINE):
+        return read_archive_time(path, log)
     if host_os == "linux":
         rss = re.findall(r"^[ \t]*Maximum resident set size \(kbytes\):[ \t]*(\d+)[ \t]*$", log, re.MULTILINE)
         elapsed = re.findall(r"^[ \t]*Elapsed \(wall clock\) time .*?:[ \t]*((?:\d+:){1,2}\d+(?:\.\d+)?)[ \t]*$",

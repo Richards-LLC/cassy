@@ -490,6 +490,18 @@ async fn cas_f1fb_daemon_cloud_sync_respects_and_holds_store_lease() {
 async fn cas_8095_team_only_daemon_makes_only_team_calls() {
     let server = MockServer::start().await;
     let team = "550e8400-e29b-41d4-a716-446655440000";
+    Mock::given(method("POST"))
+        .and(path("/api/sync/memory"))
+        .and(wiremock::matchers::body_json(serde_json::json!({
+            "op": "negotiate", "memory_versions": 1,
+            "project_canonical_id": "daemon-team-only", "team_id": team,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "memory_versions": 1, "protected": false,
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
     for (verb, suffix, response) in [
         (
             "POST",
@@ -566,12 +578,10 @@ async fn cas_8095_team_only_daemon_makes_only_team_calls() {
     assert_eq!(result.pushed_entries, 1);
     assert!(queue.pending_for_team(team, 100, 5).unwrap().is_empty());
     let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     assert!(requests.iter().all(|request| {
-        request
-            .url
-            .path()
-            .starts_with(&format!("/api/teams/{team}/"))
+        let endpoint = request.url.path();
+        endpoint == "/api/sync/memory" || endpoint.starts_with(&format!("/api/teams/{team}/"))
     }));
     server.verify().await;
 }

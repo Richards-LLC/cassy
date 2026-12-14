@@ -79,6 +79,7 @@ impl CloudSyncer {
         &self,
         team_id: Option<&str>,
     ) -> Result<MemorySyncOutcome, CasError> {
+        self.cloud_config.validate_team_only().map_err(CasError::Other)?;
         let root = self.queue.cas_dir();
         let Some(fingerprint) = self.cloud_config.memory_auth_fingerprint() else {
             return Ok(MemorySyncOutcome::Legacy);
@@ -93,6 +94,22 @@ impl CloudSyncer {
         }
         let project = self.personal_push_project_id()?;
         let http = ureq::AgentBuilder::new().redirects(0).build();
+        let known = store
+            .protected_memory_domains(&project)?
+            .iter()
+            .any(|team| team == team_id.unwrap_or_default());
+        let discovery = if known {
+            None
+        } else {
+            // Discovery carries only the project and team. Legacy team-only
+            // cycles never need a separate account lookup.
+            let body = wire_body(&project, team_id, &json!({ "op": "negotiate" }))?;
+            let reply = request(self, &http, MEMORY_PATH, Some(&body))?;
+            if reply.is_legacy_negotiation() {
+                return Ok(MemorySyncOutcome::Legacy);
+            }
+            Some(reply)
+        };
         let account = request(self, &http, "/api/me", None)?;
         let viewer = if account.status == 200 {
             account.body["user_id"].as_str().map(str::to_owned)
@@ -101,21 +118,11 @@ impl CloudSyncer {
             // failure. It cannot stand in for a successful /api/me response.
             store.memory_sync_viewer(&project, team_id, &fingerprint)?
         };
-        if let Some(viewer) = viewer {
-            let memory = self.versioned_memory(&viewer, team_id)?;
-            let observed = memory.store.memory_sync_state(&memory.scope)?;
-            let refreshed = memory.refresh_with_account(observed, account)?;
-            return memory.drain(refreshed);
-        }
-        if matches!(account.status, 404 | 405)
-            && !store
-                .protected_memory_domains(&project)?
-                .iter()
-                .any(|team| team == team_id.unwrap_or_default())
-        {
-            return Ok(MemorySyncOutcome::Legacy);
-        }
-        Err(protocol_error("could not verify the Cloud account"))
+        let viewer = viewer.ok_or_else(|| protocol_error("could not verify the Cloud account"))?;
+        let memory = self.versioned_memory(&viewer, team_id)?;
+        let observed = memory.store.memory_sync_state(&memory.scope)?;
+        let refreshed = memory.refresh_with_account(observed, account, discovery)?;
+        memory.drain(refreshed)
     }
 
     pub(crate) fn authenticated_memory(
@@ -242,7 +249,11 @@ impl VersionedMemorySync<'_> {
             }
         }
         let payload = serde_json::to_value(&mutation)?;
-        self.wire_body(&payload)?;
+        wire_body(
+            &self.scope.project_canonical_id,
+            self.scope.team_id.as_deref(),
+            &payload,
+        )?;
         let draft = MemorySyncDraft {
             mutation_id: mutation.client_mutation_id,
             entry_id: mutation.id,
@@ -347,13 +358,14 @@ impl VersionedMemorySync<'_> {
     fn refresh(&self) -> Result<Option<(MemorySyncState, usize)>, CasError> {
         let observed = self.store.memory_sync_state(&self.scope)?;
         let account = request(self.syncer, &self.http, "/api/me", None)?;
-        self.refresh_with_account(observed, account)
+        self.refresh_with_account(observed, account, None)
     }
 
     fn refresh_with_account(
         &self,
         observed: Option<MemorySyncState>,
         account: WireReply,
+        discovery: Option<WireReply>,
     ) -> Result<Option<(MemorySyncState, usize)>, CasError> {
         if matches!(account.status, 401 | 403) {
             if let Some(state) = observed
@@ -375,13 +387,16 @@ impl VersionedMemorySync<'_> {
             ));
         }
 
-        let reply = self.post(&json!({ "op": "negotiate" }))?;
-        if observed.is_none() && matches!(reply.status, 404 | 405) {
+        // A concurrent grant supersedes discovery performed without a grant.
+        let reply = match discovery.filter(|_| observed.is_none()) {
+            Some(reply) => reply,
+            None => self.post(&json!({ "op": "negotiate" }))?,
+        };
+        if observed.is_none() && reply.is_legacy_negotiation() {
             return Ok(None);
         }
         self.check_scope(&reply, observed.as_ref())?;
         match (reply.status, reply.body["protected"].as_bool()) {
-            (200, Some(false)) if observed.is_none() => return Ok(None),
             (200, Some(false)) => {
                 self.store
                     .record_memory_scope_access(&self.scope, observed.as_ref(), false)?;
@@ -489,32 +504,29 @@ impl VersionedMemorySync<'_> {
         Ok(())
     }
 
-    fn wire_body(&self, operation: &Value) -> Result<String, CasError> {
-        let mut body = operation
-            .as_object()
-            .cloned()
-            .ok_or_else(|| protocol_error("request payload must be a JSON object"))?;
-        body.insert("memory_versions".into(), json!(1));
-        body.insert(
-            "project_canonical_id".into(),
-            json!(self.scope.project_canonical_id),
-        );
-        body.insert("team_id".into(), json!(self.scope.team_id));
-        let body = serde_json::to_string(&body)?;
-        if body.len() > MAX_REQUEST_BYTES {
-            return Err(protocol_error("request exceeds 64 KiB"));
-        }
-        Ok(body)
-    }
-
     fn post(&self, operation: &Value) -> Result<WireReply, CasError> {
-        request(
-            self.syncer,
-            &self.http,
-            MEMORY_PATH,
-            Some(&self.wire_body(operation)?),
-        )
+        let body = wire_body(
+            &self.scope.project_canonical_id,
+            self.scope.team_id.as_deref(),
+            operation,
+        )?;
+        request(self.syncer, &self.http, MEMORY_PATH, Some(&body))
     }
+}
+
+fn wire_body(project: &str, team: Option<&str>, operation: &Value) -> Result<String, CasError> {
+    let mut body = operation
+        .as_object()
+        .cloned()
+        .ok_or_else(|| protocol_error("request payload must be a JSON object"))?;
+    body.insert("memory_versions".into(), json!(1));
+    body.insert("project_canonical_id".into(), json!(project));
+    body.insert("team_id".into(), json!(team));
+    let body = serde_json::to_string(&body)?;
+    if body.len() > MAX_REQUEST_BYTES {
+        return Err(protocol_error("request exceeds 64 KiB"));
+    }
+    Ok(body)
 }
 
 fn request(
@@ -634,6 +646,15 @@ fn draft_outcome(
 struct WireReply {
     body: Value,
     status: u16,
+}
+
+impl WireReply {
+    fn is_legacy_negotiation(&self) -> bool {
+        matches!(self.status, 404 | 405)
+            || (self.status == 200
+                && self.body["memory_versions"].as_u64() == Some(1)
+                && self.body["protected"].as_bool() == Some(false))
+    }
 }
 
 #[derive(Deserialize)]

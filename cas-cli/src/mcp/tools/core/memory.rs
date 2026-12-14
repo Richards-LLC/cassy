@@ -961,17 +961,31 @@ impl CasCore {
         Parameters(req): Parameters<IdRequest>,
     ) -> Result<CallToolResult, McpError> {
         let store = self.open_store()?;
-
-        let mut entry = Self::resolve_memory_entry(store.as_ref(), &req.id)?;
-
-        // Inspecting a manually archived memory must not promote its tier.
-        // Only unarchive restores it to the active set.
-        let promote_on_access =
-            !entry.archived && self.load_config().memory().decay.promote_on_access;
-        record_memory_access(&mut entry, promote_on_access);
-
-        // Persist access tracking (best-effort, don't fail the get)
-        let _ = store.update(&entry);
+        let internal = |error: crate::error::MemError| McpError {
+            code: ErrorCode::INTERNAL_ERROR,
+            message: Cow::from(error.to_string()),
+            data: None,
+        };
+        let recall = crate::memory_recall::MemoryRecall::open(&self.cas_root, None).map_err(internal)?;
+        let accepted = recall.accepted(None, 1, |entry| entry.id == req.id).map_err(internal)?;
+        let entry = if let Some(memory) = accepted.into_iter().next() {
+            memory.entry
+        } else {
+            let mut entry = Self::resolve_memory_entry(store.as_ref(), &req.id)?;
+            if !recall.legacy_visible(&entry) {
+                return Err(McpError {
+                    code: ErrorCode::INVALID_PARAMS,
+                    message: Cow::from(format!("Failed to resolve memory {}: entry not found", req.id)),
+                    data: None,
+                });
+            }
+            // Access tracking belongs to the mutable legacy store. An archived
+            // memory stays archived and must not be promoted by a read.
+            let promote = !entry.archived && self.load_config().memory().decay.promote_on_access;
+            record_memory_access(&mut entry, promote);
+            let _ = store.update(&entry);
+            entry
+        };
 
         let output = format!(
             "ID: {}\nType: {:?}\nArchived: {}\nTags: {}\nSource entries: {}\nCreated: {}\nImportance: {:.2}\nStability: {:.2}\nFeedback: +{} -{}\n\n{}",
@@ -1076,17 +1090,25 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let store = self.open_store()?;
 
-        // Fetch more to account for branch filtering
+        // Fetch more to account for visibility and branch filtering.
         let all_entries = store.recent(req.n * 3).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to get recent: {e}")),
             data: None,
+        })?;
+        let recall = crate::memory_recall::MemoryRecall::open(&self.cas_root, None).map_err(|e| {
+            McpError {
+                code: ErrorCode::INTERNAL_ERROR,
+                message: Cow::from(format!("Failed to get recent: {e}")),
+                data: None,
+            }
         })?;
 
         // Filter by branch context (worktree scoping)
         let current_branch = self.current_worktree_branch();
         let entries: Vec<_> = all_entries
             .into_iter()
+            .filter(|entry| recall.legacy_visible(entry))
             .filter(|e| {
                 match (&current_branch, &e.branch) {
                     // In a worktree: show entries from this branch or unscoped entries
@@ -1185,11 +1207,13 @@ impl CasCore {
             })
             .unwrap_or_default();
 
-        let all_entries = store.list().map_err(|e| McpError {
-            code: ErrorCode::INTERNAL_ERROR,
-            message: Cow::from(format!("Failed to list: {e}")),
-            data: None,
-        })?;
+        let all_entries = crate::memory_recall::MemoryRecall::open(&self.cas_root, None)
+            .and_then(|recall| recall.listed_entries(store.as_ref()))
+            .map_err(|e| McpError {
+                code: ErrorCode::INTERNAL_ERROR,
+                message: Cow::from(format!("Failed to list: {e}")),
+                data: None,
+            })?;
 
         // Filter by branch context (worktree scoping)
         let current_branch = self.current_worktree_branch();

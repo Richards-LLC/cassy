@@ -87,15 +87,15 @@ const EFFECTIVE: &str = "
 ";
 
 impl SqliteStore {
+    pub fn has_memory_sync_schema(&self) -> Result<bool> {
+        let conn = lock_connection(&self.conn)?;
+        memory_sync_schema_exists(&conn)
+    }
+
     /// A legacy database may have no scope registry or an empty one.
     pub fn has_memory_sync_scopes(&self) -> Result<bool> {
         let conn = lock_connection(&self.conn)?;
-        let has_registry = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'memory_sync_scopes')",
-            [],
-            |row| row.get::<_, bool>(0),
-        )?;
-        Ok(has_registry
+        Ok(memory_sync_schema_exists(&conn)?
             && conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM memory_sync_scopes)",
                 [],
@@ -105,16 +105,12 @@ impl SqliteStore {
 
     /// Have these local legacy visibility domains ever been put under versioning?
     /// Revocation and an account change must not restore their legacy projections.
-    pub fn protected_memory_domains(&self, scope: &MemoryRecallScope) -> Result<(bool, bool)> {
+    pub fn protected_memory_domains(&self, project: &str) -> Result<Vec<String>> {
         let conn = lock_connection(&self.conn)?;
-        Ok(conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM memory_sync_scopes
-                            WHERE project_canonical_id = ?1 AND team_id = ''),
-                    EXISTS(SELECT 1 FROM memory_sync_scopes
-                            WHERE project_canonical_id = ?1 AND team_id <> '' AND team_id = ?2)",
-            params![scope.project, scope.team],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?)
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT team_id FROM memory_sync_scopes WHERE project_canonical_id = ?1",
+        )?;
+        Ok(stmt.query_map([project], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Resolve eligible snapshots before the search or context caller applies its limit.
@@ -194,4 +190,12 @@ impl SqliteStore {
         }
         Ok(results)
     }
+}
+
+fn memory_sync_schema_exists(conn: &rusqlite::Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'memory_sync_scopes')",
+        [],
+        |row| row.get(0),
+    )?)
 }

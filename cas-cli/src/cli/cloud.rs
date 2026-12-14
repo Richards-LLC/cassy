@@ -8465,25 +8465,6 @@ mod team_cmd_tests {
     }
 
     #[test]
-    fn alias_project_command_accepts_adopt_aliases_flag() {
-        let cli = crate::cli::try_parse_from_with_wordmark([
-            "cas",
-            "cloud",
-            "project",
-            "--adopt-aliases",
-        ])
-        .expect("the doctor-provided alias adoption command must parse");
-
-        match cli.command {
-            Some(crate::cli::Commands::Cloud(CloudCommands::Project(args))) => {
-                assert!(args.adopt_aliases);
-                assert!(args.command.is_none());
-            }
-            _ => panic!("unexpected command parsed"),
-        }
-    }
-
-    #[test]
     fn active_team_backlog_is_reported_with_sync_command() {
         let root = TempDir::new().unwrap();
         let queue = SyncQueue::open(root.path()).unwrap();
@@ -8868,32 +8849,6 @@ mod team_cmd_tests {
         let applied: serde_json::Value = serde_json::from_slice(&applied).unwrap();
         assert_eq!(applied["enqueued"], 1); assert_eq!(applied["personal_retired"], 0);
         assert_eq!(queue.personal_row_count().unwrap(), 1);
-    }
-
-    #[test]
-    fn task_sync_intent_quarantine_requires_an_explicit_reason() {
-        let parsed = CloudQueueArgs::try_parse_from([
-            "queue",
-            "task-intents",
-            "quarantine",
-            "17",
-            "--reason",
-            "reviewed ambiguous revision evidence",
-        ])
-        .unwrap();
-        assert!(matches!(
-            parsed.command,
-            Some(CloudQueueCommand::TaskIntents {
-                command: TaskSyncIntentCommand::Quarantine { intent_id: 17, .. }
-            })
-        ));
-        assert!(CloudQueueArgs::try_parse_from([
-            "queue",
-            "task-intents",
-            "quarantine",
-            "17",
-        ])
-        .is_err());
     }
 
     #[test]

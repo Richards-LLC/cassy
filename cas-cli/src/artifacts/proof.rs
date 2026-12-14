@@ -1,6 +1,12 @@
 //! Portable proof references carried by the task's existing synced notes.
 //! The bytes still use the published-artifact ledger and Cloud transport.
-use super::{SignedView, cloud::ArtifactUploadClient, digest_file, paths::PublishRoots};
+mod manifest;
+
+use super::{SignedView, cloud::ArtifactUploadClient, digest_file, paths::PublishRoots, storage};
+use manifest::{
+    EVIDENCE_REPORT, EVIDENCE_SAMPLE, EvidenceReport, EvidenceReportRef, EvidenceSync, SyncedFile,
+    evidence_files, evidence_summary, safe_relative, short_evidence_text,
+};
 use cas_store::{NewArtifact, PublishedArtifact, SqliteArtifactStore};
 use cas_types::ArtifactRef;
 use std::path::{Path, PathBuf};
@@ -190,9 +196,6 @@ pub fn contains_proof_marker(note: &str) -> bool {
 pub(crate) fn read_verified_text(
     root: &Path, artifact: &PublishedArtifact, max_bytes: u64,
 ) -> anyhow::Result<String> {
-    use std::io::Read as _;
-    use sha2::{Digest, Sha256};
-
     super::require_available(artifact)?;
     anyhow::ensure!(artifact.size_bytes <= max_bytes, "artifact exceeds byte limit");
     ArtifactRef {
@@ -203,26 +206,14 @@ pub(crate) fn read_verified_text(
     let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
     let roots = PublishRoots::new(root, &base, &artifact.task_id);
     let fetched_name = format!("{}-{}", artifact.id, artifact.name);
-    let read = |path: &Path| -> anyhow::Result<String> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)?.take(max_bytes + 1).read_to_end(&mut bytes)?;
-        anyhow::ensure!(bytes.len() as u64 == artifact.size_bytes
-            && hex::encode(Sha256::digest(&bytes)) == artifact.sha256, "bytes do not match published artifact");
-        Ok(String::from_utf8(bytes)?)
-    };
-    for dir in [&roots.task_artifacts_dir, &roots.legacy_task_artifacts_dir] {
-        if let Some(dir) = crate::config::canonical_factory_task_artifact_dir(&base, dir) {
-            for name in [&artifact.name, &fetched_name] {
-                if let Ok(path) = dir.join(name).canonicalize()
-                    && path.starts_with(&dir) && path.is_file()
-                    && let Ok(text) = read(&path)
-                { return Ok(text); }
-            }
-        }
+    if let Some(text) =
+        storage::read_local_verified_text(&base, &roots, artifact, &fetched_name, max_bytes)
+    {
+        return Ok(text);
     }
     let store = SqliteArtifactStore::open(root)?;
     let path = fetch(&store, super::cloud_client(root).as_ref(), &roots, artifact.clone(), &fetched_name)?;
-    read(&path)
+    storage::read_verified_text(&path, artifact, max_bytes)
 }
 
 pub(crate) fn same_artifact(a: &PublishedArtifact, b: &PublishedArtifact) -> bool {
@@ -478,23 +469,7 @@ fn fetch(
         super::require_available(&current)?;
     }
 
-    let task_dir = &roots.task_artifacts_dir;
-    std::fs::create_dir_all(task_dir)?;
-    let base = roots
-        .legacy_task_artifacts_dir
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("missing artifacts root"))?;
-    anyhow::ensure!(
-        crate::config::canonical_factory_task_artifact_dir(base, task_dir).is_some(),
-        "task artifact directory escapes its configured namespace"
-    );
-    let destination = task_dir.join(file_name);
-    if let Some(parent) = destination.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut staging = tempfile::NamedTempFile::new_in(task_dir)?;
-    std::io::Write::write_all(&mut staging, &bytes)?;
-    staging.persist(&destination)?;
+    let destination = storage::persist_fetched_bytes(roots, file_name, &bytes)?;
     // GH #2317: a concurrent restore of the same id may have recorded it while
     // the bytes downloaded. Its row is this restore's outcome, not a conflict.
     if existing.is_none() && store.get(&artifact.id)?.is_none() {
@@ -574,48 +549,7 @@ pub fn fetch_task(
 }
 
 const EVIDENCE_SYNC: &str = "EVIDENCE_SYNC: ";
-const EVIDENCE_REPORT: &str = "evidence-sync-report.json";
-const EVIDENCE_SAMPLE: usize = 20;
 const EVIDENCE_NOTE_BYTES: usize = 16 * 1024;
-
-fn short_evidence_text(text: &str, bytes: usize) -> String {
-    let clean: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    if clean.len() <= bytes { return clean; }
-    let end = clean.char_indices().map(|(i, _)| i).take_while(|i| *i <= bytes - 3).last().unwrap_or(0);
-    format!("{}...", &clean[..end])
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct EvidenceReportRef {
-    path: String,
-    artifact_id: Option<String>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct EvidenceReport {
-    manifest: EvidenceSync,
-    skipped: Vec<String>,
-    unpublished: Vec<String>,
-    excluded: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    local_only: Vec<String>,
-}
-
-fn evidence_summary(report: &EvidenceReport) -> String {
-    let mut summary = format!("Files: {}; optional not published: {}; required not published: {}; excluded trees: {}. Full report: {EVIDENCE_REPORT}",
-        report.manifest.files.len(), report.skipped.len(), report.unpublished.len(), report.excluded.len());
-    if !report.local_only.is_empty() {
-        summary.push_str(&format!(" Local-only files: {} (Cloud could not find the task).", report.local_only.len()));
-    }
-    // One shared sample budget, including errors and excluded directories.
-    for item in report.unpublished.iter().chain(&report.local_only).chain(&report.skipped).chain(&report.excluded)
-        .chain(report.manifest.files.iter().filter(|_| report.unpublished.is_empty()).map(|file| &file.name)).take(EVIDENCE_SAMPLE)
-    {
-        summary.push_str("\n- ");
-        summary.push_str(&short_evidence_text(item, 256));
-    }
-    summary
-}
 
 /// cas-8018 (GH #2268): park publication is bounded so a close never waits on
 /// a slow Cloud. Each upload request gets at most [`PUBLISH_REQUEST_TIMEOUT`]
@@ -649,82 +583,6 @@ fn ledger_citations(dir: &Path) -> Option<std::collections::BTreeSet<String>> {
 /// relative to `qa/` (`qa_evidence::resolve_bundle_file`), and terminal-qa
 /// receipts, found by walking `terminal-qa/` (`validate_terminal_qa`).
 const VERIFIER_TREES: [&str; 2] = ["qa/", "terminal-qa/"];
-
-/// What a routed build's park published: its evidence directory and the
-/// exact bytes the reviewing machine must hold before review (cas-e571).
-#[derive(serde::Serialize, serde::Deserialize)]
-struct EvidenceSync {
-    machine_id: String,
-    root: String,
-    files: Vec<SyncedFile>,
-    /// A routed build's manifest must arrive byte-identical before review.
-    /// An ordinary park's manifest restores what it can and never refuses
-    /// (cas-dae1: no new admission gate). Manifests written before this
-    /// field existed were all routed.
-    #[serde(default = "strict_by_default")]
-    strict: bool,
-    #[serde(default)]
-    local_only: bool,
-    /// Large manifests live in a verified artifact, rather than a synced row.
-    /// Absent on legacy and small inline manifests.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    report: Option<EvidenceReportRef>,
-}
-
-fn strict_by_default() -> bool { true }
-
-/// One evidence file by its `/`-separated path under the task evidence
-/// directory. Empty files carry no artifact: their bytes are the hash.
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct SyncedFile {
-    name: String,
-    sha256: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    artifact_id: Option<String>,
-}
-
-/// A manifest path is task-relative and stays inside the directory.
-fn safe_relative(name: &str) -> bool {
-    !name.is_empty()
-        && Path::new(name).components().all(|part| matches!(part, std::path::Component::Normal(_)))
-}
-
-/// The top-level name `fetch_task` gives a downloaded artifact.
-fn fetched_copy(name: &str) -> bool {
-    name.strip_prefix("art-").and_then(|rest| rest.get(..9))
-        .is_some_and(|id| id.ends_with('-') && id[..8].bytes().all(|byte| byte.is_ascii_hexdigit()))
-}
-
-/// Every regular file under `dir`, recursively, by task-relative path.
-fn evidence_files(dir: &Path) -> std::io::Result<(Vec<(String, PathBuf)>, Vec<String>)> {
-    let mut files = Vec::new();
-    let mut excluded = Vec::new();
-    let walker = walkdir::WalkDir::new(dir).min_depth(1).sort_by_file_name().into_iter().filter_entry(|entry| {
-        if entry.file_type().is_dir() && matches!(entry.file_name().to_str(), Some("node_modules" | ".git" | "vendor" | ".venv")) {
-            excluded.push(entry.path().strip_prefix(dir).unwrap_or(entry.path()).display().to_string());
-            return false;
-        }
-        true
-    });
-    for entry in walker {
-        let entry = entry.map_err(std::io::Error::other)?;
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let relative = entry.path().strip_prefix(dir).map_err(std::io::Error::other)?;
-        // Never recursively publish the previous report or a fetched copy.
-        // A fetched copy (`art-<id>-<name>`, `fetch_task`) is already an
-        // artifact; republishing it nests a new copy on every park (cas-7c35).
-        if relative.components().count() == 1 && relative.to_str().is_some_and(|name|
-            name == EVIDENCE_REPORT || fetched_copy(name))
-        { continue; }
-        let name = relative.to_str().filter(|name| safe_relative(name)).ok_or_else(|| {
-            std::io::Error::other(format!("{} has no portable task-relative name", entry.path().display()))
-        })?;
-        files.push((name.replace(std::path::MAIN_SEPARATOR, "/"), entry.path().to_path_buf()));
-    }
-    Ok((files, excluded))
-}
 
 fn evidence_dir(cas_root: &Path, task: &cas_types::Task) -> anyhow::Result<PathBuf> {
     crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(cas_root, task)
@@ -1377,7 +1235,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn evidence_sync_notes_stay_bounded_over_5000_files_cas_591f() {
         use wiremock::matchers::body_partial_json;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         for optional_failures in [false, true] {
             let server = MockServer::start().await;
             let uploaded = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
@@ -1454,7 +1312,7 @@ mod tests {
     /// A sealed park refuses that revision; a newer park still replaces old bytes.
     #[tokio::test(flavor = "multi_thread")]
     async fn newer_published_ledger_survives_stale_manifest_cas_5f96() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await;
         let task = cas_types::Task::new("cas-5f96-fixture".into(), "ledger revisions".into());
         let old_bytes = b"build e5d559d1d4\n";
@@ -1521,7 +1379,7 @@ mod tests {
     /// so the first attempt reaches dispatch, and a retry fetches nothing.
     #[tokio::test(flavor = "multi_thread")]
     async fn peer_evidence_lands_in_the_verifier_evidence_dir_cas_5601() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await;
         let mut task = cas_types::Task::new("cas-peer".into(), "peer delivery".into());
         let bytes = crate::qa_ledger::scaffold(&task, &[], "0000000").into_bytes();
@@ -1563,7 +1421,7 @@ mod tests {
     /// retry replaces its evidence-sync note (GH #2322).
     #[tokio::test(flavor = "multi_thread")]
     async fn park_requires_only_cited_evidence_files_cas_7c35() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await; // no mocks: any upload fails
         let task = cas_types::Task::new("cas-7c35-fixture".into(), "evidence family".into());
         let owner = PeerReviewer::new(&server.uri(), task);
@@ -1603,7 +1461,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn ordinary_park_publishes_cited_worktree_evidence_cas_dae1() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await;
         // The second file is a literal name ending in prose punctuation, beside
         // a different file of the stripped name that must never be read.
@@ -1672,7 +1530,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn routed_park_publishes_cited_evidence_when_an_uncited_copy_fails_gh2268() {
         use wiremock::matchers::body_partial_json;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         // Delayed begin/PUT and a stalled complete reproduce an operation
         // chain that previously received a fresh timeout at every stage.
         for stalled in [true, false] {
@@ -1770,7 +1628,7 @@ mod tests {
     /// refuses the park.
     #[tokio::test(flavor = "multi_thread")]
     async fn routed_park_reuses_synced_peer_proof_during_an_upload_outage_gh2267() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await;
         Mock::given(method("POST")).and(path("/api/artifacts/begin"))
             .respond_with(ResponseTemplate::new(503)).mount(&server).await;
@@ -1839,7 +1697,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn ordinary_park_evidence_reaches_the_merge_owner_at_cited_paths_gh2079() {
         use wiremock::matchers::body_partial_json;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await;
         let task = cas_types::Task::new("cas-2079-fixture".into(), "parked elsewhere".into());
         let parking = PeerReviewer::new(&server.uri(), task);
@@ -1926,7 +1784,7 @@ mod tests {
         use wiremock::matchers::body_partial_json;
         const A: &[u8] = b"{\"base\":\"a\"}";
         const B: &[u8] = b"{\"base\":\"b\"}";
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let server = MockServer::start().await;
         let task = cas_types::Task::new("cas-e556-fixture".into(), "parked elsewhere".into());
         let publisher = PeerReviewer::new(&server.uri(), task);

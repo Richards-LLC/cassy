@@ -26,33 +26,23 @@ pub mod proof;
 pub(crate) mod qa;
 pub mod retention;
 pub mod slack;
+mod storage;
 
-use cas_store::{NewArtifact, PublishedArtifact, SqliteArtifactStore};
-use cas_types::{ARTIFACT_MAX_BYTES, ArtifactRef};
-use sha2::{Digest, Sha256};
+use cas_store::{PublishedArtifact, SqliteArtifactStore};
+use cas_types::ArtifactRef;
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
 use cloud::{
     ArtifactDigest, ArtifactUploadClient, BeginRequest, UploadFailure, ViewFailure, ViewUrlResponse,
 };
-use paths::{PublishRoots, resolve_publishable_path};
+use paths::PublishRoots;
+use storage::{HASH_CHUNK, PublishSource};
 
 pub use proof::{MetadataUnavailable, lookup_metadata};
-
-#[derive(Debug, thiserror::Error)]
-#[error("artifact {artifact_id} is revoked; byte retrieval and sharing are disabled")]
-pub struct ArtifactRevoked {
-    pub artifact_id: String,
-}
-
-pub fn require_available(artifact: &PublishedArtifact) -> Result<(), ArtifactRevoked> {
-    if artifact.revocation.is_some() {
-        return Err(ArtifactRevoked { artifact_id: artifact.id.clone() });
-    }
-    Ok(())
-}
+pub(crate) use storage::is_preview_image;
+pub use storage::{ArtifactRevoked, PublishError, digest_file, mime_for, require_available};
 
 #[derive(Debug, serde::Serialize)]
 pub struct RevokeOutcome {
@@ -115,10 +105,6 @@ pub fn revoke(
         cloud_state, revocation, cloud_error,
     })
 }
-
-/// 64 KiB: large enough that hashing a 25 MiB file is a handful of syscalls,
-/// small enough not to matter on a constrained host.
-const HASH_CHUNK: usize = 64 * 1024;
 
 /// What a publish did, in the operator's terms.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,34 +246,6 @@ impl PublishOutcome {
     }
 }
 
-/// Why a publish could not happen at all. Distinct from a storage outcome:
-/// these leave no record.
-#[derive(Debug)]
-pub enum PublishError {
-    Path(paths::PathRefusal),
-    TooLarge { size_bytes: u64, path: String },
-    Read(String),
-    Store(String),
-}
-
-impl std::fmt::Display for PublishError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PublishError::Path(refusal) => write!(f, "{refusal}"),
-            PublishError::TooLarge { size_bytes, path } => write!(
-                f,
-                "{path} is {size_bytes} bytes; the publishable ceiling is {ARTIFACT_MAX_BYTES} \
-                 ({} MiB). Nothing was uploaded.",
-                ARTIFACT_MAX_BYTES / (1024 * 1024)
-            ),
-            PublishError::Read(detail) => write!(f, "{detail}"),
-            PublishError::Store(detail) => write!(f, "could not record the artifact: {detail}"),
-        }
-    }
-}
-
-impl std::error::Error for PublishError {}
-
 /// Where the bytes may come from and where the record goes.
 pub struct PublishContext<'a> {
     pub store: &'a SqliteArtifactStore,
@@ -392,143 +350,26 @@ pub fn signed_view(
     Ok(SignedView { artifact, view })
 }
 
-/// Hash and measure a file without holding it in memory.
-///
-/// Returns `(sha256_hex, size_bytes)`. The ceiling is checked by the caller so
-/// the refusal can name the path; this function reports what it measured.
-pub fn digest_file(path: &Path) -> Result<(String, u64), PublishError> {
-    let file = File::open(path)
-        .map_err(|error| PublishError::Read(format!("cannot read {}: {error}", path.display())))?;
-    let mut reader = BufReader::with_capacity(HASH_CHUNK, file);
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; HASH_CHUNK];
-    let mut size_bytes: u64 = 0;
-    loop {
-        let read = reader.read(&mut buffer).map_err(|error| {
-            PublishError::Read(format!("cannot read {}: {error}", path.display()))
-        })?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        size_bytes += read as u64;
-    }
-    Ok((format!("{:x}", hasher.finalize()), size_bytes))
-}
-
-/// Media type from the file extension. Ambiguous TypeScript extensions use
-/// text unless their bytes have MPEG-TS framing. Unknown extensions get the
-/// honest `application/octet-stream` rather than a guess.
-pub fn mime_for(path: &Path) -> String {
-    let extension = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    match extension.as_str() {
-        "pdf" => "application/pdf",
-        "html" | "htm" => "text/html",
-        "md" | "markdown" => "text/markdown",
-        "txt" | "log" => "text/plain",
-        "ts" | "tsx" => {
-            // A lone 0x47 is also ASCII G in valid TypeScript. Require two
-            // complete 188-byte transport packets with repeated sync bytes.
-            const PACKET_BYTES: usize = 188;
-            let mut prefix = [0u8; PACKET_BYTES * 2];
-            let framed = File::open(path)
-                .and_then(|mut file| file.read_exact(&mut prefix))
-                .is_ok()
-                && prefix[0] == 0x47
-                && prefix[PACKET_BYTES] == 0x47;
-            if framed { "video/mp2t" } else { "text/plain" }
-        }
-        "json" => "application/json",
-        "jsonl" | "ndjson" => "application/x-ndjson",
-        "csv" => "text/csv",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "webm" => "video/webm",
-        // cas-6adaa: MP4 is uploadable, so an .mp4 screencast must say so.
-        "mp4" | "m4v" => "video/mp4",
-        "zip" => "application/zip",
-        "gz" | "tgz" => "application/gzip",
-        "xz" => "application/x-xz",
-        "yaml" | "yml" => "application/yaml",
-        "toml" => "text/plain",
-        _ => "application/octet-stream",
-    }
-    .to_string()
-}
-
-pub(crate) fn is_preview_image(mime: &str) -> bool {
-    matches!(mime, "image/png" | "image/jpeg" | "image/webp" | "image/gif")
-}
-
-/// Mint a local record id. Random rather than content-derived, so publishing
-/// the same bytes twice produces two citable records instead of a collision.
-fn mint_artifact_id() -> String {
-    let uuid = uuid::Uuid::new_v4();
-    format!("art-{}", &uuid.simple().to_string()[..8])
-}
-
 /// Publish one file: validate, hash, record, then try Cloud.
 pub fn publish(
     context: &PublishContext<'_>,
     candidate: &Path,
 ) -> Result<PublishOutcome, PublishError> {
-    let source = resolve_publishable_path(candidate, &context.roots).map_err(PublishError::Path)?;
-
-    let (sha256, size_bytes) = digest_file(&source)?;
-    if size_bytes == 0 {
-        return Err(PublishError::Read(format!(
-            "{} is empty; there is nothing to publish",
-            source.display()
-        )));
-    }
-    // The ceiling is enforced here, before the client is even consulted, so a
-    // too-large file never opens a connection.
-    if size_bytes > ARTIFACT_MAX_BYTES {
-        return Err(PublishError::TooLarge {
-            size_bytes,
-            path: source.display().to_string(),
-        });
-    }
+    let source = PublishSource::inspect(candidate, &context.roots)?;
 
     // Portability is optional: a missing/invalid companion must never prevent
     // publishing the requested manifest through the ordinary artifact path.
-    let (closure, mut qa_error) = match qa::prepare(context, &source) {
+    let (closure, mut qa_error) = match qa::prepare(context, &source.path) {
         Ok(closure) => (closure, None),
         Err(error) => {
-            tracing::warn!(path = %source.display(), %error, "QA companion archive unavailable; publishing manifest only");
+            tracing::warn!(path = %source.path.display(), %error, "QA companion archive unavailable; publishing manifest only");
             (None, Some(error.to_string()))
         }
     };
 
-    let name = source
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("artifact")
-        .to_string();
-    let record = NewArtifact {
-        id: mint_artifact_id(),
-        task_id: context.task_id.clone(),
-        name,
-        mime: mime_for(&source),
-        size_bytes,
-        sha256,
-    };
-    let task_dir = is_preview_image(&record.mime)
-        .then(|| context.roots.scoped_task_artifacts_dir())
-        .flatten();
-    let preview_source = task_dir.as_ref().and_then(|dir| source.strip_prefix(dir).ok()?.to_str());
-    let commander_preview_source_recorded = preview_source.is_some();
-    let artifact = context
-        .store
-        .record_local_with_preview(&record, preview_source)
-        .map_err(|error| PublishError::Store(error.to_string()))?;
+    let (artifact, commander_preview_source_recorded) =
+        source.record_local(context.store, &context.roots, &context.task_id)?;
+    let source = source.path;
 
     let Some(client) = context.cloud.as_ref() else {
         return Ok(PublishOutcome {
@@ -655,6 +496,8 @@ fn upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cas_types::ARTIFACT_MAX_BYTES;
+    use sha2::{Digest, Sha256};
     use std::collections::BTreeSet;
     use std::fs;
     use tempfile::TempDir;

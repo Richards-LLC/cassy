@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn host_retention_reclaims_with_pre_dispatch_schema() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         let legacy_project = env.home().join("a-legacy");
         let healthy_project = env.home().join("z-healthy");
@@ -659,7 +659,7 @@ mod tests {
     /// repo had been deleted, and the whole host pass reported "unreadable".
     #[test]
     fn host_retention_skips_a_missing_store_but_stops_on_an_unreadable_one() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         let register = |name: &str| {
             let project = env.home().join(name);
@@ -720,7 +720,7 @@ mod tests {
 
     #[test]
     fn host_retention_replays_inventory_cas_d740() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         crate::store::known_repos::ensure_host_schema().unwrap();
         let gib = 1024_u64.pow(3);
         let old = SystemTime::now() - Duration::from_secs(30 * 86400);

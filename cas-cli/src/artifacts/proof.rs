@@ -236,6 +236,19 @@ pub(crate) fn same_artifact(a: &PublishedArtifact, b: &PublishedArtifact) -> boo
 }
 
 pub(crate) fn validate(artifact: &PublishedArtifact, task_id: &str) -> anyhow::Result<()> {
+    validate_reference(artifact, task_id)?;
+    anyhow::ensure!(
+        artifact.status == "committed"
+            && artifact
+                .cloud_artifact_id
+                .as_deref()
+                .is_some_and(|id| !id.is_empty()),
+        "artifact is not committed to Cloud; publish it while logged in before sharing proof"
+    );
+    Ok(())
+}
+
+pub(crate) fn validate_reference(artifact: &PublishedArtifact, task_id: &str) -> anyhow::Result<()> {
     super::require_available(artifact)?;
     ArtifactRef {
         artifact_id: artifact.id.clone(),
@@ -263,14 +276,6 @@ pub(crate) fn validate(artifact: &PublishedArtifact, task_id: &str) -> anyhow::R
     anyhow::ensure!(
         artifact.task_id == task_id,
         "artifact belongs to another task"
-    );
-    anyhow::ensure!(
-        artifact.status == "committed"
-            && artifact
-                .cloud_artifact_id
-                .as_deref()
-                .is_some_and(|id| !id.is_empty()),
-        "artifact is not committed to Cloud; publish it while logged in before sharing proof"
     );
     Ok(())
 }

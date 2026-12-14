@@ -47,6 +47,11 @@ pub fn host_cas_dir() -> PathBuf {
     home.join(".cas")
 }
 
+/// `~/.cas/scratch` — the disk-backed home for disposable roots.
+pub fn scratch_root_base() -> PathBuf {
+    host_cas_dir().join("scratch")
+}
+
 /// The on-disk state of one path registered in the host known-repos registry.
 ///
 /// A live directory without `.cas/` is not a missing root: it is a path that
@@ -276,7 +281,7 @@ pub fn registry_skip(repo_path: &Path) -> Option<RegistrySkip> {
             return Some(RegistrySkip::Artifacts(base));
         }
     }
-    if let Some(base) = matching_base(&candidates, &crate::temp_hygiene::scratch_root_base()) {
+    if let Some(base) = matching_base(&candidates, &scratch_root_base()) {
         return Some(RegistrySkip::Scratch(base));
     }
     if let Some(skip) = temp_root(&candidates) {
@@ -533,7 +538,7 @@ pub fn register_repo_strict(repo_path: &Path) -> anyhow::Result<Registration> {
 
 pub(crate) fn host_scratch_roots(registered: &[cas_store::KnownRepo]) -> Vec<PathBuf> {
     let home = dirs::home_dir();
-    let mut roots = vec![crate::temp_hygiene::scratch_root_base()];
+    let mut roots = vec![scratch_root_base()];
     let stores =
         std::iter::once(host_cas_dir()).chain(registered.iter().map(|repo| repo.path.join(".cas")));
     for store in stores {
@@ -684,8 +689,7 @@ pub(crate) fn host_registry_open_pids() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_env_guard::AmbientEnvRestore;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::{AmbientEnvRestore, TestEnvGuard};
 
     fn registration_fixture() -> tempfile::TempDir {
         let repo = tempfile::tempdir().unwrap();

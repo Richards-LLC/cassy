@@ -386,6 +386,7 @@
         "actor_id",
         "after_context",
         "ai_only",
+        "as_of",
         "before_context",
         "case_insensitive",
         "content",

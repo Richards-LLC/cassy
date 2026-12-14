@@ -1,6 +1,7 @@
 //! One visibility view for live memory search and context.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use cas_store::{MemoryRecallScope, RecalledMemory, SqliteStore, Store};
 use cas_types::{Entry, Scope};
@@ -10,6 +11,8 @@ use crate::cloud::CloudConfig;
 use crate::error::MemError;
 
 pub(crate) struct MemoryRecall {
+    cas_root: PathBuf,
+    project: OnceLock<String>,
     sqlite: Option<SqliteStore>,
     scope: MemoryRecallScope,
     protected_personal: bool,
@@ -21,30 +24,41 @@ pub(crate) struct MemoryRecall {
 impl MemoryRecall {
     pub(crate) fn open(cas_root: &Path, as_of: Option<DateTime<Utc>>) -> Result<Self, MemError> {
         let config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root).ok();
-        let scope = MemoryRecallScope {
-            project: crate::cloud::resolve_canonical_id(cas_root).unwrap_or_default(),
-            team: config.as_ref().and_then(CloudConfig::active_team_id),
-            auth_fingerprint: config
-                .as_ref()
-                .and_then(CloudConfig::memory_auth_fingerprint),
-        };
         let sqlite = cas_root
             .join("cas.db")
             .is_file()
             .then(|| SqliteStore::open(cas_root))
             .transpose()?;
-        let (protected_personal, protected_team) = match &sqlite {
-            Some(store) => store.protected_memory_domains(&scope)?,
-            None => (false, false),
-        };
-        Ok(Self {
+        let mut recall = Self {
+            cas_root: cas_root.to_path_buf(),
+            project: OnceLock::new(),
             sqlite,
-            scope,
-            protected_personal,
-            protected_team,
+            scope: MemoryRecallScope {
+                team: config.as_ref().and_then(CloudConfig::active_team_id),
+                auth_fingerprint: config
+                    .as_ref()
+                    .and_then(CloudConfig::memory_auth_fingerprint),
+                ..Default::default()
+            },
+            protected_personal: false,
+            protected_team: false,
             at: as_of.unwrap_or_else(Utc::now),
             historical: as_of.is_some(),
-        })
+        };
+        if let Some(store) = &recall.sqlite
+            && store.has_memory_sync_scopes()?
+        {
+            recall.scope.project = recall.project_id().to_owned();
+            (recall.protected_personal, recall.protected_team) =
+                store.protected_memory_domains(&recall.scope)?;
+        }
+        Ok(recall)
+    }
+
+    // Unscoped legacy lookups need no Git origin probe.
+    fn project_id(&self) -> &str {
+        self.project
+            .get_or_init(|| crate::cloud::resolve_canonical_id(&self.cas_root).unwrap_or_default())
     }
 
     pub(crate) fn legacy_eligible(&self, entry: &Entry) -> bool {
@@ -59,7 +73,7 @@ impl MemoryRecall {
             }
             && (entry.scope == Scope::Global
                 || entry.origin_project.as_ref().is_none_or(|origin| {
-                    crate::cloud::project_ids_match(origin, &self.scope.project)
+                    crate::cloud::project_ids_match(origin, self.project_id())
                 }))
     }
 

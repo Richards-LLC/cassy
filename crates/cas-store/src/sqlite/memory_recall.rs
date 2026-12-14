@@ -87,18 +87,26 @@ const EFFECTIVE: &str = "
 ";
 
 impl SqliteStore {
-    /// Have these local legacy visibility domains ever been put under versioning?
-    /// Revocation and an account change must not restore their legacy projections.
-    pub fn protected_memory_domains(&self, scope: &MemoryRecallScope) -> Result<(bool, bool)> {
+    /// A legacy database may have no scope registry or an empty one.
+    pub fn has_memory_sync_scopes(&self) -> Result<bool> {
         let conn = lock_connection(&self.conn)?;
-        let has_scopes = conn.query_row(
+        let has_registry = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'memory_sync_scopes')",
             [],
             |row| row.get::<_, bool>(0),
         )?;
-        if !has_scopes {
-            return Ok((false, false));
-        }
+        Ok(has_registry
+            && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_sync_scopes)",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?)
+    }
+
+    /// Have these local legacy visibility domains ever been put under versioning?
+    /// Revocation and an account change must not restore their legacy projections.
+    pub fn protected_memory_domains(&self, scope: &MemoryRecallScope) -> Result<(bool, bool)> {
+        let conn = lock_connection(&self.conn)?;
         Ok(conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM memory_sync_scopes
                             WHERE project_canonical_id = ?1 AND team_id = ''),

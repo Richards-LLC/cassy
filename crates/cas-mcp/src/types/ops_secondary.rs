@@ -8,7 +8,7 @@ pub struct SearchContextRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::search_action_schema",
-        description = "BM25. 'history' (search indexed git commits by text/path/time). impact_report=skill_impact."
+        description = "BM25 and Git history. impact_report=skill_impact."
     )]
     pub action: String,
 
@@ -16,7 +16,7 @@ pub struct SearchContextRequest {
     #[serde(default)]
     pub query: Option<String>,
 
-    /// Explicit RFC3339 time for historical memory search.
+    /// RFC3339 time for historical memory recall.
     #[serde(default)]
     pub as_of: Option<String>,
 
@@ -36,9 +36,7 @@ pub struct SearchContextRequest {
 
     /// Explicit retrieval outcome. `ignored` means observed non-use;
     /// `unresolved` means no use/non-use evidence was available.
-    #[schemars(
-        description = "used|helpful|ignored (observed non-use)|corrected|harmful|unresolved (no evidence)"
-    )]
+    #[schemars(description = "used|helpful|ignored (non-use)|corrected|harmful|unresolved")]
     #[serde(default)]
     pub outcome: Option<String>,
 
@@ -194,8 +192,7 @@ pub struct SearchContextRequest {
     #[serde(default)]
     pub until: Option<String>,
 
-    /// Include merge commits in history results
-    #[schemars(description = "Default false.")]
+    // Include merge commits in history results
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub include_merges: Option<bool>,
 

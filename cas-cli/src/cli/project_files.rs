@@ -17,9 +17,37 @@ use sha2::Digest;
 use crate::builtins::{
     self, BUILTIN_GITIGNORE_BEGIN as IGNORE_BEGIN, BUILTIN_GITIGNORE_END as IGNORE_END,
 };
-pub(crate) use crate::builtins::{authoring, ignored_paths};
+pub(crate) use crate::builtins::authoring;
 
 mod git_lock;
+
+/// Skill directory names of the project's database-backed skills.
+fn database_skill_dirs(root: &Path) -> Vec<String> {
+    let cas_dir = root.join(".cas");
+    if !cas_dir.join("cas.db").is_file() {
+        return Vec::new();
+    }
+    let skills = crate::store::open_skill_store(&cas_dir)
+        .ok()
+        .and_then(|store| store.list(None).ok())
+        .unwrap_or_default();
+    skills
+        .iter()
+        .map(|skill| crate::sync::skills::skill_dir_name(&skill.name))
+        .collect()
+}
+
+pub(crate) fn ignored_paths(root: &Path, harnesses: &[SupervisorCli]) -> Vec<String> {
+    builtins::ignored_paths_with_skill_dirs(root, harnesses, database_skill_dirs(root))
+}
+
+/// Refresh the builtin ignore block, including database-backed skill paths.
+pub(crate) fn ensure_builtin_gitignore(
+    root: &Path,
+    harnesses: &[SupervisorCli],
+) -> std::io::Result<builtins::BuiltinGitignoreReport> {
+    builtins::ensure_builtin_gitignore_with_skill_dirs(root, harnesses, database_skill_dirs(root))
+}
 
 const TRACKED: &[&str] = &[
     ".gitignore",
@@ -606,7 +634,7 @@ impl Reconcile {
                 .push("index changed during update; rerun cas update".into());
             return Ok(self.report);
         }
-        if self.allows(".gitignore") { builtins::ensure_builtin_gitignore(root, harnesses)?; }
+        if self.allows(".gitignore") { ensure_builtin_gitignore(root, harnesses)?; }
         let mut writes = prior_writes(root);
         for path in TRACKED.iter().filter(|path| self.allows(path)) {
             if let Ok(bytes) = std::fs::read(root.join(path)) {
@@ -1027,4 +1055,233 @@ pub(crate) fn drift(root: &Path, harnesses: &[SupervisorCli]) -> Result<usize> {
         }
     }
     Ok(count)
+}
+
+/// Builtins tests that need the store, sync or hook layers above `builtins`.
+#[cfg(test)]
+mod builtins_integration_tests {
+    use super::*;
+    use crate::builtins::*;
+
+    #[test]
+    fn builtin_gitignore_block_preserves_user_entries_and_is_idempotent() {
+        let temp = tempfile::tempdir().unwrap();
+        let gitignore = temp.path().join(".gitignore");
+        let user_entries = "# Keep this project rule\n/.claude/settings.json\n";
+        std::fs::write(&gitignore, user_entries).unwrap();
+
+        let first = ensure_builtin_gitignore(temp.path(), &[SupervisorCli::Claude]).unwrap();
+        assert!(first.updated);
+        assert!(!first.authoring_repo_skipped);
+        let content = std::fs::read_to_string(&gitignore).unwrap();
+        assert!(content.starts_with(user_entries));
+        assert!(content.contains(BUILTIN_GITIGNORE_BEGIN));
+        assert!(content.contains("/.claude/agents/task-verifier.md"));
+        assert!(content.contains("/.claude/skills/cas-worker/SKILL.md"));
+        assert!(content.contains(BUILTIN_GITIGNORE_END));
+        assert_eq!(content.matches(BUILTIN_GITIGNORE_BEGIN).count(), 1);
+        assert_eq!(content.matches(BUILTIN_GITIGNORE_END).count(), 1);
+
+        let second = ensure_builtin_gitignore(temp.path(), &[SupervisorCli::Claude]).unwrap();
+        assert!(!second.updated);
+        assert_eq!(content, std::fs::read_to_string(&gitignore).unwrap());
+    }
+
+    #[test]
+    fn builtin_gitignore_block_replaces_only_its_owned_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let gitignore = temp.path().join(".gitignore");
+        let old_block = format!(
+            "project-rule\n{BUILTIN_GITIGNORE_BEGIN}\n/stale-rendered-file\n{BUILTIN_GITIGNORE_END}\nother-rule\n"
+        );
+        std::fs::write(&gitignore, old_block).unwrap();
+
+        ensure_builtin_gitignore(temp.path(), &[SupervisorCli::Codex]).unwrap();
+        let content = std::fs::read_to_string(&gitignore).unwrap();
+        assert!(content.starts_with("project-rule\n"));
+        assert!(content.ends_with("other-rule\n"));
+        assert!(!content.contains("/stale-rendered-file"));
+        assert!(content.contains("/.codex/skills/cas-worker/SKILL.md"));
+        assert!(["/.codex/config.toml.cas-lock", "/.codex/hooks.toml.cas-lock"].iter().all(|path| builtin_gitignore_entries(&[SupervisorCli::Codex]).iter().any(|entry| entry == path)));
+        assert!(content.contains("/.codex/agents/task-verifier.toml"));
+        assert!(
+            !content.lines().any(|line| line.starts_with("/.codex/agents/") && line.ends_with(".md")),
+            "Codex installs its native TOML role, never inert .md agents"
+        );
+        assert!(!content.contains("/.claude/agents/task-verifier.md"));
+    }
+
+    #[test]
+    fn builtin_gitignore_skips_the_authoring_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(temp.path().join("cas-cli/src")).unwrap();
+        std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::write(temp.path().join("cas-cli/src/builtins.rs"), "// source\n").unwrap();
+        let gitignore = temp.path().join(".gitignore");
+        std::fs::write(&gitignore, "source-fixture\n").unwrap();
+
+        let report = ensure_builtin_gitignore(temp.path(), &[SupervisorCli::Claude]).unwrap();
+        assert!(report.authoring_repo_skipped);
+        assert!(!report.updated);
+        assert!(report.tracked_paths.is_empty());
+        assert_eq!(std::fs::read_to_string(gitignore).unwrap(), "source-fixture\n");
+    }
+
+    #[test]
+    fn builtin_gitignore_reports_paths_already_tracked_by_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let tracked = temp.path().join(".claude/agents/task-verifier.md");
+        std::fs::create_dir_all(tracked.parent().unwrap()).unwrap();
+        std::fs::write(&tracked, "locally tracked fixture\n").unwrap();
+
+        assert!(
+            Command::new("git")
+                .args(["-C"])
+                .arg(temp.path())
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            Command::new("git")
+                .args(["-C"])
+                .arg(temp.path())
+                .args(["add", ".claude/agents/task-verifier.md"])
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let report = ensure_builtin_gitignore(temp.path(), &[SupervisorCli::Claude]).unwrap();
+        assert!(report.updated);
+        assert_eq!(
+            report.tracked_paths,
+            vec!["/.claude/agents/task-verifier.md".to_string()]
+        );
+    }
+
+    /// The checklist is a separate skill invocable via /cas-supervisor-checklist.
+    /// Bundling it into supervisor_guidance() would push the SessionStart
+    /// payload over the ~10KB harness cap (cas-ecd5, 2026-06-01).
+
+    /// SessionStart additionalContext gets truncated by the Claude Code harness
+    /// once the payload exceeds its ~10KB threshold (measured empirically by
+    /// cas-ecd5, 2026-06-01). The hard ceiling is 8192 bytes (~2KB headroom for
+    /// SessionStart banners: codemap freshness, agent identity, WIP banner). We
+    /// assert a slightly tighter 8000-byte soft cap (cas-b342) so a routine
+    /// punctuation/wording edit can't silently detonate the 8192 ceiling in CI —
+    /// ~192 bytes of guaranteed slack. Over the soft cap: move content into
+    /// cas-supervisor/references/ rather than inlining it in cas-supervisor.md.
+    /// See memory `project_session_start_truncation.md`.
+    #[test]
+    fn test_supervisor_guidance_under_8kb() {
+        let guide = supervisor_guidance();
+        let headroom = SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES.saturating_sub(guide.len());
+        assert!(
+            guide.len() < SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES,
+            "supervisor_guidance is {} bytes — over the {SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES}B SessionStart ceiling. \
+             Move content into cas-supervisor/references/ instead of \
+             inlining it in cas-supervisor.md.",
+            guide.len()
+        );
+        assert!(
+            guide.len() <= SUPERVISOR_GUIDANCE_SOFT_CAP_BYTES,
+            "supervisor_guidance is {} bytes — over the {SUPERVISOR_GUIDANCE_SOFT_CAP_BYTES}B soft cap (only \
+             {}B from the {SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES}B hard ceiling). Trim body prose or move it \
+             into cas-supervisor/references/ to keep CI headroom.",
+            guide.len(),
+            SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES - guide.len()
+        );
+        assert!(
+            headroom >= crate::hooks::handlers::session_budget::SESSION_START_MIN_HEADROOM_BYTES,
+            "supervisor_guidance is {} bytes — only {headroom}B remains below the \
+             {SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES}B hard ceiling; keep at least {}B of \
+             SessionStart headroom by moving detail into cas-supervisor/references/",
+            guide.len(),
+            crate::hooks::handlers::session_budget::SESSION_START_MIN_HEADROOM_BYTES
+        );
+    }
+
+    /// cas-8ad7d: bound what the guidance *leaves behind*, not only its own size.
+    ///
+    /// `test_supervisor_guidance_under_8kb` above bounds this text as a
+    /// component. Nothing bounded the remainder of the 9KB SessionStart budget,
+    /// so in cas-caaf the protected content grew until the assembler compacted a
+    /// real evidence section — the GitHub issue titles — and the only signal was
+    /// a test that failed on one machine and passed in CI.
+    #[test]
+    fn supervisor_guidance_leaves_room_for_the_rest_of_the_session_start_payload() {
+        use crate::hooks::handlers::session_budget::{
+            SESSION_START_BUDGET_BYTES, SESSION_START_GUIDANCE_REMAINDER_FLOOR_BYTES,
+        };
+
+        let guidance = supervisor_guidance();
+        let remainder = SESSION_START_BUDGET_BYTES.saturating_sub(guidance.len());
+        assert!(
+            remainder >= SESSION_START_GUIDANCE_REMAINDER_FLOOR_BYTES,
+            "supervisor_guidance is {} bytes, leaving only {remainder}B of the \
+             {SESSION_START_BUDGET_BYTES}B SessionStart budget for everything else — under the \
+             {SESSION_START_GUIDANCE_REMAINDER_FLOOR_BYTES}B floor.\n\
+             The remainder pays for the protected Cassy context header and agent coordination \
+             line first, so the next thing to be compacted is the Static tier: Available Skills, \
+             Connected MCP Tools, then the Codex worker note — and after those the Context tier, \
+             which is where the GitHub issue triage titles and Ready Tasks live.\n\
+             Move detail into cas-supervisor/references/ rather than growing this body.",
+            guidance.len()
+        );
+    }
+
+    /// The matrix cas-8ad7d asks for: the same bound with the Codex worker note
+    /// present, which is appended to this guidance whenever a supervisor is
+    /// coordinating Codex workers. The note is degradable since cas-caaf, so it
+    /// must not push an evidence section out — but it still competes, and this
+    /// states the total the budget has to absorb.
+    #[test]
+    fn the_codex_worker_matrix_still_fits_the_session_start_budget() {
+        use crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES;
+        use cas_core::hooks::context::coordination::CODEX_WORKER_COORDINATION_NOTE;
+
+        let guidance = supervisor_guidance();
+        for (label, extra) in [
+            ("CAS_FACTORY_WORKER_CLI unset", ""),
+            (
+                "CAS_FACTORY_WORKER_CLI=codex",
+                CODEX_WORKER_COORDINATION_NOTE,
+            ),
+        ] {
+            let total = guidance.len() + extra.len();
+            assert!(
+                total < SESSION_START_BUDGET_BYTES,
+                "{label}: guidance plus role-note is {total}B, at or over the whole \
+                 {SESSION_START_BUDGET_BYTES}B budget — every other section would be dropped"
+            );
+            let remainder = SESSION_START_BUDGET_BYTES - total;
+            assert!(
+                remainder >= 1_400,
+                "{label}: only {remainder}B left of the {SESSION_START_BUDGET_BYTES}B budget \
+                 after guidance ({}B) and role note ({}B). The protected context header and \
+                 agent coordination line alone need about 1.1KB, so the evidence sections would \
+                 compact. Trim cas-supervisor.md or shorten the note.",
+                guidance.len(),
+                extra.len()
+            );
+        }
+    }
+
+    /// The SessionStart half of builtins'
+    /// `unknown_reference_content_is_preserved_and_recorded_for_the_session_banner`,
+    /// which asserts `skipped_owned_references` returns this map.
+    #[test]
+    fn unknown_reference_session_banner_names_the_skipped_path() {
+        const PATH: &str = "skills/cas-test/references/customized.md";
+        let skipped = BTreeMap::from([("claude".to_string(), vec![PATH.to_string()])]);
+        let banner =
+            crate::hooks::handlers::session_hygiene::render_stale_reference_banner(&skipped);
+        assert!(
+            banner.full.contains(PATH) && banner.full.contains("cas update --sync"),
+            "the banner must name the skipped path and the acceptance remediation: {}",
+            banner.full
+        );
+    }
 }

@@ -583,7 +583,7 @@ async fn protected_recall_gates_revision_history_and_purges_revoked_text() {
                 change_reason: None,
                 source_ids: Vec::new(),
                 data: serde_json::from_value(serde_json::json!({
-                    "content": format!("recallquasar {marker}")
+                    "content": format!("---\nmodule: cas-cli\n---\nrecallquasar {marker}")
                 }))
                 .unwrap(),
             },
@@ -671,8 +671,25 @@ async fn protected_recall_gates_revision_history_and_purges_revoked_text() {
         current.contains("applicable") && current.contains("Found 1 results"),
         "{current}"
     );
+    for (query, matches) in [
+        ("module:cas-cli recallquasar", true),
+        ("module:cas-cli", true),
+        ("module:cas-search recallquasar", false),
+        ("module:cas-cli absentword", false),
+        ("module:cas-cli module:cas-search recallquasar", false),
+    ] {
+        let result = read(serde_json::json!({
+            "action": "search", "query": query, "doc_type": "entry", "limit": 1
+        }))
+        .await;
+        if matches {
+            assert!(result.contains("applicable"), "{result}");
+        } else {
+            assert_eq!(result, "No results found", "{query}");
+        }
+    }
     let mut historical = current_request.clone();
-    historical["query"] = serde_json::json!("historicalonly");
+    historical["query"] = serde_json::json!("module:cas-cli historicalonly");
     historical["as_of"] = serde_json::json!(past.to_rfc3339());
     assert!(read(historical.clone()).await.contains("historicalonly"));
 

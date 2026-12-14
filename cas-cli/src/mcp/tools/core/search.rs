@@ -1,3 +1,5 @@
+use crate::hybrid_search::filter_grammar::parse_filter_query;
+use crate::hybrid_search::frontmatter::extract_frontmatter_fields;
 use crate::mcp::tools::core::imports::*;
 use crate::mcp::tools::service::mutation_receipt;
 use chrono::Utc;
@@ -246,8 +248,17 @@ impl CasCore {
         };
 
         let accepted = if opts.doc_types.is_empty() || opts.doc_types.contains(&DocType::Entry) {
+            let parsed = parse_filter_query(&req.query);
+            let has_filters = !parsed.filters.is_empty();
+            let text =
+                (!parsed.residual.is_empty() || !has_filters).then_some(parsed.residual.as_str());
             recall
-                .accepted(Some(&req.query), req.limit, &entry_matches)
+                .accepted(text, req.limit, |entry| {
+                    entry_matches(entry)
+                        && (!has_filters
+                            || extract_frontmatter_fields(&entry.content)
+                                .matches_filters(&parsed.filters))
+                })
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
         } else {
             Vec::new()

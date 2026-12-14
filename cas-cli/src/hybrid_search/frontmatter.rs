@@ -30,6 +30,22 @@ pub struct FrontmatterFields {
 }
 
 impl FrontmatterFields {
+    /// Match the exact terms indexed for structured memory filters.
+    pub(crate) fn matches_filters(&self, filters: &[(String, String)]) -> bool {
+        filters.iter().all(|(field, expected)| {
+            let actual = match field.as_str() {
+                "track" => &self.track,
+                "module" => &self.module,
+                "problem_type" => &self.problem_type,
+                "severity" => &self.severity,
+                "root_cause" => &self.root_cause,
+                "date" => &self.date,
+                _ => return false,
+            };
+            actual.as_deref() == Some(expected.as_str())
+        })
+    }
+
     /// True when no structured field was parsed. Used to short-circuit
     /// indexing for legacy memories.
     pub fn is_empty(&self) -> bool {

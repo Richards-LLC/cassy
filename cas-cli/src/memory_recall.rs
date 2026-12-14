@@ -96,6 +96,22 @@ impl MemoryRecall {
         &self,
         store: Option<&dyn Store>,
     ) -> Result<Vec<Entry>, MemError> {
+        self.current_entries_from(|| store.map_or_else(|| Ok(Vec::new()), |store| store.list()))
+    }
+
+    pub(crate) fn current_pins(&self, store: Option<&dyn Store>) -> Result<Vec<Entry>, MemError> {
+        let mut entries = self.current_entries_from(|| {
+            store.map_or_else(|| Ok(Vec::new()), |store| store.list_pinned())
+        })?;
+        // An accepted unpin also shadows a pinned legacy row with the same ID.
+        entries.retain(Entry::is_pinned);
+        Ok(entries)
+    }
+
+    fn current_entries_from(
+        &self,
+        load_legacy: impl FnOnce() -> cas_store::Result<Vec<Entry>>,
+    ) -> Result<Vec<Entry>, MemError> {
         let mut entries = self
             .accepted(None, usize::MAX, |_| true)?
             .into_iter()
@@ -105,13 +121,11 @@ impl MemoryRecall {
             .iter()
             .map(|entry| entry.id.clone())
             .collect::<std::collections::HashSet<_>>();
-        if let Some(store) = store {
-            entries.extend(
-                store.list()?.into_iter().filter(|entry| {
-                    self.legacy_eligible(entry) && !accepted_ids.contains(&entry.id)
-                }),
-            );
-        }
+        entries.extend(
+            load_legacy()?
+                .into_iter()
+                .filter(|entry| self.legacy_eligible(entry) && !accepted_ids.contains(&entry.id)),
+        );
         Ok(entries)
     }
 }

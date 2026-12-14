@@ -651,7 +651,7 @@ pub fn build_context_ai(
 /// Build context optimized for plan mode
 pub fn build_plan_context(
     input: &HookInput,
-    limit: usize,
+    _limit: usize,
     cas_root: &Path,
 ) -> Result<String, MemError> {
     // Open stores
@@ -688,9 +688,13 @@ pub fn build_plan_context(
     // Same session facts the SessionStart path uses (cas-3b80).
     let session = crate::hooks::handlers::session_query::session_query_context(cas_root, input);
 
+    let pinned_entries = crate::memory_recall::MemoryRecall::open(cas_root, None)
+        .and_then(|recall| recall.current_pins(project_store.as_deref()))
+        .unwrap_or_default();
+
     let stores = ContextStores {
         global_store: None, // Global store removed
-        project_store: project_store.as_ref().map(|s| s.as_ref()),
+        project_store: None,
         global_rule_store: None, // Global store removed
         project_rule_store: project_rule_store.as_ref().map(|s| s.as_ref()),
         task_store: task_store.as_ref().map(|s| s.as_ref()),
@@ -710,7 +714,7 @@ pub fn build_plan_context(
         input,
         &stores,
         &config,
-        limit,
+        &pinned_entries,
         crate::harness_policy::own_tool_prefix(),
     )
     .map_err(|e| MemError::Other(e.to_string()))?;

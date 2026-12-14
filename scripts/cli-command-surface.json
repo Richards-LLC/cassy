@@ -705,6 +705,24 @@
     "init": {},
     "integrate": {
       "subcommands": {
+        "agent-browser": {
+          "subcommands": {
+            "init": {},
+            "run": {
+              "subcommands": {
+                "click": {
+                  "args": true
+                },
+                "close": {},
+                "open": {
+                  "args": true
+                },
+                "snapshot": {}
+              }
+            },
+            "verify": {}
+          }
+        },
         "doctor": {},
         "github": {
           "subcommands": {
@@ -944,7 +962,8 @@
     "theme": {
       "subcommands": {
         "read": {},
-        "revert": {}
+        "revert": {},
+        "save-history": {}
       }
     },
     "timings": {},

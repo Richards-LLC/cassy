@@ -30,7 +30,8 @@ export interface SolvedTheme {
   scene?: string;
 }
 export type Choice = { colourway: Colourway } | { custom: SolvedTheme };
-export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string }
+export type LibrarySave = { status: "pending" } | { status: "saved"; name: string } | { status: "refused"; message: string };
+export interface AppliedTheme { id: string; choice: Choice; author: Author; intent: Intent; set_at: string; library_id?: string; library_save?: LibrarySave }
 export interface ThemeState {
   revision: number;
   set_at: string | null;
@@ -64,7 +65,7 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
   const { name, radius, shadow, motion } = value as { name: unknown; radius: Record<string, unknown>; shadow: unknown; motion: Record<string, unknown> };
   const light = parseRoles(value.light), dark = parseRoles(value.dark);
   const radii = [radius.container, radius.control, radius.tag];
-  if (typeof value.solver !== "number" || typeof name !== "string" || name.length < 1 || name.length > 40 || /[\u0000-\u001f]/.test(name)) return undefined;
+  if (typeof value.solver !== "number" || typeof name !== "string" || !name || [...name].length > 40 || /\p{Cc}/u.test(name)) return undefined;
   if (!light || !dark || !isKey(OVERLAYS, shadow) || !isKey(PACES, motion.pace) || !isKey(EASINGS, motion.easing) || !Array.isArray(motion.effects)) return undefined;
   if (!radii.every(px => allowedProperty("--radius-tag", `${px}px`) && Number.isInteger(px))) return undefined;
   const { css, background, surface, parts, scene } = value;
@@ -88,11 +89,23 @@ function parseSolved(value: unknown): SolvedTheme | undefined {
 
 function parseApplied(value: unknown): AppliedTheme | undefined {
   if (!isRecord(value) || !isRecord(value.choice) || !isRecord(value.author)) return undefined;
-  const { id, choice, author, intent, set_at } = value;
+  const { id, choice, author, intent, set_at, library_id } = value;
   const parsed: Choice | undefined = isColourway(choice.colourway) ? { colourway: choice.colourway } : parseSolvedChoice(choice.custom);
   if (typeof id !== "string" || !parsed || typeof author.name !== "string" || typeof author.role !== "string") return undefined;
   if (!INTENTS.includes(intent as Intent) || !isTime(set_at)) return undefined;
-  return { id, choice: parsed, author: { name: author.name, role: author.role }, intent: intent as Intent, set_at };
+  const library_save = parseLibrarySave(value.library_save);
+  return {
+    id, choice: parsed, author: { name: author.name, role: author.role }, intent: intent as Intent, set_at,
+    ...(typeof library_id === "string" && { library_id }), ...(library_save && { library_save }),
+  };
+}
+
+function parseLibrarySave(value: unknown): LibrarySave | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.status === "pending") return { status: "pending" };
+  if (value.status === "saved" && typeof value.name === "string") return { status: "saved", name: value.name };
+  if (value.status === "refused" && typeof value.message === "string") return { status: "refused", message: value.message };
+  return undefined;
 }
 
 function parseSolvedChoice(custom: unknown): Choice | undefined {
@@ -167,7 +180,11 @@ export interface ThemeHost {
 
 export type LibraryRequest =
   | { action: "preview"; name: string; scheme: "light" | "dark"; viewport: "phone" | "desktop" }
-  | { action: "apply"; name: string; preview_id: string };
+  | { action: "apply"; name: string; preview_id: string }
+  | LibraryEdit;
+export type LibraryEdit =
+  | { action: "rename"; name: string; new_name: string }
+  | { action: "delete"; name: string };
 export interface LibraryEntry {
   name: string;
   description: string;
@@ -317,7 +334,11 @@ export class ThemeController {
   }
 
   async library(signal: AbortSignal): Promise<LibraryCatalog> {
-    for (const hub of this.host.hubs()) {
+    const hubs = this.host.hubs();
+    const current = this.leader()?.hub;
+    // The hub that owns the displayed look can update its applied name too.
+    const ordered = current && hubs.includes(current) ? [current, ...hubs.filter(hub => hub !== current)] : hubs;
+    for (const hub of ordered) {
       try {
         const value = await this.host.library(hub, signal);
         if (isRecord(value) && Array.isArray(value.themes)) return { hub, themes: value.themes.map(libraryEntry) };
@@ -340,6 +361,15 @@ export class ThemeController {
     const next = parseThemeState(await this.host.libraryChoice(hub, { action: "apply", name, preview_id }));
     if (!next) throw new Error("Invalid theme state");
     this.ingest(hub, next);
+  }
+
+  async editLibrary(hub: string, request: LibraryEdit): Promise<{ name?: string; warning?: string }> {
+    const value = await this.host.libraryChoice(hub, request);
+    if (!isRecord(value)) throw new Error("Invalid theme library update");
+    const name = request.action === "rename" && isRecord(value.theme) ? value.theme.name : undefined;
+    if (request.action === "delete" ? value.deleted !== true : typeof name !== "string") throw new Error("Invalid theme library update");
+    this.ingest(hub, parseThemeState(value.state));
+    return { name: typeof name === "string" ? name : undefined, warning: typeof value.warning === "string" ? value.warning : undefined };
   }
 
   private local(pending: Pending): void {

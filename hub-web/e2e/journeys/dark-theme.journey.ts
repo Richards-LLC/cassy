@@ -214,12 +214,20 @@ const logoTileStart = (page: Page) => page.getByTestId("conversation-list-headin
 const eventsOpen = (page: Page) => expect.poll(() => page.evaluate(() => (window as unknown as { __journeyEventStreamOpens: Record<string, number> }).__journeyEventStreamOpens["atlas.test"] ?? 0)).toBeGreaterThan(0);
 const openCommands = (page: Page) => page.getByRole("button", { name: "Appearance & commands" }).click();
 const appearanceSheet = (page: Page) => page.getByRole("dialog", { name: "Appearance" });
+const teamLibrary = (page: Page) => appearanceSheet(page).getByRole("region", { name: "Team theme library" });
+const teamCard = (page: Page, name: string) => teamLibrary(page).getByRole("button", { name, exact: true });
+async function deleteTeamTheme(page: Page, name: string): Promise<void> {
+  await teamCard(page, name).click();
+  await page.getByRole("dialog", { name: `Preview ${name}` }).getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("dialog", { name: `Delete ${name}` }).getByRole("button", { name: "Delete theme" }).click();
+}
 // Every transition on the element, as the distinct durations it computes.
 const durations = (page: Page, selector: string) => page.locator(selector).first().evaluate((element) => [...new Set(getComputedStyle(element).transitionDuration.split(",").map((part) => part.trim()))]);
 
 test("HUB-J10 browse and preview a team theme before applying it", journeyPart, async ({ page, journey }, info) => {
   const noBrowserFirst = { why: "no headless browser found", fix: "install Chromium or set CAS_THEME_BROWSER" };
-  const theme = new ThemeDouble("atlas", { entries: TEAM_THEMES, candidate: ROSE, noBrowserFirst });
+  const photoTheme = { ...ROSE, background: { id: "f46ca0905813b778", media_type: "image/png" } };
+  const theme = new ThemeDouble("atlas", { entries: TEAM_THEMES, candidate: photoTheme, noBrowserFirst });
   await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
   const sheet = appearanceSheet(page);
   const library = sheet.getByRole("region", { name: "Team theme library" });
@@ -266,18 +274,99 @@ test("HUB-J10 browse and preview a team theme before applying it", journeyPart, 
     await preview.getByRole("button", { name: "Apply theme" }).click();
     await expect(html(page)).toHaveAttribute("data-theme", "custom");
     await expect(rose).toBeFocused();
-    expect(theme.current?.choice).toEqual({ custom: ROSE });
+    expect(theme.current?.choice).toEqual({ custom: photoTheme });
     expect(theme.current?.author).toEqual({ name: "operator", role: "operator" });
+  });
+  const newName = "🌹".repeat(40);
+  const other = TEAM_THEMES[1]!.name;
+  const background = () => html(page).evaluate(node => (node as HTMLElement).style.getPropertyValue("--theme-background-image"));
+  const captureLibrary = async (when: "before" | "after") => {
+    for (const [layout, viewport] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]] as const) {
+      await page.setViewportSize(viewport);
+      await sheet.getByTestId("appearance-verdict").evaluate(element => element.scrollIntoView({ block: "start" }));
+      await page.screenshot({ path: info.outputPath(`team-theme-library-${layout}-dark-${when}.png`) });
+    }
+  };
+  await journey.stage("Rename the applied photo theme without disturbing its look", async () => {
+    await expect.poll(background).toContain("blob:");
+    const applied = theme.current!;
+    const appliedBackground = await background();
+    await captureLibrary("before");
+    const rose = gallery.getByRole("button", { name: ROSE.name, exact: true });
+    const occupied = gallery.getByRole("button", { name: other, exact: true });
+    await rose.click();
+    await page.getByRole("button", { name: "Rename", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: `Rename ${ROSE.name}` });
+    const name = rename.getByRole("textbox", { name: "New name" });
+    await expect(name).toBeFocused();
+    await name.fill(`${newName}🌹`);
+    await rename.getByRole("button", { name: "Save name" }).click();
+    await expect(rename.getByRole("alert")).toContainText("1 to 40 characters");
+    await name.fill(other);
+    await name.press("Enter");
+    await expect(rename.getByRole("alert")).toContainText("already uses that name");
+    await expect(name).toHaveValue(other);
+    await rename.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(rose).toBeVisible();
+    await expect(occupied).toBeVisible();
+    expect(theme.current).toEqual(applied);
+
+    await rose.click();
+    await page.getByRole("button", { name: "Rename", exact: true }).click();
+    await name.fill(newName);
+    await rename.getByRole("button", { name: "Save name" }).click();
+    const renamed = gallery.getByRole("button", { name: newName, exact: true });
+    await expect(renamed).toBeFocused();
+    await expect(renamed).toHaveAccessibleDescription(TEAM_THEMES[0]!.description);
+    await expect(renamed.locator('[data-role="canvas"]')).toHaveAttribute("data-chip", ROSE.dark.canvas.toUpperCase());
+    await expect(sheet.getByTestId("appearance-verdict")).toContainText(newName);
+    expect(theme.current).toEqual({ ...applied, choice: { custom: { ...photoTheme, name: newName } } });
+    expect(await background()).toBe(appliedBackground);
+  });
+  await journey.stage("Confirm deletion of a different saved theme", async () => {
+    const victim = gallery.getByRole("button", { name: other, exact: true });
+    await victim.click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: `Delete ${other}` });
+    await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await confirm.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(victim).toBeVisible();
+    await victim.click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await confirm.getByRole("button", { name: "Delete theme" }).click();
+    await expect(library.getByRole("status")).toContainText(`Deleted ${other}`);
+    await expect(gallery.getByRole("button")).toHaveCount(TEAM_THEMES.length - 1);
+    await expect(victim).toHaveCount(0);
+    await expect(sheet.getByTestId("appearance-verdict")).toContainText(newName);
+    await captureLibrary("after");
+  });
+  await journey.stage("Reload the saved library and applied photo theme", async () => {
+    await page.reload();
+    await expect(conversationRow(page)).toBeVisible();
+    await expect.poll(background).toContain("blob:");
+    await openCommands(page);
+    await commandPalette(page).locator('[data-palette-action="appearance"]').click();
+    await expect(sheet.getByTestId("appearance-verdict")).toContainText(newName);
+    await expect(gallery.getByRole("button")).toHaveCount(TEAM_THEMES.length - 1);
+    await expect(gallery.getByRole("button", { name: newName, exact: true })).toBeVisible();
+    await expect(gallery.getByRole("button", { name: other, exact: true })).toHaveCount(0);
   });
 });
 
 test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f)", journeyPart, async ({ page, journey, browser, baseURL }) => {
   if (await phoneLayout(page)) return;
-  const theme = new ThemeDouble("atlas");
+  const unrelated = TEAM_THEMES[1]!;
+  const theme = new ThemeDouble("atlas", { entries: [TEAM_THEMES[0]!, unrelated], candidate: ROSE });
   await journey.hub({ machines: [ATLAS], paired: ["atlas"], theme });
   const second = await browser.newContext({ baseURL, viewport: page.viewportSize() ?? undefined, colorScheme: "light" });
   try {
     const other = await second.newPage();
+    const openAppearance = async (tab: Page) => {
+      await openCommands(tab);
+      await commandPalette(tab).locator('[data-palette-action="appearance"]').click();
+    };
     await other.clock.install({ time: journeyNow() });
     await page.emulateMedia({ colorScheme: "light" });
     await journey.stage("Two windows open the same machine", async () => {
@@ -330,6 +419,52 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
       }
     });
 
+    await journey.stage("Appearance follows library saves and a deletion from the phone without changing the applied look", async () => {
+      let catalogReads = 0;
+      page.on("request", request => {
+        if (request.method() === "GET" && new URL(request.url()).pathname === "/v1/theme/library") catalogReads++;
+      });
+      await openAppearance(page);
+      const sheet = appearanceSheet(page);
+      const verdict = sheet.getByRole("status", { name: "Current theme" });
+      const unrelatedCard = teamCard(page, unrelated.name);
+      await expect(unrelatedCard).toBeVisible();
+      const initialReads = catalogReads;
+      const applied = theme.current!;
+      theme.changeLibrarySave({ status: "pending" });
+      await expect(verdict).toContainText("Team library save queued.");
+      await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
+      expect(catalogReads).toBe(initialReads);
+      const savedName = "Forest night (c54a2f31)";
+      const savedCard = teamCard(page, savedName);
+      theme.changeLibrarySave({ status: "saved", name: savedName });
+      await expect(verdict).toContainText(`Saved to the team library as ${savedName}.`);
+      await expect(savedCard).toBeVisible();
+
+      await other.setViewportSize({ width: 390, height: 844 });
+      await openAppearance(other);
+      const phoneSheet = appearanceSheet(other);
+      const phoneVerdict = phoneSheet.getByRole("status", { name: "Current theme" });
+      await expect(phoneVerdict).toContainText(`Saved to the team library as ${savedName}.`);
+      // Only the DELETE response can update the phone's state during this edit.
+      const stateRoute = "https://atlas.test/v1/theme";
+      await other.route(stateRoute, route => route.request().method() === "GET" ? route.abort() : route.fallback());
+      await deleteTeamTheme(other, savedName);
+      await expect(teamLibrary(other).getByRole("status")).toContainText(`Deleted ${savedName}`);
+      await expect(phoneVerdict).not.toContainText("Saved to the team library");
+      await other.unroute(stateRoute);
+
+      await expect(verdict).not.toContainText("Saved to the team library");
+      await expect(savedCard).toHaveCount(0);
+      await expect(unrelatedCard).toBeVisible();
+      await expect(teamCard(other, unrelated.name)).toBeVisible();
+      await expect(teamCard(other, savedName)).toHaveCount(0);
+      await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
+      expect(theme.current).toEqual(applied);
+      await phoneSheet.getByRole("button", { name: "Close appearance" }).click();
+      await sheet.getByRole("button", { name: "Close appearance" }).click();
+    });
+
     await journey.stage("Revert in one window repaints the other", async () => {
       await page.getByTestId("theme-chip").getByRole("button", { name: "Revert" }).click();
       for (const tab of [page, other]) {
@@ -339,6 +474,75 @@ test("HUB-J10 a theme set in one window repaints the other and reverts (cas-6a6f
         await expect(tab.getByTestId("theme-chip")).toContainText("you");
         await expect(tab.getByTestId("theme-chip")).not.toContainText(SUPERVISOR.name);
       }
+    });
+
+    await journey.stage("A directly applied theme disappears after the peer returns from another theme's rename", async () => {
+      await openAppearance(page);
+      await openAppearance(other);
+      await teamCard(other, ROSE.name).click();
+      await other.getByRole("dialog", { name: `Preview ${ROSE.name}` }).getByRole("button", { name: "Apply theme" }).click();
+      const peerVerdict = appearanceSheet(page).getByRole("status", { name: "Current theme" });
+      await expect(peerVerdict).toContainText(ROSE.name);
+      await expect(peerVerdict).not.toContainText("Saved to the team library");
+      await expect(teamCard(page, ROSE.name)).toBeVisible();
+      const applied = theme.current!;
+      expect(applied.library_id).toBeTruthy();
+      const background = await canvas(page);
+      await teamCard(page, unrelated.name).click();
+      const preview = page.getByRole("dialog", { name: `Preview ${unrelated.name}` });
+      await preview.getByRole("button", { name: "Rename" }).click();
+      const rename = page.getByRole("dialog", { name: `Rename ${unrelated.name}` });
+      const name = rename.getByRole("textbox", { name: "New name" });
+      const draft = `${unrelated.name} new`;
+      await name.fill(draft);
+      // The list's theme chip is replaced when the desktop ingests the revision.
+      const chip = await page.getByTestId("theme-chip").locator(".theme-chip-name").elementHandle();
+      await deleteTeamTheme(other, ROSE.name);
+      await chip.waitForElementState("hidden", { timeout: 5_000 });
+      await expect(name).toHaveValue(draft);
+      await rename.getByRole("button", { name: "Cancel" }).click();
+      await preview.getByRole("button", { name: "Back" }).click();
+
+      for (const tab of [page, other]) {
+        await expect(teamCard(tab, ROSE.name)).toHaveCount(0);
+        await expect(teamCard(tab, unrelated.name)).toBeVisible();
+        await expect(appearanceSheet(tab).getByRole("status", { name: "Current theme" })).toContainText(ROSE.name);
+        await expect.poll(() => canvas(tab)).toBe(background);
+      }
+      expect(theme.current).toEqual({ ...applied, library_id: undefined });
+    });
+
+    await journey.stage("Appearance keeps an operator's history choice applied when its library save is refused", async () => {
+      await appearanceSheet(page).getByRole("button", { name: "Close appearance" }).click();
+      await openAppearance(page);
+      const sheet = appearanceSheet(page);
+      await sheet.getByRole("button", { name: `Apply ${FOREST.name}` }).click();
+      await expect.poll(() => theme.current?.author.role).toBe("operator");
+      const message = "Cloud limits library theme specs to 64 KiB of JSON";
+      theme.changeLibrarySave({ status: "refused", message });
+      const verdict = sheet.getByRole("status", { name: "Current theme" });
+      await expect(verdict).toContainText(message);
+      await expect(verdict).toContainText(FOREST.name);
+      await expect.poll(() => canvas(page)).toBe(FOREST_CANVAS);
+    });
+
+    await journey.stage("The phone explains a failed history update after the library deletion", async () => {
+      const savedName = "Forest night (c54a2f31)";
+      theme.changeLibrarySave({ status: "saved", name: savedName });
+      const applied = theme.current!;
+      const phoneSheet = appearanceSheet(other);
+      const verdict = phoneSheet.getByRole("status", { name: "Current theme" });
+      await expect(verdict).toContainText(`Saved to the team library as ${savedName}.`);
+      const warning = "The team theme was deleted, but this machine could not update its theme history. theme state could not be saved";
+      theme.failNextDeleteHistory(warning);
+      await deleteTeamTheme(other, savedName);
+
+      await expect(teamLibrary(other).getByRole("status")).toHaveText(warning);
+      await expect(verdict).not.toContainText("Saved to the team library");
+      await expect(verdict).toContainText(FOREST.name);
+      await expect(teamCard(other, savedName)).toHaveCount(0);
+      await expect(teamCard(other, unrelated.name)).toBeVisible();
+      expect(theme.current).toEqual(applied);
     });
   } finally {
     await second.close();

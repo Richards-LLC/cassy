@@ -1005,8 +1005,12 @@ impl CasService {
                 "revert" => this.theme_revert(req).await,
                 "save" => this.theme_save(req).await,
                 "list" => this.theme_list().await,
+                "rename" | "delete" => this.theme_edit_library(req).await,
                 "apply_from_library" => this.theme_apply_from_library(req).await,
                 "celebrate" => this.theme_celebrate(req).await,
+                "save_show" | "list_shows" | "rename_show" | "delete_show" | "play_show" => {
+                    this.theme_saved_shows(req).await
+                }
                 _ => Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!("Unknown theme action: {action}. Valid: {}", cas_mcp::actions::THEME_ACTIONS.join(", ")),

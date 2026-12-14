@@ -1525,8 +1525,11 @@ fn merge_target_remediation(assignee: &str) -> String {
 /// earlier; this final target check covers stored worktree records too.
 fn reject_closed_epic_merge_target(
     task_store: &dyn cas_store::TaskStore,
+    cas_root: &Path,
+    repo: &Path,
     target_branch: &str,
 ) -> Result<(), McpError> {
+    use crate::mcp::tools::core::task::repo_context;
     let closed_epics = task_store
         .list(None)
         .map_err(|error| McpError {
@@ -1540,7 +1543,12 @@ fn reject_closed_epic_merge_target(
         .filter(|task| {
             task.task_type == cas_types::TaskType::Epic
                 && task.is_terminal()
-                && crate::mcp::tools::core::task::repo_context::effective_epic_branch(task) == Some(target_branch)
+                && (repo_context::effective_epic_branch(task) == Some(target_branch)
+                    || task.deliverables.work_target.as_ref().is_some_and(|target| {
+                        target.target_branch == target_branch
+                            && repo_context::repo_answers_to(repo, &target.repo_selector)
+                            && repo_context::effective_epic_branch_in_repo(cas_root, repo, task) == Some(target_branch)
+                    }))
         })
         .map(|task| task.id)
         .collect::<Vec<_>>();
@@ -5833,6 +5841,8 @@ impl CasCore {
         let mut merge_commit = {
             reject_closed_epic_merge_target(
                 self.open_task_store()?.as_ref(),
+                &cas_root,
+                &cwd,
                 &worktree.parent_branch,
             )?;
 

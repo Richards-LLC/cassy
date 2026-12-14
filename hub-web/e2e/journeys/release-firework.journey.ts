@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import rose from "../../fixtures/solved-rose.json" with { type: "json" };
 import type { SolvedTheme } from "../../src/theme";
-import { journeyStamp } from "./clock";
+import fireworks from "../../firework-show.json" with { type: "json" };
+import { journeyNow, journeyStamp } from "./clock";
 import { test, expect, holdPageClock, journeyPart } from "./journey";
 import { SUPERVISOR, ThemeDouble } from "./theme-double";
 import { ATLAS, STUDIO } from "./world";
@@ -204,4 +205,143 @@ test("HUB-J3 a supervisor's live show plays on the open page, and a hub's replay
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await send([row(4)]);
   expect(await shownCount(page)).toBe(2);
+});
+
+test("HUB-J3 pick a saved show on desktop and play the built-in show on a phone with Cloud unavailable", journeyPart, async ({ page, journey }, testInfo) => {
+  const theme = new ThemeDouble(ATLAS.id);
+  theme.agentSets(rose as SolvedTheme, SUPERVISOR);
+  const hub = await journey.hub({ machines: [ATLAS], paired: [ATLAS.id], theme });
+  await watchShows(page);
+  const builtin = { name: "release", description: "The built-in release celebration.", builtin: true };
+  const saved = { name: "Encore", description: "A heart in pink", builtin: false };
+  const played: unknown[] = [];
+  let cooldownHubTime: number | undefined;
+  const playProofTimes: number[] = [];
+  let library: "saved" | "offline" | "empty" = "saved";
+  await page.route("https://atlas.test/v1/theme/shows", async route => {
+    const request = route.request();
+    if (request.method() === "GET") {
+      await route.fulfill({ json: {
+        shows: library === "saved" ? [builtin, saved] : [builtin],
+        library_error: library === "offline" ? { code: "library_unavailable" } : undefined,
+      } });
+      return;
+    }
+    expect(request.method()).toBe("POST");
+    if (cooldownHubTime !== undefined) {
+      const serverTime = cooldownHubTime / 1000;
+      const claims = JSON.parse(Buffer.from(request.headers().dpop.split(".")[1], "base64url").toString("utf8"));
+      playProofTimes.push(claims.iat - serverTime);
+      // The real hub refuses a future DPoP timestamp and supplies its time.
+      if (claims.iat > serverTime) {
+        await route.fulfill({ status: 401, json: { error: "unauthorized", reason: "stale_proof", retryable: true, server_time: serverTime } });
+        return;
+      }
+      played.push(request.postDataJSON());
+      await route.fulfill({ status: 429, json: {
+        code: "show_rate_limited",
+        retry_at: new Date(cooldownHubTime + 10_000).toISOString(),
+        retry_after_ms: 10_000,
+      } });
+    } else {
+      played.push(request.postDataJSON());
+      await route.fulfill({ json: { seq: played.length } });
+    }
+  });
+
+  const connected = () => expect(page.getByTestId("pairing-dot")).toHaveClass(/\bconnected\b/);
+  const trigger = page.getByRole("button", { name: /^Fireworks/ });
+  const dialog = page.getByRole("dialog", { name: "Fireworks" });
+  const release = dialog.getByRole("button", { name: /release celebration/i });
+  const encore = dialog.getByRole("button", { name: /Encore A heart in pink/ });
+  const checkCooldown = async (skew: number, expectedProofTimes: number[]) => {
+    const playCount = played.length;
+    const close = dialog.getByRole("button", { name: "Close" });
+    await trigger.click();
+    await expect(release).toBeVisible();
+    cooldownHubTime = Math.floor(journeyNow() / 1000) * 1000;
+    playProofTimes.length = 0;
+    await page.clock.setSystemTime(cooldownHubTime + skew * 1000);
+    await release.click();
+    await expect(dialog).toBeHidden();
+    expect(playProofTimes).toEqual(expectedProofTimes);
+    await expect(trigger).toHaveText("10s");
+    await expect(trigger).toBeDisabled();
+    await trigger.press("Enter");
+    await expect(dialog).toBeHidden();
+    expect(played.slice(playCount)).toEqual([{ name: "release" }]);
+    await page.clock.fastForward(9_000);
+    await expect(trigger).toHaveText("1s");
+    await expect(trigger).toBeDisabled();
+    await page.clock.fastForward(1000);
+    await expect(trigger).toBeEnabled();
+    await trigger.click();
+    await expect(release).toBeVisible();
+    await close.click();
+    cooldownHubTime = undefined;
+    await page.clock.setSystemTime(journeyNow());
+    await page.clock.resume();
+  };
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "no-preference" });
+  await journey.open();
+  await connected();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "custom");
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await trigger.focus();
+  await trigger.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await expect(release).toBeVisible();
+  await expect(encore).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("desktop-after.png"), animations: "disabled" });
+  await dialog.press("Escape");
+  await expect(trigger).toBeFocused();
+  expect(played).toEqual([]);
+
+  await trigger.press("Enter");
+  await encore.click();
+  await expect(dialog).toBeHidden();
+  expect(played).toEqual([{ name: "Encore" }]);
+  expect(await shownCount(page)).toBe(0);
+
+  await holdPageClock(page);
+  expect(await hub.sendMachineEvents(ATLAS.id, [{
+    sequence: 1, revision: 0, kind: "show_fired", session: null, pane_id: null, at: journeyStamp(),
+    payload: { seq: 1, author: { name: "operator", role: "operator" }, fired_at: journeyStamp(),
+      show: { name: "Encore", shells: [{ ...fireworks.presets.release.shells[0], shape: "heart", colours: ["#f14b78", "#ff7a9c"] }] } },
+  }])).toBeGreaterThan(0);
+  await drawBurst(page);
+  expect(await painted(page)).toBeGreaterThan(BURST_PIXELS);
+  expect(await shownCount(page)).toBe(1);
+
+  await checkCooldown(-30, [-30]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await journey.open();
+  await connected();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "custom");
+  await expect(trigger).toBeInViewport({ ratio: 1 });
+  await trigger.click();
+  await expect(dialog.getByText(/Reduced motion is on/)).toBeVisible();
+  await expect(encore).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("phone-after.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await holdPageClock(page);
+  await checkCooldown(30, [30, 0]);
+
+  library = "offline";
+  await trigger.click();
+  await expect(dialog.getByRole("status")).toContainText("Saved shows are unavailable");
+  await expect(release).toBeVisible();
+  await expect(encore).toHaveCount(0);
+  await release.click();
+  await expect(dialog).toBeHidden();
+  expect(played.slice(3)).toEqual([{ name: "release" }]);
+
+  library = "empty";
+  await trigger.click();
+  await expect(dialog.getByRole("status")).toBeEmpty();
+  await expect(release).toBeVisible();
 });

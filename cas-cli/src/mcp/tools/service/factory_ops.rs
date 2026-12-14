@@ -8656,18 +8656,23 @@ impl CasService {
                     .unwrap_or(&self.inner.cas_root)
                     .to_path_buf()
             });
-        let parent_branch = declared_repo_context
-            .as_ref()
-            .map(|context| context.target_branch.as_str())
-            .or(epic.branch.as_deref())
-            .unwrap_or("master");
-
-        let subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
+        let mut subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to walk subtasks of {epic_id}: {e}"),
             )
         })?;
+        let recovered_epic = declared_repo_context.as_ref().and_then(|_| {
+            crate::mcp::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
+                &self.inner.cas_root, &close_project_root, &epic, &mut subtasks,
+            )
+        });
+        let epic = recovered_epic.unwrap_or(epic);
+        let parent_branch = declared_repo_context
+            .as_ref()
+            .map(|context| context.target_branch.as_str())
+            .or(epic.branch.as_deref())
+            .unwrap_or("master");
 
         let status_options = EpicStatusOptions {
             offset: req.offset.unwrap_or(0),
@@ -8743,8 +8748,9 @@ impl CasService {
         // cas-9452: merged-to-epic is not shipped. Same determination epic
         // close refuses on, printed as one token.
         let shipping = crate::mcp::tools::core::task::lifecycle::close_ops::epic_shipping(
-            &close_project_root, epic.branch.as_deref(),
+            &close_project_root, &epic,
             declared_repo_context.as_ref().map(|context| context.target_branch.as_str()),
+            None,
         ).status_token();
         report.push_str(&format!("\n{shipping}\n"));
         if let Some(gain) = crate::mcp::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {

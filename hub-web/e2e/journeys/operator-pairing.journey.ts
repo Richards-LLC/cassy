@@ -1,4 +1,4 @@
-import { test, expect, journeyPart } from "./journey";
+import { test, expect, holdPageClock, journeyPart } from "./journey";
 import { SCOPES } from "./hub-double";
 import { ATLAS } from "./world";
 import type { Page } from "@playwright/test";
@@ -28,11 +28,20 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
       const hub = await journey.hub({ machines: [ATLAS], paired: ["atlas"] });
       await journey.stage("Open Commands on a conversation", async () => {
         await journey.open();
-        await conversationRow(page).click();
-        await openCommands(page);
-        await expect(palette(page)).toBeVisible();
-        await expect(pairingEntry(page)).toBeVisible();
-        await expect(pairingEntry(page)).toContainText("A read-only link for another device");
+        await expect(conversationRow(page)).toBeVisible();
+        const holdCompactClick = width === 390 && colorScheme === "light";
+        if (holdCompactClick) await holdPageClock(page);
+        try {
+          // Replay CI's click and Ctrl+K sequence before the compact mouse
+          // click's deferred paint can run.
+          await conversationRow(page).click();
+          await openCommands(page);
+          await expect(palette(page)).toBeVisible();
+          await expect(pairingEntry(page)).toBeVisible();
+          await expect(pairingEntry(page)).toContainText("A read-only link for another device");
+        } finally {
+          if (holdCompactClick) await page.clock.resume();
+        }
       });
       await journey.stage("The confirm names the origin and the scopes", async () => {
         await pairingEntry(page).click();
@@ -45,6 +54,7 @@ for (const [width, colorScheme, part] of [[1280, "light", false], [390, "dark", 
       await journey.stage("Escape sends nothing", async () => {
         await page.keyboard.press("Escape");
         await expect(dialog(page)).toHaveCount(0);
+        await expect(page.getByTestId("conversation-heading").getByRole("heading", { name: "cas-src", exact: true })).toBeVisible();
         expect(hub.operatorPairings).toHaveLength(0);
       });
       await journey.stage("A bad address says so and sends nothing", async () => {
@@ -97,6 +107,7 @@ test.describe("pairing link without pane:input cas_b5c8", () => {
     await journey.stage("A pairing without pane:input", async () => {
       await journey.open();
       await conversationRow(page).click();
+      await expect(page.getByTestId("conversation-heading").getByRole("heading", { name: "cas-src", exact: true })).toBeVisible();
       await openCommands(page);
       await expect(palette(page)).toBeVisible();
       await expect(pairingEntry(page)).toHaveCount(0);

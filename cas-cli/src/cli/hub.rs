@@ -2339,6 +2339,20 @@ fn serve_foreground_logged(
         let _theme_watch = crate::hub::watch_theme(paths.root(), events.clone())
             .map_err(|error| tracing::warn!(%error, "theme state watch is off"))
             .ok();
+        let theme_store = crate::theme::store::ThemeStore::new(paths.root());
+        let theme_save_task = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(15));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                let store = theme_store.clone();
+                match tokio::task::spawn_blocking(move || store.retry_library_saves()).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => tracing::warn!(%error, "could not drain theme library saves"),
+                    Err(error) => tracing::warn!(%error, "theme library save loop could not finish an attempt"),
+                }
+            }
+        });
         // Session add/remove events need names only; an idle second rereads nothing.
         let event_task = tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
@@ -2386,6 +2400,7 @@ fn serve_foreground_logged(
         let _ = publication_stop.send(true);
         if let Some(task) = publication_task { let _ = task.await; }
         event_task.abort();
+        theme_save_task.abort();
         operator_inbox_task.abort();
         idle_sync_loop.stop();
         presence_task.abort();

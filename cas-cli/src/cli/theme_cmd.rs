@@ -1,5 +1,4 @@
-//! `cas theme read|revert`: the terminal escape for agent-authored Commander
-//! themes. It calls the same module as the `theme` MCP tool.
+//! Terminal controls for Commander themes, shared with the `theme` MCP tool.
 
 use anyhow::Result;
 use chrono::{DateTime, Local, Utc};
@@ -19,6 +18,14 @@ pub enum ThemeCommands {
         #[arg(long, value_parser = ["previous", "default"])]
         to: Option<String>,
     },
+    /// Queue a custom theme from history for the selected team library
+    SaveHistory {
+        #[arg(long, required = true)]
+        history_id: Vec<String>,
+        /// Approved destination, which must match the selected Cloud team ID
+        #[arg(long)]
+        team: String,
+    },
 }
 
 pub fn execute(cmd: &ThemeCommands, json: bool) -> Result<()> {
@@ -26,6 +33,7 @@ pub fn execute(cmd: &ThemeCommands, json: bool) -> Result<()> {
     let value = match cmd {
         ThemeCommands::Read => themes.read(Utc::now())?,
         ThemeCommands::Revert { to } => themes.revert(Author::operator(), to.as_deref(), Utc::now())?,
+        ThemeCommands::SaveHistory { history_id, team } => serde_json::json!({"queued": themes.save_history(history_id, team)?}),
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&value)?);
@@ -33,6 +41,10 @@ pub fn execute(cmd: &ThemeCommands, json: bool) -> Result<()> {
         match cmd {
             ThemeCommands::Read => print_read(&value),
             ThemeCommands::Revert { .. } => println!("Now: {}", describe(&value)),
+            ThemeCommands::SaveHistory { .. } => {
+                let queued = value["queued"].as_array().map_or(0, Vec::len);
+                println!("Queued {queued} themes for the team library.");
+            }
         }
     }
     Ok(())

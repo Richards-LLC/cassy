@@ -1,0 +1,4 @@
+title: Autosaved Commander themes keep their identity across rename and lose saved status after deletion
+tasks: [cas-fb6a]
+invariants: [HUB-J10-GOAL]
+journeys: [HUB-J10]

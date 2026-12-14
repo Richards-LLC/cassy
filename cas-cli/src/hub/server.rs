@@ -227,6 +227,7 @@ pub fn router<R: SessionReadModel>(state: HubState<R>) -> Router {
         .route("/v1/machine/restart", post(restart_machine_hub::<R>).options(preflight::<R>))
         .route("/v1/theme", get(theme_routes::read::<R>).put(theme_routes::write::<R>).options(preflight::<R>))
         .route("/v1/theme/library", get(theme_routes::library::<R>).post(theme_routes::library_choice::<R>).options(preflight::<R>))
+        .route("/v1/theme/shows", get(theme_routes::shows::<R>).post(theme_routes::play_show::<R>).options(preflight::<R>))
         .route("/v1/theme/revert", post(theme_routes::revert::<R>).options(preflight::<R>))
         .route("/v1/theme/image/{id}", get(theme_routes::image::<R>).options(preflight::<R>))
         .route("/v1/theme/scene/{id}", post(theme_routes::scene_ticket::<R>).options(preflight::<R>))

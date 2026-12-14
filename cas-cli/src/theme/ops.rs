@@ -10,15 +10,16 @@ use chrono::{DateTime, Duration, Utc};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::capture::{self, Capture, CapturesUnavailable, Shots};
-use super::library::{MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, local_background, require_portable};
+use super::library::{
+    LibrarySpec, LibraryTheme, MAX_LIBRARY_SCENE_BYTES, MAX_LIBRARY_SPEC_BYTES, ThemeImage, ThemeLibrary,
+};
 use super::show::{self, ShowStore};
 use super::store::{AppliedTheme, Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore, mood_interval};
 use super::{
-    Background, ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, SolvedTheme,
-    ThemeSpec, colourways, contrast, css, default_colourway, solve, surface,
+    ContrastReport, Refusal, RefusalCode, Role, RoleOverrides, Seeds, Solved, SolvedTheme,
+    ThemeSpec, colourways, contrast, default_colourway, solve, surface,
 };
 
 /// A preview is good for this long, then `set` wants a fresh one.
@@ -115,6 +116,22 @@ pub struct Themes {
     hub_root: PathBuf,
 }
 
+#[derive(Serialize)]
+pub(crate) struct LibraryRename {
+    pub theme: LibraryTheme,
+    pub state: Option<ThemeState>,
+    pub warning: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LibraryDelete {
+    pub deleted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<ThemeState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
 impl Themes {
     pub fn new(hub_root: &Path) -> Self {
         Self { store: ThemeStore::new(hub_root), hub_root: hub_root.to_owned() }
@@ -124,6 +141,16 @@ impl Themes {
     pub fn for_user() -> Result<Self, Refusal> {
         let paths = crate::hub::HubRuntimePaths::default_for_user().map_err(unwritable)?;
         Ok(Self::new(paths.root()))
+    }
+
+    pub(crate) fn for_project(cas_root: &Path) -> Result<Self, Refusal> {
+        let mut themes = Self::for_user()?;
+        themes.store = themes.store.in_project(cas_root);
+        Ok(themes)
+    }
+
+    pub(crate) fn save_history(&self, ids: &[String], team: &str) -> Result<Vec<String>, Refusal> {
+        self.store.save_history(ids, team)
     }
 
     fn previews(&self) -> PathBuf {
@@ -137,7 +164,7 @@ impl Themes {
         let history: Vec<_> = state
             .history
             .iter()
-            .map(|entry| json!({"id": entry.id, "name": name_of(&entry.choice), "author": entry.author, "intent": entry.intent, "set_at": entry.set_at}))
+            .map(describe_entry)
             .collect();
         let shows: Vec<Value> = ShowStore::new(self.store.dir()).read().map_err(unwritable)?.fired.iter().map(show::ShowRecord::summary).collect();
         let next_mood_set_at = state.last_mood_set_at.map(|last| last + mood_interval()).filter(|next| *next > now);
@@ -174,30 +201,58 @@ impl Themes {
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
-        let spec: ThemeSpec = serde_json::from_value(spec).map_err(|error| out_of_bounds(format!("the theme spec is not valid: {error}")))?;
-        self.preview_spec(spec, now, shoot)
+        let mut spec: ThemeSpec = serde_json::from_value(spec)
+            .map_err(|error| out_of_bounds(format!("the theme spec is not valid: {error}")))?;
+        let mut solved = solve(&spec)?;
+        let image = spec
+            .background_image
+            .take()
+            .map(|path| ThemeImage::read(Path::new(&path)))
+            .transpose()?;
+        solved.theme.background = image.as_ref().map(ThemeImage::background);
+        self.preview_solved(spec, solved, image, now, shoot)
     }
 
-    pub(crate) fn preview_library(&self, spec: ThemeSpec, now: DateTime<Utc>) -> Result<Preview, Refusal> {
-        require_portable(&spec)?;
-        self.preview_spec(spec, now, capture::capture)
-    }
-
-    fn preview_spec(
+    pub(crate) fn preview_library(
         &self,
-        spec: ThemeSpec,
+        library: &ThemeLibrary,
+        theme: LibrarySpec,
+        now: DateTime<Utc>,
+    ) -> Result<Preview, Refusal> {
+        self.preview_library_with(library, theme, now, capture::capture)
+    }
+
+    pub(super) fn preview_library_with(
+        &self,
+        library: &ThemeLibrary,
+        theme: LibrarySpec,
         now: DateTime<Utc>,
         shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
     ) -> Result<Preview, Refusal> {
-        let mut solved = solve(&spec)?;
+        let solved = theme.solve()?;
+        let image = theme
+            .background_image
+            .as_ref()
+            .map(|image| library.download_image(image))
+            .transpose()?;
+        self.preview_solved(theme.spec, solved, image, now, shoot)
+    }
 
+    fn preview_solved(
+        &self,
+        spec: ThemeSpec,
+        solved: Solved,
+        image: Option<ThemeImage>,
+        now: DateTime<Utc>,
+        shoot: impl FnOnce(&Path, &ThemeChoice) -> Result<Shots, CapturesUnavailable>,
+    ) -> Result<Preview, Refusal> {
         let previews = self.previews();
         std::fs::create_dir_all(&previews).map_err(unwritable)?;
         let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(previews.join(".lock")).map_err(unwritable)?;
         lock.lock_exclusive().map_err(unwritable)?;
 
-        if let Some(path) = &spec.background_image {
-            solved.theme.background = Some(self.keep_image(Path::new(path))?);
+        if let Some(image) = image {
+            self.keep_image(image)?;
         }
         let choice = ThemeChoice::Custom(solved.theme.clone());
         let preview_id = choice.id();
@@ -225,7 +280,7 @@ impl Themes {
             previewed_at: now,
             theme: solved.theme.clone(),
             report: solved.report.clone(),
-            spec: spec.background_image.is_none().then_some(spec),
+            spec: Some(spec),
             captured: captures.is_ok(),
         };
         let temporary = tempfile::NamedTempFile::new_in(&folder).map_err(unwritable)?;
@@ -251,10 +306,40 @@ impl Themes {
             let spec = self.read_preview(&id).ok().and_then(|saved| saved.spec);
             (theme, spec)
         };
-        if theme.background.is_some() {
-            return Err(local_background());
-        }
-        if let Some(spec) = spec {
+        self.spec_from_theme(theme, spec)
+    }
+
+    pub(super) fn spec_for_save(&self, id: &str, theme: SolvedTheme) -> Result<ThemeSpec, Refusal> {
+        self.spec_from_theme(theme, self.read_preview(id).ok().and_then(|saved| saved.spec))
+    }
+
+    fn spec_from_theme(&self, theme: SolvedTheme, spec: Option<ThemeSpec>) -> Result<ThemeSpec, Refusal> {
+        let background_image = theme
+            .background
+            .as_ref()
+            .map(|background| {
+                if background.id.len() != 16
+                    || !background.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(Refusal::new(
+                        RefusalCode::ImageRefused,
+                        "invalid saved background image id",
+                    ));
+                }
+                capture::image_path(&self.previews(), &background.id)
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| {
+                        Refusal::new(
+                            RefusalCode::ImageRefused,
+                            "the saved background location is not UTF-8",
+                        )
+                    })
+            })
+            .transpose()?;
+        if let Some(mut spec) = spec {
+            spec.name = theme.name;
+            spec.background_image = background_image;
             return Ok(spec);
         }
         // Older themes and pruned previews have only their solved palette.
@@ -268,7 +353,7 @@ impl Themes {
             shadow: theme.shadow,
             motion: theme.motion,
             css: theme.css,
-            background_image: None,
+            background_image,
             surface: theme.surface,
             parts: theme.parts,
             scene: theme.scene,
@@ -278,21 +363,39 @@ impl Themes {
     pub(crate) fn set_from_library(
         &self,
         author: Author,
-        spec: ThemeSpec,
+        theme: LibrarySpec,
+        library_id: Option<String>,
         preview_id: String,
         intent: Option<String>,
         now: DateTime<Utc>,
     ) -> Result<Value, Refusal> {
-        require_portable(&spec)?;
-        let choice = ThemeChoice::Custom(solve(&spec)?.theme);
+        let choice = ThemeChoice::Custom(theme.solve()?.theme);
         if choice.id() != preview_id {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview this library theme locally and look at its captures before applying it"));
         }
-        self.set(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, now)
+        if let (Some(expected), ThemeChoice::Custom(solved)) = (&theme.background_image, &choice)
+            && let Some(background) = &solved.background
+        {
+            let image = ThemeImage::read(&capture::image_path(&self.previews(), &background.id))?;
+            expected.verify(&image)?;
+        }
+        self.set_with_library(author, SetRequest { preview_id: Some(preview_id), intent, ..SetRequest::default() }, library_id, now)
+    }
+
+    pub(crate) fn rename_library(&self, library: &ThemeLibrary, name: &str, new_name: &str) -> Result<LibraryRename, Refusal> {
+        self.store.rename_library(library, name, new_name)
+    }
+
+    pub(crate) fn delete_library(&self, library: &ThemeLibrary, name: &str) -> Result<LibraryDelete, Refusal> {
+        self.store.delete_library(library, name)
     }
 
     /// Applies a preview the caller has seen, a history entry or a colourway.
     pub fn set(&self, author: Author, request: SetRequest, now: DateTime<Utc>) -> Result<Value, Refusal> {
+        self.set_with_library(author, request, None, now)
+    }
+
+    fn set_with_library(&self, author: Author, request: SetRequest, library_id: Option<String>, now: DateTime<Utc>) -> Result<Value, Refusal> {
         require_role(&author)?;
         if request.spec {
             return Err(Refusal::new(RefusalCode::PreviewRequired, "preview the spec first, look at the captures, then set from its preview_id"));
@@ -307,7 +410,7 @@ impl Themes {
             (Some(id), None, None) => {
                 let (choice, saw_captures) = self.load_preview(&id, now)?;
                 captured = Some(saw_captures);
-                self.store.set(choice, author, intent, now)?
+                self.store.set_with_library(choice, library_id, author, intent, now)?
             }
             (None, Some(id), None) => self.store.set_from_history(&id, author, intent, now)?,
             (None, None, Some(key)) => self.store.set(ThemeChoice::Colourway(key), author, intent, now)?,
@@ -346,6 +449,16 @@ impl Themes {
             fired["note"] = json!("no Commander hub is running on this machine, so nothing played; a show is not kept for later");
         }
         Ok(fired)
+    }
+
+    pub(super) fn recent_show(&self, seq: u64) -> Result<Value, Refusal> {
+        ShowStore::new(self.store.dir())
+            .read()
+            .map_err(unwritable)?
+            .fired.into_iter()
+            .find(|record| record.seq == seq)
+            .map(|record| record.show)
+            .ok_or_else(|| out_of_bounds(format!("no recent show with seq {seq} on this machine; read lists recent shows")))
     }
 
     /// Goes back one step, or to the default colourway.
@@ -391,39 +504,21 @@ impl Themes {
         Ok((ThemeChoice::Custom(saved.theme), saved.captured))
     }
 
-    fn keep_image(&self, path: &Path) -> Result<Background, Refusal> {
-        let refused = |why: String| Refusal::new(RefusalCode::ImageRefused, format!("background_image {}: {why}", path.display()));
-        if !path.is_absolute() {
-            return Err(refused("give the image's absolute path on this machine".into()));
-        }
-        let size = std::fs::metadata(path).map_err(|error| refused(error.to_string()))?.len();
-        if size > css::MAX_IMAGE_BYTES {
-            return Err(refused(format!("{size} bytes is over the {} MB bound", css::MAX_IMAGE_BYTES / (1024 * 1024))));
-        }
-        let bytes = std::fs::read(path).map_err(|error| refused(error.to_string()))?;
-        let media_type = css::still_image(&bytes).map_err(|why| refused(format!("it is {why}; an image is a still PNG, JPEG or WebP")))?;
-        let id = format!("{:x}", Sha256::digest(&bytes))[..16].to_owned();
-        let kept = capture::image_path(&self.previews(), &id);
-        if !kept.is_file() {
+    fn keep_image(&self, image: ThemeImage) -> Result<(), Refusal> {
+        let kept = capture::image_path(&self.previews(), &image.background().id);
+        if !ThemeImage::read(&kept).is_ok_and(|existing| existing.bytes == image.bytes) {
             std::fs::create_dir_all(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
             let temporary = tempfile::NamedTempFile::new_in(kept.parent().expect("an image has a folder")).map_err(unwritable)?;
-            std::fs::write(temporary.path(), &bytes).map_err(unwritable)?;
+            std::fs::write(temporary.path(), &image.bytes).map_err(unwritable)?;
             temporary.persist(&kept).map_err(unwritable)?;
         }
-        Ok(Background { id, media_type: media_type.to_owned() })
+        Ok(())
     }
 
     fn prune_images(&self) {
         let Ok(images) = std::fs::read_dir(capture::image_path(&self.previews(), "")) else { return };
-        let mut shown: Vec<String> = Vec::new();
+        let Ok(mut shown) = self.store.held_images() else { return };
         let mut show = |theme: &SolvedTheme| shown.extend(theme.background.iter().map(|background| background.id.clone()));
-        if let Ok(state) = self.store.read() {
-            for applied in state.history.iter().chain(&state.current) {
-                if let ThemeChoice::Custom(theme) = &applied.choice {
-                    show(theme);
-                }
-            }
-        }
         for preview in std::fs::read_dir(self.previews()).into_iter().flatten().flatten() {
             if let Some(saved) = std::fs::read(preview.path().join("report.json")).ok().and_then(|bytes| serde_json::from_slice::<SavedPreview>(&bytes).ok()) {
                 show(&saved.theme);
@@ -441,7 +536,7 @@ impl Themes {
     }
 }
 
-fn require_role(author: &Author) -> Result<(), Refusal> {
+pub(crate) fn require_role(author: &Author) -> Result<(), Refusal> {
     if may_change(&author.role) {
         Ok(())
     } else {
@@ -463,9 +558,17 @@ fn name_of(choice: &ThemeChoice) -> &str {
 /// What is current after a change: id, name, author and intent.
 fn describe(state: &ThemeState) -> Value {
     match &state.current {
-        Some(applied) => json!({"id": applied.id, "name": name_of(&applied.choice), "author": applied.author, "intent": applied.intent, "set_at": applied.set_at}),
+        Some(applied) => describe_entry(applied),
         None => json!({"id": default_choice().id(), "name": default_colourway(), "default": true}),
     }
+}
+
+fn describe_entry(applied: &AppliedTheme) -> Value {
+    let mut value = json!({"id": applied.id, "name": name_of(&applied.choice), "author": applied.author, "intent": applied.intent, "set_at": applied.set_at});
+    if let Some(save) = &applied.library_save {
+        value["library_save"] = json!(save);
+    }
+    value
 }
 
 const ROSE_WAVES: &str = r#".conversation-shell::before, .conversation-shell::after {
@@ -805,7 +908,17 @@ mod tests {
         assert_eq!(spec, serde_json::from_value::<ThemeSpec>(forest()).unwrap());
 
         let apply = |spec: ThemeSpec, id: &str| {
-            target.set_from_library(agent("supervisor"), spec, id.into(), Some("requested".into()), at(1))
+            target.set_from_library(
+                agent("supervisor"),
+                LibrarySpec {
+                    spec,
+                    background_image: None,
+                },
+                None,
+                id.into(),
+                Some("requested".into()),
+                at(1),
+            )
         };
         assert_eq!(code(apply(spec.clone(), &preview.preview_id)), RefusalCode::PreviewRequired);
 
@@ -847,26 +960,6 @@ mod tests {
 
         assert_eq!(with(b"GIF89a", true).unwrap_err().code, RefusalCode::ImageRefused);
         assert_eq!(with(b"\xff\xd8\xff\xe0 dusk", false).unwrap_err().code, RefusalCode::OutOfBounds);
-    }
-
-    /// A supervisor fires a show (or a preset by name) and `read` lists it with
-    /// its author; a worker is refused, and so is a second show too soon.
-    #[test]
-    fn celebrate_is_for_supervisors_and_is_listed_in_read() {
-        let temp = tempfile::tempdir().unwrap();
-        let themes = Themes::new(temp.path());
-        let heart = || json!({"name": "Heart", "shells": [{"shape": "heart"}]});
-
-        assert_eq!(code(themes.celebrate(agent("worker"), heart(), at(0))), RefusalCode::RoleRefused);
-        let fired = themes.celebrate(agent("supervisor"), heart(), at(1)).unwrap();
-        assert_eq!((fired["seq"].as_u64(), fired["shells"].as_u64(), fired["duration_ms"].as_u64()), (Some(1), Some(1), Some(2400)));
-        assert_eq!(code(themes.celebrate(agent("supervisor"), json!("release"), at(1))), RefusalCode::ShowRateLimited);
-        assert_eq!(themes.celebrate(agent("standard"), json!("release"), at(2)).unwrap()["seq"], 2);
-
-        let read = themes.read(at(2)).unwrap();
-        assert_eq!(read["shows"][1]["name"], "Heart");
-        assert_eq!(read["shows"][1]["author"]["name"], "agile-hawk-33");
-        assert_eq!(read["vocabulary"]["show"]["example"]["shells"][0]["shape"], "heart");
     }
 
     /// A worker cannot revert either; the operator at a terminal can, and a

@@ -598,7 +598,7 @@ pub struct ThemeRequest {
     /// Action to perform
     #[schemars(
         schema_with = "crate::actions::theme_action_schema",
-        description = "apply_from_library: preview by name, then confirm with name, preview_id and intent."
+        description = "apply_from_library: preview by name, then confirm with name, preview_id and intent. rename: change a saved theme in place. delete: remove a saved theme from the team library."
     )]
     pub action: String,
 
@@ -634,22 +634,32 @@ pub struct ThemeRequest {
     #[serde(default)]
     pub to: Option<String>,
 
-    /// Name in the team theme library.
-    #[schemars(description = "save: library name, defaults to the theme's name. apply_from_library: required library name.")]
+    /// Name in the team library.
+    #[schemars(description = "Required library name for apply_from_library, rename, delete, save_show, rename_show, delete_show and play_show. For save it defaults to the theme's name.")]
     #[serde(default)]
     pub name: Option<String>,
 
-    /// Free-text description in the team theme library.
-    #[schemars(description = "save: optional free-text description, up to 2,000 characters")]
+    /// Free-text description in the team library.
+    #[schemars(description = "save and save_show: optional free-text description, up to 2,000 characters")]
     #[serde(default)]
     pub description: Option<String>,
 
-    /// Firework show for celebrate.
+    /// Firework show to fire or save.
     #[schemars(
-        description = "celebrate: {name?, shells:[{shape, x, y, delay, size, sparks, spread, rotation, colours, gravity, trail, fade, custom}]} or a preset name; read lists the bounds and an example"
+        description = "celebrate or save_show: {name?, shells:[{shape, x, y, delay, size, sparks, spread, rotation, colours, gravity, trail, fade, custom}]} or a preset name. read lists bounds and an example. For save_show, supply exactly one of show or show_seq."
     )]
     #[serde(default)]
     pub show: Option<serde_json::Value>,
+
+    /// A recent local show to save.
+    #[schemars(description = "save_show: seq of a recent show from read. Use this or show.")]
+    #[serde(default, deserialize_with = "deser::option_u64")]
+    pub show_seq: Option<u64>,
+
+    /// New name for a saved theme or show.
+    #[schemars(description = "rename or rename_show: new library name, 1 to 40 characters on one line")]
+    #[serde(default)]
+    pub new_name: Option<String>,
 }
 
 /// Unified team operations request

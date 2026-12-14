@@ -2,7 +2,7 @@ use super::*;
 use crate::theme::capture::Viewport;
 use crate::theme::library::ThemeLibrary;
 use crate::theme::ops::Themes;
-use crate::theme::show::ShowStore;
+use crate::theme::show::{ShowStore, list_saved, play_saved};
 use crate::theme::store::{Author, Intent, RevertTo, ThemeChoice, ThemeState, ThemeStore};
 use crate::theme::{Refusal, RefusalCode, Role, Scheme, solve};
 use super::super::visual_pages::{PageContentSecurityPolicy, scene_csp, scene_wrapper_csp};
@@ -64,8 +64,22 @@ fn written<R: SessionReadModel>(
 fn refused(refusal: Refusal) -> Response {
     let status = match refusal.code {
         RefusalCode::HubStateUnwritable => StatusCode::INTERNAL_SERVER_ERROR,
+        RefusalCode::LibraryNotFound => StatusCode::NOT_FOUND,
+        RefusalCode::LibraryNameTaken => StatusCode::CONFLICT,
+        RefusalCode::ShowRateLimited => StatusCode::TOO_MANY_REQUESTS,
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
+    if status == StatusCode::TOO_MANY_REQUESTS && let Some(retry_at) = refusal.retry_at {
+        #[derive(Serialize)]
+        struct ShowRateLimit {
+            #[serde(flatten)]
+            refusal: Refusal,
+            retry_after_ms: i64,
+        }
+
+        let retry_after_ms = (retry_at - chrono::Utc::now()).num_milliseconds().max(0);
+        return (status, Json(ShowRateLimit { refusal, retry_after_ms })).into_response();
+    }
     (status, Json(refusal)).into_response()
 }
 
@@ -93,7 +107,7 @@ pub(super) async fn library<R: SessionReadModel>(
     let themes: Vec<_> = stream::iter(entries).map(|entry| {
         let library = Arc::clone(&library);
         tokio::task::spawn_blocking(move || {
-            let palette = library.get(&entry.name).ok().and_then(|entry| solve(&entry.spec).ok()).map(|solved| {
+            let palette = library.get(&entry.name).ok().and_then(|entry| solve(&entry.content.spec).ok()).map(|solved| {
                 let colours = |roles: &std::collections::BTreeMap<Role, String>| SWATCH_ROLES.map(|role| roles[&role].clone());
                 json!({"light": colours(&solved.theme.light), "dark": colours(&solved.theme.dark)})
             });
@@ -111,6 +125,8 @@ pub(super) async fn library<R: SessionReadModel>(
 pub(super) enum LibraryChoice {
     Preview { name: String, viewport: Viewport, scheme: Scheme },
     Apply { name: String, preview_id: String },
+    Rename { name: String, new_name: String },
+    Delete { name: String },
 }
 
 pub(super) async fn library_choice<R: SessionReadModel>(
@@ -128,7 +144,7 @@ pub(super) async fn library_choice<R: SessionReadModel>(
         let now = chrono::Utc::now();
         match choice {
             LibraryChoice::Preview { name, viewport, scheme } => {
-                let preview = themes.preview_library(library.get(&name)?.spec, now)?;
+                let preview = themes.preview_library(&library, library.get(&name)?.content, now)?;
                 let image = preview.captures.as_ref().ok().into_iter().flatten()
                     .find(|capture| capture.viewport == viewport && capture.scheme == scheme)
                     .and_then(|capture| std::fs::read(&capture.path).ok())
@@ -137,10 +153,21 @@ pub(super) async fn library_choice<R: SessionReadModel>(
                 Ok((json!({"preview_id": preview.preview_id, "image": image, "can_apply": can_apply, "captures_unavailable": preview.captures.as_ref().err()}), None))
             }
             LibraryChoice::Apply { name, preview_id } => {
-                themes.set_from_library(Author::operator(), library.get(&name)?.spec, preview_id, Some("requested".into()), now)?;
+                let entry = library.get(&name)?;
+                themes.set_from_library(Author::operator(), entry.content, Some(entry.metadata.id), preview_id, Some("requested".into()), now)?;
                 let theme = store.read().map_err(|error| Refusal::new(RefusalCode::HubStateUnwritable, error.to_string()))?;
                 let announcement = (theme.revision, theme.set_at);
                 Ok((json!(theme), Some(announcement)))
+            }
+            LibraryChoice::Rename { name, new_name } => {
+                let renamed = themes.rename_library(&library, &name, &new_name)?;
+                let announcement = renamed.state.as_ref().map(|theme| (theme.revision, theme.set_at));
+                Ok((json!(renamed), announcement))
+            }
+            LibraryChoice::Delete { name } => {
+                let deleted = themes.delete_library(&library, &name)?;
+                let announcement = deleted.state.as_ref().map(|theme| (theme.revision, theme.set_at));
+                Ok((json!(deleted), announcement))
             }
         }
     }).await;
@@ -152,6 +179,49 @@ pub(super) async fn library_choice<R: SessionReadModel>(
             Json(body).into_response()
         }
         Ok(Err(error)) => refused(error),
+        Err(error) => internal_error(error.into()),
+    };
+    with_cors(response, &headers)
+}
+
+const SHOWS: &str = "/v1/theme/shows";
+
+pub(super) async fn shows<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = store(&state, HubAction::MachineRead, "GET", SHOWS, &headers) {
+        return response;
+    }
+    let response = match tokio::task::spawn_blocking(|| list_saved(None)).await {
+        Ok(catalog) => Json(catalog).into_response(),
+        Err(error) => internal_error(error.into()),
+    };
+    with_cors(response, &headers)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PlayShow {
+    name: String,
+}
+
+pub(super) async fn play_show<R: SessionReadModel>(
+    State(state): State<HubState<R>>,
+    headers: HeaderMap,
+    Json(request): Json<PlayShow>,
+) -> Response {
+    let store = match store(&state, HubAction::Mutation, "POST", SHOWS, &headers) {
+        Ok(store) => store,
+        Err(response) => return response,
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let themes = Themes::new(store.dir().parent().expect("theme directory has a hub root"));
+        play_saved(&themes, None, Author::operator(), &request.name)
+    }).await;
+    let response = match result {
+        Ok(Ok(show)) => Json(show).into_response(),
+        Ok(Err(refusal)) => refused(refusal),
         Err(error) => internal_error(error.into()),
     };
     with_cors(response, &headers)

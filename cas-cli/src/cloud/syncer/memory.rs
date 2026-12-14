@@ -128,14 +128,51 @@ impl CloudSyncer {
     pub(crate) fn authenticated_memory(
         &self,
         team_id: Option<&str>,
-    ) -> Result<VersionedMemorySync<'_>, CasError> {
+    ) -> Result<(VersionedMemorySync<'_>, MemorySyncState), CasError> {
+        let root = self.memory_sync_root(team_id)?;
+        let project = self.personal_push_project_id()?;
+        let fingerprint = self.memory_auth_fingerprint()?;
+        let store = SqliteStore::open(root)?;
+        // Capture the matching generation before asking Cloud. A denial must
+        // not revoke a grant renewed while the request was in flight.
+        let cached = store
+            .memory_sync_viewer(&project, team_id, &fingerprint)?
+            .map(|viewer| {
+                let scope = self.memory_sync_scope(viewer, &project, team_id, &fingerprint)?;
+                let observed = store.memory_sync_state(&scope)?;
+                Ok::<_, CasError>((scope, observed))
+            })
+            .transpose()?;
         let http = ureq::AgentBuilder::new().redirects(0).build();
         let account = request(self, &http, "/api/me", None)?;
-        let viewer = account.body["user_id"]
-            .as_str()
-            .filter(|_| account.status == 200)
-            .ok_or_else(|| protocol_error("could not verify the Cloud account"))?;
-        self.versioned_memory(viewer, team_id)
+        let (scope, observed) = match account.status {
+            401 | 403 => cached.ok_or_else(account_rejected)?,
+            200 => {
+                let viewer = account.body["user_id"]
+                    .as_str()
+                    .ok_or_else(|| protocol_error("could not verify the Cloud account"))?;
+                match cached {
+                    Some((scope, observed)) if scope.viewer_id == viewer => (scope, observed),
+                    _ => {
+                        let scope =
+                            self.memory_sync_scope(viewer.into(), &project, team_id, &fingerprint)?;
+                        let observed = store.memory_sync_state(&scope)?;
+                        (scope, observed)
+                    }
+                }
+            }
+            _ => return Err(protocol_error("could not verify the Cloud account")),
+        };
+        let memory = VersionedMemorySync {
+            syncer: self,
+            store,
+            scope,
+            http,
+        };
+        let (state, _) = memory
+            .refresh_with_account(observed, account, None)?
+            .ok_or_else(|| protocol_error("memory scope is not protected"))?;
+        Ok((memory, state))
     }
 
     pub fn versioned_memory(
@@ -143,7 +180,23 @@ impl CloudSyncer {
         viewer_id: &str,
         team_id: Option<&str>,
     ) -> Result<VersionedMemorySync<'_>, CasError> {
-        if !valid_id(viewer_id) || team_id.is_some_and(|id| !valid_id(id)) {
+        let root = self.memory_sync_root(team_id)?;
+        let scope = self.memory_sync_scope(
+            viewer_id.into(),
+            &self.personal_push_project_id()?,
+            team_id,
+            &self.memory_auth_fingerprint()?,
+        )?;
+        Ok(VersionedMemorySync {
+            syncer: self,
+            store: SqliteStore::open(root)?,
+            scope,
+            http: ureq::AgentBuilder::new().redirects(0).build(),
+        })
+    }
+
+    fn memory_sync_root(&self, team_id: Option<&str>) -> Result<&std::path::Path, CasError> {
+        if team_id.is_some_and(|id| !valid_id(id)) {
             return Err(protocol_error("invalid cache viewer or team"));
         }
         let cas_dir = self.queue.cas_dir();
@@ -169,25 +222,39 @@ impl CloudSyncer {
                 "protected memory requires an initialized SQLite store".into(),
             ));
         }
-        let auth_fingerprint = self
-            .cloud_config
+        Ok(cas_dir)
+    }
+
+    fn memory_auth_fingerprint(&self) -> Result<String, CasError> {
+        self.cloud_config
             .memory_auth_fingerprint()
-            .ok_or_else(|| CasError::Other("not logged in to Cloud".into()))?;
-        Ok(VersionedMemorySync {
-            syncer: self,
-            store: SqliteStore::open(cas_dir)?,
-            scope: MemorySyncScope {
-                viewer_id: viewer_id.into(),
-                auth_fingerprint,
-                endpoint_fingerprint: hex::encode(Sha256::digest(
-                    self.cloud_config.endpoint.trim_end_matches('/').as_bytes(),
-                )),
-                project_canonical_id: self.personal_push_project_id()?,
-                team_id: team_id.map(str::to_owned),
-            },
-            http: ureq::AgentBuilder::new().redirects(0).build(),
+            .ok_or_else(|| CasError::Other("not logged in to Cloud".into()))
+    }
+
+    fn memory_sync_scope(
+        &self,
+        viewer_id: String,
+        project: &str,
+        team_id: Option<&str>,
+        fingerprint: &str,
+    ) -> Result<MemorySyncScope, CasError> {
+        if !valid_id(&viewer_id) {
+            return Err(protocol_error("invalid cache viewer or team"));
+        }
+        Ok(MemorySyncScope {
+            viewer_id,
+            auth_fingerprint: fingerprint.into(),
+            endpoint_fingerprint: hex::encode(Sha256::digest(
+                self.cloud_config.endpoint.trim_end_matches('/').as_bytes(),
+            )),
+            project_canonical_id: project.into(),
+            team_id: team_id.map(str::to_owned),
         })
     }
+}
+
+fn account_rejected() -> CasError {
+    CasError::Other("Cloud account authorization was rejected".into())
 }
 
 impl VersionedMemorySync<'_> {
@@ -308,9 +375,9 @@ impl VersionedMemorySync<'_> {
 
     pub(crate) fn submit(
         &self,
+        mut state: MemorySyncState,
         mutation: MemoryMutation,
     ) -> Result<MemoryMutationOutcome, CasError> {
-        let (mut state, _) = self.protected_scope()?;
         let draft = self.queue_mutation(mutation)?;
         self.submit_draft(&mut state, &draft)
             .map(|(outcome, _)| outcome)
@@ -318,13 +385,13 @@ impl VersionedMemorySync<'_> {
 
     pub(crate) fn read_revisions(
         &self,
+        state: MemorySyncState,
         id: &str,
         author_id: Option<&str>,
         at: Option<DateTime<Utc>>,
         limit: usize,
     ) -> Result<Vec<StoredMemoryRevision>, CasError> {
         let owner = author_id.unwrap_or(&self.scope.viewer_id);
-        let (state, _) = self.protected_scope()?;
         if self.scope.team_id.is_none() && owner != self.scope.viewer_id {
             return Ok(Vec::new());
         }
@@ -350,11 +417,6 @@ impl VersionedMemorySync<'_> {
         Ok(revisions)
     }
 
-    fn protected_scope(&self) -> Result<(MemorySyncState, usize), CasError> {
-        self.refresh()?
-            .ok_or_else(|| protocol_error("memory scope is not protected"))
-    }
-
     fn refresh(&self) -> Result<Option<(MemorySyncState, usize)>, CasError> {
         let observed = self.store.memory_sync_state(&self.scope)?;
         let account = request(self.syncer, &self.http, "/api/me", None)?;
@@ -375,9 +437,7 @@ impl VersionedMemorySync<'_> {
                 self.store
                     .record_memory_scope_access(&self.scope, Some(state), false)?;
             }
-            return Err(CasError::Other(
-                "Cloud account authorization was rejected".into(),
-            ));
+            return Err(account_rejected());
         }
         if account.status != 200
             || account.body["user_id"].as_str() != Some(self.scope.viewer_id.as_str())

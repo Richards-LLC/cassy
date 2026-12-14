@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use cas_store::StoredMemoryRevision;
+use cas_store::{MemorySyncState, StoredMemoryRevision};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
@@ -81,7 +81,9 @@ impl CasService {
             },
         };
         let result = self
-            .with_protected_memory(req.team_id, move |memory| memory.submit(mutation))
+            .with_protected_memory(req.team_id, move |memory, state| {
+                memory.submit(state, mutation)
+            })
             .await?;
         Ok(match result {
             MemoryMutationOutcome::Accepted {
@@ -114,8 +116,8 @@ impl CasService {
         let lookup_id = id.clone();
         let limit = req.limit.unwrap_or(10);
         let revisions = self
-            .with_protected_memory(req.team_id, move |memory| {
-                memory.read_revisions(&lookup_id, req.author_id.as_deref(), None, limit)
+            .with_protected_memory(req.team_id, move |memory, state| {
+                memory.read_revisions(state, &lookup_id, req.author_id.as_deref(), None, limit)
             })
             .await?;
         Ok(CallToolResult::structured(json!({
@@ -132,8 +134,8 @@ impl CasService {
         let at = timestamp(&required(req.as_of, "as_of", "as_of")?, "as_of")?;
         let lookup_id = id.clone();
         let revisions = self
-            .with_protected_memory(req.team_id, move |memory| {
-                memory.read_revisions(&lookup_id, req.author_id.as_deref(), Some(at), 1)
+            .with_protected_memory(req.team_id, move |memory, state| {
+                memory.read_revisions(state, &lookup_id, req.author_id.as_deref(), Some(at), 1)
             })
             .await?;
         Ok(CallToolResult::structured(json!({
@@ -144,7 +146,9 @@ impl CasService {
     async fn with_protected_memory<T: Send + 'static>(
         &self,
         team_id: Option<String>,
-        operation: impl FnOnce(&VersionedMemorySync<'_>) -> Result<T, CasError> + Send + 'static,
+        operation: impl FnOnce(&VersionedMemorySync<'_>, MemorySyncState) -> Result<T, CasError>
+        + Send
+        + 'static,
     ) -> Result<T, McpError> {
         let root = self.inner.cas_root.clone();
         if crate::mcp::qa_sandbox(&root)
@@ -160,7 +164,8 @@ impl CasService {
             let config = CloudConfig::load_from_cas_dir(&root)?;
             let queue = Arc::new(SyncQueue::open_read_only(&root)?);
             let syncer = CloudSyncer::new(queue, config, CloudSyncerConfig::default());
-            operation(&syncer.authenticated_memory(team_id.as_deref())?)
+            let (memory, state) = syncer.authenticated_memory(team_id.as_deref())?;
+            operation(&memory, state)
         })
         .await
         .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?

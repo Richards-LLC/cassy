@@ -759,6 +759,130 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
 }
 
 #[tokio::test]
+async fn cas_5206_mcp_account_denial_revokes_cached_memory() {
+    use crate::mcp::tools::CasService;
+
+    let _env = TestEnvGuard::temp_home();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/me"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user_id": VIEWER})))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let transcript = Transcript::default();
+    Mock::given(method("POST"))
+        .and(path(MEMORY_PATH))
+        .respond_with(transcript.clone())
+        .mount(&server)
+        .await;
+
+    let (fixture, first) = seed();
+    let second = fixture["cases"][3]["response"]["entry_versions"][0].clone();
+    let records = [
+        (first, "2025-01-01T00:00:00Z"),
+        (second, "2025-02-01T00:00:00Z"),
+    ]
+    .map(|(mut record, at)| {
+        record["recorded_at"] = json!(at);
+        record["valid_from"] = record["recorded_at"].clone();
+        record["valid_until"] = Value::Null;
+        serde_json::from_value::<WireRecord>(record)
+            .unwrap()
+            .into_record()
+            .unwrap()
+    });
+    let endpoint = server.uri();
+    let replica = |token| {
+        let client = Replica::new(&endpoint, token);
+        let memory = client.memory();
+        let state = memory
+            .store
+            .record_memory_scope_access(&memory.scope, None, true)
+            .unwrap();
+        memory
+            .store
+            .apply_memory_sync_page(&memory.scope, &state, &records, "c2")
+            .unwrap();
+        drop(memory);
+        client
+    };
+    let client = replica(TOKEN);
+    let control = replica("authorized-client-token");
+    client
+        .memory()
+        .enqueue(replacement(&fixture["cases"][2]["request"]))
+        .unwrap();
+    let service = |client: &Replica| {
+        CasService::new(
+            client.core(),
+            #[cfg(feature = "mcp-proxy")]
+            None,
+        )
+    };
+    let req = |action| {
+        Parameters(
+            serde_json::from_value(json!({
+                "action": action, "id": "e1", "team_id": TEAM,
+            }))
+            .unwrap(),
+        )
+    };
+    let denied = service(&client);
+    let visible = denied.memory(req("get")).await.unwrap();
+    assert!(visible.content[0].as_text().unwrap().text.contains("blue"));
+    let visible = denied.memory(req("list")).await.unwrap();
+    assert!(visible.content[0].as_text().unwrap().text.contains("blue"));
+
+    for status in [503, 401] {
+        let account_failure = Mock::given(method("GET"))
+            .and(path("/api/me"))
+            .and(header("Authorization", format!("Bearer {TOKEN}").as_str()))
+            .respond_with(ResponseTemplate::new(status))
+            .with_priority(1)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let before = server.received_requests().await.unwrap().len();
+        assert!(denied.memory(req("history")).await.is_err());
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), before + 1);
+        assert_eq!(requests[before].url.path(), "/api/me");
+        drop(account_failure);
+        if status == 503 {
+            assert!(denied.memory(req("get")).await.is_ok());
+            assert_eq!(client.cursor().as_deref(), Some("c2"));
+            assert_eq!(client.memory().drafts().unwrap().len(), 1);
+        }
+    }
+
+    drop(denied);
+    let reopened = service(&client);
+    assert!(reopened.memory(req("get")).await.is_err());
+    let listed = reopened.memory(req("list")).await.unwrap();
+    let recall = listed.content[0].as_text().unwrap().text.as_str();
+    assert!(!recall.contains("green") && !recall.contains("blue"));
+    assert!(client.cursor().is_none());
+
+    transcript.negotiate();
+    transcript.page(None, "empty", vec![], false);
+    let reopened_history = reopened.memory(req("history")).await.unwrap();
+    assert_eq!(
+        reopened_history.structured_content.unwrap()["revisions"],
+        json!([])
+    );
+    assert!(client.memory().drafts().unwrap().is_empty());
+
+    transcript.negotiate();
+    transcript.page(Some("c2"), "c2", vec![], false);
+    let control_history = service(&control).memory(req("history")).await.unwrap();
+    let control_history = control_history.structured_content.unwrap();
+    assert_eq!(control_history["revisions"][0]["content"], "blue");
+    assert_eq!(control_history["revisions"][1]["content"], "green");
+    transcript.complete();
+}
+
+#[tokio::test]
 async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
     let _env = TestEnvGuard::temp_home();
     let client = Replica::new("http://127.0.0.1:9", TOKEN);

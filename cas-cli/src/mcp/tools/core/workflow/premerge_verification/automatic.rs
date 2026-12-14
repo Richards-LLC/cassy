@@ -1724,7 +1724,8 @@ mod tests {
         let owner = if separate_owner {
             let owner = Task::new("cas-2901-owner".into(), "Proof owner".into());
             tasks.add(&owner).unwrap();
-            owner
+            // Keep the origin the store assigned so the scope probe can restore it.
+            tasks.get(&owner.id).unwrap()
         } else {
             parent.clone()
         };
@@ -1812,6 +1813,8 @@ mod tests {
 
         let remote_dir = tempfile::tempdir().unwrap();
         let remote = crate::store::init_cas_dir(remote_dir.path()).unwrap();
+        let project = parent.origin_project.as_deref().unwrap();
+        std::fs::write(remote.join("config.toml"), format!("[project]\ncanonical_id = {project:?}\n")).unwrap();
         env.set("CAS_ROOT", &remote);
         let tasks = crate::store::open_task_store(&remote).unwrap();
         tasks.add(&parent).unwrap();

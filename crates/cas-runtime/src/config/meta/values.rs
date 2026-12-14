@@ -1,5 +1,6 @@
 //! Value parsing shared by config and its consumers.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,32 @@ impl AutoDelete {
             Self::After { secs } if secs % 86_400 == 0 => Some(format!("{}d", secs / 86_400)),
             Self::After { secs } if secs % 3600 == 0 => Some(format!("{}h", secs / 3600)),
             Self::After { secs } => Some(format!("{}m", secs / 60)),
+        }
+    }
+
+    /// The project's `secrets.auto_delete`, else keep.
+    pub fn project_default(cas_dir: &Path) -> Self {
+        crate::config::Config::load(cas_dir)
+            .ok()
+            .and_then(|config| config.secrets)
+            .and_then(|secrets| secrets.auto_delete)
+            .and_then(|value| Self::parse(&value))
+            .unwrap_or(Self::Keep)
+    }
+
+    /// How the supervisor's reply states it.
+    pub fn sentence(self) -> Option<String> {
+        match self {
+            Self::Keep => None,
+            Self::AfterUse => Some(
+                "It is deleted once you confirm you have used it: reply to this message \
+                 (in_reply_to=its notification id) when you are done with it."
+                    .into(),
+            ),
+            Self::After { .. } => Some(format!(
+                "It is deleted {} after saving; read it before then.",
+                self.label().unwrap_or_default()
+            )),
         }
     }
 }
@@ -173,7 +200,7 @@ pub fn check_fixy_base_url(base: &str) -> anyhow::Result<url::Url> {
 }
 
 /// https, or http on this machine.
-pub(crate) fn is_secure_fixy_url(url: &url::Url) -> bool {
+pub fn is_secure_fixy_url(url: &url::Url) -> bool {
     let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     !url.cannot_be_a_base() && (url.scheme() == "https" || (url.scheme() == "http" && local))
 }

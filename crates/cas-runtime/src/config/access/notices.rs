@@ -8,7 +8,7 @@ use std::{
 };
 
 #[derive(Debug, Clone)]
-pub(crate) struct RetiredConfigNotice {
+pub struct RetiredConfigNotice {
     pub path: PathBuf,
     pub keys: BTreeSet<String>,
 }
@@ -25,14 +25,14 @@ thread_local! {
 
 /// Nested sweeps borrow the outer command's scope. Only its owner can drain
 /// it, so a helper returning early cannot discard the caller's notices.
-pub(crate) struct RetiredNoticeScope {
+pub struct RetiredNoticeScope {
     owner: bool,
     replay: fn(Vec<RetiredConfigNotice>, bool),
     verbose: bool,
 }
 
 impl RetiredNoticeScope {
-    pub(crate) fn begin(replay: fn(Vec<RetiredConfigNotice>, bool), verbose: bool) -> Self {
+    pub fn begin(replay: fn(Vec<RetiredConfigNotice>, bool), verbose: bool) -> Self {
         let owner = PENDING.with_borrow_mut(|pending| {
             if pending.is_some() {
                 false
@@ -50,7 +50,7 @@ impl RetiredNoticeScope {
 
     /// Return a bounded discovery worker's notices to the command that owns
     /// them. Its later project phases can still mark those notices represented.
-    pub(crate) fn adopt(
+    pub fn adopt(
         notices: Vec<RetiredConfigNotice>,
         replay: fn(Vec<RetiredConfigNotice>, bool),
     ) {
@@ -78,7 +78,7 @@ impl RetiredNoticeScope {
         }
     }
 
-    pub(crate) fn take(&mut self) -> Vec<RetiredConfigNotice> {
+    pub fn take(&mut self) -> Vec<RetiredConfigNotice> {
         if !std::mem::take(&mut self.owner) {
             return Vec::new();
         }
@@ -108,7 +108,7 @@ fn config_path(root: &Path) -> PathBuf {
         .join("config.toml")
 }
 
-pub(crate) fn represented_retired_config(root: &Path) {
+pub fn represented_retired_config(root: &Path) {
     PENDING.with_borrow_mut(|pending| {
         if let Some(pending) = pending {
             let path = config_path(root);

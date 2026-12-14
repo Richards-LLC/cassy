@@ -639,7 +639,7 @@ impl DevTracer {
     /// Buffer an observation under the harness session that will be supplied
     /// to the Stop hook. Hook events run in separate CLI processes, so the
     /// tracer's process-local session ID cannot safely key this buffer.
-    pub(crate) fn buffer_observation_for_session(
+    pub fn buffer_observation_for_session(
         &self,
         session_id: &str,
         tool_name: &str,

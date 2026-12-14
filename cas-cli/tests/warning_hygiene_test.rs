@@ -31,10 +31,10 @@ fn warning_only_symbols_are_scoped_to_the_builds_that_use_them() {
         assert_preceded_by(factory, test, "#[cfg(target_os = \"linux\")]");
     }
 
-    let server_signals = include_str!("../src/server_signals.rs");
+    let server_signals = include_str!("../../crates/cas-runtime/src/server_signals.rs");
     assert_preceded_by(
         server_signals,
-        "pub(crate) fn parse_starttime_from_stat",
+        "pub fn parse_starttime_from_stat",
         "#[cfg(target_os = \"linux\")]",
     );
 

@@ -6,15 +6,15 @@ use crate::config::meta::types::{ConfigMeta, Constraint};
 /// Registry of all configuration options
 pub struct ConfigRegistry {
     /// All config metadata indexed by key
-    pub(crate) configs: HashMap<&'static str, ConfigMeta>,
+    pub configs: HashMap<&'static str, ConfigMeta>,
     /// Config keys organized by section
-    pub(crate) sections: HashMap<&'static str, Vec<&'static str>>,
+    pub sections: HashMap<&'static str, Vec<&'static str>>,
     /// Section descriptions
-    pub(crate) section_descriptions: HashMap<&'static str, &'static str>,
+    pub section_descriptions: HashMap<&'static str, &'static str>,
 }
 
 impl ConfigRegistry {
-    pub(crate) fn empty() -> Self {
+    pub fn empty() -> Self {
         Self {
             configs: HashMap::new(),
             sections: HashMap::new(),
@@ -30,7 +30,7 @@ impl ConfigRegistry {
     }
 
     /// Register a config option
-    pub(crate) fn register(&mut self, meta: ConfigMeta) {
+    pub fn register(&mut self, meta: ConfigMeta) {
         self.sections
             .entry(meta.section)
             .or_default()

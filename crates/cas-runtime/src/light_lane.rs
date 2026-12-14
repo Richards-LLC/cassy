@@ -16,7 +16,7 @@ const LOCK_WAIT: Duration = Duration::from_secs(900);
 const JOB_TIMEOUT: Duration = Duration::from_secs(300);
 const KILL_GRACE: Duration = Duration::from_secs(10);
 
-pub(crate) fn default_model() -> String {
+pub fn default_model() -> String {
     cas_factory::resolve_lane("light", &cas_factory::CapabilitySnapshot::default())
         .ok()
         .and_then(|route| route.spec.model)
@@ -25,7 +25,7 @@ pub(crate) fn default_model() -> String {
 
 /// MCP tool prefix of the harness the light lane runs on, so a job body can
 /// name tools the way that harness sees them (audit D12).
-pub(crate) fn tool_prefix() -> io::Result<&'static str> {
+pub fn tool_prefix() -> io::Result<&'static str> {
     let route = cas_factory::resolve_lane("light", &cas_factory::CapabilitySnapshot::default())
         .map_err(|error| io::Error::other(format!("light lane unavailable: {error}")))?;
     Ok(route.spec.cli.backend().capabilities().tool_prefix)
@@ -101,7 +101,7 @@ fn command(prompt: &str, cwd: &Path) -> io::Result<Command> {
     Ok(command)
 }
 
-pub(crate) fn spawn(prompt: &str, cwd: &Path, log: &Path) -> io::Result<Child> {
+pub fn spawn(prompt: &str, cwd: &Path, log: &Path) -> io::Result<Child> {
     let _ = command(prompt, cwd)?;
     let output = std::fs::File::create(log)?;
     let errors = output.try_clone()?;
@@ -234,7 +234,7 @@ pub fn run_detached_worker(lock: &Path, cwd: &Path, prompt: &str) -> io::Result<
     }
 }
 
-pub(crate) fn run(prompt: &str, cwd: &Path, timeout: Duration) -> io::Result<String> {
+pub fn run(prompt: &str, cwd: &Path, timeout: Duration) -> io::Result<String> {
     let mut child = command(prompt, cwd)?
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

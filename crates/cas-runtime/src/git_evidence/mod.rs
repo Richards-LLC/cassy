@@ -6,7 +6,7 @@
 //! here now; `close_ops` re-exports them unchanged. Every probe that ran under
 //! the epic-measurement deadline still does, through [`measurement`].
 
-pub(crate) mod measurement;
+pub mod measurement;
 
 use measurement::CommandExt as _;
 use std::cell::RefCell;
@@ -18,7 +18,7 @@ use crate::bounded_process::{BoundedCommandError, Command, Deadline, run_command
 use crate::git_memo::{self, Probe};
 
 /// Detect the repository root, remembering successful and negative Git answers.
-pub(crate) fn detect_repo_root(project: &Path) -> anyhow::Result<PathBuf> {
+pub fn detect_repo_root(project: &Path) -> anyhow::Result<PathBuf> {
     const TIMEOUT: Duration = Duration::from_secs(10);
     const NOT_A_REPO: &str = "Not in a git repository";
 
@@ -209,7 +209,7 @@ fn lane_git() -> crate::bounded_process::Command {
 /// name starting with `-` would otherwise be parsed as a command-line
 /// option (by git itself, or by ssh/git's transport helpers) rather than a
 /// ref name.
-pub(crate) fn is_safe_git_refname(name: &str) -> bool {
+pub fn is_safe_git_refname(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-')
 }
 
@@ -220,7 +220,7 @@ pub(crate) fn is_safe_git_refname(name: &str) -> bool {
 /// when that object is absent. Every caller feeds the result to a commit-history
 /// operation, so verify both object existence and commit shape with
 /// `git cat-file -e <refname>^{commit}`.
-pub(crate) fn git_ref_exists(repo_path: &std::path::Path, refname: &str) -> bool {
+pub fn git_ref_exists(repo_path: &std::path::Path, refname: &str) -> bool {
     lane_git()
         .args(["cat-file", "-e", "--", &format!("{refname}^{{commit}}")])
         .current_dir(repo_path)
@@ -234,7 +234,7 @@ pub(crate) fn git_ref_exists(repo_path: &std::path::Path, refname: &str) -> bool
 /// the trimmed stdout instead of just a boolean). Returns `None` on any
 /// failure — used by the cas-4b3f factory-branch-anchor snapshot, where an
 /// unresolvable ref simply means "nothing to anchor yet", not an error.
-pub(crate) fn resolve_branch_sha(repo_path: &std::path::Path, refname: &str) -> Option<String> {
+pub fn resolve_branch_sha(repo_path: &std::path::Path, refname: &str) -> Option<String> {
     let out = lane_git()
         .args(["rev-parse", "--verify", refname])
         .current_dir(repo_path)
@@ -253,7 +253,7 @@ pub(crate) fn resolve_branch_sha(repo_path: &std::path::Path, refname: &str) -> 
 /// Director merge-alert classification resolves all movable refs through this
 /// helper once, then performs every merge-base/count operation against these
 /// immutable IDs so concurrent ref updates cannot produce a mixed snapshot.
-pub(crate) fn resolve_ref_commit_sha(
+pub fn resolve_ref_commit_sha(
     repo_path: &std::path::Path,
     reference: &str,
 ) -> Option<String> {
@@ -274,7 +274,7 @@ pub(crate) fn resolve_ref_commit_sha(
     if sha.is_empty() { None } else { Some(sha) }
 }
 
-pub(crate) fn git_merge_base(
+pub fn git_merge_base(
     repo_path: &std::path::Path,
     left: &str,
     right: &str,
@@ -295,7 +295,7 @@ pub(crate) fn git_merge_base(
     }
 }
 
-pub(crate) fn git_commit_is_ancestor(
+pub fn git_commit_is_ancestor(
     repo_path: &std::path::Path,
     commit: &str,
     descendant: &str,
@@ -367,15 +367,15 @@ pub fn ancestry_probes() -> usize {
 /// polling thread only while [`AncestryMemo::enter`] is held, so hold it for
 /// one poll, never across an await.
 #[derive(Default)]
-pub(crate) struct AncestryMemo(HashMap<AncestryKey, bool>);
+pub struct AncestryMemo(HashMap<AncestryKey, bool>);
 
-pub(crate) struct AncestryScope<'a> {
+pub struct AncestryScope<'a> {
     memo: &'a mut AncestryMemo,
     outer: Option<HashMap<AncestryKey, bool>>,
 }
 
 impl AncestryMemo {
-    pub(crate) fn enter(&mut self) -> AncestryScope<'_> {
+    pub fn enter(&mut self) -> AncestryScope<'_> {
         let mine = std::mem::take(&mut self.0);
         let outer = ANCESTRY.with_borrow_mut(|slot| slot.replace(mine));
         AncestryScope { memo: self, outer }
@@ -426,7 +426,7 @@ fn remember_ancestry(key: AncestryKey, answer: bool) {
 }
 
 /// Number of parents of `commit`, or 0 when git cannot answer.
-pub(crate) fn git_commit_parent_count(repo_path: &std::path::Path, commit: &str) -> usize {
+pub fn git_commit_parent_count(repo_path: &std::path::Path, commit: &str) -> usize {
     let out = match lane_git()
         .arg("-C")
         .arg(repo_path)
@@ -445,7 +445,7 @@ pub(crate) fn git_commit_parent_count(repo_path: &std::path::Path, commit: &str)
 
 /// The blob a commit's tree holds at `path`: `Some(None)` when the path is
 /// absent, `None` when Git cannot answer (which never proves anything).
-pub(crate) fn tree_path_blob(repo_path: &std::path::Path, commit: &str, path: &str) -> Option<Option<String>> {
+pub fn tree_path_blob(repo_path: &std::path::Path, commit: &str, path: &str) -> Option<Option<String>> {
     let output = lane_git()
         .args(["ls-tree", "-z", commit, "--", path])
         .current_dir(repo_path)
@@ -488,9 +488,9 @@ pub(crate) fn tree_path_blob(repo_path: &std::path::Path, commit: &str, path: &s
 ///   no safe `--` end-of-options marker, so a `parent_branch` value
 ///   starting with `-` would otherwise be parsed as a git option instead of
 ///   a ref name.
-pub(crate) const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+pub const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-pub(crate) fn fetch_parent_branch_best_effort(
+pub fn fetch_parent_branch_best_effort(
     repo_path: &std::path::Path,
     parent_branch: &str,
 ) -> bool {
@@ -498,7 +498,7 @@ pub(crate) fn fetch_parent_branch_best_effort(
 }
 
 /// Success-bearing variant for callers that must not describe cached refs as live.
-pub(crate) fn fetch_parent_branch_result(
+pub fn fetch_parent_branch_result(
     repo_path: &std::path::Path,
     parent_branch: &str,
 ) -> BoundedFetch {
@@ -523,7 +523,7 @@ pub(crate) fn fetch_parent_branch_result(
 
 /// How one bounded `git fetch` ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BoundedFetch {
+pub enum BoundedFetch {
     Succeeded,
     Failed,
     TimedOut,
@@ -532,7 +532,7 @@ pub(crate) enum BoundedFetch {
 
 /// Run one `git fetch` with no prompt, no output and a hard deadline of
 /// [`FETCH_TIMEOUT`]; the shared runner for every close-time fetch.
-pub(crate) fn run_bounded_git_fetch(repo_path: &std::path::Path, args: &[&str]) -> BoundedFetch {
+pub fn run_bounded_git_fetch(repo_path: &std::path::Path, args: &[&str]) -> BoundedFetch {
     use std::process::Stdio;
     use std::time::Instant;
 
@@ -590,7 +590,7 @@ pub(crate) fn run_bounded_git_fetch(repo_path: &std::path::Path, args: &[&str]) 
 /// for the primary ancestry path), this tri-state never maps unknown state
 /// to zero. Callers that authorize close must match on [`KnownZero`] only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KnownUnmergedCount {
+pub enum KnownUnmergedCount {
     /// Refs resolved, merge-base computed, rev-list succeeded with count 0.
     KnownZero,
     /// Refs resolved and rev-list reported a positive stranded count.
@@ -609,7 +609,7 @@ pub(crate) enum KnownUnmergedCount {
 ///   (or the cas-cf64 unsafe-refname fail-closed `u32::MAX` case).
 /// - [`KnownUnmergedCount::Unknown`] on any resolution/computation failure —
 ///   never treats "couldn't tell" as "zero ahead".
-pub(crate) fn known_unmerged_factory_commits(
+pub fn known_unmerged_factory_commits(
     repo_path: &std::path::Path,
     factory_branch: &str,
     parent_branch: &str,
@@ -664,7 +664,7 @@ pub(crate) fn known_unmerged_factory_commits(
 }
 
 /// Trimmed stdout of `git <args>` in `repo`, or `None` when Git fails.
-pub(crate) fn git_text(repo: &std::path::Path, args: &[&str]) -> Option<String> {
+pub fn git_text(repo: &std::path::Path, args: &[&str]) -> Option<String> {
     let out = lane_git()
         .args(args)
         .current_dir(repo)

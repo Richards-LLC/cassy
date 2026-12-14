@@ -3,7 +3,7 @@ use crate::config::*;
 
 /// Only allow secure webhook destinations, except HTTP services bound to
 /// localhost/loopback for development.
-pub(crate) fn validate_notification_webhook_url(
+pub fn validate_notification_webhook_url(
     value: &str,
 ) -> Result<Option<url::Url>, MemError> {
     if value.is_empty() {
@@ -48,7 +48,7 @@ impl Config {
     /// (`cas config set factory.write_roots`) calls this, after resolving
     /// every entry with `operator_policy::parse_project_write_roots`;
     /// [`Config::set`] refuses the key.
-    pub(crate) fn set_factory_write_roots(&mut self, roots: Vec<String>) {
+    pub fn set_factory_write_roots(&mut self, roots: Vec<String>) {
         self.factory.get_or_insert_with(FactoryConfig::default).write_roots = roots;
     }
 

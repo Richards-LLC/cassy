@@ -121,8 +121,9 @@ pub fn workspace_root() -> PathBuf {
     }
     runtime_workspace_root().unwrap_or_else(|| {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("cas-cli manifest has workspace parent")
+            .ancestors()
+            .nth(2)
+            .expect("crates/cas-runtime manifest has a workspace grandparent")
             .to_path_buf()
     })
 }

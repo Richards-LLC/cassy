@@ -1,5 +1,5 @@
 /// Generate a unique session ID for this CLI invocation
-pub(crate) fn generate_session_id() -> String {
+pub fn generate_session_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let timestamp = SystemTime::now()
@@ -11,7 +11,7 @@ pub(crate) fn generate_session_id() -> String {
 }
 
 /// Sanitize command arguments to avoid storing sensitive data
-pub(crate) fn sanitize_args(args: &[String]) -> Vec<String> {
+pub fn sanitize_args(args: &[String]) -> Vec<String> {
     args.iter()
         .map(|arg| {
             // Truncate very long arguments

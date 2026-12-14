@@ -46,30 +46,30 @@ static SPAWNS: AtomicU64 = AtomicU64::new(0);
 static WRITES: AtomicU64 = AtomicU64::new(0);
 static PUBLISHED_AT: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn now_secs() -> u64 {
+pub fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
 
-pub(crate) fn footprint_dir() -> Option<PathBuf> {
+pub fn footprint_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".cas").join("footprint"))
 }
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// This thread's spawns and writes, which parallel tests cannot disturb.
-    pub(crate) static THREAD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    pub static THREAD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
 }
 
-pub(crate) fn note_spawn() {
+pub fn note_spawn() {
     SPAWNS.fetch_add(1, Ordering::Relaxed);
     #[cfg(any(test, feature = "test-support"))]
     THREAD_COUNTS.with(|counts| counts.set((counts.get().0 + 1, counts.get().1)));
     publish();
 }
 
-pub(crate) fn note_write() {
+pub fn note_write() {
     WRITES.fetch_add(1, Ordering::Relaxed);
     #[cfg(any(test, feature = "test-support"))]
     THREAD_COUNTS.with(|counts| counts.set((counts.get().0, counts.get().1 + 1)));
@@ -77,7 +77,7 @@ pub(crate) fn note_write() {
 }
 
 /// Cumulative process-wide spawn and write totals.
-pub(crate) fn activity_counts() -> (u64, u64) {
+pub fn activity_counts() -> (u64, u64) {
     (
         SPAWNS.load(Ordering::Relaxed),
         WRITES.load(Ordering::Relaxed),

@@ -325,9 +325,9 @@ A section removed from this file is owned by the code and tests below.
 | Factory launch diagnostics | `cas-cli/src/cli/factory/mod.rs` |
 | Epic lanes shared across hosts | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `cas-cli/src/worktree/git/epic_branch.rs` |
 | Cloud cleanup and rate limits | `cas-cli/src/cloud/shutdown.rs`; `cas-cli/src/cloud/rate_limit.rs` |
-| Project issue repository reads | `cas-cli/src/config/mod.rs`; `cas-cli/src/config/mod_tests.rs` |
+| Project issue repository reads | `crates/cas-runtime/src/config/mod.rs`; `crates/cas-runtime/src/config/mod_tests.rs` |
 | Peer work awareness | `cas-cli/src/cloud/epic_split.rs`; `cas-cli/src/cloud/peers_detail.rs` |
-| Project capture configuration | `cas-cli/src/config/qa_capture.rs`; `cas-cli/src/cli/deliverable.rs` |
+| Project capture configuration | `crates/cas-runtime/src/config/qa_capture.rs`; `cas-cli/src/cli/deliverable.rs` |
 | QA ledger preflight | `cas-cli/src/cli/release_precheck.rs`; `cas-cli/src/factory_ci_retry.rs` |
 | Measured phase outcomes | `cas-cli/src/phase_outcome.rs`; `crates/cas-types/src/task.rs` |
 | Model evaluation close proof | `cas-cli/src/model_eval.rs` |
@@ -335,8 +335,8 @@ A section removed from this file is owned by the code and tests below.
 | Attach socket input diagnostics | `crates/cas-factory-protocol/src/messages/model.rs` |
 | Explicit hub stops during updates | `cas-cli/src/cli/hub.rs` |
 | Bounded MCP status reads | `cas-cli/src/mcp/tools/service/factory_ops.rs`; `cas-cli/src/mcp/tools/core/task/query.rs` |
-| Default Codex worker account | `cas-cli/src/config/meta/seed/coordination.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
-| Cloud reader slots | `cas-cli/src/cloud/coordinator.rs`; `cas-cli/src/config/meta/seed/coordination.rs` |
+| Default Codex worker account | `crates/cas-runtime/src/config/meta/seed/coordination.rs`; `cas-cli/src/mcp/tools/service/factory_ops.rs` |
+| Cloud reader slots | `cas-cli/src/cloud/coordinator.rs`; `crates/cas-runtime/src/config/meta/seed/coordination.rs` |
 | Divergent unparked task migrations | `cas-cli/src/mcp/tools/core/task/update.rs` |
 | Bounded MCP task reads | `cas-cli/src/mcp/tools/core/task/lifecycle.rs`; `cas-cli/src/mcp/tools/core/task/query.rs` |
 | Policy hygiene and stakeholder evidence | `cas-cli/src/mcp/tools/core/rule_drift.rs`; `cas-cli/src/mcp/tools/core/rules.rs` |

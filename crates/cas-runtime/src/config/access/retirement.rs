@@ -12,7 +12,7 @@ use std::{
 use toml_edit::{Decor, Item, RawString, Table, Value};
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ConfigRetirement {
+pub struct ConfigRetirement {
     pub path: PathBuf,
     pub status: &'static str,
     pub removed: Vec<String>,
@@ -61,7 +61,7 @@ impl<'de> Deserialize<'de> for ConfigRetirement {
 
 /// Missing/current files cause no writes, including lock/backup creation.
 /// Re-read under the same lock as every other config writer before replacing.
-pub(crate) fn retire_config(root: &Path, dry_run: bool) -> ConfigRetirement {
+pub fn retire_config(root: &Path, dry_run: bool) -> ConfigRetirement {
     let mut receipt = ConfigRetirement {
         path: root.join("config.toml"),
         status: "unchanged",

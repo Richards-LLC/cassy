@@ -12,17 +12,17 @@ thread_local! {
     static DEADLINE: Cell<Option<Deadline>> = const { Cell::new(None) };
 }
 
-pub(crate) struct Scope(Option<Deadline>);
+pub struct Scope(Option<Deadline>);
 
 impl Scope {
-    pub(crate) fn new(budget: Duration) -> Self {
+    pub fn new(budget: Duration) -> Self {
         let next = (budget != Duration::MAX).then(|| Deadline::after(budget));
         Self(DEADLINE.replace(next))
     }
 
     /// cas-bdd2: install a caller's deadline in a worker thread, so probes run
     /// there honour the same budget and expire at the same instant.
-    pub(crate) fn inherit(deadline: Option<Deadline>) -> Self {
+    pub fn inherit(deadline: Option<Deadline>) -> Self {
         Self(DEADLINE.replace(deadline))
     }
 }
@@ -33,15 +33,15 @@ impl Drop for Scope {
     }
 }
 
-pub(crate) fn deadline() -> Option<Deadline> {
+pub fn deadline() -> Option<Deadline> {
     DEADLINE.get()
 }
 
-pub(crate) fn expired() -> bool {
+pub fn expired() -> bool {
     deadline().is_some_and(|deadline| deadline.remaining().is_zero())
 }
 
-pub(crate) fn check() -> Result<(), String> {
+pub fn check() -> Result<(), String> {
     if expired() {
         Err("epic delivery measurement budget exhausted".into())
     } else {
@@ -94,7 +94,7 @@ fn io_error(error: BoundedCommandError) -> io::Error {
     }
 }
 
-pub(crate) trait CommandExt {
+pub trait CommandExt {
     fn measurement_output(&mut self) -> io::Result<Output>;
     fn measurement_output_with_stdin(&mut self, stdin: Stdio) -> io::Result<Output>;
     fn measurement_status(&mut self) -> io::Result<ExitStatus>;

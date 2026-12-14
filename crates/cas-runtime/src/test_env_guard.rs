@@ -46,13 +46,13 @@ impl Drop for TestEnvGuardNesting {
 /// child `cas init` hit the 300 s default while three isolation re-runs and six
 /// idle daemons competed for the box (cas-c0411). Scrubbing it would put those
 /// children back on the default the runner just overrode.
-pub(crate) const AMBIENT_INIT_TIMEOUT_SECS: &str = "CAS_INIT_TIMEOUT_SECS";
+pub const AMBIENT_INIT_TIMEOUT_SECS: &str = "CAS_INIT_TIMEOUT_SECS";
 
 /// Whether a guarded test process must drop this ambient variable.
 ///
 /// Pure so the exemption is stated once and tested without mutating
 /// process-global environment.
-pub(crate) fn is_scrubbed_ambient_env_key(key: &str) -> bool {
+pub fn is_scrubbed_ambient_env_key(key: &str) -> bool {
     // These are safety controls, not store selectors. Dropping the tripwires
     // silently lets a fixture reach the operator's host registry (cas-88a0).
     if matches!(
@@ -101,7 +101,7 @@ pub(crate) fn is_scrubbed_ambient_env_key(key: &str) -> bool {
         )
 }
 
-pub(crate) fn test_env_lock() -> MutexGuard<'static, ()> {
+pub fn test_env_lock() -> MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
         .lock()
@@ -112,12 +112,12 @@ pub(crate) fn test_env_lock() -> MutexGuard<'static, ()> {
 /// after the fixture drops. This keeps invariant tests from mutating process
 /// environment directly while proving that guard-owned overrides replace,
 /// rather than inherit, ambient values.
-pub(crate) struct AmbientEnvRestore {
+pub struct AmbientEnvRestore {
     saved: Vec<(OsString, Option<OsString>)>,
 }
 
 impl AmbientEnvRestore {
-    pub(crate) fn set(key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+    pub fn set(key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
         let key = key.as_ref();
         let _lock = test_env_lock();
         let saved = vec![(key.to_os_string(), std::env::var_os(key))];
@@ -150,7 +150,7 @@ impl Drop for AmbientEnvRestore {
 /// first mutation, restores all values on drop (including during unwind), and
 /// retains any temporary HOME for the full mutation lifetime. Tests should
 /// never call `set_var`/`remove_var` directly.
-pub(crate) struct TestEnvGuard {
+pub struct TestEnvGuard {
     _lock: MutexGuard<'static, ()>,
     _nesting: TestEnvGuardNesting,
     saved: Vec<(OsString, Option<OsString>)>,
@@ -163,7 +163,7 @@ impl TestEnvGuard {
     /// The operator-only headful fixture uses the selected Claude account.
     /// Restore only its scrubbed credentials, under the guard's existing lock;
     /// ambient Cassy identity, Git selectors and other provider secrets stay isolated.
-    pub(crate) fn preserve_claude_credentials(&mut self) {
+    pub fn preserve_claude_credentials(&mut self) {
         let credentials: Vec<_> = self.saved.iter()
             .filter(|(key, _)| key.to_str().is_some_and(|key|
                 key.starts_with("CLAUDE_") || key.starts_with("ANTHROPIC_")))
@@ -172,7 +172,7 @@ impl TestEnvGuard {
         for (key, value) in credentials { self.set(key, value); }
     }
 
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         // Mark this thread before taking the process-wide lock. A nested
         // constructor can then fail immediately instead of blocking forever
         // on the non-reentrant mutex already held by this thread.
@@ -203,7 +203,7 @@ impl TestEnvGuard {
         guard
     }
 
-    pub(crate) fn temp_home() -> Self {
+    pub fn temp_home() -> Self {
         let mut guard = Self::new();
         let temp = TempDir::new().expect("temp HOME");
         // TempDir may expose a symlinked platform spelling (notably macOS
@@ -248,7 +248,7 @@ impl TestEnvGuard {
         self.set("CAS_ROOT", &root);
     }
 
-    pub(crate) fn with_vars(vars: &[(&str, &str)]) -> Self {
+    pub fn with_vars(vars: &[(&str, &str)]) -> Self {
         let mut guard = Self::new();
         for (key, value) in vars {
             guard.set(*key, *value);
@@ -256,7 +256,7 @@ impl TestEnvGuard {
         guard
     }
 
-    pub(crate) fn with_optional_vars(vars: &[(&str, Option<&str>)]) -> Self {
+    pub fn with_optional_vars(vars: &[(&str, Option<&str>)]) -> Self {
         let mut guard = Self::new();
         for (key, value) in vars {
             match value {
@@ -267,19 +267,19 @@ impl TestEnvGuard {
         guard
     }
 
-    pub(crate) fn run_with_temp_home<T>(f: impl FnOnce(&Path) -> T) -> T {
+    pub fn run_with_temp_home<T>(f: impl FnOnce(&Path) -> T) -> T {
         let guard = Self::temp_home();
         f(guard.home())
     }
 
-    pub(crate) fn home(&self) -> &Path {
+    pub fn home(&self) -> &Path {
         self.temp_home_path
             .as_ref()
             .expect("TestEnvGuard has no temp HOME")
             .as_path()
     }
 
-    pub(crate) fn set(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) {
+    pub fn set(&mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) {
         let key = key.as_ref();
         self.capture(key);
         // SAFETY: the guard holds the process-wide test environment lock until
@@ -287,14 +287,14 @@ impl TestEnvGuard {
         unsafe { std::env::set_var(key, value) };
     }
 
-    pub(crate) fn remove(&mut self, key: impl AsRef<OsStr>) {
+    pub fn remove(&mut self, key: impl AsRef<OsStr>) {
         let key = key.as_ref();
         self.capture(key);
         // SAFETY: see `set`.
         unsafe { std::env::remove_var(key) };
     }
 
-    pub(crate) fn set_current_dir(&mut self, path: impl AsRef<Path>) {
+    pub fn set_current_dir(&mut self, path: impl AsRef<Path>) {
         if self.saved_cwd.is_none() {
             self.saved_cwd = Some(std::env::current_dir().expect("current test directory"));
         }
@@ -308,7 +308,7 @@ impl TestEnvGuard {
     /// test in the process sees a deleted current directory. Both moves go
     /// through [`Self::set_current_dir`].
     #[allow(dead_code)]
-    pub(crate) fn enter_dir(&mut self, path: impl AsRef<Path>) -> CurrentDirGuard<'_> {
+    pub fn enter_dir(&mut self, path: impl AsRef<Path>) -> CurrentDirGuard<'_> {
         let saved = std::env::current_dir().expect("current test directory");
         self.set_current_dir(path);
         CurrentDirGuard { env: self, saved }
@@ -342,7 +342,7 @@ impl TestEnvGuard {
 /// Restores the current directory saved by [`TestEnvGuard::enter_dir`],
 /// and stands in for the guard it borrows meanwhile.
 #[allow(dead_code)]
-pub(crate) struct CurrentDirGuard<'a> {
+pub struct CurrentDirGuard<'a> {
     env: &'a mut TestEnvGuard,
     saved: std::path::PathBuf,
 }
@@ -605,23 +605,23 @@ mod ambient_scrub_tests {
 /// PATH, not PtyConfig.env. No process environment is changed; tests of Cassy
 /// behavior use the built binary.
 #[cfg(unix)]
-pub(crate) struct FakeCasOnPath {
+pub struct FakeCasOnPath {
     bin: TempDir,
     path: OsString,
 }
 
 #[cfg(unix)]
 impl FakeCasOnPath {
-    pub(crate) fn path(&self) -> &OsStr {
+    pub fn path(&self) -> &OsStr {
         &self.path
     }
-    pub(crate) fn bin(&self) -> &Path {
+    pub fn bin(&self) -> &Path {
         self.bin.path()
     }
 }
 
 #[cfg(unix)]
-pub(crate) fn fake_cas_on_path() -> FakeCasOnPath {
+pub fn fake_cas_on_path() -> FakeCasOnPath {
     use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().expect("private cas stand-in directory");
     let cas = bin.path().join("cas");

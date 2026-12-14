@@ -11,12 +11,12 @@ use crate::bounded_process::{BoundedCommandError, Deadline, run_command};
 pub const GH_BIN_ENV: &str = "CAS_GH_BIN";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResolvedRepo {
+pub struct ResolvedRepo {
     pub origin: String,
     pub canonical: String,
 }
 
-pub(crate) fn gh_binary() -> PathBuf {
+pub fn gh_binary() -> PathBuf {
     std::env::var_os(GH_BIN_ENV)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -36,7 +36,7 @@ fn valid_slug(slug: &str) -> bool {
         })
 }
 
-pub(crate) fn origin_slug(cwd: &Path, timeout: Duration) -> Result<Option<String>, String> {
+pub fn origin_slug(cwd: &Path, timeout: Duration) -> Result<Option<String>, String> {
     use crate::git_memo::{self, Probe};
 
     if let Some(known) = git_memo::get(Probe::ConfiguredOrigin, cwd) {
@@ -83,7 +83,7 @@ type CanonicalCache = std::sync::Mutex<
 /// the answer is cached per process, so a daemon tick, a merge or a close
 /// stops spending a GraphQL request on an identity that never changes.
 #[track_caller]
-pub(crate) fn resolve_slug(
+pub fn resolve_slug(
     origin: &str,
     cwd: &Path,
     binary: &Path,
@@ -160,7 +160,7 @@ fn resolve_slug_uncached(
     })
 }
 
-pub(crate) fn resolve_origin(
+pub fn resolve_origin(
     cwd: &Path,
     binary: &Path,
     timeout: Duration,
@@ -172,14 +172,14 @@ pub(crate) fn resolve_origin(
 }
 
 /// Advisory queue settings, never authorization to write a ruleset or merge.
-pub(crate) struct QueueReport {
+pub struct QueueReport {
     pub warning: bool,
     pub message: String,
 }
 
 /// Reuse one response for origin and queue diagnostics, including redirects.
 #[track_caller]
-pub(crate) fn repository_health(
+pub fn repository_health(
     origin: &str,
     cwd: &Path,
     binary: &Path,
@@ -319,7 +319,7 @@ fn queue_report(repo: &serde_json::Value) -> Result<QueueReport, &'static str> {
 /// plan names or branch protection alone. Provider errors are not absence.
 /// Schema: https://docs.github.com/en/graphql/reference/repos#repository
 #[track_caller]
-pub(crate) fn merge_queue_enabled(
+pub fn merge_queue_enabled(
     repo: &str,
     branch: &str,
     cwd: &Path,

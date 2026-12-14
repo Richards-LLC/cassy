@@ -12,7 +12,7 @@ use cas_store::{
 use cas_types::{Agent, AgentRole, AgentStatus};
 use tempfile::TempDir;
 
-#[path = "../../../cas-cli/src/test_env_guard.rs"]
+#[path = "../../cas-runtime/src/test_env_guard.rs"]
 mod test_env_guard;
 use test_env_guard::TestEnvGuard;
 

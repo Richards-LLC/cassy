@@ -15,17 +15,17 @@ use crate::error::MemError;
 use cas_types::ThemeConfig;
 use serde::{Deserialize, Serialize};
 
-pub(crate) mod hooks;
+pub mod hooks;
 pub mod operator_policy;
 mod runtime;
 mod settings;
 mod qa_capture;
 pub use qa_capture::QaCaptureConfig;
-pub(crate) mod qa_registry;
+pub mod qa_registry;
 pub use qa_registry::{QaRegistryConfig, RegistryEnforcement};
 mod upkeep;
 pub use upkeep::{ProjectOverviewConfig, UpkeepConfig, UpkeepStage};
-pub(crate) use upkeep::refresh_upkeep;
+pub use upkeep::refresh_upkeep;
 
 pub use hooks::*;
 pub use runtime::*;
@@ -143,7 +143,7 @@ pub struct Config {
     /// `factory.max_workers` from `~/.cas/config.toml`, applied by `factory()`
     /// only when the project leaves it unset; never serialized.
     #[serde(skip)]
-    pub(crate) user_max_workers: Option<usize>,
+    pub user_max_workers: Option<usize>,
 
     /// `[staging]` — durable staging, configured agent scratch paths, and
     /// tmpfs/ramfs warning thresholds for hook-side write guardrails.
@@ -244,7 +244,7 @@ impl Config {
 
     /// Stored legacy destination selected by an explicitly blank Cassy component.
     /// Bug filing never infers an origin; CLI provenance must use the same rule.
-    pub(crate) fn cassy_issue_legacy_repo(&self) -> Option<&str> {
+    pub fn cassy_issue_legacy_repo(&self) -> Option<&str> {
         let issues = self.issues.as_ref()?;
         issues.components.as_ref()?.cassy.as_deref()
             .filter(|repo| repo.trim().is_empty())
@@ -353,15 +353,15 @@ impl Config {
 
 mod access;
 pub use cas_types::fs_stamp::read_cached_text;
-pub(crate) use access::{ConfigRetirement, retire_config};
-pub(crate) use access::validate_notification_webhook_url;
-pub(crate) use access::{RetiredConfigNotice, RetiredNoticeScope, represented_retired_config};
+pub use access::{ConfigRetirement, retire_config};
+pub use access::validate_notification_webhook_url;
+pub use access::{RetiredConfigNotice, RetiredNoticeScope, represented_retired_config};
 pub use access::{
     get_telemetry_consent, global_cas_dir, load_global_config, prompt_telemetry_consent,
     save_global_config, set_telemetry_consent,
 };
 
-pub(crate) use access::io::{
+pub use access::io::{
     atomic_replace_project_config, commander_mirror_resume_floor, lock_project_config,
 };
 

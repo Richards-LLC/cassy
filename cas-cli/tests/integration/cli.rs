@@ -2,7 +2,7 @@
 //! Cli integration suites, linked once.
 //! Run with nextest for one-process-per-test environment/cwd isolation.
 
-#[path = "../../src/test_env_guard.rs"]
+#[path = "../../../crates/cas-runtime/src/test_env_guard.rs"]
 mod test_env_guard;
 
 #[path = "../artifact_publish_test.rs"]

@@ -10,17 +10,17 @@ use crate::types::Skill;
 /// Validation scripts are availability probes, not general-purpose jobs.
 /// Keeping this bound short prevents a create/update request from holding the
 /// MCP server on an unavailable dependency.
-pub(crate) const VALIDATION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const VALIDATION_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(target_os = "linux")]
 const BUBBLEWRAP_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_VALIDATION_OUTPUT_BYTES: usize = 8 * 1024;
 
 /// User-visible notice attached to successful and failed degraded probes.
-pub(crate) const NETWORK_ISOLATION_WARNING: &str = "WARNING: network isolation is unavailable; bubblewrap is missing or could not create a network namespace, so validation ran in degraded plain-shell mode";
+pub const NETWORK_ISOLATION_WARNING: &str = "WARNING: network isolation is unavailable; bubblewrap is missing or could not create a network namespace, so validation ran in degraded plain-shell mode";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ValidationReport {
-    pub(crate) warning: Option<String>,
+pub struct ValidationReport {
+    pub warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,11 +40,11 @@ enum ValidationMode {
 /// avoids leaking CAS credentials. Validation scripts must be local,
 /// deterministic availability checks that do not require network access.
 #[cfg(test)]
-pub(crate) fn validate_skill(skill: &Skill) -> Result<ValidationReport, String> {
+pub fn validate_skill(skill: &Skill) -> Result<ValidationReport, String> {
     validate_skill_with_policy(skill, false)
 }
 
-pub(crate) fn validate_skill_with_policy(
+pub fn validate_skill_with_policy(
     skill: &Skill,
     require_sandbox: bool,
 ) -> Result<ValidationReport, String> {

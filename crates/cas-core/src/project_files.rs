@@ -8,9 +8,11 @@ pub const MANAGED_INSTRUCTIONS_END: &str = "<!-- CAS:END -->";
 pub const BUILTIN_GITIGNORE_BEGIN: &str = "# >>> Cassy-managed builtin files >>>";
 pub const BUILTIN_GITIGNORE_END: &str = "# <<< Cassy-managed builtin files <<<";
 
-/// Recognize the Cassy source checkout using a caller-supplied file lookup.
+/// Recognize the Cassy source checkout using a caller-supplied file lookup:
+/// the runtime crate's builtin catalog, or cas-cli's before the crate split.
 pub fn authoring(mut is_file: impl FnMut(&str) -> bool) -> bool {
-    is_file("Cargo.toml") && is_file("cas-cli/src/builtins.rs")
+    is_file("Cargo.toml")
+        && (is_file("crates/cas-runtime/src/builtins.rs") || is_file("cas-cli/src/builtins.rs"))
 }
 
 fn generated_agents(content: &str) -> bool {
@@ -91,10 +93,12 @@ mod tests {
 
     #[test]
     fn classifies_authoring_markers_and_managed_paths() {
-        let markers = ["Cargo.toml", "cas-cli/src/builtins.rs"];
-        assert!(authoring(|path| markers.contains(&path)));
-        for marker in markers {
-            assert!(!authoring(|path| path == marker));
+        for catalog in ["crates/cas-runtime/src/builtins.rs", "cas-cli/src/builtins.rs"] {
+            let markers = ["Cargo.toml", catalog];
+            assert!(authoring(|path| markers.contains(&path)));
+            for marker in markers {
+                assert!(!authoring(|path| path == marker));
+            }
         }
 
         let generated =

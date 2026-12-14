@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::{Context, anyhow};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 
-pub(crate) use cas_types::fs_stamp::{Stamp, listed, settled};
+pub use cas_types::fs_stamp::{Stamp, listed, settled};
 
 /// Atomically replace `path`'s contents with `contents`.
 ///
@@ -134,7 +134,7 @@ fn atomic_write_via_temp_path_guarded(
 /// 2:00 AM EST (07:00 UTC) to the first Sunday in November at 2:00 AM EDT
 /// (06:00 UTC); standard time (UTC-5) covers the rest of the year. Machine
 /// fields (front matter, JSON, receipts) stay in UTC ISO-8601.
-pub(crate) fn eastern(instant: DateTime<Utc>) -> DateTime<FixedOffset> {
+pub fn eastern(instant: DateTime<Utc>) -> DateTime<FixedOffset> {
     let year = instant.year();
     let nth_sunday = |month: u32, nth: i64| {
         let first = NaiveDate::from_ymd_opt(year, month, 1).expect("valid month start");
@@ -158,13 +158,13 @@ pub(crate) fn eastern(instant: DateTime<Utc>) -> DateTime<FixedOffset> {
 }
 
 /// `1:04 AM ET`
-pub(crate) fn eastern_time(instant: DateTime<Utc>) -> String {
+pub fn eastern_time(instant: DateTime<Utc>) -> String {
     eastern(instant).format("%-I:%M %p ET").to_string()
 }
 
 /// Why a file could not be turned into source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SkipReason {
+pub enum SkipReason {
     /// Not valid UTF-8 and carrying no BOM that names another encoding.
     NotUtf8,
     /// BOM says UTF-16, but the byte count is odd — the file is truncated or
@@ -178,7 +178,7 @@ pub(crate) enum SkipReason {
 impl SkipReason {
     /// Operator-facing text. Named rather than numeric because this ends up in
     /// a doctor line that must explain itself without a lookup table.
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::NotUtf8 => "not valid UTF-8 and no BOM identifies its encoding",
             Self::TruncatedUtf16 => "UTF-16 BOM but an odd byte count (truncated?)",
@@ -198,7 +198,7 @@ const BOM_UTF16_BE: [u8; 2] = [0xFE, 0xFF];
 /// first token — indexing a file whose first symbol is subtly wrong. That is a
 /// quieter bug than the UTF-16 failure and was never reported, which is
 /// precisely why it is worth removing here.
-pub(crate) fn decode_source(bytes: &[u8]) -> Result<String, SkipReason> {
+pub fn decode_source(bytes: &[u8]) -> Result<String, SkipReason> {
     if bytes.starts_with(&BOM_UTF8) {
         return String::from_utf8(bytes[BOM_UTF8.len()..].to_vec()).map_err(|_| SkipReason::NotUtf8);
     }

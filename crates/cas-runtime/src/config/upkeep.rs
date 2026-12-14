@@ -69,7 +69,7 @@ impl Config {
 /// store here. A typed read also rejects invalid stage values before any write.
 /// Seeded/new projects use explicit enforce; only update adopts existing stores.
 /// Covers G5/G6 (`upkeep.*`) and G1–G3 (`qa.registry.enforce`).
-pub(crate) fn refresh_upkeep(
+pub fn refresh_upkeep(
     root: &Path,
     release: &str,
     seed: bool,

@@ -1114,9 +1114,9 @@ mod builtins_integration_tests {
     #[test]
     fn builtin_gitignore_skips_the_authoring_checkout() {
         let temp = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(temp.path().join("cas-cli/src")).unwrap();
+        std::fs::create_dir_all(temp.path().join("crates/cas-runtime/src")).unwrap();
         std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
-        std::fs::write(temp.path().join("cas-cli/src/builtins.rs"), "// source\n").unwrap();
+        std::fs::write(temp.path().join("crates/cas-runtime/src/builtins.rs"), "// source\n").unwrap();
         let gitignore = temp.path().join(".gitignore");
         let fixture = "source-fixture\n";
         std::fs::write(&gitignore, fixture).unwrap();

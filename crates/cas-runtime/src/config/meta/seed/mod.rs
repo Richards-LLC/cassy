@@ -22,7 +22,7 @@ mod skill_validation;
 mod skills;
 mod slack;
 
-pub(crate) fn populate_registry(registry: &mut ConfigRegistry) {
+pub fn populate_registry(registry: &mut ConfigRegistry) {
     sections::add_section_descriptions(registry);
     accounts::register_accounts(registry);
     hooks_and_code::register_hooks_and_code(registry);

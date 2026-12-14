@@ -341,8 +341,9 @@ struct ComplexityRow {
     checks: Measure<NewChecks>,
 }
 
-/// Where `cas config set` keys are declared (`ConfigMeta { key: .. }`).
-const CONFIG_REGISTRY_PATH: &str = "cas-cli/src/config/meta";
+/// Where `cas config set` keys are declared (`ConfigMeta { key: .. }`): the
+/// runtime crate, or cas-cli at revisions before the crate split.
+const CONFIG_REGISTRY_PATHS: [&str; 2] = ["crates/cas-runtime/src/config/meta", "cas-cli/src/config/meta"];
 const WORKFLOWS_PATH: &str = ".github/workflows";
 
 /// Git revisions bounding a release: its previous tag to its tag, or the
@@ -453,16 +454,18 @@ fn line_churn(repo: &Path, from: &str, to: &str) -> Measure<LineChurn> {
 }
 
 fn config_keys_at(repo: &Path, rev: &str) -> Option<std::collections::BTreeSet<String>> {
-    git_output(repo, &["cat-file", "-e", &format!("{rev}:{CONFIG_REGISTRY_PATH}")])?;
+    let registry = CONFIG_REGISTRY_PATHS
+        .into_iter()
+        .find(|path| git_output(repo, &["cat-file", "-e", &format!("{rev}:{path}")]).is_some())?;
     // `git grep` exits 1 when nothing matches: a registry with no keys yet.
-    let found = git_output(repo, &["grep", "-h", "-o", "-E", r#"key: *"[^"]+""#, rev, "--", CONFIG_REGISTRY_PATH])
+    let found = git_output(repo, &["grep", "-h", "-o", "-E", r#"key: *"[^"]+""#, rev, "--", registry])
         .unwrap_or_default();
     Some(found.lines().filter_map(|line| line.split('"').nth(1).map(str::to_string)).collect())
 }
 
 fn new_config_keys(repo: &Path, from: &str, to: &str) -> Measure<i64> {
     let Some(after) = config_keys_at(repo, to) else {
-        return unknown(format!("no config registry at {CONFIG_REGISTRY_PATH}"));
+        return unknown(format!("no config registry at {}", CONFIG_REGISTRY_PATHS.join(" or ")));
     };
     let before = config_keys_at(repo, from).unwrap_or_default();
     Measure::Known(after.difference(&before).count() as i64)
@@ -1749,7 +1752,7 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
-    const REGISTRY: &str = "cas-cli/src/config/meta/seed/keys.rs";
+    const REGISTRY: &str = "crates/cas-runtime/src/config/meta/seed/keys.rs";
     const WORKFLOW: &str = ".github/workflows/ci.yml";
 
     /// v1.0.0 (lightweight) then three deliveries to v1.1.0 (annotated, tagged

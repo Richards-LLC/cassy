@@ -125,7 +125,7 @@ impl Command {
     }
 
     /// Hydration only changes environment variables, never process or stdio state.
-    pub(crate) fn configure_violet(&mut self, harness: &str) {
+    pub fn configure_violet(&mut self, harness: &str) {
         cas_pty::violet_env::configure_command(&mut self.inner, harness);
     }
 

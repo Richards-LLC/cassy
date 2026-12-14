@@ -19,7 +19,7 @@
 
 use cas_mux::{Pane, SupervisorCli};
 
-#[path = "../../../cas-cli/src/test_env_guard.rs"]
+#[path = "../../cas-runtime/src/test_env_guard.rs"]
 mod test_env_guard;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};

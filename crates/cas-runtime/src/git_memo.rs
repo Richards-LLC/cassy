@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Probe {
+pub enum Probe {
     /// `git rev-parse --show-toplevel` run in the directory.
     Toplevel,
     /// The configured `origin` URL of the repository rooted at the directory.
@@ -37,18 +37,18 @@ fn memo() -> std::sync::MutexGuard<'static, Option<Memo>> {
 }
 
 /// Start remembering probe answers for the rest of this process.
-pub(crate) fn enable_for_process() {
+pub fn enable_for_process() {
     let mut guard = memo();
     guard.get_or_insert_with(|| Memo { ttl: None, answers: HashMap::new() }).ttl = None;
 }
 
 /// Reuse git's answers for one minute in a long-lived process.
-pub(crate) fn enable_bounded_for_process() {
+pub fn enable_bounded_for_process() {
     bound(TTL);
 }
 
 /// Reuse git's answers for ten minutes in the factory daemon.
-pub(crate) fn enable_bounded_for_daemon() {
+pub fn enable_bounded_for_daemon() {
     bound(DAEMON_TTL);
 }
 
@@ -59,7 +59,7 @@ fn bound(ttl: Duration) {
 /// The remembered answer (`Some(None)` is a remembered "no answer"), or `None`
 /// when the memo is off or the probe has not run. Relative paths are never
 /// remembered: the working directory can move under them.
-pub(crate) fn get(probe: Probe, dir: &Path) -> Option<Option<String>> {
+pub fn get(probe: Probe, dir: &Path) -> Option<Option<String>> {
     if !dir.is_absolute() {
         return None;
     }
@@ -70,7 +70,7 @@ pub(crate) fn get(probe: Probe, dir: &Path) -> Option<Option<String>> {
 }
 
 /// Remember `answer` for `probe` in `dir` when the memo is on.
-pub(crate) fn put(probe: Probe, dir: &Path, answer: Option<String>) {
+pub fn put(probe: Probe, dir: &Path, answer: Option<String>) {
     if !dir.is_absolute() {
         return;
     }

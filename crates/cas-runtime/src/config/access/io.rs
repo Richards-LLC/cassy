@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// processes. The lock file itself is stable across atomic replacements.
 static PROJECT_CONFIG_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) struct ProjectConfigWriteLock {
+pub struct ProjectConfigWriteLock {
     file: fs::File,
 }
 
@@ -23,7 +23,7 @@ impl Drop for ProjectConfigWriteLock {
 
 /// Lock the project config's stable sidecar inode. Locking config.toml itself
 /// would not serialize writers after an atomic rename replaces its inode.
-pub(crate) fn lock_project_config(cas_dir: &Path) -> std::io::Result<ProjectConfigWriteLock> {
+pub fn lock_project_config(cas_dir: &Path) -> std::io::Result<ProjectConfigWriteLock> {
     fs::create_dir_all(cas_dir)?;
     let lock_path = cas_dir.join(".config.toml.cas-write.lock");
     let file = fs::OpenOptions::new()
@@ -38,13 +38,13 @@ pub(crate) fn lock_project_config(cas_dir: &Path) -> std::io::Result<ProjectConf
 
 /// Write a complete TOML document through a same-directory temp file, fsync,
 /// and atomic rename. The destination is never opened for in-place writes.
-pub(crate) fn write_project_config_toml(cas_dir: &Path, contents: &str) -> std::io::Result<()> {
+pub fn write_project_config_toml(cas_dir: &Path, contents: &str) -> std::io::Result<()> {
     let _lock = lock_project_config(cas_dir)?;
     let path = cas_dir.join("config.toml");
     atomic_replace_project_config(&path, contents)
 }
 
-pub(crate) fn atomic_replace_project_config(path: &Path, contents: &str) -> std::io::Result<()> {
+pub fn atomic_replace_project_config(path: &Path, contents: &str) -> std::io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -73,7 +73,7 @@ fn mirror_policy_time(path: &Path) -> std::io::Result<Option<chrono::DateTime<ch
 
 /// Shared by every session in the project, including daemons that were down
 /// throughout an operator's false -> true toggle.
-pub(crate) fn commander_mirror_resume_floor(
+pub fn commander_mirror_resume_floor(
     root: &Path,
 ) -> std::io::Result<Option<chrono::DateTime<chrono::Utc>>> {
     let policy = root.join("commander-mirror");
@@ -279,7 +279,7 @@ fn copy_qa_key(local: &mut toml::Value, current: &toml::Value, path: &[&str]) {
 
 impl Config {
     /// Resolve user QA defaults without copying them into project serialization.
-    pub(crate) fn resolved_qa(&self) -> QaConfig {
+    pub fn resolved_qa(&self) -> QaConfig {
         let Some(layers) = &self.qa_layers else {
             return self.qa.clone().unwrap_or_default();
         };
@@ -299,7 +299,7 @@ impl Config {
     }
 
     /// Fold direct field mutations into local policy before a single-key update.
-    pub(crate) fn prepare_qa_set(&mut self) {
+    pub fn prepare_qa_set(&mut self) {
         let local = self.local_qa_value();
         let baseline = qa_value(self.qa.as_ref());
         if let Some(layers) = &mut self.qa_layers {
@@ -309,7 +309,7 @@ impl Config {
     }
 
     /// Preserve explicit default-valued setters as well as typed field changes.
-    pub(crate) fn record_qa_key(&mut self, key: &str) {
+    pub fn record_qa_key(&mut self, key: &str) {
         let current = qa_value(self.qa.as_ref());
         if let Some(layers) = &mut self.qa_layers {
             copy_qa_key(&mut layers.local, &current, &key[3..].split('.').collect::<Vec<_>>());
@@ -332,7 +332,7 @@ impl Config {
     /// An index-side copy has the same settings but still belongs to its
     /// source project. Attribute notices there, without changing read/write
     /// paths or guessing ownership from a temporary directory's spelling.
-    pub(crate) fn load_with_notice_root(
+    pub fn load_with_notice_root(
         cas_dir: &Path,
         notice_root: &Path,
     ) -> Result<Self, MemError> {

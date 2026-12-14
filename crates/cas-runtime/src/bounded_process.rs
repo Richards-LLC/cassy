@@ -21,30 +21,30 @@ const POLL_START: Duration = Duration::from_micros(100);
 const POLL_MAX: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Deadline {
+pub struct Deadline {
     expires_at: Instant,
 }
 
 impl Deadline {
-    pub(crate) fn after(duration: Duration) -> Self {
+    pub fn after(duration: Duration) -> Self {
         Self {
             expires_at: Instant::now() + duration,
         }
     }
 
-    pub(crate) fn remaining(self) -> Duration {
+    pub fn remaining(self) -> Duration {
         self.expires_at.saturating_duration_since(Instant::now())
     }
 }
 
 #[derive(Debug)]
-pub(crate) enum BoundedCommandError {
+pub enum BoundedCommandError {
     TimedOut,
     Io,
 }
 
 #[track_caller]
-pub(crate) fn run_command(
+pub fn run_command(
     command: &mut Command,
     deadline: Deadline,
     per_command_cap: Duration,
@@ -55,7 +55,7 @@ pub(crate) fn run_command(
 /// The same deadline and process-group cleanup for probes with explicit input.
 /// Callers use a file rather than a pipe so writing input cannot block cleanup.
 #[track_caller]
-pub(crate) fn run_command_with_stdin(
+pub fn run_command_with_stdin(
     command: &mut Command,
     deadline: Deadline,
     per_command_cap: Duration,
@@ -70,7 +70,7 @@ pub(crate) fn run_command_with_stdin(
 /// A `gh` run is also counted against the GitHub API budget and refused
 /// without a call while a rate-limit backoff holds (cas-c24e).
 #[track_caller]
-pub(crate) fn run_command_cancellable(
+pub fn run_command_cancellable(
     command: &mut Command,
     deadline: Deadline,
     per_command_cap: Duration,
@@ -82,7 +82,7 @@ pub(crate) fn run_command_cancellable(
 
 /// As [`run_command_cancellable`], counting a `gh` run against `caller`: for
 /// a transport that records where it was built rather than its own line.
-pub(crate) fn run_command_at(
+pub fn run_command_at(
     command: &mut Command,
     deadline: Deadline,
     per_command_cap: Duration,
@@ -161,7 +161,7 @@ fn run_bounded(
 }
 
 #[cfg(unix)]
-pub(crate) fn configure_process_group(command: &mut Command) {
+pub fn configure_process_group(command: &mut Command) {
     // `process_group(0)` is the same setpgid(0, 0) as a pre_exec hook, but
     // lets std spawn with posix_spawn instead of forking the whole process
     // for every probe (cas-0a27).
@@ -169,10 +169,10 @@ pub(crate) fn configure_process_group(command: &mut Command) {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn configure_process_group(_command: &mut Command) {}
+pub fn configure_process_group(_command: &mut Command) {}
 
 #[cfg(unix)]
-pub(crate) fn terminate_process_group(child: &mut std::process::Child) {
+pub fn terminate_process_group(child: &mut std::process::Child) {
     // A negative pid targets only the process group created above.
     unsafe {
         libc::kill(-(child.id() as i32), libc::SIGKILL);
@@ -181,7 +181,7 @@ pub(crate) fn terminate_process_group(child: &mut std::process::Child) {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn terminate_process_group(child: &mut std::process::Child) {
+pub fn terminate_process_group(child: &mut std::process::Child) {
     let _ = child.kill();
     let _ = child.wait();
 }

@@ -32,7 +32,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `migration/` | Forward-only schema migrations. `migrations/` has individual migration files (m001–m218). `detector.rs` introspects existing schema. |
 | `knowledge/` | LLM distillation pipeline for the project wiki: `sources.rs` (what is distillable), `chunk.rs`, `prompt.rs` (role-isolation armor), `llm.rs` (provider-CLI runner + `ScriptedLlm` mock), `merge.rs` (cost-tiered merge), `pipeline.rs` (`run_distillation`) |
 | `ui/` | Ratatui TUI components for factory view: `factory/`, `components/`, `widgets/`, `theme/`, `markdown/` |
-| `config/` | Configuration loading from `.cas/config.toml` (TOML is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`) |
+| `config`, `builtins`, `bounded_process`, `logging`, `tracing`, `telemetry` and 18 other foundation modules | Re-exported from `cas-runtime` at their old paths, so `crate::config` and friends resolve unchanged |
 | `orchestration/` | Agent name generation and orchestration logic |
 | `worktree/` | Git worktree management for factory workers |
 | `consolidation/` | Memory consolidation and decay |
@@ -49,6 +49,7 @@ The runtime socket location does not change `serve --sandbox` store fencing.
 | `cas-store` | SQLite storage layer — trait definitions (`Store`, `TaskStore`, `RuleStore`, `KnowledgeStore`, etc.) and their SQLite implementations. `knowledge_store.rs` is the odd one out: it keeps page *index rows* in SQLite and page *bodies* as markdown on disk. |
 | `cas-search` | Search infrastructure: `Bm25Index` (Tantivy), `LmdbVectorStore` (heed) and score-combination helpers. Local search is **BM25-only** — the vector store and `HybridSearch` are wired but have no local embedder, so semantic ranking is cloud-gated. |
 | `cas-core` | Core business logic, hooks framework, temporal/artifact search types, skill/rule syncing |
+| `cas-runtime` | Runtime foundation below the composition root: configuration (`.cas/config.toml` is the only format written; a legacy `.cas/config.yaml` is migrated once and renamed to `config.yaml.bak`), the builtin catalogs (assets stay in `cas-cli/src/builtins/`), bounded processes, git and GitHub primitives, logging, tracing and telemetry |
 | `cas-mcp` | MCP protocol types and request/response models |
 | `cas-factory` | Factory session lifecycle: `FactoryCore`, config, director, recording, notifications |
 | `cas-factory-protocol` | WebSocket message protocol between supervisor and worker agents |

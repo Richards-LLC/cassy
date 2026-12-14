@@ -105,7 +105,7 @@ impl StakeholderContactPolicy {
 }
 
 impl SlackConfig {
-    pub(crate) fn validate_channels(&self) -> Result<(), String> {
+    pub fn validate_channels(&self) -> Result<(), String> {
         if self.channels.iter().any(|id| {
             !(id.starts_with('C') || id.starts_with('G'))
                 || !(3..=31).contains(&id.len())
@@ -819,7 +819,7 @@ impl Default for BuildGuardConfig {
 
 impl BuildGuardConfig {
     /// Hand-edited TOML can bypass the setter; invalid limits use defaults.
-    pub(crate) fn effective(&self) -> Self {
+    pub fn effective(&self) -> Self {
         let mut limits = self.clone();
         let defaults = Self::default();
         if !limits.max_load_ratio.is_finite() || limits.max_load_ratio <= 0.0 {
@@ -886,7 +886,7 @@ impl Default for AutostaffConfig {
 
 /// Release policy for automatic task-boundary restarts. Serde, defaults and
 /// registry metadata derive from this one value.
-pub(crate) const DEFAULT_RESTART_WORKER_BETWEEN_TASKS: bool = false;
+pub const DEFAULT_RESTART_WORKER_BETWEEN_TASKS: bool = false;
 
 fn default_restart_worker_between_tasks() -> bool {
     DEFAULT_RESTART_WORKER_BETWEEN_TASKS
@@ -1255,19 +1255,19 @@ pub struct FactoryConfig {
     /// files load: they are ignored, noted once by `Config::load`, and dropped
     /// on the next save.
     #[serde(default, rename = "merge_sweep", skip_serializing)]
-    pub(crate) retired_merge_sweep: Option<serde::de::IgnoredAny>,
+    pub retired_merge_sweep: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "merge_sweep_timeout_secs", skip_serializing)]
-    pub(crate) retired_merge_sweep_timeout_secs: Option<serde::de::IgnoredAny>,
+    pub retired_merge_sweep_timeout_secs: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "merge_sweep_quiet_secs", skip_serializing)]
-    pub(crate) retired_merge_sweep_quiet_secs: Option<serde::de::IgnoredAny>,
+    pub retired_merge_sweep_quiet_secs: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "release_gate_home_dir", skip_serializing)]
-    pub(crate) retired_release_gate_home_dir: Option<serde::de::IgnoredAny>,
+    pub retired_release_gate_home_dir: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "merge_sweep_command", skip_serializing)]
-    pub(crate) retired_merge_sweep_command: Option<serde::de::IgnoredAny>,
+    pub retired_merge_sweep_command: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "merge_sweep_cwd", skip_serializing)]
-    pub(crate) retired_merge_sweep_cwd: Option<serde::de::IgnoredAny>,
+    pub retired_merge_sweep_cwd: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "merge_sweep_env", skip_serializing)]
-    pub(crate) retired_merge_sweep_env: Option<serde::de::IgnoredAny>,
+    pub retired_merge_sweep_env: Option<serde::de::IgnoredAny>,
 }
 
 impl FactoryConfig {
@@ -1277,7 +1277,7 @@ impl FactoryConfig {
     }
 
     /// Retired `[factory]` keys this config file still carries.
-    pub(crate) fn retired_keys(&self) -> Vec<&'static str> {
+    pub fn retired_keys(&self) -> Vec<&'static str> {
         [
             ("merge_sweep", self.retired_merge_sweep.is_some()),
             ("merge_sweep_timeout_secs", self.retired_merge_sweep_timeout_secs.is_some()),
@@ -1355,19 +1355,19 @@ fn default_spawn_min_free_gib() -> u32 {
     25
 }
 
-pub(crate) fn default_prompt_retention_days() -> u32 {
+pub fn default_prompt_retention_days() -> u32 {
     7
 }
 
-pub(crate) fn default_event_telemetry_retention_days() -> u32 {
+pub fn default_event_telemetry_retention_days() -> u32 {
     14
 }
 
-pub(crate) fn default_prompt_transcript_retention_days() -> u32 {
+pub fn default_prompt_transcript_retention_days() -> u32 {
     7
 }
 
-pub(crate) fn default_supervisor_queue_retention_days() -> u32 {
+pub fn default_supervisor_queue_retention_days() -> u32 {
     14
 }
 
@@ -1579,7 +1579,7 @@ pub fn project_factory_artifacts_root(
 
 /// Resolve the artifact base and its writable project namespace together.
 /// The workspace hook and close gate use this same configuration boundary.
-pub(crate) struct FactoryArtifactPaths {
+pub struct FactoryArtifactPaths {
     pub base: std::path::PathBuf,
     pub project_root: std::path::PathBuf,
 }
@@ -1596,7 +1596,7 @@ impl FactoryArtifactPaths {
     }
 }
 
-pub(crate) fn resolved_factory_artifact_paths(
+pub fn resolved_factory_artifact_paths(
     cas_root: &std::path::Path,
     configured: Option<&str>,
 ) -> FactoryArtifactPaths {
@@ -1751,19 +1751,19 @@ pub struct NotificationConfig {
     /// accepted so older config files load: they are ignored, noted once by
     /// `Config::load`, and dropped on the next save.
     #[serde(default, rename = "sound_enabled", skip_serializing)]
-    pub(crate) retired_sound_enabled: Option<serde::de::IgnoredAny>,
+    pub retired_sound_enabled: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "display_duration_secs", skip_serializing)]
-    pub(crate) retired_display_duration_secs: Option<serde::de::IgnoredAny>,
+    pub retired_display_duration_secs: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "max_visible", skip_serializing)]
-    pub(crate) retired_max_visible: Option<serde::de::IgnoredAny>,
+    pub retired_max_visible: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "tasks", skip_serializing)]
-    pub(crate) retired_tasks: Option<serde::de::IgnoredAny>,
+    pub retired_tasks: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "entries", skip_serializing)]
-    pub(crate) retired_entries: Option<serde::de::IgnoredAny>,
+    pub retired_entries: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "rules", skip_serializing)]
-    pub(crate) retired_rules: Option<serde::de::IgnoredAny>,
+    pub retired_rules: Option<serde::de::IgnoredAny>,
     #[serde(default, rename = "skills", skip_serializing)]
-    pub(crate) retired_skills: Option<serde::de::IgnoredAny>,
+    pub retired_skills: Option<serde::de::IgnoredAny>,
 }
 
 impl Default for NotificationConfig {
@@ -1788,7 +1788,7 @@ impl Default for NotificationConfig {
 
 impl NotificationConfig {
     /// Retired `[notifications]` keys this config file still carries.
-    pub(crate) fn retired_keys(&self) -> Vec<&'static str> {
+    pub fn retired_keys(&self) -> Vec<&'static str> {
         [
             ("sound_enabled", self.retired_sound_enabled.is_some()),
             ("display_duration_secs", self.retired_display_duration_secs.is_some()),
@@ -2191,7 +2191,7 @@ fn default_promotion_evidence() -> Vec<String> {
 }
 
 /// Normalize and validate the configurable rule-promotion evidence sources.
-pub(crate) fn parse_promotion_evidence(value: &str) -> Result<Vec<String>, String> {
+pub fn parse_promotion_evidence(value: &str) -> Result<Vec<String>, String> {
     let sources: Vec<String> = value
         .split(',')
         .map(|source| source.trim().to_ascii_lowercase())

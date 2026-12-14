@@ -20,7 +20,7 @@ use crate::fs_stamp::{self, atomic_write};
 
 /// How long every caller stays off GitHub after a rate-limit response.
 /// GitHub asks secondary-limit clients to wait at least a minute.
-pub(crate) const BACKOFF: Duration = Duration::from_secs(120);
+pub const BACKOFF: Duration = Duration::from_secs(120);
 /// The longest a spent hourly quota holds callers off: its reset is at most
 /// an hour away.
 const QUOTA_WINDOW: Duration = Duration::from_secs(3600);
@@ -60,9 +60,9 @@ thread_local! {
 /// CI read): the `gh` calls this thread makes while it lives are background.
 /// Every other call is priority (merge admission, release, bug filing).
 #[must_use]
-pub(crate) struct Background(bool);
+pub struct Background(bool);
 
-pub(crate) fn background() -> Background {
+pub fn background() -> Background {
     Background(BACKGROUND.with(|flag| flag.replace(true)))
 }
 
@@ -98,7 +98,7 @@ fn reserve_background_call() -> anyhow::Result<bool> {
 }
 
 /// One `gh` invocation being measured.
-pub(crate) struct GhCall {
+pub struct GhCall {
     caller: String,
     class: String,
     started: Instant,
@@ -119,7 +119,7 @@ fn agent(background: bool) -> String {
 
 impl GhCall {
     /// `None` unless `command` runs the GitHub CLI.
-    pub(crate) fn start(command: &Command, caller: &Location<'_>) -> Option<Self> {
+    pub fn start(command: &Command, caller: &Location<'_>) -> Option<Self> {
         // Unit tests run `gh` stubs; only a test that opts in is measured,
         // so no test writes the real machine's log or obeys its backoff.
         #[cfg(any(test, feature = "test-support"))]
@@ -143,7 +143,7 @@ impl GhCall {
         })
     }
 
-    pub(crate) fn refused_output(&self) -> Option<Output> {
+    pub fn refused_output(&self) -> Option<Output> {
         if self.class == "api rate_limit" || self.class.starts_with("auth ") {
             return None;
         }
@@ -170,7 +170,7 @@ impl GhCall {
 
     /// Records the call; a rate-limit response arms the hold and comes back
     /// as the same reset-bearing refusal every held call gets.
-    pub(crate) fn finish<E>(self, result: Result<Output, E>) -> Result<Output, E> {
+    pub fn finish<E>(self, result: Result<Output, E>) -> Result<Output, E> {
         let ms = self.started.elapsed().as_millis();
         let limit = result.as_ref().ok().filter(|output| !output.status.success()).and_then(rate_limit_kind);
         let outcome = match (&result, limit) {
@@ -195,7 +195,7 @@ impl GhCall {
 /// `Command::output` for a `gh` call site outside `bounded_process`: the
 /// same budget log, backoff and process-group bound (cas-c24e).
 #[track_caller]
-pub(crate) fn output(command: &mut Command, timeout: Duration) -> std::io::Result<Output> {
+pub fn output(command: &mut Command, timeout: Duration) -> std::io::Result<Output> {
     use crate::bounded_process::{BoundedCommandError, Deadline, run_command};
     run_command(command, Deadline::after(timeout), timeout).map_err(|error| match error {
         BoundedCommandError::TimedOut => std::io::Error::new(std::io::ErrorKind::TimedOut, "gh timed out"),
@@ -221,7 +221,7 @@ fn quota_wait(program: &Path, limit: Limit) -> Duration {
 /// One of GitHub's hourly quotas for this user, as its free `rate_limit`
 /// endpoint reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CoreBudget {
+pub struct CoreBudget {
     pub remaining: u64,
     pub limit: u64,
     pub reset: u64,
@@ -285,7 +285,7 @@ fn rate_limited_until(backoff_until: u64) -> u64 {
         .map_or(backoff_until, |core| core.reset.max(backoff_until))
 }
 
-pub(crate) fn eastern_time(unix_secs: u64) -> String {
+pub fn eastern_time(unix_secs: u64) -> String {
     chrono::DateTime::from_timestamp(unix_secs as i64, 0)
         .map_or_else(|| "an unknown time".into(), fs_stamp::eastern_time)
 }
@@ -304,11 +304,11 @@ fn parse_core_budget(bytes: &[u8]) -> Option<CoreBudget> {
 
 /// Read the core budget from `/rate_limit`, which costs no request, and keep
 /// it for every `gh` caller on the machine to name in its refusals.
-pub(crate) fn read_core_budget() -> Option<CoreBudget> {
+pub fn read_core_budget() -> Option<CoreBudget> {
     quota(&crate::github_repo::gh_binary(), "core")
 }
 
-pub(crate) fn remembered_core_budget() -> Option<CoreBudget> {
+pub fn remembered_core_budget() -> Option<CoreBudget> {
     #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
@@ -326,7 +326,7 @@ pub(crate) fn remembered_core_budget() -> Option<CoreBudget> {
 
 /// Which of GitHub's limits answered a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Limit {
+pub enum Limit {
     Core,
     GraphQl,
     Secondary,
@@ -355,14 +355,14 @@ impl Limit {
 
 /// The GitHub response that armed the standing backoff (cas-86d6).
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Cause {
+pub struct Cause {
     pub limit: Limit,
     pub class: String,
     pub caller: String,
     pub armed_at: u64,
 }
 
-pub(crate) fn local_refusal(output: &Output) -> Option<String> {
+pub fn local_refusal(output: &Output) -> Option<String> {
     (output.status.code() == Some(TEMPFAIL_EXIT))
         .then(|| String::from_utf8_lossy(&output.stderr).trim().to_string())
         .filter(|text| {
@@ -403,7 +403,7 @@ fn rate_limit_kind(output: &Output) -> Option<Limit> {
 
 /// A failure message that carries GitHub's rate-limit refusal or this
 /// machine's backoff refusal, as opposed to an auth or transport failure.
-pub(crate) fn names_rate_limit(message: &str) -> bool {
+pub fn names_rate_limit(message: &str) -> bool {
     let text = message.to_ascii_lowercase();
     ["github rate-limit backoff", "github api quota exhausted", "api rate limit exceeded", "api rate limit already exceeded", "secondary rate limit", "rate_limited"]
         .iter()
@@ -413,7 +413,7 @@ pub(crate) fn names_rate_limit(message: &str) -> bool {
 /// cas-c24e: one answer per `key` per `ttl` for every Cassy process on this
 /// machine (the merge-queue listing). The first caller past the TTL fetches
 /// under a file lock; the others read its answer. Failures are not cached.
-pub(crate) fn shared_read<E>(
+pub fn shared_read<E>(
     key: &str,
     ttl: Duration,
     fetch: impl FnOnce() -> Result<Vec<u8>, E>,
@@ -425,7 +425,7 @@ pub(crate) fn shared_read<E>(
 /// (cas-0bc1): `ttl_for` sees the bytes and returns their lifetime, so a
 /// commit's unfinished checks can be re-read in three minutes and its finished
 /// ones in ten.
-pub(crate) fn shared_read_by<E>(
+pub fn shared_read_by<E>(
     key: &str,
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce() -> Result<Vec<u8>, E>,
@@ -461,7 +461,7 @@ pub(crate) fn shared_read_by<E>(
 }
 
 /// A conditional GitHub read's answer (cas-2c0b8).
-pub(crate) enum Conditional {
+pub enum Conditional {
     Modified { body: Vec<u8>, etag: Option<String> },
     /// 304: the stored answer is still current, at no quota cost.
     NotModified,
@@ -471,7 +471,7 @@ pub(crate) enum Conditional {
 /// `If-None-Match` (cas-2c0b8). GitHub answers an unchanged resource 304 and
 /// does not count it against the quota; the stored answer is then shared for
 /// another lifetime. `fetch` gets the ETag only when its answer is stored.
-pub(crate) fn conditional_read_by<E>(
+pub fn conditional_read_by<E>(
     key: &str,
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce(Option<&str>) -> Result<Conditional, E>,
@@ -518,7 +518,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 /// `gh api --include` output split into its status, ETag and body. Output
 /// without a status line is all body.
-pub(crate) fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
+pub fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
     if !stdout.starts_with(b"HTTP/") {
         return (None, None, stdout);
     }
@@ -536,7 +536,7 @@ pub(crate) fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
 
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
-pub(crate) fn remember(key: &str, bytes: &[u8]) {
+pub fn remember(key: &str, bytes: &[u8]) {
     #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
@@ -551,7 +551,7 @@ pub(crate) fn remember(key: &str, bytes: &[u8]) {
 }
 
 /// The answer [`remember`] kept under `key`, while it is under `ttl` old.
-pub(crate) fn remembered(key: &str, ttl: Duration) -> Option<Vec<u8>> {
+pub fn remembered(key: &str, ttl: Duration) -> Option<Vec<u8>> {
     #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
@@ -568,7 +568,7 @@ fn cache_name(key: &str) -> String {
 }
 
 /// Drop one shared answer so the next reader fetches (cas-0bc1).
-pub(crate) fn invalidate(key: &str) {
+pub fn invalidate(key: &str) {
     #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
@@ -580,14 +580,14 @@ pub(crate) fn invalidate(key: &str) {
 
 /// How long a commit's unfinished check-runs answer is shared, and so how long
 /// a commit GitHub does not have stays remembered (cas-cf7d).
-pub(crate) const UNFINISHED_CHECK_RUNS_TTL: Duration = Duration::from_secs(180);
+pub const UNFINISHED_CHECK_RUNS_TTL: Duration = Duration::from_secs(180);
 
 /// How long a commit's check-runs answer is shared (cas-0bc1, cas-ce88): three
 /// minutes while any check is unfinished, ten once all have completed. The CI
 /// watch reads the run list every poll and answers any change in a commit's
 /// runs, a finish included, with [`invalidate`]; the lifetimes only bound a
 /// change it cannot see. Each pending commit costs about 20 reads an hour.
-pub(crate) fn check_runs_ttl(bytes: &[u8]) -> Duration {
+pub fn check_runs_ttl(bytes: &[u8]) -> Duration {
     let finished = serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
         .and_then(|answer| answer.get("check_runs")?.as_array().cloned())
@@ -602,23 +602,23 @@ pub(crate) fn check_runs_ttl(bytes: &[u8]) -> Duration {
 /// (cas-a9eb): answers cached in one poll expire spread over that tenth, not
 /// together in one later poll. It only shortens, so no refresh comes after
 /// `ttl`, and a zero lifetime stays zero.
-pub(crate) fn jittered(ttl: Duration, key: &str) -> Duration {
+pub fn jittered(ttl: Duration, key: &str) -> Duration {
     let share = key.bytes().fold(0u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(u32::from(byte))) % 100;
     ttl.mul_f64(1.0 - f64::from(share) / 1000.0)
 }
 
 /// The shared key of one commit's check-runs answer, for every reader.
-pub(crate) fn check_runs_key(repo: &str, sha: &str) -> String {
+pub fn check_runs_key(repo: &str, sha: &str) -> String {
     format!("check-runs {repo} {sha}")
 }
 
-pub(crate) fn stored_check_runs(repo: &str, sha: &str) -> Option<Vec<u8>> {
+pub fn stored_check_runs(repo: &str, sha: &str) -> Option<Vec<u8>> {
     let name = cache_name(&check_runs_key(repo, sha));
     std::fs::read(cas_home()?.join("gh-cache").join(format!("{name}.json"))).ok()
 }
 
 /// A stable, id-free name for what a call asks GitHub for.
-pub(crate) fn endpoint_class(args: &[&OsStr]) -> String {
+pub fn endpoint_class(args: &[&OsStr]) -> String {
     let args: Vec<String> = args.iter().map(|a| a.to_string_lossy().into_owned()).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with('-')).collect();
     match words.as_slice() {
@@ -695,7 +695,7 @@ fn read_stamp() -> Option<u64> {
     std::fs::read_to_string(cas_home()?.join(STAMP)).ok()?.trim().parse().ok()
 }
 
-pub(crate) fn backoff_remaining() -> Option<Duration> {
+pub fn backoff_remaining() -> Option<Duration> {
     let until = read_stamp()?;
     let now = now_secs();
     (until > now).then(|| Duration::from_secs(until - now))
@@ -703,7 +703,7 @@ pub(crate) fn backoff_remaining() -> Option<Duration> {
 
 /// What armed the standing backoff, or `None` when none stands or its stamp
 /// was written without a cause (an older binary, or [`set_backoff`]).
-pub(crate) fn backoff_cause() -> Option<Cause> {
+pub fn backoff_cause() -> Option<Cause> {
     let until = read_stamp().filter(|until| *until > now_secs())?;
     let text = std::fs::read_to_string(cas_home()?.join(CAUSE)).ok()?;
     let mut fields = text.trim_end().split('\t');
@@ -720,7 +720,7 @@ pub(crate) fn backoff_cause() -> Option<Cause> {
     })
 }
 
-pub(crate) fn set_backoff(duration: Duration) {
+pub fn set_backoff(duration: Duration) {
     arm(duration, None);
 }
 
@@ -782,7 +782,7 @@ fn sweep_old_logs(dir: &Path, today: chrono::NaiveDate) {
 }
 
 /// Calls in the last `window`, grouped by caller and class, most first.
-pub(crate) struct Usage {
+pub struct Usage {
     pub total: usize,
     pub graphql: usize,
     pub refused: usize,
@@ -793,7 +793,7 @@ pub(crate) struct Usage {
     pub agents: Vec<(String, usize)>,
 }
 
-pub(crate) fn usage(window: Duration, top: usize) -> Usage {
+pub fn usage(window: Duration, top: usize) -> Usage {
     let now = chrono::Utc::now();
     let since = now.timestamp() - window.as_secs() as i64;
     let mut counts = std::collections::BTreeMap::<(String, String), usize>::new();
@@ -840,7 +840,7 @@ pub(crate) fn usage(window: Duration, top: usize) -> Usage {
 /// Calls by agent, most first, for `worker_status` and `cas doctor`
 /// (cas-2c0b8). A `gh` an agent's shell runs directly is not Cassy's and is
 /// not counted.
-pub(crate) fn by_agent(usage: &Usage) -> String {
+pub fn by_agent(usage: &Usage) -> String {
     const SHOWN: usize = 8;
     let mut shown: Vec<String> = usage.agents.iter().take(SHOWN).map(|(agent, n)| format!("{agent} {n}")).collect();
     if usage.agents.len() > SHOWN {
@@ -850,7 +850,7 @@ pub(crate) fn by_agent(usage: &Usage) -> String {
 }
 
 /// `worker_status`'s line: the last hour's Cassy GitHub calls by agent.
-pub(crate) fn worker_status_line() -> String {
+pub fn worker_status_line() -> String {
     let usage = usage(Duration::from_secs(3600), 0);
     format!(
         "GitHub API, last hour on this machine: {} calls, {} free 304s; {}",
@@ -862,7 +862,7 @@ pub(crate) fn worker_status_line() -> String {
 
 /// `cas doctor`'s line: last hour's calls, GraphQL share and top callers,
 /// and the shared core quota, which warns under a fifth left.
-pub(crate) fn doctor_summary() -> (bool, String) {
+pub fn doctor_summary() -> (bool, String) {
     let usage = usage(Duration::from_secs(3600), 5);
     let backoff = backoff_remaining();
     let mut message = format!(

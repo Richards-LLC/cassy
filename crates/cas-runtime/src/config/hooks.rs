@@ -172,7 +172,7 @@ impl PostToolUseHookConfig {
     /// Old saved defaults limited this hook to observation tools. Context
     /// recovery (cas-b8f6) needs the first result, including Read and MCP.
     /// Upgrade that exact old set; genuinely custom matchers remain intact.
-    pub(crate) fn claude_matcher(&self) -> String {
+    pub fn claude_matcher(&self) -> String {
         if same_matcher_set(&self.matcher, &default_capture_tools()) {
             default_post_tool_use_matcher().join("|")
         } else {
@@ -253,14 +253,14 @@ fn default_pre_tool_use_timeout() -> u32 {
 /// post, and `artifact` (whose `post` action uploads through Violet,
 /// cassy#1148). The historical constant name is retained; all mandatory MCP
 /// policy uses this one matcher.
-pub(crate) const SLACK_POLICY_MATCHER: &str =
+pub const SLACK_POLICY_MATCHER: &str =
     ".*[Ss][Ll][Aa][Cc][Kk].*|.*mcp_execute|.*violet_post|.*_artifact";
 
 // Persisted defaults from builds whose matcher also named coordination calls.
 const RETIRED_COORDINATION_POLICY_MATCHER: &str =
     ".*[Ss][Ll][Aa][Cc][Kk].*|.*mcp_execute|.*violet_post|.*_artifact|.*_coordination$";
 
-pub(crate) fn default_pre_tool_use_matcher() -> Vec<String> {
+pub fn default_pre_tool_use_matcher() -> Vec<String> {
     vec![
         SLACK_POLICY_MATCHER.into(),
         "Read".into(),
@@ -287,7 +287,7 @@ fn same_matcher_set(left: &[String], right: &[String]) -> bool {
 /// failed. Claude Code, Grok and Codex all read `timeout` in seconds, and the
 /// guard fails closed, so a budget below a loaded host's response time (an
 /// incident saw ~30 s) would deny every tool instead of one slow check.
-pub(crate) const PRE_TOOL_GUARD_TIMEOUT_SECS: u64 = cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS;
+pub const PRE_TOOL_GUARD_TIMEOUT_SECS: u64 = cas_pty::CODEX_PRE_TOOL_TIMEOUT_SECS;
 
 /// The Claude-format PreToolUse guard handler, shared by `.claude/settings.json`
 /// (read by Claude Code and by Grok) and the factory per-role settings. It is
@@ -297,7 +297,7 @@ pub(crate) const PRE_TOOL_GUARD_TIMEOUT_SECS: u64 = cas_pty::CODEX_PRE_TOOL_TIME
 /// not cover an exit-0 reply the harness cannot parse (it reads that as allow),
 /// so `cas hook PreToolUse` answers its own failures with a parseable deny
 /// (`process_hook_input`) instead of relying on the harness.
-pub(crate) fn pre_tool_guard_handler(timeout_secs: u64) -> serde_json::Value {
+pub fn pre_tool_guard_handler(timeout_secs: u64) -> serde_json::Value {
     serde_json::json!({
         "type": "command",
         "command": "cas hook PreToolUse",
@@ -309,7 +309,7 @@ pub(crate) fn pre_tool_guard_handler(timeout_secs: u64) -> serde_json::Value {
 impl PreToolUseHookConfig {
     /// `timeout` converted to the seconds harnesses read, never below
     /// [`PRE_TOOL_GUARD_TIMEOUT_SECS`].
-    pub(crate) fn guard_timeout_secs(&self) -> u64 {
+    pub fn guard_timeout_secs(&self) -> u64 {
         u64::from(self.timeout)
             .div_ceil(1000)
             .max(PRE_TOOL_GUARD_TIMEOUT_SECS)
@@ -320,7 +320,7 @@ impl PreToolUseHookConfig {
     /// were added after those defaults were persisted; their omission is not an
     /// opt-out.
     /// Other custom sets keep their order, with the independent Slack policy.
-    pub(crate) fn claude_matcher(&self) -> String {
+    pub fn claude_matcher(&self) -> String {
         let canonical = default_pre_tool_use_matcher();
         let added_later = |entry: &&String| {
             matches!(

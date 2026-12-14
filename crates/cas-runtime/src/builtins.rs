@@ -131,7 +131,7 @@ fn remove_legacy_grok_finish(grok_dir: &Path) -> std::io::Result<()> {
 
 /// OpenCode's user config holds the seed as a `/finish` command, beside the
 /// builtin skill. Update never otherwise touches that directory.
-pub(crate) fn remove_legacy_opencode_finish() -> std::io::Result<bool> {
+pub fn remove_legacy_opencode_finish() -> std::io::Result<bool> {
     let Some(config) = opencode_config_dir() else {
         return Ok(false);
     };
@@ -206,7 +206,7 @@ fn prepare_claude_finish(target_dir: &Path) -> std::io::Result<bool> {
 }
 
 /// Equip a new or existing account without refreshing unrelated configuration.
-pub(crate) fn sync_finish_builtins(
+pub fn sync_finish_builtins(
     harness: SupervisorCli,
     target_dir: &Path,
 ) -> std::io::Result<SyncResult> {
@@ -3904,7 +3904,7 @@ fn is_shipped_builtin_reference_version(path: &str, content_hash: &str) -> bool 
 /// file it once shipped (`/<harness dir>/<catalog path>`), including paths a
 /// later release retired. A managed block holding only such lines is Cassy's
 /// own earlier write, never a user edit (cas-3199).
-pub(crate) fn previously_shipped_gitignore_entry(entry: &str) -> bool {
+pub fn previously_shipped_gitignore_entry(entry: &str) -> bool {
     let Some(rest) = entry.strip_prefix('/') else {
         return false;
     };
@@ -4086,14 +4086,14 @@ pub fn skipped_owned_references(cas_root: &Path) -> BTreeMap<String, Vec<String>
 /// repository (Cargo, CONTRIBUTING, journey-eval.sh, assembly-proof.py, the
 /// merge queue, hub-web). Everything between `begin` and `else` is cas-src
 /// text; the optional `else` branch is its project-neutral replacement.
-pub(crate) const CAS_SRC_BEGIN: &str = "<!-- cas-src:begin -->";
-pub(crate) const CAS_SRC_ELSE: &str = "<!-- cas-src:else -->";
-pub(crate) const CAS_SRC_END: &str = "<!-- cas-src:end -->";
+pub const CAS_SRC_BEGIN: &str = "<!-- cas-src:begin -->";
+pub const CAS_SRC_ELSE: &str = "<!-- cas-src:else -->";
+pub const CAS_SRC_END: &str = "<!-- cas-src:end -->";
 
 /// Render one builtin body for its install scope (cas-3199). The cas-src
 /// checkout keeps the cas-src branch; every other target, including the
 /// personal dirs every project reads first, keeps only the neutral branch.
-pub(crate) fn render_for_scope(content: &str, cas_src: bool) -> std::borrow::Cow<'_, str> {
+pub fn render_for_scope(content: &str, cas_src: bool) -> std::borrow::Cow<'_, str> {
     if !content.contains(CAS_SRC_BEGIN) {
         return std::borrow::Cow::Borrowed(content);
     }
@@ -4457,7 +4457,7 @@ pub fn sync_all_builtins_for_project(
 }
 
 /// Preserve the update preflight's exact conflicting paths in both writes and pruning.
-pub(crate) fn sync_all_builtins_for_project_excluding(
+pub fn sync_all_builtins_for_project_excluding(
     harness: SupervisorCli, project_root: &Path, excluded: &[PathBuf],
 ) -> std::io::Result<SyncResult> {
     match harness {
@@ -4733,7 +4733,7 @@ fn package_declares_any(package: &serde_json::Value, names: &[&str]) -> bool {
     })
 }
 
-pub(crate) use cas_core::project_files::render_builtin_gitignore_block;
+pub use cas_core::project_files::render_builtin_gitignore_block;
 pub use cas_core::project_files::{BUILTIN_GITIGNORE_BEGIN, BUILTIN_GITIGNORE_END};
 
 /// Result of maintaining a project's Cassy builtin ignore block.
@@ -4851,7 +4851,7 @@ pub fn ensure_builtin_gitignore_with_skill_dirs(
     })
 }
 
-pub(crate) fn authoring(root: &Path) -> bool {
+pub fn authoring(root: &Path) -> bool {
     cas_core::project_files::authoring(|path| root.join(path).is_file())
 }
 
@@ -5560,10 +5560,10 @@ pub fn extract_body(content: &str) -> &str {
 }
 
 /// Claude Code harness truncation point for inline supervisor guidance.
-pub(crate) const SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES: usize = 8_192;
+pub const SUPERVISOR_GUIDANCE_HARD_CEILING_BYTES: usize = 8_192;
 
 /// Early-warning margin that preserves room for launch wrappers and banners.
-pub(crate) const SUPERVISOR_GUIDANCE_SOFT_CAP_BYTES: usize = 8_000;
+pub const SUPERVISOR_GUIDANCE_SOFT_CAP_BYTES: usize = 8_000;
 
 /// Get the supervisor guidance injected at factory SessionStart.
 ///
@@ -9385,7 +9385,7 @@ This is the body content."#;
 }
 
 /// Read-only provenance check used before update changes a dirty managed body.
-pub(crate) fn matches_shipped_project_file(path: &str, bytes: &[u8]) -> bool {
+pub fn matches_shipped_project_file(path: &str, bytes: &[u8]) -> bool {
     let Some((_, relative)) = path.trim_start_matches('.').split_once('/') else {
         return false;
     };
@@ -9410,7 +9410,7 @@ pub(crate) fn matches_shipped_project_file(path: &str, bytes: &[u8]) -> bool {
 }
 
 /// Catalog-managed bodies cannot silently claim an existing project override.
-pub(crate) fn project_managed_body(path: &str) -> bool {
+pub fn project_managed_body(path: &str) -> bool {
     let Some((_, relative)) = path.split_once('/') else {
         return false;
     };

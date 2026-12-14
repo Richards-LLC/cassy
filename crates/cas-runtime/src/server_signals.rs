@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 /// that has gone away fails with `EPIPE` instead of killing the server.
 ///
 /// Call it only from a long-lived server entry point. It is idempotent.
-pub(crate) fn ignore_sigpipe_for_server() {
+pub fn ignore_sigpipe_for_server() {
     #[cfg(unix)]
     // SAFETY: installing SIG_IGN for SIGPIPE is async-signal-safe and does not
     // interact with any Rust-managed state.
@@ -54,7 +54,7 @@ pub(crate) fn ignore_sigpipe_for_server() {
 /// process). On non-Unix, falls back to `true` (best-effort; liveness gating
 /// is only observed to matter on Linux factory hosts today).
 #[cfg(unix)]
-pub(crate) fn pid_alive(pid: u32) -> bool {
+pub fn pid_alive(pid: u32) -> bool {
     // kill(pid, 0) performs the permission/existence check without delivering
     // a signal. errno == ESRCH (3) means the process is gone. EPERM means it
     // exists but we can't signal it — still alive, so return true.
@@ -68,14 +68,14 @@ pub(crate) fn pid_alive(pid: u32) -> bool {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn pid_alive(_pid: u32) -> bool {
+pub fn pid_alive(_pid: u32) -> bool {
     true
 }
 
 /// Metadata key used to stash a PID's /proc/<pid>/stat starttime fingerprint
 /// (EPIC cas-9508 / cas-ea46). All writers and readers must use this constant
 /// so a typo on one side cannot silently disable the liveness gate.
-pub(crate) const PID_STARTTIME_KEY: &str = "pid_starttime";
+pub const PID_STARTTIME_KEY: &str = "pid_starttime";
 
 /// Stamp the (pid, starttime) fingerprint onto an Agent record for use by the
 /// heartbeat liveness gate (EPIC cas-9508 / cas-ea46 + cas-b157 typed
@@ -93,7 +93,7 @@ pub(crate) const PID_STARTTIME_KEY: &str = "pid_starttime";
 /// metadata shadow protects agents registered on an older binary that
 /// get revived through the upgraded reader path. Drop the shadow after
 /// fleet rollout confirms zero reliance on it.
-pub(crate) fn stamp_pid_fingerprint(agent: &mut crate::types::Agent, pid: u32) {
+pub fn stamp_pid_fingerprint(agent: &mut crate::types::Agent, pid: u32) {
     if let Some(starttime) = read_pid_starttime(pid) {
         agent.pid_starttime = Some(starttime);
         agent
@@ -117,12 +117,12 @@ pub(crate) fn stamp_pid_fingerprint(agent: &mut crate::types::Agent, pid: u32) {
 /// mounted, permission denied on a pid_ns/cgroup boundary) or when the parse
 /// fails. See `parse_starttime_from_stat` for the parsing contract.
 #[cfg(target_os = "linux")]
-pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
+pub fn read_pid_starttime(pid: u32) -> Option<u64> {
     parse_starttime_from_stat(&read_pid_stat(pid)?)
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn read_pid_stat(pid: u32) -> Option<String> {
+pub fn read_pid_stat(pid: u32) -> Option<String> {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
 }
 
@@ -130,7 +130,7 @@ pub(crate) fn read_pid_stat(pid: u32) -> Option<String> {
 /// libproc's `PROC_PIDTBSDINFO`. Combining it into microseconds gives the same
 /// equality-only fingerprint contract as Linux's clock-tick value.
 #[cfg(target_os = "macos")]
-pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
+pub fn read_pid_starttime(pid: u32) -> Option<u64> {
     // SAFETY: PROC_PIDTBSDINFO returns exactly a proc_bsdinfo.
     let info = unsafe { read_pidinfo::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) }?;
     info.pbi_start_tvsec
@@ -139,7 +139,7 @@ pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn read_pid_taskallinfo(pid: u32) -> Option<libc::proc_taskallinfo> {
+pub fn read_pid_taskallinfo(pid: u32) -> Option<libc::proc_taskallinfo> {
     // SAFETY: PROC_PIDTASKALLINFO returns exactly a proc_taskallinfo.
     unsafe { read_pidinfo(pid, libc::PROC_PIDTASKALLINFO) }
 }
@@ -172,7 +172,7 @@ unsafe fn read_pidinfo<T>(pid: u32, flavor: libc::c_int) -> Option<T> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) fn read_pid_starttime(_pid: u32) -> Option<u64> {
+pub fn read_pid_starttime(_pid: u32) -> Option<u64> {
     // Platforms without a supported stable start-time API retain pid-only
     // agent liveness. Destructive process-group cleanup separately fails
     // closed when it cannot validate a durable fingerprint.
@@ -190,7 +190,7 @@ pub(crate) fn read_pid_starttime(_pid: u32) -> Option<u64> {
 /// Field 22 is then index 19 of that remainder (fields 3–52 become indices
 /// 0–49).
 #[cfg(target_os = "linux")]
-pub(crate) fn parse_starttime_from_stat(raw: &str) -> Option<u64> {
+pub fn parse_starttime_from_stat(raw: &str) -> Option<u64> {
     let last_paren = raw.rfind(')')?;
     // Skip the `)` and the whitespace that follows it, then split the tail.
     let tail = raw.get(last_paren + 1..)?.trim_start();
@@ -214,7 +214,7 @@ pub(crate) fn parse_starttime_from_stat(raw: &str) -> Option<u64> {
 /// use `pid_alive` directly. The strict None→false semantics exists so a
 /// transient /proc read failure on a host where /proc *did* work at
 /// registration is treated as suspicious, not silently trusted.
-pub(crate) fn pid_matches_fingerprint(pid: u32, expected_starttime: u64) -> bool {
+pub fn pid_matches_fingerprint(pid: u32, expected_starttime: u64) -> bool {
     if !pid_alive(pid) {
         return false;
     }
@@ -434,7 +434,7 @@ mod tests {
             "\nasync fn ",
             "\n    pub fn ",
             "\n    pub async fn ",
-            "\n    pub(crate) fn ",
+            "\n    pub fn ",
             "\n    fn ",
             "\n    async fn ",
         ]

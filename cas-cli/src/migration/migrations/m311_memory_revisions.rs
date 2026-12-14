@@ -56,20 +56,27 @@ mod tests {
                 store.add(&legacy).unwrap();
 
                 if scenario == "upgrade" {
-                    // Restore the v310 schema and ledger before applying m311.
+                    // Restore both schema and ledger to the cut before m311.
                     conn.execute_batch(
                         "DROP TABLE memory_revisions;
-                                        DELETE FROM cas_migrations WHERE id = 311;",
+                         DROP TABLE memory_recall_fts;
+                         DROP TABLE memory_recall_docs;
+                         DROP TABLE memory_sync_scopes;
+                         DROP TABLE memory_sync_drafts;
+                         DROP TABLE memory_unnumbered_deletions;
+                         DELETE FROM cas_migrations WHERE id BETWEEN 311 AND 313;",
                     )
                     .unwrap();
                     let pending = check_migrations_read_only(&root).unwrap();
-                    assert_eq!(
-                        pending.pending.iter().map(|m| m.id).collect::<Vec<_>>(),
-                        [MIGRATION.id]
-                    );
+                    assert!(pending.pending.iter().any(|m| m.id == MIGRATION.id));
                     let upgrade = run_migrations(&root, false).unwrap();
                     assert!(upgrade.errors.is_empty(), "{upgrade:?}");
-                    assert_eq!(upgrade.applied_names, [MIGRATION.name]);
+                    assert!(
+                        upgrade
+                            .applied_names
+                            .iter()
+                            .any(|name| name == MIGRATION.name)
+                    );
                 }
                 assert!(!check_migrations_read_only(&root).unwrap().has_pending());
                 assert!(store.accept_memory_revision(&identity, &seed).unwrap());

@@ -10,6 +10,18 @@ impl CasService {
         let max_tokens = req.max_tokens;
         let provenance_version = req.provenance_version;
         let session_id = req.session_id;
+        let as_of = req
+            .as_of
+            .as_deref()
+            .map(|time| {
+                time.parse::<chrono::DateTime<chrono::Utc>>().map_err(|_| {
+                    Self::error(
+                        ErrorCode::INVALID_PARAMS,
+                        "as_of must be an RFC3339 timestamp",
+                    )
+                })
+            })
+            .transpose()?;
         let inner_req = SearchRequest {
             query: req
                 .query
@@ -25,6 +37,7 @@ impl CasService {
                 provenance_version,
                 session_id,
                 max_tokens,
+                as_of,
             )
             .await
     }
@@ -372,7 +385,12 @@ impl CasService {
         if let Some(task_id) = req.task_id.as_deref() {
             let result = self
                 .inner
-                .cas_context_for_task(task_id, limit, req.max_tokens)
+                .cas_context_for_task(
+                    task_id,
+                    limit,
+                    req.max_tokens,
+                    req.scope.as_deref().and_then(|scope| scope.parse().ok()),
+                )
                 .await?;
             return Ok(CasCore::bounded_search_context(result, req.max_tokens));
         }
@@ -385,7 +403,10 @@ impl CasService {
             sort_order: None,
             team_id: None,
         };
-        let result = self.inner.cas_context(Parameters(inner_req)).await?;
+        let result = self
+            .inner
+            .cas_context_with_budget(inner_req, req.max_tokens)
+            .await?;
         Ok(CasCore::bounded_search_context(result, req.max_tokens))
     }
 

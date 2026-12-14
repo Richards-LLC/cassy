@@ -135,6 +135,7 @@ pub mod knowledge;
 pub mod logging;
 pub mod maintenance_jobs;
 pub mod memory_migration;
+pub(crate) mod memory_recall;
 pub mod migration;
 pub mod orchestration;
 pub mod otel;

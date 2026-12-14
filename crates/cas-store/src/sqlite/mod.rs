@@ -937,6 +937,7 @@ impl SqliteRuleStore {
     }
 }
 
+pub(crate) mod memory_recall;
 pub(crate) mod memory_revisions;
 pub(crate) mod memory_sync;
 mod rule_store_trait;

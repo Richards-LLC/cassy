@@ -118,6 +118,14 @@ fn cli_session_start_telemeters_helpful_memories_with_trace_parity() {
             .unwrap();
     }
 
+    let mut future = Entry::new(
+        "future-session-memory".into(),
+        "Future startup instruction".into(),
+    );
+    future.valid_from = Some(chrono::Utc::now() + chrono::Duration::days(1));
+    future.memory_tier = MemoryTier::InContext;
+    entry_store.add(&future).unwrap();
+
     let input = HookInput {
         session_id: "context-session-start-test".to_string(),
         cwd: "/project".to_string(),
@@ -129,6 +137,7 @@ fn cli_session_start_telemeters_helpful_memories_with_trace_parity() {
         context.contains("## Helpful Memories (3 memories"),
         "{context}"
     );
+    assert!(!context.contains(&future.id), "{context}");
     let mut expected_order: Vec<_> = ids
         .iter()
         .map(|id| {

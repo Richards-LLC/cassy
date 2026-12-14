@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use tantivy::collector::{Count, TopDocs};
-use tantivy::query::{BooleanQuery, Occur, Query, QueryParser, TermQuery};
-use tantivy::schema::{IndexRecordOption, Value};
-use tantivy::{IndexReader, ReloadPolicy};
+use tantivy::collector::{Collector, Count, SegmentCollector, TopDocs};
+use tantivy::query::{BooleanQuery, Occur, Query, QueryParser, TermQuery, Weight};
+use tantivy::schema::{Field, IndexRecordOption, Value};
+use tantivy::{IndexReader, ReloadPolicy, SegmentReader, TantivyDocument};
 
 use cas_core::dedup::{SearchHit, SearchIndexTrait};
 use cas_core::error::CoreError;
@@ -15,6 +15,58 @@ use crate::hybrid_search::{
     DocType, SearchIndex, SearchOptions, SearchResult, extract_id_patterns, scorer,
 };
 use crate::types::Entry;
+
+/// Applies live eligibility to matching postings before the top-document heap.
+struct EligibleDocs<'a> {
+    top: TopDocs,
+    id: Field,
+    doc_type: Field,
+    eligible: &'a (dyn Fn(DocType, &str) -> bool + Sync),
+}
+
+impl Collector for EligibleDocs<'_> {
+    type Fruit = <TopDocs as Collector>::Fruit;
+    type Child = <TopDocs as Collector>::Child;
+
+    fn for_segment(&self, ordinal: u32, reader: &SegmentReader) -> tantivy::Result<Self::Child> {
+        self.top.for_segment(ordinal, reader)
+    }
+
+    fn requires_scoring(&self) -> bool {
+        true
+    }
+
+    fn merge_fruits(&self, fruits: Vec<Self::Fruit>) -> tantivy::Result<Self::Fruit> {
+        self.top.merge_fruits(fruits)
+    }
+
+    fn collect_segment(
+        &self,
+        weight: &dyn Weight,
+        ordinal: u32,
+        reader: &SegmentReader,
+    ) -> tantivy::Result<Self::Fruit> {
+        let mut top = self.for_segment(ordinal, reader)?;
+        let store = reader.get_store_reader(16)?;
+        let alive = reader.alive_bitset();
+        weight.for_each(reader, &mut |address, score| {
+            if alive.is_some_and(|bits| bits.is_deleted(address)) {
+                return;
+            }
+            if let Ok(doc) = store.get::<TantivyDocument>(address)
+                && let Some(id) = doc.get_first(self.id).and_then(|value| value.as_str())
+                && let Some(doc_type) = doc
+                    .get_first(self.doc_type)
+                    .and_then(|value| value.as_str())
+                    .and_then(DocType::parse)
+                && (self.eligible)(doc_type, id)
+            {
+                top.collect(address, score);
+            }
+        })?;
+        Ok(top.harvest())
+    }
+}
 
 /// Turn whitespace-delimited overlap terms into literal query-parser phrases.
 ///
@@ -197,54 +249,38 @@ impl SearchIndex {
             .parse_query(&self.literalize_unknown_field_tokens(&opts.query))
             .map_err(|e| MemError::Parse(e.to_string()))?;
 
-        // Get more results than needed for post-filtering
-        let limit = opts.limit * 3;
-        let top_docs = searcher.search(&query, &TopDocs::with_limit(limit))?;
-
-        // Build a HashMap for O(1) entry lookup instead of O(n) per result
-        let entry_map: HashMap<&str, &Entry> =
-            entries.iter().map(|e| (e.id.as_str(), e)).collect();
+        let entry_map: HashMap<&str, &Entry> = entries.iter().map(|e| (e.id.as_str(), e)).collect();
+        let eligible = |doc_type, id: &str| {
+            doc_type == DocType::Entry
+                && entry_map.get(id).is_some_and(|entry| {
+                    (!entry.archived || opts.include_archived)
+                        && (opts.tags.is_empty()
+                            || opts.tags.iter().any(|tag| entry.tags.contains(tag)))
+                        && (opts.types.is_empty()
+                            || opts.types.contains(&entry.entry_type.to_string()))
+                })
+        };
+        if opts.limit == 0 {
+            return Ok(Vec::new());
+        }
+        let top_docs = searcher.search(
+            &query,
+            &EligibleDocs {
+                top: TopDocs::with_limit(opts.limit),
+                id: self.id_field,
+                doc_type: self.doc_type_field,
+                eligible: &eligible,
+            },
+        )?;
 
         let mut results = Vec::new();
-
         for (bm25_score, doc_addr) in top_docs {
-            let doc: tantivy::TantivyDocument = searcher.doc(doc_addr)?;
-
+            let doc: TantivyDocument = searcher.doc(doc_addr)?;
             let id = doc
                 .get_first(self.id_field)
-                .and_then(|v| v.as_str())
+                .and_then(|value| value.as_str())
                 .unwrap_or_default()
                 .to_string();
-
-            // Find the entry for boosting
-            let entry = entry_map.get(id.as_str()).copied();
-
-            // Skip if entry not found or doesn't match filters
-            let Some(entry) = entry else {
-                continue;
-            };
-
-            // Skip archived unless requested
-            if entry.archived && !opts.include_archived {
-                continue;
-            }
-
-            // Filter by tags
-            if !opts.tags.is_empty() {
-                let has_tag = opts.tags.iter().any(|t| entry.tags.contains(t));
-                if !has_tag {
-                    continue;
-                }
-            }
-
-            // Filter by types
-            if !opts.types.is_empty() {
-                let type_str = entry.entry_type.to_string();
-                if !opts.types.contains(&type_str) {
-                    continue;
-                }
-            }
-
             // cas-e979: the feedback/recency/importance boosts that used to be
             // applied here were deleted. `apply_boosts` wrote its result into
             // `score`/`boosted_score`, but the only production consumer
@@ -296,7 +332,15 @@ impl SearchIndex {
     /// Unified search across all document types (entries, tasks, rules, skills)
     /// Supports direct ID lookups for patterns like "cas-XXXX", "rule-XXX", etc.
     pub fn search_unified(&self, opts: &SearchOptions) -> Result<Vec<SearchResult>, MemError> {
-        if opts.query.trim().is_empty() {
+        self.search_unified_with_eligibility(opts, None)
+    }
+
+    pub(crate) fn search_unified_with_eligibility(
+        &self,
+        opts: &SearchOptions,
+        eligible: Option<&(dyn Fn(DocType, &str) -> bool + Sync)>,
+    ) -> Result<Vec<SearchResult>, MemError> {
+        if opts.limit == 0 || opts.query.trim().is_empty() {
             return Ok(Vec::new());
         }
 
@@ -345,6 +389,9 @@ impl SearchIndex {
                             if !opts.doc_types.is_empty() && !opts.doc_types.contains(&doc_type) {
                                 continue;
                             }
+                            if eligible.is_some_and(|allows| !allows(doc_type, &id)) {
+                                continue;
+                            }
 
                             if seen_ids.insert(id.clone()) {
                                 results.push(SearchResult {
@@ -391,8 +438,24 @@ impl SearchIndex {
             };
 
             // Get more results than needed for post-filtering
-            let limit = opts.limit * 3;
-            let top_docs = searcher.search(&*query, &TopDocs::with_limit(limit))?;
+            let top = TopDocs::with_limit(opts.limit.saturating_mul(3));
+            let top_docs = if let Some(eligible) = eligible {
+                let allows = |doc_type, id: &str| {
+                    (opts.doc_types.is_empty() || opts.doc_types.contains(&doc_type))
+                        && eligible(doc_type, id)
+                };
+                searcher.search(
+                    &*query,
+                    &EligibleDocs {
+                        top,
+                        id: self.id_field,
+                        doc_type: self.doc_type_field,
+                        eligible: &allows,
+                    },
+                )?
+            } else {
+                searcher.search(&*query, &top)?
+            };
 
             for (bm25_score, doc_addr) in top_docs {
                 let doc: tantivy::TantivyDocument = searcher.doc(doc_addr)?;

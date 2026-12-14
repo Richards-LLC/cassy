@@ -16,9 +16,13 @@ pub struct SearchContextRequest {
     #[serde(default)]
     pub query: Option<String>,
 
+    /// Historical recall (RFC3339).
+    #[serde(default)]
+    pub as_of: Option<String>,
+
     /// Opt into a versioned structured search response with provenance.
     /// Omit for the legacy text response. Currently only version 1 is supported.
-    #[schemars(description = "1: structured search with feedback IDs.")]
+    #[schemars(description = "1: search with feedback IDs.")]
     #[serde(default, deserialize_with = "deser::option_usize")]
     pub provenance_version: Option<usize>,
 
@@ -32,9 +36,7 @@ pub struct SearchContextRequest {
 
     /// Explicit retrieval outcome. `ignored` means observed non-use;
     /// `unresolved` means no use/non-use evidence was available.
-    #[schemars(
-        description = "used|helpful|ignored (observed non-use)|corrected|harmful|unresolved (no evidence)"
-    )]
+    #[schemars(description = "used|helpful|ignored (non-use)|corrected|harmful|unresolved")]
     #[serde(default)]
     pub outcome: Option<String>,
 
@@ -43,7 +45,7 @@ pub struct SearchContextRequest {
     pub actor_id: Option<String>,
 
     /// Optional opaque ID of the correcting entry/rule/task/code record.
-    #[schemars(description = "Record ID required for corrected.")]
+    #[schemars(description = "ID required for corrected.")]
     #[serde(default)]
     pub correction_ref: Option<String>,
 
@@ -101,7 +103,7 @@ pub struct SearchContextRequest {
     pub limit: Option<usize>,
 
     /// Sort field (for search)
-    #[schemars(description = "relevance default|created|updated; asc|desc default desc.")]
+    #[schemars(description = "Default relevance/desc. created|updated, asc.")]
     #[serde(default)]
     pub sort: Option<String>,
 
@@ -167,7 +169,7 @@ pub struct SearchContextRequest {
     pub include_prompts: Option<bool>,
 
     /// Canonical agent session ID filter for retrieval_metrics; hashed before comparison.
-    #[schemars(description = "retrieval_metrics: exact CAS_SESSION_ID (hashed).")]
+    #[schemars(description = "retrieval_metrics: CAS_SESSION_ID.")]
     #[serde(default)]
     pub session_id: Option<String>,
 
@@ -177,7 +179,7 @@ pub struct SearchContextRequest {
     pub path: Option<String>,
 
     /// Symbol filter for history search
-    #[schemars(description = "history: exact qualified symbol.")]
+    #[schemars(description = "history: qualified symbol.")]
     #[serde(default)]
     pub symbol: Option<String>,
 
@@ -190,8 +192,7 @@ pub struct SearchContextRequest {
     #[serde(default)]
     pub until: Option<String>,
 
-    /// Include merge commits in history results
-    #[schemars(description = "Default false.")]
+    // Include merge commits in history results
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub include_merges: Option<bool>,
 

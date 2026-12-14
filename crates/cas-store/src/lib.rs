@@ -387,6 +387,7 @@ pub use markdown::{MarkdownRuleStore, MarkdownStore};
 pub use skill_store::{SKILL_SCHEMA, SqliteSkillStore};
 pub use spec_store::{SpecStore, SqliteSpecStore};
 pub use sqlite::{ENTRIES_RULES_SCHEMA, SqliteRuleStore, SqliteStore};
+pub use sqlite::memory_recall::{MEMORY_RECALL_SCHEMA, MemoryRecallScope, RecalledMemory};
 pub use sqlite::memory_sync::{
     MEMORY_SYNC_SCHEMA, MemoryPageRecord, MemorySyncDraft, MemorySyncScope, MemorySyncState,
 };
@@ -427,6 +428,16 @@ pub trait Store: Send + Sync {
 
     /// Update an existing entry
     fn update(&self, entry: &Entry) -> Result<()>;
+
+    /// Reinforce a memory read without treating it as a content edit.
+    fn record_recall_access(&self, id: &str, promote: bool) -> Result<()> {
+        let mut entry = self.get(id)?;
+        entry.reinforce();
+        if promote {
+            entry.promote_tier();
+        }
+        self.update(&entry)
+    }
 
     /// Update an entry only if its current lifecycle timestamp still equals
     /// `expected_updated_at`. SQLite overrides this with a single conditional

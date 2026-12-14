@@ -76,6 +76,8 @@ pub use cas_core::hooks::transcript::{
     get_last_assistant_text, get_recent_assistant_messages,
 };
 
+pub(crate) use context::build_context_with_scope;
+
 // Re-export CLI-specific wrappers
 pub use context::{
     build_context, build_context_ai, build_context_with_token_budget, build_plan_context,

@@ -228,7 +228,7 @@ pub fn scan_file_sources(project_root: &Path) -> SourceScan {
         // ordinary prose, and a UTF-8 BOM left on the front glues itself to the
         // first markdown heading the distiller reads (GH #698, cas-c736).
         let content = match std::fs::read(entry.path()) {
-            Ok(bytes) => match crate::daemon::source_text::decode_source(&bytes) {
+            Ok(bytes) => match crate::fs_stamp::decode_source(&bytes) {
                 Ok(content) => content,
                 Err(reason) => {
                     skipped.insert(

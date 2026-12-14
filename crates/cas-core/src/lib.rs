@@ -48,6 +48,7 @@ pub mod error;
 pub mod extraction;
 pub mod hooks;
 pub mod memory;
+pub mod project_files;
 pub mod search;
 pub mod sync;
 

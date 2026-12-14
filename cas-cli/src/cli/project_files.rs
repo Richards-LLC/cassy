@@ -7,6 +7,9 @@ use crate::bounded_process::Command;
 use std::process::Stdio;
 
 use anyhow::{Context, Result, bail};
+use cas_core::project_files::{
+    MANAGED_INSTRUCTIONS_BEGIN as BEGIN, MANAGED_INSTRUCTIONS_END as END, ignored,
+};
 use cas_mux::SupervisorCli;
 use serde::Serialize;
 use sha2::Digest;
@@ -14,11 +17,10 @@ use sha2::Digest;
 use crate::builtins::{
     self, BUILTIN_GITIGNORE_BEGIN as IGNORE_BEGIN, BUILTIN_GITIGNORE_END as IGNORE_END,
 };
+pub(crate) use crate::builtins::{authoring, ignored_paths};
 
 mod git_lock;
 
-const BEGIN: &str = "<!-- CAS:BEGIN - This section is managed by CAS. Do not edit manually. -->";
-const END: &str = "<!-- CAS:END -->";
 const TRACKED: &[&str] = &[
     ".gitignore",
     "CLAUDE.md",
@@ -28,10 +30,6 @@ const TRACKED: &[&str] = &[
     ".codex/config.toml",
     ".codex/hooks.json",
 ];
-
-pub(crate) fn authoring(root: &Path) -> bool {
-    root.join("Cargo.toml").is_file() && root.join("cas-cli/src/builtins.rs").is_file()
-}
 
 pub(crate) fn git_root(root: &Path) -> bool {
     git(root, &["rev-parse", "--show-toplevel"])
@@ -242,57 +240,6 @@ fn replace_block(
     }
 }
 
-fn generated_agents(s: &str) -> bool {
-    s.contains("<!-- Auto-generated from CLAUDE.md by `cas sync agents-md`.")
-        || block(s, BEGIN, END)
-            .ok()
-            .flatten()
-            .is_some_and(|owned| s.replace(owned, "").trim().is_empty())
-}
-
-/// The one ignored-file classification, shared by update, init and doctor.
-/// Exact catalog paths protect project-authored siblings. Store projections
-/// have their reserved namespace; mixed AGENTS.md remains project-tracked.
-pub(crate) fn ignored_paths(root: &Path, harnesses: &[SupervisorCli]) -> Vec<String> {
-    let mut paths: BTreeSet<_> = builtins::builtin_gitignore_entries(harnesses)
-        .into_iter()
-        .collect();
-    paths.extend(
-        [
-            "/.cas/",
-            "/.env.worktree",
-            "/.fallow/",
-            "/.claude/rules/cas/",
-        ]
-        .map(str::to_string),
-    );
-    if harnesses.contains(&SupervisorCli::Claude) {
-        paths.insert("/.claude/skills/cas/SKILL.md".into());
-    }
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).ok();
-    let committed = git(root, &["show", "HEAD:AGENTS.md"])
-        .ok()
-        .and_then(|b| String::from_utf8(b).ok());
-    if agents.as_deref().is_none_or(generated_agents)
-        && committed.as_deref().is_none_or(generated_agents)
-    {
-        paths.insert("/AGENTS.md".into());
-    }
-    if root.join(".cas/cas.db").is_file() {
-        if let Ok(store) = crate::store::open_skill_store(&root.join(".cas")) {
-            if let Ok(skills) = store.list(None) {
-                for skill in skills {
-                    paths.insert(format!(
-                        "/.claude/skills/{}/SKILL.md",
-                        crate::sync::skills::skill_dir_name(&skill.name)
-                    ));
-                }
-            }
-        }
-    }
-    paths.into_iter().collect()
-}
-
 // Exact source bytes distinguish a prior legitimate sync from a manual edit.
 // Reuse the writers' renderers; no second projection format lives here.
 fn source_projections(root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
@@ -321,17 +268,6 @@ fn source_projections(root: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
         );
     }
     Ok(projections)
-}
-
-fn ignored(path: &str, paths: &[String]) -> bool {
-    paths.iter().any(|p| {
-        let p = p.trim_start_matches('/');
-        if p.ends_with('/') {
-            path.starts_with(p)
-        } else {
-            path == p
-        }
-    })
 }
 
 fn harness_path(path: &str) -> bool {

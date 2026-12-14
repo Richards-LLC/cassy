@@ -120,7 +120,7 @@ mod tests {
 
     #[test]
     fn test_save_and_load() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("XDG_CONFIG_HOME", env.home().join(".config"));
         assert!(DeviceConfig::load().unwrap().is_none());
         let mut config = DeviceConfig {

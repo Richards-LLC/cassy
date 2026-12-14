@@ -4114,9 +4114,7 @@ pub(crate) fn render_for_scope(content: &str, cas_src: bool) -> std::borrow::Cow
 
 /// A harness dir belongs to the cas-src checkout (or one of its worktrees).
 fn cas_src_target(target_dir: &Path) -> bool {
-    target_dir
-        .parent()
-        .is_some_and(crate::cli::project_files::authoring)
+    target_dir.parent().is_some_and(authoring)
 }
 
 /// `files` with each body rendered for `target_dir`'s scope. Rendered bodies
@@ -4730,12 +4728,8 @@ fn package_declares_any(package: &serde_json::Value, names: &[&str]) -> bool {
     })
 }
 
-/// Markers for the block that excludes distributed builtin files from a
-/// consumer project's Git worktree. The block is deliberately generated from
-/// the catalogs below so adding a builtin automatically updates the ignore
-/// contract on the next project sync.
-pub const BUILTIN_GITIGNORE_BEGIN: &str = "# >>> Cassy-managed builtin files >>>";
-pub const BUILTIN_GITIGNORE_END: &str = "# <<< Cassy-managed builtin files <<<";
+pub(crate) use cas_core::project_files::render_builtin_gitignore_block;
+pub use cas_core::project_files::{BUILTIN_GITIGNORE_BEGIN, BUILTIN_GITIGNORE_END};
 
 /// Result of maintaining a project's Cassy builtin ignore block.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -4792,26 +4786,44 @@ pub fn builtin_gitignore_entries(harnesses: &[SupervisorCli]) -> Vec<String> {
     entries.into_iter().collect()
 }
 
-/// Ensure a consumer project ignores every builtin file that its selected
-/// harness sync will write. Existing user entries and unrelated text remain
-/// byte-for-byte untouched; only the marked Cassy block is replaced.
-///
-/// The authoring checkout is recognized by its source-of-truth marker
-/// (`cas-cli/src/builtins.rs` plus the workspace `Cargo.toml`). It is exempted
-/// because its rendered harness files are intentional tracked fixtures. A
-/// consumer that already tracks a rendered path still receives the block, and
-/// the returned paths let the caller issue an explicit `git rm --cached`
-/// warning rather than implying that `.gitignore` can untrack it.
+pub(crate) fn ignored_paths(root: &Path, harnesses: &[SupervisorCli]) -> Vec<String> {
+    let agents = std::fs::read_to_string(root.join("AGENTS.md")).ok();
+    let committed = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["show", "HEAD:AGENTS.md"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok());
+    let cas_dir = root.join(".cas");
+    let skills = if cas_dir.join("cas.db").is_file() {
+        crate::store::open_skill_store(&cas_dir)
+            .ok()
+            .and_then(|store| store.list(None).ok())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    cas_core::project_files::ignored_paths(
+        builtin_gitignore_entries(harnesses),
+        harnesses.contains(&SupervisorCli::Claude),
+        agents.as_deref(),
+        committed.as_deref(),
+        skills
+            .iter()
+            .map(|skill| crate::sync::skills::skill_dir_name(&skill.name)),
+    )
+}
+
+/// Refresh the marked ignore block and report paths already tracked by Git.
+/// Authoring checkouts keep their rendered harness files tracked as fixtures.
 pub fn ensure_builtin_gitignore(
     project_root: &Path,
     harnesses: &[SupervisorCli],
 ) -> std::io::Result<BuiltinGitignoreReport> {
-    let entries = crate::cli::project_files::ignored_paths(project_root, harnesses);
-    if entries.is_empty() {
-        return Ok(BuiltinGitignoreReport::default());
-    }
-
-    if is_cas_authoring_repo(project_root) {
+    let entries = ignored_paths(project_root, harnesses);
+    if authoring(project_root) {
         return Ok(BuiltinGitignoreReport {
             authoring_repo_skipped: true,
             ..BuiltinGitignoreReport::default()
@@ -4838,23 +4850,8 @@ pub fn ensure_builtin_gitignore(
     })
 }
 
-fn is_cas_authoring_repo(project_root: &Path) -> bool {
-    project_root.join("Cargo.toml").is_file()
-        && project_root.join("cas-cli/src/builtins.rs").is_file()
-}
-
-pub(crate) fn render_builtin_gitignore_block(entries: &[String]) -> String {
-    let mut block = String::new();
-    block.push_str(BUILTIN_GITIGNORE_BEGIN);
-    block.push('\n');
-    for entry in entries {
-        block.push_str(entry);
-        block.push('\n');
-    }
-    block.push_str("# Worktree-specific files (generated per worktree)\n# fallow incremental analysis cache (used by the fallow skill)\n");
-    block.push_str(BUILTIN_GITIGNORE_END);
-    block.push('\n');
-    block
+pub(crate) fn authoring(root: &Path) -> bool {
+    cas_core::project_files::authoring(|path| root.join(path).is_file())
 }
 
 /// Find a marker line and return its byte range, including its newline when

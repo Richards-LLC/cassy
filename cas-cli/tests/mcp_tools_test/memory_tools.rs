@@ -3,6 +3,7 @@ use cas::mcp::tools::*;
 use cas::store::open_store;
 use cas::types::{MemoryTier, Scope};
 use rmcp::handler::server::wrapper::Parameters;
+use serde_json::json;
 
 /// Invoke the public consolidated `memory` tool so field threading is covered,
 /// rather than testing the inner list handler in isolation.
@@ -14,27 +15,13 @@ async fn memory_list(
     team_id: Option<&str>,
 ) -> String {
     let result = service
-        .memory(Parameters(cas_mcp::MemoryRequest {
-            action: "list".to_string(),
-            id: None,
-            content: None,
-            entry_type: None,
-            tags: tags.map(str::to_string),
-            title: None,
-            importance: None,
-            tier: tier.map(str::to_string),
-            limit: Some(10),
-            scope: Some(scope.to_string()),
-            team_id: team_id.map(str::to_string),
-            bypass_overlap: None,
-            mode: None,
-            expected_updated_at: None,
-            sort: Some("title".to_string()),
-            sort_order: Some("asc".to_string()),
-            valid_from: None,
-            valid_until: None,
-            personal: None,
-        }))
+        .memory(Parameters(
+            serde_json::from_value(json!({
+                "action": "list", "tags": tags, "tier": tier, "limit": 10, "scope": scope,
+                "team_id": team_id, "sort": "title", "sort_order": "asc"
+            }))
+            .unwrap(),
+        ))
         .await
         .expect("memory list should succeed");
     extract_text(result)
@@ -53,27 +40,11 @@ async fn cas_1aa3_memory_list_applies_tags_and_reports_the_filtered_total() {
         ("gamma only", "gamma", None),
     ] {
         service
-            .memory(Parameters(cas_mcp::MemoryRequest {
-                action: "remember".to_string(),
-                id: None,
-                content: Some(content.to_string()),
-                entry_type: Some("learning".to_string()),
-                tags: Some(tags.to_string()),
-                title: Some(content.to_string()),
-                importance: Some(0.5),
-                tier: None,
-                limit: None,
-                scope: Some("project".to_string()),
-                team_id: team_id.map(str::to_string),
-                bypass_overlap: Some(true),
-                mode: None,
-                expected_updated_at: None,
-                sort: None,
-                sort_order: None,
-                valid_from: None,
-                valid_until: None,
-                personal: Some(true),
-            }))
+            .memory(Parameters(serde_json::from_value(json!({
+                "action": "remember", "content": content, "entry_type": "learning", "tags": tags,
+                "title": content, "importance": 0.5, "scope": "project", "team_id": team_id,
+                "bypass_overlap": true, "personal": true
+            })).unwrap()))
             .await
             .expect("remember should succeed");
     }

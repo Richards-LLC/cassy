@@ -64,6 +64,9 @@ const MEMORY_ACTIONS: &[&str] = &[
     "get",
     "list",
     "update",
+    "replace",
+    "history",
+    "as_of",
     "delete",
     "archive",
     "unarchive",
@@ -97,6 +100,12 @@ const MEMORY_FIELDS: &[&str] = &[
     "valid_from",
     "valid_until",
     "personal",
+    "expected_revision",
+    "client_mutation_id",
+    "change_reason",
+    "source_ids",
+    "as_of",
+    "author_id",
 ];
 
 #[derive(Clone, Copy)]

@@ -102,7 +102,7 @@ impl DeviceConfig {
 
     /// Get current Cassy version
     pub fn cas_version() -> String {
-        env!("CARGO_PKG_VERSION").to_string()
+        cas_types::CAS_VERSION.to_string()
     }
 }
 

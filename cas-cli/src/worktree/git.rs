@@ -18,14 +18,28 @@ mod rescue;
 pub use branch_ops::{TargetPushOutcome, TargetReconcile};
 pub use rescue::RescuedWork;
 
-pub(crate) const MANAGED_SYNC_SUBJECT: &str = concat!("chore(cas): sync managed files to v", env!("CARGO_PKG_VERSION"));
+const MANAGED_SYNC_PREFIX: &str = "chore(cas): sync managed files to v";
+pub(crate) const MANAGED_SYNC_SUBJECT: &str = {
+    const LEN: usize = MANAGED_SYNC_PREFIX.len() + cas_types::CAS_VERSION.len();
+    const BYTES: [u8; LEN] = {
+        let mut bytes = [0; LEN];
+        let (prefix, version) = bytes.split_at_mut(MANAGED_SYNC_PREFIX.len());
+        prefix.copy_from_slice(MANAGED_SYNC_PREFIX.as_bytes());
+        version.copy_from_slice(cas_types::CAS_VERSION.as_bytes());
+        bytes
+    };
+    match std::str::from_utf8(&BYTES) {
+        Ok(subject) => subject,
+        Err(_) => panic!("managed sync subject must be valid UTF-8"),
+    }
+};
 pub(crate) const MANAGED_RECONCILE_SUBJECT: &str = "chore(cassy): reconcile managed project files";
 
 pub(crate) fn is_managed_sync_commit(author: &str, email: &str, subject: &str) -> bool {
     author == "Cassy"
         && email == "cassy@localhost"
         && subject
-            .strip_prefix("chore(cas): sync managed files to v")
+            .strip_prefix(MANAGED_SYNC_PREFIX)
             .is_some_and(|version| semver::Version::parse(version).is_ok())
 }
 

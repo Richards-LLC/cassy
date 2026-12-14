@@ -45,8 +45,9 @@ fn cas_home() -> Option<PathBuf> {
 }
 
 fn now_secs() -> u64 {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(now) = std::env::var("CAS_TEST_GH_BUDGET_NOW").ok().and_then(|value| value.parse().ok()) {
+    if crate::in_unit_test_process()
+        && let Some(now) = std::env::var("CAS_TEST_GH_BUDGET_NOW").ok().and_then(|value| value.parse().ok())
+    {
         return now;
     }
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
@@ -122,8 +123,7 @@ impl GhCall {
     pub fn start(command: &Command, caller: &Location<'_>) -> Option<Self> {
         // Unit tests run `gh` stubs; only a test that opts in is measured,
         // so no test writes the real machine's log or obeys its backoff.
-        #[cfg(any(test, feature = "test-support"))]
-        if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+        if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
             return None;
         }
         let program = Path::new(command.get_program());
@@ -228,8 +228,7 @@ pub struct CoreBudget {
 }
 
 fn quota(program: &Path, resource: &str) -> Option<CoreBudget> {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
     let timeout = Duration::from_secs(5);
@@ -309,8 +308,7 @@ pub fn read_core_budget() -> Option<CoreBudget> {
 }
 
 pub fn remembered_core_budget() -> Option<CoreBudget> {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
     let path = cas_home()?.join("gh-cache").join(format!("{}.json", cache_name(RATE_LIMIT_KEY)));
@@ -430,8 +428,7 @@ pub fn shared_read_by<E>(
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce() -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, E> {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return fetch();
     }
     let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return fetch() };
@@ -496,8 +493,7 @@ pub fn conditional_read_by<E>(
 }
 
 fn etag_path(key: &str) -> Option<PathBuf> {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
     Some(cas_home()?.join("gh-cache").join(format!("{}.etag", cache_name(key))))
@@ -537,8 +533,7 @@ pub fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
 pub fn remember(key: &str, bytes: &[u8]) {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
     }
     let Some(dir) = cas_home().map(|home| home.join("gh-cache")) else { return };
@@ -552,8 +547,7 @@ pub fn remember(key: &str, bytes: &[u8]) {
 
 /// The answer [`remember`] kept under `key`, while it is under `ttl` old.
 pub fn remembered(key: &str, ttl: Duration) -> Option<Vec<u8>> {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
     let path = cas_home()?.join("gh-cache").join(format!("{}.json", cache_name(key)));
@@ -569,8 +563,7 @@ fn cache_name(key: &str) -> String {
 
 /// Drop one shared answer so the next reader fetches (cas-0bc1).
 pub fn invalidate(key: &str) {
-    #[cfg(any(test, feature = "test-support"))]
-    if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
+    if crate::in_unit_test_process() && std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
     }
     if let Some(dir) = cas_home().map(|home| home.join("gh-cache")) {

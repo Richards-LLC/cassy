@@ -56,10 +56,15 @@ mod tests {
                 store.add(&legacy).unwrap();
 
                 if scenario == "upgrade" {
-                    // Remove the revision table and its ledger entry before applying m311.
+                    // Restore both schema and ledger to the cut before m311.
                     conn.execute_batch(
                         "DROP TABLE memory_revisions;
-                                        DELETE FROM cas_migrations WHERE id = 311;",
+                         DROP TABLE memory_recall_fts;
+                         DROP TABLE memory_recall_docs;
+                         DROP TABLE memory_sync_scopes;
+                         DROP TABLE memory_sync_drafts;
+                         DROP TABLE memory_unnumbered_deletions;
+                         DELETE FROM cas_migrations WHERE id BETWEEN 311 AND 313;",
                     )
                     .unwrap();
                     let pending = check_migrations_read_only(&root).unwrap();

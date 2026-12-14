@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn cas_0b24_memory_revision_migrates_reopens_and_purges() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let identity = MemoryIdentity {
                 owner_id: "u1".into(),
                 project_canonical_id: "demo".into(),

@@ -2,12 +2,34 @@
 
 use crate::migration::{Migration, Subsystem};
 
+pub const EXTERNAL_WORK_SCHEMA_STATEMENTS: &[&str] = &[
+    r#"
+CREATE TABLE IF NOT EXISTS external_work_operations (
+    request_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    input_json TEXT NOT NULL,
+    wire_json TEXT,
+    stage TEXT NOT NULL,
+    response_json TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_retry_ms INTEGER,
+    lease_token TEXT,
+    lease_until_ms INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)
+"#,
+    "CREATE INDEX IF NOT EXISTS idx_external_work_due
+     ON external_work_operations(stage, next_retry_ms, lease_until_ms)",
+];
+
 pub const MIGRATION: Migration = Migration {
     id: 278,
     name: "external_work_request_journal",
     subsystem: Subsystem::Agents,
     description: "Persist immutable external-work authority requests and retry state (cas-72d3)",
-    up: crate::coordination::external_work::EXTERNAL_WORK_SCHEMA_STATEMENTS,
+    up: EXTERNAL_WORK_SCHEMA_STATEMENTS,
     detect: Some(
         "SELECT CASE WHEN
         EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_work_operations')
@@ -17,13 +39,13 @@ pub const MIGRATION: Migration = Migration {
 };
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rusqlite::Connection;
 
     #[test]
     fn empty_root_init_runs_all_migrations_through_m278() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let project = home.join("empty-root");
             std::fs::create_dir_all(&project).unwrap();
 
@@ -43,8 +65,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn journal_migration_recreates_the_schema_and_preserves_immutable_requests() {
+    pub(crate) fn assert_journal_migration<J>(open_journal: impl FnOnce(&std::path::Path) -> J) {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("cas.db");
         let conn = Connection::open(&db_path).unwrap();
@@ -65,8 +86,7 @@ mod tests {
         );
         drop(conn);
 
-        let _journal = crate::coordination::external_work::SqliteRequestJournal::open(temp.path())
-            .expect("store initialization installs the immutable identity triggers");
+        let _journal = open_journal(temp.path());
         let conn = Connection::open(&db_path).unwrap();
         assert!(conn.execute(
             "INSERT INTO external_work_operations(request_id,kind,input_digest,input_json,stage,created_at,updated_at)

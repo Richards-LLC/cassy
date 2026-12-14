@@ -18,7 +18,7 @@ mod tests {
 
     #[test]
     fn legacy_timings_stay_unknown_after_bootstrap_and_migration() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let project = home.join("project");
             std::fs::create_dir_all(&project).unwrap();
             let root = crate::store::init_cas_dir(&project).unwrap();

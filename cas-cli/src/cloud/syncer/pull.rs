@@ -4110,14 +4110,7 @@ impl CloudSyncer {
         // Negotiate before using the legacy routes. A failed protected cycle
         // must not replay its scope against a legacy-only server.
         let (memory_pulled, memory_pushed) = match self.sync_project_memory(team_id.as_deref()) {
-            Ok(super::MemorySyncOutcome::Legacy) => (0, 0),
-            Ok(super::MemorySyncOutcome::Protected { pulled, mutations }) => (
-                pulled,
-                mutations
-                    .iter()
-                    .filter(|mutation| matches!(mutation, super::MemoryMutationOutcome::Accepted { .. }))
-                    .count(),
-            ),
+            Ok(outcome) => outcome.transfer_counts(),
             Err(error) => {
                 return Ok(SyncResult {
                     errors: vec![format!("Protected memory sync failed: {error}")],

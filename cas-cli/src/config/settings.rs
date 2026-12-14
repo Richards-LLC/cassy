@@ -1,6 +1,8 @@
 use cas_factory::AutoPromptConfig;
 use serde::{Deserialize, Serialize};
 
+use super::QaRegistryConfig;
+
 /// Lifetime of unpromoted project rules.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
@@ -529,57 +531,26 @@ impl std::fmt::Display for QaVisualGate {
     }
 }
 
-/// Registry upkeep rollout; strict only expands G2 to modified files.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RegistryEnforcement {
-    Off,
-    Observe,
-    #[default]
-    Enforce,
-    Strict,
-}
-impl std::fmt::Display for RegistryEnforcement {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Off => "off",
-            Self::Observe => "observe",
-            Self::Enforce => "enforce",
-            Self::Strict => "strict",
-        })
-    }
-}
-impl std::str::FromStr for RegistryEnforcement {
-    type Err = &'static str;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "off" => Ok(Self::Off),
-            "observe" => Ok(Self::Observe),
-            "enforce" => Ok(Self::Enforce),
-            "strict" => Ok(Self::Strict),
-            _ => Err("qa.registry.enforce must be off, observe, enforce or strict"),
-        }
-    }
-}
-
-/// Journey registry settings at `[qa.registry]`.
+/// Opt-in project-owned read-only probe. Environment values never enter receipts.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct QaRegistryConfig {
-    #[serde(default)]
-    pub enforce: RegistryEnforcement,
-    #[serde(default = "default_registry_path")]
-    pub path: String,
+#[serde(default)]
+pub struct PostReleaseConfig {
+    pub command: String,
+    pub window_mins: u32,
+    pub interval_mins: u32,
+    pub timeout_secs: u32,
+    pub release_branches: Vec<String>,
+    pub env: Vec<String>,
 }
-
-fn default_registry_path() -> String {
-    crate::qa_registry::DEFAULT_PATH.to_owned()
-}
-
-impl Default for QaRegistryConfig {
+impl Default for PostReleaseConfig {
     fn default() -> Self {
         Self {
-            path: default_registry_path(),
-            enforce: RegistryEnforcement::default(),
+            command: String::new(),
+            window_mins: 30,
+            interval_mins: 15,
+            timeout_secs: 120,
+            release_branches: Vec::new(),
+            env: Vec::new(),
         }
     }
 }
@@ -594,7 +565,7 @@ pub struct QaConfig {
     #[serde(default)]
     pub registry: QaRegistryConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub post_release: Option<crate::qa_post_release::PostReleaseConfig>,
+    pub post_release: Option<PostReleaseConfig>,
 
     /// Batch mode defers evidence until one staging ledger covers the deliveries.
     #[serde(default)]

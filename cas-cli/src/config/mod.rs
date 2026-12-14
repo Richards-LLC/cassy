@@ -10,7 +10,7 @@ pub use meta::{ConfigMeta, ConfigRegistry, ConfigType, Constraint, registry};
 pub use cas_factory::AutoPromptConfig;
 
 use crate::error::MemError;
-use crate::ui::theme::ThemeConfig;
+use cas_types::ThemeConfig;
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod hooks;
@@ -19,6 +19,8 @@ mod runtime;
 mod settings;
 mod qa_capture;
 pub use qa_capture::QaCaptureConfig;
+mod qa_registry;
+pub use qa_registry::{QaRegistryConfig, RegistryEnforcement};
 mod upkeep;
 pub use upkeep::{ProjectOverviewConfig, UpkeepConfig, UpkeepStage};
 pub(crate) use upkeep::refresh_upkeep;
@@ -254,8 +256,8 @@ impl Config {
     pub fn issue_repo_registry_for_project(&self, cas_root: &std::path::Path) -> IssueRepoRegistry {
         let mut registry = self.issue_repo_registry();
         if registry.project.is_none() {
-            registry.project = crate::cloud::git_origin_url(cas_root)
-                .and_then(|url| crate::cli::integrate::github::parse_origin_url(&url))
+            registry.project = crate::git_evidence::git_origin_url(cas_root)
+                .and_then(|url| crate::git_evidence::parse_origin_url(&url))
                 .map(|repo| repo.full_name())
                 .filter(|repo| crate::gh_graphql::split_repo(repo).is_ok());
         }

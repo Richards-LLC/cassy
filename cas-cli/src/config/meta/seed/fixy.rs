@@ -1,5 +1,6 @@
 use crate::config::meta::registry::ConfigRegistry;
 use crate::config::meta::types::{ConfigMeta, ConfigType, Constraint};
+use crate::config::meta::values::FIXY_DEFAULT_BASE_URL;
 
 pub(super) fn register_fixy(registry: &mut ConfigRegistry) {
     registry
@@ -11,7 +12,7 @@ pub(super) fn register_fixy(registry: &mut ConfigRegistry) {
         name: "Fixy API URL",
         description: "Fixy integration API base URL. Every request sends the saved FIXY_API_KEY here, so only HTTPS (or HTTP on localhost) is accepted. Operator-only: agents cannot change it.",
         value_type: ConfigType::String,
-        default: crate::fixy::DEFAULT_BASE_URL,
+        default: FIXY_DEFAULT_BASE_URL,
         constraint: Constraint::None,
         advanced: true,
         requires_feature: None,

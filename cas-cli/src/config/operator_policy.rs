@@ -182,7 +182,7 @@ pub fn record_operator_grant(
     )?;
     let path_text = path.display().to_string();
     let by = source.label();
-    let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+    let _ = append_factory_session_event(
         cas_root,
         "operator_write_grant",
         &[
@@ -223,13 +223,89 @@ pub fn revoke_operator_grants(
             ),
         );
         let by = source.label();
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = append_factory_session_event(
             cas_root,
             "operator_write_grant_revoked",
             &[("task", task_id), ("by", by.as_str())],
         );
     }
     Ok(removed)
+}
+
+/// Append one structured JSON-lines event to today's factory session log.
+///
+/// Mid-session callers use the active `CAS_FACTORY_SESSION`; outside factory
+/// mode this is a no-op. Logging is deliberately best-effort and must never
+/// make the operation being observed fail.
+pub fn append_factory_session_event(
+    cas_root: &Path,
+    event: &str,
+    fields: &[(&str, &str)],
+) -> Option<PathBuf> {
+    let factory_session = std::env::var("CAS_FACTORY_SESSION")
+        .ok()
+        .filter(|value| !value.trim().is_empty())?;
+    let agent_name = std::env::var("CAS_AGENT_NAME").ok();
+    let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
+    append_factory_session_event_with_context(
+        cas_root,
+        event,
+        &factory_session,
+        agent_name.as_deref(),
+        agent_role.as_deref(),
+        fields,
+    )
+}
+
+/// The append-only writer behind [`append_factory_session_event`]: one JSON
+/// line in `<cas_root>/logs/factory-session-{YYYY-MM-DD}.log`, with the
+/// session and agent given explicitly. I/O errors return `None`.
+pub fn append_factory_session_event_with_context(
+    cas_root: &Path,
+    event: &str,
+    factory_session: &str,
+    agent_name: Option<&str>,
+    agent_role: Option<&str>,
+    fields: &[(&str, &str)],
+) -> Option<PathBuf> {
+    let now = chrono::Utc::now();
+    let log_dir = cas_root.join("logs");
+    std::fs::create_dir_all(&log_dir).ok()?;
+    let log_path = log_dir.join(format!("factory-session-{}.log", now.format("%Y-%m-%d")));
+
+    let mut record = serde_json::Map::new();
+    record.insert("timestamp".into(), serde_json::Value::String(now.to_rfc3339()));
+    record.insert("event".into(), serde_json::Value::String(event.to_string()));
+    record.insert(
+        "factory_session".into(),
+        serde_json::Value::String(factory_session.to_string()),
+    );
+    record.insert(
+        "agent".into(),
+        serde_json::Value::String(agent_name.unwrap_or("unknown").to_string()),
+    );
+    record.insert(
+        "role".into(),
+        serde_json::Value::String(agent_role.unwrap_or("unknown").to_string()),
+    );
+    for (key, value) in fields {
+        record.insert(
+            (*key).to_string(),
+            serde_json::Value::String((*value).to_string()),
+        );
+    }
+
+    let mut line = serde_json::to_string(&serde_json::Value::Object(record)).ok()?;
+    line.push('\n');
+
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
+        .ok()?;
+    file.write_all(line.as_bytes()).ok()?;
+    Some(log_path)
 }
 
 /// The whole operator policy file.
@@ -509,6 +585,17 @@ pub fn host_downloads_dir() -> Option<PathBuf> {
     Some(downloads_dir_for(DownloadsHost::Linux, &home, user_dirs.as_deref()))
 }
 
+/// Claude Code's project-directory name for a working directory: every
+/// character other than an ASCII letter or digit becomes `-`, so
+/// `petra_stella_tools` is stored as `petra-stella-tools`. The one encoder for
+/// every transcript lookup; a second spelling of this rule resolves no file.
+pub fn claude_project_slug(clone_path: &str) -> String {
+    clone_path
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
 /// Claude Code's auto-memory folders for the given project directories
 /// (cas-2d9a): `<config>/projects/<slug>/memory` under the active Claude
 /// config (`$CLAUDE_CONFIG_DIR`, else `~/.claude`); an account whose
@@ -534,7 +621,7 @@ pub fn claude_memory_roots(project_dirs: &[PathBuf]) -> Vec<PathBuf> {
             continue;
         };
         for dir in project_dirs {
-            let slug = crate::factory_context_reset::claude_project_slug(&dir.to_string_lossy());
+            let slug = claude_project_slug(&dir.to_string_lossy());
             let project = base.join("projects").join(&slug);
             let real_project = std::fs::symlink_metadata(&project).is_ok_and(|meta| meta.is_dir());
             if !real_project || project.canonicalize().ok() != Some(projects.join(&slug)) {
@@ -868,52 +955,29 @@ pub fn in_factory_worker_cgroup(cgroup: &str) -> bool {
         .any(|line| line.split('/').any(|part| part.starts_with("cas-worker-")))
 }
 
-/// cas-3c26: the operator-only action a `cas` invocation performs, judged
-/// by the real CLI parser (`args` are the words after `cas`).
-pub fn operator_only_cas_invocation(args: &[String]) -> Option<&'static str> {
-    use crate::cli::Commands;
-    use crate::cli::hub::HubCommands;
-    use clap::Parser;
-    let argv = std::iter::once("cas".to_string()).chain(args.iter().cloned());
-    let cli = crate::cli::Cli::try_parse_from(argv).ok()?;
-    match cli.command? {
-        Commands::Hub(hub) => match hub.command? {
-            HubCommands::Pair(_) => Some("Pairing a Commander device (`cas hub pair`)"),
-            HubCommands::Preview(_) => Some("Pairing a Commander preview (`cas hub preview`)"),
-            HubCommands::Authorize(_) => {
-                Some("Authorizing a Commander pairing (`cas hub authorize`)")
-            }
-            _ => None,
-        },
-        Commands::Factory(crate::cli::factory::FactoryArgs {
-            command: Some(crate::cli::factory::FactoryCommands::DesignReviewLift { .. }), ..
-        }) => Some("Lifting an epic design review pause (`cas factory design-review-lift`)"),
-        Commands::Factory(crate::cli::factory::FactoryArgs {
-            command: Some(crate::cli::factory::FactoryCommands::Hold { command }), ..
-        }) if !matches!(command, crate::cli::factory::hold::HoldCommand::Status) => {
-            Some("Setting or lifting a project hold (`cas factory hold`)")
-        }
-        Commands::Factory(factory) if factory.command.is_none() => {
-            Some("Launching a factory (`cas factory`)")
-        }
-        Commands::Qa(crate::cli::qa::QaCommand::RapidResponse(args)) => match args.command {
-            crate::cli::qa_rapid_response::RapidResponseCommand::Status => None,
-            _ => Some("Opening or closing a rapid-response window (`cas qa rapid-response`)"),
-        },
-        Commands::Qa(crate::cli::qa::QaCommand::OutcomeOverride { .. }) => {
-            Some("Overriding a measured phase outcome (`cas qa outcome-override`)")
-        }
-        Commands::Qa(crate::cli::qa::QaCommand::AuthorOverride { .. }) => {
-            Some("Overriding the independent QA author rule (`cas qa author-override`)")
-        }
-        Commands::Task(crate::cli::task_cmd::TaskCommands::RecoveryDecision { .. }) => {
-            Some("Authorizing recovery of contained historical deliveries (`cas task recovery-decision`)")
-        }
-        Commands::Task(crate::cli::task_cmd::TaskCommands::QaWalk { .. }) => {
-            Some("Setting an epic's QA walk cadence (`cas task qa-walk`)")
-        }
-        _ => None,
-    }
+/// How the real `cas` CLI parser reads one invocation, for the PreToolUse
+/// gate (cas-3c26, cas-0d4f0, cas-3147, cas-b181).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvocationClass {
+    /// The parser stops at help or version output before dispatching.
+    HelpOrVersion,
+    /// An operator-only action (cas-3c26), described for the refusal.
+    OperatorAction(&'static str),
+    /// Write roots set or reset, or a per-task write grant or revocation.
+    PolicyWrite,
+    /// Another operator-only config key set or reset (cas-0d4f0).
+    GuardedConfigWrite(String),
+    /// A parsed command that is none of the above.
+    Ordinary,
+    /// The parser rejects the arguments.
+    Unparsed,
+}
+
+/// Classifies a `cas` invocation; `args` are the words after `cas`. The CLI
+/// supplies the Clap-backed implementation, so this module never depends on
+/// the command definitions.
+pub trait InvocationClassifier: Send + Sync {
+    fn classify(&self, args: &[String]) -> InvocationClass;
 }
 
 /// `subject` states what is operator-only; `remedy` what the operator runs.
@@ -1110,10 +1174,6 @@ mod tests {
         }
     }
 
-    fn words(line: &str) -> Vec<String> {
-        line.split_whitespace().map(str::to_string).collect()
-    }
-
     /// cas-3c26: an agent that unsets every agent variable (`env -u …`) or
     /// gives itself a terminal (`script -qc …`) still descends from its
     /// harness, and a worker still runs in its cgroup; each is refused. An
@@ -1244,45 +1304,6 @@ mod tests {
             "0::/user.slice/user@1000.service/app.slice"
         ));
         assert!(!in_factory_worker_cgroup(""));
-    }
-
-    /// cas-3c26: operator-only `cas` invocations, by the real CLI parser.
-    #[test]
-    fn cas_3c26_operator_only_cas_invocations_are_classified_by_the_cli_parser() {
-        for line in [
-            "hub pair --origin https://commander.example",
-            "hub pair --origin https://x --scopes machine:read,pane:input,message:send",
-            "hub authorize K7MW-4H2Q --yes",
-            "factory",
-            "factory --workers 3",
-            "--verbose factory -w 2",
-            "qa rapid-response enable cas-ep1c --for 2h --reason outage --rollback revert",
-            "qa rapid-response disable cas-ep1c",
-            "qa rapid-response review-migration cas-de11 --note checked",
-            "qa author-override cas-de11 --note accepted",
-            "factory design-review-lift epic-risk --reason reviewed",
-            "factory hold set --reason review",
-            "factory hold lift --reason approved",
-            "qa outcome-override cas-phase --reason accepted",
-            "task recovery-decision --scope cas-ep1c --note contained",
-            "task qa-walk cas-ep1c final_only",
-        ] {
-            assert!(
-                operator_only_cas_invocation(&words(line)).is_some(),
-                "{line}"
-            );
-        }
-        for line in [
-            "hub status",
-            "factory status",
-            "factory hold status",
-            "task list",
-            "hub",
-            "config get factory.write_roots",
-            "qa rapid-response status",
-        ] {
-            assert_eq!(operator_only_cas_invocation(&words(line)), None, "{line}");
-        }
     }
 
     /// cas-31ec: the operator build knobs `cas` exports (or the operator sets)

@@ -39,6 +39,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
+pub use crate::git_evidence::{RepoRef, parse_origin_url};
 
 use clap::Subcommand;
 
@@ -54,17 +55,6 @@ const CURSOR_TEMPLATE: &str = include_str!("templates/github/cursor.md.template"
 /// Relative paths (from repo root) of the SKILL files this handler manages.
 pub(crate) const CLAUDE_SKILL_REL: &str = ".claude/skills/github-repo/SKILL.md";
 const CURSOR_SKILL_REL: &str = ".cursor/skills/github-repo/SKILL.md";
-
-// --- Detection sentinels --------------------------------------------------
-//
-// Hoisted to module-top per cas-fc38 / sibling-handler convention
-// (vercel.rs, neon.rs). A new GitHub URL form (a private GitHub Enterprise
-// host, say) can be supported by adding to GITHUB_HTTPS_PREFIXES; the body
-// of `parse_origin_url` reads top-down and treats unknown forms as
-// non-GitHub.
-const GITHUB_SCP_PREFIX: &str = "git@github.com:";
-const GITHUB_SSH_URL_PREFIX: &str = "ssh://git@github.com/";
-const GITHUB_HTTPS_PREFIXES: &[&str] = &["https://github.com/", "http://github.com/"];
 
 /// Name of the canonical IDs keep block in the rendered SKILL.md.
 const KEEP_GITHUB_BLOCK: &str = "github-repo";
@@ -105,32 +95,6 @@ impl From<GithubAction> for IntegrationAction {
     }
 }
 
-/// `OWNER/REPO` pair — the only data the GitHub integration cares about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RepoRef {
-    pub owner: String,
-    pub repo: String,
-}
-
-impl RepoRef {
-    pub fn full_name(&self) -> String {
-        format!("{}/{}", self.owner, self.repo)
-    }
-
-    /// Parse from an `OWNER/REPO` string (used by the `--repo` flag).
-    pub fn from_owner_slash_repo(s: &str) -> Option<Self> {
-        let s = s.trim();
-        let (owner, repo) = s.split_once('/')?;
-        if owner.is_empty() || repo.is_empty() || repo.contains('/') {
-            return None;
-        }
-        Some(RepoRef {
-            owner: owner.to_string(),
-            repo: repo.trim_end_matches(".git").to_string(),
-        })
-    }
-}
-
 /// CLI dispatch entry point. Called from [`super::execute`].
 pub fn execute(action: GithubAction) -> anyhow::Result<IntegrationOutcome> {
     let cwd = std::env::current_dir()?;
@@ -139,77 +103,6 @@ pub fn execute(action: GithubAction) -> anyhow::Result<IntegrationOutcome> {
         GithubAction::Refresh { repo } => refresh_at(&cwd, repo.as_deref()),
         GithubAction::Verify => verify_at(&cwd),
     }
-}
-
-// ---------------------------------------------------------------------------
-// URL parsing helpers (pure — easy to unit-test).
-// ---------------------------------------------------------------------------
-
-/// Parse a single remote URL into a `RepoRef` if it points at GitHub.
-///
-/// Accepts:
-/// - `https://github.com/<owner>/<repo>` (with or without trailing `.git`)
-/// - `http://github.com/<owner>/<repo>` (rare but tolerated)
-/// - `git@github.com:<owner>/<repo>` (with or without trailing `.git`)
-/// - `ssh://git@github.com/<owner>/<repo>` (uncommon but valid)
-///
-/// Returns `None` for non-GitHub hosts (gitlab.com, bitbucket.org, self-hosted
-/// gitea, ...) and for malformed URLs.
-pub fn parse_origin_url(url: &str) -> Option<RepoRef> {
-    let url = url.trim();
-    if url.is_empty() {
-        return None;
-    }
-
-    // SCP-like SSH form: git@github.com:owner/repo[.git]
-    if let Some(rest) = url.strip_prefix(GITHUB_SCP_PREFIX) {
-        return split_owner_repo(rest);
-    }
-
-    // ssh://git@github.com/owner/repo[.git]
-    if let Some(rest) = url.strip_prefix(GITHUB_SSH_URL_PREFIX) {
-        return split_owner_repo(rest);
-    }
-
-    // https://github.com/... or http://github.com/...
-    for prefix in GITHUB_HTTPS_PREFIXES {
-        if let Some(rest) = url.strip_prefix(*prefix) {
-            return split_owner_repo(rest);
-        }
-    }
-
-    None
-}
-
-fn split_owner_repo(rest: &str) -> Option<RepoRef> {
-    // Strip any query/fragment first ("?...", "#...").
-    let rest = rest
-        .split_once(['?', '#'])
-        .map(|(p, _)| p)
-        .unwrap_or(rest);
-    // Trim trailing slash to tolerate `.../owner/repo/`.
-    let rest = rest.trim_end_matches('/');
-    let mut parts = rest.splitn(3, '/');
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    // Anything after the second segment is unexpected — only allow it if it's
-    // empty (e.g. trailing slash already stripped above).
-    if let Some(extra) = parts.next() {
-        if !extra.is_empty() {
-            return None;
-        }
-    }
-    if owner.is_empty() || repo.is_empty() {
-        return None;
-    }
-    let repo = repo.trim_end_matches(".git");
-    if repo.is_empty() {
-        return None;
-    }
-    Some(RepoRef {
-        owner: owner.to_string(),
-        repo: repo.to_string(),
-    })
 }
 
 /// Parse the output of `git remote -v` and return the `origin` fetch URL, if

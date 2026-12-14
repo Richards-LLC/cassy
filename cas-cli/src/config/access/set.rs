@@ -1,3 +1,4 @@
+use crate::config::meta::values;
 use crate::config::*;
 
 /// Only allow secure webhook destinations, except HTTP services bound to
@@ -905,7 +906,7 @@ impl Config {
                     .map(str::trim)
                     .filter(|raw| !raw.is_empty())
                 {
-                    let origin = crate::qa_evidence::deployed_origins::normalize(raw)
+                    let origin = values::normalize_deployed_origin(raw)
                         .map_err(|problem| {
                             MemError::Parse(format!("qa.deployed_origins: {problem}"))
                         })?;
@@ -1330,7 +1331,7 @@ impl Config {
             }
             "secrets.auto_delete" => {
                 let value = value.trim();
-                let Some(policy) = crate::hub::secret_auto_delete::AutoDelete::parse(value) else {
+                let Some(policy) = values::AutoDelete::parse(value) else {
                     return Err(MemError::Parse(
                         "secrets.auto_delete must be off, after_use, or a time from 1m to 30d such as 1h".into(),
                     ));
@@ -1391,7 +1392,8 @@ impl Config {
             "fixy.base_url" | "fixy.workspace" | "fixy.project" => {
                 let value = value.trim();
                 if key == "fixy.base_url" && !value.is_empty() {
-                    crate::fixy::FixyClient::check_base_url(value).map_err(|error| MemError::Parse(error.to_string()))?;
+                    values::check_fixy_base_url(value)
+                        .map_err(|error| MemError::Parse(error.to_string()))?;
                 }
                 let fixy = self.fixy.get_or_insert_with(FixyConfig::default);
                 let slot = match key {

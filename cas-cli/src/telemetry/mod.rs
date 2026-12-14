@@ -98,7 +98,7 @@ impl TelemetryClient {
             sender,
             anonymous_id,
             enabled: config.enabled,
-            cas_version: env!("CARGO_PKG_VERSION").to_string(),
+            cas_version: cas_types::CAS_VERSION.to_string(),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
         }

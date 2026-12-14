@@ -30,78 +30,10 @@ use crate::store::{AgentStore, TaskStore, open_agent_store, open_task_store};
 const CURRENT_STATE_REL_PATH: &str = "current-state.md";
 const CURRENT_STATE_SOURCE: &str = "cas://session-end-current-state";
 
-/// Append one structured JSON-lines event to today's factory session log.
-///
-/// Mid-session callers use the active `CAS_FACTORY_SESSION`; outside factory
-/// mode this is a no-op. Logging is deliberately best-effort and must never
-/// make the operation being observed fail.
-pub fn append_factory_session_event(
-    cas_root: &Path,
-    event: &str,
-    fields: &[(&str, &str)],
-) -> Option<PathBuf> {
-    let factory_session = std::env::var("CAS_FACTORY_SESSION")
-        .ok()
-        .filter(|value| !value.trim().is_empty())?;
-    let agent_name = std::env::var("CAS_AGENT_NAME").ok();
-    let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
-    append_factory_session_event_with_context(
-        cas_root,
-        event,
-        &factory_session,
-        agent_name.as_deref(),
-        agent_role.as_deref(),
-        fields,
-    )
-}
-
-fn append_factory_session_event_with_context(
-    cas_root: &Path,
-    event: &str,
-    factory_session: &str,
-    agent_name: Option<&str>,
-    agent_role: Option<&str>,
-    fields: &[(&str, &str)],
-) -> Option<PathBuf> {
-    let now = chrono::Utc::now();
-    let log_dir = cas_root.join("logs");
-    std::fs::create_dir_all(&log_dir).ok()?;
-    let log_path = log_dir.join(format!("factory-session-{}.log", now.format("%Y-%m-%d")));
-
-    let mut record = serde_json::Map::new();
-    record.insert("timestamp".into(), serde_json::Value::String(now.to_rfc3339()));
-    record.insert("event".into(), serde_json::Value::String(event.to_string()));
-    record.insert(
-        "factory_session".into(),
-        serde_json::Value::String(factory_session.to_string()),
-    );
-    record.insert(
-        "agent".into(),
-        serde_json::Value::String(agent_name.unwrap_or("unknown").to_string()),
-    );
-    record.insert(
-        "role".into(),
-        serde_json::Value::String(agent_role.unwrap_or("unknown").to_string()),
-    );
-    for (key, value) in fields {
-        record.insert(
-            (*key).to_string(),
-            serde_json::Value::String((*value).to_string()),
-        );
-    }
-
-    let mut line = serde_json::to_string(&serde_json::Value::Object(record)).ok()?;
-    line.push('\n');
-
-    use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-        .ok()?;
-    file.write_all(line.as_bytes()).ok()?;
-    Some(log_path)
-}
+/// The factory session event writer lives with the operator policy, which
+/// records grants through it; hooks and tools reach it here.
+pub use crate::config::operator_policy::append_factory_session_event;
+use crate::config::operator_policy::append_factory_session_event_with_context;
 
 /// Single `git status --porcelain` entry.
 ///

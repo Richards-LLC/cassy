@@ -16,6 +16,8 @@ use crate::bounded_process::Command;
 
 use serde::Deserialize;
 
+pub use crate::config::meta::values::{is_local_origin, url_origin};
+
 #[path = "qa_journeys.rs"]
 pub mod journeys;
 
@@ -155,17 +157,6 @@ struct DeployedEvidence {
 const DEPLOYED_REASON_MIN_CHARS: usize = 20;
 /// The visual-QA refusal for an undeclared remote run.
 const REMOTE_RUN_PROBLEM: &str = "which is not a local build of the delivered commit";
-
-/// `scheme://host[:port]` of a URL, lower-cased, or `None` if it is not an
-/// http(s) URL with a host.
-pub fn url_origin(target: &str) -> Option<String> {
-    let parsed = url::Url::parse(target.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    parsed.host_str()?;
-    Some(parsed.origin().ascii_serialization().to_ascii_lowercase())
-}
 
 #[derive(Debug, Deserialize, Default)]
 struct ManifestFiles {
@@ -1592,33 +1583,6 @@ impl VisualQaRun {
                 })
                 .collect(),
         )
-    }
-}
-
-/// Whether a visual-QA target is a local build: loopback or unspecified
-/// hosts, `*.localhost`, a `file:` page, or a bare path (visual-qa.mjs opens
-/// a target without `scheme://` as a local file). A production or other
-/// remote origin serves whatever is deployed there, not the delivered commit.
-pub fn is_local_origin(target: &str) -> bool {
-    let target = target.trim();
-    if !target.contains("://") {
-        return !target.is_empty();
-    }
-    let Ok(parsed) = url::Url::parse(target) else {
-        return false;
-    };
-    match parsed.scheme() {
-        "file" => true,
-        "http" | "https" => match parsed.host() {
-            Some(url::Host::Domain(domain)) => {
-                let domain = domain.trim_end_matches('.').to_ascii_lowercase();
-                domain == "localhost" || domain.ends_with(".localhost")
-            }
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unspecified(),
-            None => false,
-        },
-        _ => false,
     }
 }
 

@@ -12,7 +12,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-pub const DEFAULT_BASE_URL: &str = "https://fixyrs-backend.vercel.app/api/v1/integration";
+use crate::config::meta::values::{check_fixy_base_url, is_secure_fixy_url};
+
+pub use crate::config::meta::values::FIXY_DEFAULT_BASE_URL as DEFAULT_BASE_URL;
+
 const ATTEMPTS: u32 = 4;
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 /// Fixy throttles at 200 requests a minute; stay under it.
@@ -109,9 +112,7 @@ impl FixyClient {
     /// The key travels with every request, so plain HTTP is refused except
     /// on this machine.
     pub fn check_base_url(base: &str) -> anyhow::Result<url::Url> {
-        let url = url::Url::parse(base.trim().trim_end_matches('/'))?;
-        anyhow::ensure!(secure(&url), "Fixy base URL must use https (http only on localhost): {base}");
-        Ok(url)
+        check_fixy_base_url(base)
     }
 
     pub fn new(base: &str, key: &str) -> anyhow::Result<Self> {
@@ -201,7 +202,7 @@ impl FixyClient {
     /// expired or was already used, and the caller asks for a new one.
     pub fn put_upload(&self, url: &str, mime: &str, bytes: &[u8]) -> Result<(), FixyError> {
         let url = url::Url::parse(url).map_err(|error| FixyError::Decode(format!("upload URL: {error}")))?;
-        if !secure(&url) {
+        if !is_secure_fixy_url(&url) {
             return Err(FixyError::Decode("upload URL must use https".to_owned()));
         }
         match self.agent.request_url("PUT", &url).set("Content-Type", mime).timeout(UPLOAD_TIMEOUT).send_bytes(bytes) {
@@ -285,12 +286,6 @@ impl FixyClient {
         }
         sent.push_back(Instant::now());
     }
-}
-
-/// https, or http on this machine.
-fn secure(url: &url::Url) -> bool {
-    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    !url.cannot_be_a_base() && (url.scheme() == "https" || (url.scheme() == "http" && local))
 }
 
 fn uncertain(method: &str, path: &str, reason: String) -> FixyError {

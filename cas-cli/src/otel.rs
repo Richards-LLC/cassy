@@ -54,7 +54,7 @@ impl OtelContext {
     pub fn new(session_id: String) -> Self {
         Self {
             session_id: Some(session_id),
-            cas_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+            cas_version: Some(cas_types::CAS_VERSION.to_string()),
             created_at: Some(chrono::Utc::now().to_rfc3339()),
             ..Default::default()
         }

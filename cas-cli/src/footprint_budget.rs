@@ -1,7 +1,9 @@
 //! What one Cassy process may cost per minute. The quiet-factory soak test
 //! fails CI over these, and the daemon's footprint watchdog alerts the
 //! operator when a live machine stays over one for [`OVER_BUDGET_FOR`].
-use std::time::Duration;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Processes one Cassy process starts per minute.
 pub const SPAWNS_PER_MIN: u64 = 120;
@@ -36,4 +38,76 @@ pub mod idle {
     pub const GH_CALLS_PER_MIN: u64 = 1;
     /// CPU seconds of the hub and daemon process trees together.
     pub const CPU_SECS_PER_MIN: f64 = 3.0;
+}
+
+const PUBLISH_EVERY_SECS: u64 = 60;
+
+static SPAWNS: AtomicU64 = AtomicU64::new(0);
+static WRITES: AtomicU64 = AtomicU64::new(0);
+static PUBLISHED_AT: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub(crate) fn footprint_dir() -> Option<PathBuf> {
+    dirs::home_dir().map(|home| home.join(".cas").join("footprint"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// This thread's spawns and writes, which parallel tests cannot disturb.
+    pub(crate) static THREAD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(crate) fn note_spawn() {
+    SPAWNS.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_COUNTS.with(|counts| counts.set((counts.get().0 + 1, counts.get().1)));
+    publish();
+}
+
+pub(crate) fn note_write() {
+    WRITES.fetch_add(1, Ordering::Relaxed);
+    #[cfg(test)]
+    THREAD_COUNTS.with(|counts| counts.set((counts.get().0, counts.get().1 + 1)));
+    publish();
+}
+
+/// Cumulative process-wide spawn and write totals.
+pub(crate) fn activity_counts() -> (u64, u64) {
+    (
+        SPAWNS.load(Ordering::Relaxed),
+        WRITES.load(Ordering::Relaxed),
+    )
+}
+
+fn publish() {
+    if cfg!(test) {
+        return;
+    }
+    let now = now_secs();
+    let last = PUBLISHED_AT.load(Ordering::Relaxed);
+    if last == 0 {
+        let _ = PUBLISHED_AT.compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed);
+        return;
+    }
+    if now < last + PUBLISH_EVERY_SECS
+        || PUBLISHED_AT
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+    {
+        return;
+    }
+    let Some(dir) = footprint_dir().map(|dir| dir.join("proc")) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let (spawns, writes) = activity_counts();
+    let _ = std::fs::write(
+        dir.join(std::process::id().to_string()),
+        format!("{spawns} {writes}"),
+    );
 }

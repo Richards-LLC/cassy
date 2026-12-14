@@ -13,11 +13,13 @@
 //! helpers; new handlers should as well.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use crate::bounded_process::Command;
 
 use anyhow::{Context, anyhow};
+
+use crate::bounded_process::Command;
+pub use crate::fs_stamp::{atomic_write, atomic_write_if_unchanged};
 
 /// Cap on user-controlled file reads (SKILL.md, package.json, schema.prisma,
 /// vercel.json, etc.). Anything above this is almost certainly not a doc
@@ -64,135 +66,6 @@ pub fn read_capped(path: &Path) -> anyhow::Result<String> {
         .read_to_string(&mut s)
         .with_context(|| format!("reading {}", path.display()))?;
     Ok(s)
-}
-
-/// Atomically replace `path`'s contents with `contents`.
-///
-/// Writes to a sibling tempfile (same directory, so the rename stays on the
-/// same filesystem) then `fs::rename`'s into place. POSIX guarantees the
-/// rename is atomic, so concurrent readers never see a half-written file
-/// and a process crash mid-write either leaves the old version intact or
-/// the new version intact — never a torn intermediate.
-///
-/// Refuses to write through a symlink at `path`: we `symlink_metadata` the
-/// target first and bail if the existing entry is a symlink. (A non-existent
-/// target is fine — the rename will create it.)
-///
-/// Implemented with `std::fs` only to avoid pulling `tempfile` into the
-/// runtime dependency tree (it is dev-only here). The temp name is salted
-/// with the process id + a process-local sequence so concurrent invocations
-/// pick distinct names without depending on wall-clock resolution.
-pub fn atomic_write(path: &Path, contents: &str) -> anyhow::Result<()> {
-    atomic_write_guarded(path, contents, None).map(|_| ())
-}
-
-/// Optimistic protection against a harness rewriting its config concurrently.
-/// The comparison runs after the replacement is flushed, just before rename.
-/// A non-cooperating writer can still race the final comparison and rename.
-pub fn atomic_write_if_unchanged(
-    path: &Path,
-    original: &str,
-    modified: Option<std::time::SystemTime>,
-    contents: &str,
-) -> anyhow::Result<bool> {
-    atomic_write_guarded(path, contents, Some((original, modified)))
-}
-
-fn atomic_write_guarded(
-    path: &Path,
-    contents: &str,
-    expected: Option<(&str, Option<std::time::SystemTime>)>,
-) -> anyhow::Result<bool> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow!("refusing to write to a root-less path: {}", path.display()))?;
-    let file_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| anyhow!("non-UTF8 target file name: {}", path.display()))?;
-
-    // Symlink defense: if the target exists as a symlink, refuse. We do not
-    // need to chase parent traversal here — the worker's repo_root is already
-    // resolved by `locate_repo_root`, and the handler's relative path is
-    // module-controlled (.claude/..., .cursor/...).
-    if let Ok(md) = fs::symlink_metadata(path) {
-        if md.file_type().is_symlink() {
-            anyhow::bail!(
-                "{} is a symlink; refusing to write through it",
-                path.display()
-            );
-        }
-    }
-
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let tmp_name = format!(
-        ".{}.cas-integrate.{}.{sequence}.tmp",
-        file_name,
-        std::process::id()
-    );
-    let tmp_path = parent.join(tmp_name);
-
-    atomic_write_via_temp_path_guarded(path, contents, &tmp_path, expected)
-}
-
-#[cfg(test)]
-fn atomic_write_via_temp_path(path: &Path, contents: &str, tmp_path: &Path) -> anyhow::Result<()> {
-    atomic_write_via_temp_path_guarded(path, contents, tmp_path, None).map(|_| ())
-}
-
-fn atomic_write_via_temp_path_guarded(
-    path: &Path,
-    contents: &str,
-    tmp_path: &Path,
-    expected: Option<(&str, Option<std::time::SystemTime>)>,
-) -> anyhow::Result<bool> {
-    // Do not arm cleanup until create_new succeeds: an AlreadyExists path is
-    // owned by another writer and must never be removed by this invocation.
-    let mut f = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(tmp_path)
-        .with_context(|| format!("failed to atomically write {}", path.display()))?;
-
-    // Once creation succeeds, this invocation owns tmp_path and may clean it
-    // up on a write, flush, or rename failure.
-    let result = (|| -> std::io::Result<bool> {
-        // Config files may contain credentials. Retain an existing file's
-        // permissions before putting any contents in its replacement.
-        if let Ok(metadata) = fs::symlink_metadata(path) {
-            if metadata.is_file() {
-                f.set_permissions(metadata.permissions())?;
-            }
-        }
-        f.write_all(contents.as_bytes())?;
-        f.flush()?;
-        drop(f);
-        if let Some((original, modified)) = expected {
-            let metadata = fs::symlink_metadata(path)?;
-            if !metadata.is_file()
-                || metadata.modified().ok() != modified
-                || fs::read_to_string(path)? != original
-            {
-                fs::remove_file(tmp_path)?;
-                return Ok(false);
-            }
-        }
-        fs::rename(tmp_path, path)?;
-        Ok(true)
-    })();
-    match result {
-        Ok(written) => Ok(written),
-        Err(e) => {
-            let _ = fs::remove_file(tmp_path);
-            Err(anyhow!(
-                "failed to atomically write {}: {e}",
-                path.display()
-            ))
-        }
-    }
 }
 
 /// Convenience: ensure `path`'s parent directory exists, then `atomic_write`.
@@ -399,27 +272,6 @@ mod tests {
         let p = tmp.path().join("a/b/c/out.txt");
         atomic_write_create_dirs(&p, "deep").unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "deep");
-    }
-
-    #[test]
-    fn atomic_write_collision_never_removes_unowned_tempfile() {
-        let tmp = TempDir::new().unwrap();
-        let target = tmp.path().join("out.txt");
-        let occupied = tmp.path().join(".out.txt.cas-integrate.forced.tmp");
-        fs::write(&occupied, "peer-owned").unwrap();
-
-        let error = atomic_write_via_temp_path(&target, "mine", &occupied).unwrap_err();
-        assert_eq!(
-            error
-                .downcast_ref::<std::io::Error>()
-                .map(std::io::Error::kind),
-            Some(std::io::ErrorKind::AlreadyExists)
-        );
-        assert_eq!(
-            fs::read_to_string(&occupied).unwrap(),
-            "peer-owned",
-            "a writer that loses create_new must not delete the winner's tempfile"
-        );
     }
 
     #[test]

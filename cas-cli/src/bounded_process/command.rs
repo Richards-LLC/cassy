@@ -13,7 +13,7 @@ use std::process::{Child, ExitStatus, Output, Stdio};
 
 fn spawned<T>(result: io::Result<T>) -> io::Result<T> {
     if result.is_ok() {
-        crate::footprint_watchdog::note_spawn();
+        crate::footprint_budget::note_spawn();
     }
     result
 }

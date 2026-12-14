@@ -12,87 +12,28 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use crate::footprint_budget::{
     CPU_SECS_PER_MIN, GH_CORE_REMAINING_FLOOR, ORPHANS, OVER_BUDGET_FOR, SPAWNS_PER_MIN,
-    WRITES_PER_MIN,
+    WRITES_PER_MIN, activity_counts, footprint_dir, now_secs,
 };
+#[cfg(test)]
+use crate::footprint_budget::THREAD_COUNTS;
+pub(crate) use crate::footprint_budget::{note_spawn, note_write};
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(60);
-const PUBLISH_EVERY_SECS: u64 = 60;
 /// A metric that recovers and goes over again alerts at most this often.
 const ALERT_COOLDOWN_SECS: u64 = 3600;
 /// A sample older than this means no daemon on the machine is sampling.
 const STALE_AFTER_SECS: u64 = 300;
 const DESCENDANTS_KEPT: usize = 4096;
 const ANCESTRY_DEPTH: usize = 64;
-
-static SPAWNS: AtomicU64 = AtomicU64::new(0);
-static WRITES: AtomicU64 = AtomicU64::new(0);
-static PUBLISHED_AT: AtomicU64 = AtomicU64::new(0);
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn footprint_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".cas").join("footprint"))
-}
-
-#[cfg(test)]
-thread_local! {
-    /// This thread's spawns and writes, which parallel tests cannot disturb.
-    static THREAD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
-}
-
-pub(crate) fn note_spawn() {
-    SPAWNS.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
-    THREAD_COUNTS.with(|counts| counts.set((counts.get().0 + 1, counts.get().1)));
-    publish();
-}
-
-pub(crate) fn note_write() {
-    WRITES.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
-    THREAD_COUNTS.with(|counts| counts.set((counts.get().0, counts.get().1 + 1)));
-    publish();
-}
-
-fn publish() {
-    if cfg!(test) {
-        return;
-    }
-    let now = now_secs();
-    let last = PUBLISHED_AT.load(Ordering::Relaxed);
-    if last == 0 {
-        let _ = PUBLISHED_AT.compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed);
-        return;
-    }
-    if now < last + PUBLISH_EVERY_SECS
-        || PUBLISHED_AT
-            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
-            .is_err()
-    {
-        return;
-    }
-    let Some(dir) = footprint_dir().map(|dir| dir.join("proc")) else {
-        return;
-    };
-    let _ = std::fs::create_dir_all(&dir);
-    let totals = format!(
-        "{} {}",
-        SPAWNS.load(Ordering::Relaxed),
-        WRITES.load(Ordering::Relaxed)
-    );
-    let _ = std::fs::write(dir.join(std::process::id().to_string()), totals);
-}
 
 #[derive(Debug)]
 struct Process {
@@ -446,10 +387,7 @@ impl Sampler {
         let mut current = HashMap::new();
         for (pid, process) in table.iter().filter(|(_, process)| is_cassy(process)) {
             let (spawned, written) = if *pid == me {
-                (
-                    SPAWNS.load(Ordering::Relaxed),
-                    WRITES.load(Ordering::Relaxed),
-                )
+                activity_counts()
             } else {
                 published.get(pid).copied().unwrap_or_default()
             };

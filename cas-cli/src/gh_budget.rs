@@ -11,9 +11,12 @@ use std::ffi::OsStr;
 use std::io::Write;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
-use crate::bounded_process::Command;
 use std::process::Output;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::bounded_process::Command;
+use crate::footprint_budget::note_write;
+use crate::fs_stamp::{self, atomic_write};
 
 /// How long every caller stays off GitHub after a rate-limit response.
 /// GitHub asks secondary-limit clients to wait at least a minute.
@@ -90,7 +93,7 @@ fn reserve_background_call() -> anyhow::Result<bool> {
     if reserved_until - now > BACKGROUND_BURST * BACKGROUND_CALL_INTERVAL_SECS {
         return Ok(false);
     }
-    crate::cli::integrate::fs::atomic_write(&path, &reserved_until.to_string())?;
+    atomic_write(&path, &reserved_until.to_string())?;
     Ok(true)
 }
 
@@ -249,7 +252,7 @@ fn refusal(remaining: Duration) -> String {
         let until = chrono::DateTime::from_timestamp((now_secs() + remaining.as_secs()) as i64, 0).unwrap_or_default();
         return format!(
             "{QUOTA_REFUSAL} until {} ({} quota, spent at `{}` from {}): not sent; Cassy retries after the reset",
-            crate::cli::release_report::eastern_time(until),
+            fs_stamp::eastern_time(until),
             cause.limit.name(),
             cause.class,
             cause.caller
@@ -284,7 +287,7 @@ fn rate_limited_until(backoff_until: u64) -> u64 {
 
 pub(crate) fn eastern_time(unix_secs: u64) -> String {
     chrono::DateTime::from_timestamp(unix_secs as i64, 0)
-        .map_or_else(|| "an unknown time".into(), crate::cli::release_report::eastern_time)
+        .map_or_else(|| "an unknown time".into(), fs_stamp::eastern_time)
 }
 
 const RATE_LIMIT_KEY: &str = "rate_limit";
@@ -745,7 +748,7 @@ fn log_path(date: chrono::NaiveDate) -> Option<PathBuf> {
 }
 
 fn record_line(agent: &str, caller: &str, class: &str, ms: u128, outcome: &str) {
-    crate::footprint_watchdog::note_write();
+    note_write();
     let now = chrono::Utc::now();
     let Some(path) = log_path(now.date_naive()) else { return };
     let fresh = !path.exists();
@@ -884,7 +887,7 @@ pub(crate) fn doctor_summary() -> (bool, String) {
             "; GitHub API quota {state}: {} of {} left, resets {}",
             core.remaining,
             core.limit,
-            crate::cli::release_report::eastern_time(reset)
+            fs_stamp::eastern_time(reset)
         ));
     }
     message.push_str(&format!("\n  {}", by_agent(&usage)));

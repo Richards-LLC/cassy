@@ -7,6 +7,42 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.97.0] - 2026-12-14
+
+### Changed — CI
+
+- **Archive builds come first on the self-hosted slots** — Was: suite shards
+  took both soundwave slots whenever they were free, so the next `main` push
+  found no slot within 15 seconds and built its archive hosted. On 2026-12-11
+  that happened to 9 `main` pushes: 7 archive jobs took a median 856 s against
+  238 s adopted, and 2 were cancelled at 30 minutes. Now: the shards run on the slots only while no other `main`,
+  `factory/**` or opted-in merge-queue run is active, and otherwise stay
+  hosted. A `main` push that still meets shards on the slots waits up to four
+  minutes for one before the hosted build takes over, and its hosted archive
+  job gets 29 minutes instead of 25 so that wait costs the takeover nothing.
+- **Pinned Zig is verified and reused** — Was: every CI job downloaded Zig
+  from ziglang.org and ran it unchecked, and a slow origin added 161–507 s to
+  a job. Now: `scripts/bootstrap-zig.sh` checks the release archive against a
+  pinned SHA-256 before extracting or running it and keeps the verified
+  archive in `~/.cache/cassy/zig`. Hosted CI and release jobs restore that
+  archive from a cache only `main` writes; self-hosted runners keep it in
+  the runner home. A corrupt or mismatching archive is downloaded again and
+  never run.
+- **Start the quiet-factory soak earlier** — Nextest overlaps the full idle
+  soak with the other tests in its shard and still reports the measured
+  footprint in CI.
+
+### Fixed — CI
+
+<!-- ci-jobs-removed: panic-isolation-release -->
+
+- **Weekly lanes expose incomplete coverage** — Runner shutdowns interrupted panic
+  compiles before tests, and the overall run obscured individual lane outcomes.
+  Weekly CI now checks the panic subset under the shipped `release-fast` profile
+  with one Cargo job and extra swap. The weekly summary links each Rust shard,
+  Commander journey, panic subset and advisory preflight outcome, including
+  failures, cancellations and incomplete coverage.
+
 ## [4.96.0] - 2026-12-14
 
 ### Added — Memory

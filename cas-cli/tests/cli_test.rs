@@ -5,6 +5,47 @@ use predicates::prelude::*;
 use serde::Deserialize;
 use tempfile::TempDir;
 
+#[test]
+fn alias_project_command_accepts_adopt_aliases_flag() {
+    use cas::cli::{Commands, cloud::CloudCommands, try_parse_from_with_wordmark};
+
+    let cli = try_parse_from_with_wordmark(["cas", "cloud", "project", "--adopt-aliases"])
+        .expect("the doctor-provided alias adoption command must parse");
+
+    match cli.command {
+        Some(Commands::Cloud(CloudCommands::Project(args))) => {
+            assert!(args.adopt_aliases);
+            assert!(args.command.is_none());
+        }
+        _ => panic!("unexpected command parsed"),
+    }
+}
+
+#[test]
+fn task_sync_intent_quarantine_requires_an_explicit_reason() {
+    use cas::cli::cloud::{CloudQueueArgs, CloudQueueCommand, TaskSyncIntentCommand};
+    use clap::Parser;
+
+    let parsed = CloudQueueArgs::try_parse_from([
+        "queue",
+        "task-intents",
+        "quarantine",
+        "17",
+        "--reason",
+        "reviewed ambiguous revision evidence",
+    ])
+    .unwrap();
+    assert!(matches!(
+        parsed.command,
+        Some(CloudQueueCommand::TaskIntents {
+            command: TaskSyncIntentCommand::Quarantine { intent_id: 17, .. }
+        })
+    ));
+    assert!(
+        CloudQueueArgs::try_parse_from(["queue", "task-intents", "quarantine", "17"]).is_err()
+    );
+}
+
 fn cas_cmd(root: &std::path::Path) -> Command {
     let mut cmd = Command::new(cas::test_paths::cas_binary());
     let home = root.join(".test-home");

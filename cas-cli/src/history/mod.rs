@@ -233,7 +233,7 @@ pub fn resolve_github_repo(config: &crate::config::Config, repo_root: &Path) -> 
 /// Non-GitHub origins are not valid GraphQL targets and therefore remain an
 /// honest `GitHub unavailable` boundary instead of being guessed into one.
 pub fn github_repo_from_origin(repo_root: &Path) -> Option<String> {
-    let raw = crate::cloud::git_origin_url(repo_root)?;
+    let raw = crate::git_evidence::git_origin_url(repo_root)?;
     let normalized = crate::cloud::normalize_git_remote_url(&raw)?;
     let (host, path) = normalized.split_once('/')?;
     if !host.eq_ignore_ascii_case("github.com") {

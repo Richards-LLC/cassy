@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn default_scratch_root_is_under_home_cas_scratch() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             assert_eq!(
                 default_scratch_root("cas-probe-comm-1"),
                 home.join(".cas").join("scratch").join("cas-probe-comm-1")

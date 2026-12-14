@@ -805,7 +805,7 @@ fn task_context(task: &Task) -> serde_json::Value {
 /// A parent epic's text cites artifacts as context. Each cited ID resolves
 /// against the task that owns it, and only within this project's task scope.
 /// An unrelated mention that resolves nowhere is reported as missing context
-/// (GH #2397). A local-only receipt still requires the publisher's own evidence.
+/// (GH #2397). Local publications require the publisher's ledger and bytes.
 enum ParentArtifact {
     Found { record: cas_store::PublishedArtifact, local_path: Option<PathBuf> },
     Missing { id: String, reason: String },
@@ -879,7 +879,7 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
             // Only the local ledger can resolve a local-only publication. The
             // synced-note lookup accepts committed references exclusively.
             Ok((record, owner)) => {
-                let local_path = if record.status == "local" && has_local_proof_receipt(&owner, &id) {
+                let local_path = if record.status == "local" {
                     Some(verified_local_parent_path(root, &owner, &record).map_err(unavailable)?)
                 } else {
                     crate::artifacts::proof::validate(&record, &owner.id).map_err(unavailable)?;

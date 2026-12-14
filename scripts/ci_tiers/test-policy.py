@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -57,6 +58,13 @@ class PolicyTests(unittest.TestCase):
 
     def ci(self):
         return copy.deepcopy(policy.load(self.root / '.github/workflows/ci.yml'))
+
+    def test_soak_priority_is_available_to_every_nextest_profile(self):
+        config = tomllib.loads((policy.ROOT / '.config/nextest.toml').read_text())
+        soak, = [override for override in config['profile']['default']['overrides']
+                 if override.get('filter') == 'test(quiet_factory_soak_test::)']
+        self.assertGreater(soak['priority'], 0)
+        self.assertEqual(soak['success-output'], 'immediate')
 
     def test_weekly_panic_bounds_compile_for_the_shipped_profile(self):
         jobs = self.ci()['jobs']

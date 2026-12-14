@@ -32,7 +32,7 @@ status-level = "fail"
 final-status-level = "slow"
 
 # Queue reports preserve first failures for P0 repair issues.
-# Reporting alone is added here; workers and lane CI never select this profile.
+# The archive-backed CI shards use this profile for reporting.
 # scripts/ci-queue-flakes.py passes --retries 1 in merge_group runs (cas-503b).
 [profile.queue]
 retries = 0
@@ -62,10 +62,11 @@ filter = 'test(hub_clean_home_test::)'
 platform = 'cfg(target_os = "macos")'
 test-group = 'hub-process'
 
-# The quiet-factory soak prints its measured footprint on success too, so CI
-# logs are where its idle budgets are calibrated.
+# Overlap the quiet-factory soak with the rest of the suite. Print its measured
+# footprint on success so CI logs retain the data used to calibrate the budgets.
 [[profile.default.overrides]]
 filter = 'test(quiet_factory_soak_test::)'
+priority = 100
 success-output = "immediate"
 
 [[profile.ci.overrides]]

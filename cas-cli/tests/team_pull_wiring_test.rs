@@ -36,7 +36,7 @@
 //! `CloudConfig::load()` at a tempdir. CAS_ROOT mutations are serialized
 //! through the harness TestEnvGuard to keep parallel suites from racing.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use crate::test_env_guard::TestEnvGuard;
 
 #[path = "common/mod.rs"]
@@ -44,14 +44,11 @@ mod common;
 use common::{TEST_TEAM, make_cli_json, make_cloud_config};
 
 use cas::cli::cloud::{CloudSyncArgs, execute_sync, execute_team_pull};
-use cas::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue};
-use cas::store::{
-    open_commit_link_store, open_event_store, open_file_change_store, open_prompt_store,
-    open_rule_store, open_skill_store, open_spec_store, open_store, open_task_store,
-};
+use cas::cloud::{CloudConfig, EntityType, SyncOperation, SyncQueue, set_canonical_id_in_config_toml};
+use cas::store::{init_cas_dir, open_rule_store, open_skill_store, open_store, open_task_store};
 use cas::types::{Entry, EntryType, Scope, Skill};
 use tempfile::TempDir;
-use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE_PROJECT_ID: &str = "p";
@@ -353,21 +350,11 @@ fn read_cloud_rs() -> String {
     panic!("could not locate cas-cli/src/cli/cloud.rs from candidates: {candidates:?}");
 }
 
-// Helper: open every store kind the standalone `execute_pull` / `execute_push`
-// path needs so subsequent `open_*_store(cas_root)` calls inside the helpers
-// find their SQLite files on disk. The 4-store helper (`make_cas_root`) is
-// not enough for `execute_sync` because the personal pull/push paths also
-// touch specs / events / prompts / file_changes / commit_links stores.
-fn init_all_stores_at(cas_root: &Path) {
-    let _ = open_store(cas_root).unwrap();
-    let _ = open_task_store(cas_root).unwrap();
-    let _ = open_rule_store(cas_root).unwrap();
-    let _ = open_skill_store(cas_root).unwrap();
-    let _ = open_spec_store(cas_root).unwrap();
-    let _ = open_event_store(cas_root).unwrap();
-    let _ = open_prompt_store(cas_root).unwrap();
-    let _ = open_file_change_store(cas_root).unwrap();
-    let _ = open_commit_link_store(cas_root).unwrap();
+fn make_migrated_cas_root() -> (TempDir, PathBuf) {
+    let tmp = TempDir::new().unwrap();
+    let cas_root = init_cas_dir(tmp.path()).unwrap();
+    set_canonical_id_in_config_toml(&cas_root, FIXTURE_PROJECT_ID).unwrap();
+    (tmp, cas_root)
 }
 
 /// Mount the 4 endpoints `execute_sync` exercises against `server`. Personal
@@ -391,7 +378,23 @@ async fn mount_knowledge_pull(server: &MockServer) {
         .await;
 }
 
+async fn mount_legacy_memory_negotiation(server: &MockServer, team: Option<&str>) {
+    Mock::given(method("POST"))
+        .and(path("/api/sync/memory"))
+        .and(body_json(serde_json::json!({
+            "op": "negotiate",
+            "memory_versions": 1,
+            "project_canonical_id": FIXTURE_PROJECT_ID,
+            "team_id": team,
+        })))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
 async fn mount_full_sync_mocks(server: &MockServer, team_entry_id: &str) {
+    mount_legacy_memory_negotiation(server, Some(TEST_TEAM)).await;
     // Project↔team registration check (cas-c117): `execute_sync` now verifies
     // with the server that this project is registered before it reports any
     // success. Answer "already registered" so these tests keep exercising the
@@ -509,12 +512,7 @@ async fn execute_sync_hits_each_pull_endpoint_exactly_once_when_team_configured(
     let server = MockServer::start().await;
     mount_full_sync_mocks(&server, "alice-shared-via-sync-001").await;
 
-    let tmp = TempDir::new().unwrap();
-    // Pin the scratch root: the ephemeral-project guard refuses an unpinned
-    // root under the temp directory, and a TempDir is exactly that.
-    std::fs::write(tmp.path().join("config.toml"), "[project]\ncanonical_id = \"p\"\n").unwrap();
-    let cas_root = tmp.path().to_path_buf();
-    init_all_stores_at(&cas_root);
+    let (_tmp, cas_root) = make_migrated_cas_root();
     let queue = SyncQueue::open(&cas_root).unwrap();
     queue.init().unwrap();
     // cas-421e: a personal-scope row already in the queue is left queued, not
@@ -588,6 +586,7 @@ async fn execute_sync_hits_each_pull_endpoint_exactly_once_when_team_configured(
 #[tokio::test]
 async fn execute_sync_does_not_hit_team_pull_when_no_team_configured() {
     let server = MockServer::start().await;
+    mount_legacy_memory_negotiation(&server, None).await;
 
     // Personal endpoints still get hit (sync = push + pull).
     Mock::given(method("POST"))
@@ -626,12 +625,7 @@ async fn execute_sync_does_not_hit_team_pull_when_no_team_configured() {
         .mount(&server)
         .await;
 
-    let tmp = TempDir::new().unwrap();
-    // Pin the scratch root: the ephemeral-project guard refuses an unpinned
-    // root under the temp directory, and a TempDir is exactly that.
-    std::fs::write(tmp.path().join("config.toml"), "[project]\ncanonical_id = \"p\"\n").unwrap();
-    let cas_root = tmp.path().to_path_buf();
-    init_all_stores_at(&cas_root);
+    let (_tmp, cas_root) = make_migrated_cas_root();
     SyncQueue::open(&cas_root).unwrap().init().unwrap();
 
     // Cloud config WITHOUT team_id — `active_team_id()` returns None.
@@ -676,12 +670,7 @@ async fn execute_sync_full_ignores_personal_team_and_knowledge_watermarks() {
     let server = MockServer::start().await;
     mount_full_sync_mocks(&server, "alice-shared-via-full-sync").await;
 
-    let tmp = TempDir::new().unwrap();
-    // Pin the scratch root: the ephemeral-project guard refuses an unpinned
-    // root under the temp directory, and a TempDir is exactly that.
-    std::fs::write(tmp.path().join("config.toml"), "[project]\ncanonical_id = \"p\"\n").unwrap();
-    let cas_root = tmp.path().to_path_buf();
-    init_all_stores_at(&cas_root);
+    let (_tmp, cas_root) = make_migrated_cas_root();
     let queue = SyncQueue::open(&cas_root).unwrap();
     queue.init().unwrap();
     make_cloud_config(server.uri())

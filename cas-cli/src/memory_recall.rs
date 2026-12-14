@@ -15,6 +15,7 @@ pub(crate) struct MemoryRecall {
     project: OnceLock<String>,
     sqlite: Option<SqliteStore>,
     scope: MemoryRecallScope,
+    protected_domains: Vec<String>,
     protected_personal: bool,
     protected_team: bool,
     pub at: DateTime<Utc>,
@@ -40,6 +41,7 @@ impl MemoryRecall {
                     .and_then(CloudConfig::memory_auth_fingerprint),
                 ..Default::default()
             },
+            protected_domains: Vec::new(),
             protected_personal: false,
             protected_team: false,
             at: as_of.unwrap_or_else(Utc::now),
@@ -49,8 +51,13 @@ impl MemoryRecall {
             && store.has_memory_sync_scopes()?
         {
             recall.scope.project = recall.project_id().to_owned();
-            (recall.protected_personal, recall.protected_team) =
-                store.protected_memory_domains(&recall.scope)?;
+            recall.protected_domains = store.protected_memory_domains(&recall.scope.project)?;
+            recall.protected_personal = recall.protects_domain("");
+            recall.protected_team = recall
+                .scope
+                .team
+                .as_deref()
+                .is_some_and(|team| recall.protects_domain(team));
         }
         Ok(recall)
     }
@@ -63,18 +70,30 @@ impl MemoryRecall {
 
     pub(crate) fn legacy_eligible(&self, entry: &Entry) -> bool {
         entry.is_recallable_at(self.at, self.historical)
-            && match &entry.team_id {
-                Some(team) => !self.protected_team && self.scope.team.as_ref() == Some(team),
-                None => {
-                    !self.protected_personal
-                        && (!self.protected_team
-                            || !crate::store::share_policy::eligible_for_team_entry(entry))
-                }
-            }
+            && self.legacy_visible(entry)
+            && entry
+                .team_id
+                .as_ref()
+                .is_none_or(|team| self.scope.team.as_ref() == Some(team))
             && (entry.scope == Scope::Global
                 || entry.origin_project.as_ref().is_none_or(|origin| {
                     crate::cloud::project_ids_match(origin, self.project_id())
                 }))
+    }
+
+    fn protects_domain(&self, team: &str) -> bool {
+        self.protected_domains.iter().any(|protected| protected == team)
+    }
+
+    pub(crate) fn legacy_visible(&self, entry: &Entry) -> bool {
+        match &entry.team_id {
+            Some(team) => !self.protects_domain(team),
+            None => {
+                !self.protected_personal
+                    && (!self.protected_team
+                        || !crate::store::share_policy::eligible_for_team_entry(entry))
+            }
+        }
     }
 
     pub(crate) fn accepted(
@@ -96,13 +115,21 @@ impl MemoryRecall {
         &self,
         store: Option<&dyn Store>,
     ) -> Result<Vec<Entry>, MemError> {
-        self.current_entries_from(|| store.map_or_else(|| Ok(Vec::new()), |store| store.list()))
+        self.current_entries_from(
+            || store.map_or_else(|| Ok(Vec::new()), |store| store.list()),
+            |entry| self.legacy_eligible(entry),
+        )
+    }
+
+    pub(crate) fn listed_entries(&self, store: &dyn Store) -> Result<Vec<Entry>, MemError> {
+        self.current_entries_from(|| store.list(), |entry| self.legacy_visible(entry))
     }
 
     pub(crate) fn current_pins(&self, store: Option<&dyn Store>) -> Result<Vec<Entry>, MemError> {
-        let mut entries = self.current_entries_from(|| {
-            store.map_or_else(|| Ok(Vec::new()), |store| store.list_pinned())
-        })?;
+        let mut entries = self.current_entries_from(
+            || store.map_or_else(|| Ok(Vec::new()), |store| store.list_pinned()),
+            |entry| self.legacy_eligible(entry),
+        )?;
         // An accepted unpin also shadows a pinned legacy row with the same ID.
         entries.retain(Entry::is_pinned);
         Ok(entries)
@@ -111,6 +138,7 @@ impl MemoryRecall {
     fn current_entries_from(
         &self,
         load_legacy: impl FnOnce() -> cas_store::Result<Vec<Entry>>,
+        visible: impl Fn(&Entry) -> bool,
     ) -> Result<Vec<Entry>, MemError> {
         let mut entries = self
             .accepted(None, usize::MAX, |_| true)?
@@ -124,7 +152,7 @@ impl MemoryRecall {
         entries.extend(
             load_legacy()?
                 .into_iter()
-                .filter(|entry| self.legacy_eligible(entry) && !accepted_ids.contains(&entry.id)),
+                .filter(|entry| visible(entry) && !accepted_ids.contains(&entry.id)),
         );
         Ok(entries)
     }

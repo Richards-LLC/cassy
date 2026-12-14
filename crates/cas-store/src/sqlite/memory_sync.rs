@@ -128,6 +128,21 @@ const SCOPE_KEY: &str = "(owner_id, project_canonical_id, team_id) = (?1, ?2, ?3
 const DRAFT_SCOPE: &str = "(viewer_id, project_canonical_id, team_id) = (?1, ?2, ?3)";
 
 impl SqliteStore {
+    pub fn memory_sync_viewer(
+        &self,
+        project: &str,
+        team: Option<&str>,
+        auth_fingerprint: &str,
+    ) -> Result<Option<String>> {
+        let conn = lock_connection(&self.conn)?;
+        Ok(conn.query_row(
+            "SELECT viewer_id FROM memory_sync_scopes
+             WHERE project_canonical_id = ?1 AND team_id = ?2 AND auth_fingerprint = ?3",
+            params![project, team.unwrap_or_default(), auth_fingerprint],
+            |row| row.get(0),
+        ).optional()?)
+    }
+
     pub fn memory_sync_state(&self, scope: &MemorySyncScope) -> Result<Option<MemorySyncState>> {
         let conn = lock_connection(&self.conn)?;
         read_state(&conn, scope)

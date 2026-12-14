@@ -2,7 +2,8 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use cas_store::MemoryIdentity;
+use cas_store::{MemoryIdentity, Store};
+use rmcp::handler::server::wrapper::Parameters;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -29,13 +30,16 @@ impl Replica {
         set_canonical_id_in_config_toml(&root, PROJECT).unwrap();
         let queue = Arc::new(SyncQueue::open(&root).unwrap());
         queue.init().unwrap();
+        let config = CloudConfig {
+            endpoint: endpoint.into(),
+            token: Some(token.into()),
+            team_id: Some(TEAM.into()),
+            ..Default::default()
+        };
+        config.save_to_cas_dir(&root).unwrap();
         let syncer = CloudSyncer::new_for_project(
             queue,
-            CloudConfig {
-                endpoint: endpoint.into(),
-                token: Some(token.into()),
-                ..Default::default()
-            },
+            config,
             CloudSyncerConfig::default(),
             PROJECT.into(),
             &root,
@@ -51,8 +55,31 @@ impl Replica {
         self.syncer.versioned_memory(VIEWER, Some(TEAM)).unwrap()
     }
 
+    fn daemon_sync(&self) -> super::super::SyncResult {
+        use crate::store::*;
+        let root = &self.root;
+        self.syncer
+            .sync_with_sessions(
+                &self.reopened(),
+                open_task_store_local(root).unwrap().as_ref(),
+                open_rule_store_local(root).unwrap().as_ref(),
+                open_skill_store_local(root).unwrap().as_ref(),
+                open_spec_store(root).unwrap().as_ref(),
+                open_event_store(root).unwrap().as_ref(),
+                open_prompt_store(root).unwrap().as_ref(),
+                open_file_change_store(root).unwrap().as_ref(),
+                open_commit_link_store(root).unwrap().as_ref(),
+                &[],
+            )
+            .unwrap()
+    }
+
     fn reopened(&self) -> SqliteStore {
         SqliteStore::open(&self.root).unwrap()
+    }
+
+    fn core(&self) -> crate::mcp::CasCore {
+        crate::mcp::CasCore::with_daemon(self.root.clone(), None, None)
     }
 
     fn cursor(&self) -> Option<String> {
@@ -187,8 +214,20 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         .respond_with(transcript.clone())
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/teams/{TEAM}/sync/pull")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "entries": [], "tasks": [], "rules": [], "skills": [],
+            "team_id": TEAM, "pulled_at": "2027-02-01T00:00:00Z", "status": "ok",
+        })))
+        .mount(&server)
+        .await;
 
-    let (fixture, seed) = seed();
+    let (fixture, mut seed) = seed();
+    // The wire fixture uses future scheduling dates. The decision readback
+    // below exercises the effective revision at the client's current time.
+    seed["recorded_at"] = json!("2025-01-01T00:00:00Z");
+    seed["valid_from"] = seed["recorded_at"].clone();
     let cases = fixture["cases"].as_array().unwrap();
     let second = cases[3]["response"]["entry_versions"][0].clone();
     let fence = cases[5]["response"]["entry_versions"][0].clone();
@@ -226,19 +265,12 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
             transcript.page(None, "c1", vec![seed.clone()], false);
             client.memory().sync().unwrap();
         }
-        transcript.exchange(
-            json!({"op":"negotiate","team_id":null}),
-            200,
-            json!({"protected":true}),
-        );
-        transcript.exchange(
-            json!({"op":"pull","team_id":null,"cursor":null,"limit":50}),
-            200,
-            json!({"entry_versions":[seed.clone()],"next_cursor":"personal-1","has_more":false}),
-        );
-        personal.sync().unwrap();
-
-        let blue = || replacement(&cases[1]["request"]);
+        let blue = || {
+            let mut request = cases[1]["request"].clone();
+            request["valid_from"] = json!("2025-02-01T00:00:00Z");
+            request["valid_until"] = Value::Null;
+            replacement(&request)
+        };
         let red = || replacement(&cases[2]["request"]);
         let (first, late): (&dyn Fn() -> MemoryMutation, &dyn Fn() -> MemoryMutation) = if reverse {
             (&red, &blue)
@@ -248,6 +280,9 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         let winning_id = first().client_mutation_id;
         let stale_id = late().client_mutation_id;
         let mut accepted = second.clone();
+        accepted["recorded_at"] = json!("2025-01-18T00:00:00Z");
+        accepted["valid_from"] = json!("2025-02-01T00:00:00Z");
+        accepted["valid_until"] = Value::Null;
         let mut receipt = cases[1]["response"].clone();
         if reverse {
             accepted["data"] = cases[2]["request"]["data"].clone();
@@ -287,16 +322,9 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
         transcript.exchange(winning_wire, 200, receipt);
         transcript.page(Some("c2"), "c2", vec![], false);
-        assert_eq!(
-            winner.memory().sync().unwrap(),
-            MemorySyncOutcome::Protected {
-                pulled: 1,
-                mutations: vec![MemoryMutationOutcome::Accepted {
-                    mutation_id: winning_id,
-                    revision: "2".into(),
-                }],
-            }
-        );
+        let cycle = winner.daemon_sync();
+        assert_eq!(cycle.pushed_entries, 1, "offline draft was not acknowledged: {:?}", cycle.errors);
+        assert!(cycle.errors.is_empty());
         assert!(winner.memory().drafts().unwrap().is_empty());
 
         let mut missing_predecessor = accepted.clone();
@@ -329,17 +357,9 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
         transcript.case(&cases[2], serde_json::to_value(late()).unwrap());
         transcript.page(Some("c2"), "c2", vec![], false);
-        assert_eq!(
-            stale.memory().sync().unwrap(),
-            MemorySyncOutcome::Protected {
-                pulled: 1,
-                mutations: vec![MemoryMutationOutcome::Conflict {
-                    mutation_id: stale_id,
-                    current_revision: "2".into(),
-                }],
-            }
-        );
+        assert!(stale.daemon_sync().errors.is_empty());
         let drafts = stale.memory().drafts().unwrap();
+        assert_eq!(drafts[0].mutation_id, stale_id);
         let conflict: Value =
             serde_json::from_str(drafts[0].rejection.as_deref().unwrap()).unwrap();
         assert_eq!(conflict["current_revision"], "2");
@@ -347,6 +367,25 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
             stale.reopened().memory_revision_history(&e1, 10).unwrap(),
             winner.reopened().memory_revision_history(&e1, 10).unwrap()
         );
+        let result = stale
+            .core()
+            .cas_get(Parameters(crate::mcp::tools::IdRequest { id: "e1".into() }))
+            .await
+            .unwrap();
+        let content = accepted["data"]["content"].as_str().unwrap();
+        assert!(result.content[0].as_text().unwrap().text.ends_with(content));
+
+        transcript.exchange(
+            json!({"op":"negotiate","team_id":null}),
+            200,
+            json!({"protected":true}),
+        );
+        transcript.exchange(
+            json!({"op":"pull","team_id":null,"cursor":null,"limit":50}),
+            200,
+            json!({"entry_versions":[seed.clone()],"next_cursor":"personal-1","has_more":false}),
+        );
+        personal.sync().unwrap();
 
         let mut link1 = seed.clone();
         link1["id"] = json!("e2");
@@ -527,7 +566,7 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
             vec![link1, schedule1, link2, schedule2, backdate, fence.clone()],
             false,
         );
-        fresh.memory().sync().unwrap();
+        assert_eq!(fresh.daemon_sync().pulled_entries, 6);
         for client in [winner, stale, &fresh] {
             let store = client.reopened();
             assert!(store.memory_revision_history(&e1, 10).unwrap().is_empty());
@@ -553,7 +592,7 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         stale.memory().enqueue(stranded).unwrap();
         transcript.negotiate();
         transcript.case(&cases[6], json!({"op":"pull","cursor":"c3","limit":50}));
-        assert!(stale.memory().sync().is_err());
+        assert_eq!(stale.daemon_sync().errors.len(), 1);
         assert!(stale.memory().drafts().is_err());
         assert!(stale.cursor().is_none());
         let db = rusqlite::Connection::open(stale.root.join("cas.db")).unwrap();
@@ -587,13 +626,68 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
             2
         );
 
+        let before = server.received_requests().await.unwrap().len();
         transcript.exchange(json!({"op":"negotiate"}), 200, json!({"protected":false}));
-        assert!(
-            stale.memory().sync().is_err(),
-            "known protected scope cannot fall back"
-        );
+        assert_eq!(stale.daemon_sync().errors.len(), 1);
+        let requests = server.received_requests().await.unwrap();
+        assert!(requests[before..].iter().all(|request| {
+            matches!(request.url.path(), "/api/me" | MEMORY_PATH)
+        }), "downgrade sent a legacy request");
         transcript.complete();
     }
+}
+
+#[tokio::test]
+async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
+    let _env = TestEnvGuard::temp_home();
+    let client = Replica::new("http://127.0.0.1:9", TOKEN);
+    let memory = client.memory();
+    let store = client.reopened();
+    let state = store.record_memory_scope_access(&memory.scope, None, true).unwrap();
+    let (fixture, seed) = seed();
+    let team = identity("e1", VIEWER, Some(TEAM));
+    for record in [seed, fixture["cases"][3]["response"]["entry_versions"][0].clone()] {
+        store.accept_memory_revision(&team, &serde_json::from_value(record).unwrap()).unwrap();
+    }
+    let mut projection = cas_types::Entry::new("e1".into(), "revoked projection marker".into());
+    projection.team_id = Some(TEAM.into());
+    let mut personal = cas_types::Entry::new("private".into(), "surviving personal marker".into());
+    personal.share = Some(cas_types::ShareScope::Private);
+    let index = client.core().open_search_index().unwrap();
+    for entry in [&mut projection, &mut personal] {
+        entry.helpful_count = 3;
+        store.add(entry).unwrap();
+        index.index_entry(entry).unwrap();
+    }
+    store.record_memory_scope_access(&memory.scope, Some(&state), false).unwrap();
+    drop(store);
+    drop(memory);
+    drop(index);
+
+    let core = client.core();
+    let get = |id: &str| Parameters(crate::mcp::tools::IdRequest { id: id.into() });
+    let revoked = core.cas_get(get("e1")).await;
+    let private = core.cas_get(get("private")).await.unwrap();
+    let list = core.cas_list(Parameters(serde_json::from_value(json!({"scope":"all"})).unwrap())).await.unwrap();
+    let search = core.cas_search(Parameters(serde_json::from_value(json!({
+        "query":"marker", "doc_type":"entry",
+    })).unwrap())).await.unwrap();
+    let context = crate::hooks::build_context(
+        &cas_core::hooks::HookInput { cwd: client._temp.path().display().to_string(), ..Default::default() },
+        20, &client.root,
+    ).unwrap();
+
+    assert!(revoked.is_err(), "revoked ID returned {revoked:?}");
+    assert!(private.content[0].as_text().unwrap().text.contains(&personal.content));
+    for output in [
+        list.content[0].as_text().unwrap().text.as_str(),
+        search.content[0].as_text().unwrap().text.as_str(),
+        &context,
+    ] {
+        assert!(output.contains(&personal.content), "personal marker missing: {output}");
+        assert!(!output.contains(&projection.content), "revoked projection exposed: {output}");
+    }
+    assert!(client.reopened().memory_revision_history(&team, 10).unwrap().is_empty());
 }
 
 /// Run after starting and resetting Cloud cas-29ce's disposable replay harness.

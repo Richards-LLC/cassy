@@ -1,5 +1,5 @@
-//! Explicit client for server-protected memory scopes. Ordinary sync stays on
-//! its existing routes and constructing this client never activates a scope.
+//! Client for server-protected memory scopes. Negotiation discovers protection
+//! established by Cloud without activating a scope.
 
 use cas_store::{
     MemoryIdentity, MemoryPageRecord, MemorySyncDraft, MemorySyncScope, MemorySyncState,
@@ -75,6 +75,49 @@ pub struct VersionedMemorySync<'a> {
 }
 
 impl CloudSyncer {
+    pub(super) fn sync_project_memory(
+        &self,
+        team_id: Option<&str>,
+    ) -> Result<MemorySyncOutcome, CasError> {
+        let root = self.queue.cas_dir();
+        let Some(fingerprint) = self.cloud_config.memory_auth_fingerprint() else {
+            return Ok(MemorySyncOutcome::Legacy);
+        };
+        if !root.join("cas.db").is_file() || self.ephemeral_project_refusal().is_some() {
+            return Ok(MemorySyncOutcome::Legacy);
+        }
+        crate::store::detect::guard_implicit_worktree_write(root, "sync protected memory")?;
+        let store = SqliteStore::open(root)?;
+        if !store.has_memory_sync_schema()? {
+            return Ok(MemorySyncOutcome::Legacy);
+        }
+        let project = self.personal_push_project_id()?;
+        let http = ureq::AgentBuilder::new().redirects(0).build();
+        let account = request(self, &http, "/api/me", None)?;
+        let viewer = if account.status == 200 {
+            account.body["user_id"].as_str().map(str::to_owned)
+        } else {
+            // Use the credential-bound viewer only to process an authorization
+            // failure. It cannot stand in for a successful /api/me response.
+            store.memory_sync_viewer(&project, team_id, &fingerprint)?
+        };
+        if let Some(viewer) = viewer {
+            let memory = self.versioned_memory(&viewer, team_id)?;
+            let observed = memory.store.memory_sync_state(&memory.scope)?;
+            let refreshed = memory.refresh_with_account(observed, account)?;
+            return memory.drain(refreshed);
+        }
+        if matches!(account.status, 404 | 405)
+            && !store
+                .protected_memory_domains(&project)?
+                .iter()
+                .any(|team| team == team_id.unwrap_or_default())
+        {
+            return Ok(MemorySyncOutcome::Legacy);
+        }
+        Err(protocol_error("could not verify the Cloud account"))
+    }
+
     pub(crate) fn authenticated_memory(
         &self,
         team_id: Option<&str>,
@@ -233,7 +276,14 @@ impl VersionedMemorySync<'_> {
     /// Re-authorize, pull any missed deletions, drain drafts, and read back
     /// server judgments. An interrupted request leaves the same draft queued.
     pub fn sync(&self) -> Result<MemorySyncOutcome, CasError> {
-        let Some((mut state, mut pulled)) = self.refresh()? else {
+        self.drain(self.refresh()?)
+    }
+
+    fn drain(
+        &self,
+        refreshed: Option<(MemorySyncState, usize)>,
+    ) -> Result<MemorySyncOutcome, CasError> {
+        let Some((mut state, mut pulled)) = refreshed else {
             return Ok(MemorySyncOutcome::Legacy);
         };
         let mut mutations = Vec::new();
@@ -297,6 +347,14 @@ impl VersionedMemorySync<'_> {
     fn refresh(&self) -> Result<Option<(MemorySyncState, usize)>, CasError> {
         let observed = self.store.memory_sync_state(&self.scope)?;
         let account = request(self.syncer, &self.http, "/api/me", None)?;
+        self.refresh_with_account(observed, account)
+    }
+
+    fn refresh_with_account(
+        &self,
+        observed: Option<MemorySyncState>,
+        account: WireReply,
+    ) -> Result<Option<(MemorySyncState, usize)>, CasError> {
         if matches!(account.status, 401 | 403) {
             if let Some(state) = observed
                 .as_ref()
@@ -318,6 +376,9 @@ impl VersionedMemorySync<'_> {
         }
 
         let reply = self.post(&json!({ "op": "negotiate" }))?;
+        if observed.is_none() && matches!(reply.status, 404 | 405) {
+            return Ok(None);
+        }
         self.check_scope(&reply, observed.as_ref())?;
         match (reply.status, reply.body["protected"].as_bool()) {
             (200, Some(false)) if observed.is_none() => return Ok(None),

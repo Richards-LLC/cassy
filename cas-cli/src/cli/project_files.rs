@@ -1118,13 +1118,14 @@ mod builtins_integration_tests {
         std::fs::write(temp.path().join("Cargo.toml"), "[workspace]\n").unwrap();
         std::fs::write(temp.path().join("cas-cli/src/builtins.rs"), "// source\n").unwrap();
         let gitignore = temp.path().join(".gitignore");
-        std::fs::write(&gitignore, "source-fixture\n").unwrap();
+        let fixture = "source-fixture\n";
+        std::fs::write(&gitignore, fixture).unwrap();
 
         let report = ensure_builtin_gitignore(temp.path(), &[SupervisorCli::Claude]).unwrap();
         assert!(report.authoring_repo_skipped);
         assert!(!report.updated);
         assert!(report.tracked_paths.is_empty());
-        assert_eq!(std::fs::read_to_string(gitignore).unwrap(), "source-fixture\n");
+        assert_eq!(std::fs::read_to_string(gitignore).unwrap(), fixture);
     }
 
     #[test]

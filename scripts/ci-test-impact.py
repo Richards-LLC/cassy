@@ -77,6 +77,11 @@ def closure(seeds, edges):
     return result
 
 
+def package_owner(path, crates):
+    return max((name for name, (member, _) in crates.items() if path.startswith(member + "/")),
+               key=lambda name: len(crates[name][0]), default=None)
+
+
 def inventory(root, data):
     helper = root / "scripts/cas-test-targets.py"
     if helper.exists():
@@ -123,7 +128,8 @@ def modules(root):
 def version_only(root, base, path):
     """True when a manifest or Cargo.lock differs only in workspace versions."""
     def load(revision):
-        data = tomllib.loads(git(root, "show", f"{revision}:{path}"))
+        data = tomllib.loads(subprocess.check_output(
+            ["git", "show", f"{revision}:{path}"], cwd=root, text=True, stderr=subprocess.DEVNULL))
         rows = data.get("package")
         # A lockfile's workspace members are its packages without a source.
         for row in rows if isinstance(rows, list) else [rows, data.get("workspace", {}).get("package")]:
@@ -253,6 +259,7 @@ def plan(root, base, zero, history, delivery=False):
             result["base"] = git(root, "merge-base", "--octopus", *parents)
         else:
             result["base"] = git(root, "merge-base", base, "HEAD")
+        # Treat renames as delete/add pairs so both sides seed package ownership.
         output = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", result["base"], "HEAD"], cwd=root)
         result["paths"] = output.decode().split("\0")[:-1]
         # cas-9b47: a release bumps only `version = "..."` in Cargo.lock and the
@@ -261,13 +268,22 @@ def plan(root, base, zero, history, delivery=False):
         result["version_bumps"] = [path for path in result["paths"] if (path == "Cargo.lock" or path.endswith("Cargo.toml"))
                                    and version_only(root, result["base"], path)]
         result["paths"] = [path for path in result["paths"] if path not in result["version_bumps"]]
+        if any(path in {"Cargo.toml", "Cargo.lock", ".config/nextest.toml"} or path.startswith((".cargo/", "vendor/"))
+               for path in result["paths"]):
+            return full(result, "shared build/test policy changed")
         crates, edges = workspace(root)
         non_code_roots = (".claude/", ".codex/", ".grok/", "docs/", "changelog.d/")
-        docs = [path for path in result["paths"] if path.startswith(non_code_roots) or path.endswith(".md")]
+        docs = {path for path in result["paths"] if path.startswith(non_code_roots) or path.endswith(".md")}
         embedded = set()
-        for source in referenced_sources(root, result["head"], docs):
-            owners = {name for name, (member, _) in crates.items() if source.startswith(member + "/")}
-            embedded.update(owners or crates)
+        # Preserve the CLI's existing named contracts for non-doc inputs. In
+        # extracted crates, any recognized build/include input selects the package.
+        for candidates, packages in ((docs, crates.keys()), (set(result["paths"]) - docs, crates.keys() - {"cas"})):
+            for source in referenced_sources(root, result["head"], candidates):
+                owner = package_owner(source, crates)
+                if owner is None:
+                    return full(result, "unmapped Rust input consumer: " + source)
+                if owner in packages:
+                    embedded.add(owner)
         if embedded:
             result["embedded_packages"] = sorted(embedded)
         mapping = inventory(root, crates["cas"][1])
@@ -292,18 +308,20 @@ def plan(root, base, zero, history, delivery=False):
             if path.startswith(("scripts/", ".github/", "hub-web/e2e/", "hub-web/dist/")):
                 contract_paths.append(path)
                 continue
-            if path in {"Cargo.toml", "Cargo.lock", ".config/nextest.toml"} or path.startswith((".cargo/", "vendor/")):
-                return full(result, "shared build/test policy changed")
-            owners = [name for name, (member, _) in crates.items() if path.startswith(member + "/")]
-            if not owners:
+            owner = package_owner(path, crates)
+            if owner is None:
                 # Markdown outside embedded source is not compiled input, nor
                 # are Commander package scripts (cas-eac2: the script tier
                 # owns them through one named worker-memory assertion).
                 if path.endswith(".md") or path.startswith("docs/") or path == "hub-web/package.json":
                     continue
                 return full(result, "unmapped changed path: " + path)
-            changes[owners[0]].append(path)
-        affected = closure({name for name, paths in changes.items() if paths} | embedded, edges)
+            changes[owner].append(path)
+        direct = {name for name, paths in changes.items() if paths}
+        # A local CLI edit can be narrowed only when it is the sole cause of
+        # the CLI selection. A changed dependency can affect any CLI target.
+        widened = closure((direct - {"cas"}) | embedded, edges)
+        affected = widened | closure(direct & {"cas"}, edges)
         recorded = []
         if history and Path(history).exists():
             data = json.loads(Path(history).read_text())
@@ -316,11 +334,12 @@ def plan(root, base, zero, history, delivery=False):
                 affected.add(failure["package"])
         for name in sorted(affected):
             paths = changes[name]
-            if name in embedded or name != "cas" or not paths or any(not p.startswith("cas-cli/tests/") and not p.startswith("cas-cli/src/") for p in paths):
+            if (name in widened or name != "cas" or not paths
+                    or any(not p.startswith(("cas-cli/tests/", "cas-cli/src/")) or not (root / p).is_file() for p in paths)):
                 result["commands"].append({"package": name, "args": ["-p", name], "stems": None})
                 continue
             production = [p for p in paths if p.startswith("cas-cli/src/")]
-            wide = any(p in {"cas-cli/src/lib.rs", "cas-cli/src/main.rs"} or not (root / p).exists() for p in paths) or any("macro_rules!" in (root / p).read_text() for p in production)
+            wide = any(p in {"cas-cli/src/lib.rs", "cas-cli/src/main.rs"} for p in paths) or any("macro_rules!" in (root / p).read_text() for p in production)
             direct_modules = {p.split("/")[2].removesuffix(".rs") for p in production}
             changed_modules = closure(direct_modules, modules(root))
             test_paths = [p for p in paths if p.startswith("cas-cli/tests/")]
@@ -453,7 +472,7 @@ def lane_split(root, selection):
             ci_only.append(row["filter"])
     try:
         crates, _ = workspace(root)
-        direct = sorted(name for name, (member, _) in crates.items() if any(p.startswith(member + "/") for p in paths))
+        direct = sorted({package_owner(path, crates) for path in paths} - {None})
         mapping = inventory(root, crates["cas"][1]) if "cas" in direct else {}
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         direct = []

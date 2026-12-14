@@ -67,6 +67,12 @@ class ImpactTests(unittest.TestCase):
         self.commit()
         return impact.plan(self.root, self.base, "", self.history)
 
+    def add_runtime_member(self):
+        manifest = self.root / "Cargo.toml"
+        self.put("Cargo.toml", manifest.read_text().replace('"crates/consumer"]', '"crates/consumer", "crates/cas-runtime"]'))
+        self.put("crates/cas-runtime/Cargo.toml", '[package]\nname="cas-runtime"\nversion="0.1.0"\n')
+        self.put("crates/cas-runtime/src/lib.rs", '// runtime\n')
+
     def test_module_consumers_and_opaque_entry_points_are_retained(self):
         plan = self.select()
         command = plan["commands"][0]
@@ -139,10 +145,61 @@ pub fn run() { nested::launch(); }
         self.assertIn("test(cli::)", expression)
 
     def test_reverse_crate_dependencies_widen_to_all_consumers(self):
-        plan = self.select("crates/shared/src/lib.rs")
-        self.assertEqual({p for c in plan["commands"] for p in c.get("packages", [c["package"]])}, {"shared", "consumer", "cas"})
-        self.assertEqual(len(plan["commands"]), 1)
-        self.assertTrue(all(c["stems"] is None for c in plan["commands"]))
+        self.add_runtime_member()
+        manifest = self.root / "Cargo.toml"
+        self.put("Cargo.toml", manifest.read_text() + '''
+[workspace.dependencies]
+runtime_core={package="cas-runtime",path="crates/cas-runtime"}
+''')
+        self.put("crates/shared/Cargo.toml", (self.root / "crates/shared/Cargo.toml").read_text() + '''
+[build-dependencies]
+runtime_core.workspace=true
+''')
+        self.put("cas-cli/Cargo.toml", (self.root / "cas-cli/Cargo.toml").read_text().split("[dependencies]")[0] + '''
+[target.'cfg(unix)'.dev-dependencies]
+consumer_for_tests={package="consumer",path="../crates/consumer"}
+''')
+        self.commit()
+        self.assertEqual(impact.plan(self.root, self.base, "", None)["mode"], "workspace")
+        self.base = self.git("rev-parse", "HEAD")
+
+        packages = ["cas", "cas-runtime", "consumer", "shared"]
+        commands = [{"package": "*", "packages": packages,
+                     "args": [arg for package in packages for arg in ("-p", package)], "stems": None}]
+        plan = self.select("crates/cas-runtime/src/lib.rs")
+        self.assertEqual(plan["commands"], commands)
+
+        # A local test edit must not narrow a package that also consumes the
+        # changed crate. An unedited CLI suite can exercise that dependency.
+        plan = self.select("cas-cli/tests/alpha_test.rs")
+        split = impact.lane_split(self.root, plan)
+        self.assertEqual(plan["mode"], "scoped")
+        self.assertEqual(plan["commands"], commands)
+        self.assertIn("package(cas) or ", split["selected"])
+
+    def test_cross_crate_rename_and_source_deletions_widen_affected_packages(self):
+        self.add_runtime_member()
+        self.commit()
+        self.base = self.git("rev-parse", "HEAD")
+        original = "cas-cli/src/alpha.rs"
+        moved = "crates/cas-runtime/src/extracted.rs"
+        (self.root / original).rename(self.root / moved)
+        self.commit()
+        selection = impact.plan(self.root, self.base, "", None)
+        self.assertEqual(selection["mode"], "scoped")
+        self.assertEqual(set(selection["paths"]), {original, moved})
+        self.assertEqual(selection["commands"], [{"package": "*", "packages": ["cas", "cas-runtime"],
+                                                 "args": ["-p", "cas", "-p", "cas-runtime"], "stems": None}])
+
+        for path, package in [(moved, "cas-runtime"), ("cas-cli/src/beta.rs", "cas")]:
+            with self.subTest(path=path):
+                self.base = self.git("rev-parse", "HEAD")
+                (self.root / path).unlink()
+                self.commit()
+                selection = impact.plan(self.root, self.base, "", None)
+                self.assertEqual(selection["mode"], "scoped")
+                self.assertEqual(selection["paths"], [path])
+                self.assertEqual(selection["commands"], [{"package": package, "args": ["-p", package], "stems": None}])
 
     def test_test_only_edit_selects_suite_and_archive_guard(self):
         command = self.select("cas-cli/tests/alpha_test.rs")["commands"][0]
@@ -229,9 +286,14 @@ pub fn run() { nested::launch(); }
         self.put("crates/shared/src/lib.rs", '''const GUIDE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"), r"/../../docs/", "embedded.md",
 ));
+const FIXTURE: &[u8] = include_bytes!("../../../cas-cli/tests/embedded-fixture.bin");
 // const DECOY: &str = include_str!("../../../docs/policy.yaml");
 ''')
-        self.put("crates/shared/build.rs", 'fn main() { println!("cargo::rerun-if-changed=../../docs/design/cli"); }\n')
+        self.put("crates/shared/build.rs", '''fn main() {
+    println!("cargo::rerun-if-changed=../../docs/design/cli");
+    println!("cargo::rerun-if-changed=../../scripts/runtime-config.json");
+}
+''')
         self.commit()
         self.base = self.git("rev-parse", "HEAD")
         for path in [".claude/settings.json", ".codex/config.toml", ".grok/config.json", "docs/policy.yaml", "changelog.d/entry.md"]:
@@ -253,6 +315,8 @@ pub fn run() { nested::launch(); }
             ("docs/qa/journeys.yaml", ["cas"]),
             ("docs/embedded.md", ["cas", "consumer", "shared"]),
             ("docs/design/cli/init-demo.capture.txt", ["cas", "consumer", "shared"]),
+            ("scripts/runtime-config.json", ["cas", "consumer", "shared"]),
+            ("cas-cli/tests/embedded-fixture.bin", ["cas", "consumer", "shared"]),
         ]:
             with self.subTest(path=path):
                 self.put(path, "fixture\n")

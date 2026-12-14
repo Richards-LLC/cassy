@@ -4107,6 +4107,19 @@ impl CloudSyncer {
         // personal transport and sends nothing.
         let team_id = self.cloud_config.active_team_id();
 
+        // Negotiate before using the legacy routes. A failed protected cycle
+        // must not replay its scope against a legacy-only server.
+        let (memory_pulled, memory_pushed) = match self.sync_project_memory(team_id.as_deref()) {
+            Ok(outcome) => outcome.transfer_counts(),
+            Err(error) => {
+                return Ok(SyncResult {
+                    errors: vec![format!("Protected memory sync failed: {error}")],
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    ..SyncResult::default()
+                });
+            }
+        };
+
         // Push personal changes first (with sessions).
         let push_result = if team_id.is_some() && !self.cloud_config.team_only {
             SyncResult::default()
@@ -4172,7 +4185,7 @@ impl CloudSyncer {
             skipped_lww_acked: push_result.skipped_lww_acked + team_push_result.skipped_lww_acked + retry_result.skipped_lww_acked,
             requeued_after_upgrade: push_result.requeued_after_upgrade
                 + team_push_result.requeued_after_upgrade + retry_result.requeued_after_upgrade,
-            pushed_entries: push_result.pushed_entries + team_push_result.pushed_entries,
+            pushed_entries: memory_pushed + push_result.pushed_entries + team_push_result.pushed_entries,
             pushed_tasks: push_result.pushed_tasks + team_push_result.pushed_tasks + retry_result.pushed_tasks,
             pushed_rules: push_result.pushed_rules + team_push_result.pushed_rules,
             pushed_skills: push_result.pushed_skills + team_push_result.pushed_skills,
@@ -4189,7 +4202,7 @@ impl CloudSyncer {
             pushed_worktrees: push_result.pushed_worktrees + team_push_result.pushed_worktrees,
             pushed_task_dependencies: push_result.pushed_task_dependencies
                 + team_push_result.pushed_task_dependencies,
-            pulled_entries: pull_result.pulled_entries,
+            pulled_entries: memory_pulled + pull_result.pulled_entries,
             pulled_tasks: pull_result.pulled_tasks,
             pulled_rules: pull_result.pulled_rules,
             pulled_skills: pull_result.pulled_skills,

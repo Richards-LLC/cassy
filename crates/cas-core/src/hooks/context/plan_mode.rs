@@ -6,7 +6,7 @@ use crate::hooks::context::{
 };
 use crate::hooks::types::HookInput;
 use cas_store::TaskStore;
-use cas_types::{Dependency, Rule, RuleStatus, Task, TaskStatus};
+use cas_types::{Dependency, Entry, Rule, RuleStatus, Task, TaskStatus};
 use std::collections::HashSet;
 
 /// `tool_prefix` is the reader's own MCP tool-call prefix (`mcp__cas__` /
@@ -19,7 +19,7 @@ pub fn build_plan_context_with_stores(
     input: &HookInput,
     stores: &ContextStores,
     config: &dyn HooksConfig,
-    _limit: usize,
+    pinned_entries: &[Entry],
     tool_prefix: &str,
 ) -> Result<(String, ContextStats), CoreError> {
     let plan_config = config.plan_mode();
@@ -48,25 +48,21 @@ pub fn build_plan_context_with_stores(
     total_tokens += 20;
 
     // Add pinned memories first (critical context for planning)
-    if let Some(store) = stores.primary_store() {
-        if let Ok(pinned_entries) = store.list_pinned() {
-            if !pinned_entries.is_empty() {
-                context_parts.push("## 📌 Critical Context (Pinned)".to_string());
-                context_parts.push(String::new());
-                for entry in &pinned_entries {
-                    let title = entry.title.clone().unwrap_or_else(|| entry.preview(60));
-                    context_parts.push(format!("### {} [{}]", entry.id, entry.entry_type));
-                    if !title.is_empty() && title != entry.preview(60) {
-                        context_parts.push(format!("**{title}**"));
-                    }
-                    context_parts.push(String::new());
-                    context_parts.push(entry.content.clone());
-                    context_parts.push(String::new());
-                    total_tokens += estimate_tokens(&entry.content);
-                }
-                stats.pinned_included = pinned_entries.len();
+    if !pinned_entries.is_empty() {
+        context_parts.push("## 📌 Critical Context (Pinned)".to_string());
+        context_parts.push(String::new());
+        for entry in pinned_entries {
+            let title = entry.title.clone().unwrap_or_else(|| entry.preview(60));
+            context_parts.push(format!("### {} [{}]", entry.id, entry.entry_type));
+            if !title.is_empty() && title != entry.preview(60) {
+                context_parts.push(format!("**{title}**"));
             }
+            context_parts.push(String::new());
+            context_parts.push(entry.content.clone());
+            context_parts.push(String::new());
+            total_tokens += estimate_tokens(&entry.content);
         }
+        stats.pinned_included = pinned_entries.len();
     }
 
     // Task landscape with dependencies

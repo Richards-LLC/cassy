@@ -18,15 +18,14 @@ use std::sync::{Arc, Mutex};
 use cas_code::{CodeSymbol, SymbolKind};
 use cas_core::hooks::{
     ContextScorer, ContextStores, HookInput, HooksConfig, RuleMatchCache, SurfacedItemCallback,
-    build_context_with_stores, build_plan_context_with_stores, estimate_tokens, rule_matches_path,
-    token_display, truncate,
+    build_plan_context_with_stores, estimate_tokens, rule_matches_path, token_display, truncate,
 };
 use cas_store::{
     AgentStore, KnowledgeStore, RetrievalHitIdentity, RetrievalStore, RuleStore, SkillStore,
     SqliteKnowledgeStore, SqliteRetrievalStore, SqliteSurfacedArtifactStore, Store,
     SurfacedArtifact, TaskStore,
 };
-use cas_types::{Entry, Rule, RuleStatus, Skill, Task, TaskStatus};
+use cas_types::{Entry, Rule, RuleStatus, Scope, Skill, Task, TaskStatus};
 
 use crate::hooks::scorer::HybridContextScorer;
 
@@ -43,18 +42,6 @@ const HOST_CONSTRAINT_SECTION_BUDGET_BYTES: usize = 1200;
 const HOST_CONSTRAINT_LINE_BUDGET_BYTES: usize = 220;
 const CONTEXT_SESSION_START_RETRIEVAL_FAMILY: &str = "context_session_start";
 const CONTEXT_SESSION_START_RETRIEVAL_POLICY: &str = "context-session-start-v1";
-
-fn record_memory_access(entry: &mut Entry, promote_on_access: bool) {
-    let should_promote = promote_on_access
-        && matches!(
-            entry.memory_tier,
-            cas_types::MemoryTier::Cold | cas_types::MemoryTier::Archive
-        );
-    entry.reinforce();
-    if should_promote {
-        entry.promote_tier();
-    }
-}
 
 /// Record the Helpful Memories section as one retrieval query and one result
 /// per injected entry. This is deliberately best-effort: SessionStart is on
@@ -121,6 +108,16 @@ pub fn build_context_with_token_budget(
     limit: usize,
     cas_root: &Path,
     token_budget: Option<usize>,
+) -> Result<String, MemError> {
+    build_context_with_scope(input, limit, cas_root, token_budget, None)
+}
+
+pub(crate) fn build_context_with_scope(
+    input: &HookInput,
+    limit: usize,
+    cas_root: &Path,
+    token_budget: Option<usize>,
+    memory_scope: Option<Scope>,
 ) -> Result<String, MemError> {
     // Open stores
     let project_store: Option<Arc<dyn Store>> = open_store(cas_root).ok();
@@ -193,6 +190,16 @@ pub fn build_context_with_token_budget(
         agent_id: session.agent_id,
     };
 
+    // Fail closed on a protected memory read while still building other context.
+    let recall = crate::memory_recall::MemoryRecall::open(cas_root, None).ok();
+    let mut memories = recall
+        .as_ref()
+        .and_then(|view| view.current_entries(project_store.as_deref()).ok())
+        .unwrap_or_default();
+    if let Some(scope) = memory_scope {
+        memories.retain(|entry| entry.scope == scope);
+    }
+
     let start_time = std::time::Instant::now();
 
     // Collect rule/skill surfaces in memory so the CLI can persist all rows
@@ -216,10 +223,12 @@ pub fn build_context_with_token_budget(
             }
             if matches!(item_type, "memory" | "related")
                 && let Some(store) = access_store.as_ref()
-                && let Ok(mut entry) = store.get(id)
+                && let Ok(entry) = store.get(id)
+                && recall
+                    .as_ref()
+                    .is_some_and(|view| view.legacy_eligible(&entry))
             {
-                record_memory_access(&mut entry, promote_on_access);
-                let _ = store.update(&entry);
+                let _ = store.record_recall_access(id, promote_on_access);
             }
             if matches!(item_type, "rule" | "skill")
                 && let Ok(mut artifacts) = surfaced_artifacts_for_callback.lock()
@@ -234,13 +243,14 @@ pub fn build_context_with_token_budget(
     ));
 
     // Build context using cas-core
-    let (context, stats) = build_context_with_stores(
+    let (context, stats) = cas_core::hooks::context::build_context_with_recall(
         input,
         &stores,
         &config,
         limit,
         surfaced_callback.as_ref(),
         crate::harness_policy::own_tool_prefix(),
+        Some(&memories),
     )
     .map_err(|e| MemError::Other(e.to_string()))?;
 
@@ -263,7 +273,11 @@ pub fn build_context_with_token_budget(
 
     let context = {
         let mut ctx = context;
-        let host_section = build_host_constraints_section(cas_root);
+        let host_section = if memory_scope != Some(Scope::Project) {
+            build_host_constraints_section(cas_root)
+        } else {
+            String::new()
+        };
         if !host_section.is_empty() {
             if !ctx.is_empty() {
                 ctx.push_str("\n\n");
@@ -395,14 +409,17 @@ fn build_host_constraints_section_for_tag(
     let Ok(store) = open_store_local(&host_cas_dir) else {
         return String::new();
     };
-    let Ok(entries) = store.list_by_scope_and_tag(cas_types::Scope::Global, host_tag) else {
+    let Ok(recall) = crate::memory_recall::MemoryRecall::open(&host_cas_dir, None) else {
+        return String::new();
+    };
+    let Ok(entries) = store.list_by_scope_and_tag(Scope::Global, host_tag) else {
         return String::new();
     };
 
     let mut host_entries: Vec<Entry> = entries
         .into_iter()
         .filter(|entry| entry_has_host_tag(entry, host_tag))
-        .filter(|entry| !entry.is_expired())
+        .filter(|entry| recall.legacy_eligible(entry))
         .collect();
     host_entries.sort_by(|a, b| {
         b.importance
@@ -536,14 +553,23 @@ pub fn build_context_ai(
     }
 
     // Add high-value memories
-    let helpful_entries = store.list_helpful(limit)?;
-    for entry in helpful_entries.iter().filter(|entry| !entry.is_expired()) {
+    let recall = crate::memory_recall::MemoryRecall::open(cas_root, None)?;
+    let memories = recall.current_entries(Some(store.as_ref()))?;
+    let mut helpful_entries: Vec<_> = memories
+        .iter()
+        .filter(|entry| entry.feedback_score() > 0)
+        .collect();
+    helpful_entries.sort_by(|a, b| {
+        b.feedback_score()
+            .cmp(&a.feedback_score())
+            .then_with(|| b.last_accessed.cmp(&a.last_accessed))
+    });
+    for entry in helpful_entries.into_iter().take(limit) {
         candidates.push(ContextCandidate::from_entry(entry));
     }
 
     // Add pinned memories (always included)
-    let pinned_entries: Vec<_> = store.list_pinned().unwrap_or_default().into_iter()
-        .filter(|entry| !entry.is_expired()).collect();
+    let pinned_entries: Vec<_> = memories.into_iter().filter(Entry::is_pinned).collect();
     let pinned_ids: std::collections::HashSet<_> =
         pinned_entries.iter().map(|e| e.id.clone()).collect();
 
@@ -625,7 +651,7 @@ pub fn build_context_ai(
 /// Build context optimized for plan mode
 pub fn build_plan_context(
     input: &HookInput,
-    limit: usize,
+    _limit: usize,
     cas_root: &Path,
 ) -> Result<String, MemError> {
     // Open stores
@@ -662,9 +688,13 @@ pub fn build_plan_context(
     // Same session facts the SessionStart path uses (cas-3b80).
     let session = crate::hooks::handlers::session_query::session_query_context(cas_root, input);
 
+    let pinned_entries = crate::memory_recall::MemoryRecall::open(cas_root, None)
+        .and_then(|recall| recall.current_pins(project_store.as_deref()))
+        .unwrap_or_default();
+
     let stores = ContextStores {
         global_store: None, // Global store removed
-        project_store: project_store.as_ref().map(|s| s.as_ref()),
+        project_store: None,
         global_rule_store: None, // Global store removed
         project_rule_store: project_rule_store.as_ref().map(|s| s.as_ref()),
         task_store: task_store.as_ref().map(|s| s.as_ref()),
@@ -684,7 +714,7 @@ pub fn build_plan_context(
         input,
         &stores,
         &config,
-        limit,
+        &pinned_entries,
         crate::harness_policy::own_tool_prefix(),
     )
     .map_err(|e| MemError::Other(e.to_string()))?;

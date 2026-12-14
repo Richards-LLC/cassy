@@ -1,0 +1,3 @@
+title: Protected decisions converge during daemon and manual sync and revoked projections stay hidden on reopen
+tasks: [cas-6a4b, cas-ed5a]
+journeys: []

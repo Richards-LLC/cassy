@@ -115,6 +115,14 @@ impl CasCore {
         &self,
         Parameters(req): Parameters<LimitRequest>,
     ) -> Result<CallToolResult, McpError> {
+        self.cas_context_with_budget(req, None).await
+    }
+
+    pub(crate) async fn cas_context_with_budget(
+        &self,
+        req: LimitRequest,
+        max_tokens: Option<usize>,
+    ) -> Result<CallToolResult, McpError> {
         let limit = req.limit.unwrap_or_else(|| {
             crate::config::Config::load(&self.cas_root)
                 .unwrap_or_default()
@@ -159,7 +167,14 @@ impl CasCore {
             stop_hook_active: None,
         };
 
-        let context = build_context(&hook_input, limit, &self.cas_root).map_err(|e| McpError {
+        let context = crate::hooks::build_context_with_scope(
+            &hook_input,
+            limit,
+            &self.cas_root,
+            max_tokens,
+            req.scope.parse().ok(),
+        )
+        .map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to build context: {e}")),
             data: None,
@@ -182,6 +197,7 @@ impl CasCore {
         task_id: &str,
         limit: usize,
         max_tokens: Option<usize>,
+        memory_scope: Option<cas_types::Scope>,
     ) -> Result<CallToolResult, McpError> {
         let task = self.open_task_store()?.get(task_id).map_err(|e| McpError {
             code: ErrorCode::INVALID_PARAMS,
@@ -227,13 +243,18 @@ impl CasCore {
             stop_hook_active: None,
         };
 
-        let context =
-            build_context_with_token_budget(&hook_input, limit, &self.cas_root, max_tokens)
-                .map_err(|e| McpError {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(format!("Failed to build task-focused context: {e}")),
-                    data: None,
-                })?;
+        let context = crate::hooks::build_context_with_scope(
+            &hook_input,
+            limit,
+            &self.cas_root,
+            max_tokens,
+            memory_scope,
+        )
+        .map_err(|e| McpError {
+            code: ErrorCode::INTERNAL_ERROR,
+            message: Cow::from(format!("Failed to build task-focused context: {e}")),
+            data: None,
+        })?;
 
         if context.is_empty() {
             return Ok(Self::success("No context available"));
@@ -713,45 +734,56 @@ impl CasCore {
             }
         }
 
-        // 5. Related memories via semantic search (if enabled and budget allows)
-        if req.include_memories && tokens_used < max_tokens - 200 {
-            if let Ok(search) = self.open_search_index() {
-                let opts = SearchOptions {
-                    query: format!("{} {}", task.title, task.description),
-                    limit: 5,
-                    doc_types: vec![DocType::Entry],
-                    ..Default::default()
-                };
-
-                if let Ok(results) = search.search_unified(&opts) {
-                    if !results.is_empty() {
-                        let store = self.open_store()?;
-                        let mut memory_section = "## Related Memories\n\n".to_string();
-                        for result in results.iter().take(3) {
-                            if let Ok(entry) = store.get(&result.id) {
-                                let preview = truncate_str(&entry.content, 100);
-                                memory_section.push_str(&format!(
-                                    "- **{}** {}\n",
-                                    entry.id,
-                                    preview.replace('\n', " ")
-                                ));
-                            }
-                        }
-                        if tokens_used + estimate(&memory_section) < max_tokens {
-                            context_parts.push(memory_section.clone());
-                            tokens_used += estimate(&memory_section);
-                        }
+        // 5. Related applicable memories (if enabled and budget allows)
+        if req.include_memories
+            && tokens_used < max_tokens.saturating_sub(200)
+            && let Ok(search) = self.open_search_index()
+            && let Ok(store) = self.open_store()
+            && let Ok(recall) = crate::memory_recall::MemoryRecall::open(&self.cas_root, None)
+        {
+            let query = format!("{} {}", task.title, task.description);
+            let opts = SearchOptions {
+                query: query.clone(),
+                limit: 3,
+                doc_types: vec![DocType::Entry],
+                ..Default::default()
+            };
+            let legacy = |id: &str| {
+                store
+                    .get(id)
+                    .ok()
+                    .filter(|entry| recall.legacy_eligible(entry))
+            };
+            let accepted = recall
+                .accepted(Some(&query), 3, |_| true)
+                .unwrap_or_default();
+            let mut entries: Vec<_> = accepted.into_iter().map(|memory| memory.entry).collect();
+            if let Ok(results) =
+                search.search_unified_with_eligibility(&opts, Some(&|_, id| legacy(id).is_some()))
+            {
+                for result in results {
+                    if let Some(entry) = legacy(&result.id)
+                        && !entries.iter().any(|current| current.id == entry.id)
+                    {
+                        entries.push(entry);
                     }
                 }
             }
+            if !entries.is_empty() {
+                let mut section = "## Related Memories\n\n".to_string();
+                for entry in entries.iter().take(3) {
+                    let preview = truncate_str(&entry.content, 100);
+                    section.push_str(&format!(
+                        "- **{}** {}\n",
+                        entry.id,
+                        preview.replace('\n', " ")
+                    ));
+                }
+                if tokens_used + estimate(&section) < max_tokens {
+                    context_parts.push(section);
+                }
+            }
         }
-
-        // 6. Footer with agent instructions
-        let footer = format!(
-            "\n---\n*Context for sub-agent (~{} tokens). Task ID: {} for updates.*",
-            tokens_used, task.id
-        );
-        context_parts.push(footer);
 
         Ok(Self::success(context_parts.join("\n")))
     }

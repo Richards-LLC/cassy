@@ -65,12 +65,11 @@ use commander_assets::{
 };
 pub(crate) use commander_assets::commander_capture_asset;
 use device_auth::{
-    account_challenge, account_enrollment, acquire_lease, grant_own_scopes, installation_abort,
-    installation_commit, installation_inventory, installation_protocol, installation_revoke,
-    lease_status, operator_pairing, pairing_exchange, refresh_credential, release_lease, websocket_ticket,
+    LeaseRefusal, account_challenge, account_enrollment, acquire_lease, grant_own_scopes,
+    installation_abort, installation_commit, installation_inventory, installation_protocol,
+    installation_revoke, lease_status, operator_pairing, pairing_exchange, refresh_credential,
+    release_lease, websocket_ticket,
 };
-#[cfg(test)]
-use device_auth::LeaseRefusal;
 use launch::{launch_profiles, launch_session};
 #[cfg(test)]
 use operations::EndSessionReceipt;

@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use super::{HubState, authorize, launch_error, unauthorized_for, with_cors};
+use super::{HubState, authorize, launch_error, unauthorized, unauthorized_for, with_cors};
 use crate::hub::{AuthContext, AuthStore, HubAction, Scope, SessionReadModel};
 use crate::ui::factory::valid_session_name;
 
@@ -196,7 +196,7 @@ fn selected_profile<'a>(
 
 #[cfg(test)]
 mod launch_profile_tests {
-    use crate::hub::*;
+    use super::{LaunchSessionRequest, StatusCode, profile_envelope, selected_profile};
 
     #[test]
     fn only_listed_logged_in_profiles_are_selectable() {

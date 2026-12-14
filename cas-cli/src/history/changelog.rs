@@ -279,7 +279,7 @@ pub fn changelog_path(repo_root: &Path) -> Option<std::path::PathBuf> {
 /// boundary, not swallowed and not raised as a failure.
 ///
 /// The file is read as bytes and decoded through
-/// `crate::daemon::source_text::decode_source` rather than demanding UTF-8
+/// `crate::fs_stamp::decode_source` rather than demanding UTF-8
 /// up front (GH #698, extended by cas-c736). A CHANGELOG that has been through
 /// a Windows editor is commonly UTF-16 or UTF-8-with-BOM; `read_to_string`
 /// failed the whole changelog pass on the first with an encoding message that
@@ -292,7 +292,7 @@ pub fn collect(repo_root: &Path, repository: &str) -> Result<Option<Vec<HistoryD
         return Ok(None);
     };
     let bytes = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    let text = crate::daemon::source_text::decode_source(&bytes).map_err(|reason| {
+    let text = crate::fs_stamp::decode_source(&bytes).map_err(|reason| {
         anyhow::anyhow!(
             "skipped {}: {}",
             path.display(),
@@ -535,7 +535,7 @@ Oldest section.
         };
         // Decoded the same way `collect` does, so this test cannot pass on a
         // path the production reader would refuse.
-        let text = crate::daemon::source_text::decode_source(&bytes)
+        let text = crate::fs_stamp::decode_source(&bytes)
             .expect("this repository's own CHANGELOG must decode");
         let sections = parse_sections(&text);
         assert!(

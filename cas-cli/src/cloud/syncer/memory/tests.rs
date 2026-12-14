@@ -944,6 +944,9 @@ async fn cas_5206_mcp_account_denial_revokes_cached_memory() {
 
 #[tokio::test]
 async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
+    use cas_core::memory::handoff;
+    use cas_types::{Agent, AgentRole, Entry, Scope};
+
     let _env = TestEnvGuard::temp_home();
     let client = Replica::new("http://127.0.0.1:9", TOKEN);
     let memory = client.memory();
@@ -966,6 +969,26 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
         store.add(entry).unwrap();
         index.index_entry(entry).unwrap();
     }
+    let mut author = Agent::new_with_role(
+        "handoff-author".into(),
+        "author".into(),
+        AgentRole::Supervisor,
+    );
+    author.machine_id = Some("fixture-machine".into());
+    crate::store::open_agent_store(&client.root)
+        .unwrap()
+        .register(&author)
+        .unwrap();
+    let mut hidden_handoff = Entry::new("revoked-team-handoff".into(), "Retained team handoff".into());
+    hidden_handoff.team_id = Some(TEAM.into());
+    hidden_handoff.tags = vec!["handoff".into(), "role:supervisor".into()];
+    handoff::HandoffLineage::for_agent(&author).stamp(&mut hidden_handoff);
+    store.add(&hidden_handoff).unwrap();
+    let mut global_handoff = hidden_handoff.clone();
+    global_handoff.id = "global-handoff".into();
+    global_handoff.scope = Scope::Global;
+    global_handoff.team_id = None;
+    store.add(&global_handoff).unwrap();
     store.record_memory_scope_access(&memory.scope, Some(&state), false).unwrap();
     drop(store);
     drop(memory);
@@ -974,6 +997,7 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
     let core = client.core();
     let get = |id: &str| Parameters(crate::mcp::tools::IdRequest { id: id.into() });
     let revoked = core.cas_get(get("e1")).await;
+    assert!(core.cas_get(get(&hidden_handoff.id)).await.is_err());
     let private = core.cas_get(get("private")).await.unwrap();
     let list = core.cas_list(Parameters(serde_json::from_value(json!({"scope":"all"})).unwrap())).await.unwrap();
     let search = core.cas_search(Parameters(serde_json::from_value(json!({
@@ -1032,8 +1056,10 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
 
     // A fresh reader sees the personal save. Only that visible ID may block a duplicate.
     drop(service);
+    let core = client.core();
+    core.set_agent_id_for_testing(author.id);
     let service = crate::mcp::tools::CasService::new(
-        client.core(),
+        core,
         #[cfg(feature = "mcp-proxy")]
         None,
     );
@@ -1043,6 +1069,64 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
     assert_eq!(blocked["status"], "blocked");
     assert_eq!(blocked["existing_slug"], saved_id);
     assert_eq!(blocked["other_high_scoring"], json!([]));
+
+    let snapshot = |id: &str| {
+        let entry = store.get(id).unwrap();
+        (
+            serde_json::to_vec(&entry).unwrap(),
+            store.recent_timestamp(&entry).unwrap(),
+        )
+    };
+    let hidden_before = snapshot(&hidden_handoff.id);
+    let global_before = snapshot(&global_handoff.id);
+    let save_handoff = |entry_type, tags| {
+        service.memory(Parameters(
+            serde_json::from_value(json!({
+                "action": "remember", "personal": true, "entry_type": entry_type, "tags": tags,
+                "content": "Continue the synthetic project handoff",
+            }))
+            .unwrap(),
+        ))
+    };
+    let check_handoff = |saved: &rmcp::model::CallToolResult, superseded: Option<&str>| {
+        assert_eq!(saved.is_error, Some(false), "{saved:?}");
+        let created = saved.structured_content.as_ref().unwrap();
+        assert_eq!(created["status"], "created");
+        assert_eq!(created["related_memories"], json!([]));
+        let output = serde_json::to_string(saved).unwrap();
+        assert!(!output.contains(&hidden_handoff.id), "{output}");
+        let text = &saved.content[0].as_text().unwrap().text;
+        assert_eq!(
+            text.lines()
+                .find_map(|line| line.strip_prefix("Superseded (kept as history): ")),
+            superseded,
+        );
+        assert_eq!(snapshot(&hidden_handoff.id), hidden_before);
+        assert_eq!(snapshot(&global_handoff.id), global_before);
+        let id = created["slug"].as_str().unwrap();
+        assert!(store.get(id).unwrap().team_id.is_none());
+        id.to_owned()
+    };
+
+    // A tagged preference is recallable as personal in this team-linked project.
+    let first = save_handoff("preference", "handoff,role:supervisor")
+        .await
+        .unwrap();
+    let first_id = check_handoff(&first, None);
+    let visible = client.core().cas_get(get(&first_id)).await.unwrap();
+    assert!(
+        visible.content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("Continue the synthetic project handoff")
+    );
+
+    let second = save_handoff("handoff", "role:supervisor").await.unwrap();
+    let second_id = check_handoff(&second, Some(&first_id));
+    let historical = store.get(&first_id).unwrap();
+    assert!(handoff::is_superseded(&historical));
+    assert!(historical.tags.contains(&format!("superseded-by:{second_id}")));
 }
 
 /// Run after starting and resetting Cloud cas-29ce's disposable replay harness.

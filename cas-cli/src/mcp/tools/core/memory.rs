@@ -559,6 +559,9 @@ impl CasCore {
         //   - LowOverlap   → proceed normally.
         // ====================================================================
         let bypass = req.bypass_overlap.unwrap_or(false) || handoff_role.is_some();
+        let eligible_predecessor = |recall: &MemoryRecall, entry: &Entry| {
+            entry.scope == scope && !entry.archived && recall.legacy_eligible(entry)
+        };
         let mut refresh_recommended = false;
         let mut linked_slugs: Vec<String> = Vec::new();
         'overlap: {
@@ -572,9 +575,7 @@ impl CasCore {
                     break 'overlap;
                 }
             };
-            let eligible = |entry: &Entry| {
-                entry.scope == scope && !entry.archived && recall.legacy_eligible(entry)
-            };
+            let eligible = |entry: &Entry| eligible_predecessor(&recall, entry);
             match self.run_overlap_check(
                 store.as_ref(),
                 &eligible,
@@ -854,13 +855,16 @@ impl CasCore {
             let _ = search.index_entry(&entry);
         }
 
-        // A new handoff supersedes the previous current handoff for its role
-        // in this project's machine lineage: the old one keeps its content as
-        // history, is marked superseded and leaves the active tier (cas-0339).
+        // Supersede only visible handoffs in the same scope, role and lineage.
         let mut superseded_ids: Vec<String> = Vec::new();
         if let Some(role) = handoff_role.as_deref()
-            && let Ok(existing) = store.list()
+            && let Ok(recall) = MemoryRecall::open(&self.cas_root, None).inspect_err(|e| {
+                tracing::warn!("could not resolve handoff visibility: {e}");
+            })
+            && let Ok(mut existing) = store.list()
         {
+            // The selector reads the new handoff's machine stamp from this list.
+            existing.retain(|entry| entry.id == id || eligible_predecessor(&recall, entry));
             let now = chrono::Utc::now();
             for previous in handoff::handoffs_superseded_by(&existing, &id, role) {
                 let mut previous = previous.clone();

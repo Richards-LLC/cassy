@@ -85,6 +85,7 @@ pub(crate) fn put(probe: Probe, dir: &Path, answer: Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git_evidence::{detect_repo_root, git_origin_url};
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let output = crate::bounded_process::Command::new("git").current_dir(dir).args(args).output().unwrap();
@@ -115,19 +116,26 @@ mod tests {
         git(&project, &["config", "--file", included.to_str().unwrap(), "remote.origin.url", "https://github.com/acme/first.git"]);
         git(&project, &["config", "--local", "include.path", included.to_str().unwrap()]);
         assert_eq!(git(&project, &["remote", "get-url", "origin"]), "https://github.com/acme/first.git");
-        assert_eq!(crate::worktree::GitOperations::detect_repo_root(&project).unwrap(), project);
-        assert_eq!(crate::cloud::git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/first.git"));
+        assert_eq!(detect_repo_root(&project).unwrap(), project);
+        assert_eq!(
+            get(Probe::Toplevel, &project),
+            Some(Some(project.to_string_lossy().into_owned()))
+        );
+        let missing = project.join("missing");
+        assert!(detect_repo_root(&missing).is_err());
+        assert_eq!(get(Probe::Toplevel, &missing), None);
+        assert_eq!(git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/first.git"));
 
         git(&project, &["config", "--file", included.to_str().unwrap(), "remote.origin.url", "https://github.com/acme/included-change.git"]);
-        assert_eq!(crate::cloud::git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/first.git"));
+        assert_eq!(git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/first.git"));
         expire();
         assert_eq!(get(Probe::Toplevel, &project), None);
-        assert_eq!(crate::cloud::git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/included-change.git"));
+        assert_eq!(git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/included-change.git"));
 
         enable_for_process();
         git(&project, &["config", "--file", included.to_str().unwrap(), "remote.origin.url", "https://github.com/acme/later.git"]);
         expire();
-        assert_eq!(crate::cloud::git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/included-change.git"));
+        assert_eq!(git_origin_url(&cas_dir).as_deref(), Some("https://github.com/acme/included-change.git"));
         assert_eq!(get(Probe::OriginUrl, Path::new("relative")), None);
     }
 }

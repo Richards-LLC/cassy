@@ -560,7 +560,7 @@ mod tests {
         }
     }
 
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn is_supervisor_reads_field() {

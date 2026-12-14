@@ -12,14 +12,53 @@ use measurement::CommandExt as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::bounded_process::{BoundedCommandError, Command, Deadline, run_command};
+use crate::git_memo::{self, Probe};
+
+/// Detect the repository root, remembering successful and negative Git answers.
+pub(crate) fn detect_repo_root(project: &Path) -> anyhow::Result<PathBuf> {
+    const TIMEOUT: Duration = Duration::from_secs(10);
+    const NOT_A_REPO: &str = "Not in a git repository";
+
+    if let Some(known) = git_memo::get(Probe::Toplevel, project) {
+        return known
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow::anyhow!(NOT_A_REPO));
+    }
+
+    let mut git = Command::new("git");
+    // Preserve a failed chdir as a spawn error so it is never memoized.
+    git.current_dir(project)
+        .arg("-C")
+        .arg(std::path::absolute(project)?)
+        .args(["rev-parse", "--show-toplevel"]);
+    let output = run_command(&mut git, Deadline::after(TIMEOUT), TIMEOUT).map_err(
+        |error| match error {
+            BoundedCommandError::TimedOut => anyhow::anyhow!(
+                "git rev-parse --show-toplevel in {} timed out after {}s",
+                project.display(),
+                TIMEOUT.as_secs()
+            ),
+            BoundedCommandError::Io => anyhow::anyhow!("could not run git rev-parse"),
+        },
+    )?;
+    if !output.status.success() {
+        git_memo::put(Probe::Toplevel, project, None);
+        anyhow::bail!(NOT_A_REPO);
+    }
+
+    let top = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    git_memo::put(Probe::Toplevel, project, Some(top.clone()));
+    Ok(PathBuf::from(top))
+}
 
 /// Read the configured `origin` URL, whether or not it is one of the
 /// host/owner/repository forms Cassy can use as a cloud identity. A hook
 /// process asks this once per project; long-lived services refresh it
 /// periodically ([`crate::git_memo`]).
 pub fn git_origin_url(cas_root: &Path) -> Option<String> {
-    use crate::git_memo::{self, Probe};
-
     // Git searches parent directories. A nested folder must not borrow its
     // parent's origin when it has no repository of its own.
     let project = if cas_root.file_name().is_some_and(|name| name == ".cas") {
@@ -36,9 +75,7 @@ pub fn git_origin_url(cas_root: &Path) -> Option<String> {
 }
 
 fn read_git_origin_url(cas_root: &Path, project: &Path) -> Option<String> {
-    use crate::bounded_process::Command;
-
-    let top = crate::worktree::GitOperations::detect_repo_root(project).ok()?;
+    let top = detect_repo_root(project).ok()?;
     if top.canonicalize().ok()? != project.canonicalize().ok()? {
         return None;
     }

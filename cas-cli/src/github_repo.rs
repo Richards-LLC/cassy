@@ -7,6 +7,9 @@ use std::time::Duration;
 
 use crate::bounded_process::{BoundedCommandError, Deadline, run_command};
 
+/// Test and operator override for the `gh` binary.
+pub const GH_BIN_ENV: &str = "CAS_GH_BIN";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResolvedRepo {
     pub origin: String,
@@ -14,7 +17,7 @@ pub(crate) struct ResolvedRepo {
 }
 
 pub(crate) fn gh_binary() -> PathBuf {
-    std::env::var_os(crate::github_issue_attach::GH_BIN_ENV)
+    std::env::var_os(GH_BIN_ENV)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("gh"))
@@ -60,7 +63,7 @@ pub(crate) fn origin_slug(cwd: &Path, timeout: Duration) -> Result<Option<String
     } else if !output.status.success() {
         return Err(format!("GitHub origin lookup failed ({})", output.status));
     } else {
-        crate::cli::integrate::github::parse_origin_url(&String::from_utf8_lossy(&output.stdout))
+        crate::git_evidence::parse_origin_url(&String::from_utf8_lossy(&output.stdout))
             .map(|repo| repo.full_name())
             .filter(|slug| valid_slug(slug))
     };
@@ -429,7 +432,7 @@ mod tests {
 
     #[test]
     fn github_origin_inspection_distinguishes_git_failure_from_absent_origin_cas_e1ca() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = tempfile::TempDir::new().unwrap();
         assert!(
             Command::new("git")

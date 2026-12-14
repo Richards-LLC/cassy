@@ -178,7 +178,7 @@ pub fn cas_binary() -> PathBuf {
 /// Integration tests use this to distinguish a dead process from a new
 /// process that has been assigned the same PID by the kernel.
 pub fn pid_starttime(pid: u32) -> Option<u64> {
-    crate::mcp::daemon::read_pid_starttime(pid)
+    crate::server_signals::read_pid_starttime(pid)
 }
 
 /// Finds an executable supplied alongside an archived test binary.
@@ -241,7 +241,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn short_socket_fixture_binds_with_a_deep_runtime_tmpdir() {
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         let parent = tempfile::tempdir_in(super::runtime_fixture_parent()).unwrap();
         let deep = parent.path().join("deep-temporary-root-".repeat(8));
         std::fs::create_dir_all(&deep).unwrap();
@@ -285,7 +285,7 @@ mod tests {
     /// directory, so a fixture cannot land inside it and be deleted with it.
     #[test]
     fn fixture_parent_ignores_a_directory_another_test_entered_cas_3fc8() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let entered = tempdir().unwrap();
         let _env = env.enter_dir(entered.path());
         let parent = super::runtime_fixture_parent();

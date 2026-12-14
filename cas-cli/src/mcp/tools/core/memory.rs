@@ -1090,17 +1090,25 @@ impl CasCore {
     ) -> Result<CallToolResult, McpError> {
         let store = self.open_store()?;
 
-        // Fetch more to account for branch filtering
+        // Fetch more to account for visibility and branch filtering.
         let all_entries = store.recent(req.n * 3).map_err(|e| McpError {
             code: ErrorCode::INTERNAL_ERROR,
             message: Cow::from(format!("Failed to get recent: {e}")),
             data: None,
+        })?;
+        let recall = crate::memory_recall::MemoryRecall::open(&self.cas_root, None).map_err(|e| {
+            McpError {
+                code: ErrorCode::INTERNAL_ERROR,
+                message: Cow::from(format!("Failed to get recent: {e}")),
+                data: None,
+            }
         })?;
 
         // Filter by branch context (worktree scoping)
         let current_branch = self.current_worktree_branch();
         let entries: Vec<_> = all_entries
             .into_iter()
+            .filter(|entry| recall.legacy_visible(entry))
             .filter(|e| {
                 match (&current_branch, &e.branch) {
                     // In a worktree: show entries from this branch or unscoped entries

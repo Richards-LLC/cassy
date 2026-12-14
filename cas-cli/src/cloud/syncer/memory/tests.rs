@@ -672,6 +672,17 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
     let search = core.cas_search(Parameters(serde_json::from_value(json!({
         "query":"marker", "doc_type":"entry",
     })).unwrap())).await.unwrap();
+    let service = crate::mcp::tools::CasService::new(
+        core,
+        #[cfg(feature = "mcp-proxy")]
+        None,
+    );
+    let recent = service
+        .memory(Parameters(
+            serde_json::from_value(json!({"action": "recent", "limit": 10})).unwrap(),
+        ))
+        .await
+        .unwrap();
     let context = crate::hooks::build_context(
         &cas_core::hooks::HookInput { cwd: client._temp.path().display().to_string(), ..Default::default() },
         20, &client.root,
@@ -682,6 +693,7 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
     for output in [
         list.content[0].as_text().unwrap().text.as_str(),
         search.content[0].as_text().unwrap().text.as_str(),
+        recent.content[0].as_text().unwrap().text.as_str(),
         &context,
     ] {
         assert!(output.contains(&personal.content), "personal marker missing: {output}");

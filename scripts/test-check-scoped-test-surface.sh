@@ -229,6 +229,74 @@ directory_output="$(cd "$grouped_repo" && bash ./scripts/check-scoped-test-surfa
 [[ "$directory_output" == 'SCOPED_PROOF_TARGET_ARGS: --test integration_cli' ]]
 printf 'ok   directory-main suites reject missing registration and route to grouped targets\n'
 
+# A target name is only evidence when Cargo selected the package that owns it.
+# Add a new workspace member and give another member identically named tests.
+workspace_repo="$tmpdir/workspace-repo"
+mkdir -p "$workspace_repo/cas-cli/src" "$workspace_repo/crates/cas-decoy/"{src,tests}
+git -C "$workspace_repo" init -q -b main
+(
+    cd "$workspace_repo"
+    git config user.name scoped-surface-test
+    git config user.email scoped-surface@example.test
+    printf '[workspace]\nresolver = "2"\nmembers = ["cas-cli", "crates/cas-*"]\n' >Cargo.toml
+    printf '[package]\nname = "cas"\nversion = "0.1.0"\n' >cas-cli/Cargo.toml
+    printf '#[test] fn remaining_cli_contract() {}\n' >cas-cli/src/lib.rs
+    printf 'pub fn migrated() {}\n' >cas-cli/src/moved.rs
+    printf '[package]\nname = "cas-decoy"\nversion = "0.1.0"\n' >crates/cas-decoy/Cargo.toml
+    printf '#[test] fn runtime_unit() {}\n' >crates/cas-decoy/src/lib.rs
+    printf '#[test] fn runtime_contract() {}\n' >crates/cas-decoy/tests/runtime_contract.rs
+    git add .
+    git commit -qm baseline
+
+    mkdir -p crates/cas-runtime/{src,tests/contracts}
+    printf '[package]\nname = "cas-runtime"\nversion = "0.1.0"\n\n[[test]]\nname = "runtime_contract"\npath = "tests/contracts/entry.rs"\n' \
+        >crates/cas-runtime/Cargo.toml
+    printf 'pub mod runtime;\n' >crates/cas-runtime/src/lib.rs
+    printf 'pub fn start() {}\n' >crates/cas-runtime/src/runtime.rs
+    printf '#[test] fn runtime_contract() { cas_runtime::runtime::start(); }\n' \
+        >crates/cas-runtime/tests/contracts/entry.rs
+    git add .
+    git commit -qm 'add workspace crate and integration suite'
+    bash "$checker" --base HEAD^ -- --package=cas-runtime >/dev/null
+    if decoy_proof="$(bash "$checker" --base HEAD^ -- -p cas-decoy --lib --test runtime_contract 2>&1)"; then
+        echo 'FAIL unrelated package proved the new workspace crate' >&2
+        exit 1
+    fi
+    grep -qF "missing package 'cas-runtime'" <<<"$decoy_proof"
+    if bash "$checker" --base HEAD^ -- -p cas-runtime -p cas-decoy -E 'package(cas-decoy)' >/dev/null 2>&1; then
+        echo 'FAIL nextest expression restricted proof to the unrelated package' >&2
+        exit 1
+    fi
+    printf 'ok   new workspace crate requires its own package proof\n'
+
+    printf '// source-only change\n' >>crates/cas-runtime/src/runtime.rs
+    git commit -qam 'change workspace implementation'
+    bash "$checker" --base HEAD^ -- -p cas-runtime --lib --test runtime_contract >/dev/null
+    if bash "$checker" --base HEAD^ -- -p cas-runtime --lib >/dev/null 2>&1; then
+        echo 'FAIL workspace source proof omitted its discovered consumer' >&2
+        exit 1
+    fi
+    printf 'ok   workspace source discovery requires its tracked integration consumer\n'
+
+    printf '// integration-only change\n' >>crates/cas-runtime/tests/contracts/entry.rs
+    git commit -qam 'change the explicitly named integration suite'
+    workspace_args="$(bash "$checker" --resolve-targets --base HEAD^ --)"
+    [[ "$workspace_args" == 'SCOPED_PROOF_TARGET_ARGS: -p cas-runtime --test=runtime_contract' ]]
+    bash "$checker" --base HEAD^ -- -p cas-runtime --test=runtime_contract >/dev/null
+    printf 'ok   changed workspace test resolves its manifest target\n'
+
+    git mv cas-cli/src/moved.rs crates/cas-runtime/src/moved.rs
+    git commit -qm 'move source across packages'
+    git diff --name-status HEAD^ HEAD | grep -q '^R100'
+    if move_proof="$(bash "$checker" --base HEAD^ -- -p cas-runtime --lib 2>&1)"; then
+        echo 'FAIL cross-crate move omitted the source package' >&2
+        exit 1
+    fi
+    grep -qF "missing package 'cas'" <<<"$move_proof"
+    bash "$checker" --base HEAD^ -- -p cas -p cas-runtime --lib >/dev/null
+    printf 'ok   cross-crate rename requires proof for both packages\n'
+)
+
 # Two sibling source files can each have an inner `mod tests`. Their proof
 # paths must keep the parent module, and a shared prefix filter must cover
 # both (the same substring matching used by cargo nextest).

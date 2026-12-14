@@ -51,7 +51,7 @@ use cas::store::{
 };
 use cas::types::{Entry, EntryType, Scope, Skill};
 use tempfile::TempDir;
-use wiremock::matchers::{method, path, query_param, query_param_is_missing};
+use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FIXTURE_PROJECT_ID: &str = "p";
@@ -391,7 +391,23 @@ async fn mount_knowledge_pull(server: &MockServer) {
         .await;
 }
 
+async fn mount_legacy_memory_negotiation(server: &MockServer, team: Option<&str>) {
+    Mock::given(method("POST"))
+        .and(path("/api/sync/memory"))
+        .and(body_json(serde_json::json!({
+            "op": "negotiate",
+            "memory_versions": 1,
+            "project_canonical_id": FIXTURE_PROJECT_ID,
+            "team_id": team,
+        })))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
 async fn mount_full_sync_mocks(server: &MockServer, team_entry_id: &str) {
+    mount_legacy_memory_negotiation(server, Some(TEST_TEAM)).await;
     // Project↔team registration check (cas-c117): `execute_sync` now verifies
     // with the server that this project is registered before it reports any
     // success. Answer "already registered" so these tests keep exercising the
@@ -588,6 +604,7 @@ async fn execute_sync_hits_each_pull_endpoint_exactly_once_when_team_configured(
 #[tokio::test]
 async fn execute_sync_does_not_hit_team_pull_when_no_team_configured() {
     let server = MockServer::start().await;
+    mount_legacy_memory_negotiation(&server, None).await;
 
     // Personal endpoints still get hit (sync = push + pull).
     Mock::given(method("POST"))

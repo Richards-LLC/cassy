@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use crate::cli::Cli;
 use crate::cloud::{
-    BackfillOutcome, CloudConfig, CloudSyncerConfig, FetchTeamsOutcome, PersonalScopeNotice,
-    SyncQueue, TeamInfo, fetch_and_cache_teams, maybe_apply_team_backfill,
+    BackfillOutcome, CloudConfig, CloudSyncer, CloudSyncerConfig, FetchTeamsOutcome,
+    PersonalScopeNotice, SyncQueue, TeamInfo, fetch_and_cache_teams, maybe_apply_team_backfill,
     maybe_mark_personal_scope_notice, teams_cache_stale, user_level_cloud_json_path,
 };
 use crate::ui::components::Formatter;
@@ -4578,8 +4578,8 @@ pub(crate) fn print_backfill_notice(cli: &Cli, outcome: &BackfillOutcome) {
     }
 }
 
-/// Orchestrates `cas cloud sync` — personal push, team push, then personal pull
-/// (which transitively does team pull when a team is configured).
+/// Orchestrates `cas cloud sync` — refresh protected memory, then push and
+/// pull entities.
 ///
 /// A team-linked project (an active team: `team_id` set, or
 /// `team_auto_promote` adopted) syncs in team scope only (cas-421e, GH #865,
@@ -4740,24 +4740,31 @@ fn execute_sync_with_output(
     // and `cas cloud team-memories` then told the user to run the sync they
     // had just run. This step either confirms the registration or fails the
     // whole command with the real reason.
+    let cloud_config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
+    let team_id = cloud_config.active_team_id();
+    let team_linked = team_id.is_some();
     if !args.dry_run {
-        let cloud_config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
-        ensure_team_project_registration_with_output(
+        let registration = ensure_team_project_registration_with_output(
             &cloud_config,
             cas_root,
             cli,
             args.full,
             emit_output && !cli.json,
-        )?;
+        );
+        // Registration can adopt the canonical project ID. Run the protected
+        // cycle after that resolution, even if registration was denied: a
+        // revoked team must still lose its cached decisions.
+        if cas_root.join("cas.db").is_file() {
+            let queue = std::sync::Arc::new(SyncQueue::open_read_only(cas_root)?);
+            let syncer = CloudSyncer::new(queue, cloud_config.clone(), CloudSyncerConfig::default());
+            syncer
+                .sync_project_memory(team_id.as_deref())
+                .context("Protected memory sync failed")?;
+        }
+        registration?;
     }
 
     let operation_output = emit_output && args.dry_run;
-    // cas-421e: decided after the team-scope adoption above, which can turn a
-    // personal project into a team-linked one within this same sync.
-    let team_linked = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)
-        .ok()
-        .and_then(|config| config.active_team_id())
-        .is_some();
     if team_linked {
         summaries.push(team_only_push_summary());
     } else {
@@ -4781,7 +4788,6 @@ fn execute_sync_with_output(
         // wrappers; this is where the team rows reach the server. Team
         // push failure is isolated from the personal drain above (which
         // already succeeded by now) and from the pull below (best-effort).
-        let cloud_config = CloudConfig::load_from_cas_dir_inheriting_user_credentials(cas_root)?;
         if let Some(team_summary) =
             execute_team_push_with_output(&cloud_config, cas_root, cli, false)?
         {
@@ -4793,30 +4799,18 @@ fn execute_sync_with_output(
         // receipt used to report "0 pending, 0 failed/parked" while the
         // personal queue held thousands of rejected rows. Read the real
         // backlog the queue commands count, after the team push settled.
-        if team_linked
-            && let Some(team_id) = cloud_config.active_team_id()
+        if let Some(team_id) = team_id.as_deref()
             && let Some(push_summary) = summaries.first_mut()
             && let Err(error) = refresh_team_linked_backlog(
                 push_summary,
                 cas_root,
-                &team_id,
+                team_id,
                 cloud_config.team_only,
             )
         {
             tracing::warn!(%error, "could not read the held queue backlog for the sync summary");
         }
 
-        // Personal pull AND team pull happen transitively here:
-        // `execute_pull` invokes `execute_team_pull` at its tail when an
-        // active team is configured (cas-6ec7). `execute_sync` does NOT
-        // call `execute_team_pull` itself — duplicating the call would
-        // fire the team-pull HTTP request twice per sync (the second
-        // call returns 0 rows because the first advanced the `since=`
-        // watermark, but the wasted round-trip is still observable). The
-        // behavioral wiremock test in `team_pull_wiring_test.rs`
-        // (`execute_sync_hits_each_pull_endpoint_exactly_once_when_team_configured`)
-        // locks this invariant in with `.expect(1)` on both endpoints.
-        //
         // cas-421e: a team-linked project pulls in team scope only.
         let pull_summary = if team_linked {
             execute_team_only_pull_with_output(args.full, cli, cas_root, operation_output)?
@@ -4838,7 +4832,6 @@ fn execute_sync_with_output(
         // Finish only those rebuilt task writes before reporting the round.
         let queue = std::sync::Arc::new(SyncQueue::open(cas_root)?);
         queue.init()?;
-        let team_id = cloud_config.active_team_id();
         if !queue.reconciled_tasks(team_id.as_deref(), CloudSyncerConfig::default().max_retries)?.is_empty() {
             let syncer = crate::cloud::CloudSyncer::new_for_project(queue, cloud_config.clone(),
                 CloudSyncerConfig::default(), crate::cloud::resolve_canonical_id_for_sync(cas_root)?, cas_root);

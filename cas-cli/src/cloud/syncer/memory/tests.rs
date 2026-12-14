@@ -74,6 +74,19 @@ impl Replica {
             .unwrap()
     }
 
+    async fn manual_sync(&self, flags: &[&str]) -> anyhow::Result<()> {
+        use crate::cli::Cli;
+        use crate::cli::cloud::{CloudSyncArgs, execute_sync};
+        use clap::Parser;
+
+        let cli = Cli::parse_from(["cas", "--json", "cloud", "sync"]);
+        let args = CloudSyncArgs::parse_from(std::iter::once("sync").chain(flags.iter().copied()));
+        let root = self.root.clone();
+        tokio::task::spawn_blocking(move || execute_sync(&args, &cli, &root))
+            .await
+            .unwrap()
+    }
+
     fn reopened(&self) -> SqliteStore {
         SqliteStore::open(&self.root).unwrap()
     }
@@ -374,6 +387,114 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
             .unwrap();
         let content = accepted["data"]["content"].as_str().unwrap();
         assert!(result.content[0].as_text().unwrap().text.ends_with(content));
+
+        if !reverse {
+            let projects = format!("/api/teams/{TEAM}/projects");
+            Mock::given(method("GET"))
+                .and(path(projects.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"projects":[{
+                    "id":"project-uuid-1", "canonical_id":PROJECT, "name":"CAS",
+                    "contributor_count":1, "memory_count":0,
+                }]})))
+                .mount(&server)
+                .await;
+            let manual = Replica::new(&server.uri(), TOKEN);
+            let get = || Parameters(crate::mcp::tools::IdRequest { id: "e1".into() });
+            let core = manual.core();
+            transcript.negotiate();
+            transcript.page(None, "c1", vec![seed.clone()], false);
+            manual.manual_sync(&["--full"]).await.unwrap();
+            let original = core.cas_get(get()).await.unwrap();
+            assert!(original.content[0].as_text().unwrap().text.ends_with("green"));
+
+            let before = server.received_requests().await.unwrap().len();
+            manual.manual_sync(&["--dry-run"]).await.unwrap();
+            assert_eq!(server.received_requests().await.unwrap().len(), before);
+            assert_eq!(manual.cursor().as_deref(), Some("c1"));
+
+            transcript.negotiate();
+            transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
+            manual.manual_sync(&[]).await.unwrap();
+            let current = core.cas_get(get()).await.unwrap();
+            assert!(current.content[0].as_text().unwrap().text.ends_with(content));
+            let store = manual.reopened();
+            let history = store.memory_revision_history(&e1, 10).unwrap();
+            let revisions: Vec<_> = history
+                .iter()
+                .map(|row| row.snapshot.revision.as_str())
+                .collect();
+            assert_eq!(revisions, ["2", "1"]);
+            assert_eq!(
+                winner.reopened().memory_revision_history(&e1, 10).unwrap(),
+                history
+            );
+            assert_eq!(manual.cursor().as_deref(), Some("c2"));
+
+            let mut projection = cas_types::Entry::new("e1".into(), "legacy projection".into());
+            projection.team_id = Some(TEAM.into());
+            store.add(&projection).unwrap();
+            let personal = manual.syncer.versioned_memory(VIEWER, None).unwrap();
+            let personal_id = identity("personal-e1", VIEWER, None);
+            let mut personal_seed = seed.clone();
+            personal_seed["id"] = json!(personal_id.entry_id);
+            transcript.exchange(
+                json!({"op":"negotiate","team_id":null}),
+                200,
+                json!({"protected":true}),
+            );
+            transcript.exchange(
+                json!({"op":"pull","team_id":null,"cursor":null,"limit":50}),
+                200,
+                json!({"entry_versions":[personal_seed],"next_cursor":"personal-1","has_more":false}),
+            );
+            personal.sync().unwrap();
+            let other_scope = store.memory_sync_state(&personal.scope).unwrap().unwrap();
+
+            transcript.negotiate();
+            transcript.case(&cases[6], json!({"op":"pull","cursor":"c2","limit":50}));
+            let denied_registration = Mock::given(method("GET"))
+                .and(path(projects.as_str()))
+                .respond_with(ResponseTemplate::new(403))
+                .with_priority(1)
+                .expect(1)
+                .mount_as_scoped(&server)
+                .await;
+            let before = server.received_requests().await.unwrap().len();
+            let error = manual.manual_sync(&["--full"]).await.unwrap_err();
+            assert!(format!("{error:#}").contains("scope access revoked"), "{error:#}");
+            let requests = server.received_requests().await.unwrap();
+            assert!(
+                requests[before..].iter().all(|request| {
+                    let path = request.url.path();
+                    path == projects || matches!(path, "/api/me" | MEMORY_PATH)
+                }),
+                "revocation sent a legacy request"
+            );
+            drop(denied_registration);
+
+            assert_eq!(
+                core.cas_get(get()).await.unwrap_err().code,
+                rmcp::model::ErrorCode::INVALID_PARAMS
+            );
+            assert!(store.memory_revision_history(&e1, 10).unwrap().is_empty());
+            assert_eq!(store.get("e1").unwrap().content, projection.content);
+            assert!(manual.cursor().is_none());
+            assert_eq!(
+                store.memory_revision_history(&personal_id, 10).unwrap().len(),
+                1
+            );
+            assert_eq!(
+                store.memory_sync_state(&personal.scope).unwrap().unwrap(),
+                other_scope
+            );
+            assert_eq!(
+                winner.reopened().memory_revision_history(&e1, 10).unwrap(),
+                history
+            );
+            let control = winner.core().cas_get(get()).await.unwrap();
+            assert!(control.content[0].as_text().unwrap().text.ends_with(content));
+            transcript.complete();
+        }
 
         transcript.exchange(
             json!({"op":"negotiate","team_id":null}),

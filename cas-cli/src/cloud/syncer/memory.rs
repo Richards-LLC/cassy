@@ -75,7 +75,7 @@ pub struct VersionedMemorySync<'a> {
 }
 
 impl CloudSyncer {
-    pub(super) fn sync_project_memory(
+    pub(crate) fn sync_project_memory(
         &self,
         team_id: Option<&str>,
     ) -> Result<MemorySyncOutcome, CasError> {

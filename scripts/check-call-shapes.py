@@ -2,7 +2,7 @@
 """No-build lint: shipped text suggests only MCP calls the server accepts.
 
 The single implementation of the call-shape lint (cas-043b). It scans
-- every builtin file `include_str!`-ed by cas-cli/src/builtins.rs and
+- every builtin file `include_str!`-ed by crates/cas-runtime/src/builtins.rs and
   cas-cli/src/maintenance_jobs.rs (skills, agents, jobs, every flavor), and
 - runtime Rust templates in cas-cli/src and crates/*/src, test code excluded,
 for `tool action=name key=value ...` calls. Each call must name an accepted
@@ -18,6 +18,7 @@ Exit 0 when clean, 1 with offenders (each with a FIX: line), 2 on bad input.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -150,11 +151,17 @@ def sources(root: Path) -> list[tuple[str, str]]:
     """(relative path, linted text) for shipped builtin files and runtime Rust."""
     found = []
     shipped = set()
-    for catalog in ("cas-cli/src/builtins.rs", "cas-cli/src/maintenance_jobs.rs"):
+    # The runtime crate's catalog reaches the assets in cas-cli/src/builtins/
+    # through ../../../; a pre-split checkout keeps the catalog in cas-cli/src.
+    for catalog in ("crates/cas-runtime/src/builtins.rs", "cas-cli/src/builtins.rs",
+                    "cas-cli/src/maintenance_jobs.rs"):
         if (root / catalog).is_file():
-            shipped |= set(re.findall(r'include_str!\(\s*"(builtins/[^"]+)"', (root / catalog).read_text()))
+            for include in re.findall(r'include_str!\(\s*"([^"]*builtins/[^"]+)"', (root / catalog).read_text()):
+                path = os.path.normpath(Path(catalog).parent / include)
+                if path.startswith("cas-cli/src/builtins/"):
+                    shipped.add(Path(path).as_posix())
     for path in sorted(shipped):
-        found.append(("cas-cli/src/" + path, (root / "cas-cli/src" / path).read_text()))
+        found.append((path, (root / path).read_text()))
     for base in [root / "cas-cli/src", *sorted((root / "crates").glob("*/src"))]:
         for path in sorted(base.rglob("*.rs")):
             relative = path.relative_to(root).as_posix()

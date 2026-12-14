@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 
+pub use crate::server_signals::ExeIdentity;
+
 /// Events sent from hooks to the daemon
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -269,95 +271,6 @@ pub const STALE_HANDOVER_GRACE: Duration = Duration::from_secs(30);
 
 /// How often the election loop checks the shutdown flag while serving.
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(500);
-
-/// Identity of the executable backing a running process, captured at startup.
-///
-/// Used to detect the "squatter" case: a `cas serve` still running from a
-/// binary that has since been deleted or replaced on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExeIdentity {
-    /// Executable path with any `" (deleted)"` marker stripped.
-    path: PathBuf,
-    /// True when the executable was already deleted when we captured it.
-    deleted_at_capture: bool,
-    /// `(device, inode)` of the executable when captured, if it could be read.
-    file_id: Option<(u64, u64)>,
-}
-
-impl ExeIdentity {
-    /// Capture the identity of the currently running executable.
-    pub fn current() -> Option<Self> {
-        std::env::current_exe().ok().map(Self::from_exe_path)
-    }
-
-    /// Capture the identity of a specific executable path.
-    ///
-    /// On Linux `/proc/self/exe` (which `current_exe` reads) resolves to
-    /// `"<path> (deleted)"` once the file is unlinked, so that suffix is
-    /// treated as an immediate staleness signal.
-    pub fn from_exe_path(raw: PathBuf) -> Self {
-        let text = raw.to_string_lossy().to_string();
-        let (path, deleted_at_capture) = match text.strip_suffix(" (deleted)") {
-            Some(clean) => (PathBuf::from(clean), true),
-            None => (raw, false),
-        };
-        let file_id = file_identity(&path);
-        Self {
-            path,
-            deleted_at_capture,
-            file_id,
-        }
-    }
-
-    /// The executable path this identity refers to.
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// True when the executable behind this process is no longer the file on
-    /// disk: it was already deleted at capture, has since been removed, or was
-    /// replaced by a different inode (the usual shape of `cargo install`).
-    pub fn is_stale(&self) -> bool {
-        if self.deleted_at_capture {
-            return true;
-        }
-        match (self.file_id, file_identity(&self.path)) {
-            // Replaced in place (new inode) — an install landed under us.
-            (Some(captured), Some(current)) => captured != current,
-            // Removed since capture.
-            (Some(_), None) => true,
-            // We never had an identity to compare against; don't guess stale.
-            (None, _) => false,
-        }
-    }
-
-    /// Human-readable reason a doctor/status surface can print.
-    pub fn staleness_reason(&self) -> Option<String> {
-        if !self.is_stale() {
-            return None;
-        }
-        let path = self.path.display();
-        if self.deleted_at_capture || file_identity(&self.path).is_none() {
-            Some(format!("running binary {path} no longer exists on disk"))
-        } else {
-            Some(format!("running binary {path} was replaced on disk"))
-        }
-    }
-}
-
-fn file_identity(path: &Path) -> Option<(u64, u64)> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
-        Some((meta.dev(), meta.ino()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
-}
 
 /// Why the socket owner gave up the daemon role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

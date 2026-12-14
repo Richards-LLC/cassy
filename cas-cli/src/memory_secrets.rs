@@ -7,7 +7,7 @@ pub(crate) fn find(title: Option<&str>, content: Option<&str>) -> Option<Found> 
     [("title", title), ("content", content)]
         .into_iter()
         .find_map(|(field, text)| {
-            crate::qa_evidence::first_secret(text?).map(|kind| Found { field, kind })
+            cas_core::secrets::first_secret(text?).map(|kind| Found { field, kind })
         })
 }
 

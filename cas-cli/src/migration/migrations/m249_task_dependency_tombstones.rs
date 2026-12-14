@@ -5,8 +5,22 @@
 //! local-only edge on a machine that has not yet pulled the delete and pushes
 //! it straight back — the resurrection GH #640 exists to prevent.
 
-use crate::cloud::TASK_DEPENDENCY_TOMBSTONE_STATEMENTS;
 use crate::migration::{Migration, Subsystem};
+
+/// DDL for the tombstone ledger. Shared by the queue schema (fresh databases)
+/// and migration 249 (existing ones).
+pub const TASK_DEPENDENCY_TOMBSTONE_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS task_dependency_tombstones (
+        id TEXT PRIMARY KEY,
+        from_id TEXT NOT NULL,
+        to_id TEXT NOT NULL,
+        dep_type TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        recorded_at TEXT NOT NULL
+    )",
+    "CREATE INDEX IF NOT EXISTS idx_task_dependency_tombstones_deleted_at
+        ON task_dependency_tombstones(deleted_at)",
+];
 
 pub const MIGRATION: Migration = Migration {
     id: 249,

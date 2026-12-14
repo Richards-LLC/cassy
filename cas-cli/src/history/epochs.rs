@@ -332,7 +332,7 @@ pub fn assess(
 /// stale processes are recorded with unknown binary identity and can never be
 /// used as fixed-binary proof.
 pub fn current_daemon_epoch(started_at: &str) -> HistoryEpoch {
-    let identity = crate::mcp::socket::ExeIdentity::current();
+    let identity = crate::server_signals::ExeIdentity::current();
     let exe_deleted = identity.as_ref().is_some_and(|i| i.is_stale());
     let binary_path = identity
         .as_ref()

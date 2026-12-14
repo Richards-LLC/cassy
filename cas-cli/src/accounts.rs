@@ -43,7 +43,7 @@ impl Provider {
 
     /// `~/.cas/claude-base` or `~/.cas/codex-base`.
     pub fn base_dir(self, home: &Path) -> PathBuf {
-        home.join(".cas").join(format!("{}-base", self.name()))
+        crate::builtins::provider_base_dir(home, self.name())
     }
 
     /// Named account directories are `<prefix><name>`.

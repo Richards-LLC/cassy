@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn store_open_repair_leaves_m230_for_the_migration_ledger_to_record() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let project = home.join("project");
             std::fs::create_dir_all(&project).unwrap();
             crate::store::init_cas_dir(&project).expect("initialize current Cassy store");

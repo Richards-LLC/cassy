@@ -32,7 +32,7 @@ import sys
 
 CONFIG = "scripts/doc-identifiers.json"
 COMMAND_SURFACE = "scripts/cli-command-surface.json"
-CONFIG_SEEDS = "cas-cli/src/config/meta/seed"
+CONFIG_SEEDS = "crates/cas-runtime/src/config/meta/seed"
 GATE_ROOTS = ("cas-cli/src", "crates", "scripts")
 GATE_SKIP_DIRS = {"target", "node_modules", "tests", "fixtures", "gates"}
 GATE_SUFFIXES = {".rs", ".sh", ".py", ".registry"}

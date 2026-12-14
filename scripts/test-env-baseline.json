@@ -7,39 +7,39 @@
       "reason": "Intentional ignored should_panic child. test_support::nested_test_env_guard_panics_instead_of_deadlocking re-execs this exact name with --ignored and a five-second kill deadline; nesting is the regression under test."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::AmbientEnvRestore::drop::implementation-mutation::0a131be927da1673::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::AmbientEnvRestore::drop::implementation-mutation::0a131be927da1673::1",
       "reason": "Canonical ambient seed/restore implementation: this exact AmbientEnvRestore::drop site takes test_env_lock before mutation so guard-invariant tests can seed ambient state before constructing TestEnvGuard."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::AmbientEnvRestore::drop::implementation-mutation::b2c71b6ed25dd042::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::AmbientEnvRestore::drop::implementation-mutation::b2c71b6ed25dd042::1",
       "reason": "Canonical ambient seed/restore implementation: this exact AmbientEnvRestore::drop site takes test_env_lock before mutation so guard-invariant tests can seed ambient state before constructing TestEnvGuard."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::AmbientEnvRestore::set::implementation-mutation::b2c71b6ed25dd042::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::AmbientEnvRestore::set::implementation-mutation::b2c71b6ed25dd042::1",
       "reason": "Canonical ambient seed/restore implementation: this exact AmbientEnvRestore::set site takes test_env_lock before mutation so guard-invariant tests can seed ambient state before constructing TestEnvGuard."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::TestEnvGuard::drop::implementation-mutation::0a131be927da1673::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::TestEnvGuard::drop::implementation-mutation::0a131be927da1673::1",
       "reason": "Canonical TestEnvGuard::drop implementation: this exact setter/restore site mutates process state while TestEnvGuard owns the one test_env_lock; matching test functions in this file receive no exemption."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::TestEnvGuard::drop::implementation-mutation::592679d9cc222cf0::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::TestEnvGuard::drop::implementation-mutation::592679d9cc222cf0::1",
       "reason": "Canonical TestEnvGuard::drop implementation: this exact setter/restore site mutates process state while TestEnvGuard owns the one test_env_lock; matching test functions in this file receive no exemption."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::TestEnvGuard::drop::implementation-mutation::b2c71b6ed25dd042::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::TestEnvGuard::drop::implementation-mutation::b2c71b6ed25dd042::1",
       "reason": "Canonical TestEnvGuard::drop implementation: this exact setter/restore site mutates process state while TestEnvGuard owns the one test_env_lock; matching test functions in this file receive no exemption."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::TestEnvGuard::remove::implementation-mutation::0a131be927da1673::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::TestEnvGuard::remove::implementation-mutation::0a131be927da1673::1",
       "reason": "Canonical TestEnvGuard::remove implementation: this exact setter/restore site mutates process state while TestEnvGuard owns the one test_env_lock; matching test functions in this file receive no exemption."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::TestEnvGuard::set::implementation-mutation::b2c71b6ed25dd042::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::TestEnvGuard::set::implementation-mutation::b2c71b6ed25dd042::1",
       "reason": "Canonical TestEnvGuard::set implementation: this exact setter/restore site mutates process state while TestEnvGuard owns the one test_env_lock; matching test functions in this file receive no exemption."
     },
     {
-      "id": "cas-cli/src/test_env_guard.rs::TestEnvGuard::set_current_dir::implementation-mutation::baa3498fcfe23fc9::1",
+      "id": "crates/cas-runtime/src/test_env_guard.rs::TestEnvGuard::set_current_dir::implementation-mutation::baa3498fcfe23fc9::1",
       "reason": "Canonical TestEnvGuard::set_current_dir implementation: this exact setter/restore site mutates process state while TestEnvGuard owns the one test_env_lock; matching test functions in this file receive no exemption."
     }
   ]

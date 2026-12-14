@@ -1003,6 +1003,7 @@ readonly -a src_runtime_manifest_dir_roots=(cas-cli/src crates/*/src crates/*/te
 # fallback reached only when no test_tui binary sits beside the test binary.
 readonly -a src_runtime_manifest_dir_reviewed=(
     cas-cli/src/test_paths.rs
+    crates/cas-runtime/src/test_paths.rs
     crates/cas-mux/tests/claude_factory_contract_runtime.rs
     crates/cas-tui-test/tests/tui_e2e_test.rs
 )
@@ -1923,7 +1924,7 @@ check_journey_catalog() {
 }
 
 check_builtin_skill_limits() {
-    if ! lane_touches cas-cli/src/builtins.rs cas-cli/src/builtins AGENTS.md CLAUDE.md \
+    if ! lane_touches crates/cas-runtime/src/builtins.rs cas-cli/src/builtins.rs cas-cli/src/builtins AGENTS.md CLAUDE.md \
         scripts/check-builtin-skill-limits.py; then
         printf 'builtin-skill-limits: no builtin skill change\n'
         return 0
@@ -2100,7 +2101,7 @@ check_workflow_job_graph() {
 check_builtin_projections_src() {
     local body='cas-cli/src/builtins/agents/task-verifier.body.md'
     local projection='.claude/agents/task-verifier.md' stray
-    if ! lane_touches cas-cli/src/builtins/agents cas-cli/src/builtins.rs .claude/agents .codex/agents; then
+    if ! lane_touches cas-cli/src/builtins/agents crates/cas-runtime/src/builtins.rs cas-cli/src/builtins.rs .claude/agents .codex/agents; then
         printf 'builtin-projections-src: no builtin agent or root projection change\n'
         return 0
     fi

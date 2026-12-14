@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_yaml::{Mapping, Value};
 
-pub const DEFAULT_PATH: &str = "docs/qa/journeys.yaml";
+pub use crate::config::qa_registry::DEFAULT_PATH;
 
 #[derive(Debug, thiserror::Error)]
 #[error("duplicate bug family {key:?} in {path}; family keys must be unique across inline and file entries")]

@@ -973,7 +973,7 @@ mod tests {
 
     #[test]
     fn cas_30e3_two_openers_racing_create_atomic_keep_the_store_available() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
         let cloud = CloudConfig {

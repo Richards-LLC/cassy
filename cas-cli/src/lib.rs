@@ -23,6 +23,26 @@ compile_error!(
      `panic = \"abort\"` from the build profile."
 );
 
+pub use cas_runtime::in_unit_test_process;
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod unit_test_process {
+    // The loader calls this before the test harness starts any test threads.
+    #[used]
+    #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+    #[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+    static INIT: extern "C" fn() = mark_unit_test_process;
+
+    extern "C" fn mark_unit_test_process() {
+        cas_runtime::mark_unit_test_process();
+    }
+
+    #[test]
+    fn runtime_recognizes_cas_unit_test_process() {
+        assert!(cas_runtime::in_unit_test_process());
+    }
+}
+
 /// Wire the library's PTY launches into the CLI process's footprint counter.
 #[doc(hidden)]
 pub fn init_process_accounting() {
@@ -40,29 +60,29 @@ pub mod agent_model;
 pub(crate) mod ai_enrichment;
 pub mod artifacts;
 pub mod async_runtime;
-mod bounded_process;
-mod git_memo;
+use cas_runtime::bounded_process;
+use cas_runtime::git_memo;
 pub mod bridge;
-pub mod builtins;
+pub use cas_runtime::builtins;
 pub mod cli;
 pub mod cloud;
 pub mod capability;
 mod claude_credentials;
-pub mod config;
+pub use cas_runtime::config;
 pub mod consolidation;
 pub mod coordination;
 pub mod daemon;
 pub mod delivery_identity;
 pub mod duplicate_check;
 pub(crate) mod rule_refs;
-pub mod error;
+pub use cas_runtime::error;
 pub(crate) mod epic_design_review;
 pub(crate) mod epic_eta;
 pub mod extraction;
 pub mod fast_lane;
 pub mod fixy;
 pub(crate) mod fast_lane_walk;
-mod light_lane;
+use cas_runtime::light_lane;
 #[doc(hidden)]
 pub use light_lane::run_detached_worker;
 pub mod factory_auth_health;
@@ -82,7 +102,7 @@ pub(crate) mod worker_sandbox_profile;
 pub(crate) mod claude_lsp;
 pub(crate) mod factory_capacity_wait;
 pub(crate) mod factory_worker_runs;
-pub(crate) mod fs_stamp;
+pub(crate) use cas_runtime::fs_stamp;
 pub mod factory_context_reset;
 pub mod factory_isolation;
 pub mod factory_permission_relay;
@@ -98,7 +118,7 @@ pub(crate) mod supervisor_notices;
 pub(crate) mod supervisor_auto_clear;
 pub(crate) mod supervisor_continuity;
 pub(crate) mod supervisor_branch_recovery;
-pub(crate) mod gh_budget;
+pub(crate) use cas_runtime::gh_budget;
 #[cfg(unix)]
 mod gh_shim;
 #[cfg(unix)]
@@ -109,17 +129,17 @@ pub(crate) mod state_snapshot;
 pub(crate) mod factory_scratch;
 pub mod factory_review_scratch;
 pub mod factory_target_cache;
-pub mod footprint_budget;
+pub use cas_runtime::footprint_budget;
 pub(crate) mod footprint_watchdog;
 pub mod fs_space;
 pub(crate) mod efficiency_facts;
 pub mod gates;
-pub mod gh_graphql;
+pub use cas_runtime::gh_graphql;
 pub mod github_issue_attach;
-pub(crate) mod github_repo;
-pub(crate) mod git_evidence;
-pub mod git_log;
-pub mod harness_policy;
+pub(crate) use cas_runtime::github_repo;
+pub(crate) use cas_runtime::git_evidence;
+pub use cas_runtime::git_log;
+pub use cas_runtime::harness_policy;
 pub mod history;
 pub mod task_ownership;
 pub mod task_simulators;
@@ -130,15 +150,15 @@ pub(crate) mod issue_intake;
 pub mod issue_reconcile;
 pub mod hub;
 pub mod hybrid_search;
-pub(crate) mod internal_llm;
+pub(crate) use cas_runtime::internal_llm;
 pub mod knowledge;
-pub mod logging;
+pub use cas_runtime::logging;
 pub mod maintenance_jobs;
 pub mod memory_migration;
 pub(crate) mod memory_recall;
 pub mod migration;
 pub mod orchestration;
-pub mod otel;
+pub use cas_runtime::otel;
 pub(crate) mod ops;
 pub mod qa_evidence;
 pub(crate) mod memory_secrets;
@@ -173,22 +193,22 @@ pub(crate) mod review_body;
 pub mod retrieval_eval;
 pub mod retrieval_parity;
 pub mod sentry;
-pub(crate) mod server_signals;
-mod skill_validation;
+pub(crate) use cas_runtime::server_signals;
+use cas_runtime::skill_validation;
 pub mod store;
 pub mod sync;
-pub mod telemetry;
+pub use cas_runtime::telemetry;
 pub mod temp_hygiene;
-pub mod test_paths;
+pub use cas_runtime::test_paths;
 pub mod theme;
-pub mod timings;
+pub use cas_runtime::timings;
 pub mod tools_manifest;
-pub mod tracing;
+pub use cas_runtime::tracing;
 pub mod ui;
 pub mod worktree;
 
 #[cfg(test)]
-mod test_env_guard;
+use cas_runtime::test_env_guard;
 
 #[cfg(test)]
 #[path = "../../crates/cas-core/src/test_child.rs"]
@@ -205,7 +225,6 @@ pub(crate) mod test_support {
     pub(crate) use crate::test_env_guard::fake_cas_on_path;
     pub(crate) use crate::test_paths::private_hub_tempdir;
     use std::path::Path;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
 
     /// The guard codes a pre-tool answer warned about while the call proceeded.
     pub(crate) fn pretool_warned(output: &cas_core::hooks::types::HookOutput) -> Vec<&'static str> {
@@ -273,17 +292,6 @@ pub(crate) mod test_support {
                 );
             }
         }
-    }
-
-    /// Cargo's in-process test harness runs otherwise isolated Tantivy
-    /// fixtures concurrently. Keep the tests that intentionally exercise
-    /// short-lived disk writers out of each other's lock lifecycle; nextest
-    /// process isolation does not provide this protection for cargo runs.
-    pub(crate) fn disk_index_test_lock() -> MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[test]

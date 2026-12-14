@@ -15,7 +15,7 @@ use clap::Args;
 use serde::{Deserialize, Serialize};
 
 use crate::builtins::{
-    SyncResult, ensure_builtin_gitignore, harness_installed_for_user,
+    SyncResult, harness_installed_for_user,
     mark_missing_owned_references_for_replacement, prune_stale_user_skills_for_harness,
     sync_all_builtins_for_harness, sync_all_builtins_for_project,
 };
@@ -3643,7 +3643,7 @@ fn sync_claude_files_into(
             &cas_root.join("proxy.toml"),
         ));
     }
-    let mut builtin_gitignore = if allowed(".gitignore") { ensure_builtin_gitignore(project_root, &builtin_harnesses)? } else { Default::default() };
+    let mut builtin_gitignore = if allowed(".gitignore") { crate::cli::project_files::ensure_builtin_gitignore(project_root, &builtin_harnesses)? } else { Default::default() };
 
     if !cli.json {
         let mut out = io::stdout();

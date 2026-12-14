@@ -1319,7 +1319,7 @@ pub trait EntityStore: Send + Sync {
 }
 
 #[cfg(test)]
-#[path = "../../../cas-cli/src/test_env_guard.rs"]
+#[path = "../../cas-runtime/src/test_env_guard.rs"]
 mod test_env_guard;
 
 #[cfg(test)]

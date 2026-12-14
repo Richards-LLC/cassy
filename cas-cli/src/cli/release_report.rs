@@ -14,7 +14,7 @@ use crate::bounded_process::Command;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use clap::Args;
 use regex::Regex;
 use serde::Serialize;
@@ -26,6 +26,7 @@ use crate::deliverable::asset::{Asset, Workspace};
 use crate::deliverable::finalize::{self, Budget, FinalizeRequest, Paper};
 use crate::cli::Cli;
 use crate::config::Config;
+pub(crate) use crate::fs_stamp::{eastern, eastern_time};
 use crate::store::find_cas_root_from;
 use crate::ui::components::{Formatter, Verdict, ascii_fallback};
 use crate::ui::theme::ActiveTheme;
@@ -3120,33 +3121,6 @@ fn date_from_timestamp(value: &str) -> Option<String> {
                 .ok()
                 .map(|date| date.to_string())
         })
-}
-
-/// The operator reads clock times in US Eastern, 12-hour form ("1:04 AM ET").
-/// Eastern daylight time (UTC-4) runs from the second Sunday in March at
-/// 2:00 AM EST (07:00 UTC) to the first Sunday in November at 2:00 AM EDT
-/// (06:00 UTC); standard time (UTC-5) covers the rest of the year. Machine
-/// fields (front matter, JSON, receipts) stay in UTC ISO-8601.
-pub(crate) fn eastern(instant: DateTime<Utc>) -> DateTime<FixedOffset> {
-    let year = instant.year();
-    let nth_sunday = |month: u32, nth: i64| {
-        let first = NaiveDate::from_ymd_opt(year, month, 1).expect("valid month start");
-        let to_sunday = (7 - first.weekday().num_days_from_sunday() as i64) % 7;
-        first + chrono::Duration::days(to_sunday + 7 * (nth - 1))
-    };
-    let daylight_from = nth_sunday(3, 2).and_hms_opt(7, 0, 0).expect("valid time").and_utc();
-    let daylight_until = nth_sunday(11, 1).and_hms_opt(6, 0, 0).expect("valid time").and_utc();
-    let hours = if instant >= daylight_from && instant < daylight_until {
-        -4
-    } else {
-        -5
-    };
-    instant.with_timezone(&FixedOffset::east_opt(hours * 3600).expect("valid offset"))
-}
-
-/// `1:04 AM ET`
-pub(crate) fn eastern_time(instant: DateTime<Utc>) -> String {
-    eastern(instant).format("%-I:%M %p ET").to_string()
 }
 
 /// `16 October 2026 · 1:04 AM ET`, dated in Eastern time.

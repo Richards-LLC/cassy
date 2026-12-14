@@ -25,6 +25,7 @@ pub(super) fn shell_read_contexts(command: &str, cwd: &std::path::Path) -> Optio
 }
 
 use crate::hooks::handlers::*;
+use crate::config::operator_policy::{InvocationClass, InvocationClassifier};
 
 // PreToolUse Hook Handler
 // ============================================================================
@@ -6760,29 +6761,27 @@ fn operator_policy_command_denial(command: &str) -> Option<String> {
         return Some("🚫 Cannot inspect an unresolved command substitution in an expanding heredoc.".into());
     }
     for (_, args) in scan.commands.into_iter().filter(|(name, _)| name == "cas") {
-        // cas-3c26: operator-only actions, judged by the CLI parser.
-        if let Some(action) = crate::config::operator_policy::operator_only_cas_invocation(&args) {
-            return Some(format!(
-                "🚫 OPERATOR-ONLY (cas-3c26): {action} is the operator's to do, from their own terminal, never an agent's. Ask the supervisor to request it from the operator."
-            ));
-        }
-        // Clap stops at help/version before dispatching a command. Keep the
-        // fallback word-position checks from treating that output path as a
-        // policy mutation.
-        if cas_invocation_displays_help(&args) {
-            continue;
-        }
-        // cas-b181: config writes judged by the CLI parser, so options and
-        // their values (`set --store here <key>`) cannot hide the key. The
-        // word-position checks below remain for argv the parser rejects.
-        match parsed_operator_config_write(&args) {
-            Some(ParsedConfigWrite::Policy) => return Some(OPERATOR_POLICY_COMMAND_DENIAL.to_string()),
-            Some(ParsedConfigWrite::GuardedKey(key)) => {
+        // cas-3c26, cas-b181: operator-only actions and config writes, judged
+        // by the CLI parser, so options and their values (`set --store here
+        // <key>`) cannot hide the key.
+        match classify_cas_invocation(&args) {
+            InvocationClass::OperatorAction(action) => {
+                return Some(format!(
+                    "🚫 OPERATOR-ONLY (cas-3c26): {action} is the operator's to do, from their own terminal, never an agent's. Ask the supervisor to request it from the operator."
+                ));
+            }
+            InvocationClass::PolicyWrite => return Some(OPERATOR_POLICY_COMMAND_DENIAL.to_string()),
+            InvocationClass::GuardedConfigWrite(key) => {
                 return Some(format!(
                     "🚫 OPERATOR-ONLY (cas-0d4f0): {key} relaxes a Cassy guard, so only the operator changes it, from their own terminal, never an agent. Ask the supervisor to request the operator's approval; the operator runs `cas config set {key} …` themselves."
                 ));
             }
-            None => {}
+            // Clap stops at help/version before dispatching a command. Keep the
+            // fallback word-position checks from treating that output path as a
+            // policy mutation.
+            InvocationClass::HelpOrVersion => continue,
+            // The word-position checks below remain for argv the parser rejects.
+            InvocationClass::Ordinary | InvocationClass::Unparsed => {}
         }
         let config = args.iter().position(|arg| arg == "config");
         let refused = config.is_some_and(|at| {
@@ -6815,50 +6814,9 @@ fn operator_policy_command_denial(command: &str) -> Option<String> {
     operator_policy_command_textual(command).then(|| OPERATOR_POLICY_COMMAND_DENIAL.to_string())
 }
 
-/// Whether the real CLI parser handles this invocation by displaying help
-/// or version output before dispatching any command.
-fn cas_invocation_displays_help(args: &[String]) -> bool {
-    use clap::{error::ErrorKind, Parser};
-
-    let argv = std::iter::once("cas".to_string()).chain(args.iter().cloned());
-    crate::cli::Cli::try_parse_from(argv).is_err_and(|error| {
-        matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion)
-    })
-}
-
-/// An operator-only `cas config` write, as the CLI parser reads `args` (the
-/// words after `cas`).
-#[derive(Debug, PartialEq, Eq)]
-enum ParsedConfigWrite {
-    /// Write roots set or reset, or a per-task write grant or revocation.
-    Policy,
-    /// Another operator-only key set or reset (cas-0d4f0).
-    GuardedKey(String),
-}
-
-fn parsed_operator_config_write(args: &[String]) -> Option<ParsedConfigWrite> {
-    use crate::cli::{Commands, ConfigCommands};
-    use clap::Parser;
-    let argv = std::iter::once("cas".to_string()).chain(args.iter().cloned());
-    let Commands::Config(command) = crate::cli::Cli::try_parse_from(argv).ok()?.command? else {
-        return None;
-    };
-    let key = match command {
-        ConfigCommands::GrantWrite(_) | ConfigCommands::RevokeWrite(_) => {
-            return Some(ParsedConfigWrite::Policy);
-        }
-        ConfigCommands::Set(set) => set.key,
-        ConfigCommands::Reset(reset) => reset.key,
-        _ => return None,
-    };
-    let key = key.trim().to_string();
-    if key == "factory.write_roots" {
-        Some(ParsedConfigWrite::Policy)
-    } else if crate::config::operator_policy::is_operator_only_config_key(&key) {
-        Some(ParsedConfigWrite::GuardedKey(key))
-    } else {
-        None
-    }
+/// The CLI parser's reading of one `cas` invocation (the words after `cas`).
+fn classify_cas_invocation(args: &[String]) -> InvocationClass {
+    crate::cli::operator_classifier::CliInvocationClassifier.classify(args)
 }
 
 /// Replace command substitutions that resolve the `cas` binary
@@ -7071,7 +7029,7 @@ fn read_only_statement(words: &[String]) -> bool {
         "git" => index == 0 && policy_git_flags(args),
         "cas" => {
             index == 0
-                && (cas_invocation_displays_help(args)
+                && (classify_cas_invocation(args) == InvocationClass::HelpOrVersion
                     || matches!(
                         args,
                         [verb, action, key]

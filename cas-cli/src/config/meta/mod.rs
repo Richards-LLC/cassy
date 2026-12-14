@@ -14,6 +14,7 @@ mod seed;
 #[cfg(test)]
 mod tests;
 mod types;
+pub mod values;
 
 pub use registry::{ConfigRegistry, registry};
 pub use types::{ConfigMeta, ConfigType, Constraint};

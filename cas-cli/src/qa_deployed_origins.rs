@@ -10,67 +10,7 @@
 
 use super::{is_local_origin, url_origin};
 
-/// The Vercel shape shown in refusals; projects substitute their own names.
-pub const VERCEL_PATTERN_EXAMPLE: &str = "https://<project>-*-<team>.vercel.app";
-
-/// Validate and normalise one configured entry.
-pub fn normalize(raw: &str) -> Result<String, String> {
-    let raw = raw.trim();
-    if !raw.contains('*') {
-        let origin = url_origin(raw).ok_or_else(|| format!("{raw:?} is not an http(s) origin"))?;
-        if is_local_origin(&origin) {
-            return Err(format!(
-                "{origin} is local; a local build needs no deployed origin"
-            ));
-        }
-        return Ok(origin);
-    }
-    let lowered = raw.to_ascii_lowercase();
-    let (scheme, rest) = lowered
-        .split_once("://")
-        .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
-        .ok_or_else(|| format!("{raw:?} is not an http(s) origin pattern"))?;
-    let authority = rest.strip_suffix('/').unwrap_or(rest);
-    if authority.contains(['/', '?', '#', '@']) {
-        return Err(format!(
-            "{raw:?} is not an origin pattern: give scheme and host only, like {VERCEL_PATTERN_EXAMPLE}"
-        ));
-    }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (authority, None),
-    };
-    let labels: Vec<&str> = host.split('.').collect();
-    let wildcard_ok = labels.len() >= 3
-        && labels[0].matches('*').count() == 1
-        && labels[0] != "*"
-        && labels[1..].iter().all(|label| !label.contains('*'))
-        && labels.iter().all(|label| {
-            !label.is_empty()
-                && label
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '*')
-        });
-    if !wildcard_ok || host.ends_with(".localhost") {
-        return Err(format!(
-            "{raw:?}: a pattern takes one `*` inside the leftmost host label, beside literal text, on a remote host of three or more labels, like {VERCEL_PATTERN_EXAMPLE}"
-        ));
-    }
-    let port = match port {
-        None => None,
-        Some(port) => {
-            let number: u16 = port
-                .parse()
-                .map_err(|_| format!("{raw:?} has an invalid port"))?;
-            let default = if scheme == "https" { 443 } else { 80 };
-            (number != default).then_some(number)
-        }
-    };
-    Ok(match port {
-        Some(port) => format!("{scheme}://{host}:{port}"),
-        None => format!("{scheme}://{host}"),
-    })
-}
+pub use crate::config::meta::values::{VERCEL_PATTERN_EXAMPLE, normalize_deployed_origin as normalize};
 
 /// Whether the normalised `origin` is admitted by any configured entry.
 pub fn allows(configured: &[String], origin: &str) -> bool {

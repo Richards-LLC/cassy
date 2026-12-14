@@ -13,40 +13,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use crate::config::meta::values::AutoDelete;
+
 const LEDGER: &str = "secret-auto-delete.json";
 const RECEIPTS: &str = "secret-receipts.jsonl";
-const MAX_AFTER: Duration = Duration::from_secs(30 * 24 * 3600);
-
-/// When a saved secret is removed. `Keep` is the default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AutoDelete {
-    Keep,
-    AfterUse,
-    After { secs: u64 },
-}
 
 impl AutoDelete {
-    /// `off`/`keep`, `after_use`, or a duration such as `30m`, `1h` or `7d`
-    /// (one minute to thirty days).
-    pub fn parse(value: &str) -> Option<Self> {
-        let value = value.trim();
-        match value {
-            "" | "off" | "keep" => return Some(Self::Keep),
-            "after_use" => return Some(Self::AfterUse),
-            _ => {}
-        }
-        let (digits, unit) = value.split_at(value.len().checked_sub(1)?);
-        let count: u64 = digits.parse().ok().filter(|count| *count > 0)?;
-        let secs = count.checked_mul(match unit {
-            "m" => 60,
-            "h" => 3600,
-            "d" => 86_400,
-            _ => return None,
-        })?;
-        (secs <= MAX_AFTER.as_secs()).then_some(Self::After { secs })
-    }
-
     /// The project's `secrets.auto_delete`, else keep.
     pub fn project_default(cas_dir: &Path) -> Self {
         crate::config::Config::load(cas_dir)
@@ -55,17 +27,6 @@ impl AutoDelete {
             .and_then(|secrets| secrets.auto_delete)
             .and_then(|value| Self::parse(&value))
             .unwrap_or(Self::Keep)
-    }
-
-    /// The wire and config spelling, `None` for keep.
-    pub fn label(self) -> Option<String> {
-        match self {
-            Self::Keep => None,
-            Self::AfterUse => Some("after_use".into()),
-            Self::After { secs } if secs % 86_400 == 0 => Some(format!("{}d", secs / 86_400)),
-            Self::After { secs } if secs % 3600 == 0 => Some(format!("{}h", secs / 3600)),
-            Self::After { secs } => Some(format!("{}m", secs / 60)),
-        }
     }
 
     /// How the supervisor's reply states it.

@@ -1,4 +1,4 @@
-//! Canonical worktree binding for factory workers (cas-30c6).
+//! Canonical worktree binding and cleanup staging for factory workers.
 //!
 //! A spawned worker owns exactly one branch — `factory/<its own name>` — and
 //! exactly one directory, the worktree checked out on that branch. Every
@@ -21,7 +21,9 @@
 //! respawned worker was bound to a *sibling* worker's worktree, which every
 //! existing check accepted because `factory/*` is a permitted branch prefix.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::store::open_agent_store;
 
 /// The one branch a factory worker of this name owns.
 ///
@@ -768,6 +770,233 @@ pub fn render_worker_binding(
         }
     }
     output
+}
+
+pub(crate) const WORKER_CLEANUP_STAGED: &str = "shutdown_target_cleanup_staged";
+
+/// Staging and adoption share one short metadata transition, never target I/O.
+pub(crate) fn worker_cleanup_staging_lock(root: &Path) -> std::io::Result<std::fs::File> {
+    let directory = root.join("worker-cleanups");
+    std::fs::create_dir_all(&directory)?;
+    if !std::fs::symlink_metadata(&directory)?.file_type().is_dir() {
+        return Err(std::io::Error::other(
+            "cleanup intent directory is not a real directory",
+        ));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(directory.join(".staging.lock"))
+}
+
+fn worker_cleanup_occurrence(agent: &cas_types::Agent, path: &str) -> String {
+    use sha2::Digest;
+    // Stable custom UUID: tuple encoding avoids ID/path separator ambiguity.
+    let key = serde_json::to_vec(&("dead-worker-cleanup-v1", &agent.id, path))
+        .expect("serializing a cleanup identity tuple cannot fail");
+    let digest = sha2::Sha256::digest(key);
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes).to_string()
+}
+
+/// Pending work survives a bounded daemon exit, independently of agent-row deletion.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct DeferredWorkerCleanup {
+    pub(crate) occurrence: String,
+    pub(crate) agent: cas_types::Agent,
+    #[serde(default)]
+    pub(crate) additional_agents: Vec<cas_types::Agent>,
+    pub(crate) tasks: Vec<cas_types::Task>,
+    pub(crate) worktree: Option<(cas_types::Worktree, PathBuf)>,
+    #[serde(default)]
+    pub(crate) sweep_candidate_refs: bool,
+    /// None identifies an older incoming intent that still needs one registry
+    /// check. New intents record readiness here, away from the control loop DB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) staging_complete: Option<bool>,
+}
+
+impl DeferredWorkerCleanup {
+    fn registrations(&self) -> impl Iterator<Item = &cas_types::Agent> {
+        std::iter::once(&self.agent).chain(self.additional_agents.iter())
+    }
+
+    pub(crate) fn staging_committed(
+        &self,
+        store: &dyn cas_store::AgentStore,
+    ) -> std::io::Result<bool> {
+        // Old writers committed each primary registration separately. New
+        // batches commit all owners of the checkout before admitting its file.
+        for agent in self
+            .registrations()
+            .take(if self.staging_complete.is_none() {
+                1
+            } else {
+                usize::MAX
+            })
+        {
+            match store.get(&agent.id) {
+                Ok(current) if !current.metadata.contains_key(WORKER_CLEANUP_STAGED) => {
+                    return Ok(false);
+                }
+                Ok(_) | Err(cas_store::StoreError::NotFound(_)) => {}
+                Err(error) => return Err(std::io::Error::other(error)),
+            }
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn path(&self, root: &Path) -> PathBuf {
+        root.join("worker-cleanups")
+            .join(format!("{}.json", self.occurrence))
+    }
+
+    pub(crate) fn persist(&self, root: &Path) -> anyhow::Result<()> {
+        self.persist_at(&self.path(root))
+    }
+
+    pub(crate) fn persist_at(&self, path: &Path) -> anyhow::Result<()> {
+        use std::io::Write;
+        let directory = path.parent().unwrap();
+        std::fs::create_dir_all(directory)?;
+        anyhow::ensure!(
+            std::fs::symlink_metadata(directory)?.file_type().is_dir(),
+            "cleanup intent directory is not a real directory"
+        );
+        let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+        crate::footprint_watchdog::note_write();
+        serde_json::to_writer(temporary.as_file_mut(), self)?;
+        temporary.flush()?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(path)?;
+        std::fs::File::open(directory)?.sync_all()?;
+        Ok(())
+    }
+}
+
+/// Stage only metadata on the caller's lane; the daemon reserves each name
+/// before starting these jobs. Capture every ID before shutdown parks bindings.
+pub(crate) fn stage_dead_worker_cleanup(
+    root: &Path,
+    agents: &[cas_types::Agent],
+) -> std::io::Result<()> {
+    use fs2::FileExt;
+    let lock = worker_cleanup_staging_lock(root)?;
+    lock.lock_exclusive()?;
+    let store = open_agent_store(root).map_err(std::io::Error::other)?;
+    let mut pending = std::collections::BTreeMap::<Option<String>, Vec<_>>::new();
+    for agent in agents {
+        let current = store.get(&agent.id).map_err(std::io::Error::other)?;
+        if !current.metadata.contains_key(WORKER_CLEANUP_STAGED) {
+            pending
+                .entry(agent.metadata.get("clone_path").cloned())
+                .or_default()
+                .push((agent, current));
+        }
+    }
+    let incoming = root.join("worker-cleanups/incoming");
+    let mut intents = Vec::<(PathBuf, DeferredWorkerCleanup)>::new();
+    // Reuse legacy/random IDs and partial batches without replacing their
+    // frozen task facts. Inspect both locations under the adoption lock.
+    for directory in [root.join("worker-cleanups"), incoming.clone()] {
+        match std::fs::symlink_metadata(&directory) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+            Ok(metadata) if !metadata.file_type().is_dir() => {
+                return Err(std::io::Error::other(
+                    "cleanup intent directory is not a real directory",
+                ));
+            }
+            Ok(_) => {}
+        }
+        for entry in std::fs::read_dir(&directory)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_file()
+                || entry.path().extension().is_none_or(|ext| ext != "json")
+            {
+                continue;
+            }
+            if let Ok(request) =
+                serde_json::from_slice::<DeferredWorkerCleanup>(&std::fs::read(entry.path())?)
+            {
+                if uuid::Uuid::parse_str(&request.occurrence).is_ok()
+                    && entry.path() == directory.join(format!("{}.json", request.occurrence))
+                {
+                    intents.push((entry.path(), request));
+                }
+            }
+        }
+    }
+    let tasks = if pending.is_empty() {
+        Vec::new()
+    } else {
+        crate::factory_target_cache::retirement::snapshot_workers_tasks(root, agents)?
+    };
+    for (checkout, group) in pending {
+        let checkout = checkout.as_deref();
+        if let Some(path) = checkout.or_else(|| root.parent()?.to_str()) {
+            let exists = intents.iter().any(|(_, request)| {
+                request.agent.metadata.get("clone_path").map(String::as_str) == checkout
+                    && group
+                        .iter()
+                        .all(|(agent, _)| request.registrations().any(|owner| owner.id == agent.id))
+            });
+            if !exists {
+                let agent = group[0].0;
+                let request = DeferredWorkerCleanup {
+                    occurrence: worker_cleanup_occurrence(agent, path),
+                    agent: agent.clone(),
+                    additional_agents: agents
+                        .iter()
+                        .filter(|other| {
+                            other.id != agent.id
+                                && other.metadata.get("clone_path").map(String::as_str) == checkout
+                        })
+                        .cloned()
+                        .collect(),
+                    tasks: tasks.clone(),
+                    worktree: None,
+                    staging_complete: Some(false),
+                    sweep_candidate_refs: true,
+                };
+                let file = incoming.join(format!("{}.json", request.occurrence));
+                if file.try_exists()? || request.path(root).try_exists()? {
+                    return Err(std::io::Error::other(
+                        "existing cleanup intent could not be read; output retained",
+                    ));
+                }
+                request.persist_at(&file).map_err(std::io::Error::other)?;
+                intents.push((file, request));
+            }
+        }
+        // Keep prefix progress if a later registration fails. The file
+        // remains pending until the entire captured group is committed.
+        for (_, mut current) in group {
+            current
+                .metadata
+                .insert(WORKER_CLEANUP_STAGED.into(), "true".into());
+            store.update(&current).map_err(std::io::Error::other)?;
+        }
+    }
+    // A previous call may have committed its DB marks but failed its final
+    // file write. Retry that transition even when no registration is pending.
+    for (path, mut request) in intents {
+        if path.parent() == Some(incoming.as_path())
+            && request.staging_complete != Some(true)
+            && request.staging_committed(store.as_ref())?
+        {
+            request.staging_complete = Some(true);
+            request.persist_at(&path).map_err(std::io::Error::other)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

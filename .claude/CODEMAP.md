@@ -118,6 +118,9 @@
 - `cas-cli/src/gates/`, `cas-cli/build.rs` — generated stable gate codes, classifications and registry stamps; `gates/declarations.rs` is the registry validation shared by the build script and merge publication; `gates/claims.rs` reads `G-CODE-CLAIM:` reservations from task notes, checked at close by `close_ops/gate_allocations.rs`.
 - `cas-cli/src/mcp/daemon.rs`, `cas-cli/src/mcp/server/` — stdio transport, independent sync scheduling, caller identity and backend replacement.
 - `cas-cli/src/cloud/`, `cas-cli/src/cloud/sync_lease.rs` — Cloud clients, entity/knowledge/quality sync and cursor leases.
+- `cas-cli/src/cloud/syncer/memory.rs`, `cas-cli/src/cloud/syncer/memory/` — protected memory sync, protocol fixture and replay tests.
+- `cas-cli/src/mcp/tools/service/memory_versions.rs`, `cas-cli/src/memory_recall.rs` — conditional replacement, history and visibility in search and session context.
+- `crates/cas-store/src/sqlite/memory_{revisions,sync,recall}.rs` — revision storage, offline drafts and historical reads. Migrations 311–313 live in `cas-cli/src/migration/migrations/`.
 - `cas-cli/src/mcp/tools/core/`, `cas-cli/src/mcp/tools/service/` — operations, registrations and bounded tool futures.
 - `cas-cli/src/mcp/tools/service/server_handler.rs`, `cas-cli/src/mcp/tools/service/mutation_receipt.rs`, `cas-cli/src/mcp/tools/service/merge_response.rs` — response budgets, mutation receipts and durable merge-state receipts returned before the response deadline (fixtures in `cas-cli/tests/fixtures/merge_outcome.rs`).
 - `cas-cli/src/mcp/tools/service/close_continuation.rs` — late-close ownership journals, restart recovery and durable outcomes.

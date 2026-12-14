@@ -3765,6 +3765,33 @@ bug_families:
     title: Scorecard replay recovers a retained notice delivered to a replacement supervisor in the same factory session
     tasks: [cas-0be6]
     journeys: [FACTORY-SUPERVISE]
+  commander-current-supervisor-reload:
+    title: A verified current supervisor hides the card reload and clears its open restart confirmation
+    tasks: [cas-9d19]
+    journeys: [HUB-J27]
+    invariants: [HUB-J27-CARD-RELOAD]
+  commander-usage-refresh-focus:
+    title: A background refresh keeps the Commander Usage card open and focused
+    tasks: [cas-efc0]
+    journeys: [HUB-J27]
+    invariants: [HUB-J27-USAGE-CARD]
+  local-parent-review-proof:
+    title: Sibling reviews refused a verified local artifact owned by another task
+    statement: A parent epic can cite an artifact published without a proof note under a separate task in the same project. On the publishing machine both sibling reviews receive the file if the local ledger and bytes verify.
+    tasks: [cas-b0be]
+    journeys: [FACTORY-MERGE]
+  protected-memory-account-denial:
+    title: Cloud account denial clears protected decision reads on the affected client
+    tasks: [cas-5206]
+    journeys: []
+  protected-memory-ordinary-sync:
+    title: Protected decisions converge during daemon and manual sync and revoked projections stay hidden on reopen
+    tasks: [cas-6a4b, cas-ed5a]
+    journeys: []
+  revoked-memory-overlap:
+    title: Revoked team projections stay hidden and unchanged when a matching personal memory is saved
+    tasks: [cas-8dcc6]
+    journeys: []
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

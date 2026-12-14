@@ -1,3 +1,0 @@
-title: Removing a temporary epic worktree leaves its recorded delivery branch available to task start, epic status, QA and close
-tasks: [cas-dc5da]
-journeys: [FACTORY-SPAWN, FACTORY-CLOSE, FACTORY-QA-RECEIPT]

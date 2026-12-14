@@ -7,6 +7,80 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.95.0] - 2026-12-14
+
+### Added — Commander
+
+- **Save and replay team firework shows** — Save a recent or newly authored
+  show to the team library. List, rename, delete or replay shows by name from
+  the theme tool on any paired machine. The built-in release show works offline.
+- **Custom themes save automatically** — Apply a custom theme and Commander
+  queues it for the team library. A name already in use keeps its original
+  theme. Appearance shows when a save is queued, confirmed or refused.
+- **Play saved fireworks from Commander** — Open Fireworks on desktop or
+  phone to play a team show on Commander screens connected to the same hub.
+  The built-in release show is available when the team library is offline.
+- **Rename and delete saved team themes** — Manage a saved theme from its
+  Appearance preview or with the `theme` tool. Renaming preserves the entry,
+  its original author and its photo. Deleting a saved theme leaves applied
+  copies in use.
+- **Photo backgrounds travel with team themes** — A theme saved to the team
+  library carries its still PNG, JPEG or WebP. A second machine verifies the
+  image before showing the local preview used to apply the theme.
+
+### Fixed — Scorecard
+
+- **Ledger replay recovers supervisor wakes after a restart** — Backfill finds the
+  original Codex turn and recovers a notice's type when the daemon delivered it
+  to a replacement supervisor in the same factory session.
+
+### Added — Browser workflow audit
+
+- **Browser tool selection** — Cassy syncs `cas-browser-audit` to managed projects. It reviews browser workflows, flags costly calls, missing guardrails and flaky scripts, and recommends guarded agent-browser or Playwright for each workflow.
+
+### Fixed — Commander
+
+- **Appearance updates after a team theme is deleted** — An open Appearance sheet
+  on a paired device removes the deleted card while keeping the current look.
+  If the team library removed the theme but the machine could not update its
+  history, the sheet that made the request shows the warning.
+- **Pairing links on compact screens** — Opening Commands immediately after clicking a conversation now offers Create a pairing link when the paired device is eligible.
+- **Phone report journey waits for both documents** — The journey waits for
+  both inline pages to load before switching the system theme and checks that
+  both ticketed dark pages finish navigating.
+- **Appearance updates after a theme is deleted on another device** — An open
+  sheet removes the deleted autosaved theme from the team library while keeping
+  the current look applied.
+- **Autosaved themes keep their library identity** — Reapplying a preview
+  after a library rename keeps the same entry under its new name. Deleting
+  that entry keeps the look applied and clears its saved status in Appearance.
+
+### Changed — Commander
+
+- **Cloud follows the Commander palette** — Was: Cloud kept its default palette
+  after a theme change in Commander. Now: Cloud uses the colors from the latest
+  reported apply or revert. Commander still changes themes while offline.
+
+### Fixed — Factory epic close
+
+- **Epic close recognizes a published squash merge** — When a GitHub squash
+  merge publishes the full tree from the epic tip, the epic can proceed to
+  independent verification. Epic status uses the same shipping check.
+
+### Added — Browser tooling
+
+- **Guarded agent-browser setup** — `cas integrate agent-browser init` installs a pinned agent-browser and Chrome for Testing in the project. `cas doctor` reports the installation and its policy. The managed shell commands apply the project's domain allowlist, action policy, and page output limit to headless browsing.
+
+### Fixed — Factory
+
+- **Epic delivery survives temporary worktree cleanup** — Task start, epic
+  status, QA and close recover the recorded delivery branch after a temporary
+  epic worktree and its branch are removed.
+- **Supervisors advance authorized work before waiting** — A supervisor could
+  end a turn while existing evidence pointed to useful work within scope. The
+  launch instructions for all five harnesses now require advancing that work
+  and ending the turn when progress depends on an event or approval.
+
 ## [4.94.1] - 2026-12-13
 
 ### Fixed — Factory

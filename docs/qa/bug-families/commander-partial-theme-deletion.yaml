@@ -1,4 +1,0 @@
-title: Commander shows the warning when theme deletion leaves local history unchanged
-tasks: [cas-3526]
-invariants: [HUB-J10-GOAL]
-journeys: [HUB-J10]

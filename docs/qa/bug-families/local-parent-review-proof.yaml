@@ -1,0 +1,4 @@
+title: Sibling reviews refused a verified local artifact owned by another task
+statement: A parent epic can cite an artifact published without a proof note under a separate task in the same project. On the publishing machine both sibling reviews receive the file if the local ledger and bytes verify.
+tasks: [cas-b0be]
+journeys: [FACTORY-MERGE]

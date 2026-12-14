@@ -11,6 +11,20 @@ use crate::hybrid_search::{DEFAULT_WRITER_MEMORY, DocType, EXPECTED_FIELD_COUNT,
 use crate::store::{RuleStore, SkillStore, Store, TaskStore};
 use crate::types::{Entry, Rule, Skill, Spec, Task};
 
+/// Cargo's in-process test harness runs otherwise isolated Tantivy
+/// fixtures concurrently. Keep the tests that intentionally exercise
+/// short-lived disk writers out of each other's lock lifecycle; nextest
+/// process isolation does not provide this protection for cargo runs.
+#[cfg(test)]
+fn disk_index_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    use std::sync::{Mutex, OnceLock};
+
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Add memory frontmatter fields to a Tantivy document. Safe to call for
 /// non-memory docs — it will simply no-op when no frontmatter is present.
 fn add_frontmatter_terms(
@@ -164,7 +178,7 @@ impl SearchIndex {
         }
         let index = Self::open(index_dir)?;
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = index.writer()?;
         writer.delete_all_documents()?;
         writer.commit()?;
@@ -260,7 +274,7 @@ impl SearchIndex {
     /// Index a single entry
     pub fn index_entry(&self, entry: &Entry) -> Result<(), MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
         // Delete existing document with same ID
@@ -323,7 +337,7 @@ impl SearchIndex {
         }
 
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let mut count = 0;
 
@@ -355,7 +369,7 @@ impl SearchIndex {
     /// Index a single task
     pub fn index_task(&self, task: &Task) -> Result<(), MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
         self.add_task_document(&mut writer, task)?;
@@ -386,7 +400,7 @@ impl SearchIndex {
         }
 
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = match self.writer() {
             Ok(writer) => writer,
             Err(MemError::Search(tantivy::TantivyError::LockFailure(
@@ -484,7 +498,7 @@ impl SearchIndex {
         }
 
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         for artifact in artifacts {
             let id = artifact_document_id(&artifact.task_id, &artifact.path);
@@ -522,7 +536,7 @@ impl SearchIndex {
     /// Index a single rule
     pub fn index_rule(&self, rule: &Rule) -> Result<(), MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
         // Delete existing document with same ID
@@ -584,7 +598,7 @@ impl SearchIndex {
         begin_publication: impl FnOnce() -> bool,
     ) -> Result<usize, MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let entries = entries.list()?;
         let tasks = tasks.list(None)?;
@@ -622,7 +636,7 @@ impl SearchIndex {
     /// Delete an entry from the index
     pub fn delete(&self, id: &str) -> Result<(), MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let id_term = tantivy::Term::from_field_text(self.id_field, id);
         writer.delete_term(id_term);
@@ -633,7 +647,7 @@ impl SearchIndex {
     /// Reindex all entries (legacy method - use reindex_all for unified search)
     pub fn reindex(&self, entries: &[Entry]) -> Result<(), MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
 
         // Clear the index
@@ -683,7 +697,7 @@ impl SearchIndex {
         specs: &[Spec],
     ) -> Result<usize, MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let mut count = 0;
 
@@ -846,7 +860,7 @@ impl SearchIndex {
         symbols: &[CodeSymbol],
     ) -> Result<usize, MemError> {
         #[cfg(test)]
-        let _disk_index_test_lock = crate::test_support::disk_index_test_lock();
+        let _disk_index_test_lock = disk_index_test_lock();
         let mut writer = self.writer()?;
         let mut count = 0;
 

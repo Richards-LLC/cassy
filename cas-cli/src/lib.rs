@@ -205,7 +205,6 @@ pub(crate) mod test_support {
     pub(crate) use crate::test_env_guard::fake_cas_on_path;
     pub(crate) use crate::test_paths::private_hub_tempdir;
     use std::path::Path;
-    use std::sync::{Mutex, MutexGuard, OnceLock};
 
     /// The guard codes a pre-tool answer warned about while the call proceeded.
     pub(crate) fn pretool_warned(output: &cas_core::hooks::types::HookOutput) -> Vec<&'static str> {
@@ -273,17 +272,6 @@ pub(crate) mod test_support {
                 );
             }
         }
-    }
-
-    /// Cargo's in-process test harness runs otherwise isolated Tantivy
-    /// fixtures concurrently. Keep the tests that intentionally exercise
-    /// short-lived disk writers out of each other's lock lifecycle; nextest
-    /// process isolation does not provide this protection for cargo runs.
-    pub(crate) fn disk_index_test_lock() -> MutexGuard<'static, ()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     #[test]

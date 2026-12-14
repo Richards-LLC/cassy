@@ -269,7 +269,7 @@ pub fn check_and_warn(args: &[String]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use std::fs;
     use std::time::{Duration, SystemTime};
 

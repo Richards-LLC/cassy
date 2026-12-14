@@ -844,6 +844,14 @@ fn added_unreasoned_contract() {
             self.assertEqual(added.returncode, 1, added.stdout)
             self.assertIn('tests/test_prompt.rs:14:', added.stdout)
 
+            # Moving the file does not add its legacy pin.
+            path.write_text(old_pin)
+            git('mv', 'tests/test_prompt.rs', 'tests/moved_prompt.rs')
+            moved = subprocess.run(command, cwd=root, capture_output=True, text=True)
+            self.assertEqual(moved.returncode, 0, moved.stdout)
+            git('mv', 'tests/moved_prompt.rs', 'tests/test_prompt.rs')
+            path.write_text(modified + new_unreasoned)
+
             # Without --changed-since, changed test files retain full-file
             # scanning, so the unchanged legacy pin remains visible.
             full = subprocess.run(['python3', str(Path(shape.__file__).resolve())],

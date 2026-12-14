@@ -8,7 +8,8 @@ crates/*/tests must resolve Cargo binaries at runtime rather than through
 env!("CARGO_BIN_EXE_<name>"); this archive-portability rule cannot be exempted.
 Text-pin checks cover changed test files, so legacy pins do not block unrelated
 work. With --changed-since, only added or modified lines are checked for text
-pins; without it, changed test files are scanned in full. --changed-since uses
+pins (a moved file is compared with its old path); without it, changed test
+files are scanned in full. --changed-since uses
 merge-base(ref, HEAD), including working changes, excluding files imported only
 by a released-trunk sync merge or restored exactly to a recorded task target.
 """
@@ -1367,10 +1368,16 @@ def main():
             owned = task_target_delta(base, task_changed_paths(base))
             paths = [path for path in paths if path in owned]
             text_pin_paths = {path for path in paths if path}
+            # A moved file is compared with its old path, so moving legacy
+            # pins is not adding them.
+            status = subprocess.check_output(
+                ['git', 'diff', '--name-status', '-M', '--diff-filter=R', '-z', base], text=True).split('\0')
+            moved_from = {status[i + 2]: status[i + 1] for i in range(0, len(status) - 2, 3)}
             changed_text_lines = {}
             for path in text_pin_paths:
                 diff = subprocess.check_output(
-                    ['git', 'diff', '--unified=0', '--no-ext-diff', '--no-color', base, '--', path],
+                    ['git', 'diff', '-M', '--unified=0', '--no-ext-diff', '--no-color', base, '--',
+                     *([moved_from[path]] if path in moved_from else []), path],
                     text=True,
                 )
                 lines = set()

@@ -1,3 +1,5 @@
+use cas_types::ThemeConfig;
+
 use crate::config::*;
 
 impl Config {
@@ -971,7 +973,7 @@ impl Config {
     }
 
     /// Get theme config with defaults
-    pub fn theme(&self) -> crate::ui::theme::ThemeConfig {
+    pub fn theme(&self) -> ThemeConfig {
         self.theme.clone().unwrap_or_default()
     }
 

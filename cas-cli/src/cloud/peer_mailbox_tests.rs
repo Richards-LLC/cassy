@@ -535,7 +535,7 @@ fn cas_8063_name_at_machine_prefers_live_successor_and_disambiguates_live_twins(
 
 #[test]
 fn cas_8063_retired_routes_require_same_identity_and_no_live_competitor() {
-    let _env = crate::test_support::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "")]);
+    let _env = crate::test_env_guard::TestEnvGuard::with_vars(&[("CAS_FACTORY_SESSION", "")]);
     for case in [
         "name",
         "machine",
@@ -861,7 +861,7 @@ async fn worker_directory_is_loaded_only_for_worker_mail_cas_26d0() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     const LEGACY_TASK: &str = "cas-retired-peer";
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (recipient, legacy) in [(None,false), (Some("recipient"),false), (Some("worker"),false), (Some("recipient"),true)] {
         let server = MockServer::start().await;
         // Sender labels also use /api/agents once for a nonempty batch.
@@ -973,7 +973,7 @@ async fn worker_directory_is_loaded_only_for_worker_mail_cas_26d0() {
 async fn cas_4ac8_persistent_ack_rate_limit_is_bounded_and_named_in_mailbox_health() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/peer-messages/ack"))
@@ -1062,7 +1062,7 @@ async fn cas_4ac8_retry_after_blocks_later_chunks_ack_and_metadata_requests() {
 async fn train_owner_reaches_worker_host_without_a_local_supervisor_cas_b674() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let server = MockServer::start().await;
     let machine = Machine::new();
     let tasks = crate::store::open_task_store_local(&machine.cas).unwrap();
@@ -1126,7 +1126,7 @@ async fn owner_and_worker_host_send_directly_and_lifecycle_notices_survive_park_
     use wiremock::{Mock, MockServer, ResponseTemplate};
     use crate::mcp::tools::core::task::lifecycle::supervisor_push;
     use rmcp::handler::server::wrapper::Parameters;
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let server = MockServer::start().await;
     let owner_machine = Machine::new();
     let host_machine = Machine::new();
@@ -1255,7 +1255,7 @@ async fn remote_park_admission_binds_identity_evidence_and_g91_cas_b674() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
     use sha2::{Digest, Sha256};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let server = MockServer::start().await;
     let host = Machine::new();
     let owner = Machine::new();
@@ -1523,7 +1523,7 @@ async fn persisted_peer_send_records_its_write_even_when_the_attempt_fails_cas_c
     use crate::mcp::tools::service::mutation_receipt;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     for (status, delivers) in [(503, true), (400, false)] {
         let server = MockServer::start().await;
         Mock::given(method("POST")).and(path("/api/peer-messages"))

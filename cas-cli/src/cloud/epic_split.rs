@@ -39,138 +39,148 @@ use cas_store::{
 };
 
 use crate::cloud::peer_claims::{Acquire, ClaimKind, PeerClaims};
-use crate::cloud::peer_mailbox::{self, ClaimedPeerMessage, escape, unescape};
+use crate::cloud::peer_mailbox::{self, ClaimedPeerMessage};
 use crate::cloud::peers::{PeerDiscovery, discover_peers};
 use crate::types::{Agent, DependencyType, TaskStatus, TaskType};
-
-/// Tag of the machine-readable first line of a split message.
-const SPLIT_TAG: &str = "<cas-epic-split ";
 
 /// How long an unanswered proposal stays open by default.
 pub const DEFAULT_TTL_SECS: i64 = 30 * 60;
 /// Longest accepted proposal lifetime.
 pub const MAX_TTL_SECS: i64 = 24 * 60 * 60;
 
-/// What a split message says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SplitKind {
-    Proposal,
-    Accept,
-    Reject,
-    Cancel,
-    Expired,
-}
+mod wire {
+    //! The first-line payload of an epic split mailbox message.
 
-impl SplitKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            SplitKind::Proposal => "proposal",
-            SplitKind::Accept => "accept",
-            SplitKind::Reject => "reject",
-            SplitKind::Cancel => "cancel",
-            SplitKind::Expired => "expired",
-        }
+    use chrono::{DateTime, Utc};
+
+    use crate::cloud::peer_mailbox::{escape, unescape};
+
+    /// Tag of the machine-readable first line of a split message.
+    const SPLIT_TAG: &str = "<cas-epic-split ";
+
+    /// What a split message says.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum SplitKind {
+        Proposal,
+        Accept,
+        Reject,
+        Cancel,
+        Expired,
     }
 
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "proposal" => Some(SplitKind::Proposal),
-            "accept" => Some(SplitKind::Accept),
-            "reject" => Some(SplitKind::Reject),
-            "cancel" => Some(SplitKind::Cancel),
-            "expired" => Some(SplitKind::Expired),
-            _ => None,
-        }
-    }
-}
-
-/// The machine-readable line of a split message. Shares are named from the
-/// proposer's side, so both databases read the same line the same way.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SplitMessage {
-    pub kind: SplitKind,
-    /// Proposal id.
-    pub id: String,
-    pub epic: String,
-    pub proposer_takes: Vec<String>,
-    pub peer_takes: Vec<String>,
-    /// When an unanswered proposal lapses.
-    pub expires_at: Option<DateTime<Utc>>,
-    /// When the sender wrote it.
-    pub at: DateTime<Utc>,
-    pub reason: Option<String>,
-}
-
-impl SplitMessage {
-    /// The line, without a trailing newline.
-    pub fn render(&self) -> String {
-        let mut line = format!("{SPLIT_TAG}v=\"1\"");
-        let mut attribute = |key: &str, value: &str| {
-            line.push_str(&format!(" {key}=\"{}\"", escape(value)));
-        };
-        attribute("kind", self.kind.as_str());
-        attribute("id", &self.id);
-        attribute("epic", &self.epic);
-        attribute("proposer_takes", &self.proposer_takes.join(","));
-        attribute("peer_takes", &self.peer_takes.join(","));
-        if let Some(expires_at) = self.expires_at {
-            attribute("expires_at", &expires_at.to_rfc3339());
-        }
-        attribute("at", &self.at.to_rfc3339());
-        if let Some(reason) = &self.reason {
-            attribute("reason", reason);
-        }
-        line.push_str("/>");
-        line
-    }
-
-    /// Parse the split line from the first line of `body`, and only there.
-    pub fn parse(body: &str) -> Option<Self> {
-        let line = body.lines().next()?.trim_end();
-        let mut rest = line.strip_prefix(SPLIT_TAG)?.strip_suffix("/>")?;
-        let mut attributes = std::collections::HashMap::new();
-        loop {
-            rest = rest.trim_start();
-            if rest.is_empty() {
-                break;
+    impl SplitKind {
+        fn as_str(self) -> &'static str {
+            match self {
+                SplitKind::Proposal => "proposal",
+                SplitKind::Accept => "accept",
+                SplitKind::Reject => "reject",
+                SplitKind::Cancel => "cancel",
+                SplitKind::Expired => "expired",
             }
-            let (key, after) = rest.split_once("=\"")?;
-            let (value, after) = after.split_once('"')?;
-            attributes.insert(key.to_string(), unescape(value));
-            rest = after;
         }
-        (attributes.get("v")?.as_str() == "1").then_some(())?;
-        let time = |value: Option<&String>| {
-            value
-                .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-                .map(|at| at.with_timezone(&Utc))
-        };
-        let ids = |value: Option<&String>| parse_ids(value.map(String::as_str).unwrap_or(""));
-        let id = attributes.get("id").filter(|id| !id.is_empty())?.clone();
-        Some(Self {
-            kind: SplitKind::parse(attributes.get("kind")?)?,
-            id,
-            epic: attributes.get("epic").cloned().unwrap_or_default(),
-            proposer_takes: ids(attributes.get("proposer_takes")),
-            peer_takes: ids(attributes.get("peer_takes")),
-            expires_at: time(attributes.get("expires_at")),
-            at: time(attributes.get("at"))?,
-            reason: attributes.get("reason").filter(|r| !r.is_empty()).cloned(),
-        })
+
+        fn parse(value: &str) -> Option<Self> {
+            match value {
+                "proposal" => Some(SplitKind::Proposal),
+                "accept" => Some(SplitKind::Accept),
+                "reject" => Some(SplitKind::Reject),
+                "cancel" => Some(SplitKind::Cancel),
+                "expired" => Some(SplitKind::Expired),
+                _ => None,
+            }
+        }
+    }
+
+    /// The machine-readable line of a split message. Shares are named from the
+    /// proposer's side, so both databases read the same line the same way.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct SplitMessage {
+        pub kind: SplitKind,
+        /// Proposal id.
+        pub id: String,
+        pub epic: String,
+        pub proposer_takes: Vec<String>,
+        pub peer_takes: Vec<String>,
+        /// When an unanswered proposal lapses.
+        pub expires_at: Option<DateTime<Utc>>,
+        /// When the sender wrote it.
+        pub at: DateTime<Utc>,
+        pub reason: Option<String>,
+    }
+
+    impl SplitMessage {
+        /// The line, without a trailing newline.
+        pub fn render(&self) -> String {
+            let mut line = format!("{SPLIT_TAG}v=\"1\"");
+            let mut attribute = |key: &str, value: &str| {
+                line.push_str(&format!(" {key}=\"{}\"", escape(value)));
+            };
+            attribute("kind", self.kind.as_str());
+            attribute("id", &self.id);
+            attribute("epic", &self.epic);
+            attribute("proposer_takes", &self.proposer_takes.join(","));
+            attribute("peer_takes", &self.peer_takes.join(","));
+            if let Some(expires_at) = self.expires_at {
+                attribute("expires_at", &expires_at.to_rfc3339());
+            }
+            attribute("at", &self.at.to_rfc3339());
+            if let Some(reason) = &self.reason {
+                attribute("reason", reason);
+            }
+            line.push_str("/>");
+            line
+        }
+
+        /// Parse the split line from the first line of `body`, and only there.
+        pub fn parse(body: &str) -> Option<Self> {
+            let line = body.lines().next()?.trim_end();
+            let mut rest = line.strip_prefix(SPLIT_TAG)?.strip_suffix("/>")?;
+            let mut attributes = std::collections::HashMap::new();
+            loop {
+                rest = rest.trim_start();
+                if rest.is_empty() {
+                    break;
+                }
+                let (key, after) = rest.split_once("=\"")?;
+                let (value, after) = after.split_once('"')?;
+                attributes.insert(key.to_string(), unescape(value));
+                rest = after;
+            }
+            (attributes.get("v")?.as_str() == "1").then_some(())?;
+            let time = |value: Option<&String>| {
+                value
+                    .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+                    .map(|at| at.with_timezone(&Utc))
+            };
+            let ids = |value: Option<&String>| parse_ids(value.map(String::as_str).unwrap_or(""));
+            let id = attributes.get("id").filter(|id| !id.is_empty())?.clone();
+            Some(Self {
+                kind: SplitKind::parse(attributes.get("kind")?)?,
+                id,
+                epic: attributes.get("epic").cloned().unwrap_or_default(),
+                proposer_takes: ids(attributes.get("proposer_takes")),
+                peer_takes: ids(attributes.get("peer_takes")),
+                expires_at: time(attributes.get("expires_at")),
+                at: time(attributes.get("at"))?,
+                reason: attributes.get("reason").filter(|r| !r.is_empty()).cloned(),
+            })
+        }
+    }
+
+    /// Comma- or whitespace-separated task ids, trimmed and deduplicated in order.
+    pub fn parse_ids(value: &str) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for id in value.split(|c: char| c == ',' || c.is_whitespace()) {
+            let id = id.trim();
+            if !id.is_empty() && !ids.iter().any(|seen| seen == id) {
+                ids.push(id.to_string());
+            }
+        }
+        ids
     }
 }
 
-/// Comma- or whitespace-separated task ids, trimmed and deduplicated in order.
-pub fn parse_ids(value: &str) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for id in value.split(|c: char| c == ',' || c.is_whitespace()) {
-        let id = id.trim();
-        if !id.is_empty() && !ids.iter().any(|seen| seen == id) {
-            ids.push(id.to_string());
-        }
-    }
-    ids
-}
+pub use wire::{SplitKind, SplitMessage, parse_ids};
 
 /// A binding split that gives `task_id` to the peer.
 #[derive(Debug, Clone, PartialEq, Eq)]

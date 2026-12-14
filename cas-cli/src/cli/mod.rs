@@ -58,6 +58,8 @@ mod worktree;
 pub mod cloud;
 // cas-f0ea0: pub(crate) so hook tests drive the operator write-roots path.
 pub(crate) mod config;
+// The Clap-backed classifier the PreToolUse hook gives the operator gate.
+pub(crate) mod operator_classifier;
 mod config_tui;
 mod coordination;
 mod device;

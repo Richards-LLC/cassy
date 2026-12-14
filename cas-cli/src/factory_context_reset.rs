@@ -139,16 +139,9 @@ pub fn claude_config_roots() -> Vec<PathBuf> {
     roots
 }
 
-/// Claude Code's project-directory name for a working directory: every
-/// character other than an ASCII letter or digit becomes `-`, so
-/// `petra_stella_tools` is stored as `petra-stella-tools`. The one encoder for
-/// every transcript lookup; a second spelling of this rule resolves no file.
-pub fn claude_project_slug(clone_path: &str) -> String {
-    clone_path
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
+/// The one transcript-folder encoder, kept with the write policy that grants
+/// Claude memory folders by it.
+pub use crate::config::operator_policy::claude_project_slug;
 
 /// Every existing `<config-root>/projects/<slug>` directory for `clone_path`.
 ///

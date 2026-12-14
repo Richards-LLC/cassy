@@ -2180,11 +2180,10 @@ jobs:
   # re-introduces panic=abort, or any release-mode codegen that breaks the
   # tokio::spawn panic catcher.
   #
-  # `--release` and `--profile release-fast` are two independent full LTO
-  # builds. They ran back-to-back inside one job (~30m in series); as two jobs
-  # they run concurrently and each keeps its own warm cargo cache. Between them
-  # they execute exactly the four invocations `make test-release-panic` always
-  # ran, and that Makefile target still runs both for local use.
+  # The release profile uses fat LTO with one codegen unit. The release-fast
+  # profile uses thin LTO with sixteen codegen units. The profiles build in
+  # parallel jobs with separate Cargo caches. `make test-release-panic` runs
+  # both profiles locally.
   #
   # These execute a NAMED SUBSET (panic_regression + search_utf8_regression_test),
   # not the suite. Green here is not suite coverage.
@@ -2198,11 +2197,11 @@ jobs:
       group: heavy-tier-panic-isolation-release-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
-      # Both weekly shutdowns interrupted the fat-LTO compile before Nextest ran.
-      # Bound concurrent compiler work without changing the release profile.
       CARGO_BUILD_JOBS: "1"
+      # Keep sccache alive during long compiles, as in release-prebuild.yml.
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -2214,6 +2213,15 @@ jobs:
 
       - name: Install nextest
         uses: taiki-e/install-action@nextest
+
+      # The local release compile peaked at 21.61 GiB RSS (cas-bb28).
+      - name: Add swap for the cas compile
+        run: |
+          sudo fallocate -l 16G /swapfile-cas
+          sudo chmod 600 /swapfile-cas
+          sudo mkswap /swapfile-cas
+          sudo swapon --priority -2 /swapfile-cas
+          free -m
 
       - name: Panic-isolation tests (--release)
         env:
@@ -2242,6 +2250,10 @@ jobs:
       group: heavy-tier-panic-isolation-release-fast-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: "1"
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -2253,6 +2265,14 @@ jobs:
 
       - name: Install nextest
         uses: taiki-e/install-action@nextest
+
+      - name: Add swap for the cas compile
+        run: |
+          sudo fallocate -l 16G /swapfile-cas
+          sudo chmod 600 /swapfile-cas
+          sudo mkswap /swapfile-cas
+          sudo swapon --priority -2 /swapfile-cas
+          free -m
 
       - name: Panic-isolation tests (--profile release-fast)
         env:

@@ -60,19 +60,32 @@ class PolicyTests(unittest.TestCase):
 
     def test_weekly_panic_bounds_compile_without_changing_profile_or_selection(self):
         jobs = self.ci()['jobs']
-        release = jobs['panic-isolation-release']
-        self.assertEqual(release['env']['CARGO_BUILD_JOBS'], '1')
-        self.assertEqual(release['timeout-minutes'], 120)
-        for job_id, target in [('panic-isolation-release', 'test-release-panic-release'),
-                               ('panic-isolation-release-fast', 'test-release-panic-release-fast')]:
-            job = jobs[job_id]
-            commands = [s['run'] for s in job['steps'] if s.get('name', '').startswith('Panic-isolation tests')]
-            self.assertEqual(commands, [f'make -C cas-cli {target}'])
-            self.assertNotIn('continue-on-error', job)
-            for event in ('schedule', 'workflow_dispatch', 'push'):
-                self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
-                                                        'github.ref': 'refs/heads/factory/probe',
-                                                        'inputs.full-set': False}), event != 'push')
+        for profile, timeout in [('release', 180), ('release-fast', 120)]:
+            with self.subTest(profile=profile):
+                job = jobs[f'panic-isolation-{profile}']
+                self.assertEqual(job['runs-on'], 'ubuntu-latest')
+                self.assertEqual(job['env']['CARGO_BUILD_JOBS'], '1')
+                self.assertEqual(job['env']['SCCACHE_IDLE_TIMEOUT'], '0')
+                self.assertEqual(job['timeout-minutes'], timeout)
+                steps = job['steps']
+                swap, = [i for i, step in enumerate(steps) if step.get('name') == 'Add swap for the cas compile']
+                panic, = [i for i, step in enumerate(steps) if step.get('name', '').startswith('Panic-isolation tests')]
+                self.assertLess(swap, panic)
+                self.assertNotIn('if', steps[swap])
+                self.assertEqual([shlex.split(line) for line in steps[swap]['run'].splitlines()], [
+                    ['sudo', 'fallocate', '-l', '16G', '/swapfile-cas'],
+                    ['sudo', 'chmod', '600', '/swapfile-cas'],
+                    ['sudo', 'mkswap', '/swapfile-cas'],
+                    ['sudo', 'swapon', '--priority', '-2', '/swapfile-cas'],
+                    ['free', '-m'],
+                ])
+                self.assertEqual(shlex.split(steps[panic]['run']),
+                                 ['make', '-C', 'cas-cli', f'test-release-panic-{profile}'])
+                self.assertNotIn('continue-on-error', job)
+                for event in ('schedule', 'workflow_dispatch', 'push'):
+                    self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
+                                                            'github.ref': 'refs/heads/factory/probe',
+                                                            'inputs.full-set': False}), event != 'push')
         dry_run = subprocess.run(['make', '-n', '-C', str(policy.ROOT / 'cas-cli'),
                                   'test-release-panic-release'], capture_output=True, text=True)
         self.assertEqual(dry_run.returncode, 0, dry_run.stderr)

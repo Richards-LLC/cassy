@@ -13,7 +13,7 @@ mod builtin_catalog;
 // pin: Registration completeness includes checked-in source entries, so omitted skills cannot pass by reading only the installed catalog.
 fn load(rel: &str) -> &'static str {
     match rel {
-        "cas-cli/src/builtins.rs" => include_str!("../src/builtins.rs"),
+        "crates/cas-runtime/src/builtins.rs" => include_str!("../../crates/cas-runtime/src/builtins.rs"),
         _ => builtin_catalog::find_source_path(rel),
     }
 }
@@ -38,13 +38,13 @@ fn codex_builtin_skill_exists_and_is_managed_by_cas() {
 
 #[test]
 fn skill_is_registered_in_builtins_rs_for_both_harnesses() {
-    let builtins = load("cas-cli/src/builtins.rs");
+    let builtins = load("crates/cas-runtime/src/builtins.rs");
 
     // Claude variant must be wired into BUILTIN_SKILLS via include_str!.
     assert!(
         builtins.contains("builtins/skills/verify-before-claim/SKILL.md"),
-        "cas-cli/src/builtins.rs must include verify-before-claim in BUILTIN_SKILLS \
-         (an `include_str!(\"builtins/skills/verify-before-claim/SKILL.md\")` entry)"
+        "crates/cas-runtime/src/builtins.rs must include verify-before-claim in BUILTIN_SKILLS \
+         (an `include_str!` entry for cas-cli/src/builtins/skills/verify-before-claim/SKILL.md)"
     );
 
     // Codex and Grok embed the same prefix-neutral file (audit D1).
@@ -60,7 +60,7 @@ fn skill_is_registered_in_builtins_rs_for_both_harnesses() {
     // `skills/verify-before-claim/SKILL.md` form.
     assert!(
         builtins.contains("skills/verify-before-claim/SKILL.md"),
-        "cas-cli/src/builtins.rs must declare the destination path \
+        "crates/cas-runtime/src/builtins.rs must declare the destination path \
          `skills/verify-before-claim/SKILL.md`"
     );
 }

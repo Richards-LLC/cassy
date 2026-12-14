@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No-build size and description limits for the shipped builtin skills.
 
-The embedded catalogs in cas-cli/src/builtins.rs are `include_str!` copies of
+The embedded catalogs in crates/cas-runtime/src/builtins.rs are `include_str!` copies of
 source files, so these limits are checked on the exact bytes Cassy ships
 without compiling. Each limit mirrors a Rust test that otherwise fails only
 in the full suite at the release cut (cas-fa22: the violet SKILL.md grew past
@@ -11,11 +11,11 @@ table in step with them:
 - skill descriptions: present, at most 1,024 chars (harness limit) and at
   most 250 chars (house budget); cas-cli/tests/builtin_skill_description_test.rs
 - skills/violet/SKILL.md: at most 12 KiB and 80 lines in every catalog;
-  cas-cli/src/builtins.rs test_builtin_violet_skill_body_under_12kb
+  crates/cas-runtime/src/builtins.rs test_builtin_violet_skill_body_under_12kb
 - skills/cas-cli-craft/SKILL.md: at most 80 lines (claude);
-  cas-cli/src/builtins.rs cas-cli-craft catalog test
+  crates/cas-runtime/src/builtins.rs cas-cli-craft catalog test
 - skills/cas-qa-craft/SKILL.md: at most 119 lines in every catalog;
-  cas-cli/src/builtins.rs test_builtin_skills_contains_cas_qa_craft
+  crates/cas-runtime/src/builtins.rs test_builtin_skills_contains_cas_qa_craft
 - root AGENTS.md and CLAUDE.md: under 10,000 chars (Grok's cap);
   cas-cli/tests/builtin_flavor_drift_test.rs
 
@@ -44,6 +44,8 @@ BODY_LIMITS = {
     "skills/cas-qa-craft/SKILL.md": (("claude", "codex", "grok"), None, 119),
 }
 ROOT_DOC_MAX_CHARS = 10_000
+# The runtime crate owns the catalog; checkouts from before the split keep it in cas-cli.
+CATALOG_SOURCES = ("crates/cas-runtime/src/builtins.rs", "cas-cli/src/builtins.rs")
 ENTRY = re.compile(
     r'BuiltinFile\s*\{\s*path:\s*"([^"]+)"\s*,\s*content:\s*include_str!\(\s*"([^"]+)"\s*\)\s*,?\s*\}',
     re.S,
@@ -54,7 +56,7 @@ def catalog(source: str, name: str) -> list[tuple[str, str]]:
     """(catalog path, include_str! path) pairs of one `&[BuiltinFile]` const."""
     start = re.search(rf"pub const {name}: &\[BuiltinFile\] = &\[", source)
     if not start:
-        raise ValueError(f"cas-cli/src/builtins.rs has no {name} catalog")
+        raise ValueError(f"builtins.rs has no {name} catalog")
     depth, index = 1, start.end()
     while depth and index < len(source):
         depth += {"[": 1, "]": -1}.get(source[index], 0)
@@ -88,12 +90,19 @@ def is_skill_body(path: str) -> bool:
     return path.startswith("skills/") and (relative.endswith("/SKILL.md") or "/" not in relative)
 
 
+def catalog_path(repo: Path) -> Path:
+    """The first catalog source present, else the runtime crate's (for the error)."""
+    paths = [repo / relative for relative in CATALOG_SOURCES]
+    return next((path for path in paths if path.is_file()), paths[0])
+
+
 def check(repo: Path) -> list[str]:
-    source = (repo / "cas-cli/src/builtins.rs").read_text()
+    source_path = catalog_path(repo)
+    source = source_path.read_text()
     findings = []
     for flavor, name in CATALOGS.items():
         for path, include in catalog(source, name):
-            content = (repo / "cas-cli/src" / include).read_text()
+            content = (source_path.parent / include).read_text()
             where = f"{flavor}/{path} ({include})"
             if is_skill_body(path):
                 value = description(content)

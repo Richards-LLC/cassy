@@ -75,7 +75,7 @@ pub use render::{LayoutDirection, Renderer};
 pub use spec::{Effort, WorkerSpec};
 
 #[cfg(test)]
-#[path = "../../../cas-cli/src/test_env_guard.rs"]
+#[path = "../../cas-runtime/src/test_env_guard.rs"]
 mod test_env_guard;
 
 #[cfg(unix)]

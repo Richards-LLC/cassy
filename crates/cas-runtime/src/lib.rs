@@ -1,0 +1,36 @@
+//! Cassy runtime foundation: configuration, built-in catalogs, bounded
+//! processes, git and GitHub primitives, logging, tracing and telemetry.
+//!
+//! `cas` re-exports every module at its old path, so `crate::config` and
+//! friends resolve unchanged there.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
+pub use cas_types as types;
+
+pub mod bounded_process;
+pub mod builtins;
+pub mod config;
+pub mod error;
+pub mod footprint_budget;
+pub mod fs_stamp;
+pub mod gh_budget;
+pub mod gh_graphql;
+pub mod git_evidence;
+pub mod git_log;
+pub mod git_memo;
+pub mod github_repo;
+pub mod harness_policy;
+pub mod internal_llm;
+pub mod light_lane;
+pub mod logging;
+pub mod otel;
+pub mod server_signals;
+pub mod skill_validation;
+pub mod telemetry;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_env_guard;
+pub mod test_paths;
+pub mod timings;
+pub mod tracing;

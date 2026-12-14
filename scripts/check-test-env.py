@@ -18,7 +18,10 @@ import tomllib
 from rust_test_source import pairs, tokens
 
 BASELINE = 'scripts/test-env-baseline.json'
-CANONICAL = 'cas-cli/src/test_env_guard.rs'
+CANONICAL = 'crates/cas-runtime/src/test_env_guard.rs'
+# Reviewed file moves: historical baseline ids under an old path count as the
+# same finding under its new path, so a pure move is not baseline growth.
+MOVED_PATHS = {'cas-cli/src/test_env_guard.rs': CANONICAL}
 MUTATORS = {'set_var', 'remove_var', 'set_current_dir'}
 CONSTRUCTORS = {'new', 'temp_home', 'with_vars', 'with_optional_vars'}
 
@@ -526,6 +529,11 @@ def read_baseline(data):
     return result
 
 
+def moved_ident(ident):
+    path, sep, rest = ident.partition('::')
+    return MOVED_PATHS.get(path, path) + sep + rest
+
+
 def ratchet(findings, baseline, audited_paths=None):
     allowed = read_baseline(baseline)
     if audited_paths is not None:
@@ -586,7 +594,8 @@ def main():
             git(root, 'rev-parse', '--verify', ref + '^{commit}')
             probe = subprocess.run(['git', 'cat-file', '-e', f'{ref}:{BASELINE}'], cwd=root, capture_output=True)
             if probe.returncode == 0:
-                old = read_baseline(json.loads(git(root, 'show', f'{ref}:{BASELINE}')))
+                old = {moved_ident(ident): section for ident, section in
+                       read_baseline(json.loads(git(root, 'show', f'{ref}:{BASELINE}'))).items()}
                 for ident in sorted(current.keys() - old.keys()):
                     errors.append(f'baseline growth since {ref}: {ident}')
                 for ident in current.keys() & old.keys():

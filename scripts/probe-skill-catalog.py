@@ -41,7 +41,7 @@ def role_skills(audience):
 
 def public_builtin_inventory(harness):
     """Read only the repository's embedded, public builtin inventory."""
-    source = REPO / "cas-cli/src"
+    source = REPO / "crates/cas-runtime/src"
     text = (source / "builtins.rs").read_text()
     constant = {"claude": "BUILTIN_SKILLS", "codex": "CODEX_BUILTIN_SKILLS", "grok": "GROK_BUILTIN_SKILLS"}[harness]
     start = text.index(f"pub const {constant}:")

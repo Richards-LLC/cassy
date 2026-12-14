@@ -18,34 +18,6 @@ pub use crate::config::meta::values::AutoDelete;
 const LEDGER: &str = "secret-auto-delete.json";
 const RECEIPTS: &str = "secret-receipts.jsonl";
 
-impl AutoDelete {
-    /// The project's `secrets.auto_delete`, else keep.
-    pub fn project_default(cas_dir: &Path) -> Self {
-        crate::config::Config::load(cas_dir)
-            .ok()
-            .and_then(|config| config.secrets)
-            .and_then(|secrets| secrets.auto_delete)
-            .and_then(|value| Self::parse(&value))
-            .unwrap_or(Self::Keep)
-    }
-
-    /// How the supervisor's reply states it.
-    pub fn sentence(self) -> Option<String> {
-        match self {
-            Self::Keep => None,
-            Self::AfterUse => Some(
-                "It is deleted once you confirm you have used it: reply to this message \
-                 (in_reply_to=its notification id) when you are done with it."
-                    .into(),
-            ),
-            Self::After { .. } => Some(format!(
-                "It is deleted {} after saving; read it before then.",
-                self.label().unwrap_or_default()
-            )),
-        }
-    }
-}
-
 /// One saved secret waiting for its trigger. No value, no digest.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {

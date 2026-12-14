@@ -17,8 +17,6 @@ stems = [
     "async_runtime",
     "backlog_hygiene",
     "backlog_hygiene_tests",
-    "bounded_process",
-    "builtins",
     "capability",
     "ci_waste",
     "claude_credentials",
@@ -34,7 +32,6 @@ stems = [
     "efficiency_facts",
     "epic_design_review",
     "epic_eta",
-    "error",
     "factory_auth_health",
     "factory_autostaff",
     "factory_autostaff_tests",
@@ -66,35 +63,22 @@ stems = [
     "fast_lane_tests",
     "fast_lane_walk",
     "finding_triage",
-    "footprint_budget",
     "footprint_watchdog",
     "footprint_watchdog_tests",
     "fs_space",
-    "fs_stamp",
-    "gh_budget",
-    "gh_budget_tests",
-    "gh_graphql",
     "gh_shim",
     "gh_shim_tests",
-    "git_log",
-    "git_memo",
     "github_issue_attach",
-    "github_repo",
-    "harness_policy",
     "instruction_parity_tests",
-    "internal_llm",
     "issue_intake",
     "issue_reconcile",
     "lib",
-    "light_lane",
-    "logging",
     "main",
     "maintenance_jobs",
     "memory_recall",
     "memory_secrets",
     "model_eval",
     "opencode_preflight",
-    "otel",
     "peer_ask_gate",
     "pending_delivery",
     "phase_outcome",
@@ -128,8 +112,6 @@ stems = [
     "review_body",
     "rule_refs",
     "sentry",
-    "server_signals",
-    "skill_validation",
     "state_snapshot",
     "supervisor_auto_clear",
     "supervisor_branch_recovery",
@@ -141,9 +123,6 @@ stems = [
     "task_ownership",
     "task_simulators",
     "temp_hygiene",
-    "test_env_guard",
-    "test_paths",
-    "timings",
     "tools_manifest",
     "worker_lifecycle",
     "worker_sandbox_profile",
@@ -197,7 +176,6 @@ version-packages = ["cas", "cas-types"]
 "crates/cas-tui-test/src/artifact/store.rs" = { max_occurrences = 1 }
 
 [rust-source.legacy-line-ceilings]
-"cas-cli/src/builtins.rs" = 9644
 "cas-cli/src/cli/cloud.rs" = 11400
 "cas-cli/src/cli/doctor.rs" = 12633
 "cas-cli/src/cli/factory/mod.rs" = 3721
@@ -211,7 +189,6 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/cloud/config.rs" = 4313
 "cas-cli/src/cloud/syncer/pull.rs" = 5926
 "cas-cli/src/cloud/syncer/tests.rs" = 6837
-"cas-cli/src/config/settings.rs" = 3155
 "cas-cli/src/coordination/external_work.rs" = 3564
 "cas-cli/src/factory_preflight.rs" = 3128
 "cas-cli/src/factory_target_cache.rs" = 3536
@@ -258,6 +235,8 @@ version-packages = ["cas", "cas-types"]
 "crates/cas-mcp-proxy/src/lib.rs" = 4946
 "crates/cas-mux/src/mux_tests/tests.rs" = 4351
 "crates/cas-pty/src/pty.rs" = 8026
+"crates/cas-runtime/src/builtins.rs" = 9429
+"crates/cas-runtime/src/config/settings.rs" = 3126
 "crates/cas-store/src/history_store.rs" = 5786
 "crates/cas-store/src/knowledge_store.rs" = 3324
 "crates/cas-store/src/prompt_queue_store.rs" = 23698

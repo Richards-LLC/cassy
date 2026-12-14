@@ -22,7 +22,6 @@ fn load(relative: &str) -> &'static str {
         "cas-cli/src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs" => {
             include_str!("../src/hooks/handlers/handlers_middle/session_stop/stop_flow.rs")
         }
-        "cas-cli/src/builtins.rs" => include_str!("../src/builtins.rs"),
         _ => builtin_catalog::find_source_path(relative),
     }
 }

@@ -1148,7 +1148,7 @@ mod tests {
             Some(OsString::from("xterm-256color")),
         );
         assert!(command.get_envs().all(|(key, _)| key != OsStr::new("TERM")));
-        let mut env = crate::test_support::TestEnvGuard::new();
+        let mut env = crate::test_env_guard::TestEnvGuard::new();
         env.set("TAILSCALE_SOCKET", "/operator/selected.socket");
         let command = tailscale_command(OsStr::new("tailscale"));
         assert_eq!(command.get_args().collect::<Vec<_>>(),

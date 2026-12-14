@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn commander_launch_links_the_launched_account_before_start() {
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         let h = home.as_path();
         let client = h.join("claude");
@@ -895,7 +895,7 @@ mod tests {
     #[test]
     fn missing_implicit_main_is_actionable_but_explicit_names_still_refuse() {
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         let bin = home.join(".local/bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -1126,7 +1126,7 @@ mod tests {
     #[test]
     fn a_provider_only_on_the_login_shell_path_resolves_from_one_probe() {
         use std::os::unix::fs::PermissionsExt;
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         let home = env.home().to_path_buf();
         env.remove("CAS_TEST_HUB_PATH");
         let custom = home.join("custom-bin");

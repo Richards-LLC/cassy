@@ -574,7 +574,7 @@ mod tests {
 
     #[test]
     fn launch_rejects_a_target_git_cannot_read() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let (_temp, main, _linked) = fixture();
         fs::create_dir(main.join(".cas")).unwrap();
         fs::write(
@@ -721,7 +721,7 @@ mod tests {
 
     #[test]
     fn unreadable_host_config_disables_browse_without_an_error() {
-        crate::test_support::TestEnvGuard::run_with_temp_home(|home| {
+        crate::test_env_guard::TestEnvGuard::run_with_temp_home(|home| {
             let host = home.join(".cas");
             fs::create_dir_all(&host).unwrap();
             fs::write(host.join("config.toml"), "[hub\ninvalid toml").unwrap();

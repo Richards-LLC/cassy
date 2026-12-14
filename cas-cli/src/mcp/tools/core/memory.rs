@@ -3,6 +3,7 @@ use crate::mcp::tools::core::imports::*;
 use crate::mcp::tools::types::{
     BlockReason, DimensionBreakdown, MemoryMergeReceipt, MemoryRememberResponse, RecommendedAction,
 };
+use crate::memory_recall::MemoryRecall;
 
 use cas_core::memory::handoff;
 use cas_core::memory::{
@@ -168,21 +169,6 @@ pub(crate) fn build_remember_result(
     result
 }
 
-/// Outcome of [`CasCore::run_overlap_check`] translated into the three
-/// actions cas_remember needs to take. `None` means "no candidates /
-/// nothing to do", equivalent to `LowOverlap`.
-enum OverlapOutcome {
-    Block {
-        best: OverlapMatch,
-        all_high_scoring: Vec<OverlapMatch>,
-        recommendation: OverlapRecommendation,
-    },
-    CrossRef {
-        links: Vec<OverlapMatch>,
-        refresh: bool,
-    },
-}
-
 /// Minimal frontmatter view used by the overlap check — mirrors the 4
 /// fields that influence scoring (module, track, root_cause) plus the
 /// legacy `name`/`description` if the caller embedded them.
@@ -343,76 +329,38 @@ impl CasCore {
         })
     }
 
-    /// Run the pre-insert overlap check for a new memory. Returns
-    /// `Some(OverlapOutcome)` when the decision requires action, or `None`
-    /// when no candidates were found / the decision was LowOverlap.
-    ///
-    /// Errors are reported through `Result` but callers treat them as
-    /// best-effort — overlap detection must never fail a legitimate write.
+    /// Score only recallable memories in the requested scope. On failure, the
+    /// caller can still save the memory.
     fn run_overlap_check(
         &self,
         store: &dyn Store,
-        scope: Scope,
+        eligible: impl Fn(&Entry) -> bool,
         content: &str,
         title: Option<&str>,
         tags: &[String],
-    ) -> Result<Option<OverlapOutcome>, String> {
+    ) -> Result<OverlapDecision, String> {
         let (new_facets, _fm) = build_new_facets(content, title, tags);
 
-        // Fetch candidates via BM25 over the project's current memory set.
-        // The same-module preference from R13 is applied at scoring time
-        // via `build_candidate_facets` / `score_candidate` (mismatched
-        // modules incur a -1 penalty that pushes them down). The MCP
-        // server's cached search index only implements `search_for_dedup`
-        // today; when a cas-cli-backed SearchIndex with
-        // `search_candidates_by_module` is plumbed through, the hard
-        // module filter can live here instead.
+        // BM25 narrows the candidate set. Overlap scoring penalizes module mismatches.
         use cas_core::SearchIndexTrait;
         let search = self
             .open_search_index()
             .map_err(|e| format!("open_search_index: {e:?}"))?;
         let query = build_overlap_query(&new_facets);
         let mut scoped_entries = store.list().map_err(|e| format!("store.list: {e}"))?;
-        scoped_entries.retain(|entry| entry.scope == scope);
+        // The search collector applies this candidate list before its result limit.
+        scoped_entries.retain(eligible);
         let hits = search
             .search_for_dedup(&query, 5, &scoped_entries)
             .map_err(|e| format!("search_for_dedup: {e}"))?;
-        let candidates: Vec<Entry> = hits
-            .into_iter()
-            .filter_map(|h| store.get(&h.id).ok())
-            .filter(|entry| entry.scope == scope)
+        let cand_facets: Vec<CandidateFacets> = hits
+            .iter()
+            .filter_map(|hit| scoped_entries.iter().find(|entry| entry.id == hit.id))
+            .map(build_candidate_facets)
             .collect();
 
-        if candidates.is_empty() {
-            return Ok(None);
-        }
-
-        let cand_facets: Vec<CandidateFacets> =
-            candidates.iter().map(build_candidate_facets).collect();
-
-        // Interactive mode flag: MCP callers are agents (non-interactive)
-        // unless a future request opts in. Headless default per R7.
-        let interactive = false;
-
-        match check_overlap(&new_facets, &cand_facets, interactive) {
-            OverlapDecision::LowOverlap => Ok(None),
-            OverlapDecision::ModerateOverlap {
-                links,
-                refresh_recommended,
-            } => Ok(Some(OverlapOutcome::CrossRef {
-                links,
-                refresh: refresh_recommended,
-            })),
-            OverlapDecision::HighOverlap {
-                best,
-                all_high_scoring,
-                recommendation,
-            } => Ok(Some(OverlapOutcome::Block {
-                best,
-                all_high_scoring,
-                recommendation,
-            })),
-        }
+        // MCP callers use the non-interactive overlap policy.
+        Ok(check_overlap(&new_facets, &cand_facets, false))
     }
 
     /// Create a new Cassy service with daemon support
@@ -613,25 +561,41 @@ impl CasCore {
         let bypass = req.bypass_overlap.unwrap_or(false) || handoff_role.is_some();
         let mut refresh_recommended = false;
         let mut linked_slugs: Vec<String> = Vec::new();
-        if !bypass {
+        'overlap: {
+            if bypass {
+                break 'overlap;
+            }
+            let recall = match MemoryRecall::open(&self.cas_root, None) {
+                Ok(recall) => recall,
+                Err(e) => {
+                    tracing::warn!("could not resolve overlap visibility: {e}; proceeding with insert");
+                    break 'overlap;
+                }
+            };
+            let eligible = |entry: &Entry| {
+                entry.scope == scope && !entry.archived && recall.legacy_eligible(entry)
+            };
             match self.run_overlap_check(
                 store.as_ref(),
-                scope,
+                &eligible,
                 &req.content,
                 req.title.as_deref(),
                 &tags,
             ) {
-                Ok(Some(OverlapOutcome::Block {
+                Ok(OverlapDecision::HighOverlap {
                     best,
                     all_high_scoring,
                     recommendation,
-                })) => {
+                }) => {
                     if req.mode.as_deref() == Some("autofix") {
                         let mut existing = store.get(&best.slug).map_err(|e| McpError {
                             code: ErrorCode::INTERNAL_ERROR,
                             message: Cow::from(format!("Failed to load overlap target: {e}")),
                             data: None,
                         })?;
+                        if !eligible(&existing) {
+                            break 'overlap;
+                        }
                         let actual_updated_at =
                             store.recent_timestamp(&existing).map_err(|e| McpError {
                                 code: ErrorCode::INTERNAL_ERROR,
@@ -778,25 +742,29 @@ impl CasCore {
                     );
                     return Ok(build_remember_result(&response, msg, true));
                 }
-                Ok(Some(OverlapOutcome::CrossRef { links, refresh })) => {
-                    refresh_recommended = refresh;
-                    for link in &links {
-                        if !link.cap_reached {
-                            tags.push(format!("related:{}", link.slug));
-                            linked_slugs.push(link.slug.clone());
-                            // Bidirectional: append related:<new-id> to the
-                            // existing entry's tags.
-                            if let Ok(mut other) = store.get(&link.slug) {
-                                let marker = format!("related:{id}");
-                                if !other.tags.contains(&marker) {
-                                    other.tags.push(marker);
-                                    let _ = store.update(&other);
-                                }
-                            }
+                Ok(OverlapDecision::ModerateOverlap { links, .. }) => {
+                    for link in links {
+                        let Ok(mut other) = store.get(&link.slug) else {
+                            continue;
+                        };
+                        if !eligible(&other) {
+                            continue;
+                        }
+                        if link.cap_reached {
+                            refresh_recommended = true;
+                            continue;
+                        }
+                        tags.push(format!("related:{}", link.slug));
+                        linked_slugs.push(link.slug.clone());
+                        // Add the reverse link to the existing memory.
+                        let marker = format!("related:{id}");
+                        if !other.tags.contains(&marker) {
+                            other.tags.push(marker);
+                            let _ = store.update(&other);
                         }
                     }
                 }
-                Ok(None) => {}
+                Ok(OverlapDecision::LowOverlap) => {}
                 Err(e) => {
                     // Overlap detection is best-effort — never fail the write
                     // because the search index hiccuped. Log and proceed.

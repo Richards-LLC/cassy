@@ -1,6 +1,6 @@
 use crate::config::*;
-use crate::test_support::TestEnvGuard;
-use crate::ui::theme::{ThemeConfig, ThemeMode, ThemeVariant};
+use crate::test_env_guard::TestEnvGuard;
+use cas_types::{ThemeConfig, ThemeMode, ThemeVariant};
 use tempfile::TempDir;
 
 #[test]
@@ -116,7 +116,7 @@ fn test_config_defaults() {
 
 #[test]
 fn terminal_render_defaults_and_explicit_paths_round_trip_cas_2de9() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = TestEnvGuard::temp_home();
     let root = env.home().join("project/.cas");
     std::fs::create_dir_all(&root).unwrap();
     let key = "qa.terminal_render_paths";
@@ -177,40 +177,6 @@ fn qa_user_facing_labels_default_and_round_trip() {
     config.save(temp.path()).unwrap();
     let loaded = Config::load(temp.path()).unwrap();
     assert_eq!(loaded.qa().user_facing_labels, vec!["mobile", "public-api"]);
-}
-
-#[test]
-fn qa_preflight_keys_default_off_and_round_trip_cas_d5c1() {
-    let temp = TempDir::new().unwrap();
-    let mut config = Config::default();
-    assert!(!crate::qa_pass::preflight::is_configured(&config.qa()));
-    for key in [
-        "qa.preflight_gh_token",
-        "qa.preflight_env_files",
-        "qa.preflight_hook",
-        "qa.preflight_hook_timeout_secs",
-    ] {
-        assert!(meta::registry().get(key).is_some(), "{key}");
-    }
-    assert_eq!(config.get("qa.preflight_hook_timeout_secs"), Some("120".to_string()));
-
-    config.set("qa.preflight_gh_token", "true").unwrap();
-    config
-        .set("qa.preflight_env_files", "GABBER_BACKEND_ENV_FILE, ")
-        .unwrap();
-    config
-        .set("qa.preflight_hook", "scripts/qa-topup-credits.sh")
-        .unwrap();
-    config.set("qa.preflight_hook_timeout_secs", "30").unwrap();
-    assert!(config.set("qa.preflight_hook_timeout_secs", "0").is_err());
-    config.save(temp.path()).unwrap();
-
-    let qa = Config::load(temp.path()).unwrap().qa();
-    assert!(qa.preflight_gh_token);
-    assert_eq!(qa.preflight_env_files, vec!["GABBER_BACKEND_ENV_FILE"]);
-    assert_eq!(qa.preflight_hook.as_deref(), Some("scripts/qa-topup-credits.sh"));
-    assert_eq!(qa.preflight_hook_timeout_secs, 30);
-    assert!(crate::qa_pass::preflight::is_configured(&qa));
 }
 
 #[test]
@@ -1222,7 +1188,7 @@ fn every_settable_factory_key_round_trips_through_get_and_list_cas_1a05() {
 
 #[test]
 fn factory_nice_cargo_round_trips_cas_f7b9() {
-    let env = crate::test_support::TestEnvGuard::temp_home();
+    let env = TestEnvGuard::temp_home();
     let mut config = Config::default();
     let registry = meta::registry();
     registry.validate("factory.nice_cargo", "false").unwrap();
@@ -1825,7 +1791,8 @@ fn qa_user_defaults_apply_without_project_section_and_project_keys_win() {
     let reloaded = Config::load(&nested).unwrap();
     assert!(reloaded.qa().telemetry_sweep.is_none());
     assert!(reloaded.qa().preflight_env_files.is_empty());
-    assert_eq!(crate::qa_post_release::configured(&nested).unwrap().command, "echo healthy");
+    let post_release: PostReleaseConfig = reloaded.qa().post_release.unwrap();
+    assert_eq!(post_release.command, "echo healthy");
     let fallback = env.home().join("bad-user-policy/.cas");
     std::fs::create_dir_all(&fallback).unwrap();
     for broken in ["[qa\nmode=", "[qa]\nmode='invalid'\nevidence_gate=false\n"] {

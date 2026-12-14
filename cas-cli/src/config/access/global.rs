@@ -85,7 +85,7 @@ pub fn prompt_telemetry_consent() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn telemetry_mutation_preserves_malformed_global_config() {

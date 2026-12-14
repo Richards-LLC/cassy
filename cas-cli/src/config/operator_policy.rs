@@ -1548,7 +1548,7 @@ mod tests {
         assert!(worker_cgroup_refusal("0::/user.slice/tab(2).scope/cas-worker-cassy-a-b").is_some());
         assert!(worker_cgroup_refusal("0::/user.slice/cas-server-cassy-daemon").is_some());
 
-        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
         env.set("CLAUDECODE", "1");
         let home = env.home().to_path_buf();
         let cas_root = home.join("projects/a/.cas");
@@ -1592,18 +1592,22 @@ mod tests {
     /// closed tasks and empty reasons, and revoke removes it with a note.
     #[test]
     fn cas_ab04_record_and_revoke_grant_record_source_and_task_notes() {
+        use cas_store::{SqliteTaskStore, TaskStore};
+
         let project = tempfile::tempdir().unwrap();
-        let cas_root = crate::store::init_cas_dir(project.path()).unwrap();
+        let cas_root = project.path().join(".cas");
+        std::fs::create_dir(&cas_root).unwrap();
         let granted = project.path().canonicalize().unwrap().join("requests");
         std::fs::create_dir_all(&granted).unwrap();
-        let tasks = crate::store::open_task_store_local(&cas_root).unwrap();
+        let tasks = SqliteTaskStore::open(&cas_root).unwrap();
+        tasks.init().unwrap();
         let mut task = cas_types::Task::new("cas-g1".into(), "ingest".into());
         task.status = cas_types::TaskStatus::InProgress;
         tasks.add(&task).unwrap();
         let device = GrantSource::CommanderDevice { device_id: "dev-phone-1".into() };
 
         let grant = record_operator_grant(
-            &cas_root, tasks.as_ref(), "cas-g1", &granted.display().to_string(), "create+edit", "INGEST files", &device,
+            &cas_root, &tasks, "cas-g1", &granted.display().to_string(), "create+edit", "INGEST files", &device,
         )
         .unwrap();
         assert_eq!(grant.granted_by.as_deref(), Some("commander-device:dev-phone-1"));
@@ -1613,17 +1617,17 @@ mod tests {
         let notes = tasks.get("cas-g1").unwrap().notes;
         assert!(notes.contains("operator write grant") && notes.contains("dev-phone-1"), "{notes}");
 
-        assert!(record_operator_grant(&cas_root, tasks.as_ref(), "cas-g1", &granted.display().to_string(), "", " ", &device).is_err(), "a reason is required");
-        assert!(record_operator_grant(&cas_root, tasks.as_ref(), "cas-missing", &granted.display().to_string(), "", "r", &device).is_err());
+        assert!(record_operator_grant(&cas_root, &tasks, "cas-g1", &granted.display().to_string(), "", " ", &device).is_err(), "a reason is required");
+        assert!(record_operator_grant(&cas_root, &tasks, "cas-missing", &granted.display().to_string(), "", "r", &device).is_err());
 
-        assert_eq!(revoke_operator_grants(&cas_root, tasks.as_ref(), "cas-g1", None, &device).unwrap(), 1);
+        assert_eq!(revoke_operator_grants(&cas_root, &tasks, "cas-g1", None, &device).unwrap(), 1);
         assert!(load_operator_policy(&cas_root).unwrap().grants.is_empty());
         assert!(tasks.get("cas-g1").unwrap().notes.contains("revoked"));
 
         task.status = cas_types::TaskStatus::Closed;
         tasks.update(&task).unwrap();
         assert!(
-            record_operator_grant(&cas_root, tasks.as_ref(), "cas-g1", &granted.display().to_string(), "", "r", &device).is_err(),
+            record_operator_grant(&cas_root, &tasks, "cas-g1", &granted.display().to_string(), "", "r", &device).is_err(),
             "a closed task cannot be granted"
         );
     }

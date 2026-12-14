@@ -3,6 +3,8 @@
 pub mod meta;
 mod accounts;
 pub use accounts::{AccountSelection, AccountsConfig};
+mod fast_lane;
+pub use fast_lane::FastLaneConfig;
 
 pub use meta::{ConfigMeta, ConfigRegistry, ConfigType, Constraint, registry};
 
@@ -19,7 +21,7 @@ mod runtime;
 mod settings;
 mod qa_capture;
 pub use qa_capture::QaCaptureConfig;
-mod qa_registry;
+pub(crate) mod qa_registry;
 pub use qa_registry::{QaRegistryConfig, RegistryEnforcement};
 mod upkeep;
 pub use upkeep::{ProjectOverviewConfig, UpkeepConfig, UpkeepStage};
@@ -222,7 +224,7 @@ pub struct Config {
     /// `[fast_lane]` — merge small frontend-only hotfixes on their unit tests
     /// and typecheck, owing a post-merge receipt (cas-5ea7). Off by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fast_lane: Option<crate::fast_lane::FastLaneConfig>,
+    pub fast_lane: Option<FastLaneConfig>,
 }
 
 /// Host `.cas` directory used for settings that apply across projects.

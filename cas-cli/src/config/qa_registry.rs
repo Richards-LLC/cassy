@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+pub const DEFAULT_PATH: &str = "docs/qa/journeys.yaml";
+
 /// Registry upkeep rollout; strict only expands G2 to modified files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,7 +45,7 @@ pub struct QaRegistryConfig {
 }
 
 fn default_registry_path() -> String {
-    crate::qa_registry::DEFAULT_PATH.to_owned()
+    DEFAULT_PATH.to_owned()
 }
 
 impl Default for QaRegistryConfig {

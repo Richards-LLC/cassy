@@ -1,7 +1,10 @@
 //! Explicit client for server-protected memory scopes. Ordinary sync stays on
 //! its existing routes and constructing this client never activates a scope.
 
-use cas_store::{MemoryPageRecord, MemorySyncDraft, MemorySyncScope, MemorySyncState, SqliteStore};
+use cas_store::{
+    MemoryIdentity, MemoryPageRecord, MemorySyncDraft, MemorySyncScope, MemorySyncState,
+    SqliteStore, StoredMemoryRevision,
+};
 use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -72,6 +75,19 @@ pub struct VersionedMemorySync<'a> {
 }
 
 impl CloudSyncer {
+    pub(crate) fn authenticated_memory(
+        &self,
+        team_id: Option<&str>,
+    ) -> Result<VersionedMemorySync<'_>, CasError> {
+        let http = ureq::AgentBuilder::new().redirects(0).build();
+        let account = request(self, &http, "/api/me", None)?;
+        let viewer = account.body["user_id"]
+            .as_str()
+            .filter(|_| account.status == 200)
+            .ok_or_else(|| protocol_error("could not verify the Cloud account"))?;
+        self.versioned_memory(viewer, team_id)
+    }
+
     pub fn versioned_memory(
         &self,
         viewer_id: &str,
@@ -126,7 +142,11 @@ impl CloudSyncer {
 
 impl VersionedMemorySync<'_> {
     /// Persist a draft offline once this credential has verified the scope.
-    pub fn enqueue(&self, mut mutation: MemoryMutation) -> Result<(), CasError> {
+    pub fn enqueue(&self, mutation: MemoryMutation) -> Result<(), CasError> {
+        self.queue_mutation(mutation).map(|_| ())
+    }
+
+    fn queue_mutation(&self, mut mutation: MemoryMutation) -> Result<MemorySyncDraft, CasError> {
         if !valid_id(&mutation.id)
             || !valid_id(&mutation.client_mutation_id)
             || decimal_revision(&mutation.revision).is_none()
@@ -180,15 +200,14 @@ impl VersionedMemorySync<'_> {
         }
         let payload = serde_json::to_value(&mutation)?;
         self.wire_body(&payload)?;
-        Ok(self.store.enqueue_memory_draft(
-            &self.scope,
-            &MemorySyncDraft {
-                mutation_id: mutation.client_mutation_id,
-                entry_id: mutation.id,
-                payload,
-                rejection: None,
-            },
-        )?)
+        let draft = MemorySyncDraft {
+            mutation_id: mutation.client_mutation_id,
+            entry_id: mutation.id,
+            payload,
+            rejection: None,
+        };
+        self.store.enqueue_memory_draft(&self.scope, &draft)?;
+        Ok(draft)
     }
 
     pub fn drafts(&self) -> Result<Vec<MemorySyncDraft>, CasError> {
@@ -214,8 +233,70 @@ impl VersionedMemorySync<'_> {
     /// Re-authorize, pull any missed deletions, drain drafts, and read back
     /// server judgments. An interrupted request leaves the same draft queued.
     pub fn sync(&self) -> Result<MemorySyncOutcome, CasError> {
+        let Some((mut state, mut pulled)) = self.refresh()? else {
+            return Ok(MemorySyncOutcome::Legacy);
+        };
+        let mut mutations = Vec::new();
+        while let Some(draft) = self.store.next_memory_sync_draft(&self.scope, &state)? {
+            let (outcome, count) = self.submit_draft(&mut state, &draft)?;
+            mutations.push(outcome);
+            pulled += count;
+        }
+        Ok(MemorySyncOutcome::Protected { pulled, mutations })
+    }
+
+    pub(crate) fn submit(
+        &self,
+        mutation: MemoryMutation,
+    ) -> Result<MemoryMutationOutcome, CasError> {
+        let (mut state, _) = self.protected_scope()?;
+        let draft = self.queue_mutation(mutation)?;
+        self.submit_draft(&mut state, &draft)
+            .map(|(outcome, _)| outcome)
+    }
+
+    pub(crate) fn read_revisions(
+        &self,
+        id: &str,
+        author_id: Option<&str>,
+        at: Option<DateTime<Utc>>,
+        limit: usize,
+    ) -> Result<Vec<StoredMemoryRevision>, CasError> {
+        let owner = author_id.unwrap_or(&self.scope.viewer_id);
+        let (state, _) = self.protected_scope()?;
+        if self.scope.team_id.is_none() && owner != self.scope.viewer_id {
+            return Ok(Vec::new());
+        }
+        let identity = MemoryIdentity {
+            owner_id: owner.into(),
+            project_canonical_id: self.scope.project_canonical_id.clone(),
+            team_id: self.scope.team_id.clone(),
+            entry_id: id.into(),
+        };
+        let revisions = match at {
+            Some(at) => self
+                .store
+                .memory_revision_at(&identity, at)?
+                .into_iter()
+                .collect(),
+            None => self.store.memory_revision_history(&identity, limit)?,
+        };
+        // Discard the read if the cache changed scope or pulled a deletion
+        // concurrently with it.
+        if self.store.memory_sync_state(&self.scope)?.as_ref() != Some(&state) {
+            return Err(protocol_error("scope changed during history read; retry"));
+        }
+        Ok(revisions)
+    }
+
+    fn protected_scope(&self) -> Result<(MemorySyncState, usize), CasError> {
+        self.refresh()?
+            .ok_or_else(|| protocol_error("memory scope is not protected"))
+    }
+
+    fn refresh(&self) -> Result<Option<(MemorySyncState, usize)>, CasError> {
         let observed = self.store.memory_sync_state(&self.scope)?;
-        let account = self.request("/api/me", None)?;
+        let account = request(self.syncer, &self.http, "/api/me", None)?;
         if matches!(account.status, 401 | 403) {
             if let Some(state) = observed
                 .as_ref()
@@ -239,7 +320,7 @@ impl VersionedMemorySync<'_> {
         let reply = self.post(&json!({ "op": "negotiate" }))?;
         self.check_scope(&reply, observed.as_ref())?;
         match (reply.status, reply.body["protected"].as_bool()) {
-            (200, Some(false)) if observed.is_none() => return Ok(MemorySyncOutcome::Legacy),
+            (200, Some(false)) if observed.is_none() => return Ok(None),
             (200, Some(false)) => {
                 self.store
                     .record_memory_scope_access(&self.scope, observed.as_ref(), false)?;
@@ -252,33 +333,33 @@ impl VersionedMemorySync<'_> {
         let mut state =
             self.store
                 .record_memory_scope_access(&self.scope, observed.as_ref(), true)?;
-        let mut pulled = self.pull_pages(&mut state)?;
-        let mut mutations = Vec::new();
-        while let Some(draft) = self.store.next_memory_sync_draft(&self.scope, &state)? {
-            let reply = self.post(&draft.payload)?;
-            self.check_scope(&reply, Some(&state))?;
-            let (outcome, rejection, deleted) = draft_outcome(&reply, &draft)?;
-            let refresh = deleted || !matches!(outcome, MemoryMutationOutcome::Rejected { .. });
-            let deletion_revision = match &outcome {
-                MemoryMutationOutcome::Accepted { revision, .. } if deleted => {
-                    Some(revision.as_str())
-                }
-                _ => None,
-            };
-            self.store.settle_memory_draft(
-                &self.scope,
-                &state,
-                &draft,
-                rejection.as_deref(),
-                deleted,
-                deletion_revision,
-            )?;
-            mutations.push(outcome);
-            if refresh {
-                pulled += self.pull_pages(&mut state)?;
-            }
-        }
-        Ok(MemorySyncOutcome::Protected { pulled, mutations })
+        let pulled = self.pull_pages(&mut state)?;
+        Ok(Some((state, pulled)))
+    }
+
+    fn submit_draft(
+        &self,
+        state: &mut MemorySyncState,
+        draft: &MemorySyncDraft,
+    ) -> Result<(MemoryMutationOutcome, usize), CasError> {
+        let reply = self.post(&draft.payload)?;
+        self.check_scope(&reply, Some(state))?;
+        let (outcome, rejection, deleted) = draft_outcome(&reply, draft)?;
+        let refresh = deleted || !matches!(outcome, MemoryMutationOutcome::Rejected { .. });
+        let deletion_revision = match &outcome {
+            MemoryMutationOutcome::Accepted { revision, .. } if deleted => Some(revision.as_str()),
+            _ => None,
+        };
+        self.store.settle_memory_draft(
+            &self.scope,
+            state,
+            draft,
+            rejection.as_deref(),
+            deleted,
+            deletion_revision,
+        )?;
+        let pulled = if refresh { self.pull_pages(state)? } else { 0 };
+        Ok((outcome, pulled))
     }
 
     fn pull_pages(&self, state: &mut MemorySyncState) -> Result<usize, CasError> {
@@ -366,43 +447,52 @@ impl VersionedMemorySync<'_> {
     }
 
     fn post(&self, operation: &Value) -> Result<WireReply, CasError> {
-        self.request(MEMORY_PATH, Some(&self.wire_body(operation)?))
+        request(
+            self.syncer,
+            &self.http,
+            MEMORY_PATH,
+            Some(&self.wire_body(operation)?),
+        )
     }
+}
 
-    fn request(&self, path: &str, body: Option<&str>) -> Result<WireReply, CasError> {
-        let config = &self.syncer.cloud_config;
-        let url = format!("{}{path}", config.endpoint.trim_end_matches('/'));
-        let token = config
-            .token
-            .as_deref()
-            .ok_or_else(|| CasError::Other("not logged in to Cloud".into()))?;
-        let request = self
-            .http
-            .request(if body.is_some() { "POST" } else { "GET" }, &url)
-            .timeout(self.syncer.config.timeout)
-            .set("Authorization", &format!("Bearer {token}"));
-        let response = match body {
-            Some(body) => request
-                .set("Content-Type", "application/json")
-                .send_string(body),
-            None => request.call(),
-        };
-        let response = match response {
-            Ok(response) | Err(ureq::Error::Status(_, response)) => response,
-            Err(ureq::Error::Transport(error)) => {
-                return Err(CasError::Other(format!(
-                    "protected memory network error: {error}"
-                )));
-            }
-        };
-        let status = response.status();
-        let body = match response.into_json() {
-            Ok(body) => body,
-            Err(_) if status != 200 => Value::Null,
-            Err(_) => return Err(protocol_error("invalid Cloud JSON response")),
-        };
-        Ok(WireReply { status, body })
-    }
+fn request(
+    syncer: &CloudSyncer,
+    http: &ureq::Agent,
+    path: &str,
+    body: Option<&str>,
+) -> Result<WireReply, CasError> {
+    let config = &syncer.cloud_config;
+    let url = format!("{}{path}", config.endpoint.trim_end_matches('/'));
+    let token = config
+        .token
+        .as_deref()
+        .ok_or_else(|| CasError::Other("not logged in to Cloud".into()))?;
+    let request = http
+        .request(if body.is_some() { "POST" } else { "GET" }, &url)
+        .timeout(syncer.config.timeout)
+        .set("Authorization", &format!("Bearer {token}"));
+    let response = match body {
+        Some(body) => request
+            .set("Content-Type", "application/json")
+            .send_string(body),
+        None => request.call(),
+    };
+    let response = match response {
+        Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+        Err(ureq::Error::Transport(error)) => {
+            return Err(CasError::Other(format!(
+                "protected memory network error: {error}"
+            )));
+        }
+    };
+    let status = response.status();
+    let body = match response.into_json() {
+        Ok(body) => body,
+        Err(_) if status != 200 => Value::Null,
+        Err(_) => return Err(protocol_error("invalid Cloud JSON response")),
+    };
+    Ok(WireReply { status, body })
 }
 
 fn draft_outcome(

@@ -1495,7 +1495,7 @@ pub(crate) fn potentially_mutating_call(tool_name: &str, action: &str) -> bool {
             action,
             "show" | "list" | "ready" | "blocked" | "dep_list" | "available" | "mine"
         ),
-        "memory" => !matches!(action, "get" | "list" | "recent"),
+        "memory" => !matches!(action, "get" | "list" | "recent" | "history" | "as_of"),
         // Search also has write actions (observe, feedback, entity extraction).
         // Only the known retrieval action is non-mutating for this receipt.
         "search" => action != "search",

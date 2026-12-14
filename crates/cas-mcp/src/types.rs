@@ -40,7 +40,7 @@ where
 pub struct MemoryRequest {
     #[schemars(
         schema_with = "crate::actions::memory_action_schema",
-        description = "Opinion evidence: content"
+        description = "replace requires expected_revision and client_mutation_id."
     )]
     pub action: String,
 
@@ -51,17 +51,12 @@ pub struct MemoryRequest {
     #[serde(default)]
     pub content: Option<String>,
 
-    /// Entry type (for remember): learning, preference, context, observation, handoff
-    #[schemars(
-        schema_with = "crate::actions::memory_entry_type_schema",
-        description = "learning default. handoff replaces role handoff, loads at startup."
-    )]
+    // Entry type (for remember): learning, preference, context, observation, handoff
+    #[schemars(schema_with = "crate::actions::memory_entry_type_schema")]
     #[serde(default)]
     pub entry_type: Option<String>,
 
-    /// Tags (comma-separated). For `list`, entries must contain every
-    /// requested tag (case-insensitive AND).
-    #[schemars(description = "CSV. list AND, ignore case.")]
+    // Comma-separated tags. List matches every requested tag, ignoring case.
     #[serde(default)]
     pub tags: Option<String>,
 
@@ -92,26 +87,24 @@ pub struct MemoryRequest {
     #[serde(default)]
     pub team_id: Option<String>,
 
-    /// Skip pre-insert overlap detection (bulk imports / tests only).
-    #[schemars(description = "Imports/tests only.")]
+    // Skip pre-insert overlap detection (bulk imports / tests only).
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub bypass_overlap: Option<bool>,
 
     /// Overlap handling mode for `remember`. `interactive` is the default;
     /// `autofix` explicitly opts in to atomically merging a high-overlap save.
-    #[schemars(description = "interactive default. autofix atomically merges high overlap.")]
+    #[schemars(description = "interactive|autofix")]
     #[serde(default)]
     pub mode: Option<String>,
 
     /// Optimistic-concurrency timestamp for an `autofix` merge. When set,
     /// the existing overlapping memory must still have this RFC3339 update
     /// timestamp or the merge returns a conflict without changing it.
-    #[schemars(description = "autofix RFC3339 update time. Stale conflicts.")]
+    #[schemars(description = "Autofix RFC3339 revision")]
     #[serde(default)]
     pub expected_updated_at: Option<String>,
 
-    /// Sort field (for list)
-    #[schemars(description = "created|updated|importance|title. asc|desc (default)")]
+    // Sort field (for list): created, updated, importance, title
     #[serde(default)]
     pub sort: Option<String>,
 
@@ -127,16 +120,32 @@ pub struct MemoryRequest {
     #[serde(default)]
     pub valid_until: Option<String>,
 
-    /// Force a personal (non-team) note even in a team-linked project.
-    ///
-    /// By default, `remember` in a project with an active team auto-scopes
-    /// the entry to that team (team_auto_promote). Set `personal=true` to
-    /// opt out for a one-off private note.
-    ///
-    /// Ignored when `team_id` is set explicitly.
-    #[schemars(description = "Skip team auto-share unless team_id set")]
+    // Skip team auto-promotion on remember, unless team_id is set.
     #[serde(default, deserialize_with = "deser::option_bool")]
     pub personal: Option<bool>,
+
+    // Decimal revision, required for replace. "0" creates.
+    #[serde(default)]
+    pub expected_revision: Option<String>,
+
+    // Stable per-intent ID, required for replace and reused on retry.
+    #[serde(default)]
+    pub client_mutation_id: Option<String>,
+
+    #[serde(default)]
+    pub change_reason: Option<String>,
+
+    // Optional scoped evidence references for replace.
+    #[serde(default)]
+    pub source_ids: Option<Vec<String>>,
+
+    // RFC3339 instant, required by as_of.
+    #[serde(default)]
+    pub as_of: Option<String>,
+
+    // Defaults to the signed-in Cloud account for scoped reads.
+    #[serde(default)]
+    pub author_id: Option<String>,
 }
 
 /// Unified task operations request

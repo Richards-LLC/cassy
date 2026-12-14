@@ -1,0 +1,4 @@
+title: A verified current supervisor hides the card reload and clears its open restart confirmation
+tasks: [cas-9d19]
+journeys: [HUB-J27]
+invariants: [HUB-J27-CARD-RELOAD]

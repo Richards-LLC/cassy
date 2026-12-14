@@ -1,7 +1,7 @@
 import { test, expect, journeyPart } from "./journey";
 import { ATLAS, PELICAN } from "./world";
 import { commandList, currentModel, modelReceipt, sessionUsage } from "./controls-world";
-import { SCOPES } from "./hub-double";
+import { SCOPES, type Machine } from "./hub-double";
 import { journeyStamp } from "./clock";
 import { mkdirSync, writeFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
@@ -452,7 +452,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       });
     });
     test("HUB-J27 reload Cassy on a Codex supervisor only after confirming its restart", journeyPart, async ({ page, journey }) => {
-      const machine = { ...ATLAS, sessions: [{ ...ATLAS.sessions[0]!, harness: "codex" as const, mcp_version: "9.99.2", installed_version: "9.99.2", mcp_reload_needed: true, ws_port: 48101 }] };
+      const machine: Machine = { ...ATLAS, sessions: [{ ...ATLAS.sessions[0]!, harness: "codex", mcp_version: "9.99.2", installed_version: "9.99.2", mcp_reload_needed: true, supervisor_build: { state: "restart_needed", version: "9.99.2" }, ws_port: 48101 }] };
       const hub = await journey.hub({ machines: [machine], paired: ["atlas"], commands: [PELICAN] });
       const mutations = () => hub.frames.filter(frame => frame.kind === "SupervisorCommand");
       await journey.stage("The Codex card names the restart before anything is sent", async () => {
@@ -490,6 +490,23 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         await expect(receipt.locator(".reload-wait")).toHaveCount(0);
         await captureReload(page, "codex-mismatch", viewport.width);
         expect(hub.sends).toHaveLength(0);
+      });
+      await journey.stage("A verified current build clears a card's restart confirmation on catalog refresh", async () => {
+        if (phone) await page.getByRole("button", { name: "Conversations", exact: true }).click();
+        const list = conversationList(page);
+        await expect(conversationRow(page).getByTestId("conversation-word")).toBeVisible();
+        await list.getByRole("button", { name: "Reload Cassy", exact: true }).click();
+        const restart = list.getByRole("button", { name: "Restart and reload", exact: true });
+        await expect(restart).toBeVisible();
+
+        // The verified backend is current even while the old front leaves the flag set.
+        machine.sessions[0]!.supervisor_build = { state: "current", version: "9.99.2" };
+        await hub.emitMachineEvent(machine.id, "fleet_changed", PELICAN);
+        await expect(conversationRow(page).getByTestId("conversation-word")).toHaveCount(0);
+        await expect(restart).toBeHidden();
+        await expect(list.getByRole("button", { name: /^(Reload Cassy|Cancel)$/ })).toHaveCount(0);
+        expect(mutations()).toHaveLength(1);
+        if (phone) await conversationRow(page).click();
       });
       const reload = page.locator('[data-command-confirm="mcp"]');
       if (phone) await journey.stage("Escape dismisses a header confirmation and returns to the Commands toggle", async () => {

@@ -11,23 +11,63 @@ import { cassyLoadedBadge } from "./machine-version";
 
 import { pendingSessionLabel, visibleCatalog } from "./worker-visibility";
 
-function renderRowReload(mcp_version: string, mcp_reload_needed: boolean) {
-  const row: ConversationRow = { key: "atlas:lead", machineId: "atlas", session: "lead", supervisor: "lead", host: "Atlas", freshness: "now", connection: "Live", attention: 0, selected: false, machine_online: true, harness: "claude", mcp_version, installed_version: "4.53.0", mcp_reload_needed };
+function setupRowReload() {
+  const row: ConversationRow = {
+    key: "atlas:lead", machineId: "atlas", session: "lead", supervisor: "lead", host: "Atlas",
+    freshness: "now", connection: "Live", attention: 0, selected: false, machine_online: true,
+    mcp_version: "4.95.1", installed_version: "4.95.1", mcp_reload_needed: true,
+  };
   const container = document.createElement("div");
-  new ConversationList().render(container, [row], vi.fn(), undefined, vi.fn());
-  return container.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')?.hidden;
+  const list = new ConversationList();
+  const open = vi.fn();
+  const reload = vi.fn();
+  const render = (fields: Partial<ConversationRow> = {}) => {
+    list.render(container, [{ ...row, ...fields }], open, undefined, reload);
+    return {
+      direct: container.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!,
+      confirm: container.querySelector<HTMLButtonElement>('[data-reload-cassy="confirm"]')!,
+    };
+  };
+  return { render, reload };
 }
 
-it("shows Reload Cassy when a newer version is installed", () => {
-  expect(renderRowReload("4.52.0", true)).toBe(false);
+it("shows Reload Cassy when an older hub only reports a newer installed version", () => {
+  expect(setupRowReload().render({ mcp_version: "4.95.0", mcp_reload_needed: undefined }).direct.hidden).toBe(false);
 });
 
-it("shows Reload Cassy for the same version with a different commit", () => {
-  expect(renderRowReload("4.53.0", true)).toBe(false);
+it("honors the older hub's reload flag when version strings match", () => {
+  const { render } = setupRowReload();
+  expect(render().direct.hidden).toBe(false);
+  expect(render({ mcp_reload_needed: false }).direct.hidden).toBe(true);
 });
 
-it("hides Reload Cassy when the installed build matches", () => {
-  expect(renderRowReload("4.53.0", false)).toBe(true);
+it("clears the card reload and its open restart confirmation when the verified build is current (cas-9d19)", () => {
+  const { render, reload } = setupRowReload();
+  const codex = {
+    harness: "codex",
+    reloadCommand: { id: "mcp", label: "Reload Cassy", destructive: true, available: true },
+  } as const;
+  const current = { ...codex, supervisor_build: { state: "current", version: "4.95.1" } } as const;
+  const stale = { ...codex, mcp_reload_needed: false, supervisor_build: { state: "restart_needed", version: "4.95.1" } } as const;
+
+  expect(render(current).direct.hidden).toBe(true);
+  const { direct, confirm } = render(stale);
+  expect(direct.hidden).toBe(false);
+  direct.click();
+  expect(confirm.hidden).toBe(false);
+  expect(reload).not.toHaveBeenCalled();
+
+  render(current);
+  expect(direct.hidden).toBe(true);
+  expect(confirm.hidden).toBe(true);
+  confirm.click();
+  expect(reload).not.toHaveBeenCalled();
+  render(stale);
+  expect(direct.textContent).toBe("Reload Cassy");
+  expect(confirm.hidden).toBe(true);
+  direct.click();
+  confirm.click();
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 it("shows the live supervisor's own Cassy version and flags an installed upgrade (cas-8125)", () => {

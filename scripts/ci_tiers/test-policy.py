@@ -58,45 +58,46 @@ class PolicyTests(unittest.TestCase):
     def ci(self):
         return copy.deepcopy(policy.load(self.root / '.github/workflows/ci.yml'))
 
-    def test_weekly_panic_bounds_compile_without_changing_profile_or_selection(self):
+    def test_weekly_panic_bounds_compile_for_the_shipped_profile(self):
         jobs = self.ci()['jobs']
-        for profile, timeout in [('release', 180), ('release-fast', 120)]:
-            with self.subTest(profile=profile):
-                job = jobs[f'panic-isolation-{profile}']
-                self.assertEqual(job['runs-on'], 'ubuntu-latest')
-                self.assertEqual(job['env']['CARGO_BUILD_JOBS'], '1')
-                self.assertEqual(job['env']['SCCACHE_IDLE_TIMEOUT'], '0')
-                self.assertEqual(job['timeout-minutes'], timeout)
-                steps = job['steps']
-                swap, = [i for i, step in enumerate(steps) if step.get('name') == 'Add swap for the cas compile']
-                panic, = [i for i, step in enumerate(steps) if step.get('name', '').startswith('Panic-isolation tests')]
-                self.assertLess(swap, panic)
-                self.assertNotIn('if', steps[swap])
-                self.assertEqual([shlex.split(line) for line in steps[swap]['run'].splitlines()], [
-                    ['sudo', 'fallocate', '-l', '16G', '/swapfile-cas'],
-                    ['sudo', 'chmod', '600', '/swapfile-cas'],
-                    ['sudo', 'mkswap', '/swapfile-cas'],
-                    ['sudo', 'swapon', '--priority', '-2', '/swapfile-cas'],
-                    ['free', '-m'],
-                ])
-                self.assertEqual(shlex.split(steps[panic]['run']),
-                                 ['make', '-C', 'cas-cli', f'test-release-panic-{profile}'])
-                self.assertNotIn('continue-on-error', job)
-                for event in ('schedule', 'workflow_dispatch', 'push'):
-                    self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
-                                                            'github.ref': 'refs/heads/factory/probe',
-                                                            'inputs.full-set': False}), event != 'push')
+        self.assertNotIn('panic-isolation-release', jobs)
+        job = jobs['panic-isolation-release-fast']
+        self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(job['env']['CARGO_BUILD_JOBS'], '1')
+        self.assertEqual(job['env']['SCCACHE_IDLE_TIMEOUT'], '0')
+        self.assertEqual(job['timeout-minutes'], 120)
+        steps = job['steps']
+        swap, = [i for i, step in enumerate(steps) if step.get('name') == 'Add swap for the cas compile']
+        panic, = [i for i, step in enumerate(steps) if step.get('name', '').startswith('Panic-isolation tests')]
+        self.assertLess(swap, panic)
+        self.assertNotIn('if', steps[swap])
+        self.assertEqual([shlex.split(line) for line in steps[swap]['run'].splitlines()], [
+            ['sudo', 'fallocate', '-l', '16G', '/swapfile-cas'],
+            ['sudo', 'chmod', '600', '/swapfile-cas'],
+            ['sudo', 'mkswap', '/swapfile-cas'],
+            ['sudo', 'swapon', '--priority', '-2', '/swapfile-cas'],
+            ['free', '-m'],
+        ])
+        make_args = shlex.split(steps[panic]['run'])
+        self.assertEqual(make_args, ['make', '-C', 'cas-cli', 'test-release-panic-release-fast'])
+        self.assertNotIn('continue-on-error', job)
+        for event in ('schedule', 'workflow_dispatch', 'push'):
+            self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
+                                                    'github.ref': 'refs/heads/factory/probe',
+                                                    'inputs.full-set': False}), event != 'push')
         dry_run = subprocess.run(['make', '-n', '-C', str(policy.ROOT / 'cas-cli'),
-                                  'test-release-panic-release'], capture_output=True, text=True)
+                                  make_args[-1]], capture_output=True, text=True)
         self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
         invocations = [shlex.split(line) for line in dry_run.stdout.splitlines() if 'nextest run' in line]
         self.assertEqual([args[args.index('nextest'):] for args in invocations], [
-            ['nextest', 'run', '-p', 'cas', '--release', '--lib', 'panic_regression'],
-            ['nextest', 'run', '-p', 'cas', '--release', '--test', 'integration_cloud',
-             'search_utf8_regression_test::']])
-        profile = (policy.ROOT / 'Cargo.toml').read_text().split('[profile.release]')[1].split('[')[0]
-        self.assertRegex(profile, r'lto\s*=\s*true')
-        self.assertRegex(profile, r'codegen-units\s*=\s*1')
+            ['nextest', 'run', '-p', 'cas', '--cargo-profile', 'release-fast', '--lib', 'panic_regression'],
+            ['nextest', 'run', '-p', 'cas', '--cargo-profile', 'release-fast', '--test',
+             'integration_cloud', 'search_utf8_regression_test::']])
+        release_prebuild = policy.load(self.root / '.github/workflows/release-prebuild.yml')
+        self.assertEqual(release_prebuild['env']['RELEASE_PROFILE'], 'release-fast')
+        profile = (policy.ROOT / 'Cargo.toml').read_text().split('[profile.release-fast]')[1].split('[')[0]
+        self.assertRegex(profile, r'(?m)^lto\s*=\s*"thin"$')
+        self.assertRegex(profile, r'(?m)^panic\s*=\s*"unwind"$')
 
     def test_weekly_results_keep_failed_cancelled_and_missing_siblings_visible(self):
         jobs = self.ci()['jobs']
@@ -105,7 +106,7 @@ class PolicyTests(unittest.TestCase):
         self.assertTrue(jobs['fast-validation-preflight']['continue-on-error'])
         self.assertNotIn('weekly-lane-results', jobs['fast-validation']['needs'])
         self.assertEqual(set(job['needs']), {'fast-validation-suite-build', 'fast-validation-suite-shards',
-                                           'fast-validation-journeys', 'panic-isolation-release',
+                                           'fast-validation-journeys',
                                            'panic-isolation-release-fast', 'fast-validation-preflight'})
         for event, full_set, cancelled, expected in [('schedule', False, False, True),
                 ('workflow_dispatch', False, True, True), ('workflow_dispatch', True, False, False),
@@ -118,7 +119,6 @@ class PolicyTests(unittest.TestCase):
                  ('Fast Validation — suite shard 2/3', 'failure', 'failed'),
                  ('Fast Validation — suite shard 3/3', 'cancelled', 'cancelled'),
                  ('Fast Validation — Commander journeys 1/2', 'timed_out', 'timed out'),
-                 ('Panic Isolation — release profile (named subset, not the suite)', 'failure', 'failed'),
                  ('Panic Isolation — release-fast profile (named subset, not the suite)', 'skipped', 'incomplete (skipped)'),
                  ('Fast Validation — preflight (no test suite)', 'success', 'failed (advisory step)')]
         rows = [{'name': name, 'status': 'completed', 'conclusion': conclusion,
@@ -146,7 +146,8 @@ class PolicyTests(unittest.TestCase):
             self.assertIn(f'[{expected}](https://example.test/jobs/{i})', text)
         self.assertIn('2 incomplete (missing)', text)
         self.assertIn('Non-gating', text)
-        self.assertIn('named subset', text)
+        self.assertIn('| Panic isolation (release-fast) | Scheduled or manual, named subset |', text)
+        self.assertNotIn('| Panic isolation (release) |', text)
         self.assertIn('--paginate --slurp repos/Richards-LLC/cassy/actions/runs/77/attempts/2/jobs?per_page=100',
                       (self.root / 'calls').read_text())
         # An API outage must produce an explicit incomplete report, never green coverage.

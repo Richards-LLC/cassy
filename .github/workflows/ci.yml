@@ -2175,71 +2175,9 @@ jobs:
             echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
           fi
 
-  # EPIC cas-c351 / cas-9e02: run the A2/A3/B3 panic-isolation tests under the
-  # release profiles to catch any future profile change that silently
-  # re-introduces panic=abort, or any release-mode codegen that breaks the
-  # tokio::spawn panic catcher.
-  #
-  # The release profile uses fat LTO with one codegen unit. The release-fast
-  # profile uses thin LTO with sixteen codegen units. The profiles build in
-  # parallel jobs with separate Cargo caches. `make test-release-panic` runs
-  # both profiles locally.
-  #
-  # These execute a NAMED SUBSET (panic_regression + search_utf8_regression_test),
-  # not the suite. Green here is not suite coverage.
-  panic-isolation-release:
-    name: Panic Isolation — release profile (named subset, not the suite)
-    if: >-
-      !startsWith(github.ref, 'refs/heads/precheck/') && !inputs.full-set && (
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-      )
-    concurrency:
-      group: heavy-tier-panic-isolation-release-${{ github.event_name }}-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    env:
-      CARGO_BUILD_JOBS: "1"
-      # Keep sccache alive during long compiles, as in release-prebuild.yml.
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - uses: ./.github/actions/setup-rust-linux
-        with:
-          cache-key: panic-isolation-release
-
-      - name: Install nextest
-        uses: taiki-e/install-action@nextest
-
-      # The local release compile peaked at 21.61 GiB RSS (cas-bb28).
-      - name: Add swap for the cas compile
-        run: |
-          sudo fallocate -l 16G /swapfile-cas
-          sudo chmod 600 /swapfile-cas
-          sudo mkswap /swapfile-cas
-          sudo swapon --priority -2 /swapfile-cas
-          free -m
-
-      - name: Panic-isolation tests (--release)
-        env:
-          ZIG: ${{ github.workspace }}/.context/zig/zig
-        run: make -C cas-cli test-release-panic-release
-
-      - name: Report sccache stats
-        if: always()
-        run: |
-          # Version skew (cas-3e14): the workflow can come from a newer main
-          # while the checkout is an older head that predates this script.
-          # Observability must never fail a lane that compiled and tested fine.
-          if [[ -x ./scripts/ci-sccache-summary.sh ]]; then
-            ./scripts/ci-sccache-summary.sh "Panic Isolation — release profile"
-          else
-            echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
-          fi
-
+  # Weekly CI exercises the panic-isolation subset under release-fast, the
+  # profile used to build shipped binaries in release-prebuild.yml. The local
+  # `make test-release-panic` target still runs both profiles.
   panic-isolation-release-fast:
     name: Panic Isolation — release-fast profile (named subset, not the suite)
     if: >-
@@ -2253,6 +2191,7 @@ jobs:
     timeout-minutes: 120
     env:
       CARGO_BUILD_JOBS: "1"
+      # Keep sccache alive during long compiles, as in release-prebuild.yml.
       SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@v5
@@ -2300,7 +2239,6 @@ jobs:
       - fast-validation-suite-build
       - fast-validation-suite-shards
       - fast-validation-journeys
-      - panic-isolation-release
       - panic-isolation-release-fast
       - fast-validation-preflight
     runs-on: ubuntu-latest
@@ -2335,7 +2273,6 @@ jobs:
               "| Rust suite shards | Weekly suite evidence | \(if $total == 0 then "incomplete (no shards scheduled)" else
                   [$shards[] | "\(.) \(outcome("Fast Validation — suite shard \(.)/\($total)"))"] | join(", ") end) |",
               "| Commander journeys | Fast Validation when selected | 1 \(outcome("Fast Validation — Commander journeys 1/2")), 2 \(outcome("Fast Validation — Commander journeys 2/2")) |",
-              "| Panic isolation (release) | Scheduled or manual, named subset | \(outcome("Panic Isolation — release profile (named subset, not the suite)")) |",
               "| Panic isolation (release-fast) | Scheduled or manual, named subset | \(outcome("Panic Isolation — release-fast profile (named subset, not the suite)")) |",
               "| Advisory preflight | Non-gating, no test suite | \(outcome("Fast Validation — preflight (no test suite)")) |"
           ')"; then

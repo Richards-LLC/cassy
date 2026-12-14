@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde_json::{Map, Value, json};
 
+pub use crate::config::meta::values::fixy_base_url as base_url;
 pub use client::{DEFAULT_BASE_URL, Download, FixyClient, FixyError, Item, Me, Project, Workspace, WorkspaceStatus};
 pub use resource::{Child, Created, ItemRef, create_item, edit_item, mime_of, move_item, record_id, replace, resolve, show_item, upload};
 pub use sync::{Mapping, SyncReport, resolve_mapping, sync};
@@ -23,15 +24,6 @@ pub use writeback::{PushReport, after_task_change, push, queue_report};
 use crate::config::Config;
 
 pub const KEY_NAME: &str = "FIXY_API_KEY";
-
-/// `fixy.base_url`, else the production integration API.
-pub fn base_url(config: &Config) -> String {
-    config
-        .fixy
-        .as_ref()
-        .and_then(|fixy| fixy.base_url.clone())
-        .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned())
-}
 
 /// The project folder: the one holding `.cas`. Its name is `<project>` in
 /// `secrets.destination` and the name matched against Fixy projects.

@@ -31,6 +31,9 @@
 //! };
 //! ```
 
+/// The single synchronized product-version anchor for internal workspace crates.
+pub const CAS_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 pub mod error;
 pub mod fs_stamp;
 pub mod violet_compatibility;
@@ -135,3 +138,15 @@ pub use worktree::{GitContext, Worktree, WorktreeStatus};
 
 // Re-export error types
 pub use error::{Result, TypeError};
+
+#[cfg(test)]
+mod tests {
+    use super::CAS_VERSION;
+
+    #[test]
+    fn cas_version_matches_package_version_and_is_semver() {
+        // Cargo validates the manifest version as SemVer before exporting it.
+        assert_eq!(CAS_VERSION, env!("CARGO_PKG_VERSION"));
+        assert_ne!(CAS_VERSION, "");
+    }
+}

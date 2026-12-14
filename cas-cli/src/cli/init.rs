@@ -1482,7 +1482,7 @@ fn write_colored(
 fn ensure_gitignore(cwd: &Path) -> anyhow::Result<String> {
     let existed = cwd.join(".gitignore").exists();
     let harnesses = crate::cli::project_files::harnesses(cwd);
-    let report = crate::builtins::ensure_builtin_gitignore(cwd, &harnesses)?;
+    let report = crate::cli::project_files::ensure_builtin_gitignore(cwd, &harnesses)?;
     Ok(match (report.authoring_repo_skipped, report.updated, existed) {
         (true, _, _) => ".gitignore (authoring checkout, unchanged)",
         (_, true, false) => ".gitignore (created)",

@@ -74,17 +74,27 @@ impl Replica {
             .unwrap()
     }
 
-    async fn manual_sync(&self, flags: &[&str]) -> anyhow::Result<()> {
+    async fn manual_sync(
+        &self,
+        flags: &[&str],
+        json: bool,
+    ) -> anyhow::Result<(Vec<crate::cli::cloud::SyncSummary>, String)> {
         use crate::cli::Cli;
-        use crate::cli::cloud::{CloudSyncArgs, execute_sync};
+        use crate::cli::cloud::{CloudSyncArgs, execute_sync_with_output};
         use clap::Parser;
 
-        let cli = Cli::parse_from(["cas", "--json", "cloud", "sync"]);
+        let cli = Cli::parse_from(
+            ["cas", "cloud", "sync"].into_iter().chain(json.then_some("--json")),
+        );
         let args = CloudSyncArgs::parse_from(std::iter::once("sync").chain(flags.iter().copied()));
         let root = self.root.clone();
-        tokio::task::spawn_blocking(move || execute_sync(&args, &cli, &root))
-            .await
-            .unwrap()
+        tokio::task::spawn_blocking(move || {
+            let mut output = Vec::new();
+            let summaries = execute_sync_with_output(&args, &cli, &root, Some(&mut output))?;
+            Ok((summaries, String::from_utf8(output)?))
+        })
+        .await
+        .unwrap()
     }
 
     fn reopened(&self) -> SqliteStore {
@@ -333,7 +343,7 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
         assert_eq!(winner.memory().drafts().unwrap()[0].mutation_id, winning_id);
         transcript.negotiate();
         transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
-        transcript.exchange(winning_wire, 200, receipt);
+        transcript.exchange(winning_wire.clone(), 200, receipt.clone());
         transcript.page(Some("c2"), "c2", vec![], false);
         let cycle = winner.daemon_sync();
         assert_eq!(cycle.pushed_entries, 1, "offline draft was not acknowledged: {:?}", cycle.errors);
@@ -403,18 +413,41 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
             let core = manual.core();
             transcript.negotiate();
             transcript.page(None, "c1", vec![seed.clone()], false);
-            manual.manual_sync(&["--full"]).await.unwrap();
+            let (_, output) = manual.manual_sync(&["--full"], true).await.unwrap();
+            let output: Value = serde_json::from_str(&output).unwrap();
+            assert_eq!(output["pull"]["team_counts"], json!({"entries": 1}));
+            assert_eq!(output["pull"]["counts"], json!({}));
             let original = core.cas_get(get()).await.unwrap();
             assert!(original.content[0].as_text().unwrap().text.ends_with("green"));
 
             let before = server.received_requests().await.unwrap().len();
-            manual.manual_sync(&["--dry-run"]).await.unwrap();
+            let (_, output) = manual.manual_sync(&["--dry-run"], true).await.unwrap();
+            assert!(output.is_empty());
             assert_eq!(server.received_requests().await.unwrap().len(), before);
             assert_eq!(manual.cursor().as_deref(), Some("c1"));
 
+            manual.memory().enqueue(first()).unwrap();
+            let mut rejected = cases[2]["request"].clone();
+            rejected["revision"] = json!("2");
+            rejected["source_ids"] = json!(["missing-source"]);
+            let rejected = replacement(&rejected);
+            let rejected_wire = serde_json::to_value(&rejected).unwrap();
+            manual.memory().enqueue(rejected).unwrap();
             transcript.negotiate();
             transcript.page(Some("c1"), "c2", vec![accepted.clone()], false);
-            manual.manual_sync(&[]).await.unwrap();
+            transcript.exchange(winning_wire, 200, receipt);
+            transcript.page(Some("c2"), "c2", vec![], false);
+            transcript.exchange(rejected_wire, 400, json!({"error":"invalid_source_ids"}));
+            let (summaries, output) = manual.manual_sync(&[], false).await.unwrap();
+            let [push, pull] = summaries.as_slice() else {
+                panic!("expected one push and one pull summary");
+            };
+            for summary in [push, pull] {
+                assert_eq!(summary.team_counts.get("entries"), Some(&1));
+                assert!(!summary.counts.contains_key("entries"));
+            }
+            assert_eq!(output.matches("team 1 entry").count(), 2, "{output}");
+            assert!(!output.contains("nothing newer"), "{output}");
             let current = core.cas_get(get()).await.unwrap();
             assert!(current.content[0].as_text().unwrap().text.ends_with(content));
             let store = manual.reopened();
@@ -429,6 +462,12 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
                 history
             );
             assert_eq!(manual.cursor().as_deref(), Some("c2"));
+
+            transcript.negotiate();
+            transcript.page(Some("c2"), "c2", vec![], false);
+            let (summaries, output) = manual.manual_sync(&[], false).await.unwrap();
+            assert!(summaries.iter().all(|summary| summary.team_counts.is_empty()));
+            assert!(output.contains("nothing newer"), "{output}");
 
             let mut projection = cas_types::Entry::new("e1".into(), "legacy projection".into());
             projection.team_id = Some(TEAM.into());
@@ -460,7 +499,7 @@ async fn cas_bc76_two_client_memory_v1_transcript() {
                 .mount_as_scoped(&server)
                 .await;
             let before = server.received_requests().await.unwrap().len();
-            let error = manual.manual_sync(&["--full"]).await.unwrap_err();
+            let error = manual.manual_sync(&["--full"], true).await.unwrap_err();
             assert!(format!("{error:#}").contains("scope access revoked"), "{error:#}");
             let requests = server.received_requests().await.unwrap();
             assert!(

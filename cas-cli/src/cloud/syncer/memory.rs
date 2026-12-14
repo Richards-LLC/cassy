@@ -66,6 +66,22 @@ pub enum MemorySyncOutcome {
     },
 }
 
+impl MemorySyncOutcome {
+    /// Applied revisions and accepted mutations, in pull and push order.
+    pub(crate) fn transfer_counts(&self) -> (usize, usize) {
+        match self {
+            Self::Legacy => (0, 0),
+            Self::Protected { pulled, mutations } => (
+                *pulled,
+                mutations
+                    .iter()
+                    .filter(|mutation| matches!(mutation, MemoryMutationOutcome::Accepted { .. }))
+                    .count(),
+            ),
+        }
+    }
+}
+
 /// Scoped outbox and accepted-cache transport for explicit memory operations.
 pub struct VersionedMemorySync<'a> {
     syncer: &'a CloudSyncer,

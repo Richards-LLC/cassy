@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use cas_types::{Event, EventEntityType, EventType};
+
 use super::{
     AgentStore, CodeStore, CommitLinkStore, EntityStore, EventStore, FileChangeStore, LoopStore,
     MarkdownRuleStore, MarkdownStore, PromptQueueStore, PromptStore, ReminderStore, RuleStore,
@@ -67,6 +69,42 @@ pub fn find_cas_root() -> Result<PathBuf> {
     find_cas_root_from(&cwd)
 }
 
+/// Whether the process locale can display UTF-8 glyphs and box drawing.
+///
+/// `LC_ALL` overrides `LC_CTYPE`, which overrides `LANG`; a locale that names
+/// no UTF-8 encoding (`C`, `POSIX`, `en_US.ISO-8859-1`) gets ASCII. With no
+/// nonempty locale variable, POSIX defaults to C: do not infer UTF-8 from
+/// terminal styling support.
+pub fn locale_is_utf8() -> bool {
+    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            let lower = value.to_ascii_lowercase();
+            return lower.contains("utf-8") || lower.contains("utf8");
+        }
+    }
+    false
+}
+
+/// Query terminal width, defaulting to 80 columns.
+pub fn terminal_width() -> u16 {
+    // An explicit COLUMNS override wins so non-TTY consumers (tests, CI
+    // captures) can pin the wrap width deterministically.
+    if let Some(cols) = std::env::var("COLUMNS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .filter(|cols| *cols >= 40)
+    {
+        return cols;
+    }
+    crossterm::terminal::size()
+        .map(|(cols, _)| cols)
+        .unwrap_or(80)
+}
+
 /// cas-b69a (GH #157): the notice emitted when `CAS_ROOT` resolves a
 /// different store than the caller's location would have.
 ///
@@ -92,12 +130,12 @@ pub(crate) fn root_override_notice(env_root: &Path, cwd_root: &Path) -> Option<S
     }
     // Convert decoration only: the paths identify real stores and must not
     // have their punctuation rewritten by a whole-message ASCII fallback.
-    let (mark, dash) = if crate::ui::components::locale_is_utf8() {
+    let (mark, dash) = if locale_is_utf8() {
         ("⚠️", "—")
     } else {
         ("[WARN]", "--")
     };
-    let width = usize::from(crate::ui::components::terminal_width()).max(8);
+    let width = usize::from(terminal_width()).max(8);
     let compact = format!(
         "{mark} {} vs {} {dash} CAS_ROOT default",
         env_root.display(), cwd_root.display(),
@@ -697,11 +735,91 @@ pub fn open_entity_store(cas_dir: &Path) -> Result<Arc<dyn EntityStore>> {
     Ok(Arc::new(store))
 }
 
+pub(crate) const REVIEW_NOTE: &str = "whole-flow review:";
+
+fn task_events(root: &Path, task_id: &str) -> anyhow::Result<Vec<Event>> {
+    Ok(crate::store::open_event_store(root)?.list_for_entity(EventEntityType::Task, task_id, 10_000)?)
+}
+
+fn supervisor_decisions(events: &[Event]) -> impl Iterator<Item = &str> {
+    events.iter()
+        .filter(|event| event.event_type == EventType::TaskNoteAdded)
+        .filter_map(|event| event.metadata.as_ref()?.get("supervisor_decision")?.as_str())
+}
+
+pub(crate) fn verified_review_artifact(root: &Path, task_id: &str, rejected_at: chrono::DateTime<chrono::Utc>) -> anyhow::Result<Option<String>> {
+    let events = task_events(root, task_id)?;
+    for id in supervisor_decisions(&events).filter_map(|note| note.trim().strip_prefix(REVIEW_NOTE).map(str::trim)) {
+        if let Ok(artifact) = crate::artifacts::lookup_metadata(root, Some(task_id), id)
+            && chrono::DateTime::parse_from_rfc3339(&artifact.created_at).is_ok_and(|created| created >= rejected_at)
+            && let Ok(markdown) = crate::artifacts::proof::read_verified_text(root, &artifact, 256 * 1024)
+            && is_whole_flow_review(&markdown)
+        {
+            return Ok(Some(id.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn is_whole_flow_review(markdown: &str) -> bool {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    let mut text = String::new();
+    let mut cells = Vec::new();
+    let mut table = false;
+    let mut matrix = false;
+    let mut heading = false;
+    let mut mismatches = false;
+    let mut mismatch_item = false;
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::TableHead | Tag::TableRow) => cells.clear(),
+            Event::Start(Tag::TableCell | Tag::Heading { .. } | Tag::Item) => text.clear(),
+            Event::End(TagEnd::TableCell) => cells.push(text.trim().to_owned()),
+            Event::End(TagEnd::TableHead) => {
+                table = cells.iter().map(|cell| cell.to_ascii_lowercase())
+                    .eq(["actor", "operation", "design", "observed"].map(String::from));
+            }
+            Event::End(TagEnd::TableRow) if table => {
+                matrix |= cells.len() == 4 && cells.iter().all(|cell| !cell.is_empty());
+            }
+            Event::End(TagEnd::Table) => table = false,
+            Event::End(TagEnd::Heading(_)) => {
+                heading = text.trim().eq_ignore_ascii_case("mismatches");
+                mismatches = false;
+            }
+            Event::Start(Tag::List(_)) if heading => mismatches = true,
+            Event::End(TagEnd::List(_)) => mismatches = false,
+            Event::End(TagEnd::Item) if mismatches => mismatch_item |= !text.trim().is_empty(),
+            Event::Text(part) | Event::Code(part) => text.push_str(&part),
+            _ => {}
+        }
+    }
+    matrix && mismatch_item
+}
+
+#[test]
+fn whole_flow_review_predicate_gh2373() {
+    let header = "| Actor | Operation | Design | Observed |";
+    let row = "| Owner | Abort | Allowed | Unreachable |";
+    let mismatches = "## Mismatches\n\n- Abort is unreachable.";
+    for (head, body, tail, valid) in [
+        (header, row, mismatches, true),
+        ("| Actor | Design | Operation | Observed |", row, mismatches, false),
+        (header, "| Owner | Abort | | Unreachable |", mismatches, false),
+        (header, row, "## Mismatches\n\nAbort is unreachable.", false),
+        (header, row, "## Mismatches\n\n## Other\n\n- Abort is unreachable.", false),
+    ] {
+        let markdown = format!("{head}\n| --- | --- | --- | --- |\n{body}\n\n{tail}\n");
+        assert_eq!(is_whole_flow_review(&markdown), valid, "{markdown}");
+    }
+}
+
 /// Open the agent store for multi-agent coordination
 pub fn open_agent_store(cas_dir: &Path) -> Result<Arc<dyn AgentStore>> {
     let root = cas_dir.to_path_buf();
     let store = SqliteAgentStore::open(cas_dir)?.with_lease_review(move |task_id, rejected_at| {
-        crate::mcp::tools::core::task::repeat_review::verified_review_artifact(&root, task_id, rejected_at)
+        verified_review_artifact(&root, task_id, rejected_at)
             .map_err(|error| cas_store::StoreError::Other(format!("Could not inspect whole-flow review for {task_id}: {error}")))
     });
     store.init()?;
@@ -989,7 +1107,7 @@ mod tests {
     use crate::cloud::{SyncOperation, SyncQueue};
     use crate::store::detect::*;
     use crate::store::{SqliteTaskStore, StoreError, TaskStore};
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use crate::types::Task;
     use std::path::Path;
     use tempfile::TempDir;

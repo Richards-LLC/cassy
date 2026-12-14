@@ -532,7 +532,7 @@ mod tests {
     /// retires a rule.
     #[test]
     fn missing_projected_rule_files_are_reprojected_not_retired_cas_4248() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let root = temp.path().join(".cas");
         std::fs::create_dir(&root).unwrap();
@@ -568,7 +568,7 @@ mod tests {
     /// absent (cas-4248); only an explicit prior hold stays held until restore.
     #[test]
     fn legacy_missing_rules_are_reprojected_and_explicit_holds_stay_held_cas_4248() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let root = temp.path().join(".cas");
         std::fs::create_dir(&root).unwrap();
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn post_marker_local_arrivals_project_and_bad_receipts_do_not_disable_rules_cas_83c3() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let root = temp.path().join(".cas");
         std::fs::create_dir(&root).unwrap();
@@ -663,7 +663,7 @@ mod tests {
 
     #[test]
     fn second_machine_init_pull_then_session_keeps_rules_active_cas_83c3() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         // No wrapped rule operation occurs between init and Cloud/hub pull.
@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn unreadable_start_marker_is_an_empty_cut_cas_83c3() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let temp = TempDir::new().unwrap();
         let root = crate::store::init_cas_dir(temp.path()).unwrap();
         let marker = root.join("rule-projections/started.json");

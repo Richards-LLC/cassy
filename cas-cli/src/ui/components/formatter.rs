@@ -14,6 +14,7 @@ use crossterm::style::{
 };
 use ratatui::style::Color as RatatuiColor;
 
+pub use crate::store::detect::{locale_is_utf8, terminal_width};
 use crate::ui::theme::{ActiveTheme, Icons};
 
 // A one-cell success mark that remains distinguishable on the dark, light,
@@ -43,26 +44,6 @@ impl Verdict {
             (Verdict::Info, false) => "[INFO]",
         }
     }
-}
-
-/// Whether the process locale can display UTF-8 glyphs and box drawing.
-///
-/// `LC_ALL` overrides `LC_CTYPE`, which overrides `LANG`; a locale that names
-/// no UTF-8 encoding (`C`, `POSIX`, `en_US.ISO-8859-1`) gets ASCII. With no
-/// nonempty locale variable, POSIX defaults to C: do not infer UTF-8 from
-/// terminal styling support.
-pub fn locale_is_utf8() -> bool {
-    for key in ["LC_ALL", "LC_CTYPE", "LANG"] {
-        if let Ok(value) = std::env::var(key) {
-            let value = value.trim();
-            if value.is_empty() {
-                continue;
-            }
-            let lower = value.to_ascii_lowercase();
-            return lower.contains("utf-8") || lower.contains("utf8");
-        }
-    }
-    false
 }
 
 /// Text punctuation for a locale that cannot show it: `×` → `x`, `…` → `...`,
@@ -635,22 +616,6 @@ impl<'w> Formatter<'w> {
 // ============================================================================
 // Utility functions
 // ============================================================================
-
-/// Query terminal width, defaulting to 80 columns.
-pub fn terminal_width() -> u16 {
-    // An explicit COLUMNS override wins so non-TTY consumers (tests, CI
-    // captures) can pin the wrap width deterministically.
-    if let Some(cols) = std::env::var("COLUMNS")
-        .ok()
-        .and_then(|value| value.trim().parse::<u16>().ok())
-        .filter(|cols| *cols >= 40)
-    {
-        return cols;
-    }
-    crossterm::terminal::size()
-        .map(|(cols, _)| cols)
-        .unwrap_or(80)
-}
 
 /// Convert a ratatui Color to a crossterm Color.
 ///

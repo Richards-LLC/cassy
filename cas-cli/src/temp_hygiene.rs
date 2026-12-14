@@ -18,6 +18,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+pub use crate::store::known_repos::scratch_root_base;
+
 /// One mount as reported by the host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MountInfo {
@@ -220,11 +222,6 @@ pub fn guard_isolated_root(
         }
         ScratchRootVerdict::Refuse(message) => anyhow::bail!(message),
     }
-}
-
-/// `~/.cas/scratch` — the disk-backed home for disposable roots.
-pub fn scratch_root_base() -> PathBuf {
-    crate::store::known_repos::host_cas_dir().join("scratch")
 }
 
 /// Default location for a named disposable root: `~/.cas/scratch/<name>`.

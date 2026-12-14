@@ -26,12 +26,12 @@ use crate::bounded_process::Command;
 use std::sync::OnceLock;
 
 /// Factory supervisor guide - embedded at compile time (source of truth)
-pub const SUPERVISOR_GUIDE: &str = include_str!("builtins/skills/cas-supervisor.md");
+pub const SUPERVISOR_GUIDE: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md");
 
 /// Factory worker guide - embedded at compile time (source of truth)
-pub const WORKER_GUIDE: &str = include_str!("builtins/skills/cas-worker.md");
+pub const WORKER_GUIDE: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-worker.md");
 
-pub const CHECKLIST_GUIDE: &str = include_str!("builtins/skills/cas-supervisor-checklist.md");
+pub const CHECKLIST_GUIDE: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor-checklist.md");
 
 /// The one place shipped skill text states the per-harness tool prefix
 /// (audit D1). Every other mention of a Cassy tool uses its bare name. It
@@ -69,7 +69,7 @@ macro_rules! task_verifier_agent {
             $prefix, "search, ",
             $prefix, "artifact, ",
             $prefix, "coordination\nmetadata:\n  managed_by: cas\n---\n",
-            include_str!("builtins/agents/task-verifier.body.md")
+            include_str!("../../../cas-cli/src/builtins/agents/task-verifier.body.md")
         )
     };
 }
@@ -87,7 +87,7 @@ pub const BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// agents remain inert and their old managed copies are pruned.
 pub const CODEX_BUILTIN_AGENTS: &[BuiltinFile] = &[BuiltinFile {
     path: "agents/task-verifier.toml",
-    content: include_str!("builtins/codex/agents/task-verifier.toml"),
+    content: include_str!("../../../cas-cli/src/builtins/codex/agents/task-verifier.toml"),
 }];
 
 /// Hash of the unmodified cas-f4ea personal seed (fixture: finish-cas-f4ea.md).
@@ -160,7 +160,7 @@ fn prune_project_finish(target_dir: &Path) -> std::io::Result<Vec<String>> {
     };
     let mut state = BuiltinReferenceState::load(target_dir)?;
     let hash = file_bytes_hash(&bytes);
-    let current = file_bytes_hash(include_str!("builtins/skills/finish/SKILL.md").as_bytes());
+    let current = file_bytes_hash(include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md").as_bytes());
     if hash != current && state.files.get(relative) != Some(&hash) && !is_shipped_builtin_reference_version(relative, &hash) {
         return Ok(Vec::new());
     }
@@ -288,58 +288,58 @@ fn prepare_finish(harness: SupervisorCli, target_dir: &Path) -> std::io::Result<
 
 /// All built-in skills managed by Cassy
 pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
-    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("builtins/skills/cas-browser-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("builtins/skills/cas-playwright-tests/SKILL.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("builtins/skills/cas-playwright-tests/references/configuration.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("builtins/skills/cas-playwright-tests/references/current-api.md") },
-    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("builtins/skills/cas-tdd/SKILL.md") },
+    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/current-api.md") },
+    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-tdd/SKILL.md") },
     BuiltinFile {
         path: "skills/finish/SKILL.md",
-        content: include_str!("builtins/skills/finish/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/standby/SKILL.md",
-        content: include_str!("builtins/skills/standby/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/standby/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/SKILL.md",
-        content: include_str!("builtins/skills/cas-memory-management/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/schema.yaml",
-        content: include_str!("builtins/skills/cas-memory-management/references/schema.yaml"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/references/schema.yaml"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/body-templates.md",
-        content: include_str!("builtins/skills/cas-memory-management/references/body-templates.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/references/body-templates.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/overlap-detection.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/overlap-detection.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/overlap-detection.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/lifecycle-and-storage.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/lifecycle-and-storage.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/lifecycle-and-storage.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/response-shapes.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/response-shapes.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/response-shapes.md"
         ),
     },
-    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("builtins/skills/cas-memory-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-audit/SKILL.md") },
     BuiltinFile {
         path: "skills/cas-search/SKILL.md",
-        content: include_str!("builtins/skills/cas-search.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-search.md"),
     },
     BuiltinFile {
         path: "skills/cas-task-tracking/SKILL.md",
-        content: include_str!("builtins/skills/cas-task-tracking.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-task-tracking.md"),
     },
     // session-learn (cas-39f5, EPIC cas-ebea): 7-signal session classifier
     // borrowed from third-brain-v5-skills. This is the human procedure; the
@@ -348,203 +348,203 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // `[memory] session_learn_auto = false`.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
-        content: include_str!("builtins/skills/session-learn/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/SKILL.md",
-        content: include_str!("builtins/skills/cas-supervisor.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-release-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/brief-template.md",
-        content: include_str!("builtins/skills/cas-release-report/references/brief-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/brief-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/exemplar.md",
-        content: include_str!("builtins/skills/cas-release-report/references/exemplar.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/exemplar.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/pdf.md",
-        content: include_str!("builtins/skills/cas-release-report/references/pdf.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/pdf.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/template.html",
-        content: include_str!("builtins/skills/cas-release-report/references/template.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/template.html"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/scripts/render.py",
-        content: include_str!("builtins/skills/cas-release-report/scripts/render.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/scripts/render.py"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/SKILL.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/PROFILE-template.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/PROFILE-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/PROFILE-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/notes-contract.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/notes-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/notes-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/notes-skeleton.html",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/notes-skeleton.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/notes-skeleton.html"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/DELIVERY-template.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/DELIVERY-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/DELIVERY-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/rounds.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/rounds.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/rounds.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/handoff.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/handoff.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/handoff.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/report-contract.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/report-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/report-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/report-skeleton.html",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/scripts/check-sow.py",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/scripts/check-sow.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/scripts/check-sow.py"),
     },
     BuiltinFile {
         path: "skills/cas-client-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-client-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-client-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-client-report/references/accounting-entries.md",
-        content: include_str!("builtins/skills/cas-client-report/references/accounting-entries.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-client-report/references/accounting-entries.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-feature-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/references/report-contract.md",
-        content: include_str!("builtins/skills/cas-feature-report/references/report-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/references/report-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/references/report-template.html",
-        content: include_str!("builtins/skills/cas-feature-report/references/report-template.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/references/report-template.html"),
     },
     BuiltinFile {
         path: "skills/cas-cut-release/SKILL.md",
-        content: include_str!("builtins/skills/cas-cut-release/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cut-release/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-cut-release/references/failure-log.md",
-        content: include_str!("builtins/skills/cas-cut-release/references/failure-log.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cut-release/references/failure-log.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/SKILL.md",
-        content: include_str!("builtins/skills/cas-shadow-review/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/references/spec.md",
-        content: include_str!("builtins/skills/cas-shadow-review/references/spec.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/references/spec.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/references/standards.md",
-        content: include_str!("builtins/skills/cas-shadow-review/references/standards.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/references/standards.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/LICENSE",
-        content: include_str!("builtins/skills/cas-shadow-review/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/LICENSE"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/preflight.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/preflight.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/preflight.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/intake.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/intake.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/intake.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/planning.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/planning.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/planning.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/workflow.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/workflow.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/correction-proof.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/correction-proof.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/correction-proof.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/worker-recovery.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/worker-recovery.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/worker-recovery.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reference.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reference.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reference.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/operator-reply.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/operator-reply.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/filing-cas-bugs.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/filing-cas-bugs.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/filing-cas-bugs.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/model-selection.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/model-selection.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reminders.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reminders.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reminders.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/epic-driving.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/epic-driving.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/epic-driving.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/epic-flow-walk.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/epic-flow-walk.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/epic-flow-walk.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reporting-and-routing.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reporting-and-routing.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reporting-and-routing.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor-checklist/SKILL.md",
-        content: include_str!("builtins/skills/cas-supervisor-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/SKILL.md",
-        content: include_str!("builtins/skills/cas-worker.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/close-gate.md",
-        content: include_str!("builtins/skills/cas-worker/references/close-gate.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/close-gate.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/recovery.md",
-        content: include_str!("builtins/skills/cas-worker/references/recovery.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/recovery.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/details.md",
-        content: include_str!("builtins/skills/cas-worker/references/details.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/details.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/discipline.md",
-        content: include_str!("builtins/skills/cas-worker/references/discipline.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md"),
     },
     // verify-before-claim skill (cas-5b2a, EPIC cas-ebea third-brain borrow).
     // Pre-close agent-discipline layer that forces workers to name, run, and
@@ -553,57 +553,57 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // gate underneath.
     BuiltinFile {
         path: "skills/verify-before-claim/SKILL.md",
-        content: include_str!("builtins/skills/verify-before-claim/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/verify-before-claim/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-codex-exec/SKILL.md",
-        content: include_str!("builtins/skills/cas-codex-exec/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-codex-exec/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cli-routing/SKILL.md",
-        content: include_str!("builtins/skills/cli-routing/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cli-routing/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cli-routing/references/routing.md",
-        content: include_str!("builtins/skills/cli-routing/references/routing.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cli-routing/references/routing.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/SKILL.md",
-        content: include_str!("builtins/skills/cas-brainstorm/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/references/handoff.md",
-        content: include_str!("builtins/skills/cas-brainstorm/references/handoff.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/references/handoff.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/references/requirements-capture.md",
-        content: include_str!("builtins/skills/cas-brainstorm/references/requirements-capture.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/references/requirements-capture.md"),
     },
     BuiltinFile {
         path: "skills/cas-ideate/SKILL.md",
-        content: include_str!("builtins/skills/cas-ideate/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ideate/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-ideate/references/post-ideation-workflow.md",
-        content: include_str!("builtins/skills/cas-ideate/references/post-ideation-workflow.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ideate/references/post-ideation-workflow.md"),
     },
     // project-overview skill (EPIC cas-19a2b): generates
     // docs/PRODUCT_OVERVIEW.md for any project and writes a thin memory
     // pointer so Cassy search surfaces the doc.
     BuiltinFile {
         path: "skills/project-overview/SKILL.md",
-        content: include_str!("builtins/skills/project-overview/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/project-overview/SKILL.md"),
     },
     // codemap skill (cas-4d84): remediation skill for the codemap
     // freshness gate. Generates .claude/CODEMAP.md so SessionStart and
     // PreToolUse stop nagging.
     BuiltinFile {
         path: "skills/codemap/SKILL.md",
-        content: include_str!("builtins/skills/codemap/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/codemap/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/codemap/references/doc-hygiene.md",
-        content: include_str!("builtins/skills/codemap/references/doc-hygiene.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/codemap/references/doc-hygiene.md"),
     },
     // cas-servers skill (cas-7c93, GH #87): the sanctioned lifecycle for
     // long-running servers. Registered servers are the only ones that survive
@@ -611,277 +611,277 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // they reach for `npm run dev &`.
     BuiltinFile {
         path: "skills/cas-servers/SKILL.md",
-        content: include_str!("builtins/skills/cas-servers/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-servers/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-commander-themes/SKILL.md",
-        content: include_str!("builtins/skills/cas-commander-themes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-commander-themes/SKILL.md"),
     },
     // cas-1219: MCP installation and diagnosis guidance from the field-tested
     // operator runbook. The linked diagnosis reference ships with it.
     BuiltinFile {
         path: "skills/mcp-integration/SKILL.md",
-        content: include_str!("builtins/skills/mcp-integration/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/mcp-integration/references/diagnosis.md",
-        content: include_str!("builtins/skills/mcp-integration/references/diagnosis.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/references/diagnosis.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/SKILL.md",
-        content: include_str!("builtins/skills/cas-html-reports/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/report-types.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/report-types.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/report-types.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/presentation-rules.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/presentation-rules.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/presentation-rules.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/technical-contract.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/technical-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/technical-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/review-checklist.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/review-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/review-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/accounting-entries.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/accounting-entries.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/accounting-entries.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/scripts/accounting-journals.py",
-        content: include_str!("builtins/skills/cas-html-reports/scripts/accounting-journals.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/scripts/accounting-journals.py"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-chart.json",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-chart.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-chart.json"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.json",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.json"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/supervisor-brief.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/supervisor-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/supervisor-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/sources.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/sources.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/sources.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/investigation-annotated-timeline.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/executive-variance-brief.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/executive-variance-brief.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
     },
     // cas-1e7e: cross-harness data visualization guidance for static evidence artifacts.
     BuiltinFile {
         path: "skills/cas-dataviz/SKILL.md",
-        content: include_str!("builtins/skills/cas-dataviz/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/references/design-review.md",
-        content: include_str!("builtins/skills/cas-dataviz/references/design-review.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/references/design-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/references/quality-checklist.md",
-        content: include_str!("builtins/skills/cas-dataviz/references/quality-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/references/quality-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/scripts/validate_palette.js",
-        content: include_str!("builtins/skills/cas-dataviz/scripts/validate_palette.js"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/scripts/validate_palette.js"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.html",
-        content: include_str!("builtins/skills/cas-dataviz/examples/send-backs-dot-strip.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.html"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.why.md",
-        content: include_str!("builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
     },
     // design-spec skill (GH #64): generates DESIGN.md — the UI/UX source of
     // truth (normative token frontmatter + 8 sections). Design counterpart to
     // codemap (structure) and project-overview (domain).
     BuiltinFile {
         path: "skills/design-spec/SKILL.md",
-        content: include_str!("builtins/skills/design-spec/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
     },
     // cas-d967: the Petrastella design language every project inherits through
     // design-spec and overrides in DESIGN.md; tokens are the machine-readable twin.
     BuiltinFile {
         path: "skills/design-spec/references/petrastella-design-language.md",
-        content: include_str!("builtins/skills/design-spec/references/petrastella-design-language.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/petrastella-design-language.md"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/design-tokens.json",
-        content: include_str!("builtins/skills/design-spec/references/design-tokens.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-tokens.json"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/tokens.css",
-        content: include_str!("builtins/skills/design-spec/references/tokens.css"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/tokens.css"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/design-md-first.md",
-        content: include_str!("builtins/skills/design-spec/references/design-md-first.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-md-first.md"),
     },
     // cas-ui-craft skill (cas-d967) : concept brief before any render,
     // first-three-seconds rule, form vocabulary, scored critique rubric with a
     // merge floor, and four annotated exemplars.
     BuiltinFile {
         path: "skills/cas-ui-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-ui-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/concept-brief.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/concept-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/concept-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/form-vocabulary.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/form-vocabulary.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/form-vocabulary.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/critique-rubric.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/critique-rubric.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/critique-rubric.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/report.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/report.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/report.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/dashboard.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/dashboard.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/dashboard.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/product-page.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/product-page.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/product-page.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/before-after.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/before-after.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/before-after.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/scripts/visual-qa.mjs",
-        content: include_str!("builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
     },
     // cas-21dc: demo-statement exploration matrix and durable evidence ledger.
     BuiltinFile {
         path: "skills/cas-qa-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-qa-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/journeys.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/journeys.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/journeys.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/matrix-builder.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/matrix-builder.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/matrix-builder.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/evidence-ledger.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/evidence-ledger.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-ledger.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verifier-evidence-gate.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/release-quality-review.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/release-quality-review.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/release-quality-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/exemplar.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/exemplar.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/exemplar.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/telemetry-sweep.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/telemetry-sweep.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/telemetry-sweep.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/evidence-bundle.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
     },
     // cas-619f: the independent reviewer's procedure for a qa-pass task.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/independent-pass.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/independent-pass.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/independent-pass.md"),
     },
     // cas-0bf6: verification kit generator, maintenance sweep, feature-map
     // template and its static check.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verify-harness.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/verify-harness.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/maintain.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/maintain.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/maintain.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/feature-template.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/feature-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/feature-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/check-feature-map.mjs",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/walk-kit.mjs",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/model-boundary.py",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/model-boundary.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/model-boundary.py"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/model-boundary.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/model-boundary.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/model-boundary.md"),
     },
     // cas-release-notes skill (GH #65): drafts/posts the user + dev Slack threads
     // for every staging/main merge and installs the canonical rubric template
     // at docs/release-notes/RUBRIC.md when a project has none.
     BuiltinFile {
         path: "skills/cas-release-notes/SKILL.md",
-        content: include_str!("builtins/skills/cas-release-notes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-notes/references/RUBRIC-template.md",
-        content: include_str!("builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
     },
     // violet skill (cas-945f, GH #687): the default Slack transport for
     // every harness. The Violet hub holds the Slack bot credential
@@ -893,34 +893,34 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // release-notes still owns what the message says.
     BuiltinFile {
         path: "skills/violet/SKILL.md",
-        content: include_str!("builtins/skills/violet/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/registration.md",
-        content: include_str!("builtins/skills/violet/references/registration.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/registration.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/publication.md",
-        content: include_str!("builtins/skills/violet/references/publication.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/publication.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/contract.md",
-        content: include_str!("builtins/skills/violet/references/contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/contract.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/attachments.md",
-        content: include_str!("builtins/skills/violet/references/attachments.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/attachments.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/push-wake.md",
-        content: include_str!("builtins/skills/violet/references/push-wake.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/push-wake.md"),
     },
     // slack-formatting (cas-d47fd750acf1df00): readable Slack bodies for every
     // violet post, thread and push-wake reply, with the operator's hard rules
     // (attached files only; times in CT).
     BuiltinFile {
         path: "skills/slack-formatting/SKILL.md",
-        content: include_str!("builtins/skills/slack-formatting/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/slack-formatting/SKILL.md"),
     },
     // One-release managed redirect; sync replaces installed legacy bodies.
     // cas-github-issues skill (cas-ff2f, GH #94): the recurring GitHub Issues
@@ -930,17 +930,17 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // cron prompt invokes this skill by name, so it must resolve after sync.
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
-        content: include_str!("builtins/skills/cas-github-issues/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
     },
     // Legacy Nuxt redirect and corrected stack reference; authoring is stack-neutral.
     BuiltinFile {
         path: "skills/cas-nuxt-playwright/SKILL.md",
-        content: include_str!("builtins/skills/cas-nuxt-playwright/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-nuxt-playwright/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
         content: include_str!(
-            "builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
+            "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
     },
     // cas-playwright-debug skill: current-stable failure diagnosis
@@ -948,125 +948,125 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // Optional project skill, detected from a Playwright dependency/config.
     BuiltinFile {
         path: "skills/cas-playwright-debug/SKILL.md",
-        content: include_str!("builtins/skills/cas-playwright-debug/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-debug/SKILL.md"),
     },
     // cas-frontend-engineering skill: project-agnostic implementation craft
     // for component boundaries, state, accessibility, performance, tokens,
     // motion, and Playwright acceptance.
     BuiltinFile {
         path: "skills/cas-frontend-engineering/SKILL.md",
-        content: include_str!("builtins/skills/cas-frontend-engineering/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-frontend-engineering/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/playwright-acceptance.md",
-        content: include_str!("builtins/skills/cas-frontend-engineering/references/playwright-acceptance.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/playwright-acceptance.md"),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/LICENSE",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/LICENSE"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/LICENSE"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/NOTICE.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/NOTICE.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/NOTICE.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/accessibility.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/accessibility.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/accessibility.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/dark-mode.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/dark-mode.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/dark-mode.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/forms.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/forms.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/forms.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/index.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/index.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/index.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/menu.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/menu.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/menu.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/tabs.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/tabs.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/tabs.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md"
         ),
     },
     // fallow skill: vendored from https://github.com/fallow-rs/fallow-skills
@@ -1076,123 +1076,123 @@ pub const BUILTIN_SKILLS: &[BuiltinFile] = &[
     // injected so `cas sync` keeps user copies fresh.
     BuiltinFile {
         path: "skills/fallow/SKILL.md",
-        content: include_str!("builtins/skills/fallow/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/cli-reference.md",
-        content: include_str!("builtins/skills/fallow/references/cli-reference.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/cli-reference.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/gotchas.md",
-        content: include_str!("builtins/skills/fallow/references/gotchas.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/gotchas.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/patterns.md",
-        content: include_str!("builtins/skills/fallow/references/patterns.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/patterns.md"),
     },
     // cas-writing-for-agents: adapted from mattpocock/skills (MIT, © 2026 Matt Pocock).
     BuiltinFile {
         path: "skills/cas-writing-for-agents/SKILL.md",
-        content: include_str!("builtins/skills/cas-writing-for-agents/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-writing-for-agents/LICENSE",
-        content: include_str!("builtins/skills/cas-writing-for-agents/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/LICENSE"),
     },
     // cas-cli-craft: terminal and text design craft (cas-4df0). No CAS tool
     // calls, so the codex and grok twins are byte-identical to this source.
     BuiltinFile {
         path: "skills/cas-cli-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-cli-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/concept-brief.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/concept-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/concept-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/output-contract.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/output-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/output-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/critique-rubric.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/critique-rubric.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/critique-rubric.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/status-screen.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/status-screen.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/status-screen.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/doctor-report.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/doctor-report.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/doctor-report.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/long-running.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/long-running.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/long-running.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/before-after.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/before-after.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/before-after.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/scripts/terminal-qa.mjs",
-        content: include_str!("builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/SKILL.md",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/LICENSE",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/LICENSE"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh"),
     },
-    BuiltinFile { path: "skills/cas-codebase-design/SKILL.md", content: include_str!("builtins/skills/cas-codebase-design/SKILL.md") },
-    BuiltinFile { path: "skills/cas-codebase-design/LICENSE", content: include_str!("builtins/skills/cas-codebase-design/LICENSE") },
-    BuiltinFile { path: "skills/cas-codebase-design/references/design-it-twice.md", content: include_str!("builtins/skills/cas-codebase-design/references/design-it-twice.md") },
-    BuiltinFile { path: "skills/cas-codebase-design/references/principles.md", content: include_str!("builtins/skills/cas-codebase-design/references/principles.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/SKILL.md", content: include_str!("builtins/skills/cas-writing-tests/SKILL.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/LICENSE", content: include_str!("builtins/skills/cas-writing-tests/LICENSE") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/tests.md", content: include_str!("builtins/skills/cas-writing-tests/references/tests.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/mocking.md", content: include_str!("builtins/skills/cas-writing-tests/references/mocking.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/brief-test-phrases.txt", content: include_str!("builtins/skills/cas-writing-tests/references/brief-test-phrases.txt") },
-    BuiltinFile { path: "skills/cas-improve-architecture/SKILL.md", content: include_str!("builtins/skills/cas-improve-architecture/SKILL.md") },
-    BuiltinFile { path: "skills/cas-improve-architecture/LICENSE", content: include_str!("builtins/skills/cas-improve-architecture/LICENSE") },
-    BuiltinFile { path: "skills/cas-retro/SKILL.md", content: include_str!("builtins/skills/cas-retro/SKILL.md") },
-    BuiltinFile { path: "skills/cas-retro/LICENSE", content: include_str!("builtins/skills/cas-retro/LICENSE") },
-    BuiltinFile { path: "skills/cas-retro/references/release-replay-example.md", content: include_str!("builtins/skills/cas-retro/references/release-replay-example.md") },
-    BuiltinFile { path: "skills/cas-wizard/SKILL.md", content: include_str!("builtins/skills/cas-wizard/SKILL.md") },
-    BuiltinFile { path: "skills/cas-wizard/template.sh", content: include_str!("builtins/skills/cas-wizard/template.sh") },
-    BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
-    BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("builtins/skills/cas-why/SKILL.md") },
-    BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("builtins/skills/cas-ci-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("builtins/skills/cas-fixy/SKILL.md") },
-    BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("builtins/skills/cas-no-comments/SKILL.md") },
-    BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("builtins/skills/cas-no-comments/LICENSE") },
-    BuiltinFile { path: "skills/cas-no-comments/references/reviewer.md", content: include_str!("builtins/skills/cas-no-comments/references/reviewer.md") },
-    BuiltinFile { path: "skills/cas-test-audit/SKILL.md", content: include_str!("builtins/skills/cas-test-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/detectors.md", content: include_str!("builtins/skills/cas-test-audit/references/detectors.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/ci-timing.md", content: include_str!("builtins/skills/cas-test-audit/references/ci-timing.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("builtins/skills/cas-test-audit/references/ledger.md") },
-    BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("builtins/skills/cas-test-audit/scripts/audit.py") },
-    BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("builtins/skills/cas-test-audit/scripts/history.py") },
-    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("builtins/skills/cas-text-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("builtins/skills/cas-to-questionnaire/SKILL.md") },
-    BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("builtins/skills/cas-image-generate/SKILL.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("builtins/skills/cas-image-generate/references/asset-playbook.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/svg-web-assets.md", content: include_str!("builtins/skills/cas-image-generate/references/svg-web-assets.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/style-harvest.md", content: include_str!("builtins/skills/cas-image-generate/references/style-harvest.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/output-checklist.md", content: include_str!("builtins/skills/cas-image-generate/references/output-checklist.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/providers.md", content: include_str!("builtins/skills/cas-image-generate/references/providers.md") },
-    BuiltinFile { path: "skills/cas-image-generate/scripts/generate-image.sh", content: include_str!("builtins/skills/cas-image-generate/scripts/generate-image.sh") },
-    BuiltinFile { path: "skills/cas-technical-drawing/SKILL.md", content: include_str!("builtins/skills/cas-technical-drawing/SKILL.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/model-schema.md", content: include_str!("builtins/skills/cas-technical-drawing/references/model-schema.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/drafting-conventions.md", content: include_str!("builtins/skills/cas-technical-drawing/references/drafting-conventions.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/likeness-critique.md", content: include_str!("builtins/skills/cas-technical-drawing/references/likeness-critique.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/scripts/draft.mjs", content: include_str!("builtins/skills/cas-technical-drawing/scripts/draft.mjs") },
-    BuiltinFile { path: "skills/cas-technical-drawing/examples/shelf-box.json", content: include_str!("builtins/skills/cas-technical-drawing/examples/shelf-box.json") },
+    BuiltinFile { path: "skills/cas-codebase-design/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/SKILL.md") },
+    BuiltinFile { path: "skills/cas-codebase-design/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/LICENSE") },
+    BuiltinFile { path: "skills/cas-codebase-design/references/design-it-twice.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/references/design-it-twice.md") },
+    BuiltinFile { path: "skills/cas-codebase-design/references/principles.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/references/principles.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/SKILL.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/LICENSE") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/tests.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/tests.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/mocking.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/mocking.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/brief-test-phrases.txt", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/brief-test-phrases.txt") },
+    BuiltinFile { path: "skills/cas-improve-architecture/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-improve-architecture/SKILL.md") },
+    BuiltinFile { path: "skills/cas-improve-architecture/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-improve-architecture/LICENSE") },
+    BuiltinFile { path: "skills/cas-retro/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/SKILL.md") },
+    BuiltinFile { path: "skills/cas-retro/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/LICENSE") },
+    BuiltinFile { path: "skills/cas-retro/references/release-replay-example.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/references/release-replay-example.md") },
+    BuiltinFile { path: "skills/cas-wizard/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-wizard/SKILL.md") },
+    BuiltinFile { path: "skills/cas-wizard/template.sh", content: include_str!("../../../cas-cli/src/builtins/skills/cas-wizard/template.sh") },
+    BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
+    BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-fixy/SKILL.md") },
+    BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/SKILL.md") },
+    BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/LICENSE") },
+    BuiltinFile { path: "skills/cas-no-comments/references/reviewer.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/references/reviewer.md") },
+    BuiltinFile { path: "skills/cas-test-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/detectors.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/detectors.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/ci-timing.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/ci-timing.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/ledger.md") },
+    BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/audit.py") },
+    BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/history.py") },
+    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-text-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-to-questionnaire/SKILL.md") },
+    BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/SKILL.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/asset-playbook.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/svg-web-assets.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/svg-web-assets.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/style-harvest.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/style-harvest.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/output-checklist.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/output-checklist.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/providers.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/providers.md") },
+    BuiltinFile { path: "skills/cas-image-generate/scripts/generate-image.sh", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/scripts/generate-image.sh") },
+    BuiltinFile { path: "skills/cas-technical-drawing/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/SKILL.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/model-schema.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/model-schema.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/drafting-conventions.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/drafting-conventions.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/likeness-critique.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/likeness-critique.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/scripts/draft.mjs", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/scripts/draft.mjs") },
+    BuiltinFile { path: "skills/cas-technical-drawing/examples/shelf-box.json", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/examples/shelf-box.json") },
 ];
 
 /// Built-in Workflow scripts shipped to `.claude/workflows/` on `cas update --sync`.
@@ -1212,900 +1212,900 @@ pub const BUILTIN_WORKFLOWS: &[BuiltinFile] = &[
 /// (prefix-neutral, audit D1) files plus the Codex-tailored
 /// `cas-codex-supervisor-checklist` and the `agents/openai.yaml` policies.
 pub const CODEX_BUILTIN_SKILLS: &[BuiltinFile] = &[
-    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("builtins/skills/cas-browser-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("builtins/skills/cas-playwright-tests/SKILL.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("builtins/skills/cas-playwright-tests/references/configuration.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("builtins/skills/cas-playwright-tests/references/current-api.md") },
-    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("builtins/skills/cas-tdd/SKILL.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-writing-tests/agents/openai.yaml") },
-    BuiltinFile { path: "skills/cas-playwright-tests/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-playwright-tests/agents/openai.yaml") },
-    BuiltinFile { path: "skills/cas-tdd/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-tdd/agents/openai.yaml") },
+    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/current-api.md") },
+    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-tdd/SKILL.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-writing-tests/agents/openai.yaml") },
+    BuiltinFile { path: "skills/cas-playwright-tests/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-playwright-tests/agents/openai.yaml") },
+    BuiltinFile { path: "skills/cas-tdd/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-tdd/agents/openai.yaml") },
     BuiltinFile {
         path: "skills/finish/SKILL.md",
-        content: include_str!("builtins/skills/finish/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/standby/SKILL.md",
-        content: include_str!("builtins/skills/standby/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/standby/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/SKILL.md",
-        content: include_str!("builtins/skills/cas-memory-management/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/schema.yaml",
-        content: include_str!("builtins/skills/cas-memory-management/references/schema.yaml"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/references/schema.yaml"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/body-templates.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/body-templates.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/body-templates.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/overlap-detection.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/overlap-detection.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/overlap-detection.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/lifecycle-and-storage.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/lifecycle-and-storage.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/lifecycle-and-storage.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/response-shapes.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/response-shapes.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/response-shapes.md"
         ),
     },
-    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("builtins/skills/cas-memory-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-audit/SKILL.md") },
     BuiltinFile {
         path: "skills/cas-search/SKILL.md",
-        content: include_str!("builtins/skills/cas-search.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-search.md"),
     },
     BuiltinFile {
         path: "skills/cas-task-tracking/SKILL.md",
-        content: include_str!("builtins/skills/cas-task-tracking.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-task-tracking.md"),
     },
     // session-learn (cas-39f5, EPIC cas-ebea) — Codex mirror. Kept
     // byte-identical to the .claude copy by regression test in
     // `test_session_learn_mirrors_are_identical`.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
-        content: include_str!("builtins/skills/session-learn/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/SKILL.md",
-        content: include_str!("builtins/skills/cas-supervisor.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-release-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/brief-template.md",
-        content: include_str!("builtins/skills/cas-release-report/references/brief-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/brief-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/exemplar.md",
-        content: include_str!("builtins/skills/cas-release-report/references/exemplar.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/exemplar.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/pdf.md",
-        content: include_str!("builtins/skills/cas-release-report/references/pdf.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/pdf.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/template.html",
-        content: include_str!("builtins/skills/cas-release-report/references/template.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/template.html"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/scripts/render.py",
-        content: include_str!("builtins/skills/cas-release-report/scripts/render.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/scripts/render.py"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/SKILL.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/PROFILE-template.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/PROFILE-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/PROFILE-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/notes-contract.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/notes-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/notes-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/notes-skeleton.html",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/notes-skeleton.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/notes-skeleton.html"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/DELIVERY-template.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/DELIVERY-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/DELIVERY-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/rounds.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/rounds.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/rounds.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/handoff.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/handoff.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/handoff.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/report-contract.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/report-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/report-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/report-skeleton.html",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/scripts/check-sow.py",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/scripts/check-sow.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/scripts/check-sow.py"),
     },
     BuiltinFile {
         path: "skills/cas-client-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-client-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-client-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-client-report/references/accounting-entries.md",
-        content: include_str!("builtins/skills/cas-client-report/references/accounting-entries.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-client-report/references/accounting-entries.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-feature-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/references/report-contract.md",
-        content: include_str!("builtins/skills/cas-feature-report/references/report-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/references/report-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/references/report-template.html",
-        content: include_str!("builtins/skills/cas-feature-report/references/report-template.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/references/report-template.html"),
     },
     BuiltinFile {
         path: "skills/cas-cut-release/SKILL.md",
-        content: include_str!("builtins/skills/cas-cut-release/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cut-release/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-cut-release/references/failure-log.md",
-        content: include_str!("builtins/skills/cas-cut-release/references/failure-log.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cut-release/references/failure-log.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/SKILL.md",
-        content: include_str!("builtins/skills/cas-shadow-review/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/references/spec.md",
-        content: include_str!("builtins/skills/cas-shadow-review/references/spec.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/references/spec.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/references/standards.md",
-        content: include_str!("builtins/skills/cas-shadow-review/references/standards.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/references/standards.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/LICENSE",
-        content: include_str!("builtins/skills/cas-shadow-review/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/LICENSE"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/preflight.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/preflight.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/preflight.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/intake.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/intake.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/intake.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/planning.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/planning.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/planning.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/workflow.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/workflow.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/correction-proof.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/correction-proof.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/correction-proof.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/worker-recovery.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/worker-recovery.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/worker-recovery.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reference.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reference.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reference.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/operator-reply.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/operator-reply.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/filing-cas-bugs.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/filing-cas-bugs.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/filing-cas-bugs.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/model-selection.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/model-selection.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reminders.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reminders.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reminders.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/epic-driving.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/epic-driving.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/epic-driving.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/epic-flow-walk.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/epic-flow-walk.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/epic-flow-walk.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reporting-and-routing.md",
         content: include_str!(
-            "builtins/skills/cas-supervisor/references/reporting-and-routing.md"
+            "../../../cas-cli/src/builtins/skills/cas-supervisor/references/reporting-and-routing.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-codex-supervisor-checklist/SKILL.md",
-        content: include_str!("builtins/codex/skills/cas-codex-supervisor-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-codex-supervisor-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/SKILL.md",
-        content: include_str!("builtins/skills/cas-worker.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/close-gate.md",
-        content: include_str!("builtins/skills/cas-worker/references/close-gate.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/close-gate.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/recovery.md",
-        content: include_str!("builtins/skills/cas-worker/references/recovery.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/recovery.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/details.md",
-        content: include_str!("builtins/skills/cas-worker/references/details.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/details.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/discipline.md",
-        content: include_str!("builtins/skills/cas-worker/references/discipline.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md"),
     },
     // verify-before-claim skill (cas-5b2a) — codex mirror. See claude-side
     // entry above for context.
     BuiltinFile {
         path: "skills/verify-before-claim/SKILL.md",
-        content: include_str!("builtins/skills/verify-before-claim/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/verify-before-claim/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-codex-exec/SKILL.md",
-        content: include_str!("builtins/skills/cas-codex-exec/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-codex-exec/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cli-routing/SKILL.md",
-        content: include_str!("builtins/skills/cli-routing/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cli-routing/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cli-routing/references/routing.md",
-        content: include_str!("builtins/skills/cli-routing/references/routing.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cli-routing/references/routing.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/SKILL.md",
-        content: include_str!("builtins/skills/cas-brainstorm/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/references/handoff.md",
-        content: include_str!("builtins/skills/cas-brainstorm/references/handoff.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/references/handoff.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/references/requirements-capture.md",
         content: include_str!(
-            "builtins/skills/cas-brainstorm/references/requirements-capture.md"
+            "../../../cas-cli/src/builtins/skills/cas-brainstorm/references/requirements-capture.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-ideate/SKILL.md",
-        content: include_str!("builtins/skills/cas-ideate/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ideate/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-ideate/references/post-ideation-workflow.md",
         content: include_str!(
-            "builtins/skills/cas-ideate/references/post-ideation-workflow.md"
+            "../../../cas-cli/src/builtins/skills/cas-ideate/references/post-ideation-workflow.md"
         ),
     },
     // project-overview skill (EPIC cas-19a2b) — codex mirror.
     BuiltinFile {
         path: "skills/project-overview/SKILL.md",
-        content: include_str!("builtins/skills/project-overview/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/project-overview/SKILL.md"),
     },
     // codemap skill (cas-4d84) — codex mirror.
     BuiltinFile {
         path: "skills/codemap/SKILL.md",
-        content: include_str!("builtins/skills/codemap/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/codemap/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/codemap/references/doc-hygiene.md",
-        content: include_str!("builtins/skills/codemap/references/doc-hygiene.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/codemap/references/doc-hygiene.md"),
     },
     // cas-servers skill (cas-7c93, GH #87) — codex mirror. Kept byte-identical
     // to the .claude copy by `test_builtin_skills_contains_cas_servers`.
     BuiltinFile {
         path: "skills/cas-servers/SKILL.md",
-        content: include_str!("builtins/skills/cas-servers/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-servers/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-commander-themes/SKILL.md",
-        content: include_str!("builtins/skills/cas-commander-themes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-commander-themes/SKILL.md"),
     },
     // cas-1219: byte-identical Codex mirror of the field-tested MCP guidance.
     BuiltinFile {
         path: "skills/mcp-integration/SKILL.md",
-        content: include_str!("builtins/skills/mcp-integration/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/mcp-integration/references/diagnosis.md",
-        content: include_str!("builtins/skills/mcp-integration/references/diagnosis.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/references/diagnosis.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/SKILL.md",
-        content: include_str!("builtins/skills/cas-html-reports/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/report-types.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/report-types.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/report-types.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/presentation-rules.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/presentation-rules.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/presentation-rules.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/technical-contract.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/technical-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/technical-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/review-checklist.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/review-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/review-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/accounting-entries.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/accounting-entries.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/accounting-entries.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/scripts/accounting-journals.py",
-        content: include_str!("builtins/skills/cas-html-reports/scripts/accounting-journals.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/scripts/accounting-journals.py"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-chart.json",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-chart.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-chart.json"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.json",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.json"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/supervisor-brief.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/supervisor-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/supervisor-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/sources.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/sources.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/sources.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/investigation-annotated-timeline.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/executive-variance-brief.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/executive-variance-brief.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/SKILL.md",
-        content: include_str!("builtins/skills/cas-dataviz/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/references/design-review.md",
-        content: include_str!("builtins/skills/cas-dataviz/references/design-review.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/references/design-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/references/quality-checklist.md",
-        content: include_str!("builtins/skills/cas-dataviz/references/quality-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/references/quality-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/scripts/validate_palette.js",
-        content: include_str!("builtins/skills/cas-dataviz/scripts/validate_palette.js"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/scripts/validate_palette.js"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.html",
-        content: include_str!("builtins/skills/cas-dataviz/examples/send-backs-dot-strip.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.html"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.why.md",
-        content: include_str!("builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
     },
     // design-spec skill (GH #64) — codex mirror.
     BuiltinFile {
         path: "skills/design-spec/SKILL.md",
-        content: include_str!("builtins/skills/design-spec/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
     },
     // cas-d967: the Petrastella design language every project inherits through
     // design-spec and overrides in DESIGN.md; tokens are the machine-readable twin.
     BuiltinFile {
         path: "skills/design-spec/references/petrastella-design-language.md",
-        content: include_str!("builtins/skills/design-spec/references/petrastella-design-language.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/petrastella-design-language.md"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/design-tokens.json",
-        content: include_str!("builtins/skills/design-spec/references/design-tokens.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-tokens.json"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/tokens.css",
-        content: include_str!("builtins/skills/design-spec/references/tokens.css"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/tokens.css"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/design-md-first.md",
-        content: include_str!("builtins/skills/design-spec/references/design-md-first.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-md-first.md"),
     },
     // cas-ui-craft skill (cas-d967) — codex mirror: concept brief before any render,
     // first-three-seconds rule, form vocabulary, scored critique rubric with a
     // merge floor, and four annotated exemplars.
     BuiltinFile {
         path: "skills/cas-ui-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-ui-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/concept-brief.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/concept-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/concept-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/form-vocabulary.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/form-vocabulary.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/form-vocabulary.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/critique-rubric.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/critique-rubric.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/critique-rubric.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/report.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/report.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/report.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/dashboard.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/dashboard.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/dashboard.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/product-page.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/product-page.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/product-page.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/before-after.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/before-after.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/before-after.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/scripts/visual-qa.mjs",
-        content: include_str!("builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
     },
     // cas-21dc: Codex mirror of the demo-statement QA skill.
     BuiltinFile {
         path: "skills/cas-qa-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-qa-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/journeys.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/journeys.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/journeys.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/matrix-builder.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/matrix-builder.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/matrix-builder.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/evidence-ledger.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/evidence-ledger.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-ledger.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verifier-evidence-gate.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/release-quality-review.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/release-quality-review.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/release-quality-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/exemplar.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/exemplar.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/exemplar.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/telemetry-sweep.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/telemetry-sweep.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/telemetry-sweep.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/evidence-bundle.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
     },
     // cas-619f: the independent reviewer's procedure for a qa-pass task.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/independent-pass.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/independent-pass.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/independent-pass.md"),
     },
     // cas-0bf6: verification kit generator, maintenance sweep, feature-map
     // template and its static check.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verify-harness.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/verify-harness.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/maintain.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/maintain.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/maintain.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/feature-template.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/feature-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/feature-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/check-feature-map.mjs",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/walk-kit.mjs",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/model-boundary.py",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/model-boundary.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/model-boundary.py"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/model-boundary.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/model-boundary.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/model-boundary.md"),
     },
     // cas-release-notes skill (GH #65) — codex mirror.
     BuiltinFile {
         path: "skills/cas-release-notes/SKILL.md",
-        content: include_str!("builtins/skills/cas-release-notes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-notes/references/RUBRIC-template.md",
-        content: include_str!("builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
     },
     // violet skill (cas-945f, GH #687) — codex mirror. Byte-identical to
     // the shared Claude source.
     BuiltinFile {
         path: "skills/violet/SKILL.md",
-        content: include_str!("builtins/skills/violet/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/registration.md",
-        content: include_str!("builtins/skills/violet/references/registration.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/registration.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/publication.md",
-        content: include_str!("builtins/skills/violet/references/publication.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/publication.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/contract.md",
-        content: include_str!("builtins/skills/violet/references/contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/contract.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/attachments.md",
-        content: include_str!("builtins/skills/violet/references/attachments.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/attachments.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/push-wake.md",
-        content: include_str!("builtins/skills/violet/references/push-wake.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/push-wake.md"),
     },
     // slack-formatting (cas-d47fd750acf1df00): readable Slack bodies for every
     // violet post, thread and push-wake reply, with the operator's hard rules
     // (attached files only; times in CT).
     BuiltinFile {
         path: "skills/slack-formatting/SKILL.md",
-        content: include_str!("builtins/skills/slack-formatting/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/slack-formatting/SKILL.md"),
     },
     // One-release managed redirect; sync replaces installed legacy bodies.
     // cas-github-issues skill (cas-ff2f, GH #94) — codex mirror. Byte-identical
     // to the claude copy except for the harness tool prefix.
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
-        content: include_str!("builtins/skills/cas-github-issues/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
     },
     // cas-nuxt-playwright skill — codex mirror.
     BuiltinFile {
         path: "skills/cas-nuxt-playwright/SKILL.md",
-        content: include_str!("builtins/skills/cas-nuxt-playwright/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-nuxt-playwright/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
         content: include_str!(
-            "builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
+            "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
     },
     // Codex ignores `disable-model-invocation`; `agents/openai.yaml` is its
     // opt-out from implicit invocation.
     BuiltinFile {
         path: "skills/cas-nuxt-playwright/agents/openai.yaml",
-        content: include_str!("builtins/codex/skills/cas-nuxt-playwright/agents/openai.yaml"),
+        content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-nuxt-playwright/agents/openai.yaml"),
     },
     // cas-playwright-debug skill (cas-5e54) — codex mirror, byte-identical.
     BuiltinFile {
         path: "skills/cas-playwright-debug/SKILL.md",
-        content: include_str!("builtins/skills/cas-playwright-debug/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-debug/SKILL.md"),
     },
     // cas-frontend-engineering skill — codex mirror.
     BuiltinFile {
         path: "skills/cas-frontend-engineering/SKILL.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/SKILL.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/SKILL.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/playwright-acceptance.md",
-        content: include_str!("builtins/skills/cas-frontend-engineering/references/playwright-acceptance.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/playwright-acceptance.md"),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/LICENSE",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/LICENSE"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/LICENSE"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/NOTICE.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/NOTICE.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/NOTICE.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/accessibility.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/accessibility.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/accessibility.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/dark-mode.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/dark-mode.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/dark-mode.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/forms.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/forms.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/forms.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/index.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/index.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/index.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/menu.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/menu.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/menu.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/tabs.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/tabs.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/tabs.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md"
         ),
     },
     // fallow skill — codex mirror. See the claude-side entry above for the
     // upstream attribution (fallow-rs/fallow-skills, MIT).
     BuiltinFile {
         path: "skills/fallow/SKILL.md",
-        content: include_str!("builtins/skills/fallow/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/cli-reference.md",
-        content: include_str!("builtins/skills/fallow/references/cli-reference.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/cli-reference.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/gotchas.md",
-        content: include_str!("builtins/skills/fallow/references/gotchas.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/gotchas.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/patterns.md",
-        content: include_str!("builtins/skills/fallow/references/patterns.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/patterns.md"),
     },
     // cas-writing-for-agents: Codex mirror of the MIT Matt Pocock import above.
     BuiltinFile {
         path: "skills/cas-writing-for-agents/SKILL.md",
-        content: include_str!("builtins/skills/cas-writing-for-agents/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-writing-for-agents/LICENSE",
-        content: include_str!("builtins/skills/cas-writing-for-agents/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/LICENSE"),
     },
     // cas-cli-craft: terminal and text design craft (cas-4df0). No CAS tool
     // calls, so the codex and grok twins are byte-identical to this source.
     BuiltinFile {
         path: "skills/cas-cli-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-cli-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/concept-brief.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/concept-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/concept-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/output-contract.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/output-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/output-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/critique-rubric.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/critique-rubric.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/critique-rubric.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/status-screen.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/status-screen.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/status-screen.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/doctor-report.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/doctor-report.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/doctor-report.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/long-running.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/long-running.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/long-running.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/before-after.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/before-after.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/before-after.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/scripts/terminal-qa.mjs",
-        content: include_str!("builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/SKILL.md",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/LICENSE",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/LICENSE"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh"),
     },
-    BuiltinFile { path: "skills/cas-codebase-design/SKILL.md", content: include_str!("builtins/skills/cas-codebase-design/SKILL.md") },
-    BuiltinFile { path: "skills/cas-codebase-design/LICENSE", content: include_str!("builtins/skills/cas-codebase-design/LICENSE") },
-    BuiltinFile { path: "skills/cas-codebase-design/references/design-it-twice.md", content: include_str!("builtins/skills/cas-codebase-design/references/design-it-twice.md") },
-    BuiltinFile { path: "skills/cas-codebase-design/references/principles.md", content: include_str!("builtins/skills/cas-codebase-design/references/principles.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/SKILL.md", content: include_str!("builtins/skills/cas-writing-tests/SKILL.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/LICENSE", content: include_str!("builtins/skills/cas-writing-tests/LICENSE") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/tests.md", content: include_str!("builtins/skills/cas-writing-tests/references/tests.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/mocking.md", content: include_str!("builtins/skills/cas-writing-tests/references/mocking.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/brief-test-phrases.txt", content: include_str!("builtins/skills/cas-writing-tests/references/brief-test-phrases.txt") },
-    BuiltinFile { path: "skills/cas-improve-architecture/SKILL.md", content: include_str!("builtins/skills/cas-improve-architecture/SKILL.md") },
-    BuiltinFile { path: "skills/cas-improve-architecture/LICENSE", content: include_str!("builtins/skills/cas-improve-architecture/LICENSE") },
-    BuiltinFile { path: "skills/cas-retro/SKILL.md", content: include_str!("builtins/skills/cas-retro/SKILL.md") },
-    BuiltinFile { path: "skills/cas-retro/LICENSE", content: include_str!("builtins/skills/cas-retro/LICENSE") },
-    BuiltinFile { path: "skills/cas-retro/references/release-replay-example.md", content: include_str!("builtins/skills/cas-retro/references/release-replay-example.md") },
-    BuiltinFile { path: "skills/cas-retro/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-retro/agents/openai.yaml") },
-    BuiltinFile { path: "skills/cas-improve-architecture/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-improve-architecture/agents/openai.yaml") },
-    BuiltinFile { path: "skills/cas-wizard/SKILL.md", content: include_str!("builtins/skills/cas-wizard/SKILL.md") },
-    BuiltinFile { path: "skills/cas-wizard/template.sh", content: include_str!("builtins/skills/cas-wizard/template.sh") },
-    BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
-    BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("builtins/skills/cas-why/SKILL.md") },
-    BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("builtins/skills/cas-ci-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("builtins/skills/cas-fixy/SKILL.md") },
-    BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("builtins/skills/cas-no-comments/SKILL.md") },
-    BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("builtins/skills/cas-no-comments/LICENSE") },
-    BuiltinFile { path: "skills/cas-no-comments/references/reviewer.md", content: include_str!("builtins/skills/cas-no-comments/references/reviewer.md") },
-    BuiltinFile { path: "skills/cas-test-audit/SKILL.md", content: include_str!("builtins/skills/cas-test-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/detectors.md", content: include_str!("builtins/skills/cas-test-audit/references/detectors.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/ci-timing.md", content: include_str!("builtins/skills/cas-test-audit/references/ci-timing.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("builtins/skills/cas-test-audit/references/ledger.md") },
-    BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("builtins/skills/cas-test-audit/scripts/audit.py") },
-    BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("builtins/skills/cas-test-audit/scripts/history.py") },
-    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("builtins/skills/cas-text-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("builtins/skills/cas-to-questionnaire/SKILL.md") },
-    BuiltinFile { path: "skills/cas-to-questionnaire/agents/openai.yaml", content: include_str!("builtins/codex/skills/cas-to-questionnaire/agents/openai.yaml") },
-    BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("builtins/skills/cas-image-generate/SKILL.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("builtins/skills/cas-image-generate/references/asset-playbook.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/svg-web-assets.md", content: include_str!("builtins/skills/cas-image-generate/references/svg-web-assets.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/style-harvest.md", content: include_str!("builtins/skills/cas-image-generate/references/style-harvest.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/output-checklist.md", content: include_str!("builtins/skills/cas-image-generate/references/output-checklist.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/providers.md", content: include_str!("builtins/skills/cas-image-generate/references/providers.md") },
-    BuiltinFile { path: "skills/cas-image-generate/scripts/generate-image.sh", content: include_str!("builtins/skills/cas-image-generate/scripts/generate-image.sh") },
-    BuiltinFile { path: "skills/cas-technical-drawing/SKILL.md", content: include_str!("builtins/skills/cas-technical-drawing/SKILL.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/model-schema.md", content: include_str!("builtins/skills/cas-technical-drawing/references/model-schema.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/drafting-conventions.md", content: include_str!("builtins/skills/cas-technical-drawing/references/drafting-conventions.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/likeness-critique.md", content: include_str!("builtins/skills/cas-technical-drawing/references/likeness-critique.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/scripts/draft.mjs", content: include_str!("builtins/skills/cas-technical-drawing/scripts/draft.mjs") },
-    BuiltinFile { path: "skills/cas-technical-drawing/examples/shelf-box.json", content: include_str!("builtins/skills/cas-technical-drawing/examples/shelf-box.json") },
+    BuiltinFile { path: "skills/cas-codebase-design/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/SKILL.md") },
+    BuiltinFile { path: "skills/cas-codebase-design/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/LICENSE") },
+    BuiltinFile { path: "skills/cas-codebase-design/references/design-it-twice.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/references/design-it-twice.md") },
+    BuiltinFile { path: "skills/cas-codebase-design/references/principles.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/references/principles.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/SKILL.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/LICENSE") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/tests.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/tests.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/mocking.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/mocking.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/brief-test-phrases.txt", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/brief-test-phrases.txt") },
+    BuiltinFile { path: "skills/cas-improve-architecture/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-improve-architecture/SKILL.md") },
+    BuiltinFile { path: "skills/cas-improve-architecture/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-improve-architecture/LICENSE") },
+    BuiltinFile { path: "skills/cas-retro/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/SKILL.md") },
+    BuiltinFile { path: "skills/cas-retro/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/LICENSE") },
+    BuiltinFile { path: "skills/cas-retro/references/release-replay-example.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/references/release-replay-example.md") },
+    BuiltinFile { path: "skills/cas-retro/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-retro/agents/openai.yaml") },
+    BuiltinFile { path: "skills/cas-improve-architecture/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-improve-architecture/agents/openai.yaml") },
+    BuiltinFile { path: "skills/cas-wizard/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-wizard/SKILL.md") },
+    BuiltinFile { path: "skills/cas-wizard/template.sh", content: include_str!("../../../cas-cli/src/builtins/skills/cas-wizard/template.sh") },
+    BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
+    BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-fixy/SKILL.md") },
+    BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/SKILL.md") },
+    BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/LICENSE") },
+    BuiltinFile { path: "skills/cas-no-comments/references/reviewer.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/references/reviewer.md") },
+    BuiltinFile { path: "skills/cas-test-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/detectors.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/detectors.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/ci-timing.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/ci-timing.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/ledger.md") },
+    BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/audit.py") },
+    BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/history.py") },
+    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-text-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-to-questionnaire/SKILL.md") },
+    BuiltinFile { path: "skills/cas-to-questionnaire/agents/openai.yaml", content: include_str!("../../../cas-cli/src/builtins/codex/skills/cas-to-questionnaire/agents/openai.yaml") },
+    BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/SKILL.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/asset-playbook.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/svg-web-assets.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/svg-web-assets.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/style-harvest.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/style-harvest.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/output-checklist.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/output-checklist.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/providers.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/providers.md") },
+    BuiltinFile { path: "skills/cas-image-generate/scripts/generate-image.sh", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/scripts/generate-image.sh") },
+    BuiltinFile { path: "skills/cas-technical-drawing/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/SKILL.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/model-schema.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/model-schema.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/drafting-conventions.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/drafting-conventions.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/likeness-critique.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/likeness-critique.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/scripts/draft.mjs", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/scripts/draft.mjs") },
+    BuiltinFile { path: "skills/cas-technical-drawing/examples/shelf-box.json", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/examples/shelf-box.json") },
 ];
 
 /// All built-in agents managed by Cassy for Grok (EPIC cas-8888, Phase 5 /
@@ -2138,259 +2138,259 @@ pub const GROK_BUILTIN_AGENTS: &[BuiltinFile] = &[
 /// supervisor checklist is the Claude one (not Codex's tailored twin), since
 /// Grok's SessionStart hooks follow the Claude contract.
 pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
-    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("builtins/skills/cas-browser-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("builtins/skills/cas-playwright-tests/SKILL.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("builtins/skills/cas-playwright-tests/references/configuration.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
-    BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("builtins/skills/cas-playwright-tests/references/current-api.md") },
-    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("builtins/skills/cas-tdd/SKILL.md") },
+    BuiltinFile { path: "skills/cas-browser-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-browser-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/SKILL.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/configuration.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/configuration.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/locators-and-accessibility.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/locators-and-accessibility.md") },
+    BuiltinFile { path: "skills/cas-playwright-tests/references/current-api.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/current-api.md") },
+    BuiltinFile { path: "skills/cas-tdd/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-tdd/SKILL.md") },
     BuiltinFile {
         path: "skills/finish/SKILL.md",
-        content: include_str!("builtins/skills/finish/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/finish/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/standby/SKILL.md",
-        content: include_str!("builtins/skills/standby/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/standby/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/SKILL.md",
-        content: include_str!("builtins/skills/cas-worker.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/close-gate.md",
-        content: include_str!("builtins/skills/cas-worker/references/close-gate.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/close-gate.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/recovery.md",
-        content: include_str!("builtins/skills/cas-worker/references/recovery.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/recovery.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/details.md",
-        content: include_str!("builtins/skills/cas-worker/references/details.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/details.md"),
     },
     BuiltinFile {
         path: "skills/cas-worker/references/discipline.md",
-        content: include_str!("builtins/skills/cas-worker/references/discipline.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-worker/references/discipline.md"),
     },
     BuiltinFile {
         path: "skills/verify-before-claim/SKILL.md",
-        content: include_str!("builtins/skills/verify-before-claim/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/verify-before-claim/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/SKILL.md",
-        content: include_str!("builtins/skills/cas-supervisor.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/SKILL.md",
-        content: include_str!("builtins/skills/cas-shadow-review/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/references/spec.md",
-        content: include_str!("builtins/skills/cas-shadow-review/references/spec.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/references/spec.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/references/standards.md",
-        content: include_str!("builtins/skills/cas-shadow-review/references/standards.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/references/standards.md"),
     },
     BuiltinFile {
         path: "skills/cas-shadow-review/LICENSE",
-        content: include_str!("builtins/skills/cas-shadow-review/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-shadow-review/LICENSE"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/preflight.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/preflight.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/preflight.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/intake.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/intake.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/intake.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/planning.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/planning.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/planning.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/workflow.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/workflow.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/correction-proof.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/correction-proof.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/correction-proof.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/model-selection.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/model-selection.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reminders.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reminders.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reminders.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/epic-driving.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/epic-driving.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/epic-driving.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/epic-flow-walk.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/epic-flow-walk.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/epic-flow-walk.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reporting-and-routing.md",
         content: include_str!(
-            "builtins/skills/cas-supervisor/references/reporting-and-routing.md"
+            "../../../cas-cli/src/builtins/skills/cas-supervisor/references/reporting-and-routing.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/worker-recovery.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/worker-recovery.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/worker-recovery.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/reference.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/reference.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reference.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/operator-reply.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/operator-reply.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor/references/filing-cas-bugs.md",
-        content: include_str!("builtins/skills/cas-supervisor/references/filing-cas-bugs.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/filing-cas-bugs.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-release-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/brief-template.md",
-        content: include_str!("builtins/skills/cas-release-report/references/brief-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/brief-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/exemplar.md",
-        content: include_str!("builtins/skills/cas-release-report/references/exemplar.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/exemplar.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/pdf.md",
-        content: include_str!("builtins/skills/cas-release-report/references/pdf.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/pdf.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/references/template.html",
-        content: include_str!("builtins/skills/cas-release-report/references/template.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/references/template.html"),
     },
     BuiltinFile {
         path: "skills/cas-release-report/scripts/render.py",
-        content: include_str!("builtins/skills/cas-release-report/scripts/render.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-report/scripts/render.py"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/SKILL.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/PROFILE-template.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/PROFILE-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/PROFILE-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/notes-contract.md",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/notes-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/notes-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-customer-release-notes/references/notes-skeleton.html",
-        content: include_str!("builtins/skills/cas-customer-release-notes/references/notes-skeleton.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-customer-release-notes/references/notes-skeleton.html"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/DELIVERY-template.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/DELIVERY-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/DELIVERY-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/rounds.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/rounds.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/rounds.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/handoff.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/handoff.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/handoff.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/report-contract.md",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/report-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/report-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/references/report-skeleton.html",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/references/report-skeleton.html"),
     },
     BuiltinFile {
         path: "skills/cas-sow-delivery-report/scripts/check-sow.py",
-        content: include_str!("builtins/skills/cas-sow-delivery-report/scripts/check-sow.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-sow-delivery-report/scripts/check-sow.py"),
     },
     BuiltinFile {
         path: "skills/cas-client-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-client-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-client-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-client-report/references/accounting-entries.md",
-        content: include_str!("builtins/skills/cas-client-report/references/accounting-entries.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-client-report/references/accounting-entries.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/SKILL.md",
-        content: include_str!("builtins/skills/cas-feature-report/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/references/report-contract.md",
-        content: include_str!("builtins/skills/cas-feature-report/references/report-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/references/report-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-feature-report/references/report-template.html",
-        content: include_str!("builtins/skills/cas-feature-report/references/report-template.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-feature-report/references/report-template.html"),
     },
     BuiltinFile {
         path: "skills/cas-cut-release/SKILL.md",
-        content: include_str!("builtins/skills/cas-cut-release/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cut-release/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-cut-release/references/failure-log.md",
-        content: include_str!("builtins/skills/cas-cut-release/references/failure-log.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cut-release/references/failure-log.md"),
     },
     BuiltinFile {
         path: "skills/cas-supervisor-checklist/SKILL.md",
-        content: include_str!("builtins/skills/cas-supervisor-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-task-tracking/SKILL.md",
-        content: include_str!("builtins/skills/cas-task-tracking.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-task-tracking.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/SKILL.md",
-        content: include_str!("builtins/skills/cas-memory-management/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/schema.yaml",
-        content: include_str!("builtins/skills/cas-memory-management/references/schema.yaml"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-management/references/schema.yaml"),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/body-templates.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/body-templates.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/body-templates.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/overlap-detection.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/overlap-detection.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/overlap-detection.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/lifecycle-and-storage.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/lifecycle-and-storage.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/lifecycle-and-storage.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-memory-management/references/response-shapes.md",
         content: include_str!(
-            "builtins/skills/cas-memory-management/references/response-shapes.md"
+            "../../../cas-cli/src/builtins/skills/cas-memory-management/references/response-shapes.md"
         ),
     },
-    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("builtins/skills/cas-memory-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-memory-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-memory-audit/SKILL.md") },
     // cas-cc8c: required-capability parity — a Grok factory session must resolve
     // the search and brainstorm/ideation capabilities from its OWN catalog, not
     // by implicitly inheriting `~/.claude` (which the factory can no longer rely
@@ -2399,30 +2399,30 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     // skills above.
     BuiltinFile {
         path: "skills/cas-search/SKILL.md",
-        content: include_str!("builtins/skills/cas-search.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-search.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/SKILL.md",
-        content: include_str!("builtins/skills/cas-brainstorm/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/references/handoff.md",
-        content: include_str!("builtins/skills/cas-brainstorm/references/handoff.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-brainstorm/references/handoff.md"),
     },
     BuiltinFile {
         path: "skills/cas-brainstorm/references/requirements-capture.md",
         content: include_str!(
-            "builtins/skills/cas-brainstorm/references/requirements-capture.md"
+            "../../../cas-cli/src/builtins/skills/cas-brainstorm/references/requirements-capture.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-ideate/SKILL.md",
-        content: include_str!("builtins/skills/cas-ideate/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ideate/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-ideate/references/post-ideation-workflow.md",
         content: include_str!(
-            "builtins/skills/cas-ideate/references/post-ideation-workflow.md"
+            "../../../cas-cli/src/builtins/skills/cas-ideate/references/post-ideation-workflow.md"
         ),
     },
     // cas-20f2: full GENERAL-skill parity — Grok now owns twins for every
@@ -2433,593 +2433,593 @@ pub const GROK_BUILTIN_SKILLS: &[BuiltinFile] = &[
     // cas-codex-exec make no CAS MCP calls so their twins are byte-identical.
     BuiltinFile {
         path: "skills/session-learn/SKILL.md",
-        content: include_str!("builtins/skills/session-learn/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/session-learn/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/codemap/SKILL.md",
-        content: include_str!("builtins/skills/codemap/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/codemap/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/codemap/references/doc-hygiene.md",
-        content: include_str!("builtins/skills/codemap/references/doc-hygiene.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/codemap/references/doc-hygiene.md"),
     },
     BuiltinFile {
         path: "skills/project-overview/SKILL.md",
-        content: include_str!("builtins/skills/project-overview/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/project-overview/SKILL.md"),
     },
     // cas-servers skill (cas-7c93, GH #87) — grok twin.
     BuiltinFile {
         path: "skills/cas-servers/SKILL.md",
-        content: include_str!("builtins/skills/cas-servers/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-servers/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-commander-themes/SKILL.md",
-        content: include_str!("builtins/skills/cas-commander-themes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-commander-themes/SKILL.md"),
     },
     // cas-1219: byte-identical Grok mirror of the field-tested MCP guidance.
     BuiltinFile {
         path: "skills/mcp-integration/SKILL.md",
-        content: include_str!("builtins/skills/mcp-integration/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/mcp-integration/references/diagnosis.md",
-        content: include_str!("builtins/skills/mcp-integration/references/diagnosis.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/mcp-integration/references/diagnosis.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/SKILL.md",
-        content: include_str!("builtins/skills/cas-html-reports/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/report-types.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/report-types.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/report-types.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/presentation-rules.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/presentation-rules.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/presentation-rules.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/technical-contract.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/technical-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/technical-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/review-checklist.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/review-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/review-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/accounting-entries.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/accounting-entries.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/accounting-entries.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/scripts/accounting-journals.py",
-        content: include_str!("builtins/skills/cas-html-reports/scripts/accounting-journals.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/scripts/accounting-journals.py"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-chart.json",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-chart.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-chart.json"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.json",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.json"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/accounting-journals.visual-qa.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/supervisor-brief.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/supervisor-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/supervisor-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/sources.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/sources.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/sources.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/investigation-annotated-timeline.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/investigation-annotated-timeline.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/executive-variance-brief.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/executive-variance-brief.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.html",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.html"),
     },
     BuiltinFile {
         path: "skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md",
-        content: include_str!("builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/benchmark-small-multiples.why.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/SKILL.md",
-        content: include_str!("builtins/skills/cas-dataviz/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/references/design-review.md",
-        content: include_str!("builtins/skills/cas-dataviz/references/design-review.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/references/design-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/references/quality-checklist.md",
-        content: include_str!("builtins/skills/cas-dataviz/references/quality-checklist.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/references/quality-checklist.md"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/scripts/validate_palette.js",
-        content: include_str!("builtins/skills/cas-dataviz/scripts/validate_palette.js"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/scripts/validate_palette.js"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.html",
-        content: include_str!("builtins/skills/cas-dataviz/examples/send-backs-dot-strip.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.html"),
     },
     BuiltinFile {
         path: "skills/cas-dataviz/examples/send-backs-dot-strip.why.md",
-        content: include_str!("builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-dataviz/examples/send-backs-dot-strip.why.md"),
     },
     // design-spec skill (GH #64) — grok twin.
     BuiltinFile {
         path: "skills/design-spec/SKILL.md",
-        content: include_str!("builtins/skills/design-spec/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/SKILL.md"),
     },
     // cas-d967: the Petrastella design language every project inherits through
     // design-spec and overrides in DESIGN.md; tokens are the machine-readable twin.
     BuiltinFile {
         path: "skills/design-spec/references/petrastella-design-language.md",
-        content: include_str!("builtins/skills/design-spec/references/petrastella-design-language.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/petrastella-design-language.md"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/design-tokens.json",
-        content: include_str!("builtins/skills/design-spec/references/design-tokens.json"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-tokens.json"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/tokens.css",
-        content: include_str!("builtins/skills/design-spec/references/tokens.css"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/tokens.css"),
     },
     BuiltinFile {
         path: "skills/design-spec/references/design-md-first.md",
-        content: include_str!("builtins/skills/design-spec/references/design-md-first.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/design-spec/references/design-md-first.md"),
     },
     // cas-ui-craft skill (cas-d967) — grok twin: concept brief before any render,
     // first-three-seconds rule, form vocabulary, scored critique rubric with a
     // merge floor, and four annotated exemplars.
     BuiltinFile {
         path: "skills/cas-ui-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-ui-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/concept-brief.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/concept-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/concept-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/form-vocabulary.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/form-vocabulary.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/form-vocabulary.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/critique-rubric.md",
-        content: include_str!("builtins/skills/cas-ui-craft/references/critique-rubric.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/critique-rubric.md"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/report.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/report.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/report.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/dashboard.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/dashboard.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/dashboard.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/product-page.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/product-page.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/product-page.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/references/exemplars/before-after.html",
-        content: include_str!("builtins/skills/cas-ui-craft/references/exemplars/before-after.html"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/references/exemplars/before-after.html"),
     },
     BuiltinFile {
         path: "skills/cas-ui-craft/scripts/visual-qa.mjs",
-        content: include_str!("builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-ui-craft/scripts/visual-qa.mjs"),
     },
     // cas-21dc: Grok mirror of the demo-statement QA skill.
     BuiltinFile {
         path: "skills/cas-qa-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-qa-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/journeys.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/journeys.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/journeys.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/matrix-builder.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/matrix-builder.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/matrix-builder.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/evidence-ledger.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/evidence-ledger.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-ledger.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verifier-evidence-gate.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/release-quality-review.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/release-quality-review.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/release-quality-review.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/exemplar.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/exemplar.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/exemplar.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/telemetry-sweep.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/telemetry-sweep.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/telemetry-sweep.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/evidence-bundle.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/evidence-bundle.md"),
     },
     // cas-619f: the independent reviewer's procedure for a qa-pass task.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/independent-pass.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/independent-pass.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/independent-pass.md"),
     },
     // cas-0bf6: verification kit generator, maintenance sweep, feature-map
     // template and its static check.
     BuiltinFile {
         path: "skills/cas-qa-craft/references/verify-harness.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/verify-harness.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/maintain.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/maintain.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/maintain.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/feature-template.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/feature-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/feature-template.md"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/check-feature-map.mjs",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/walk-kit.mjs",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/scripts/model-boundary.py",
-        content: include_str!("builtins/skills/cas-qa-craft/scripts/model-boundary.py"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/model-boundary.py"),
     },
     BuiltinFile {
         path: "skills/cas-qa-craft/references/model-boundary.md",
-        content: include_str!("builtins/skills/cas-qa-craft/references/model-boundary.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/model-boundary.md"),
     },
     // cas-release-notes skill (GH #65) — grok twin.
     BuiltinFile {
         path: "skills/cas-release-notes/SKILL.md",
-        content: include_str!("builtins/skills/cas-release-notes/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-release-notes/references/RUBRIC-template.md",
-        content: include_str!("builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-release-notes/references/RUBRIC-template.md"),
     },
     // violet skill (cas-945f, GH #687) — grok twin. Byte-identical to the
     // shared Claude source.
     BuiltinFile {
         path: "skills/violet/SKILL.md",
-        content: include_str!("builtins/skills/violet/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/registration.md",
-        content: include_str!("builtins/skills/violet/references/registration.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/registration.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/publication.md",
-        content: include_str!("builtins/skills/violet/references/publication.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/publication.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/contract.md",
-        content: include_str!("builtins/skills/violet/references/contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/contract.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/attachments.md",
-        content: include_str!("builtins/skills/violet/references/attachments.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/attachments.md"),
     },
     BuiltinFile {
         path: "skills/violet/references/push-wake.md",
-        content: include_str!("builtins/skills/violet/references/push-wake.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/violet/references/push-wake.md"),
     },
     // slack-formatting (cas-d47fd750acf1df00): readable Slack bodies for every
     // violet post, thread and push-wake reply, with the operator's hard rules
     // (attached files only; times in CT).
     BuiltinFile {
         path: "skills/slack-formatting/SKILL.md",
-        content: include_str!("builtins/skills/slack-formatting/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/slack-formatting/SKILL.md"),
     },
     // One-release managed redirect; sync replaces installed legacy bodies.
     BuiltinFile {
         path: "skills/fallow/SKILL.md",
-        content: include_str!("builtins/skills/fallow/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/cli-reference.md",
-        content: include_str!("builtins/skills/fallow/references/cli-reference.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/cli-reference.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/gotchas.md",
-        content: include_str!("builtins/skills/fallow/references/gotchas.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/gotchas.md"),
     },
     BuiltinFile {
         path: "skills/fallow/references/patterns.md",
-        content: include_str!("builtins/skills/fallow/references/patterns.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/fallow/references/patterns.md"),
     },
     // cas-github-issues skill (cas-ff2f, GH #94) — grok twin.
     BuiltinFile {
         path: "skills/cas-github-issues/SKILL.md",
-        content: include_str!("builtins/skills/cas-github-issues/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-github-issues/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-nuxt-playwright/SKILL.md",
-        content: include_str!("builtins/skills/cas-nuxt-playwright/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-nuxt-playwright/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-playwright-tests/references/nuxt-quasar-firebase.md",
         content: include_str!(
-            "builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
+            "../../../cas-cli/src/builtins/skills/cas-playwright-tests/references/nuxt-quasar-firebase.md"
         ),
     },
     // cas-playwright-debug skill (cas-5e54) — grok mirror, byte-identical.
     BuiltinFile {
         path: "skills/cas-playwright-debug/SKILL.md",
-        content: include_str!("builtins/skills/cas-playwright-debug/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-playwright-debug/SKILL.md"),
     },
     // cas-frontend-engineering skill — grok mirror.
     BuiltinFile {
         path: "skills/cas-frontend-engineering/SKILL.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/SKILL.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/SKILL.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/playwright-acceptance.md",
-        content: include_str!("builtins/skills/cas-frontend-engineering/references/playwright-acceptance.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/playwright-acceptance.md"),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/LICENSE",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/LICENSE"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/LICENSE"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/NOTICE.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/NOTICE.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/NOTICE.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/accessibility.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/accessibility.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/accessibility.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/accessible-error-announcement.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/animate-to-from-top-layer.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/dark-mode.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/dark-mode.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/dark-mode.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/declarative-dialog-popover-control.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/forms.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/forms.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/forms.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/index.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/index.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/index.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/light-dismiss-a-dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/menu.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/menu.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/menu.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/optimize-image-priority.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/prevent-page-scroll-under-modal-dialog.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/required-field-feedback.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/sanitize-untrusted-html.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/tabs.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/tabs.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/tabs.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md",
         content: include_str!(
-            "builtins/skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md"
+            "../../../cas-cli/src/builtins/skills/cas-frontend-engineering/references/web-platform/validate-input-after-interaction.md"
         ),
     },
     BuiltinFile {
         path: "skills/cas-codex-exec/SKILL.md",
-        content: include_str!("builtins/skills/cas-codex-exec/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-codex-exec/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cli-routing/SKILL.md",
-        content: include_str!("builtins/skills/cli-routing/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cli-routing/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cli-routing/references/routing.md",
-        content: include_str!("builtins/skills/cli-routing/references/routing.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cli-routing/references/routing.md"),
     },
     // cas-writing-for-agents: Grok mirror of the MIT Matt Pocock import above.
     BuiltinFile {
         path: "skills/cas-writing-for-agents/SKILL.md",
-        content: include_str!("builtins/skills/cas-writing-for-agents/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-writing-for-agents/LICENSE",
-        content: include_str!("builtins/skills/cas-writing-for-agents/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-for-agents/LICENSE"),
     },
     // cas-cli-craft: terminal and text design craft (cas-4df0). No CAS tool
     // calls, so the codex and grok twins are byte-identical to this source.
     BuiltinFile {
         path: "skills/cas-cli-craft/SKILL.md",
-        content: include_str!("builtins/skills/cas-cli-craft/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/concept-brief.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/concept-brief.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/concept-brief.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/output-contract.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/output-contract.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/output-contract.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/critique-rubric.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/critique-rubric.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/critique-rubric.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/status-screen.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/status-screen.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/status-screen.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/doctor-report.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/doctor-report.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/doctor-report.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/long-running.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/long-running.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/long-running.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/references/exemplars/before-after.md",
-        content: include_str!("builtins/skills/cas-cli-craft/references/exemplars/before-after.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/references/exemplars/before-after.md"),
     },
     BuiltinFile {
         path: "skills/cas-cli-craft/scripts/terminal-qa.mjs",
-        content: include_str!("builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/SKILL.md",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/SKILL.md"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/SKILL.md"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/LICENSE",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/LICENSE"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/LICENSE"),
     },
     BuiltinFile {
         path: "skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh",
-        content: include_str!("builtins/skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh"),
+        content: include_str!("../../../cas-cli/src/builtins/skills/cas-diagnosing-bugs/scripts/hitl-loop.template.sh"),
     },
-    BuiltinFile { path: "skills/cas-codebase-design/SKILL.md", content: include_str!("builtins/skills/cas-codebase-design/SKILL.md") },
-    BuiltinFile { path: "skills/cas-codebase-design/LICENSE", content: include_str!("builtins/skills/cas-codebase-design/LICENSE") },
-    BuiltinFile { path: "skills/cas-codebase-design/references/design-it-twice.md", content: include_str!("builtins/skills/cas-codebase-design/references/design-it-twice.md") },
-    BuiltinFile { path: "skills/cas-codebase-design/references/principles.md", content: include_str!("builtins/skills/cas-codebase-design/references/principles.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/SKILL.md", content: include_str!("builtins/skills/cas-writing-tests/SKILL.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/LICENSE", content: include_str!("builtins/skills/cas-writing-tests/LICENSE") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/tests.md", content: include_str!("builtins/skills/cas-writing-tests/references/tests.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/mocking.md", content: include_str!("builtins/skills/cas-writing-tests/references/mocking.md") },
-    BuiltinFile { path: "skills/cas-writing-tests/references/brief-test-phrases.txt", content: include_str!("builtins/skills/cas-writing-tests/references/brief-test-phrases.txt") },
-    BuiltinFile { path: "skills/cas-improve-architecture/SKILL.md", content: include_str!("builtins/skills/cas-improve-architecture/SKILL.md") },
-    BuiltinFile { path: "skills/cas-improve-architecture/LICENSE", content: include_str!("builtins/skills/cas-improve-architecture/LICENSE") },
-    BuiltinFile { path: "skills/cas-retro/SKILL.md", content: include_str!("builtins/skills/cas-retro/SKILL.md") },
-    BuiltinFile { path: "skills/cas-retro/LICENSE", content: include_str!("builtins/skills/cas-retro/LICENSE") },
-    BuiltinFile { path: "skills/cas-retro/references/release-replay-example.md", content: include_str!("builtins/skills/cas-retro/references/release-replay-example.md") },
-    BuiltinFile { path: "skills/cas-wizard/SKILL.md", content: include_str!("builtins/skills/cas-wizard/SKILL.md") },
-    BuiltinFile { path: "skills/cas-wizard/template.sh", content: include_str!("builtins/skills/cas-wizard/template.sh") },
-    BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
-    BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("builtins/skills/cas-why/SKILL.md") },
-    BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("builtins/skills/cas-ci-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("builtins/skills/cas-fixy/SKILL.md") },
-    BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("builtins/skills/cas-no-comments/SKILL.md") },
-    BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("builtins/skills/cas-no-comments/LICENSE") },
-    BuiltinFile { path: "skills/cas-no-comments/references/reviewer.md", content: include_str!("builtins/skills/cas-no-comments/references/reviewer.md") },
-    BuiltinFile { path: "skills/cas-test-audit/SKILL.md", content: include_str!("builtins/skills/cas-test-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/detectors.md", content: include_str!("builtins/skills/cas-test-audit/references/detectors.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/ci-timing.md", content: include_str!("builtins/skills/cas-test-audit/references/ci-timing.md") },
-    BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("builtins/skills/cas-test-audit/references/ledger.md") },
-    BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("builtins/skills/cas-test-audit/scripts/audit.py") },
-    BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("builtins/skills/cas-test-audit/scripts/history.py") },
-    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("builtins/skills/cas-text-audit/SKILL.md") },
-    BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("builtins/skills/cas-to-questionnaire/SKILL.md") },
-    BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("builtins/skills/cas-image-generate/SKILL.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("builtins/skills/cas-image-generate/references/asset-playbook.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/svg-web-assets.md", content: include_str!("builtins/skills/cas-image-generate/references/svg-web-assets.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/style-harvest.md", content: include_str!("builtins/skills/cas-image-generate/references/style-harvest.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/output-checklist.md", content: include_str!("builtins/skills/cas-image-generate/references/output-checklist.md") },
-    BuiltinFile { path: "skills/cas-image-generate/references/providers.md", content: include_str!("builtins/skills/cas-image-generate/references/providers.md") },
-    BuiltinFile { path: "skills/cas-image-generate/scripts/generate-image.sh", content: include_str!("builtins/skills/cas-image-generate/scripts/generate-image.sh") },
-    BuiltinFile { path: "skills/cas-technical-drawing/SKILL.md", content: include_str!("builtins/skills/cas-technical-drawing/SKILL.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/model-schema.md", content: include_str!("builtins/skills/cas-technical-drawing/references/model-schema.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/drafting-conventions.md", content: include_str!("builtins/skills/cas-technical-drawing/references/drafting-conventions.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/references/likeness-critique.md", content: include_str!("builtins/skills/cas-technical-drawing/references/likeness-critique.md") },
-    BuiltinFile { path: "skills/cas-technical-drawing/scripts/draft.mjs", content: include_str!("builtins/skills/cas-technical-drawing/scripts/draft.mjs") },
-    BuiltinFile { path: "skills/cas-technical-drawing/examples/shelf-box.json", content: include_str!("builtins/skills/cas-technical-drawing/examples/shelf-box.json") },
+    BuiltinFile { path: "skills/cas-codebase-design/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/SKILL.md") },
+    BuiltinFile { path: "skills/cas-codebase-design/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/LICENSE") },
+    BuiltinFile { path: "skills/cas-codebase-design/references/design-it-twice.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/references/design-it-twice.md") },
+    BuiltinFile { path: "skills/cas-codebase-design/references/principles.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-codebase-design/references/principles.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/SKILL.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/LICENSE") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/tests.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/tests.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/mocking.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/mocking.md") },
+    BuiltinFile { path: "skills/cas-writing-tests/references/brief-test-phrases.txt", content: include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/brief-test-phrases.txt") },
+    BuiltinFile { path: "skills/cas-improve-architecture/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-improve-architecture/SKILL.md") },
+    BuiltinFile { path: "skills/cas-improve-architecture/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-improve-architecture/LICENSE") },
+    BuiltinFile { path: "skills/cas-retro/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/SKILL.md") },
+    BuiltinFile { path: "skills/cas-retro/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/LICENSE") },
+    BuiltinFile { path: "skills/cas-retro/references/release-replay-example.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-retro/references/release-replay-example.md") },
+    BuiltinFile { path: "skills/cas-wizard/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-wizard/SKILL.md") },
+    BuiltinFile { path: "skills/cas-wizard/template.sh", content: include_str!("../../../cas-cli/src/builtins/skills/cas-wizard/template.sh") },
+    BuiltinFile { path: "skills/cas-resolving-merge-conflicts/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-resolving-merge-conflicts/SKILL.md") },
+    BuiltinFile { path: "skills/cas-why/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md") },
+    BuiltinFile { path: "skills/cas-ci-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-ci-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-fixy/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-fixy/SKILL.md") },
+    BuiltinFile { path: "skills/cas-no-comments/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/SKILL.md") },
+    BuiltinFile { path: "skills/cas-no-comments/LICENSE", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/LICENSE") },
+    BuiltinFile { path: "skills/cas-no-comments/references/reviewer.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-no-comments/references/reviewer.md") },
+    BuiltinFile { path: "skills/cas-test-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/detectors.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/detectors.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/ci-timing.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/ci-timing.md") },
+    BuiltinFile { path: "skills/cas-test-audit/references/ledger.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/references/ledger.md") },
+    BuiltinFile { path: "skills/cas-test-audit/scripts/audit.py", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/audit.py") },
+    BuiltinFile { path: "skills/cas-test-audit/scripts/history.py", content: include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/history.py") },
+    BuiltinFile { path: "skills/cas-text-audit/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-text-audit/SKILL.md") },
+    BuiltinFile { path: "skills/cas-to-questionnaire/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-to-questionnaire/SKILL.md") },
+    BuiltinFile { path: "skills/cas-image-generate/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/SKILL.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/asset-playbook.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/asset-playbook.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/svg-web-assets.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/svg-web-assets.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/style-harvest.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/style-harvest.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/output-checklist.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/output-checklist.md") },
+    BuiltinFile { path: "skills/cas-image-generate/references/providers.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/references/providers.md") },
+    BuiltinFile { path: "skills/cas-image-generate/scripts/generate-image.sh", content: include_str!("../../../cas-cli/src/builtins/skills/cas-image-generate/scripts/generate-image.sh") },
+    BuiltinFile { path: "skills/cas-technical-drawing/SKILL.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/SKILL.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/model-schema.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/model-schema.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/drafting-conventions.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/drafting-conventions.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/references/likeness-critique.md", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/references/likeness-critique.md") },
+    BuiltinFile { path: "skills/cas-technical-drawing/scripts/draft.mjs", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/scripts/draft.mjs") },
+    BuiltinFile { path: "skills/cas-technical-drawing/examples/shelf-box.json", content: include_str!("../../../cas-cli/src/builtins/skills/cas-technical-drawing/examples/shelf-box.json") },
 ];
 
 /// OpenCode does not load a filesystem skill/agent home for its generated
@@ -3860,7 +3860,7 @@ fn builtin_content_hash(content: &str) -> String {
 /// forever. Matching the destination against known shipped hashes recovers the
 /// distinction: a known hash is an old Cassy version (safe to replace), an
 /// unknown one is a real local edit (must be preserved).
-const BUILTIN_REFERENCE_HISTORY_JSON: &str = include_str!("builtins/reference-history.json");
+const BUILTIN_REFERENCE_HISTORY_JSON: &str = include_str!("../../../cas-cli/src/builtins/reference-history.json");
 
 #[derive(Debug, Deserialize)]
 struct BuiltinReferenceHistory {
@@ -5769,7 +5769,7 @@ This is the body content."#;
         assert!(!guide.contains("managed_by:"));
         assert_eq!(
             guide,
-            extract_body(include_str!("builtins/skills/cas-supervisor.md"))
+            extract_body(include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md"))
                 .replacen(TOOL_NAMING_LINE, SESSION_TOOL_NAMING_LINE, 1)
         );
     }
@@ -5780,17 +5780,17 @@ This is the body content."#;
             (
                 "claude",
                 BUILTIN_SKILLS,
-                include_str!("builtins/skills/cas-supervisor/references/operator-reply.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md"),
             ),
             (
                 "codex",
                 CODEX_BUILTIN_SKILLS,
-                include_str!("builtins/skills/cas-supervisor/references/operator-reply.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md"),
             ),
             (
                 "grok",
                 GROK_BUILTIN_SKILLS,
-                include_str!("builtins/skills/cas-supervisor/references/operator-reply.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md"),
             ),
         ] {
             let contract = catalog
@@ -5804,7 +5804,7 @@ This is the body content."#;
 
         // cas-1e52: Commander renders diagrams, callouts, colored code and
         // tables, so the shared contract must teach their syntax, not ban it.
-        let contract = include_str!("builtins/skills/cas-supervisor/references/operator-reply.md");
+        let contract = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/operator-reply.md");
         // pin: the retired sentence that kept every supervisor to plain bullets.
 
         // pin: each needle is the syntax hub-web's renderer parses for that form.
@@ -5846,7 +5846,7 @@ This is the body content."#;
         assert!(!guide.contains("managed_by:"));
         assert_eq!(
             guide,
-            extract_body(include_str!("builtins/skills/cas-worker.md"))
+            extract_body(include_str!("../../../cas-cli/src/builtins/skills/cas-worker.md"))
                 .replacen(TOOL_NAMING_LINE, SESSION_TOOL_NAMING_LINE, 1)
         );
 
@@ -5996,7 +5996,7 @@ This is the body content."#;
     /// cas-search routes to it.
     #[test]
     fn cas_why_is_installed_and_routed_from_search() {
-        const WHY: &str = include_str!("builtins/skills/cas-why/SKILL.md");
+        const WHY: &str = include_str!("../../../cas-cli/src/builtins/skills/cas-why/SKILL.md");
         for (label, catalog) in [
             ("claude", BUILTIN_SKILLS),
             ("codex", CODEX_BUILTIN_SKILLS),
@@ -6030,17 +6030,17 @@ This is the body content."#;
         const KIT: &[(&str, &str, &[&str])] = &[
             (
                 "skills/cas-qa-craft/references/verify-harness.md",
-                include_str!("builtins/skills/cas-qa-craft/references/verify-harness.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verify-harness.md"),
                 &[],
             ),
             (
                 "skills/cas-qa-craft/references/maintain.md",
-                include_str!("builtins/skills/cas-qa-craft/references/maintain.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/maintain.md"),
                 &[],
             ),
             (
                 "skills/cas-qa-craft/references/feature-template.md",
-                include_str!("builtins/skills/cas-qa-craft/references/feature-template.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/references/feature-template.md"),
                 &[
                     "## Sub-features",
                     "## How to get to it",
@@ -6051,7 +6051,7 @@ This is the body content."#;
             ),
             (
                 "skills/cas-qa-craft/scripts/check-feature-map.mjs",
-                include_str!("builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/check-feature-map.mjs"),
                 &[
                     "Sub-features",
                     "How to get to it",
@@ -6434,8 +6434,8 @@ This is the body content."#;
         // on every build host and failed on the merge-queue shard runner, where
         // only the compiled test binary exists — the fixture-paths class.
         const DESIGN_LANGUAGE_DOC: &str =
-            include_str!("../../docs/design/petrastella-design-language.md");
-        const DESIGN_TOKENS_DOC: &str = include_str!("../../docs/design/design-tokens.json");
+            include_str!("../../../docs/design/petrastella-design-language.md");
+        const DESIGN_TOKENS_DOC: &str = include_str!("../../../docs/design/design-tokens.json");
         for (builtin, doc, on_disk) in [
             (
                 FILES[8],
@@ -7466,8 +7466,8 @@ This is the body content."#;
             ("grok", GROK_BUILTIN_SKILLS),
         ] {
             for (path, content) in [
-                ("skills/cas-test-audit/scripts/audit.py", include_str!("builtins/skills/cas-test-audit/scripts/audit.py")),
-                ("skills/cas-test-audit/scripts/history.py", include_str!("builtins/skills/cas-test-audit/scripts/history.py")),
+                ("skills/cas-test-audit/scripts/audit.py", include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/audit.py")),
+                ("skills/cas-test-audit/scripts/history.py", include_str!("../../../cas-cli/src/builtins/skills/cas-test-audit/scripts/history.py")),
             ] {
                 assert_eq!(catalog.iter().find(|file| file.path == path).map(|file| file.content), Some(content), "{label}: {path}");
             }
@@ -7966,7 +7966,7 @@ This is the body content."#;
             let legacy_refs = project.path().join(dir).join("skills/cas-tdd/references");
             std::fs::create_dir_all(&legacy_refs).unwrap();
             std::fs::write(legacy_refs.join("tests.md"),
-                include_str!("builtins/skills/cas-writing-tests/references/tests.md")).unwrap();
+                include_str!("../../../cas-cli/src/builtins/skills/cas-writing-tests/references/tests.md")).unwrap();
             let custom = [35_u8, 32_u8, 88_u8, 10_u8];
             std::fs::write(legacy_refs.join("custom.md"), custom).unwrap();
             sync_all_builtins_for_project(harness, project.path()).unwrap();
@@ -8079,7 +8079,7 @@ This is the body content."#;
         let registry = embedded_registry().expect("embedded registry validates");
         let generated_table = render_route_table().expect("route table renders");
         let canonical_workflow =
-            include_str!("builtins/skills/cas-supervisor/references/workflow.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md");
         for (label, content) in [
             ("claude", claude.content),
             ("codex", codex.content),
@@ -8114,17 +8114,17 @@ This is the body content."#;
         for (label, workflow, tool_prefix) in [
             (
                 "claude",
-                include_str!("builtins/skills/cas-supervisor/references/workflow.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md"),
                 "",
             ),
             (
                 "codex",
-                include_str!("builtins/skills/cas-supervisor/references/workflow.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md"),
                 "",
             ),
             (
                 "grok",
-                include_str!("builtins/skills/cas-supervisor/references/workflow.md"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md"),
                 "",
             ),
         ] {
@@ -8193,24 +8193,24 @@ This is the body content."#;
     fn test_supervisor_rubric_recipes_and_reference_twins_stay_normalized() {
         let claude_body = SUPERVISOR_GUIDE;
         let claude_model =
-            include_str!("builtins/skills/cas-supervisor/references/model-selection.md");
-        let claude_workflow = include_str!("builtins/skills/cas-supervisor/references/workflow.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md");
+        let claude_workflow = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md");
         let claude_reference =
-            include_str!("builtins/skills/cas-supervisor/references/reference.md");
-        let codex_body = include_str!("builtins/skills/cas-supervisor.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reference.md");
+        let codex_body = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md");
         let codex_model =
-            include_str!("builtins/skills/cas-supervisor/references/model-selection.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md");
         let codex_workflow =
-            include_str!("builtins/skills/cas-supervisor/references/workflow.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md");
         let codex_reference =
-            include_str!("builtins/skills/cas-supervisor/references/reference.md");
-        let grok_body = include_str!("builtins/skills/cas-supervisor.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reference.md");
+        let grok_body = include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor.md");
         let grok_model =
-            include_str!("builtins/skills/cas-supervisor/references/model-selection.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/model-selection.md");
         let grok_workflow =
-            include_str!("builtins/skills/cas-supervisor/references/workflow.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/workflow.md");
         let grok_reference =
-            include_str!("builtins/skills/cas-supervisor/references/reference.md");
+            include_str!("../../../cas-cli/src/builtins/skills/cas-supervisor/references/reference.md");
 
         assert_eq!(
             claude_reference,
@@ -8552,7 +8552,7 @@ This is the body content."#;
         let role: toml::Value = toml::from_str(&shipped).unwrap();
         assert_eq!(role["name"].as_str(), Some("task-verifier"));
         assert!(role["developer_instructions"].as_str().unwrap().contains(
-            include_str!("builtins/agents/task-verifier.body.md")
+            include_str!("../../../cas-cli/src/builtins/agents/task-verifier.body.md")
         ));
         assert_eq!(sync_all_codex_builtins(&codex_dir).unwrap().agents_updated, 0);
         assert!(result.skills_updated > 0);
@@ -9073,12 +9073,12 @@ This is the body content."#;
     /// byte-identical to the repo scripts, and every invocation is skill-relative.
     #[test]
     fn design_qa_scripts_ship_with_their_skills_and_run_skill_relative() {
-        const VISUAL_QA: &str = include_str!("../../scripts/visual-qa.mjs");
-        const TERMINAL_QA: &str = include_str!("../../scripts/terminal-qa.mjs");
+        const VISUAL_QA: &str = include_str!("../../../scripts/visual-qa.mjs");
+        const TERMINAL_QA: &str = include_str!("../../../scripts/terminal-qa.mjs");
         for (label, catalog) in wp10_catalogs() {
             assert_eq!(
                 wp10_get(label, catalog, "skills/cas-qa-craft/scripts/walk-kit.mjs"),
-                include_str!("builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
+                include_str!("../../../cas-cli/src/builtins/skills/cas-qa-craft/scripts/walk-kit.mjs"),
                 "{label} must install the shared versioned walk kit"
             );
             assert_eq!(

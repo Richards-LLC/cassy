@@ -318,7 +318,7 @@ pub(crate) fn git_commit_is_ancestor(
 
 /// `git merge-base --is-ancestor`: `Some` only when git answered (exit 0 or 1).
 fn probe_ancestry(repo_path: &std::path::Path, commit: &str, descendant: &str) -> Option<bool> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         ANCESTRY_PROBES.set(ANCESTRY_PROBES.get() + 1);
         if let Some(hook) = BEFORE_PROBE.take() {
@@ -344,7 +344,7 @@ thread_local! {
     static ANCESTRY: RefCell<Option<HashMap<AncestryKey, bool>>> = const { RefCell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static ANCESTRY_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Runs once as the next probe starts, so a test can move a ref after resolution.
@@ -352,8 +352,8 @@ thread_local! {
 }
 
 /// Ancestry probes spawned on this thread, for tests that bound them.
-#[cfg(test)]
-pub(crate) fn ancestry_probes() -> usize {
+#[cfg(any(test, feature = "test-support"))]
+pub fn ancestry_probes() -> usize {
     ANCESTRY_PROBES.get()
 }
 

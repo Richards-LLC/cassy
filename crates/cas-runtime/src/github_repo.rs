@@ -200,7 +200,7 @@ pub(crate) fn repository_health(
         "-f",
         concat!(
             "query=",
-            include_str!("../../scripts/github-queue-health.graphql")
+            include_str!("../../../scripts/github-queue-health.graphql")
         ),
     ]);
     let output = run_command(&mut command, Deadline::after(timeout), timeout)

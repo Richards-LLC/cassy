@@ -452,37 +452,37 @@ mod tests {
         let cases: [(&str, &str, &str); 7] = [
             (
                 "cli/hub.rs",
-                include_str!("cli/hub.rs"),
+                include_str!("../../../cas-cli/src/cli/hub.rs"),
                 "fn serve_foreground(",
             ),
             (
                 "cli/mod.rs",
-                include_str!("cli/mod.rs"),
+                include_str!("../../../cas-cli/src/cli/mod.rs"),
                 "fn serve_execute(",
             ),
             (
                 "bridge/server/mod.rs",
-                include_str!("bridge/server/mod.rs"),
+                include_str!("../../../cas-cli/src/bridge/server/mod.rs"),
                 "pub fn serve(",
             ),
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("ui/factory/daemon/process.rs"),
+                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
                 "pub async fn run_daemon(",
             ),
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("ui/factory/daemon/process.rs"),
+                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
                 "pub async fn run_daemon_with_boot_progress(",
             ),
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("ui/factory/daemon/process.rs"),
+                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
                 "pub async fn run_daemon_after_fork(",
             ),
             (
                 "ui/factory/daemon/runtime/lifecycle.rs",
-                include_str!("ui/factory/daemon/runtime/lifecycle.rs"),
+                include_str!("../../../cas-cli/src/ui/factory/daemon/runtime/lifecycle.rs"),
                 "pub async fn run(&mut self)",
             ),
         ];
@@ -497,11 +497,11 @@ mod tests {
         for (file, source) in [
             (
                 "ui/factory/daemon/process.rs",
-                include_str!("ui/factory/daemon/process.rs"),
+                include_str!("../../../cas-cli/src/ui/factory/daemon/process.rs"),
             ),
             (
                 "ui/factory/daemon/fork_first.rs",
-                include_str!("ui/factory/daemon/fork_first.rs"),
+                include_str!("../../../cas-cli/src/ui/factory/daemon/fork_first.rs"),
             ),
         ] {
             let child = source
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     // pin: SIGPIPE policy is structural across every long-lived entry and fork branch; short-lived main retains the shell pipeline default.
     fn short_lived_commands_keep_mains_sigpipe_default() {
-        let main = include_str!("main.rs");
+        let main = include_str!("../../../cas-cli/src/main.rs");
         assert!(
             main.contains("libc::signal(libc::SIGPIPE, libc::SIG_DFL)"),
             "main.rs must keep SIG_DFL for CLI commands"

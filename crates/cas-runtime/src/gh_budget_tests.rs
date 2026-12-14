@@ -2,7 +2,7 @@
 //! response holds every later call off GitHub until the backoff expires.
 use super::*;
 use crate::bounded_process::{Deadline, run_command};
-use crate::test_support::TestEnvGuard;
+use crate::test_env_guard::TestEnvGuard;
 
 fn gh(stub: &Path, args: &[&str]) -> Output {
     let mut command = Command::new(stub);

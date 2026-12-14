@@ -56,7 +56,7 @@ pub(crate) fn footprint_dir() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join(".cas").join("footprint"))
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// This thread's spawns and writes, which parallel tests cannot disturb.
     pub(crate) static THREAD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
@@ -64,14 +64,14 @@ thread_local! {
 
 pub(crate) fn note_spawn() {
     SPAWNS.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     THREAD_COUNTS.with(|counts| counts.set((counts.get().0 + 1, counts.get().1)));
     publish();
 }
 
 pub(crate) fn note_write() {
     WRITES.fetch_add(1, Ordering::Relaxed);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     THREAD_COUNTS.with(|counts| counts.set((counts.get().0, counts.get().1 + 1)));
     publish();
 }
@@ -85,7 +85,7 @@ pub(crate) fn activity_counts() -> (u64, u64) {
 }
 
 fn publish() {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-support")) {
         return;
     }
     let now = now_secs();

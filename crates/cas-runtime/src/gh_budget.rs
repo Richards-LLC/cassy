@@ -45,7 +45,7 @@ fn cas_home() -> Option<PathBuf> {
 }
 
 fn now_secs() -> u64 {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if let Some(now) = std::env::var("CAS_TEST_GH_BUDGET_NOW").ok().and_then(|value| value.parse().ok()) {
         return now;
     }
@@ -122,7 +122,7 @@ impl GhCall {
     pub(crate) fn start(command: &Command, caller: &Location<'_>) -> Option<Self> {
         // Unit tests run `gh` stubs; only a test that opts in is measured,
         // so no test writes the real machine's log or obeys its backoff.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
             return None;
         }
@@ -228,7 +228,7 @@ pub(crate) struct CoreBudget {
 }
 
 fn quota(program: &Path, resource: &str) -> Option<CoreBudget> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
@@ -309,7 +309,7 @@ pub(crate) fn read_core_budget() -> Option<CoreBudget> {
 }
 
 pub(crate) fn remembered_core_budget() -> Option<CoreBudget> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
@@ -430,7 +430,7 @@ pub(crate) fn shared_read_by<E>(
     ttl_for: impl Fn(&[u8]) -> Duration,
     fetch: impl FnOnce() -> Result<Vec<u8>, E>,
 ) -> Result<Vec<u8>, E> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return fetch();
     }
@@ -496,7 +496,7 @@ pub(crate) fn conditional_read_by<E>(
 }
 
 fn etag_path(key: &str) -> Option<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
@@ -537,7 +537,7 @@ pub(crate) fn included(stdout: &[u8]) -> (Option<u16>, Option<String>, &[u8]) {
 /// cas-cf7d: keep one answer under `key` for [`remembered`] to return,
 /// including a failure, which [`shared_read_by`] never shares.
 pub(crate) fn remember(key: &str, bytes: &[u8]) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
     }
@@ -552,7 +552,7 @@ pub(crate) fn remember(key: &str, bytes: &[u8]) {
 
 /// The answer [`remember`] kept under `key`, while it is under `ttl` old.
 pub(crate) fn remembered(key: &str, ttl: Duration) -> Option<Vec<u8>> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return None;
     }
@@ -569,7 +569,7 @@ fn cache_name(key: &str) -> String {
 
 /// Drop one shared answer so the next reader fetches (cas-0bc1).
 pub(crate) fn invalidate(key: &str) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if std::env::var_os("CAS_TEST_GH_BUDGET").is_none() {
         return;
     }

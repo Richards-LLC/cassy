@@ -50,8 +50,8 @@ pub(crate) fn check() -> Result<(), String> {
 }
 
 /// Thread-local, deterministic load injection; never reads process-wide env.
-#[cfg(test)]
-pub(crate) mod test_load {
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_load {
     use std::cell::Cell;
     use std::time::Duration;
 
@@ -60,10 +60,10 @@ pub(crate) mod test_load {
         static CHILD_CAP: Cell<Duration> = const { Cell::new(Duration::from_secs(20)) };
     }
 
-    pub(crate) struct Guard(Duration, Duration);
+    pub struct Guard(Duration, Duration);
 
     impl Guard {
-        pub(crate) fn new(delay: Duration, child_cap: Duration) -> Self {
+        pub fn new(delay: Duration, child_cap: Duration) -> Self {
             Self(DELAY.replace(delay), CHILD_CAP.replace(child_cap))
         }
     }
@@ -75,11 +75,11 @@ pub(crate) mod test_load {
         }
     }
 
-    pub(crate) fn delay() {
+    pub fn delay() {
         std::thread::sleep(DELAY.get());
     }
 
-    pub(crate) fn child_cap() -> Duration {
+    pub fn child_cap() -> Duration {
         CHILD_CAP.get()
     }
 }

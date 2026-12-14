@@ -164,7 +164,7 @@ fn doc_config_mismatches(doc: &str) -> Vec<String> {
 
 #[test]
 fn contributing_config_defaults_match_the_registry_and_config() {
-    let doc = include_str!("../../../docs/CONTRIBUTING.md");
+    let doc = include_str!("../../../../../cas-cli/docs/CONTRIBUTING.md");
     assert!(doc_config_rows(doc).len() >= 4);
     assert_eq!(Vec::<String>::new(), doc_config_mismatches(doc));
     let wrong = "| Config key | Default |\n| --- | --- |\n| `factory.build_guard.max_load_ratio` | `9.0` |\n| `factory.no_such_key` | `1` |\n";

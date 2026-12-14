@@ -365,8 +365,8 @@ pub(crate) use access::io::{
     atomic_replace_project_config, commander_mirror_resume_floor, lock_project_config,
 };
 
-#[cfg(test)]
-pub(crate) use access::io::{
+#[cfg(any(test, feature = "test-support"))]
+pub use access::io::{
     atomic_replace_project_config_via, atomic_replace_project_config_via_with_created_hook,
 };
 

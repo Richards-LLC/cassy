@@ -133,7 +133,7 @@ fn record_commander_mirror_config_boundary(path: &Path, contents: &str) -> std::
 }
 
 /// Testable implementation of the complete-document replacement contract.
-pub(crate) fn atomic_replace_project_config_via<F>(
+pub fn atomic_replace_project_config_via<F>(
     path: &Path,
     contents: &str,
     temp_path: &Path,
@@ -151,7 +151,7 @@ where
     )
 }
 
-pub(crate) fn atomic_replace_project_config_via_with_created_hook<F, H>(
+pub fn atomic_replace_project_config_via_with_created_hook<F, H>(
     path: &Path,
     contents: &str,
     temp_path: &Path,

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Normalize one compile run with `parse`, then compare sets of runs with `compare`.
 
-Capture Linux logs with LC_ALL=C /usr/bin/time -v and macOS logs with
-LC_ALL=C /usr/bin/time -l. Use logs from successful commands and the same
-runner class, profile, and benchmark target labels across waves. A time log
-measures the largest process. Supply an independently measured whole-job
-peak for the physical RAM headroom check.
+Use run*.time files from ci-archive-measure.py, Linux logs captured with
+LC_ALL=C /usr/bin/time -v, or macOS logs captured with LC_ALL=C /usr/bin/time -l.
+Use logs from successful commands and the same runner class, profile, and
+benchmark target labels across waves. A time log measures the largest process.
+Supply an independently measured whole-job peak for the physical RAM headroom check.
 """
 
 import argparse
@@ -30,8 +30,31 @@ def nonnegative(value):
     return number
 
 
+def read_archive_time(path, log):
+    def field(label):
+        values = re.findall(rf"^[ \t]*{re.escape(label)}:[ \t]*(.*)$", log, re.MULTILINE)
+        if len(values) != 1:
+            raise ValueError(f"{path}: expected one {label} field in the CI archive timing log")
+        return values[0].strip()
+
+    status = field("Exit status")
+    if not re.fullmatch(r"[+-]?[0-9]+", status) or int(status) != 0:
+        raise ValueError(f"{path}: expected exit status 0, got {status!r}")
+
+    measurements = {}
+    for key, label in (("wall_seconds", "Wall seconds"), ("peak_rss_gib", "Peak RSS (GiB)")):
+        value = field(label)
+        try:
+            measurements[key] = nonnegative(value)
+        except ValueError as error:
+            raise ValueError(f"{path}: {label} must be a finite non-negative measurement, got {value!r}") from error
+    return measurements
+
+
 def read_time(path, host_os):
     log = path.read_text(errors="replace")
+    if re.search(r"^[ \t]*(?:Wall seconds:|Peak RSS \(GiB\):)", log, re.MULTILINE):
+        return read_archive_time(path, log)
     failed = r"^(?:[ \t]*Exit status: [1-9]|Command (?:exited with non-zero|terminated by signal)|time: command terminated)"
     if re.search(failed, log, re.MULTILINE):
         raise ValueError(f"{path}: the timed command failed")
@@ -295,7 +318,7 @@ def write_output(path, content):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    parse = commands.add_parser("parse", help="normalize a single GNU or BSD time log to JSON")
+    parse = commands.add_parser("parse", help="normalize a CI archive, GNU or BSD time log to JSON")
     parse.add_argument("time_log", type=Path)
     parse.add_argument("--commit", required=True)
     parse.add_argument("--os", dest="host_os", choices=("linux", "darwin"), required=True)

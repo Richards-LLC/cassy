@@ -290,6 +290,12 @@ mod m313_memory_recall;
 pub(super) use m303_entries_purge_session_noise::purge_queue as purge_session_noise_queue;
 pub(crate) use m262_tasks_normalize_proof_targets::normalize_legacy_proof_targets;
 
+pub use m249_task_dependency_tombstones::TASK_DEPENDENCY_TOMBSTONE_STATEMENTS;
+pub use m278_external_work_request_journal::EXTERNAL_WORK_SCHEMA_STATEMENTS;
+
+#[cfg(test)]
+pub(crate) use m278_external_work_request_journal::tests::assert_journal_migration;
+
 /// All migrations in order. IDs must be sequential and never reused.
 pub const MIGRATIONS: &[Migration] = &[
     // Entries

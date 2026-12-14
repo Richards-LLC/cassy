@@ -19,20 +19,7 @@ use rusqlite::{OptionalExtension, params};
 use crate::cloud::sync_queue::SyncQueue;
 use crate::error::CasError;
 
-/// DDL for the tombstone ledger. Shared by the queue schema (fresh databases)
-/// and migration 249 (existing ones).
-pub const TASK_DEPENDENCY_TOMBSTONE_STATEMENTS: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS task_dependency_tombstones (
-        id TEXT PRIMARY KEY,
-        from_id TEXT NOT NULL,
-        to_id TEXT NOT NULL,
-        dep_type TEXT NOT NULL,
-        deleted_at TEXT NOT NULL,
-        recorded_at TEXT NOT NULL
-    )",
-    "CREATE INDEX IF NOT EXISTS idx_task_dependency_tombstones_deleted_at
-        ON task_dependency_tombstones(deleted_at)",
-];
+pub use crate::migration::migrations::TASK_DEPENDENCY_TOMBSTONE_STATEMENTS;
 
 /// The cloud prunes dependency tombstones after 90 days
 /// (`TASK_DEPENDENCY_TOMBSTONE_RETENTION_DAYS` in petra-stella-cloud). Keeping

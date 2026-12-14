@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+pub use crate::migration::migrations::EXTERNAL_WORK_SCHEMA_STATEMENTS;
+
 pub const CONTRACT_SCHEMA: &str = "cassy.coordination/v1";
 pub const TOTAL_REMOTE_BUDGET: Duration = Duration::from_secs(8);
 pub const CALL_REMOTE_BUDGET: Duration = Duration::from_secs(5);
@@ -29,28 +31,6 @@ pub const RECONCILE_LEASE: Duration = Duration::from_secs(
 pub const RECONCILE_BATCH_LIMIT: usize = 1;
 pub const CLAIM_RENEW_EVERY: Duration = Duration::from_secs(100);
 const CLAIM_REPLAY_WINDOW_SECS: i64 = 600;
-
-pub const EXTERNAL_WORK_SCHEMA_STATEMENTS: &[&str] = &[
-    r#"
-CREATE TABLE IF NOT EXISTS external_work_operations (
-    request_id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    input_digest TEXT NOT NULL,
-    input_json TEXT NOT NULL,
-    wire_json TEXT,
-    stage TEXT NOT NULL,
-    response_json TEXT,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    next_retry_ms INTEGER,
-    lease_token TEXT,
-    lease_until_ms INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-)
-"#,
-    "CREATE INDEX IF NOT EXISTS idx_external_work_due
-     ON external_work_operations(stage, next_retry_ms, lease_until_ms)",
-];
 
 const EXTERNAL_WORK_TRIGGER_SCHEMA: &str = r#"
 CREATE TRIGGER IF NOT EXISTS external_work_request_immutable
@@ -2237,10 +2217,19 @@ struct _ContractAnchor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migration::migrations::assert_journal_migration;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const REQUEST_ID: &str = "00000001-2222-4222-8222-000000000001";
     const RESOURCE_ID: &str = "6d1f0c3a-2b4e-4f6a-8c9d-0e1f2a3b4c5d";
+
+    #[test]
+    fn journal_migration_recreates_the_schema_and_preserves_immutable_requests() {
+        assert_journal_migration(|path| {
+            SqliteRequestJournal::open(path)
+                .expect("store initialization installs the immutable identity triggers")
+        });
+    }
 
     struct FakeCloud {
         journal: SqliteRequestJournal,

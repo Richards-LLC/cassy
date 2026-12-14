@@ -58,6 +58,90 @@ class PolicyTests(unittest.TestCase):
     def ci(self):
         return copy.deepcopy(policy.load(self.root / '.github/workflows/ci.yml'))
 
+    def test_weekly_panic_bounds_compile_without_changing_profile_or_selection(self):
+        jobs = self.ci()['jobs']
+        release = jobs['panic-isolation-release']
+        self.assertEqual(release['env']['CARGO_BUILD_JOBS'], '1')
+        self.assertEqual(release['timeout-minutes'], 120)
+        for job_id, target in [('panic-isolation-release', 'test-release-panic-release'),
+                               ('panic-isolation-release-fast', 'test-release-panic-release-fast')]:
+            job = jobs[job_id]
+            commands = [s['run'] for s in job['steps'] if s.get('name', '').startswith('Panic-isolation tests')]
+            self.assertEqual(commands, [f'make -C cas-cli {target}'])
+            self.assertNotIn('continue-on-error', job)
+            for event in ('schedule', 'workflow_dispatch', 'push'):
+                self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
+                                                        'github.ref': 'refs/heads/factory/probe',
+                                                        'inputs.full-set': False}), event != 'push')
+        dry_run = subprocess.run(['make', '-n', '-C', str(policy.ROOT / 'cas-cli'),
+                                  'test-release-panic-release'], capture_output=True, text=True)
+        self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+        invocations = [shlex.split(line) for line in dry_run.stdout.splitlines() if 'nextest run' in line]
+        self.assertEqual([args[args.index('nextest'):] for args in invocations], [
+            ['nextest', 'run', '-p', 'cas', '--release', '--lib', 'panic_regression'],
+            ['nextest', 'run', '-p', 'cas', '--release', '--test', 'integration_cloud',
+             'search_utf8_regression_test::']])
+        profile = (policy.ROOT / 'Cargo.toml').read_text().split('[profile.release]')[1].split('[')[0]
+        self.assertRegex(profile, r'lto\s*=\s*true')
+        self.assertRegex(profile, r'codegen-units\s*=\s*1')
+
+    def test_weekly_results_keep_failed_cancelled_and_missing_siblings_visible(self):
+        jobs = self.ci()['jobs']
+        job = jobs['weekly-lane-results']
+        self.assertTrue(job['continue-on-error'])
+        self.assertTrue(jobs['fast-validation-preflight']['continue-on-error'])
+        self.assertNotIn('weekly-lane-results', jobs['fast-validation']['needs'])
+        self.assertEqual(set(job['needs']), {'fast-validation-suite-build', 'fast-validation-suite-shards',
+                                           'fast-validation-journeys', 'panic-isolation-release',
+                                           'panic-isolation-release-fast', 'fast-validation-preflight'})
+        for event, full_set, cancelled, expected in [('schedule', False, False, True),
+                ('workflow_dispatch', False, True, True), ('workflow_dispatch', True, False, False),
+                ('push', False, False, False)]:
+            self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event, 'inputs.full-set': full_set,
+                                                    'github.ref': 'refs/heads/factory/probe',
+                                                    'cancelled()': cancelled}), expected)
+        names = [('Fast Validation — suite archive build', 'success', 'passed'),
+                 ('Fast Validation — suite shard 1/3', 'success', 'passed'),
+                 ('Fast Validation — suite shard 2/3', 'failure', 'failed'),
+                 ('Fast Validation — suite shard 3/3', 'cancelled', 'cancelled'),
+                 ('Fast Validation — Commander journeys 1/2', 'timed_out', 'timed out'),
+                 ('Panic Isolation — release profile (named subset, not the suite)', 'failure', 'failed'),
+                 ('Panic Isolation — release-fast profile (named subset, not the suite)', 'skipped', 'incomplete (skipped)'),
+                 ('Fast Validation — preflight (no test suite)', 'success', 'failed (advisory step)')]
+        rows = [{'name': name, 'status': 'completed', 'conclusion': conclusion,
+                 'html_url': f'https://example.test/jobs/{i}',
+                 'steps': [{'conclusion': 'failure'}] if 'preflight' in name else []}
+                for i, (name, conclusion, _) in enumerate(names)]
+        # Real gh --paginate --slurp shape, split across pages; no journey sibling 2.
+        payload = self.root / 'jobs.json'
+        payload.write_text(json.dumps([{'jobs': rows[:3]}, {'jobs': rows[3:]}]))
+        bin_dir = self.root / 'bin'; bin_dir.mkdir()
+        gh = bin_dir / 'gh'
+        gh.write_text('#!/bin/bash\nprintf "%s" "$*" > "$CALLS"\n'
+                      '[[ "${API_FAIL:-}" != true ]] || exit 1\ncat "$PAYLOAD"\n')
+        gh.chmod(0o755)
+        summary = self.root / 'summary'
+        env = {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'PAYLOAD': str(payload),
+               'CALLS': str(self.root / 'calls'), 'GITHUB_STEP_SUMMARY': str(summary),
+               'GITHUB_REPOSITORY': 'Richards-LLC/cassy', 'GITHUB_RUN_ID': '77',
+               'GITHUB_RUN_ATTEMPT': '2', 'RUST_SHARDS': '[1,2,3]'}
+        body = job['steps'][0]['run']
+        result = self.run_body(body, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = summary.read_text()
+        for i, (_, _, expected) in enumerate(names):
+            self.assertIn(f'[{expected}](https://example.test/jobs/{i})', text)
+        self.assertIn('2 incomplete (missing)', text)
+        self.assertIn('Non-gating', text)
+        self.assertIn('named subset', text)
+        self.assertIn('--paginate --slurp repos/Richards-LLC/cassy/actions/runs/77/attempts/2/jobs?per_page=100',
+                      (self.root / 'calls').read_text())
+        # An API outage must produce an explicit incomplete report, never green coverage.
+        summary.unlink()
+        self.assertEqual(self.run_body(body, {**env, 'API_FAIL': 'true'}).returncode, 0)
+        self.assertIn('incomplete', summary.read_text())
+        self.assertNotIn('passed', summary.read_text())
+
     def test_compiler_cache_writes_seed_main_without_branch_quota_churn(self):
         writers = []
         for name in ('ci', 'release-prebuild'):

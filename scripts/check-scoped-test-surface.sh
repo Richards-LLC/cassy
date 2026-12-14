@@ -194,6 +194,7 @@ packages=()
 excluded_packages=()
 test_targets=()
 filters=()
+skip_filters=()
 
 record_filter_expression() {
     local expression="$1"
@@ -259,12 +260,11 @@ while [[ $# -gt 0 ]]; do
             ;;
         --exact) exact_filter=true ;;
         --skip)
-            # A skipped test is an exclusion, not a module filter: reading its
-            # value as a filter made `-- --skip X` narrow the lib run to X and
-            # fail the surface check (cas-e4d2). `--skip=X` is ignored below.
             [[ $# -ge 2 ]] || usage
+            skip_filters+=("$2")
             shift
             ;;
+        --skip=*) skip_filters+=("${1#*=}") ;;
         --*)
             ;;
         *)
@@ -556,6 +556,15 @@ lib_filter_covers() {
     return 1
 }
 
+skip_filter_excludes() {
+    local required="$1" pattern
+    # A skip can match the module path itself or name a test beneath it.
+    for pattern in "${skip_filters[@]}"; do
+        [[ "${required}::" == *"$pattern"* || "$pattern" == "${required}::"* ]] && return 0
+    done
+    return 1
+}
+
 integration_filter_covers() {
     local suite="$1" target="$2"
     if "$exact_filter"; then
@@ -783,6 +792,12 @@ for package_dir in "${package_dirs[@]}"; do
         missing+=("package '$package_name' without a narrowing filter expression")
         continue
     fi
+    for required in "${required_lib_modules[@]}" "${required_test_suites[@]}" "${required_test_targets[@]}"; do
+        if skip_filter_excludes "$required"; then
+            missing+=("coverage for '$required'$package_suffix (matched by --skip)")
+            continue 2
+        fi
+    done
     if "$unfiltered_lib_required"; then
         if ! "$full_test_run" && { ! "$lib_requested" || [[ ${#filters[@]} -gt 0 ]]; }; then
             missing+=("unfiltered library tests for package '$package_name'")
@@ -796,7 +811,7 @@ for package_dir in "${package_dirs[@]}"; do
         proof_targets+=("lib:${receipt_prefix}${module}")
     done
     if "$all_tests_required"; then
-        if ! "$full_test_run"; then
+        if ! "$full_test_run" || [[ ${#skip_filters[@]} -gt 0 ]]; then
             missing+=("full test suite for package '$package_name'")
         fi
         proof_targets+=("test:${receipt_prefix}*")

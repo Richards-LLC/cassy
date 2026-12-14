@@ -1323,7 +1323,7 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 signals = dict(line.split('=', 1) for line in output.read_text().splitlines())
                 self.assertEqual(signals['needed'], str(expected).lower())
                 self.assertEqual({key: val for key, val in signals.items() if key != 'needed'},
-                                 dict(web='false', browser='false', pdf='false', lint='false'))
+                                 dict(web='false', browser='false', pdf='false', yaml='false', lint='false'))
                 context = {'inputs.full-tier': 'false', **{
                     f'steps.script-tests.outputs.{key}': val for key, val in signals.items()}}
                 routing = {'github.event_name': 'pull_request', 'github.ref': 'refs/pull/1/merge',
@@ -1351,7 +1351,8 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                     full_output.unlink()
                     # This no-dependency suite needs no fake npm/pip/browser.
                     provision = self.run_body(steps[-2]['run'], dict(FULL_TIER='false',
-                        NEED_LINT='false', NEED_WEB='false', NEED_BROWSER='false', NEED_PDF='false'))
+                        NEED_LINT='false', NEED_WEB='false', NEED_BROWSER='false', NEED_PDF='false',
+                        NEED_YAML='false'))
                     self.assertEqual(provision.returncode, 0, provision.stderr)
                     result = self.run_body(run['run'], env)
                     self.assertEqual(result.returncode, 0, result.stderr)

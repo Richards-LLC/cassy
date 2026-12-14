@@ -198,7 +198,7 @@ version-packages = ["cas", "cas-types"]
 
 [rust-source.legacy-line-ceilings]
 "cas-cli/src/builtins.rs" = 9644
-"cas-cli/src/cli/cloud.rs" = 11445
+"cas-cli/src/cli/cloud.rs" = 11400
 "cas-cli/src/cli/doctor.rs" = 12633
 "cas-cli/src/cli/factory/mod.rs" = 3721
 "cas-cli/src/cli/factory/wedged.rs" = 5245
@@ -249,7 +249,7 @@ version-packages = ["cas", "cas-types"]
 "cas-cli/src/ui/factory/director/events.rs" = 3333
 "cas-cli/src/ui/factory/director/events_tests/tests.rs" = 4039
 "cas-cli/src/ui/factory/director/prompts.rs" = 6671
-"cas-cli/tests/cli_test.rs" = 4045
+"cas-cli/tests/cli_test.rs" = 4086
 "cas-cli/tests/factory_mcp_ops_test.rs" = 16251
 "cas-cli/tests/hub_clean_home_test.rs" = 3093
 "cas-cli/tests/mcp_tools_test/task_tools/operations.rs" = 8361

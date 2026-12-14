@@ -986,6 +986,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           } else {
             await expect(region.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
             expect(mutations()).toHaveLength(count);
+            if (harness.harness === "agy") {
+              await page.getByTestId("conversation-heading").getByRole("heading", { level: 1 }).click();
+              await expect(region).toBeHidden();
+            }
           }
         });
         await journey.stage("The Commands menu lists Usage beside the pill's numbers and opens the same card", async () => {
@@ -1002,6 +1006,19 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
           await expect(region).toBeVisible();
           await expect(region.locator(".meter")).toHaveCount(harness.windows);
           await expect(control(page, "usage")).toHaveAttribute("aria-label", `Usage: ${harness.pill}`);
+          if (harness.harness === "agy") {
+            const refresh = region.getByRole("button", { name: "Refresh", exact: true });
+            await expect(refresh).toBeFocused();
+            const session = machine.sessions.find(item => item.name === PELICAN)!;
+            session.usage = { ...session.usage!, source: "Antigravity's refreshed account reading" };
+            await hub.announceCatalog(machine.id, { added: [PELICAN] });
+            await expect(region.getByText(/from Antigravity's refreshed account reading/)).toBeVisible();
+            await expect(region.locator(".meter")).toHaveCount(harness.windows);
+            await expect(refresh).toBeFocused();
+            await page.keyboard.press("Escape");
+            await expect(region).toBeHidden();
+            await expect(page.locator(phone ? "#conversation-more" : "#conversation-usage-pill")).toBeFocused();
+          }
           expect(mutations()).toHaveLength(count);
         });
       });

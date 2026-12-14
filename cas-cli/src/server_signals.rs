@@ -1,4 +1,4 @@
-//! Signal disposition for long-lived `cas` servers (cas-621ec, cas-5918).
+//! Process identity and signal disposition for long-lived `cas` servers (cas-621ec, cas-5918).
 //!
 //! `main` resets SIGPIPE to `SIG_DFL` for every `cas` process, so that a
 //! short-lived command piped into `head` exits quietly instead of panicking
@@ -40,6 +40,183 @@ pub(crate) fn ignore_sigpipe_for_server() {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
+}
+
+/// Check whether a PID corresponds to a live process.
+///
+/// Used by the agent heartbeat liveness gate (EPIC cas-9508 / cas-2749) so the
+/// shared `cas serve` daemon stops faking fresh heartbeats for a Claude Code
+/// client that has already died.
+///
+/// On Unix, sends signal 0 via `libc::kill` — returns false on ESRCH (no such
+/// process). On non-Unix, falls back to `true` (best-effort; liveness gating
+/// is only observed to matter on Linux factory hosts today).
+#[cfg(unix)]
+pub(crate) fn pid_alive(pid: u32) -> bool {
+    // kill(pid, 0) performs the permission/existence check without delivering
+    // a signal. errno == ESRCH (3) means the process is gone. EPERM means it
+    // exists but we can't signal it — still alive, so return true.
+    // Safety: `libc::kill` with signal 0 has no side effects on the target.
+    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    if rc == 0 {
+        return true;
+    }
+    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    errno != libc::ESRCH
+}
+
+#[cfg(not(unix))]
+pub(crate) fn pid_alive(_pid: u32) -> bool {
+    true
+}
+
+/// Metadata key used to stash a PID's /proc/<pid>/stat starttime fingerprint
+/// (EPIC cas-9508 / cas-ea46). All writers and readers must use this constant
+/// so a typo on one side cannot silently disable the liveness gate.
+pub(crate) const PID_STARTTIME_KEY: &str = "pid_starttime";
+
+/// Stamp the (pid, starttime) fingerprint onto an Agent record for use by the
+/// heartbeat liveness gate (EPIC cas-9508 / cas-ea46 + cas-b157 typed
+/// promotion).
+///
+/// Call sites that set `agent.pid = Some(pid)` should call this helper
+/// immediately after to keep the pair consistent. When `read_pid_starttime`
+/// returns `None` (non-Linux, /proc hidden), nothing is written and the
+/// liveness gate falls back to pid-only liveness for that agent — same as
+/// legacy agents registered before this fix.
+///
+/// cas-b157: writes BOTH the typed `agent.pid_starttime` field AND the
+/// legacy `metadata[PID_STARTTIME_KEY]` shadow entry for one release.
+/// The typed field is the source of truth for the liveness gate; the
+/// metadata shadow protects agents registered on an older binary that
+/// get revived through the upgraded reader path. Drop the shadow after
+/// fleet rollout confirms zero reliance on it.
+pub(crate) fn stamp_pid_fingerprint(agent: &mut crate::types::Agent, pid: u32) {
+    if let Some(starttime) = read_pid_starttime(pid) {
+        agent.pid_starttime = Some(starttime);
+        agent
+            .metadata
+            .insert(PID_STARTTIME_KEY.to_string(), starttime.to_string());
+    }
+}
+
+/// Read the OS process-start timestamp used to fingerprint a PID
+/// (EPIC cas-9508 / cas-ea46).
+///
+/// The Linux kernel recycles PIDs — `pid_max` defaults to 4_194_304 and a busy
+/// factory host can wrap it within hours. `pid_alive(pid)` alone cannot tell
+/// the difference between "our original Claude Code client is still running"
+/// and "some unrelated process got recycled into that PID slot". The starttime
+/// field is per-process and invariant for the lifetime of that process, so
+/// pairing `(pid, starttime)` gives a collision-resistant fingerprint for the
+/// liveness gate.
+///
+/// Returns `None` when the file cannot be read (process gone, /proc not
+/// mounted, permission denied on a pid_ns/cgroup boundary) or when the parse
+/// fails. See `parse_starttime_from_stat` for the parsing contract.
+#[cfg(target_os = "linux")]
+pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
+    parse_starttime_from_stat(&read_pid_stat(pid)?)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn read_pid_stat(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
+}
+
+/// macOS exposes a stable `(seconds, microseconds)` start timestamp through
+/// libproc's `PROC_PIDTBSDINFO`. Combining it into microseconds gives the same
+/// equality-only fingerprint contract as Linux's clock-tick value.
+#[cfg(target_os = "macos")]
+pub(crate) fn read_pid_starttime(pid: u32) -> Option<u64> {
+    // SAFETY: PROC_PIDTBSDINFO returns exactly a proc_bsdinfo.
+    let info = unsafe { read_pidinfo::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) }?;
+    info.pbi_start_tvsec
+        .checked_mul(1_000_000)?
+        .checked_add(info.pbi_start_tvusec)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn read_pid_taskallinfo(pid: u32) -> Option<libc::proc_taskallinfo> {
+    // SAFETY: PROC_PIDTASKALLINFO returns exactly a proc_taskallinfo.
+    unsafe { read_pidinfo(pid, libc::PROC_PIDTASKALLINFO) }
+}
+
+// SAFETY: callers must pair the flavor with its corresponding native struct T.
+#[cfg(target_os = "macos")]
+unsafe fn read_pidinfo<T>(pid: u32, flavor: libc::c_int) -> Option<T> {
+    cas_store::lane_guard::note_blocking_call(
+        cas_store::lane_guard::BlockingKind::Proc,
+        "libproc process info",
+    );
+    let mut info = std::mem::MaybeUninit::<T>::uninit();
+    let size = std::mem::size_of::<T>();
+    // SAFETY: proc_pidinfo initializes `size` bytes of the supplied
+    // native buffer on success; the caller guarantees its matching layout.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            flavor,
+            0,
+            info.as_mut_ptr().cast(),
+            size as libc::c_int,
+        )
+    };
+    if written != size as libc::c_int {
+        return None;
+    }
+    // SAFETY: exact-size success above guarantees full initialization.
+    Some(unsafe { info.assume_init() })
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn read_pid_starttime(_pid: u32) -> Option<u64> {
+    // Platforms without a supported stable start-time API retain pid-only
+    // agent liveness. Destructive process-group cleanup separately fails
+    // closed when it cannot validate a durable fingerprint.
+    None
+}
+
+/// Parse the `starttime` (field 22) out of a raw `/proc/<pid>/stat` line.
+///
+/// Extracted as a pure function so the parsing contract is testable without
+/// a live PID (EPIC cas-9508 / cas-ea46, testing persona feedback).
+///
+/// Parsing note: field 2 is `comm` wrapped in parens and may itself contain
+/// spaces and parens (e.g., `cc-wrapper (1)`). We split on the *last* `)` in
+/// the file, not the first, before splitting the remainder on whitespace.
+/// Field 22 is then index 19 of that remainder (fields 3–52 become indices
+/// 0–49).
+#[cfg(target_os = "linux")]
+pub(crate) fn parse_starttime_from_stat(raw: &str) -> Option<u64> {
+    let last_paren = raw.rfind(')')?;
+    // Skip the `)` and the whitespace that follows it, then split the tail.
+    let tail = raw.get(last_paren + 1..)?.trim_start();
+    let fields: Vec<&str> = tail.split_whitespace().collect();
+    // Field 22 = starttime; the tail begins at field 3, so index = 22 - 3 = 19.
+    fields.get(19).and_then(|s| s.parse::<u64>().ok())
+}
+
+/// Verify `(pid, expected_starttime)` still identifies the *same* process that
+/// was fingerprinted at agent registration (EPIC cas-9508 / cas-ea46).
+///
+/// Semantics — STRICT by design (adversarial review feedback):
+/// - `pid` not alive → `false`.
+/// - `pid` alive and starttime matches → `true`.
+/// - `pid` alive but starttime differs OR /proc is unreadable → `false`.
+///
+/// Callers must only invoke this helper when they know a fingerprint was
+/// previously stashed at registration (i.e., `agent.metadata` contains
+/// `PID_STARTTIME_KEY`). If no fingerprint was stashed — the common case on
+/// non-Linux or for legacy agents — the caller should bypass this helper and
+/// use `pid_alive` directly. The strict None→false semantics exists so a
+/// transient /proc read failure on a host where /proc *did* work at
+/// registration is treated as suspicious, not silently trusted.
+pub(crate) fn pid_matches_fingerprint(pid: u32, expected_starttime: u64) -> bool {
+    if !pid_alive(pid) {
+        return false;
+    }
+    matches!(read_pid_starttime(pid), Some(actual) if actual == expected_starttime)
 }
 
 #[cfg(test)]

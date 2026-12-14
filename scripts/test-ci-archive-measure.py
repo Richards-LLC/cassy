@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent / "ci-archive-measure.py"
 FAKE_CARGO = """#!/usr/bin/env bash
@@ -15,6 +16,9 @@ echo "$*" >>"$CALLS"
 if [[ "$1 $2" == "nextest archive" ]]; then
   mkdir -p target/cargo-timings
   printf '%s' "$TIMING_HTML" >target/cargo-timings/cargo-timing.html
+  if [[ -n "${BREAK_TIMING_LOG:-}" ]]; then
+    mkdir "$BREAK_TIMING_LOG" || exit "$?"
+  fi
   if [[ "${RUN_RUSTC:-}" == 1 ]]; then
     compiler=("$RUSTC" --crate-name cas --test --emit=dep-info,link "src/with spaces.rs")
     if [[ -n "$RUSTC_WRAPPER" ]]; then
@@ -44,8 +48,9 @@ if "--print=file-names" not in args and args[-2:] != ["--emit", "dep-info"]:
         print(json.dumps(args), file=handle)
     if os.environ.get("BREAK_RUSTC_LOG") == "1":
         destination = os.environ["CAS_ARCHIVE_RUSTC_JSONL"]
-        os.unlink(destination)
-        os.mkdir(destination)
+        if not os.path.isdir(destination):
+            os.unlink(destination)
+            os.mkdir(destination)
     sys.exit(int(os.environ.get("RUSTC_STATUS", "0")))
 """
 
@@ -107,52 +112,74 @@ class ArchiveMeasureTest(unittest.TestCase):
             '| cas 0.1.0 | test "cli_test" (test) |  | 4.00 |',
             "| cas 0.1.0 | build script (run) | run-custom-build | 0.50 |",
         ])
-        if sys.platform in ("linux", "darwin") and os.access("/usr/bin/time", os.X_OK):
+        if sys.platform in ("linux", "darwin") and hasattr(os, "wait4"):
             self.assertRegex(summary, r"peak RSS of the largest process: \*\*\d+\.\d{2} GiB\*\*")
-            self.assertTrue((self.temp / "archive-measure/run1.time").is_file())
+        self.assertTrue((self.temp / "archive-measure/run1.time").is_file())
         self.assertTrue((self.temp / "archive-measure/run1-cargo-timing.html").is_file())
         self.assertFalse((self.work / "target/cargo-timings").exists(), "reports must not pile up in the cached target dir")
 
     def test_other_cargo_calls_pass_through_and_a_bad_report_changes_nothing(self):
         self.assertEqual(self.cargo("build", "-p", "cas").returncode, 0)
         invalid_html = "not a cargo report"
-        result = self.cargo("nextest", "archive", TIMING_HTML=invalid_html, CARGO_STATUS="17",
-                            RUN_RUSTC="1", BREAK_RUSTC_LOG="1", CAS_ARCHIVE_RUSTC_JSONL=str(self.rustc_log))
-        self.assertEqual(result.returncode, 17)
-        self.assertEqual(self.recorded(), [["build", "-p", "cas"], ["nextest", "archive", "--timings"]])
+        out = self.temp / "archive-measure"
+        for number, status in enumerate((0, 17), 1):
+            with self.subTest(status=status):
+                time_log = out / f"run{number}.time"
+                result = self.cargo("nextest", "archive", TIMING_HTML=invalid_html, CARGO_STATUS=str(status),
+                                    RUN_RUSTC="1", BREAK_RUSTC_LOG="1", BREAK_TIMING_LOG=str(time_log),
+                                    CAS_ARCHIVE_RUSTC_JSONL=str(self.rustc_log))
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertTrue(time_log.is_dir())
+                self.assertTrue(self.rustc_log.with_name(f"run{number}-{self.rustc_log.name}").is_dir())
+                self.assertEqual((out / f"run{number}-cargo-timing.html").read_text(), invalid_html)
+        self.assertEqual(self.recorded(), [["build", "-p", "cas"], ["nextest", "archive", "--timings"],
+                                          ["nextest", "archive", "--timings"]])
         self.assertGreater(self.summary.stat().st_size, 0)
-        self.assertEqual((self.temp / "archive-measure/run1-cargo-timing.html").read_text(), invalid_html)
-        self.assertTrue(self.rustc_log.is_dir())
+
+    @unittest.skipUnless(sys.platform == "linux" and Path("/dev/full").exists(), "requires Linux /dev/full")
+    def test_gnu_time_output_failure_preserves_child_exit_status(self):
+        timed_run = runpy.run_path(str(SCRIPT))["timed_run"]
+        for status in (0, 17):
+            with self.subTest(status=status):
+                command = [sys.executable, "-c", f"raise SystemExit({status})", "long-argument" * 1000]
+                # GNU time sees ENOSPC. Bound the old implementation's read from the device.
+                with open("/dev/full", "r+b") as log, patch.object(log, "read", return_value=b""):
+                    with patch("tempfile.TemporaryFile", return_value=log):
+                        code, _ = timed_run(command, self.env)
+                self.assertEqual(code, status)
 
     def test_rustc_wrapper_records_only_compilations_and_preserves_cache_and_status(self):
         args = ["--crate-name", "cas", "--test", "--emit=dep-info,link", "src/with spaces.rs"]
-        for wrapper, hit, status in (("", False, 17), ("sccache", False, 19), ("sccache", True, 0)):
+        cases = (("", False, 17), ("sccache", False, 19), ("sccache", True, 0))
+        for wrapper, hit, status in cases:
             with self.subTest(wrapper=wrapper, hit=hit):
                 result = self.cargo("nextest", "archive", RUN_RUSTC="1", RUSTC_WRAPPER=wrapper,
                                     RUSTC_STATUS=str(status if not hit else 29), CACHE_HIT=str(int(hit)),
                                     CAS_ARCHIVE_RUSTC_JSONL=str(self.rustc_log))
                 self.assertEqual(result.returncode, status, result.stderr)
-        rows = [json.loads(line) for line in self.rustc_log.read_text().splitlines()]
-        self.assertEqual(len(rows), 3)
-        for row, hit, status in zip(rows, (False, False, True), (17, 19, 0)):
-            self.assertEqual(
-                {key: row[key] for key in ("package", "target_kind", "crate_name", "test", "cache_hit", "exit_status")},
-                {"package": "cas", "target_kind": "lib", "crate_name": "cas", "test": True,
-                 "cache_hit": hit, "exit_status": status},
-            )
-            self.assertGreater(row["wall_seconds"], 0)
-            if hit:
-                self.assertIsNone(row["peak_rss_gib"])
-            elif sys.platform in ("linux", "darwin") and os.access("/usr/bin/time", os.X_OK):
-                self.assertGreater(row["peak_rss_gib"], 0)
+        for number, (_, hit, status) in enumerate(cases, 1):
+            with self.subTest(number=number):
+                log = self.rustc_log.with_name(f"run{number}-{self.rustc_log.name}")
+                row = json.loads(log.read_text())
+                self.assertEqual(
+                    {key: row[key] for key in ("package", "target_kind", "crate_name", "test", "cache_hit", "exit_status")},
+                    {"package": "cas", "target_kind": "lib", "crate_name": "cas", "test": True,
+                     "cache_hit": hit, "exit_status": status},
+                )
+                self.assertGreater(row["wall_seconds"], 0)
+                if hit:
+                    self.assertIsNone(row["peak_rss_gib"])
+                elif sys.platform in ("linux", "darwin") and hasattr(os, "wait4"):
+                    self.assertGreater(row["peak_rss_gib"], 0)
+                self.assertTrue((self.temp / f"archive-measure/run{number}-cargo-timing.html").is_file())
+        self.assertFalse(self.rustc_log.exists())
         self.assertEqual([json.loads(line) for line in self.rustc_calls.read_text().splitlines()], [args, args])
 
-    def test_rss_converts_gnu_kib_and_bsd_bytes_to_gib(self):
+    def test_rss_converts_linux_kib_and_macos_bytes_to_gib(self):
         peak_rss_gib = runpy.run_path(str(SCRIPT))["peak_rss_gib"]
-        for log in ("\tMaximum resident set size (kbytes): 1572864\n",
-                    "          1610612736  maximum resident set size\n"):
-            with self.subTest(log=log):
-                self.assertEqual(peak_rss_gib(log), 1.5)
+        for platform, max_rss in (("linux", 1572864), ("darwin", 1610612736)):
+            with self.subTest(platform=platform):
+                self.assertEqual(peak_rss_gib(max_rss, platform), 1.5)
 
 
 if __name__ == "__main__":

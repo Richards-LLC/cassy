@@ -2,27 +2,27 @@
 """Record compile time and peak memory of the CI suite archive build (cas-da88).
 
 Observability only. `install` puts this file first on PATH as `cargo`. The shim
-runs `cargo nextest archive` with the system `time` and Cargo's `--timings`,
+runs `cargo nextest archive` with Cargo's `--timings`, measures the child,
 then writes wall seconds, peak RSS, the five slowest crates and individual
 Cargo compilation units to the job summary. Other cargo calls pass through.
 
-Set CAS_ARCHIVE_RUSTC_JSONL to an output path before running the archive to
-include one record per compiler invocation. With local sccache, compiler RSS
-is measured behind the cache daemon. A hit has no compiler RSS. Wall seconds
-cover the whole invocation, including any cache lookup.
+Set CAS_ARCHIVE_RUSTC_JSONL to record compiler invocations. The archive shim
+keeps the configured directory and prefixes the filename with the run number.
+With local sccache, compiler RSS is measured behind the cache daemon. A hit has
+no compiler RSS. Wall seconds cover the whole invocation, including any cache
+lookup.
 """
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from itertools import count
 from pathlib import Path
 
 SELF = Path(__file__).resolve()
-TIME = "/usr/bin/time"
 RUSTC_JSONL = "CAS_ARCHIVE_RUSTC_JSONL"
 PREVIOUS_WRAPPER = "CAS_ARCHIVE_PREVIOUS_WRAPPER"
 REAL_RUSTC = "CAS_ARCHIVE_REAL_RUSTC"
@@ -60,53 +60,50 @@ def timing_units(html):
     ], key=lambda row: -row[-1])
 
 
-def peak_rss_gib(time_log):
-    gnu = re.search(r"Maximum resident set size \(kbytes\):\s*(\d+)", time_log)
-    if gnu:
-        return int(gnu[1]) / 2**20
-    bsd = re.search(r"(?m)^\s*(\d+)\s+maximum resident set size", time_log)
-    return int(bsd[1]) / 2**30 if bsd else None
+def peak_rss_gib(max_rss, platform):
+    if platform == "linux":  # KiB
+        return max_rss / 2**20
+    if platform == "darwin":  # bytes
+        return max_rss / 2**30
+    return None
+
+
+def shell_status(returncode):
+    return returncode if returncode >= 0 else 128 - returncode
 
 
 def run(command, env):
     # Keep Cargo's inherited jobserver descriptors available to rustc.
-    status = subprocess.run(command, env=env, close_fds=False).returncode
-    return status if status >= 0 else 128 - status
+    return shell_status(subprocess.run(command, env=env, close_fds=False).returncode)
 
 
 def timed_run(command, env):
-    flag = {"linux": "-v", "darwin": "-l"}.get(sys.platform)
-    status = None
-    if flag and os.access(TIME, os.X_OK):
+    if not hasattr(os, "wait4"):
+        return run(command, env), None
+
+    with subprocess.Popen(command, env=env, close_fds=False) as child:
         try:
-            # Pre-open the log so an unwritable archive output cannot prevent
-            # time from launching the build. The descriptor has no pathname
-            # that another invocation can replace.
-            with tempfile.TemporaryFile() as log:
-                path = f"/dev/fd/{log.fileno()}"
-                if os.path.exists(path):
-                    os.set_inheritable(log.fileno(), True)
-                    status = run([TIME, flag, "-o", path, *command], env)
-                    log.seek(0)
-                    return status, log.read().decode(errors="replace")
+            _, wait_status, usage = os.wait4(child.pid, 0)
         except OSError:
-            if status is not None:
-                return status, ""
-    return run(command, env), ""
+            return shell_status(child.wait()), None
+        # wait4 already reaped the child. Let Popen reuse its exit status.
+        child.returncode = os.waitstatus_to_exitcode(wait_status)
+        return shell_status(child.returncode), peak_rss_gib(usage.ru_maxrss, sys.platform)
 
 
-def report(number, status, wall, time_log, timings):
+def report(number, status, wall, rss, timings):
     out = work_dir()
-    rss = peak_rss_gib(time_log)
     memory = f"{rss:.2f} GiB" if rss is not None else "unavailable"
     lines = [f"\n### Suite archive build measurement #{number}\n",
              f"- Wall: **{wall:.0f} s**; peak RSS of the largest process: **{memory}**; exit {status}"]
     html = timings / "cargo-timing.html"
-    if time_log:
-        try:
-            (out / f"run{number}.time").write_text(time_log)
-        except OSError:
-            pass
+    try:
+        (out / f"run{number}.time").write_text(
+            f"Wall seconds: {wall:.6f}\nPeak RSS (GiB): {rss if rss is not None else 'unavailable'}\n"
+            f"Exit status: {status}\n"
+        )
+    except OSError:
+        pass
     try:
         units = timing_units(html)
         totals = {}
@@ -213,8 +210,8 @@ def cached_rustc(command, env):
             stats = log.read().decode(errors="replace")
             if stats == NOT_COMPILED:
                 return status, None, True if status == 0 else None
-            return status, peak_rss_gib(stats), False
-        except OSError:
+            return status, float(stats) if stats else None, False
+        except (OSError, ValueError):
             return status, None, None
 
 
@@ -229,11 +226,12 @@ def sccache_compiler(args):
         log.write_text("")
     except OSError:
         pass
-    status, stats = timed_run(command, env)
-    try:
-        log.write_text(stats)
-    except OSError:
-        pass
+    status, rss = timed_run(command, env)
+    if rss is not None:
+        try:
+            log.write_text(str(rss))
+        except OSError:
+            pass
     return status
 
 
@@ -252,8 +250,8 @@ def measure_rustc(args):
     started = time.monotonic()
     rss, cache_hit = None, None
     if not wrapper:
-        status, log = timed_run(command, env)
-        rss, cache_hit = peak_rss_gib(log), False
+        status, rss = timed_run(command, env)
+        cache_hit = False
     elif Path(wrapper).name == "sccache" and not env.get("RUSTC_WORKSPACE_WRAPPER"):
         status, rss, cache_hit = cached_rustc(command, env)
     else:
@@ -279,6 +277,20 @@ def measure_rustc(args):
     return status
 
 
+def next_run(out, rustc_log):
+    destination = Path(rustc_log) if rustc_log else None
+    for number in count(1):
+        prefix = f"run{number}"
+        jsonl = None
+        if destination and destination.name:
+            jsonl = destination.with_name(f"{prefix}-{destination.name}")
+        if ((out / f"{prefix}.time").exists()
+                or (out / f"{prefix}-cargo-timing.html").exists()
+                or (jsonl is not None and jsonl.exists())):
+            continue
+        return number, jsonl
+
+
 def shim(args):
     here = [d for d in os.environ.get("PATH", "").split(os.pathsep) if (Path(d) / "cargo").resolve() != SELF]
     env = {**os.environ, "PATH": os.pathsep.join(here)}
@@ -286,23 +298,26 @@ def shim(args):
         os.execvpe("cargo", ["cargo", *args], env)
     out = work_dir()
     number = 1
+    rustc_log = env.pop(RUSTC_JSONL, None)
     try:
         out.mkdir(parents=True, exist_ok=True)
-        number = len(list(out.glob("run*.time"))) + 1
-    except OSError:
+        number, destination = next_run(out, rustc_log)
+        if destination is not None:
+            env[RUSTC_JSONL] = str(destination)
+    except (OSError, ValueError):
         pass
     rustc_directory = enable_rustc_measurement(env, out)
     timings = Path(env.get("CARGO_TARGET_DIR") or "target") / "cargo-timings"
     command = ["cargo", "nextest", "archive", "--timings", *args[2:]]
     started = time.monotonic()
     try:
-        status, time_log = timed_run(command, env)
+        status, rss = timed_run(command, env)
     finally:
         wall = time.monotonic() - started
         if rustc_directory is not None:
             shutil.rmtree(rustc_directory, ignore_errors=True)
     try:
-        report(number, status, wall, time_log, timings)
+        report(number, status, wall, rss, timings)
     except Exception as error:  # observability must never change the build's result
         try:
             print(f"::notice title=archive measurement::report failed: {error!r}", file=sys.stderr)

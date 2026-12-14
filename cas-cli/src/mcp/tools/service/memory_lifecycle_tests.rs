@@ -498,6 +498,11 @@ async fn versioned_supersession_through_mcp() {
     legacy.title = Some("SQLite release freeze".into());
     legacy.tags = vec!["sqlite".into(), "release".into(), "freeze".into()];
     store.add(&legacy).unwrap();
+    let core = CasCore::with_daemon(root, None, None);
+    core.open_search_index()
+        .unwrap()
+        .index_entry(&legacy)
+        .unwrap();
     let foreign = MemoryIdentity {
         owner_id: OWNER.into(),
         project_canonical_id: PROJECT.into(),
@@ -525,7 +530,7 @@ async fn versioned_supersession_through_mcp() {
         .unwrap();
 
     let service = CasService::new(
-        CasCore::with_daemon(root, None, None),
+        core,
         #[cfg(feature = "mcp-proxy")]
         None,
     );

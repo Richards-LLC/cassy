@@ -955,6 +955,8 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
         store.accept_memory_revision(&team, &serde_json::from_value(record).unwrap()).unwrap();
     }
     let mut projection = cas_types::Entry::new("e1".into(), "revoked projection marker".into());
+    projection.title = Some("revoked projection marker".into());
+    projection.tags = vec!["revoked-projection".into()];
     projection.team_id = Some(TEAM.into());
     let mut personal = cas_types::Entry::new("private".into(), "surviving personal marker".into());
     personal.share = Some(cas_types::ShareScope::Private);
@@ -1004,7 +1006,43 @@ async fn cas_6a4b_revoked_team_projection_stays_hidden_on_reopen() {
         assert!(output.contains(&personal.content), "personal marker missing: {output}");
         assert!(!output.contains(&projection.content), "revoked projection exposed: {output}");
     }
-    assert!(client.reopened().memory_revision_history(&team, 10).unwrap().is_empty());
+    let store = client.reopened();
+    assert!(store.memory_revision_history(&team, 10).unwrap().is_empty());
+    let before = serde_json::to_value(store.get(&projection.id).unwrap()).unwrap();
+    let request = json!({
+        "action": "remember", "personal": true, "entry_type": "preference",
+        "content": projection.content, "title": projection.title, "tags": "revoked-projection",
+    });
+    let params = || Parameters(serde_json::from_value(request.clone()).unwrap());
+    let saved = service.memory(params()).await.unwrap();
+    assert_eq!(saved.is_error, Some(false), "{saved:?}");
+    let created = saved.structured_content.unwrap();
+    assert_eq!(created["status"], "created");
+    let saved_id = created["slug"].as_str().unwrap();
+    assert_ne!(saved_id, projection.id);
+    assert_eq!(created["related_memories"], json!([]));
+    assert_eq!(created["refresh_recommended"], false);
+    let personal_save = store.get(saved_id).unwrap();
+    assert!(personal_save.team_id.is_none());
+    assert_eq!(personal_save.tags, ["revoked-projection"]);
+    assert_eq!(
+        serde_json::to_value(store.get(&projection.id).unwrap()).unwrap(),
+        before
+    );
+
+    // A fresh reader sees the personal save. Only that visible ID may block a duplicate.
+    drop(service);
+    let service = crate::mcp::tools::CasService::new(
+        client.core(),
+        #[cfg(feature = "mcp-proxy")]
+        None,
+    );
+    let duplicate = service.memory(params()).await.unwrap();
+    assert_eq!(duplicate.is_error, Some(true));
+    let blocked = duplicate.structured_content.unwrap();
+    assert_eq!(blocked["status"], "blocked");
+    assert_eq!(blocked["existing_slug"], saved_id);
+    assert_eq!(blocked["other_high_scoring"], json!([]));
 }
 
 /// Run after starting and resetting Cloud cas-29ce's disposable replay harness.

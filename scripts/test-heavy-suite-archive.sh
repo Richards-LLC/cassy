@@ -108,7 +108,7 @@ expect 'a main build runs to completion' '' "$(BUILD='true' FAKE_RUNS='6:queued'
 # suite shards, lost the slot at 15 s and built hosted in 856 s.
 expect 'a main push waits out suite shards on the slots, with the shard grace' \
     $'archive-mode=self-hosted\nheavy-pickup-seconds=240' "$(FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
-expect 'a factory push gets no shard grace' 'archive-mode=self-hosted' \
+expect 'a factory push routes hosted while suite shards hold the slots' 'archive-mode=hosted' \
     "$(REF=refs/heads/factory/y FAKE_FACTORY_RUNS='6:completed:in_progress' run route 0)"
 
 # cas-2759: the suite shards collapse onto the slots that started the probe run.

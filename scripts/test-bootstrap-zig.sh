@@ -58,10 +58,12 @@ chmod 0755 "$tmp/bin/curl"
 
 cache="$tmp/cache"
 downloads="$tmp/downloads"
-# bootstrap <script> <origin archive>: a fresh checkout, the shared cache.
-bootstrap() {
+fresh_checkout() {
     rm -rf "$tmp/work"
     mkdir "$tmp/work"
+}
+# bootstrap <script> <origin archive>: the current checkout, the shared cache.
+bootstrap() {
     (cd "$tmp/work" && PATH="$tmp/bin:$PATH" CAS_ZIG_ARCHIVE_CACHE="$cache" \
         FIXTURE_DOWNLOADS="$downloads" FIXTURE_ORIGIN="$2" "$1") >"$tmp/log" 2>&1
 }
@@ -69,6 +71,7 @@ download_count() { wc -l <"$downloads" | tr -d ' '; }
 installed_version() { "$tmp/work/.context/zig/zig" version; }
 
 # The real pins reject a download that is not the Zig release.
+fresh_checkout
 if bootstrap "$script" "$tmp/tampered.tar.xz"; then
     fail 'real pins accepted a tampered download'
 fi
@@ -82,12 +85,18 @@ bootstrap "$pinned" "$tmp/genuine.tar.xz" || fail "cache miss failed: $(cat "$tm
 [[ "$(installed_version)" == "$version" && "$(download_count)" == 2 ]] || fail 'cache miss did not install from one download'
 printf 'PASS cache miss downloads, verifies and installs Zig %s\n' "$version"
 
-# Hit: a fresh checkout installs from the cache; the origin is not contacted.
+# Hit: replace a pre-existing executable without running it or contacting the origin.
+marker="$tmp/pre-existing-ran"
+printf '#!/bin/sh\ntouch "%s"\necho %s\n' "$marker" "$version" >"$tmp/work/.context/zig/zig"
+chmod 0755 "$tmp/work/.context/zig/zig"
 bootstrap "$pinned" /nonexistent || fail "cache hit failed: $(cat "$tmp/log")"
-[[ "$(installed_version)" == "$version" && "$(download_count)" == 2 ]] || fail 'cache hit downloaded again'
-printf 'PASS cache hit installs Zig %s without a download\n' "$version"
+[[ ! -e "$marker" ]] || fail 'pre-existing Zig was run'
+cmp -s "$tmp/genuine/$name/zig" "$tmp/work/.context/zig/zig" || fail 'pre-existing Zig was not replaced by the cached archive'
+[[ "$(installed_version)" == "$version" && "$(download_count)" == 2 ]] || fail 'cache hit did not install Zig without a download'
+printf 'PASS cache hit replaces pre-existing Zig without running it or downloading again\n'
 
 # Corruption: a cached archive that fails its pin is replaced, never run.
+fresh_checkout
 cp "$tmp/tampered.tar.xz" "$cache/$name.tar.xz"
 : >"$ran"
 bootstrap "$pinned" "$tmp/genuine.tar.xz" || fail "corrupt cache entry was not recovered: $(cat "$tmp/log")"

@@ -86,6 +86,7 @@ class Selection(unittest.TestCase):
             'test-journey-bundles.py': 'scripts/journey-bundles.py',
             'test-opencode-slack-policy.mjs': 'crates/cas-mux/src/opencode.rs',
             'test-release-budget-breach.py': 'scripts/release-metrics.py',
+            'test-release-breakup-contracts.py': 'cas-cli/build.rs',
             'test-release-report-post.py': 'scripts/release-report-post.py',
             'test-release-report.py': 'cas-cli/src/deliverable/assets/check-pdf.py',
             'test-verified-web-runners.mjs': 'hub-web/scripts/run-verified-tests.mjs',
@@ -101,7 +102,8 @@ class Selection(unittest.TestCase):
             clean = 'scripts/visual-qa-fixtures/clean.html'
             allowlist = 'hub-web/visual-qa-allowlist.json'
             paths = {*inputs.values(), *(f'scripts/{name}' for name in inputs),
-                     'docs/unrelated.md', transition, clean, allowlist}
+                     'docs/unrelated.md', 'scripts/crate-architecture-policy.toml',
+                     transition, clean, allowlist}
             for path in paths:
                 file = repo / path
                 file.parent.mkdir(parents=True, exist_ok=True)
@@ -134,6 +136,12 @@ class Selection(unittest.TestCase):
                                   for line in output.splitlines() if 'would run ' in line}
                         self.assertEqual(actual, expected, output)
             self.assertFalse(any(line.startswith('would run ') for line in selected(['docs/unrelated.md']).splitlines()))
+            self.assertIn('would run python3 scripts/test-check-crate-architecture.py',
+                          selected(['scripts/crate-architecture-policy.toml'], ['--base', 'HEAD^']))
+            release_test = 'scripts/test-release-breakup-contracts.py'
+            output = selected(['cas-cli/build.rs'], ['--base', 'HEAD^'])
+            self.assertIn(f'DEFERRED {release_test}', output)
+            self.assertNotIn(f'would run python3 {release_test}', output)
             output = selected([transition])
             actual = {SELECTOR.test_script(line.split('would run ', 1)[1])
                       for line in output.splitlines() if 'would run ' in line}

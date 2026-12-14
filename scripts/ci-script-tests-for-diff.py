@@ -7,6 +7,7 @@ minutes, so merge admission runs only the entries whose subject changed:
 - `scripts/test-<stem>.*` itself changed, or
 - a file named `scripts/<stem>.*` changed (e.g. `scripts/check-foo.py`, its
   fixture `scripts/check-foo.json`), for the test `scripts/test-<stem>.*`, or
+- an additional input in SCRIPT_INPUTS changed, for its registered script test.
 - a non-script input in NAMED changed, for its one named assertion.
 - either terminal-qa runner copy changed, for `terminal-qa.test.mjs`.
 - a registered input in PROVISIONED_INPUTS changed, for its provisioned suite.
@@ -56,6 +57,8 @@ HEAVY = {
 # cas-2077 changed one and first failed in the merge queue (4 GiB != 2 GiB);
 # this one assertion pins that contract in 0.001 s. The full suite stays HEAVY.
 NAMED = {
+    **{path: "python3 scripts/test-ci-test-impact.py" for path in (
+        "scripts/ci-test-impact.py", "scripts/test-ci-test-impact.py")},
     "scripts/cleanup-merged-epics.sh": "python3 scripts/test-resolve-ci-base.py",
     "scripts/release-cache-key.py": "./scripts/test-find-release-prebuild.sh",
     **{path: "python3 scripts/test-journey-selection.py" for path in (
@@ -69,6 +72,11 @@ NAMED = {
     "scripts/install-cassy-actions-runner.sh": "bash scripts/test-cassy-actions-runner-registration.sh",
     "hub-web/package.json": "python3 scripts/test-worker-memory.py "
                             "AdmissionTests.test_cas_4cb9_weights_follow_shell_and_actual_package_scripts",
+}
+SCRIPT_INPUTS = {
+    "scripts/test-check-crate-architecture.py": (
+        "scripts/crate-architecture-policy.toml", "scripts/rust_test_source.py"),
+    "scripts/test-ci-archive-measure.py": (".github/workflows/ci.yml",),
 }
 TERMINAL_QA_TEST = "scripts/terminal-qa.test.mjs"
 TERMINAL_QA_BUILTIN = "cas-cli/src/builtins/skills/cas-cli-craft/scripts/terminal-qa.mjs"
@@ -99,6 +107,14 @@ PROVISIONED_INPUTS = {
         "Cargo.lock", "Cargo.toml", "cas-cli/Cargo.toml"),
     "scripts/test-journey-bundles.py": ("scripts/journey-bundles.py",),
     "scripts/test-opencode-slack-policy.mjs": ("crates/cas-mux/src/opencode.rs",),
+    "scripts/test-release-breakup-contracts.py": (
+        "scripts/release.sh", "scripts/bootstrap-zig.sh", "scripts/ci_tiers/README.md",
+        "scripts/ci_tiers/policy.py", "scripts/ci_tiers/requirements.txt",
+        ".github/workflows/release.yml", ".github/workflows/release-prebuild.yml",
+        "Cargo.toml", "crates/*/Cargo.toml", "cas-cli/Cargo.toml", "cas-cli/build.rs",
+        "cas-cli/src/lib.rs", "cas-cli/src/hub/server.rs", "cas-cli/src/gates/mod.rs",
+        "cas-cli/tests/builtin_archive_portability_test.rs", "cas-cli/tests/integration/*.rs",
+        "hub-web/dist/*"),
     "scripts/test-release-budget-breach.py": (
         "scripts/release-metrics.py", "scripts/release-budget-breach.py",
         "scripts/release-stage-budgets.json", "scripts/release-portable.sh",
@@ -137,6 +153,7 @@ def requirements(selected: list[tuple[str, str]]) -> dict[str, bool]:
         "web": bool(tests & WEB_TESTS),
         "browser": any(test.startswith("scripts/visual-qa") for test in tests),
         "pdf": "scripts/test-release-report.py" in tests,
+        "yaml": "scripts/test-release-breakup-contracts.py" in tests,
         "lint": "scripts/test-check-changelog-lint.sh" in tests,
     }
 
@@ -206,7 +223,8 @@ def select(commands: list[str], changed: list[str]) -> list[tuple[str, str]]:
         # outside scripts/ must not select an unrelated suite.
         stem_related = test not in PROVISIONED_INPUTS and any(
             path.startswith("scripts/") and stem(path) in {subject, stem(test)} for path in changed)
-        if (test in changed or stem_related or provisioned_related or terminal_qa_related
+        extra_related = any(path in changed for path in SCRIPT_INPUTS.get(test, ()))
+        if (test in changed or stem_related or extra_related or provisioned_related or terminal_qa_related
                 or boundary_related or mktemp_lint_related):
             selected.append((test, command))
     # Several inputs may name one command; run it once, under its first identity.

@@ -50,14 +50,17 @@ runs:
         NEED_WEB: ${{ steps.script-tests.outputs.web }}
         NEED_BROWSER: ${{ steps.script-tests.outputs.browser }}
         NEED_PDF: ${{ steps.script-tests.outputs.pdf }}
+        NEED_YAML: ${{ steps.script-tests.outputs.yaml }}
       run: |
         if [[ "$NEED_LINT" == true && "$FULL_TIER" != true ]]; then
           npm ci --no-audit --no-fund
         fi
-        if [[ "$NEED_PDF" == true ]]; then
+        if [[ "$NEED_PDF" == true || "$NEED_YAML" == true ]]; then
+          requirements=(-r scripts/ci_tiers/requirements.txt)
+          if [[ "$NEED_PDF" == true ]]; then requirements+=('PyMuPDF==1.27.2.3'); fi
           python3 -m venv "$RUNNER_TEMP/script-suite-venv"
           "$RUNNER_TEMP/script-suite-venv/bin/pip" install --disable-pip-version-check --quiet \
-            -r scripts/ci_tiers/requirements.txt 'PyMuPDF==1.27.2.3'
+            "${requirements[@]}"
           echo "$RUNNER_TEMP/script-suite-venv/bin" >> "$GITHUB_PATH"
         fi
         if [[ "$NEED_WEB" == true ]]; then

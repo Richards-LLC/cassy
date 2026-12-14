@@ -1200,10 +1200,12 @@ jobs:
       # the job summary. It returns the build's own status and never fails.
       - name: Measure archive build
         if: "${{ steps.job-receipt.outputs.reused != 'true' && (steps.classify-diff.outputs.rust-unaffected != 'true' && steps.heavy.outputs.adopted != 'true') }}"
-        run: |
+        continue-on-error: true
+        run: &measure-archive-build |
           # Version skew (cas-3e14): the checkout may predate this script.
           if [[ -f scripts/ci-archive-measure.py ]]; then
             python3 scripts/ci-archive-measure.py install
+            printf 'CAS_ARCHIVE_RUSTC_JSONL=%s/archive-measure/rustc-invocations.jsonl\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           fi
 
       # cas-9b47: a merge-queue entry (a release cut included) archives only
@@ -1295,6 +1297,7 @@ jobs:
           path: |
             ${{ runner.temp }}/archive-measure/*.html
             ${{ runner.temp }}/archive-measure/*.time
+            ${{ runner.temp }}/archive-measure/*.jsonl
           if-no-files-found: ignore
           retention-days: 14
           overwrite: true
@@ -1445,10 +1448,8 @@ jobs:
       # build, so the two routes compare in the job summary.
       - name: Measure archive build
         if: steps.late.outputs.skip != 'true'
-        run: |
-          if [[ -f scripts/ci-archive-measure.py ]]; then
-            python3 scripts/ci-archive-measure.py install
-          fi
+        continue-on-error: true
+        run: *measure-archive-build
 
       # cas-ceca: a factory build stops as soon as a main or queue heavy job
       # waits for the slot; this run's hosted job then builds its archive.
@@ -1499,6 +1500,7 @@ jobs:
           path: |
             ${{ runner.temp }}/archive-measure/*.html
             ${{ runner.temp }}/archive-measure/*.time
+            ${{ runner.temp }}/archive-measure/*.jsonl
           if-no-files-found: ignore
           retention-days: 14
           overwrite: true

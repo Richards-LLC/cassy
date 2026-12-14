@@ -165,7 +165,7 @@ printf 'ok   manifest test target mapping is preserved and unproved positional f
 # A source suite can remain at its old location without remaining a binary.
 # Explicit grouped harnesses must own both top-level and nested changed tests.
 grouped_repo="$tmpdir/grouped-repo"
-mkdir -p "$grouped_repo/cas-cli/tests/integration" "$grouped_repo/cas-cli/tests/factory_mcp_ops_test_cases" "$grouped_repo/scripts"
+mkdir -p "$grouped_repo/cas-cli/tests/integration" "$grouped_repo/cas-cli/tests/factory_mcp_ops_test_cases" "$grouped_repo/scripts" "$grouped_repo/.codex"
 cp "$checker" "$grouped_repo/scripts/check-scoped-test-surface.sh"
 cp "$script_dir/cas-test-targets.py" "$grouped_repo/scripts/cas-test-targets.py"
 cat >"$grouped_repo/cas-cli/Cargo.toml" <<'EOF'
@@ -199,6 +199,7 @@ printf '%s\n' '#[path = "../hook_schema.rs"]' 'mod hook_schema;' \
     >"$grouped_repo/cas-cli/tests/integration/contracts.rs"
 printf '%s\n' '#[test] fn schema_contract() {}' >"$grouped_repo/cas-cli/tests/hook_schema.rs"
 printf '%s\n' '#[test] fn agents_contract() {}' >"$grouped_repo/cas-cli/tests/agents_md.rs"
+printf '{}\n' >"$grouped_repo/.codex/hooks.json"
 git -C "$grouped_repo" init -q -b main
 git -C "$grouped_repo" add .
 git -C "$grouped_repo" -c user.name=scoped-test-fixture -c user.email=scoped-test-fixture@example.invalid commit -qm baseline
@@ -273,6 +274,21 @@ printf 'ok   directory-main suites reject missing registration and route to grou
     bash "$checker" "${suite_args[@]}" 'hook_schema::' 'agents_md::' >/dev/null
 )
 printf 'ok   grouped integration proofs require positional coverage of every changed suite\n'
+
+# The sibling suite still runs even when --skip removes the required suite.
+(
+    cd "$grouped_repo"
+    printf '{"hooks": {}}\n' >.codex/hooks.json
+    git commit -qam 'change Codex hooks config'
+    hook_args=(--base HEAD^ -- -p cas --tests 'hook_schema::' agents_md --)
+    if bash "$checker" "${hook_args[@]}" --skip 'hook_schema::' >/dev/null 2>&1 ||
+        bash "$checker" "${hook_args[@]}" --skip='hook_schema::' >/dev/null 2>&1; then
+        echo 'FAIL hook proof accepted a skip that excludes the required suite' >&2
+        exit 1
+    fi
+    bash "$checker" "${hook_args[@]}" --skip unrelated_case >/dev/null
+)
+printf 'ok   hook proofs reject both skip forms that exclude the required suite and accept unrelated skips\n'
 
 # A target name is only evidence when Cargo selected the package that owns it.
 # Add a new workspace member and give another member identically named tests.

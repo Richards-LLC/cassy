@@ -408,7 +408,7 @@ export class ConversationList {
    * conversation opens, and repainting into that detached list emptied the
    * live one until the next catalog poll.
    */
-  /** Codex rows whose Reload Cassy is waiting for its restart confirmation. */
+  /** Rows whose Reload Cassy is waiting for restart confirmation. */
   private readonly reloadConfirming = new Set<string>();
   private latest?: { container: HTMLElement; rows: readonly ConversationRow[]; open: (row: ConversationRow, event?: MouseEvent) => void; end?: (row: ConversationRow) => Promise<void>; reload?: (row: ConversationRow) => void; resume?: (row: ConversationRow) => void; bestow?: (row: ConversationRow) => Promise<void> };
   /** Rows whose Bestow is asking for confirmation, passing the crown, or failed. */
@@ -525,16 +525,21 @@ export class ConversationList {
         const asks = command ? confirmText(command, row.harness) : undefined;
         const unavailable = command && !command.available ? command.reason ?? "Reload Cassy is not available for this supervisor."
           : row.reloadUnavailable ?? (row.machine_online === false ? "Reconnect this machine to reload Cassy." : undefined);
+        // The backend can already be current while the stable front still reports skew.
+        const build = row.supervisor_build?.state;
+        const showReload = canShowBuild(row) && (build === "restart_needed" ||
+          (build !== "current" && Boolean(row.mcp_reload_needed ?? rowVersion(row)?.update)));
         // A supervisor whose Reload restarts it asks first, in the words its own command list carries (cas-8c4f).
-        const confirming = Boolean(asks) && this.reloadConfirming.has(row.key) && !pending && !unavailable;
+        const confirming = showReload && Boolean(asks) && this.reloadConfirming.has(row.key) && !pending && !unavailable;
         if (!confirming) this.reloadConfirming.delete(row.key);
         const direct = control.querySelector<HTMLButtonElement>('[data-reload-cassy="direct"]')!;
         const confirm = control.querySelector<HTMLButtonElement>('[data-reload-cassy="confirm"]')!;
-        direct.hidden = !canShowBuild(row) || !(row.mcp_reload_needed ?? rowVersion(row)?.update);
+        direct.hidden = !showReload;
         confirm.hidden = !confirming;
         control.classList.toggle("confirming", confirming);
         direct.textContent = confirming ? "Cancel" : "Reload Cassy";
-        for (const action of [direct, confirm]) action.disabled = Boolean(unavailable || pending);
+        direct.disabled = !showReload || Boolean(unavailable || pending);
+        confirm.disabled = !confirming;
         direct.onclick = () => {
           if (confirming) { this.reloadConfirming.delete(row.key); this.repaint(); return; }
           if (asks) { this.reloadConfirming.add(row.key); this.repaint(); return; }

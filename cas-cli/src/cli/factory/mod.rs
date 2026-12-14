@@ -5,6 +5,7 @@
 //! - Supervisor - plans epics, assigns tasks, handles merges
 //! - Workers - execute tasks (read-only, inject only)
 
+mod ci_watch_dry_run;
 mod cloud_attach;
 mod daemon;
 mod doctor;
@@ -1412,7 +1413,7 @@ pub fn execute(args: &FactoryArgs, cli: &Cli, cas_root: Option<&std::path::Path>
             FactoryCommands::Crown { command } => crown::execute(command, cas_root),
             FactoryCommands::CiWatchDryRun { minutes, session } => {
                 let root = cas_root.ok_or_else(|| anyhow::anyhow!("ci-watch-dry-run requires a Cassy project"))?;
-                println!("{}", crate::gh_budget::ci_watch_dry_run(root, session, *minutes)?);
+                println!("{}", ci_watch_dry_run::ci_watch_dry_run(root, session, *minutes)?);
                 Ok(())
             }
             FactoryCommands::ShadowReview { request } => {
@@ -2851,7 +2852,6 @@ mod tests {
         ]);
         assert!(parsed.is_ok());
     }
-
 
     #[test]
     fn design_review_lift_refusal_keeps_the_requested_output_contract() {

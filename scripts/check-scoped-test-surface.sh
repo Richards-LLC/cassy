@@ -82,6 +82,14 @@ resolve_test_target_name() {
     printf '%s\n' "$wanted"
 }
 
+is_consolidated_target() {
+    local suite target
+    while IFS='|' read -r suite target; do
+        [[ "$target" == "$1" && "$suite" != "$target" ]] && return 0
+    done <<<"$consolidated_target_map"
+    return 1
+}
+
 # Proof scope comes from committed Git paths, so use Git for discovery too.
 # A PATH-provided rg is unnecessary and can stall before main (cas-81bc),
 # exhausting close's checker budget even for a tiny diff. No probe is needed.
@@ -181,10 +189,22 @@ tests_requested=false
 target_selection=false
 workspace_requested=false
 narrowing_expression=false
+exact_filter=false
 packages=()
 excluded_packages=()
 test_targets=()
 filters=()
+
+record_filter_expression() {
+    local expression="$1"
+    # Keep the runner's documented single-test exclusion. Arbitrary filter
+    # expressions can select none of a requested package's tests.
+    if [[ ! "$expression" =~ ^not\ test\(=[[:alnum:]_:]+\)$ &&
+        ! "$expression" =~ ^not\(test\(=[[:alnum:]_:]+\)\)$ ]]; then
+        narrowing_expression=true
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --lib)
@@ -227,16 +247,17 @@ while [[ $# -gt 0 ]]; do
         --bin=*|--example=*|--bench=*|--bins|--examples|--benches|--doc)
             target_selection=true
             ;;
-        -E|--filter-expr)
+        -E|--filter|--filter-expr|--filterset)
             [[ $# -ge 2 ]] || usage
-            # Keep the runner's documented single-test exclusion. An arbitrary
-            # nextest expression can select none of a requested package's tests.
-            if [[ ! "$2" =~ ^not\ test\(=[[:alnum:]_:]+\)$ ]]; then
-                narrowing_expression=true
-            fi
+            record_filter_expression "$2"
             shift
             ;;
-        -E?*|--filter-expr=*) narrowing_expression=true ;;
+        --filter=*|--filter-expr=*|--filterset=*) record_filter_expression "${1#*=}" ;;
+        -E?*)
+            filter_expression="${1#-E}"
+            record_filter_expression "${filter_expression#=}"
+            ;;
+        --exact) exact_filter=true ;;
         --skip)
             # A skipped test is an exclusion, not a module filter: reading its
             # value as a filter made `-- --skip X` narrow the lib run to X and
@@ -362,8 +383,8 @@ cargo_test_target_exists() {
     [[ -n "$manifest_path" && -f "$package_dir/${manifest_path}" ]]
 }
 
-integration_target_for() {
-    local nested_path="$1" directory candidate target
+integration_suite_for() {
+    local nested_path="$1" directory candidate suite target
     directory="${nested_path%%/*}"
 
     # GH #778: the nested path is often owned by the conventional top-level
@@ -371,17 +392,14 @@ integration_target_for() {
     # mcp_tools_test/task_tools/operations.rs belongs to mcp_tools_test.rs).
     # Resolve that filename before inspecting file contents so a fixture that
     # merely mentions the path cannot claim ownership.
-    candidate="$package_dir/tests/${directory}.rs"
     target="$(resolve_test_target_name "$directory")"
-    if [[ -f "${candidate}" ]] && cargo_test_target_exists "$target"; then
-        printf '%s\n' "$target"
-        return 0
-    fi
-
-    if [[ -f "$package_dir/tests/${directory}/main.rs" ]] && cargo_test_target_exists "$target"; then
-        printf '%s\n' "$target"
-        return 0
-    fi
+    for candidate in "$package_dir/tests/${directory}.rs" "$package_dir/tests/${directory}/main.rs"; do
+        if [[ -f "$candidate" ]] && cargo_test_target_exists "$target"; then
+            suite="$(manifest_test_target_for_path "$candidate" || true)"
+            printf '%s\n' "${suite:-$directory}"
+            return 0
+        fi
+    done
 
     # Some integration targets keep their root in a differently named file
     # and declare the nested module with `mod <directory>;` or an explicit
@@ -395,12 +413,11 @@ integration_target_for() {
             || grep -Eq \
             "^[[:space:]]*#\\[path[[:space:]]*=[[:space:]]*\"${directory}/[^\"[:space:]]+\"[[:space:]]*\\][[:space:]]*$" \
             "$candidate"; then
-            target="$(manifest_test_target_for_path "$candidate" || true)"
-            if [[ -z "$target" ]]; then
-                target="$(resolve_test_target_name "$(basename "${candidate%.rs}")")"
-            fi
+            suite="$(manifest_test_target_for_path "$candidate" || true)"
+            suite="${suite:-$(basename "${candidate%.rs}")}"
+            target="$(resolve_test_target_name "$suite")"
             if cargo_test_target_exists "$target"; then
-                printf '%s\n' "$target"
+                printf '%s\n' "$suite"
                 return 0
             fi
         fi
@@ -410,14 +427,15 @@ integration_target_for() {
 }
 
 add_required_test_target() {
-    local target="$1" known
-    [[ -n "$target" ]] || return 0
-    target="$(resolve_test_target_name "$target")"
+    local suite="$1" target
+    [[ -n "$suite" ]] || return 0
+    contains_exact "$suite" "${required_test_suites[@]}" && return 0
+    target="$(resolve_test_target_name "$suite")"
     cargo_test_target_exists "$target" || return 0
-    for known in "${required_test_targets[@]}"; do
-        [[ "$known" == "$target" ]] && return 0
-    done
-    required_test_targets+=("$target")
+    required_test_suites+=("$suite")
+    if ! contains_exact "$target" "${required_test_targets[@]}"; then
+        required_test_targets+=("$target")
+    fi
 }
 
 is_builtin_skill_or_agent_path() {
@@ -429,7 +447,7 @@ is_builtin_skill_or_agent_path() {
         || "$path" == cas-cli/src/builtins/jobs/* ]]
 }
 
-test_target_for_path() {
+test_suite_for_path() {
     local test_path="$1" manifest_target
     manifest_target="$(manifest_test_target_for_path "$test_path" || true)"
     if [[ -n "$manifest_target" ]] && cargo_test_target_exists "$manifest_target"; then
@@ -439,7 +457,7 @@ test_target_for_path() {
     local relative="${test_path#"$package_dir/tests/"}"
     case "$relative" in
         */*.rs)
-            integration_target_for "$relative"
+            integration_suite_for "$relative"
             ;;
         *.rs)
             printf '%s\n' "${relative%.rs}"
@@ -520,7 +538,7 @@ discover_test_targets() {
     fi
     while IFS= read -r test_path; do
         [[ -n "$test_path" ]] || continue
-        target="$(test_target_for_path "$test_path")"
+        target="$(test_suite_for_path "$test_path")"
         [[ -n "$target" ]] || continue
         add_required_test_target "$target"
     done <<<"$test_paths"
@@ -536,6 +554,23 @@ lib_filter_covers() {
         [[ "$module" == *"$filter"* || "$filter" == *"::$module" ]] && return 0
     done
     return 1
+}
+
+integration_filter_covers() {
+    local suite="$1" target="$2"
+    if "$exact_filter"; then
+        return 1
+    fi
+    if [[ "$suite" != "$target" ]]; then
+        # Grouped suites put every test below the suite's Rust module name.
+        contains_exact "${suite}::" "${filters[@]}"
+    else
+        # Preserve mixed cas library/standalone proofs. A grouped harness
+        # requested as a whole has no common test-name prefix.
+        "$legacy_mixed_proof" &&
+            contains_exact "$target" "${test_targets[@]}" &&
+            ! is_consolidated_target "$target"
+    fi
 }
 
 discover_package_surface() {
@@ -574,7 +609,7 @@ discover_package_surface() {
             fi
             ;;
         "$package_dir"/tests/*)
-            target="$(test_target_for_path "$path")"
+            target="$(test_suite_for_path "$path")"
             add_required_test_target "$target"
             if [[ "$package_dir" != cas-cli ]] && ! cargo_test_target_exists "$(resolve_test_target_name "$target")"; then
                 # Fixtures and removed test roots have no selectable binary.
@@ -687,6 +722,7 @@ for package_dir in "${package_dirs[@]}"; do
     fi
     tracked_rust_test_paths=("$package_dir/tests/*.rs" "$package_dir/tests/**/*.rs")
     required_lib_modules=()
+    required_test_suites=()
     required_test_targets=()
     unfiltered_lib_required=false
     all_tests_required=false
@@ -724,6 +760,10 @@ for package_dir in "${package_dirs[@]}"; do
             fi
         done
         for target in "${required_test_targets[@]}"; do
+            if is_consolidated_target "$target"; then
+                # The library filters do not prove coverage of grouped suites.
+                resolve_unfiltered=true
+            fi
             if [[ "$package_dir" == cas-cli ]]; then
                 resolved_tests+=(--test "$target")
             else
@@ -739,7 +779,7 @@ for package_dir in "${package_dirs[@]}"; do
         missing+=("package '$package_name'")
         continue
     fi
-    if [[ "$package_dir" != cas-cli ]] && "$narrowing_expression"; then
+    if "$narrowing_expression"; then
         missing+=("package '$package_name' without a narrowing filter expression")
         continue
     fi
@@ -762,11 +802,27 @@ for package_dir in "${package_dirs[@]}"; do
         proof_targets+=("test:${receipt_prefix}*")
     fi
     for target in "${required_test_targets[@]}"; do
-        if ! "$full_test_run" && ! contains_exact "$target" "${test_targets[@]}"; then
+        if "$target_selection" && ! "$tests_requested" && ! contains_exact "$target" "${test_targets[@]}"; then
             missing+=("integration target '$target'$package_suffix")
         fi
         proof_targets+=("test:${receipt_prefix}${target}")
     done
+    if [[ ${#filters[@]} -gt 0 ]]; then
+        legacy_mixed_proof=false
+        if [[ "$package_dir" == cas-cli && ${#required_lib_modules[@]} -gt 0 ]] && "$lib_requested"; then
+            legacy_mixed_proof=true
+        fi
+        for suite in "${required_test_suites[@]}"; do
+            target="$(resolve_test_target_name "$suite")"
+            if ! integration_filter_covers "$suite" "$target"; then
+                if [[ "$suite" == "$target" ]]; then
+                    missing+=("unfiltered integration target '$target'$package_suffix")
+                else
+                    missing+=("integration suite '$suite' from target '$target'$package_suffix")
+                fi
+            fi
+        done
+    fi
 done
 
 if "$resolve_targets"; then

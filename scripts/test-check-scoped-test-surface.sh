@@ -144,19 +144,23 @@ printf '%s\n' \
     '[[test]]' \
     'name = "custom_hooks"' \
     'path = "tests/hooks_test/entry.rs"' >"$manifest_repo/cas-cli/Cargo.toml"
-printf '%s\n' '#[test] fn hook_contract() {}' \
+printf '%s\n' '#[test] fn hook_contract() {}' '#[test] fn other_contract() {}' \
     >"$manifest_repo/cas-cli/tests/hooks_test/entry.rs"
 git -C "$manifest_repo" init -q -b main
 git -C "$manifest_repo" add .
 git -C "$manifest_repo" -c user.name=scoped-test-fixture -c user.email=scoped-test-fixture@example.invalid commit -qm baseline
 git -C "$manifest_repo" checkout -qb changed
-printf '%s\n' '#[test] fn hook_contract_changed() {}' \
+printf '%s\n' '#[test] fn hook_contract_changed() {}' '#[test] fn other_contract() {}' \
     >"$manifest_repo/cas-cli/tests/hooks_test/entry.rs"
 git -C "$manifest_repo" add .
 git -C "$manifest_repo" -c user.name=scoped-test-fixture -c user.email=scoped-test-fixture@example.invalid commit -qm 'change explicit test target'
 manifest_output="$(cd "$manifest_repo" && bash ./scripts/check-scoped-test-surface.sh --resolve-targets --base main --)"
 [[ "$manifest_output" == 'SCOPED_PROOF_TARGET_ARGS: --test custom_hooks' ]]
-printf 'ok   manifest test target mapping is preserved\n'
+if (cd "$manifest_repo" && bash ./scripts/check-scoped-test-surface.sh --base main -- --test custom_hooks hook_contract_changed) >/dev/null 2>&1; then
+    echo 'FAIL a positional filter was accepted as proof of a standalone integration suite' >&2
+    exit 1
+fi
+printf 'ok   manifest test target mapping is preserved and unproved positional filters are refused\n'
 
 # A source suite can remain at its old location without remaining a binary.
 # Explicit grouped harnesses must own both top-level and nested changed tests.
@@ -176,6 +180,10 @@ path = "tests/integration/factory.rs"
 [[test]]
 name = "integration_cli"
 path = "tests/integration/cli.rs"
+
+[[test]]
+name = "integration_contracts"
+path = "tests/integration/contracts.rs"
 EOF
 printf '%s\n' '#[path = "../factory_mcp_ops_test.rs"]' 'mod factory_mcp_ops_test;' \
     >"$grouped_repo/cas-cli/tests/integration/factory.rs"
@@ -186,6 +194,11 @@ printf '%s\n' '#[test] fn preserves_process_isolation() {}' \
 printf '%s\n' '#[path = "../cli_test.rs"]' 'mod cli_test;' \
     >"$grouped_repo/cas-cli/tests/integration/cli.rs"
 printf '%s\n' '#[test] fn cli_contract() {}' >"$grouped_repo/cas-cli/tests/cli_test.rs"
+printf '%s\n' '#[path = "../hook_schema.rs"]' 'mod hook_schema;' \
+    '#[path = "../agents_md.rs"]' 'mod agents_md;' \
+    >"$grouped_repo/cas-cli/tests/integration/contracts.rs"
+printf '%s\n' '#[test] fn schema_contract() {}' >"$grouped_repo/cas-cli/tests/hook_schema.rs"
+printf '%s\n' '#[test] fn agents_contract() {}' >"$grouped_repo/cas-cli/tests/agents_md.rs"
 git -C "$grouped_repo" init -q -b main
 git -C "$grouped_repo" add .
 git -C "$grouped_repo" -c user.name=scoped-test-fixture -c user.email=scoped-test-fixture@example.invalid commit -qm baseline
@@ -228,6 +241,38 @@ git -C "$grouped_repo" -c user.name=scoped-test-fixture -c user.email=scoped-tes
 directory_output="$(cd "$grouped_repo" && bash ./scripts/check-scoped-test-surface.sh --resolve-targets --base HEAD~1 --)"
 [[ "$directory_output" == 'SCOPED_PROOF_TARGET_ARGS: --test integration_cli' ]]
 printf 'ok   directory-main suites reject missing registration and route to grouped targets\n'
+
+# A grouped target can run its sibling suite while filtering out every changed
+# test. Positional filters must cover each required suite within the binary.
+(
+    cd "$grouped_repo"
+    git config user.name scoped-surface-test
+    git config user.email scoped-surface@example.test
+    printf '// hook schema changed\n' >>cas-cli/tests/hook_schema.rs
+    git commit -qam 'change hook schema suite'
+    suite_args=(--base HEAD^ -- -p cas --test integration_contracts)
+    bash "$checker" "${suite_args[@]}" 'hook_schema::' >/dev/null
+    for filter in agents_md 'hook_schema::schema_contract'; do
+        if suite_proof="$(bash "$checker" "${suite_args[@]}" "$filter" 2>&1)"; then
+            printf 'FAIL positional filter %s omitted required hook schema tests\n' "$filter" >&2
+            exit 1
+        fi
+        grep -qF "missing integration suite 'hook_schema'" <<<"$suite_proof"
+    done
+    if bash "$checker" "${suite_args[@]}" -E 'test(agents_md)' >/dev/null 2>&1; then
+        echo 'FAIL nextest filter expression narrowed away cas integration tests' >&2
+        exit 1
+    fi
+    printf '// agents contract changed\n' >>cas-cli/tests/agents_md.rs
+    git commit -qam 'change sibling suite'
+    suite_args=(--base HEAD~2 -- -p cas --test integration_contracts)
+    if bash "$checker" "${suite_args[@]}" 'hook_schema::' >/dev/null 2>&1; then
+        echo 'FAIL suite filter omitted a second required suite in the same target' >&2
+        exit 1
+    fi
+    bash "$checker" "${suite_args[@]}" 'hook_schema::' 'agents_md::' >/dev/null
+)
+printf 'ok   grouped integration proofs require positional coverage of every changed suite\n'
 
 # A target name is only evidence when Cargo selected the package that owns it.
 # Add a new workspace member and give another member identically named tests.
@@ -295,6 +340,24 @@ git -C "$workspace_repo" init -q -b main
     grep -qF "missing package 'cas'" <<<"$move_proof"
     bash "$checker" --base HEAD^ -- -p cas -p cas-runtime --lib >/dev/null
     printf 'ok   cross-crate rename requires proof for both packages\n'
+
+    for package in cas-types cas-core; do
+        mkdir -p "crates/$package/src"
+        printf '[package]\nname = "%s"\nversion = "0.1.0"\n' "$package" >"crates/$package/Cargo.toml"
+        printf '#[test] fn package_contract() {}\n' >"crates/$package/src/lib.rs"
+    done
+    git add crates/cas-types crates/cas-core
+    git commit -qm 'add filterset workspace fixture'
+    printf '// types changed\n' >>crates/cas-types/src/lib.rs
+    git commit -qam 'change cas-types module'
+    package_args=(--base HEAD^ -- -p cas-types -p cas-core)
+    bash "$checker" "${package_args[@]}" >/dev/null
+    if bash "$checker" "${package_args[@]}" --filterset='package(cas-core)' >/dev/null 2>&1 ||
+        bash "$checker" "${package_args[@]}" --filterset 'package(cas-core)' >/dev/null 2>&1; then
+        echo 'FAIL nextest filterset narrowed away cas-types' >&2
+        exit 1
+    fi
+    printf 'ok   neither nextest filterset form can omit the changed package\n'
 )
 
 # Two sibling source files can each have an inner `mod tests`. Their proof

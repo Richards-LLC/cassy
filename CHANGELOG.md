@@ -7,6 +7,12 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.95.1] - 2026-12-14
+
+### Fixed — Factory review
+
+- **Review sibling deliveries with local epic proof** — Cassy verifies the proof in the owning task's artifact directory on the publishing machine before passing it to a reviewer.
+
 ## [4.95.0] - 2026-12-14
 
 ### Added — Commander

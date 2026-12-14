@@ -1475,17 +1475,15 @@ impl CasCore {
         if query.is_empty() {
             return None;
         }
+        let opts = SearchOptions {
+            query: query.chars().take(600).collect(),
+            limit: RELATED_RECALL_LIMIT * 3,
+            // cas-3e41: standing rules (golden test data, brand voice)
+            // are domain context too, not only memories and past epics.
+            doc_types: vec![DocType::Entry, DocType::Rule, DocType::Task],
+            ..Default::default()
+        };
         let search = self.open_search_index().ok()?;
-        let results = search
-            .search_unified(&SearchOptions {
-                query: query.chars().take(600).collect(),
-                limit: RELATED_RECALL_LIMIT * 3,
-                // cas-3e41: standing rules (golden test data, brand voice)
-                // are domain context too, not only memories and past epics.
-                doc_types: vec![DocType::Entry, DocType::Rule, DocType::Task],
-                ..Default::default()
-            })
-            .ok()?;
         let store = self.open_store().ok();
         let rules = self.open_rule_store().ok();
         let tasks = self.open_task_store().ok();
@@ -1501,17 +1499,53 @@ impl CasCore {
             // content terms (or the complete query when it has one term).
             query_terms.iter().filter(|term| terms.contains(term)).count() >= query_terms.len().min(2).max(1)
         };
+        let relevant_entry = |entry: &cas_types::Entry| {
+            !entry.archived
+                && relevant(&format!("{} {}", entry.title.as_deref().unwrap_or_default(), entry.content))
+        };
+        let recall = crate::memory_recall::MemoryRecall::open(&self.cas_root, None)
+            .and_then(|view| {
+                let accepted = view.accepted(Some(&opts.query), opts.limit, |entry| {
+                    exclude_id != Some(entry.id.as_str()) && relevant_entry(entry)
+                })?;
+                Ok((view, accepted))
+            })
+            .ok();
+        let accepted = recall.as_ref().map(|(_, entries)| entries.as_slice()).unwrap_or_default();
+        let accepted_by_id: std::collections::HashMap<_, _> = accepted
+            .iter()
+            .map(|memory| (memory.entry.id.as_str(), &memory.entry))
+            .collect();
+        let legacy_entry = |id: &str| {
+            let (view, _) = recall.as_ref()?;
+            store.as_ref()?.get(id).ok().filter(|entry| !entry.archived && view.legacy_eligible(entry))
+        };
+        let eligible = |doc_type, id: &str| {
+            exclude_id != Some(id)
+                && (doc_type != DocType::Entry
+                    || (!accepted_by_id.contains_key(id) && legacy_entry(id).is_some()))
+        };
+        let results = search.search_unified_with_eligibility(&opts, Some(&eligible)).ok()?;
+        let mut indexed = results.iter().map(|hit| (hit.doc_type, hit.id.as_str()));
+        let mut hits = Vec::with_capacity(accepted.len() + results.len());
+        for memory in accepted {
+            hits.push((DocType::Entry, memory.entry.id.as_str()));
+            hits.extend(indexed.by_ref().take(1));
+        }
+        hits.extend(indexed);
 
-        for hit in results {
+        for (doc_type, id) in hits {
             if lines.len() == RELATED_RECALL_LIMIT {
                 break;
             }
-            if exclude_id.is_some_and(|id| id == hit.id) {
-                continue;
-            }
-            let line = match hit.doc_type {
-                DocType::Entry => store.as_ref().and_then(|store| {
-                    store.get(&hit.id).ok().filter(|entry| !entry.archived && relevant(&format!("{} {}", entry.title.as_deref().unwrap_or_default(), entry.content))).map(|entry| {
+            let line = match doc_type {
+                DocType::Entry => accepted_by_id
+                    .get(id)
+                    .copied()
+                    .map(Cow::Borrowed)
+                    .or_else(|| legacy_entry(id).map(Cow::Owned))
+                    .filter(|entry| relevant_entry(entry))
+                    .map(|entry| {
                         let title = entry.title.as_deref().unwrap_or("untitled memory");
                         format!(
                             "- Memory [{}]: {} — {}",
@@ -1519,10 +1553,9 @@ impl CasCore {
                             title,
                             entry.preview(140)
                         )
-                    })
-                }),
+                    }),
                 DocType::Rule => rules.as_ref().and_then(|rules| {
-                    rules.get(&hit.id).ok().and_then(|rule| {
+                    rules.get(id).ok().and_then(|rule| {
                         (relevant(&rule.content) && !matches!(
                             rule.status,
                             cas_types::RuleStatus::Stale | cas_types::RuleStatus::Retired
@@ -1534,7 +1567,7 @@ impl CasCore {
                     })
                 }),
                 DocType::Task => tasks.as_ref().and_then(|tasks| {
-                    tasks.get(&hit.id).ok().and_then(|task| {
+                    tasks.get(id).ok().and_then(|task| {
                         (task.task_type == crate::types::TaskType::Epic && relevant(&format!("{} {}", task.title, task.description))).then(|| {
                             let detail = task.description.lines().next().unwrap_or_default();
                             format!(
@@ -1551,7 +1584,7 @@ impl CasCore {
             if let Some(line) = line
                 && lines.iter().map(String::len).sum::<usize>() + line.len()
                     <= RELATED_RECALL_CHAR_CAP
-                && (!dedupe || crate::hooks::operation_lessons::claim_session_item(&self.cas_root, &session, &hit.id))
+                && (!dedupe || crate::hooks::operation_lessons::claim_session_item(&self.cas_root, &session, id))
             {
                 lines.push(line);
             }
@@ -6010,6 +6043,127 @@ mod related_recall_response_tests {
         );
     }
 
+    #[tokio::test]
+    async fn removed_epic_worktree_recovers_recorded_delivery_lane_g10() {
+        use crate::mcp::CasService;
+        use cas_types::{Agent, AgentRole, EpicBranchOrigin, WorkTarget};
+        use super::super::repo_context;
+
+        let mut env = TestEnvGuard::temp_home();
+        crate::store::known_repos::ensure_host_schema().unwrap();
+        let (temp, repo) = epic_lane_repo();
+        let root = epic_lane_cas_root(&repo);
+        env.set("CAS_ROOT", &root);
+        std::fs::write(root.join("config.toml"), concat!(
+            "[project]\ncanonical_id = \"github.com/example/epic-lane\"\n",
+            "[worktrees]\nenabled = true\n",
+            "[verification]\nenabled = false\n",
+        )).unwrap();
+        std::fs::write(repo.join(".git/info/exclude"), ".cas/\n").unwrap();
+        let durable = "epic/recovery-cas-g10";
+        epic_lane_git(&repo, &["checkout", "-qb", durable]);
+        epic_lane_git(&repo, &["commit", "--allow-empty", "-qm", "delivery lane advanced"]);
+        let durable_tip = epic_lane_git(&repo, &["rev-parse", "HEAD"]);
+        epic_lane_git(&repo, &["push", "-q", "origin", durable]);
+        epic_lane_git(&repo, &["checkout", "-q", "main"]);
+
+        let core = CasCore::with_daemon(root.clone(), None, None);
+        let agents = core.open_agent_store().unwrap();
+        agents.register(&Agent::new_with_role("sup-id".into(), "supervisor".into(), AgentRole::Supervisor)).unwrap();
+        core.set_agent_id_for_testing("sup-id".into());
+        let tasks = core.open_task_store().unwrap();
+        let mut epic = Task::new("cas-g10".into(), "Worktree recovery epic".into());
+        epic.task_type = TaskType::Epic;
+        epic.branch = Some(durable.into());
+        epic.risk = vec![cas_types::TaskRisk::None];
+        let target = WorkTarget {
+            repo_selector: "project:github.com/example/epic-lane".into(),
+            target_branch: durable.into(),
+        };
+        epic.deliverables.work_target = Some(target.clone());
+        epic.deliverables.epic_branch_origin = Some(EpicBranchOrigin {
+            branch: durable.into(), host: "fixture".into(), device_id: None,
+        });
+        tasks.add(&epic).unwrap();
+        core.cas_task_start(Parameters(IdRequest { id: epic.id.clone() })).await.unwrap();
+        let mut epic = tasks.get(&epic.id).unwrap();
+        let worktrees = core.open_worktree_store().unwrap();
+        let mut worktree = worktrees.get(epic.worktree_id.as_deref().unwrap()).unwrap();
+        let temporary = "cas/cas-g10";
+        assert_eq!(epic.branch.as_deref(), Some(temporary));
+        assert!(worktree.path.is_dir());
+        assert_eq!(repo_context::resolve_repo_context(&root, &target).unwrap().target_branch, temporary);
+
+        core.cas_task_create_with_target(
+            child_request("Inherited worktree child", epic.id.clone()), None, None, true,
+        ).await.unwrap();
+        let child = tasks.get_subtasks(&epic.id).unwrap().pop().unwrap();
+        assert_eq!(child.deliverables.work_target.as_ref().unwrap().target_branch, temporary);
+        let mut standalone = Task::new("cas-standalone".into(), "Standalone delivery".into());
+        standalone.deliverables.work_target = Some(target.clone());
+        standalone.deliverables.work_target_pinned = true;
+        tasks.add(&standalone).unwrap();
+
+        core.worktree_manager().unwrap().abandon(&mut worktree, false).unwrap();
+        worktrees.update(&worktree).unwrap();
+        assert_eq!(tasks.get(&epic.id).unwrap().branch.as_deref(), Some(temporary));
+        assert_eq!(repo_context::effective_epic_branch_in_repo(&root, &repo, &epic), Some(durable));
+
+        // An unrelated pin, a surviving ref, or disagreeing provenance must
+        // keep their original meaning. Then restore the affected row.
+        let pin = WorkTarget { target_branch: "main".into(), ..target.clone() };
+        assert_eq!(repo_context::resolve_repo_context(&root, &pin).unwrap().target_branch, "main");
+        epic_lane_git(&repo, &["branch", temporary, "main"]);
+        assert_eq!(repo_context::resolve_repo_context(&root, &target).unwrap().target_branch, temporary);
+        epic_lane_git(&repo, &["branch", "-D", temporary]);
+        epic.deliverables.epic_branch_origin.as_mut().unwrap().branch = "epic/other".into();
+        tasks.update(&epic).unwrap();
+        assert_eq!(repo_context::resolve_repo_context(&root, &target).unwrap().target_branch, temporary);
+        epic.deliverables.epic_branch_origin.as_mut().unwrap().branch = durable.into();
+        tasks.update(&epic).unwrap();
+
+        for (task, name) in [(&child, "child-worker"), (&standalone, "independent-worker")] {
+            let (qa_repo, qa_branch) = crate::qa_batch::task_context(&root, task).unwrap();
+            assert_eq!(qa_repo, repo.canonicalize().unwrap());
+            assert_eq!(qa_branch, durable);
+            let checkout = temp.path().join(name);
+            epic_lane_git(&repo, &["worktree", "add", "-qb", &format!("factory/{name}"), checkout.to_str().unwrap(), "main"]);
+            let mut worker = Agent::new_with_role(name.into(), name.into(), AgentRole::Worker);
+            worker.metadata.insert("clone_path".into(), checkout.to_str().unwrap().into());
+            agents.register(&worker).unwrap();
+            let worker_core = CasCore::with_daemon(root.clone(), None, None);
+            worker_core.set_agent_id_for_testing(worker.id);
+            let start = worker_core.cas_task_start(Parameters(IdRequest { id: task.id.clone() })).await.unwrap();
+            assert_ne!(start.is_error, Some(true), "{start:?}");
+            let start = tasks.get(&task.id).unwrap().deliverables.factory_branch_start.unwrap();
+            assert_eq!(start.base_sha, durable_tip);
+        }
+
+        let mut child = tasks.get(&child.id).unwrap();
+        child.status = TaskStatus::Closed;
+        child.deliverables.factory_branch_anchor = Some(durable_tip.clone());
+        tasks.update(&child).unwrap();
+        let service = CasService::new(core, None);
+        let status = service.factory_request(Parameters(serde_json::from_value(serde_json::json!({
+            "action": "epic_status", "id": epic.id,
+        })).unwrap())).await.unwrap();
+        let status = text(status);
+        assert!(status.contains(&format!("Parent branch: {durable}")), "{status}");
+        assert!(status.contains(&format!("epic_shipping: shipped default={durable}")), "{status}");
+        epic_lane_git(&repo, &["push", "-q", "origin", &format!("{durable}:main")]);
+        let close = service.task(Parameters(serde_json::from_value(serde_json::json!({
+            "action": "close", "id": epic.id, "reason": "Delivery measured against the recorded epic lane",
+        })).unwrap())).await.unwrap();
+        assert_ne!(close.is_error, Some(true), "{close:?}");
+        assert_eq!(tasks.get(&epic.id).unwrap().status, TaskStatus::Closed, "{close:?}");
+
+        epic_lane_git(&repo, &["push", "-q", "origin", "--delete", durable]);
+        epic_lane_git(&repo, &["branch", "-D", durable]);
+        let git = GitOperations::new(repo);
+        let missing = worker_start_target_base(&git, durable).unwrap_err();
+        assert!(missing.contains("exists neither locally nor on origin"), "{missing}");
+    }
+
     /// GH #1216: an explicit target outside epic/ (here a staging branch)
     /// stays the epic's base (cas-3afc), and the receipt says plainly where
     /// deliveries land instead.
@@ -6194,19 +6348,62 @@ mod related_recall_response_tests {
     /// A response in the same session does not repeat the create receipt.
     #[tokio::test]
     async fn qa_task_create_and_start_carry_the_golden_set_memory_cas_3e41() {
-        let _env = TestEnvGuard::with_optional_vars(&[
-            ("CAS_AGENT_NAME", Some("related-recall-response-test")),
-            ("CAS_SESSION_ID", Some("related-recall-response-test")),
-        ]);
+        use cas_store::{SqliteStore, Store};
+        use cas_types::{Rule, ShareScope};
+
+        let session = "related-recall-response-test";
+        let mut env = TestEnvGuard::temp_home();
+        env.set("CAS_AGENT_NAME", session);
+        env.set("CAS_SESSION_ID", session);
         let temp = TempDir::new().expect("temp project");
         let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
-        add_memory(
-            &core,
-            "m-golden-set",
-            "QA golden test data",
-            "Every qa pass judges checkout against the golden test data set, never ad-hoc fixtures.",
-        );
+        let store = SqliteStore::open(temp.path()).unwrap();
+        store.init().unwrap();
 
+        let team_memory = Entry {
+            title: Some("Authorized QA checkout instructions".into()),
+            team_id: Some("checkout-team".into()),
+            share: Some(ShareScope::Team),
+            ..Entry::new("m-team-checkout".into(), "QA checkout flow accepted details.".into())
+        };
+        let (scope, state) = crate::memory_recall::test_fixtures::authorize_team_memory(
+            temp.path(), &store, &team_memory,
+        );
+        let retained_ids = std::iter::once(team_memory.id.clone())
+            .chain((1..30).map(|index| format!("{}{index}", team_memory.id)));
+        let retained = retained_ids.map(|id| Entry {
+            id,
+            title: Some("Retained checkout flow pass".into()),
+            content: "QA checkout flow pass walk checkout flow release. Retained team detail.".into(),
+            ..team_memory.clone()
+        });
+        let personal = Entry {
+            title: Some("QA golden test data".into()),
+            share: Some(ShareScope::Private),
+            ..Entry::new(
+                "m-golden-set".into(),
+                "Every qa pass judges checkout against the golden test data set, never ad-hoc fixtures.".into(),
+            )
+        };
+        let entries: Vec<_> = retained.chain(std::iter::once(personal)).collect();
+        for entry in &entries {
+            store.add(entry).unwrap();
+        }
+        let index = core.open_search_index().unwrap();
+        index.index_entries_batch(&entries).unwrap();
+        let rule = Rule::new("rule-checkout".into(), "Keep screenshots for the checkout flow.".into());
+        core.open_rule_store().unwrap().add(&rule).unwrap();
+        index.index_rule(&rule).unwrap();
+
+        let authorized = core.related_recall_context("qa checkout flow", None, false).unwrap();
+        assert!(authorized.contains("[m-team-checkout]"), "{authorized}");
+        assert!(authorized.contains("QA checkout flow accepted details."), "{authorized}");
+
+        store.record_memory_scope_access(&scope, Some(&state), false).unwrap();
+        drop(index);
+        drop(core);
+        drop(store);
+        let core = CasCore::with_daemon(temp.path().to_path_buf(), None, None);
         let mut request = plain_task_request("Checkout flow pass");
         request.labels = Some("qa".to_string());
         request.description = Some("Walk the checkout flow before the release.".to_string());
@@ -6217,6 +6414,7 @@ mod related_recall_response_tests {
         );
         assert!(created.contains("Related prior context:"), "{created}");
         assert!(created.contains("m-golden-set"), "{created}");
+        assert!(created.contains("rule-checkout"), "{created}");
 
         let task_id = core
             .open_task_store()
@@ -6235,6 +6433,20 @@ mod related_recall_response_tests {
         assert!(!started.contains("m-golden-set"), "the same session already saw this memory: {started}");
         let saved = core.open_task_store().unwrap().get(&task_id).unwrap();
         assert!(saved.notes.contains("never ad-hoc fixtures."), "complete recalled instructions must be recoverable");
+        assert!(saved.notes.contains("rule-checkout"), "{}", saved.notes);
+        for context in [&created, &started, &saved.notes] {
+            for marker in [
+                team_memory.id.as_str(),
+                "Retained checkout flow pass",
+                "Retained team detail.",
+                "Authorized QA checkout instructions",
+            ] {
+                assert!(!context.contains(marker), "{context}");
+            }
+        }
+        assert!(crate::hooks::operation_lessons::claim_session_item(
+            temp.path(), session, &team_memory.id,
+        ));
     }
 
     #[test]

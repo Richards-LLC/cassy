@@ -7,6 +7,183 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.96.0] - 2026-12-14
+
+### Added — Memory
+
+- **Scoped memory revision storage** — Retain accepted decision history by
+  owner, project, and team, resolve the revision effective at a given time,
+  and keep a deletion fence after purging the history.
+- **Versioned decisions in MCP** — Record or conditionally replace decisions
+  in a protected Cloud scope. Read bounded revision history and see what
+  applied at a specific time, with change reasons and available evidence.
+- **Protected memory sync** — An opt-in client synchronizes accepted memory
+  revisions through Cloud and reports stale replacements for explicit
+  resolution. It keeps offline drafts separate and commits each accepted page
+  with its cursor.
+
+### Fixed — Cloud sync
+
+- **Manual sync counts protected memory transfers** — Full and incremental
+  sync include applied revisions and accepted writes in the personal or team
+  entry totals.
+- **Manual protected memory sync** — `cas cloud sync` and `cas cloud sync --full`
+  refresh protected decisions and clear their cached history when Cloud
+  revokes access.
+
+### Fixed — Memory
+
+- **Revoked lessons stay out of work context** — Operation checklists and task
+  create and start context show matching personal and authorized lessons after
+  team access changes.
+- **Time-aware memory recall** — Search and session context apply memory
+  validity and visibility before choosing what fits. Use `search action=search`
+  with an RFC3339 `as_of` timestamp to retrieve evidence for a past decision.
+- **Protected decisions are cleared after Cloud denies account access** — A
+  denial during history, as-of lookup, or replacement clears the matching
+  client's cached revisions, pending drafts, and sync cursor.
+- **Handoff saves protect inaccessible history** — Saving a new handoff only
+  supersedes visible handoffs in the same scope, role, and lineage.
+- **Protected decisions converge during ordinary sync** — Clients retry offline
+  replacements and read the latest effective decision through memory get and
+  list. Revocation hides cached legacy projections from memory reads and recall.
+- **Duplicate detection respects memory access** — Saving a memory checks only
+  recallable entries in the requested scope. Revoked team memories can no longer
+  block a save, appear as related memories, trigger a refresh hint, or be changed
+  by overlap handling.
+
+### Fixed — Memory scope
+
+- **Remember honors explicit scope** — Cassy saves memories in the requested
+  global or project scope, defaults to project, and checks for overlapping
+  memories only within the chosen scope.
+
+### Fixed — Commander
+
+- **Reload Cassy follows the verified supervisor build** — A stale reload
+  flag could leave Reload Cassy visible on a current supervisor card. The card
+  now hides the shortcut and dismisses any open restart confirmation when the
+  build is verified current.
+- **Antigravity Usage stays open** — Was: a background refresh could dismiss Usage just after it opened from the phone Commands menu. Now: the card keeps focus and shows all four usage windows through the refresh.
+
+### Fixed — Factory review
+
+- **Local proof reaches sibling reviews** — On the publishing machine, sibling reviewers can read an epic's cited artifact from its owning task after Cassy verifies the local publication and file.
+
+## [4.95.1] - 2026-12-14
+
+### Fixed — Factory review
+
+- **Review sibling deliveries with local epic proof** — Cassy verifies the proof in the owning task's artifact directory on the publishing machine before passing it to a reviewer.
+
+## [4.95.0] - 2026-12-14
+
+### Added — Commander
+
+- **Save and replay team firework shows** — Save a recent or newly authored
+  show to the team library. List, rename, delete or replay shows by name from
+  the theme tool on any paired machine. The built-in release show works offline.
+- **Custom themes save automatically** — Apply a custom theme and Commander
+  queues it for the team library. A name already in use keeps its original
+  theme. Appearance shows when a save is queued, confirmed or refused.
+- **Play saved fireworks from Commander** — Open Fireworks on desktop or
+  phone to play a team show on Commander screens connected to the same hub.
+  The built-in release show is available when the team library is offline.
+- **Rename and delete saved team themes** — Manage a saved theme from its
+  Appearance preview or with the `theme` tool. Renaming preserves the entry,
+  its original author and its photo. Deleting a saved theme leaves applied
+  copies in use.
+- **Photo backgrounds travel with team themes** — A theme saved to the team
+  library carries its still PNG, JPEG or WebP. A second machine verifies the
+  image before showing the local preview used to apply the theme.
+
+### Fixed — Scorecard
+
+- **Ledger replay recovers supervisor wakes after a restart** — Backfill finds the
+  original Codex turn and recovers a notice's type when the daemon delivered it
+  to a replacement supervisor in the same factory session.
+
+### Added — Browser workflow audit
+
+- **Browser tool selection** — Cassy syncs `cas-browser-audit` to managed projects. It reviews browser workflows, flags costly calls, missing guardrails and flaky scripts, and recommends guarded agent-browser or Playwright for each workflow.
+
+### Fixed — Commander
+
+- **Appearance updates after a team theme is deleted** — An open Appearance sheet
+  on a paired device removes the deleted card while keeping the current look.
+  If the team library removed the theme but the machine could not update its
+  history, the sheet that made the request shows the warning.
+- **Pairing links on compact screens** — Opening Commands immediately after clicking a conversation now offers Create a pairing link when the paired device is eligible.
+- **Phone report journey waits for both documents** — The journey waits for
+  both inline pages to load before switching the system theme and checks that
+  both ticketed dark pages finish navigating.
+- **Appearance updates after a theme is deleted on another device** — An open
+  sheet removes the deleted autosaved theme from the team library while keeping
+  the current look applied.
+- **Autosaved themes keep their library identity** — Reapplying a preview
+  after a library rename keeps the same entry under its new name. Deleting
+  that entry keeps the look applied and clears its saved status in Appearance.
+
+### Changed — Commander
+
+- **Cloud follows the Commander palette** — Was: Cloud kept its default palette
+  after a theme change in Commander. Now: Cloud uses the colors from the latest
+  reported apply or revert. Commander still changes themes while offline.
+
+### Fixed — Factory epic close
+
+- **Epic close recognizes a published squash merge** — When a GitHub squash
+  merge publishes the full tree from the epic tip, the epic can proceed to
+  independent verification. Epic status uses the same shipping check.
+
+### Added — Browser tooling
+
+- **Guarded agent-browser setup** — `cas integrate agent-browser init` installs a pinned agent-browser and Chrome for Testing in the project. `cas doctor` reports the installation and its policy. The managed shell commands apply the project's domain allowlist, action policy, and page output limit to headless browsing.
+
+### Fixed — Factory
+
+- **Epic delivery survives temporary worktree cleanup** — Task start, epic
+  status, QA and close recover the recorded delivery branch after a temporary
+  epic worktree and its branch are removed.
+- **Supervisors advance authorized work before waiting** — A supervisor could
+  end a turn while existing evidence pointed to useful work within scope. The
+  launch instructions for all five harnesses now require advancing that work
+  and ending the turn when progress depends on an event or approval.
+
+## [4.94.1] - 2026-12-13
+
+### Fixed — Factory
+
+- **Independent deliveries can land while a published task closes** — The
+  target lock is released after publication and its evidence are recorded.
+  Cassy keeps ownership of the published delivery while its close runs.
+- **Working Claude workers are no longer stopped after five minutes** — Was: in
+  a project whose path contains an underscore, a space or another special
+  character, Cassy looked for each Claude worker's transcript under the wrong
+  folder name, saw no first turn and stopped the worker 300 seconds after
+  registration as "harness failed during boot", even mid-task. Now: Cassy names
+  the folder the way Claude does, so the first turn is seen and the worker
+  keeps running. A worker that never takes its first prompt is still stopped
+  (GH #2343).
+
+### Fixed — Commander
+
+- **The Codex model label follows a switch made in the terminal** — Was: after
+  `/model` in a Codex supervisor's own terminal, Commander kept showing the
+  earlier model until that supervisor's next session start, minutes later.
+  Now: Cassy reads the setting Codex applied from the supervisor's own session
+  record on its usual one-second read, so the header follows on the next
+  refresh. A retired supervisor's record and another thread's settings never
+  change the label, and a pick that was only requested still does not.
+- **A refused supervisor command keeps its reason** — Was: when a supervisor
+  refused a Commander command such as a model pick, the hub audit kept only the
+  request, so the reason could not be read afterwards. Now: the hub audit keeps
+  a `supervisor_command_receipt` row with outcome `failed` and the reason
+  Commander showed.
+- **Resume clears the selected supervisor's standby state** — The daemon
+  restores held workers and lets eligible worker messages wake the supervisor
+  again, even if the Resume message starts no turn in the harness.
+
 ## [4.94.0] - 2026-12-11
 
 ### Fixed — Commander

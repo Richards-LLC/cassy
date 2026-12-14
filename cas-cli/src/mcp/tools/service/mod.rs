@@ -332,6 +332,7 @@ impl CasService {
                 req.action.as_str(),
                 "remember"
                     | "update"
+                    | "replace"
                     | "delete"
                     | "archive"
                     | "unarchive"
@@ -349,6 +350,9 @@ impl CasService {
                 "get" => this.memory_get(req).await,
                 "list" => this.memory_list(req).await,
                 "update" => this.memory_update(req).await,
+                "replace" => this.memory_replace(req).await,
+                "history" => this.memory_history(req).await,
+                "as_of" => this.memory_as_of(req).await,
                 "delete" => this.memory_delete(req).await,
                 "archive" => this.memory_archive(req).await,
                 "unarchive" => this.memory_unarchive(req).await,
@@ -371,12 +375,13 @@ impl CasService {
             };
 
             // Notify client of resource changes (Claude Code 2.1.0+)
-            if is_mutating && result.is_ok() {
+            let succeeded = result.as_ref().is_ok_and(|result| result.is_error != Some(true));
+            if is_mutating && succeeded {
                 this.inner.notify_resources_changed().await;
             }
 
             // Track MCP tool usage
-            crate::telemetry::track_mcp_tool("memory", &action, result.is_ok());
+            crate::telemetry::track_mcp_tool("memory", &action, succeeded);
 
             result
         })
@@ -1005,8 +1010,12 @@ impl CasService {
                 "revert" => this.theme_revert(req).await,
                 "save" => this.theme_save(req).await,
                 "list" => this.theme_list().await,
+                "rename" | "delete" => this.theme_edit_library(req).await,
                 "apply_from_library" => this.theme_apply_from_library(req).await,
                 "celebrate" => this.theme_celebrate(req).await,
+                "save_show" | "list_shows" | "rename_show" | "delete_show" | "play_show" => {
+                    this.theme_saved_shows(req).await
+                }
                 _ => Err(Self::error(
                     ErrorCode::INVALID_PARAMS,
                     format!("Unknown theme action: {action}. Valid: {}", cas_mcp::actions::THEME_ACTIONS.join(", ")),
@@ -1862,6 +1871,7 @@ mod panic_regression_test;
 
 #[cfg(test)]
 mod memory_lifecycle_tests;
+mod memory_versions;
 mod pattern_ops;
 mod qa_pass_ops;
 mod server_handler;

@@ -605,11 +605,15 @@ impl<'a> ContextStores<'a> {
 pub(crate) fn merge_entries(stores: &ContextStores) -> Vec<Entry> {
     let mut seen_ids = HashSet::new();
     let mut entries = Vec::new();
+    let now = chrono::Utc::now();
 
     // Project entries first (higher priority)
     if let Some(store) = stores.project_store {
         if let Ok(project_entries) = store.list() {
-            for entry in project_entries {
+            for entry in project_entries
+                .into_iter()
+                .filter(|entry| entry.is_recallable_at(now, false))
+            {
                 let base_id = entry.id.trim_start_matches("p-").trim_start_matches("g-");
                 seen_ids.insert(base_id.to_string());
                 entries.push(entry);
@@ -620,7 +624,10 @@ pub(crate) fn merge_entries(stores: &ContextStores) -> Vec<Entry> {
     // Then global entries (skip duplicates)
     if let Some(store) = stores.global_store {
         if let Ok(global_entries) = store.list() {
-            for entry in global_entries {
+            for entry in global_entries
+                .into_iter()
+                .filter(|entry| entry.is_recallable_at(now, false))
+            {
                 let base_id = entry.id.trim_start_matches("p-").trim_start_matches("g-");
                 if !seen_ids.contains(base_id) {
                     seen_ids.insert(base_id.to_string());
@@ -723,7 +730,10 @@ mod plan_mode;
 #[cfg(test)]
 mod tests;
 
-pub use build_start::{KNOWLEDGE_PULL_INSTRUCTION, MEMORY_PULL_POINTER, build_context_with_stores};
+pub use build_start::{
+    KNOWLEDGE_PULL_INSTRUCTION, MEMORY_PULL_POINTER, build_context_with_recall,
+    build_context_with_stores,
+};
 pub(crate) use coordination::{render_factory_coordination, render_normal_coordination};
 pub use plan_mode::build_plan_context_with_stores;
 

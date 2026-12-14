@@ -607,6 +607,7 @@ fn upload(
 
     let file = File::open(source).map_err(|error| UploadFailure::Failed {
         step: cloud::UploadStep::Upload,
+        http_status: None,
         reason: format!("cannot reopen {} to upload: {error}", source.display()),
         interaction: format!("open {}", source.display()),
     })?;
@@ -622,6 +623,7 @@ fn upload(
     if let Err(error) = store.mark_uploaded(&artifact.id, &begun.artifact_id) {
         return Err(UploadFailure::Failed {
             step: cloud::UploadStep::Upload,
+            http_status: None,
             reason: format!("could not record the upload locally: {error}"),
             interaction: format!("artifact {}", artifact.id),
         });
@@ -642,6 +644,7 @@ fn upload(
     }) {
         return Err(UploadFailure::Failed {
             step: cloud::UploadStep::Complete,
+            http_status: None,
             reason: format!("uploaded, not committed locally: {error}"),
             interaction: format!("artifact {}", artifact.id),
         });

@@ -5009,7 +5009,7 @@ impl CasService {
         let root = &self.inner.cas_root;
         let internal = |message: String| Self::error(ErrorCode::INTERNAL_ERROR, message);
         if req.status.as_deref() == Some("resume") {
-            return Ok(Self::success(self.standby_resume(&ctx, &session, req).await?));
+            return Ok(Self::success(self.standby_resume(&ctx, &session, Some(req)).await?));
         }
         if let Some(parked) = standby::read(root, &session) {
             return Ok(Self::success(format!(
@@ -5104,42 +5104,60 @@ impl CasService {
     /// Resume for the supervisor hook: the same body as `status=resume`, with
     /// the fleet context read from the environment.
     pub(crate) async fn standby_resume_from_env(&self, session: &str) -> Result<String, McpError> {
-        let base: FactoryRequest = serde_json::from_value(serde_json::json!({"action": "spawn_workers"}))
-            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-        self.standby_resume(&mcp_fleet_context(), session, base).await
+        self.standby_resume(&mcp_fleet_context(), session, None).await
     }
 
-    /// Resume from standby (cas-94a0): one replacement per worker that held
-    /// tasks, spawned with those task ids, then the marker is cleared. Shared by
-    /// `status=resume` and the supervisor's operator-message hook, so both paths
-    /// bring the same workers back with the same handoff.
+    /// Resume from standby (cas-94a0): queue one replacement per held task,
+    /// including tasks saved together in legacy markers. Shared by
+    /// `status=resume`, the supervisor's operator-message hook and Commander.
     pub(crate) async fn standby_resume(
         &self,
         ctx: &crate::ops::fleet::FleetContext,
         session: &str,
-        base: FactoryRequest,
+        base: Option<FactoryRequest>,
     ) -> Result<String, McpError> {
         use crate::factory_standby as standby;
         let root = &self.inner.cas_root;
-        let Some(parked) = standby::read(root, session) else {
-            return Ok(format!("Session '{session}' is not on standby; nothing to resume."));
+        let not_parked = || format!("Session '{session}' is not on standby; nothing to resume.");
+        if !standby::active(root, session) {
+            return Ok(not_parked());
+        }
+        let internal = |error: std::io::Error| {
+            Self::error(ErrorCode::INTERNAL_ERROR, format!("Could not update standby state: {error}"))
+        };
+        let Some(_resume_lock) = standby::try_resume_lock(root, session).map_err(internal)? else {
+            return Ok(format!("Session '{session}' is already resuming."));
+        };
+        let Some(mut parked) = standby::read(root, session) else {
+            return Ok(not_parked());
+        };
+        let base = match base {
+            Some(base) => base,
+            None => serde_json::from_value(serde_json::json!({"action": "spawn_workers"}))
+                .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?,
         };
         let mut respawned = Vec::new();
-        for held in &parked.workers {
+        parked.workers.retain(|held| !held.tasks.is_empty());
+        while let Some(held) = parked.workers.first_mut() {
             let mut spawn = base.clone();
             spawn.action = "spawn_workers".into();
             spawn.status = None;
             // A stopped worker's branch is preserved, so its name is taken: the
-            // replacement is a fresh worker that inherits the held tasks.
+            // replacement is a fresh worker that inherits one held task.
             spawn.count = Some(1);
             spawn.worker_names = None;
-            spawn.task_ids = Some(held.tasks.clone());
+            spawn.task_ids = Some(vec![held.tasks[0].clone()]);
             spawn.cli = held.cli.clone().or(spawn.cli);
             self.factory_spawn_workers_in(ctx, spawn).await?;
-            respawned.push(format!("{} ({})", held.name, held.tasks.join(", ")));
+            let task_id = held.tasks.remove(0);
+            respawned.push(format!("{} ({task_id})", held.name));
+            // Keep only tasks still waiting if a later spawn is refused.
+            if held.tasks.is_empty() {
+                parked.workers.remove(0);
+            }
+            standby::enter(root, &parked).map_err(internal)?;
         }
-        standby::clear(root, session)
-            .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, format!("Could not clear the standby marker: {error}")))?;
+        standby::clear(root, session).map_err(internal)?;
         Ok(format!(
             "Resumed session '{session}': {} worker(s) queued to respawn from their task queues{}. Reload handoff {} next.",
             respawned.len(),
@@ -8638,18 +8656,23 @@ impl CasService {
                     .unwrap_or(&self.inner.cas_root)
                     .to_path_buf()
             });
-        let parent_branch = declared_repo_context
-            .as_ref()
-            .map(|context| context.target_branch.as_str())
-            .or(epic.branch.as_deref())
-            .unwrap_or("master");
-
-        let subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
+        let mut subtasks = task_store.get_subtasks(epic_id).map_err(|e| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to walk subtasks of {epic_id}: {e}"),
             )
         })?;
+        let recovered_epic = declared_repo_context.as_ref().and_then(|_| {
+            crate::mcp::tools::core::task::repo_context::resolve_removed_epic_worktree_targets(
+                &self.inner.cas_root, &close_project_root, &epic, &mut subtasks,
+            )
+        });
+        let epic = recovered_epic.unwrap_or(epic);
+        let parent_branch = declared_repo_context
+            .as_ref()
+            .map(|context| context.target_branch.as_str())
+            .or(epic.branch.as_deref())
+            .unwrap_or("master");
 
         let status_options = EpicStatusOptions {
             offset: req.offset.unwrap_or(0),
@@ -8725,8 +8748,9 @@ impl CasService {
         // cas-9452: merged-to-epic is not shipped. Same determination epic
         // close refuses on, printed as one token.
         let shipping = crate::mcp::tools::core::task::lifecycle::close_ops::epic_shipping(
-            &close_project_root, epic.branch.as_deref(),
+            &close_project_root, &epic,
             declared_repo_context.as_ref().map(|context| context.target_branch.as_str()),
+            None,
         ).status_token();
         report.push_str(&format!("\n{shipping}\n"));
         if let Some(gain) = crate::mcp::tools::core::task::lifecycle::review_loop::epic_loop_gain(&self.inner.cas_root, epic_id) {
@@ -12194,25 +12218,15 @@ pub(crate) enum TranscriptResolution {
 /// `Synthesized` and `Ambiguous` branches of `TranscriptResolution`; also
 /// kept for tests that want to pin the historical escape semantics.
 ///
-/// Observed in the wild: both `/` and `.` collapse to `-`. Underscores and
-/// other characters are preserved. Example:
-/// `/home/a/.cas/worktrees/x` → `-home-a--cas-worktrees-x`.
+/// Observed in the wild: every character other than an ASCII letter or digit
+/// becomes `-` (GH #2343). Example:
+/// `/home/a/.cas/worktrees/x_y` → `-home-a--cas-worktrees-x-y`.
 fn synthesized_transcript_path(clone_path: &str, session_id: &str) -> String {
     let escaped = escaped_project_slug(clone_path);
     format!("~/.claude/projects/{escaped}/{session_id}.jsonl")
 }
 
-/// Claude Code's per-cwd directory name: the absolute path with `/` and `.`
-/// collapsed to `-`.
-fn escaped_project_slug(clone_path: &str) -> String {
-    clone_path
-        .chars()
-        .map(|c| match c {
-            '/' | '.' => '-',
-            other => other,
-        })
-        .collect()
-}
+use crate::factory_context_reset::claude_project_slug as escaped_project_slug;
 
 /// Hard cap on glob candidate collection to bound the worst-case
 /// `worker_status` latency (adversarial cas-900b P1). On a long-lived
@@ -12490,7 +12504,7 @@ fn synthesized_unknown_clone_path(session_id: &str) -> String {
 //
 // xAI Grok Build's on-disk layout is structurally different from Claude's —
 // this is net-new resolution logic, not a match-arm addition:
-//   Claude: ~/.claude/projects/<escaped-cwd '/'&'.'→'-'>/<session-id>.jsonl
+//   Claude: ~/.claude/projects/<escaped-cwd non-alphanumeric→'-'>/<session-id>.jsonl
 //   Grok:   ~/.grok/sessions/<URL-encoded-cwd>/<session-uuid>/{
 //             updates.jsonl   (authoritative ACP log — the "transcript"),
 //             chat_history.jsonl,
@@ -13295,18 +13309,18 @@ pub(crate) fn resolve_worker_transcript_path_for_account(
     ))
 }
 
-/// Find the Codex rollout proven to contain this mirror recipient's input.
-/// A cwd match alone can belong to a different pane or a prior generation.
-/// Keep the ordinary worker/status resolver's fallback policy unchanged.
+/// Find a non-exec rollout in this Codex account that passes the caller's
+/// identity check. A recorded turn ID is enough to resolve historical replay
+/// even when the original checkout is gone or the store has been copied.
 pub(crate) fn resolve_codex_mirror_transcript(
-    clone_path: &str,
+    clone_path: Option<&str>,
     account_dir: Option<&str>,
     accepts: &dyn Fn(&std::path::Path) -> bool,
 ) -> Option<std::path::PathBuf> {
     let roots = transcript_roots_for_worker(cas_mux::SupervisorCli::Codex, account_dir);
     collect_codex_rollouts(roots.first()?).into_iter().find(|path| {
         let metadata = codex_rollout_metadata(path);
-        metadata.cwd.as_deref() == Some(clone_path)
+        clone_path.is_none_or(|cwd| metadata.cwd.as_deref() == Some(cwd))
             && metadata.kind() != CodexRolloutKind::Exec
             && accepts(path)
     })
@@ -19313,10 +19327,13 @@ effort = "high"
         }
     }
 
+    /// GH #2343, observed on disk: Claude stores `petra_stella_tools` as
+    /// `petra-stella-tools`. Keeping the underscore named a folder that does
+    /// not exist, so the worker's transcript never resolved.
     #[test]
-    fn synthesized_path_escapes_dots_preserves_underscores() {
-        let got = synthesized_transcript_path("/tmp/my_proj.sub", "abc");
-        assert_eq!(got, "~/.claude/projects/-tmp-my_proj-sub/abc.jsonl");
+    fn synthesized_path_replaces_every_non_alphanumeric_character() {
+        let got = synthesized_transcript_path("/tmp/my_proj.sub dir", "abc");
+        assert_eq!(got, "~/.claude/projects/-tmp-my-proj-sub-dir/abc.jsonl");
     }
 
     // --- cas-8240: two-band stale/dead threshold constants ------------------
@@ -20636,8 +20653,8 @@ effort = "high"
     #[test]
     fn synthesized_grok_path_url_encodes_cwd() {
         // Grok URL-encodes the cwd (task description, VERIFIED) — a
-        // structurally different escape scheme from Claude's '/'+'.'→'-'
-        // collapse. Pin the exact encoding contract.
+        // structurally different escape scheme from Claude's
+        // non-alphanumeric→'-' collapse. Pin the exact encoding contract.
         let clone = "/home/alice/workspace one";
         let session = "064e7b23-331d-4dae-9c6a-721cbbe9c024";
         let got = synthesized_grok_transcript_path(clone, session);

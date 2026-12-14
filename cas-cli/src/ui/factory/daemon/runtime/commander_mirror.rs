@@ -845,7 +845,7 @@ pub(super) fn unbound_codex_supervisor_rollout(
         .map(|row| row.id);
     let ownership = RefCell::new(HashMap::new());
     crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
-        project_path.to_str()?,
+        Some(project_path.to_str()?),
         agent.metadata.get("supervisor_account_dir").map(String::as_str),
         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &ownership),
     )
@@ -991,7 +991,7 @@ pub(super) fn scan_supervisor_replies(
                 // Never cache a same-cwd guess before this pane's rollout exists.
                 if unbound_codex {
                     return crate::mcp::tools::service::factory_ops::resolve_codex_mirror_transcript(
-                        project_path.to_str()?, account.as_deref(),
+                        Some(project_path.to_str()?), account.as_deref(),
                         &|path| codex_rollout_owns_recipient(path, queue, session, &agent.name, startup_id, true, &state.codex_ownership),
                     );
                 }
@@ -1386,7 +1386,7 @@ mod tests {
                     }
                 }
                 let path = if cli == cas_mux::SupervisorCli::Claude {
-                    account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-")).join("native-ledger-session.jsonl")
+                    account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy())).join("native-ledger-session.jsonl")
                 } else {
                     account.join("sessions/2026/11/02/rollout-native-ledger-session.jsonl")
                 };
@@ -1509,7 +1509,7 @@ mod tests {
             agent.metadata.insert("worker_cli".into(), cli.backend().name().into());
             agent.metadata.insert("worker_account_dir".into(), account.to_string_lossy().into_owned());
             let path = if cli == cas_mux::SupervisorCli::Claude {
-                account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-")).join("native-ledger-session.jsonl")
+                account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy())).join("native-ledger-session.jsonl")
             } else { account.join("sessions/2026/11/02/rollout-native-ledger-session.jsonl") };
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, "").unwrap();
@@ -1545,6 +1545,63 @@ mod tests {
                     serde_json::json!({"type":"event_msg","timestamp":at,"payload":{"type":"task_complete","turn_id":id}})]
             }
         }
+    }
+
+    #[test]
+    fn a_codex_terminal_model_switch_reaches_the_recorded_identity_cas_b6bb() {
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+        let account = f.temp.path().join("account").to_string_lossy().into_owned();
+        let agent = &mut f.agents[0];
+        agent.role = AgentRole::Supervisor;
+        agent.cc_session_id = Some("codex-turn-agent".into());
+        for (key, value) in [("supervisor_cli", "codex"), ("supervisor_account_dir", account.as_str()),
+            ("supervisor_model", "gpt-6.1-sol"), ("supervisor_effort", "high")] {
+            agent.metadata.insert(key.into(), value.into());
+        }
+        let now = chrono::Utc::now();
+        agent.registered_at = now - chrono::Duration::hours(1);
+        agent.last_heartbeat = now - chrono::Duration::hours(1);
+        let mut answering_earlier_registration = agent.clone();
+        answering_earlier_registration.id = "turn-agent-earlier".into();
+        answering_earlier_registration.registered_at = now - chrono::Duration::hours(2);
+        answering_earlier_registration.last_heartbeat = now;
+        f.agents.push(answering_earlier_registration);
+        let store = crate::store::open_agent_store(&f.root).unwrap();
+        for agent in &f.agents { store.register(agent).unwrap(); }
+        let session = crate::ui::factory::SessionInfo {
+            name: "factory-1".into(),
+            metadata: crate::ui::factory::create_metadata("factory-1", std::process::id(), "turn-worker", &[], None, f.temp.path().to_str(), None),
+            is_running: true,
+            socket_exists: true,
+        };
+        let recorded = || {
+            let shown = crate::hub::session_agent_models(&session);
+            assert_eq!(shown.iter().map(|agent| agent.id.as_str()).collect::<Vec<_>>(), ["turn-agent-earlier"]);
+            (shown[0].model.clone(), shown[0].effort.clone())
+        };
+        let wake = f.queue.enqueue_urgent_with_outcome("director", "turn-worker", "Review the task", Some("factory-1"),
+            None, None, false, Some(&cas_store::QueueOrigin::Daemon)).unwrap().id();
+        let applied = |thread: &str, model: &str, effort: &str| serde_json::json!({"type":"event_msg","timestamp":"2026-11-02T12:00:02Z",
+            "payload":{"type":"thread_settings_applied","thread_id":thread,"thread_settings":{"model":model,"reasoning_effort":effort}}});
+        f.append(&[serde_json::json!({"type":"session_meta","payload":{"id":"native-ledger-session","cwd":f.temp.path(),"source":"cli"}}),
+            applied("native-ledger-session", "gpt-6.1-sol", "high")]);
+        f.append(&f.input("turn-1", &format!("Message from director: [cas #{wake} agent-authored 0s first]\nReview the task"), 0));
+        f.append(&f.end("turn-1", "Done.", 1));
+        f.append(&[applied("native-ledger-session", "gpt-6.3-astra", "high"), applied("another-thread", "gpt-6-luna", "low")]);
+        f.scan();
+        assert_eq!(recorded(), (Some("gpt-6.3-astra".into()), Some("high".into())));
+        f.state = MirrorScanState::default();
+        f.scan();
+        assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
+        for retired in &mut f.agents {
+            *retired = store.get(&retired.id).unwrap();
+            retired.status = cas_types::AgentStatus::Shutdown;
+            store.update(retired).unwrap();
+        }
+        f.append(&[applied("native-ledger-session", "gpt-6-luna", "low")]);
+        f.scan();
+        assert_eq!(recorded().0.as_deref(), Some("gpt-6.3-astra"));
     }
 
     /// cas-d511: 29 turns in one release had no role. Every wake now names one.
@@ -1642,6 +1699,64 @@ mod tests {
         assert_eq!(replay["woken_by"], "daemon");
         assert_eq!(replay["supersedes"].as_str(), Some(rows[0].id.as_str()));
         assert_eq!(rows[1].actor.as_deref(), Some(worker.id.as_str()));
+    }
+
+    #[test]
+    fn codex_replay_recovers_a_predecessors_notice_only_for_the_same_route_cas_0be6() {
+        use cas_store::{NewQualityEvent, QualityPayload, QueueOrigin, SupervisorQueueStore, WakeChannel};
+
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
+        let mut f = TurnFixture::new(cas_mux::SupervisorCli::Codex);
+        let agent = &mut f.agents[0];
+        agent.role = AgentRole::Supervisor;
+        agent.cc_session_id = Some("codex-turn-agent".into());
+        agent.metadata.insert("supervisor_cli".into(), "codex".into());
+        agent.metadata.insert("supervisor_account_dir".into(), f.temp.path().join("account").to_string_lossy().into_owned());
+        let agent = agent.clone();
+        crate::store::open_agent_store(&f.root).unwrap().register(&agent).unwrap();
+        let old_recipient = crate::supervisor_notices::Recipient {
+            id: "previous-supervisor".into(),
+            name: agent.name.clone(),
+            session: agent.factory_session.clone(),
+        };
+        crate::supervisor_notices::enqueue_once(&f.root, &old_recipient, "merge_outcome", "Merge finished", "real-route", None).unwrap();
+        let notices = crate::store::open_supervisor_queue_store(&f.root).unwrap();
+        let good = notices.get_by_transition_key("supervisor-notice:merge_outcome:real-route").unwrap().unwrap();
+        let prompt = f.queue.latest_from_source_to_targets(&format!("supervisor-notice:{}", good.id),
+            &[&agent.name], agent.factory_session.as_deref()).unwrap().unwrap();
+
+        let wrong_route = crate::supervisor_notices::Recipient { session: Some("other-factory".into()), ..old_recipient };
+        crate::supervisor_notices::enqueue_once(&f.root, &wrong_route, "merge_outcome", "Merge finished", "wrong-route", None).unwrap();
+        let wrong = notices.get_by_transition_key("supervisor-notice:merge_outcome:wrong-route").unwrap().unwrap();
+        let mismatched = f.queue.enqueue_urgent_with_outcome(&format!("supervisor-notice:{}", wrong.id),
+            &agent.name, &prompt.prompt, agent.factory_session.as_deref(), None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
+
+        f.append(&[serde_json::json!({"type":"session_meta","payload":{"id":"native-ledger-session","cwd":f.temp.path(),"source":"cli"}})]);
+        for (turn, queue_id, end) in [("matching", prompt.id, 1), ("mismatched", mismatched, 3)] {
+            f.append(&f.input(turn, &format!("wake: supervisor notice (msg {queue_id}) · state below"), end - 1));
+            f.append(&f.end(turn, "Done.", end));
+            let mut old = NewQualityEvent::new(format!("turn|codex|native-ledger-session|{turn}"), QualityPayload::Turn {
+                supersedes: None, notice_kind: None, woken_by: WakeChannel::Daemon,
+                no_op: true, actions: vec![], input_tokens: None, output_tokens: None,
+                minutes: None, spend: None,
+            });
+            old.actor = Some(agent.id.clone());
+            old.occurred_at = DateTime::parse_from_rfc3339(&format!("2026-11-02T12:00:{end:02}Z")).unwrap().with_timezone(&Utc);
+            crate::quality_ledger::emit_checked(&f.root, &old).unwrap();
+        }
+        let later = f.queue.enqueue_urgent_with_outcome("cas-startup", &agent.name, "Supervisor startup", agent.factory_session.as_deref(),
+            None, None, false, Some(&QueueOrigin::Daemon)).unwrap().id();
+        std::fs::write(f.path.with_file_name("rollout-later.jsonl"), format!("{}\n{}\n",
+            serde_json::json!({"type":"session_meta","payload":{"id":"later-session","cwd":f.temp.path(),"source":"cli"}}),
+            f.input("startup", &format!("[cas #{later} daemon-generated 0s first]"), 4)[1])).unwrap();
+
+        assert_eq!(super::super::backfill_quality_turns(&f.root, replay_since()).unwrap(), 1);
+        let rows = cas_store::quality_events_after(&f.root, 0, 20).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(matches!(&rows[2].payload, QualityPayload::Turn { supersedes: Some(id),
+            notice_kind: Some(kind), woken_by: WakeChannel::Daemon, .. } if *id == rows[0].id && kind == "merge_outcome"));
+        assert!(matches!(&rows[1].payload, QualityPayload::Turn { notice_kind: None, .. }));
+        assert_eq!(super::super::backfill_quality_turns(&f.root, replay_since()).unwrap(), 0);
     }
 
     /// cas-418f: a registered worker whose ledger holds one old turn, while its
@@ -2134,7 +2249,7 @@ mod tests {
         ).unwrap();
         let now = Utc::now() + chrono::Duration::seconds(1);
         let at = |offset| (now + chrono::Duration::seconds(offset)).to_rfc3339();
-        let directory = temp.path().join("account/projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+        let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
         std::fs::create_dir_all(&directory).unwrap();
         let error = "API Error: 400 Claude Code 2.1.116 does not support this model; version 2.1.280 or newer is required";
         let records = [
@@ -2204,7 +2319,7 @@ mod tests {
                 "attachment":{"type":"hook_success","hookName":"Stop","hookEvent":"Stop"}}),
             system("stop_hook_summary", 4), system("turn_duration", 4),
         ];
-        let directory = temp.path().join("account/projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+        let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("blocked-turn.jsonl");
         let lines = |records: &[Value]| records.iter().map(|record| format!("{record}\n")).collect::<String>();
@@ -2286,7 +2401,7 @@ mod tests {
             let prompt = format!("<pasted_content id=\"4582\">\n[cas #{} operator Alice@phone verified 2s first]\nreply after replacement\n</pasted_content id=\"4582\">", message.id());
             let now = Utc::now() + chrono::Duration::seconds(1);
             let at = |offset| (now + chrono::Duration::seconds(offset)).to_rfc3339();
-            let directory = account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+            let directory = account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
             std::fs::create_dir_all(&directory).unwrap();
             let path = directory.join("replacement.jsonl");
             let values = [
@@ -2420,7 +2535,7 @@ mod tests {
         ).unwrap();
         let now = Utc::now() + chrono::Duration::seconds(1);
         let at = |offset| (now + chrono::Duration::seconds(offset)).to_rfc3339();
-        let directory = account.join("projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+        let directory = account.join("projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
         std::fs::create_dir_all(&directory).unwrap();
         let prompt = format!("[cas #{} operator Alice@phone verified 0s first]\noverall status please", message.id());
         let values = [
@@ -3416,7 +3531,7 @@ mod tests {
             supervisor.metadata.insert("supervisor_cli".into(), cli.backend().name().to_owned());
             agents.update(&supervisor).unwrap();
             let path = if cli == cas_mux::SupervisorCli::Claude {
-                let directory = temp.path().join("account/projects").join(temp.path().to_string_lossy().replace(['/', '.'], "-"));
+                let directory = temp.path().join("account/projects").join(crate::factory_context_reset::claude_project_slug(&temp.path().to_string_lossy()));
                 std::fs::create_dir_all(&directory).unwrap();
                 let path = directory.join("supervisor-id.jsonl");
                 std::fs::write(&path, values.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n").unwrap();

@@ -17847,20 +17847,129 @@ mod tests {
     /// drain came from a scheduled sweep instead of the promised push.
     /// cas-94a0: on standby the operator and a CAS lifecycle row still wake the
     /// pane; a peer supervisor's message and an ordinary worker row do not.
-    #[test]
-    fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
+    #[tokio::test]
+    async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
+        use crate::factory_standby::{self as standby, HeldWorker, Standby};
         use crate::mcp::tools::core::task::lifecycle::supervisor_push::{
             LifecycleTransition, lifecycle_prompt_source,
         };
-        let name = "cosmic-bear-43";
+        use crate::ui::factory::{ClientMessage, DaemonMessage, MessageAttribution};
+        use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
+
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        env.set("CAS_FACTORY_BUILD_GUARD", "off");
+        let project = tempfile::tempdir().unwrap();
+        let cas = crate::store::init_cas_dir(project.path()).unwrap();
+        let mut daemon = super::super::provisioning_tests::daemon(&cas);
+        let session = daemon.session_name.clone();
+        for session in [session.as_str(), "other-session"] {
+            standby::enter(&cas, &Standby {
+                session: session.to_string(), since: chrono::Utc::now(), handoff: None, workers: vec![],
+            }).unwrap();
+        }
+        let name = daemon.app.supervisor_name().to_string();
         let lifecycle = lifecycle_prompt_source(LifecycleTransition::AwaitingMerge, 41);
         let denied = |sender: &WakeSender, source: &str, prompt: &str| {
-            FactoryDaemon::standby_wake_denied(sender, name, source, prompt)
+            daemon.standby_denies(sender, source, prompt)
         };
         assert!(!denied(&WakeSender::Operator, "operator", "status?"));
         assert!(!denied(&WakeSender::Daemon, &lifecycle, &awaiting_merge_payload("cas-f02b")));
         assert!(denied(&supervisor_sender("peer-supervisor"), "peer", "can you merge this?"));
         assert!(denied(&worker_sender("alice"), "alice", "done"));
+
+        // The Resume button sends this frame. A direct client can forge the
+        // attribution fields, but only the authenticated hub relay keeps them.
+        let resume = |client_ref: &str, relay_trusted| {
+            let frame = ClientMessage::SendMessage {
+                target: name.clone(), text: "Resume from standby.".into(),
+                summary: Some("Cassy Cloud message".into()), urgent: false,
+                client_ref: Some(client_ref.into()), in_reply_to: None,
+                attribution: MessageAttribution {
+                    device_id: Some("paired".into()), credential_id: Some("credential".into()),
+                    scopes: vec!["message:send".into()], operator_verified: true, ..Default::default()
+                },
+            };
+            super::super::delivery::commander_control_from_message(&frame, relay_trusted).unwrap()
+        };
+        let worker = worker_sender("alice");
+        let message = "Please review the delivered fix.";
+        assert!(FactoryDaemon::row_is_supervisor_wake(&worker, &name, "alice", message));
+        for (client_ref, relay_trusted) in [("forged-resume", false), ("paired-resume", true)] {
+            let reply = daemon.dispatch_commander_control(resume(client_ref, relay_trusted)).await.unwrap();
+            assert!(matches!(reply, Some(DaemonMessage::MessageQueued { stamped, .. }) if stamped == relay_trusted));
+            assert_eq!(standby::active(&cas, &session), !relay_trusted,
+                "only the verified Commander Resume should clear the selected standby marker");
+            assert!(standby::active(&cas, "other-session"));
+            assert_eq!(daemon.standby_denies(&worker, "alice", message), !relay_trusted);
+        }
+
+        // A legacy marker can hold several tasks for one worker. A failed
+        // second spawn must preserve that task without queuing the first again.
+        let git = |args: &[&str]| {
+            let output = crate::bounded_process::Command::new("git").current_dir(project.path())
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+            "commit", "--allow-empty", "-qm", "initial checkout"]);
+        let tasks = crate::store::open_task_store(&cas).unwrap();
+        let task_ids = vec!["cas-held-first".to_string(), "cas-held-next".to_string()];
+        tasks
+            .add(&cas_types::Task::new(task_ids[0].clone(), "First held task".into()))
+            .unwrap();
+        standby::enter(&cas, &Standby {
+            session: session.clone(), since: chrono::Utc::now(), handoff: None,
+            workers: vec![HeldWorker { name: "stopped-worker".into(), tasks: task_ids.clone(), cli: Some("grok".into()) }],
+        }).unwrap();
+        let queue = crate::store::open_spawn_queue_store(&cas).unwrap();
+        assert!(queue.peek(10).unwrap().is_empty());
+        daemon.dispatch_commander_control(resume("held-resume", true)).await.unwrap();
+        let partial = standby::read(&cas, &session).unwrap();
+        let [held] = partial.workers.as_slice() else {
+            panic!("expected one remaining held worker");
+        };
+        assert_eq!(held.tasks, task_ids[1..]);
+        let queued = queue.peek(10).unwrap();
+        let [first_spawn] = queued.as_slice() else {
+            panic!("expected one queued replacement, got {queued:?}");
+        };
+        assert_eq!(first_spawn.task_id.as_ref(), task_ids.first());
+
+        tasks
+            .add(&cas_types::Task::new(task_ids[1].clone(), "Second held task".into()))
+            .unwrap();
+        daemon.dispatch_commander_control(resume("held-resume", true)).await.unwrap();
+        assert_eq!(standby::read(&cas, &session), Some(partial));
+        assert_eq!(queue.peek(10).unwrap().len(), 1);
+
+        for client_ref in ["retry-click", "repeat-click"] {
+            daemon.dispatch_commander_control(resume(client_ref, true)).await.unwrap();
+            assert!(!standby::active(&cas, &session));
+            assert!(standby::active(&cas, "other-session"));
+        }
+        let restored_spawns = queue.peek(10).unwrap();
+        let [first, second] = restored_spawns.as_slice() else {
+            panic!("expected two replacements, got {restored_spawns:?}");
+        };
+        assert_eq!(first.id, first_spawn.id);
+        assert_ne!(first.worker_names, second.worker_names);
+        let worker_queues = SqliteWorkerTaskQueueStore::open(&cas).unwrap();
+        for (spawn, task_id) in restored_spawns.iter().zip(&task_ids) {
+            assert!(spawn.isolate);
+            assert_eq!(spawn.factory_session.as_deref(), Some(session.as_str()));
+            assert_eq!(spawn.task_id.as_ref(), Some(task_id));
+            let spec: cas_mux::WorkerSpec =
+                serde_json::from_str(spawn.worker_spec.as_deref().unwrap()).unwrap();
+            assert_eq!(spec.cli, cas_mux::SupervisorCli::Grok);
+            let [worker] = spawn.worker_names.as_slice() else {
+                panic!("expected one worker per task");
+            };
+            worker_queues.bind_spawn(spawn.id, &session, worker).unwrap();
+            let restored = worker_queues.get(&session, worker).unwrap();
+            assert_eq!(restored.current_task.as_ref(), Some(task_id));
+            assert!(restored.pending.is_empty());
+        }
     }
 
     #[test]
@@ -21101,7 +21210,10 @@ mod tests {
         for (has_pane, takes_prompt, long_turn) in
             [(true, false, false), (false, false, false), (true, true, false), (true, true, true)]
         {
-            let temp = tempfile::tempdir().unwrap();
+            // GH #2343: Claude stores a `petra_stella_tools` checkout in a
+            // `petra-stella-tools` folder. The fixture below spells that rule
+            // out itself; it is not derived from the resolver under test.
+            let temp = tempfile::Builder::new().prefix("a_b").tempdir().unwrap();
             let cas_dir = crate::store::init_cas_dir(temp.path()).unwrap();
             let mut daemon = super::super::provisioning_tests::daemon(&cas_dir);
             let worker = "first-prompt-worker";
@@ -21138,7 +21250,7 @@ mod tests {
             agent.metadata.insert("worker_account_dir".into(), account.display().to_string());
             agents.register(&agent).unwrap();
             let transcript = account.join("projects")
-                .join(temp.path().to_str().unwrap().replace(['/', '.'], "-"))
+                .join(temp.path().to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
                 .join(format!("{}.jsonl", agent.id));
             std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
             // Even a recent write of an old turn cannot activate this launch.

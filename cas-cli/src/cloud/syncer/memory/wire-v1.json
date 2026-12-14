@@ -1,0 +1,44 @@
+{
+  "path": "/api/sync/memory",
+  "method": "POST",
+  "scope": {"memory_versions":1,"project_canonical_id":"demo","team_id":"t1"},
+  "seed": {"author_id":"u1","id":"e1","revision":"1","data":{"content":"green"},"valid_from":"2027-01-01T00:00:00Z","valid_until":null,"cursor":"c1"},
+  "cases": [
+    {
+      "request":{"op":"negotiate"},
+      "status":200,
+      "response":{"memory_versions":1,"protected":true}
+    },
+    {
+      "request":{"op":"replace","id":"e1","revision":"1","client_mutation_id":"m2","data":{"content":"blue"},"valid_from":"2027-02-01T00:00:00Z","valid_until":"2027-03-01T00:00:00Z","change_reason":"corrected colour","source_ids":[]},
+      "status":200,
+      "response":{"memory_versions":1,"id":"e1","revision":"2","client_mutation_id":"m2"}
+    },
+    {
+      "request":{"op":"replace","id":"e1","revision":"1","client_mutation_id":"m3","data":{"content":"red"}},
+      "status":409,
+      "response":{"memory_versions":1,"error":"revision_conflict","current_revision":"2"}
+    },
+    {
+      "request":{"op":"pull","cursor":"c1","limit":1},
+      "status":200,
+      "response":{"memory_versions":1,"entry_versions":[{"id":"e1","author_id":"u1","revision":"2","supersedes_revision":"1","recorded_at":"2027-01-18T00:00:00Z","valid_from":"2027-02-01T00:00:00Z","valid_until":"2027-03-01T00:00:00Z","change_reason":"corrected colour","source_ids":[],"data":{"content":"blue"}}],"next_cursor":"c2","has_more":false}
+    },
+    {
+      "request":{"op":"delete","id":"e1","revision":"2","client_mutation_id":"m4"},
+      "status":200,
+      "response":{"memory_versions":1,"id":"e1","revision":"3","client_mutation_id":"m4"}
+    },
+    {
+      "request":{"op":"pull","cursor":"c2","limit":1},
+      "status":200,
+      "response":{"memory_versions":1,"entry_versions":[{"id":"e1","author_id":"u1","revision":"3","deleted":true}],"next_cursor":"c3","has_more":false}
+    },
+    {
+      "revoke_before":true,
+      "request":{"op":"pull","cursor":"c3","limit":1},
+      "status":403,
+      "response":{"memory_versions":1,"error":"scope_revoked"}
+    }
+  ]
+}

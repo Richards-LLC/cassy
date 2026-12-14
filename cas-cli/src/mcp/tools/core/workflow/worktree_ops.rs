@@ -1525,8 +1525,11 @@ fn merge_target_remediation(assignee: &str) -> String {
 /// earlier; this final target check covers stored worktree records too.
 fn reject_closed_epic_merge_target(
     task_store: &dyn cas_store::TaskStore,
+    cas_root: &Path,
+    repo: &Path,
     target_branch: &str,
 ) -> Result<(), McpError> {
+    use crate::mcp::tools::core::task::repo_context;
     let closed_epics = task_store
         .list(None)
         .map_err(|error| McpError {
@@ -1540,7 +1543,12 @@ fn reject_closed_epic_merge_target(
         .filter(|task| {
             task.task_type == cas_types::TaskType::Epic
                 && task.is_terminal()
-                && crate::mcp::tools::core::task::repo_context::effective_epic_branch(task) == Some(target_branch)
+                && (repo_context::effective_epic_branch(task) == Some(target_branch)
+                    || task.deliverables.work_target.as_ref().is_some_and(|target| {
+                        target.target_branch == target_branch
+                            && repo_context::repo_answers_to(repo, &target.repo_selector)
+                            && repo_context::effective_epic_branch_in_repo(cas_root, repo, task) == Some(target_branch)
+                    }))
         })
         .map(|task| task.id)
         .collect::<Vec<_>>();
@@ -5391,6 +5399,23 @@ impl CasCore {
         {
             return Err(delivery_merge_in_progress(&holder, &path));
         }
+        // Keep one owner for this delivery through close, including daemon
+        // calls and retries with different MCP arguments. The colon keeps
+        // this key distinct from any Git target ref.
+        let _delivery_owner = if let Some(task_id) = task_id {
+            let owner = crate::worktree::target_lock::try_lock_delivery_target(
+                &cas_root, &canonical_repo, &format!("delivery:{task_id}"),
+            ).map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
+            Some(owner.ok_or_else(|| McpError {
+                code: ErrorCode::INVALID_REQUEST,
+                message: Cow::from(format!(
+                    "MERGE IN PROGRESS: another merge of {task_id} is still running. Read the task notes for its outcome before retrying."
+                )),
+                data: Some(serde_json::json!({"reason": "delivery_merge_in_progress"})),
+            })?)
+        } else {
+            None
+        };
         let premerge_approval = if deferred_contained_review {
             None
         } else if let Some(task) = scoped_task.as_deref() {
@@ -5816,6 +5841,8 @@ impl CasCore {
         let mut merge_commit = {
             reject_closed_epic_merge_target(
                 self.open_task_store()?.as_ref(),
+                &cas_root,
+                &cwd,
                 &worktree.parent_branch,
             )?;
 
@@ -6355,7 +6382,6 @@ impl CasCore {
             }
         }
         let push_note = describe_target_push_state(&push_branch, &push_outcome);
-        post_merge_test_delay().await;
         let trunk_notice = if trunk_fallback {
             // cas-7305: without allow_trunk, a pinned task retarget authorized it.
             let authorization = if allow_trunk { "allow_trunk=true" } else { "the task's explicit retarget to trunk" };
@@ -6465,6 +6491,11 @@ impl CasCore {
                 crate::quality_ledger::rendered_merged(&self.cas_root, &cwd, task, &worktree.parent_branch, merge_sha);
             }
         }
+
+        // Publication, target reconciliation and landing evidence are complete.
+        // Keep the delivery owner and recovery intent through the ordinary close.
+        drop(delivery_target_lock);
+        post_merge_test_delay().await;
 
         // Cassy closes a parked delivery after publication, including when
         // CI was advisory. The ordinary close

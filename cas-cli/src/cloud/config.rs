@@ -1660,6 +1660,19 @@ impl CloudConfig {
         Ok(cas_root.join("cloud.json"))
     }
 
+    /// Binds a local protected memory cache to the credential that verified
+    /// access. The token itself is never stored in the cache.
+    pub fn memory_auth_fingerprint(&self) -> Option<String> {
+        use sha2::{Digest, Sha256};
+
+        let token = self.token.as_deref().filter(|token| !token.is_empty())?;
+        let mut hasher = Sha256::new();
+        hasher.update(self.endpoint.trim_end_matches('/').as_bytes());
+        hasher.update([0]);
+        hasher.update(token.as_bytes());
+        Some(hex::encode(hasher.finalize()))
+    }
+
     /// Check if user is logged in (has a valid token)
     pub fn is_logged_in(&self) -> bool {
         self.token.as_ref().is_some_and(|t| !t.is_empty())

@@ -356,10 +356,14 @@ pub enum RefusalCode {
     RenderUnreadable,
     /// Cloud could not complete a team theme library request.
     LibraryUnavailable,
-    /// No theme with this name in the team's library.
+    /// No entry with this name in the team's library.
     LibraryNotFound,
     /// Cloud refused the library spec's size.
     LibrarySpecTooLarge,
+    /// A library entry already has the requested name.
+    LibraryNameTaken,
+    /// Built-in shows cannot be overwritten, renamed or deleted.
+    BuiltinShow,
     /// A firework show was fired within the last few seconds; `retry_at` says when the next may be.
     ShowRateLimited,
 }

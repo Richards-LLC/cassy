@@ -290,26 +290,119 @@ fn test_session_start_includes_tasks() {
 }
 
 #[test]
-fn test_session_start_plan_mode() {
+fn test_session_start_plan_mode_filters_pinned_memories() {
+    use cas_store::{MemoryPageRecord, MemoryRevision, MemorySyncScope, SqliteStore, Store};
+    use cas_types::{MemoryTier, ShareScope};
+
     let temp = TempDir::new().unwrap();
     init_cas(&temp);
+    let root = temp.path().join(".cas");
+    let store = SqliteStore::open(&root).unwrap();
+    let now = chrono::Utc::now();
+    let mut cloud = cas::cloud::CloudConfig {
+        endpoint: "http://127.0.0.1:0".into(),
+        token: Some("fixture-access".into()),
+        ..Default::default()
+    };
+    cloud.set_team("plan-team", "plan-team");
+    cloud.save_to_cas_dir(&root).unwrap();
+    let scope = MemorySyncScope {
+        viewer_id: "viewer".into(),
+        auth_fingerprint: cloud.memory_auth_fingerprint().unwrap(),
+        endpoint_fingerprint: "fixture-endpoint".into(),
+        project_canonical_id: cas::cloud::resolve_canonical_id(&root).unwrap(),
+        team_id: Some("plan-team".into()),
+    };
+    let state = store
+        .record_memory_scope_access(&scope, None, true)
+        .unwrap();
+    let state = store
+        .apply_memory_sync_page(
+            &scope,
+            &state,
+            &[MemoryPageRecord::Snapshot {
+                id: "plan-accepted".into(),
+                revision: MemoryRevision {
+                    revision: "1".into(),
+                    supersedes_revision: None,
+                    author_id: "teammate".into(),
+                    recorded_at: now,
+                    valid_from: now,
+                    valid_until: None,
+                    change_reason: None,
+                    source_ids: Vec::new(),
+                    data: serde_json::from_value(serde_json::json!({
+                        "content": "Authorized team pin", "memory_tier": MemoryTier::InContext
+                    }))
+                    .unwrap(),
+                },
+            }],
+            "plan-pins",
+        )
+        .unwrap();
 
-    // Send SessionStart with plan mode
-    let input = serde_json::json!({
-        "session_id": "plan-mode-session",
-        "cwd": "/test",
-        "hook_event_name": "SessionStart",
-        "permission_mode": "plan"
-    });
-    let output = send_hook(&temp, "SessionStart", &input);
+    let pin = |id: &str, content: &str| Entry {
+        memory_tier: MemoryTier::InContext,
+        share: Some(ShareScope::Private),
+        ..Entry::new(id.into(), content.into())
+    };
+    store
+        .add(&pin("plan-current", "Applicable local pin"))
+        .unwrap();
+    let hidden = [
+        Entry {
+            valid_from: Some(now + chrono::Duration::days(1)),
+            ..pin("plan-future", "Future startup instruction")
+        },
+        Entry {
+            valid_until: Some(now - chrono::Duration::days(1)),
+            ..pin("plan-expired", "Expired startup instruction")
+        },
+        Entry {
+            tags: vec!["superseded".into()],
+            ..pin("plan-superseded", "Superseded startup instruction")
+        },
+        Entry {
+            origin_project: Some("foreign-project".into()),
+            ..pin("plan-foreign", "Foreign startup instruction")
+        },
+        Entry {
+            team_id: scope.team_id.clone(),
+            ..pin("plan-team-projection", "Legacy team projection")
+        },
+    ];
+    for entry in &hidden {
+        store.add(entry).unwrap();
+    }
 
-    // Should return valid JSON (plan mode may have different context)
-    let parsed: Result<serde_json::Value, _> = serde_json::from_str(&output);
-    assert!(
-        parsed.is_ok(),
-        "SessionStart plan mode should return valid JSON. Got: {}",
-        output
-    );
+    let plan_context = |session_id: &str| {
+        let input = serde_json::json!({
+            "session_id": session_id,
+            "cwd": temp.path(),
+            "hook_event_name": "SessionStart",
+            "permission_mode": "plan"
+        });
+        let output = send_hook(&temp, "SessionStart", &input);
+        let response: serde_json::Value = serde_json::from_str(&output).unwrap();
+        response["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .expect("plan context should be injected")
+            .to_string()
+    };
+    let current = plan_context("plan-mode-session");
+    assert!(current.contains("Applicable local pin"), "{current}");
+    assert!(current.contains("Authorized team pin"), "{current}");
+    for entry in &hidden {
+        assert!(!current.contains(&entry.content), "{} leaked", entry.id);
+    }
+
+    store
+        .record_memory_scope_access(&scope, Some(&state), false)
+        .unwrap();
+    let revoked = plan_context("plan-mode-revoked-session");
+    assert!(revoked.contains("Applicable local pin"), "{revoked}");
+    assert!(!revoked.contains("Authorized team pin"), "{revoked}");
+    assert!(!revoked.contains("Legacy team projection"), "{revoked}");
 }
 
 // =============================================================================

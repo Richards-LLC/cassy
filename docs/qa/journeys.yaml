@@ -3714,6 +3714,84 @@ bug_families:
     tasks: [cas-1045]
     journeys: [FACTORY-SUPERVISE, HUB-J28]
     invariants: []
+  commander-codex-terminal-model-switch:
+    title: A Codex model applied from the supervisor's own terminal reaches the Commander header on every live registration of that thread, and a refused supervisor command keeps its reason in the hub audit
+    tasks: [cas-b6bb]
+    invariants: [HUB-J27-MODEL-PICK, HUB-J13-GOAL]
+    journeys: [HUB-J27, HUB-J13]
+  commander-resume-standby:
+    title: Commander Resume clears the selected standby marker and restores worker wakes and held task queues
+    tasks: [cas-fc5d]
+    invariants: [HUB-J27-GOAL]
+    journeys: [HUB-J27]
+  delivery-target-lock-through-close:
+    title: A published delivery releases its target before closing while retries of that delivery stay serialized
+    tasks: [cas-4abb]
+    journeys: [FACTORY-MERGE]
+  commander-autosaved-theme-identity:
+    title: Autosaved Commander themes keep their identity across rename and lose saved status after deletion
+    tasks: [cas-fb6a]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  commander-inline-report-theme-navigation:
+    title: Both ticketed inline reports finish navigating when the phone journey switches to dark mode
+    tasks: [cas-d673]
+    invariants: [HUB-J4-VISUAL-SANDBOX]
+    journeys: [HUB-J4]
+  commander-open-theme-library-deletion:
+    title: Open Commander Appearance removes a theme deleted on another device
+    tasks: [cas-e8a9, cas-3526]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  commander-pairing-after-conversation-click:
+    title: Commands offers pairing after a compact conversation click before the thread paints
+    tasks: [cas-d243]
+    invariants: [HUB-J29-GOAL]
+    journeys: [HUB-J29]
+  commander-partial-theme-deletion:
+    title: Commander shows the warning when theme deletion leaves local history unchanged
+    tasks: [cas-3526]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  epic-identical-tree-squash:
+    title: Epic close and status recognize a published squash of the full reviewed epic tree
+    tasks: [cas-6fd8]
+    journeys: [FACTORY-CLOSE]
+  removed-epic-worktree-target:
+    title: Removing a temporary epic worktree leaves its recorded delivery branch available to task start, epic status, QA and close
+    tasks: [cas-dc5da]
+    journeys: [FACTORY-SPAWN, FACTORY-CLOSE, FACTORY-QA-RECEIPT]
+  scorecard-supervisor-notice-replay:
+    title: Scorecard replay recovers a retained notice delivered to a replacement supervisor in the same factory session
+    tasks: [cas-0be6]
+    journeys: [FACTORY-SUPERVISE]
+  commander-current-supervisor-reload:
+    title: A verified current supervisor hides the card reload and clears its open restart confirmation
+    tasks: [cas-9d19]
+    journeys: [HUB-J27]
+    invariants: [HUB-J27-CARD-RELOAD]
+  commander-usage-refresh-focus:
+    title: A background refresh keeps the Commander Usage card open and focused
+    tasks: [cas-efc0]
+    journeys: [HUB-J27]
+    invariants: [HUB-J27-USAGE-CARD]
+  local-parent-review-proof:
+    title: Sibling reviews refused a verified local artifact owned by another task
+    statement: A parent epic can cite an artifact published without a proof note under a separate task in the same project. On the publishing machine both sibling reviews receive the file if the local ledger and bytes verify.
+    tasks: [cas-b0be]
+    journeys: [FACTORY-MERGE]
+  protected-memory-account-denial:
+    title: Cloud account denial clears protected decision reads on the affected client
+    tasks: [cas-5206]
+    journeys: []
+  protected-memory-ordinary-sync:
+    title: Protected decisions converge during daemon and manual sync and revoked projections stay hidden on reopen
+    tasks: [cas-6a4b, cas-ed5a]
+    journeys: []
+  revoked-memory-overlap:
+    title: Revoked team projections stay hidden and unchanged when a matching personal memory is saved
+    tasks: [cas-8dcc6]
+    journeys: []
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts
@@ -4614,6 +4692,9 @@ invariants:
   HUB-J27-USAGE-CARD:
     statement: The usage card draws every window the account reports with its reset in Eastern 12-hour time, the source and read time; an unknown reading is one sentence, never a coloured pill, and Grok reads its panel only on demand.
     check: Run supervisor-controls.test.ts and the HUB-J27 usage stages at desktop and 390 px; read the windows, reset text and source line, the no-reading sentence, and the one usage frame from Read from Grok.
+  HUB-J3-SAVED-SHOW-PICKER:
+    statement: An operator can choose a saved show from the themed Fireworks dialog on desktop and phone. The selected hub broadcasts one show, the button shows the remaining wait after a rate limit, and the built-in release is available when the team library is unavailable or empty.
+    check: Run the saved-show picker case in release-firework.journey.ts and commander_plays_a_saved_show_once_on_two_hub_streams. Inspect the desktop and phone captures and verify the reduced-motion explanation.
 # Add bug cases in bug-families/<slug>.yaml; see journey-registry.md.
 journeys:
 - id: FACTORY-SOURCE-REACTIONS
@@ -4918,6 +4999,8 @@ journeys:
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/machine-version.ts
   - hub-web/src/release-firework.ts
+  - hub-web/src/firework-picker.ts
+  - hub-web/src/firework-picker.css
   - hub-web/src/hub-build-reload.ts
   - hub-web/src/firework-pattern.ts
   - hub-web/src/firework-paint.ts
@@ -4965,6 +5048,7 @@ journeys:
   - HUB-J3-MACHINE-VERSIONS
   - HUB-J3-RELEASE-FIREWORK
   - HUB-J3-SUPERVISOR-SHOW
+  - HUB-J3-SAVED-SHOW-PICKER
   - HUB-J3-SUPERVISOR-VERSIONS
   - HUB-J3-MACHINE-CHIP-FOCUS
   traffic:
@@ -5447,7 +5531,9 @@ journeys:
   - Two windows open the same machine — two browser windows share one hub theme store and both hear its changes
   - Choosing a colourway in one window repaints the other — Moss from the palette lands on both windows and the hub keeps the operator as its author
   - An agent's theme repaints both and names its author — both windows carry the custom theme with its canvas, and the header chip names the supervisor
+  - Appearance shows a queued save become a saved library entry while the custom look stays applied
   - Revert in one window repaints the other — the chip's Revert brings the previous colourway back on both and the chip goes away
+  - Appearance explains a refused library save while the operator's custom history choice stays applied
   - Reduced motion zeroes every duration, an agent theme's too — chrome moves in 120ms under an agent's standard pace and reads 0s once reduced motion is asked for
   - An agent theme's own CSS moves the backdrop inside the rails — its animation runs, stops under reduced motion and under pace still, and the open needs-you card keeps its amber fill against a rule that repaints it
   - Ctrl+Alt+0 restores the default with the hub unreachable — the default look is on screen at once, and the machine takes it when it returns
@@ -5499,6 +5585,9 @@ journeys:
   - hub-web/e2e/journeys/theme-library-seeds.ts
   - cas-cli/src/hub/theme_routes.rs
   - cas-cli/src/theme/library.rs
+  - cas-cli/src/theme/store.rs
+  - cas-cli/src/theme/store/autosave.rs
+  - cas-cli/src/theme/ops.rs
   - hub-web/e2e/journeys/responsive-goals.ts
   - hub-web/src/viewport.ts
   - hub-web/e2e/journeys/themeability.journey.ts

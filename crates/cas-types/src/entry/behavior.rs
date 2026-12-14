@@ -257,26 +257,15 @@ impl Entry {
     /// - Current time is after valid_from (if set)
     /// - Current time is before valid_until (if set)
     pub fn is_temporally_valid(&self) -> bool {
-        if self.is_superseded() {
-            return false;
-        }
-        let now = Utc::now();
+        self.is_recallable_at(Utc::now(), false)
+    }
 
-        // Check valid_from
-        if let Some(from) = self.valid_from {
-            if now < from {
-                return false;
-            }
-        }
-
-        // Check valid_until
-        if let Some(until) = self.valid_until {
-            if now > until {
-                return false;
-            }
-        }
-
-        true
+    /// Legacy records with a recorded end can still answer explicit past queries.
+    pub fn is_recallable_at(&self, at: DateTime<Utc>, historical: bool) -> bool {
+        (!self.is_superseded() || (historical && self.valid_until.is_some()))
+            && self.valid_from.is_none_or(|start| start <= at)
+            && self.valid_until.is_none_or(|end| at < end)
+            && (!historical || self.known_creation().is_none_or(|created| created <= at))
     }
 
     /// Supersession is explicit state; prose can describe the policy being replaced.

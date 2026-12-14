@@ -43,7 +43,7 @@
 - `cas-cli/src/cli/first_run.rs` — fresh-machine detection, signing-only macOS state and first-launch routing.
 - `cas-cli/src/accounts.rs`, `cas-cli/src/account_registry/`, `cas-cli/src/account_selection.rs` — account inventory, discovery and recommendations; `account_registry/login.rs` coalesces and caches per-provider login probes.
 - `cas-cli/src/account_lifecycle.rs`, `cas-cli/src/account_links.rs`, `cas-cli/src/cli/account_picker.rs` — account mutations, links and selection.
-- `cas-cli/src/cli/claude.rs`, `cas-cli/src/cli/codex.rs`, `cas-cli/src/cli/hook/agy_adapter.rs`, `cas-cli/src/agent_model.rs` — harness launches, Antigravity hook adapter and model observations.
+- `cas-cli/src/cli/claude.rs`, `cas-cli/src/cli/codex.rs`, `cas-cli/src/cli/hook/agy_adapter.rs` — harness launches and the Antigravity hook adapter.
 - `cas-cli/src/worker_sandbox_profile.rs`, `crates/cas-mux/src/worker_sandbox.rs` — macOS Claude worker sandbox profile generation and launch; bypass corpus in `crates/cas-mux/src/worker_sandbox_corpus.json`.
 - `cas-cli/src/cli/wait.rs`, `cas-cli/src/hooks/handlers/handlers_events/wait_loop.rs` — `cas wait` (block on a PID or log line) and the warning for `while pgrep -f` loops that match themselves.
 - `cas-cli/src/cli/doctor/`, `cas-cli/src/cli/update.rs`, `cas-cli/src/ops/` — diagnostics (`doctor/worker_names.rs`: worker branch namespaces), upgrades and operational commands.
@@ -51,8 +51,10 @@
 - `cas-cli/src/cli/integrate/contradictions.rs`, `cas-cli/src/cli/integrate/removed_mcp.rs`, `cas-cli/src/cli/doctor/removed_mcp.rs`, `cas-cli/src/cli/doctor/provisioned_mcp.rs` — `cas integrate doctor` contradictions, the removed-server table behind `cas doctor --fix` and provisioned-server rows.
 - `cas-cli/src/hooks/tool_card.rs`, `crates/cas-types/src/tool_contract.rs` — per-role session-start tool card built from the shared tool contract.
 - `cas-cli/src/claude_lsp.rs`, `cas-cli/src/cli/doctor/language_servers.rs` — language-server plugins enabled in Claude worker settings; doctor row for a missing plugin or server binary.
+- `cas-cli/src/cli/integrate/agent_browser.rs` — project browser setup and guarded commands. Workflow review lives in `cas-cli/src/builtins/skills/cas-browser-audit/`.
 - `cas-cli/src/cli/ci_audit.rs`, `cas-cli/src/cli/ci_audit/collect.rs`, `cas-cli/src/cli/ci_audit/detect.rs` — `cas ci audit`: read-only GitHub Actions history collector and nine detectors; skill in `cas-cli/src/builtins/skills/cas-ci-audit/`.
 - `cas-cli/src/cli/fixy_cmd.rs`, `cas-cli/src/fixy/` — `cas fixy`: `sync.rs` pulls assigned tickets as tasks, `writeback.rs` returns status, close note and report, `client.rs` is the API client; `resource.rs` reads and edits items and their child collections; the `fixy` MCP tool is `cas-cli/src/mcp/tools/service/fixy_ops.rs` with its request type in `cas-cli/src/mcp/tools/types/fixy.rs`; skill in `cas-cli/src/builtins/skills/cas-fixy/`.
+- `cas-cli/src/theme/store/autosave.rs`, `cas-cli/src/theme/store/report.rs`, `cas-cli/src/theme/show/saved.rs` — team theme saves, Cloud palette updates and named shows.
 - `cas-cli/src/theme/`, `cas-cli/src/cli/theme_cmd.rs`, `cas-cli/src/mcp/tools/service/theme_ops.rs`, `cas-cli/src/hub/theme_routes.rs` — agent-authored Commander themes (`solver.rs`, `surface.rs`, `skin.rs`, `show.rs`, `css.rs`, `render.rs`, `capture.rs`, `store.rs`) and sandboxed scene wrapper (`cas-cli/src/hub/scene_wrapper.html`, `scene_wrapper.js`); skill in `cas-cli/src/builtins/skills/cas-commander-themes/`.
 - `cas-cli/src/footprint_watchdog.rs`, `cas-cli/src/footprint_budget.rs`, `cas-cli/src/fs_stamp.rs`, `cas-cli/src/git_memo.rs`, `cas-cli/src/timings.rs` — idle footprint watchdog, change-keyed file/Git memos and phase timings (`cas-cli/src/cli/timings_cmd.rs`).
 - `cas-cli/src/memory_secrets.rs`, `cas-cli/src/cli/doctor/memory_secrets.rs`, `cas-cli/src/gh_shim.rs` — memory secret scanning and bounded GitHub CLI shims.
@@ -85,7 +87,7 @@
 - `cas-cli/src/ui/factory/daemon/runtime/queue_and_events.rs`, `cas-cli/src/ui/factory/daemon/runtime/delivery_probe_jobs.rs` — reminders and delivery/completion probes.
 - `cas-cli/src/ui/factory/client.rs`, `cas-cli/src/ui/factory/session/`, `cas-cli/src/ui/factory/server_registry.rs` — attach and server ownership.
 - `cas-cli/src/ui/factory/supervisor_commands.rs`, `cas-cli/src/ui/factory/daemon/runtime/supervisor_commands.rs` — command admission and execution evidence.
-- `cas-cli/src/ui/factory/daemon/runtime/commander_mirror.rs`, `cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs` — transcript mirrors and turn accounting.
+- `cas-cli/src/ui/factory/daemon/runtime/commander_mirror.rs`, `cas-cli/src/ui/factory/daemon/runtime/quality_turns.rs` — transcript mirrors, turn accounting and Codex applied model and effort observations from the thread rollout.
 - `cas-cli/src/factory_standby.rs`, `cas-cli/src/builtins/skills/standby/` — standby markers, held-task resume and the operator-only supervisor workflow.
 - `cas-cli/src/factory_tools_ready.rs` — live MCP tools-list readiness markers that release a worker’s assignment wake.
 - `cas-cli/src/factory_autostaff.rs`, `cas-cli/src/factory_autostaff_tests.rs` — daemon autostaff: keeps up to `factory.autostaff.max_workers` workers busy on an operator-approved slice of the ready queue.
@@ -99,7 +101,7 @@
 - `cas-cli/src/factory_build_guard.rs`, `cas-cli/src/factory_capacity_wait.rs`, `cas-cli/src/factory_target_cache/` — build admission, capacity and target ownership.
 - `cas-cli/src/supervisor_auto_clear.rs`, `cas-cli/src/supervisor_continuity.rs`, `cas-cli/src/supervisor_message_wakes.rs` — continuity and typed wakes.
 - `cas-cli/src/supervisor_notices.rs`, `cas-cli/src/peer_ask_gate.rs`, `cas-cli/src/cloud/peer_mailbox/` — durable notices and explicitly scoped peer merge holds.
-- `cas-cli/src/hub/command_receipts.rs`, `cas-cli/src/store/supervisor_commands.rs` — durable Commander command receipts and queued supervisor commands.
+- `cas-cli/src/hub/command_receipts.rs`, `cas-cli/src/store/supervisor_commands.rs`, `cas-cli/src/hub/server.rs` — durable Commander command receipts, queued commands and relay refusal auditing.
 - `cas-cli/src/factory_ci_retry.rs`, `scripts/github_queue_health.py` — merge retry and GitHub queue health.
 - `cas-cli/src/worktree/git/`, `cas-cli/src/worktree/retained.rs`, `scripts/cas-merge-drivers.py` — Git operations, rescue refs and shared merge drivers.
 - `cas-cli/src/git_evidence/` — shared bounded ref, ancestry, tree and delivery measurement probes.
@@ -116,6 +118,9 @@
 - `cas-cli/src/gates/`, `cas-cli/build.rs` — generated stable gate codes, classifications and registry stamps; `gates/declarations.rs` is the registry validation shared by the build script and merge publication; `gates/claims.rs` reads `G-CODE-CLAIM:` reservations from task notes, checked at close by `close_ops/gate_allocations.rs`.
 - `cas-cli/src/mcp/daemon.rs`, `cas-cli/src/mcp/server/` — stdio transport, independent sync scheduling, caller identity and backend replacement.
 - `cas-cli/src/cloud/`, `cas-cli/src/cloud/sync_lease.rs` — Cloud clients, entity/knowledge/quality sync and cursor leases.
+- `cas-cli/src/cloud/syncer/memory.rs`, `cas-cli/src/cloud/syncer/memory/` — protected memory sync, protocol fixture and replay tests.
+- `cas-cli/src/mcp/tools/service/memory_versions.rs`, `cas-cli/src/memory_recall.rs` — conditional replacement, history and visibility in search and session context.
+- `crates/cas-store/src/sqlite/memory_{revisions,sync,recall}.rs` — revision storage, offline drafts and historical reads. Migrations 311–313 live in `cas-cli/src/migration/migrations/`.
 - `cas-cli/src/mcp/tools/core/`, `cas-cli/src/mcp/tools/service/` — operations, registrations and bounded tool futures.
 - `cas-cli/src/mcp/tools/service/server_handler.rs`, `cas-cli/src/mcp/tools/service/mutation_receipt.rs`, `cas-cli/src/mcp/tools/service/merge_response.rs` — response budgets, mutation receipts and durable merge-state receipts returned before the response deadline (fixtures in `cas-cli/tests/fixtures/merge_outcome.rs`).
 - `cas-cli/src/mcp/tools/service/close_continuation.rs` — late-close ownership journals, restart recovery and durable outcomes.
@@ -153,6 +158,7 @@
 - `cas-cli/src/cli/ledger.rs`, `cas-cli/src/cli/ledger_time_sinks.rs`, `cas-cli/src/cli/ledger_window.rs` — quality ledger reports, elapsed-time attribution and dated efficiency windows.
 - `cas-cli/src/cli/ledger_slips.rs`, `cas-cli/src/cli/ledger_delivery_waterfall.rs`, `cas-cli/src/cli/ledger_time_sinks_detail.rs` — weekly supervisor-slip tally, per-delivery time waterfall and the detailed time-sink scorecard rows.
 - `cas-cli/src/hub/`, `cas-cli/src/bridge/server/`, `cas-cli/src/cli/hub.rs` — Commander service, bridge, pairing and durable input.
+- `cas-cli/src/agent_model.rs`, `cas-cli/src/hub/mod.rs`, `hub-web/src/provider-mark.ts` — model and effort metadata, hub session catalog projection and Commander header label formatting.
 - `hub-web/src/main.ts`, `hub-web/src/styles.css` — browser bootstrap, worker cards and desktop/phone presentation.
 - `hub-web/src/connection.ts`, `hub-web/src/status-refresh.ts`, `hub-web/src/conversation-store.ts` — authenticated connections and conversation state.
 - `hub-web/src/conversation-history.ts`, `hub-web/src/thread-window.ts`, `hub-web/src/early-thread.ts` — transcript paging and bounded windows.
@@ -160,8 +166,10 @@
 - `hub-web/src/work-events.ts`, `hub-web/src/work-picture.ts`, `hub-web/src/worker-timeline.ts` — activity and operation disclosures.
 - `hub-web/src/markdown-renderer.ts`, `hub-web/src/reply-images.ts`, `hub-web/src/reply-documents.ts`, `hub-web/src/reply-file-viewer.ts`, `hub-web/src/reply-links.ts`, `hub-web/src/rich-diagram.ts`, `hub-web/src/rich-chart.ts` — Markdown, local file links, cards, charts and diagrams.
 - `hub-web/src/composer-uploads.ts`, `cas-cli/src/hub/composer_upload.rs` — upload identity and progress.
-- `hub-web/src/pairing-dialog.ts`, `hub-web/src/pairing-countdown.ts`, `hub-web/src/pairing-exchange-errors.ts`, `hub-web/src/write-grant.ts`, `hub-web/src/accounts-panel.ts`, `hub-web/src/launch-session.ts`, `hub-web/src/session-launch-access.ts`, `hub-web/src/supervisor-control-model.ts` — lazily loaded pairing, grants, launch, accounts and control surfaces.
+- `hub-web/src/pairing-dialog.ts`, `hub-web/src/pairing-scopes.ts`, `hub-web/src/write-grant.ts` — pairing, invitation scopes and control grants.
+- `hub-web/src/launch-session.ts`, `hub-web/src/session-launch-access.ts`, `hub-web/src/accounts-panel.ts`, `hub-web/src/supervisor-controls.ts` — New session, launch access, account inventory and supervisor controls.
 - `hub-web/src/account-meters.ts`, `cas-cli/src/hub/gateway_accounts.rs` — account capacity readings and the read-only gateway account inventory.
+- `hub-web/src/appearance-panel.ts`, `hub-web/src/firework-picker.ts`, `hub-web/src/firework-picker.css` — team theme controls and firework show picker.
 - `hub-web/src/theme.ts`, `hub-web/src/theme-paint.ts`, `hub-web/src/theme-surface.ts`, `hub-web/src/theme-skin.ts`, `hub-web/src/theme-css.ts`, `hub-web/src/scene-layer.ts`, `hub-web/src/firework-show.ts` — Commander theme reader, surface/skin/CSS/scene layers and firework shows.
 - `hub-web/src/appearance-panel.ts`, `hub-web/design-tokens.json`, `hub-web/theme-specimen.html` — Appearance sheet, colour and surface tokens and the specimen page built beside the app by `hub-web/scripts/build.mjs`.
 - `hub-web/src/modal.ts`, `hub-web/src/menu.ts`, `hub-web/src/tabs.ts`, `hub-web/src/field.ts`, `hub-web/src/form-submit.ts`, `hub-web/src/scroll-region.ts` — the one dialog, menu, tablist, labelled-control, form-submit and scroll-region behaviours; `hub-web/src/html.ts` escapes interpolations by default and `hub-web/scripts/lint-markup.mjs` lints markup.

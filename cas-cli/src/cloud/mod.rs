@@ -136,6 +136,9 @@ pub(crate) use sync_queue::{
     TaskSyncPayload, TaskSyncRecoveryRecord,
 };
 pub use syncer::{
+    MemoryChange, MemoryMutation, MemoryMutationOutcome, MemorySyncOutcome, VersionedMemorySync,
+};
+pub use syncer::{
     CloudSyncer, CloudSyncerConfig, ConflictAction, ConflictResolution, KNOWLEDGE_ENTITY,
     KnowledgePageRecord, KnowledgePullReport, PushBacklog, PushPlan, PushScope, SyncConflict,
     SyncResult, TaskStatusTransition, TeamMemoriesResponse, TeamProject, TeamProjectsResponse,

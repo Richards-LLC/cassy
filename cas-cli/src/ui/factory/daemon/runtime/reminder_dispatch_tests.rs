@@ -257,7 +257,7 @@ pub(crate) fn write_agent_transcript(
     // read only consults the transcript of an Active (or Stale) registration.
     agent.status = cas_types::AgentStatus::Active;
     agents.register(&agent).unwrap();
-    let slug: String = clone.chars().map(|c| if matches!(c, '/' | '.') { '-' } else { c }).collect();
+    let slug = crate::factory_context_reset::claude_project_slug(&clone);
     let dir = dirs::home_dir().unwrap().join(".claude/projects").join(slug);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("{id}.jsonl"));

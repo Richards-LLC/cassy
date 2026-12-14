@@ -198,12 +198,32 @@ pub fn build_context_with_stores(
     on_surfaced: Option<&SurfacedItemCallback>,
     tool_prefix: &str,
 ) -> Result<(String, ContextStats), CoreError> {
+    build_context_with_recall(input, stores, config, limit, on_surfaced, tool_prefix, None)
+}
+
+/// Build SessionStart from the caller's scoped current memory view.
+pub fn build_context_with_recall(
+    input: &HookInput,
+    stores: &ContextStores,
+    config: &dyn HooksConfig,
+    limit: usize,
+    on_surfaced: Option<&SurfacedItemCallback>,
+    tool_prefix: &str,
+    recall: Option<&[Entry]>,
+) -> Result<(String, ContextStats), CoreError> {
     let token_budget = config.token_budget();
     let mcp_enabled = config.mcp_enabled();
 
     let merged_rules = merge_rules(stores);
     let merged_skills = merge_skills(stores);
-    let merged_entries = merge_entries(stores);
+    let legacy_entries;
+    let merged_entries = if let Some(entries) = recall {
+        entries
+    } else {
+        legacy_entries = merge_entries(stores);
+        &legacy_entries
+    };
+    let now = chrono::Utc::now();
 
     let mut context_parts = Vec::new();
     let mut total_tokens: usize = 0;
@@ -349,37 +369,45 @@ pub fn build_context_with_stores(
     }
 
     // Add pinned memories (in-context tier - always shown full, ignores budget)
-    if let Some(store) = stores.primary_store() {
-        if let Ok(pinned_entries) = store.list_pinned() {
-            // Handoffs have their own section below, which shows only the
-            // current one for this role (cas-0339).
-            let pinned_entries: Vec<_> = pinned_entries
-                .into_iter()
-                .filter(|entry| !entry.is_expired())
-                .filter(|entry| !handoff::is_handoff(entry))
-                .collect();
-            // gate[N-41 notice]: Pinned Memories
-            if !pinned_entries.is_empty() {
-                if !context_parts.is_empty() {
-                    context_parts.push(String::new());
-                }
-                context_parts.push("## 📌 Pinned Memories (Always Active)".to_string());
-                context_parts.push(String::new());
-                for entry in &pinned_entries {
-                    let item = ContextItem::from_entry(entry);
-                    // Show full content for pinned entries (they're critical context)
-                    let title = entry.title.clone().unwrap_or_else(|| entry.preview(60));
-                    context_parts.push(format!("### {} [{}]", item.id, entry.entry_type));
-                    if !title.is_empty() && title != entry.preview(60) {
-                        context_parts.push(format!("**{title}**"));
-                    }
-                    context_parts.push(String::new());
-                    context_parts.push(entry.content.clone());
-                    context_parts.push(String::new());
-                    total_tokens += item.tokens;
-                    stats.pinned_included += 1;
-                }
+    let pinned;
+    let pinned_entries = if let Some(entries) = recall {
+        entries
+    } else {
+        pinned = stores
+            .primary_store()
+            .and_then(|store| store.list_pinned().ok())
+            .unwrap_or_default();
+        &pinned
+    };
+    // Handoffs have their own section below, which shows only the
+    // current one for this role (cas-0339).
+    let pinned_entries: Vec<_> = pinned_entries
+        .iter()
+        .filter(|entry| {
+            entry.is_pinned() && (recall.is_some() || entry.is_recallable_at(now, false))
+        })
+        .filter(|entry| !handoff::is_handoff(entry))
+        .collect();
+    // gate[N-41 notice]: Pinned Memories
+    if !pinned_entries.is_empty() {
+        if !context_parts.is_empty() {
+            context_parts.push(String::new());
+        }
+        context_parts.push("## 📌 Pinned Memories (Always Active)".to_string());
+        context_parts.push(String::new());
+        for entry in &pinned_entries {
+            let item = ContextItem::from_entry(entry);
+            // Show full content for pinned entries (they're critical context)
+            let title = entry.title.clone().unwrap_or_else(|| entry.preview(60));
+            context_parts.push(format!("### {} [{}]", item.id, entry.entry_type));
+            if !title.is_empty() && title != entry.preview(60) {
+                context_parts.push(format!("**{title}**"));
             }
+            context_parts.push(String::new());
+            context_parts.push(entry.content.clone());
+            context_parts.push(String::new());
+            total_tokens += item.tokens;
+            stats.pinned_included += 1;
         }
     }
 
@@ -407,10 +435,23 @@ pub fn build_context_with_stores(
     // Worker task briefs carry their assigned work; a role-wide worker handoff
     // can belong to another worker's task and must not become startup
     // instructions (cas-a042).
+    let legacy_handoffs;
+    let handoff_entries = if let Some(entries) = recall {
+        entries
+    } else {
+        legacy_handoffs = if session_role == "worker" {
+            Vec::new()
+        } else {
+            stores
+                .primary_store()
+                .and_then(|store| store.list().ok())
+                .unwrap_or_default()
+        };
+        &legacy_handoffs
+    };
     if session_role != "worker"
-        && let Some(store) = stores.primary_store()
-        && let Ok(project_entries) = store.list()
-        && let Some(current) = handoff::current_handoff(&project_entries, &session_role, Some(&lineage))
+        && let Some(current) =
+            handoff::current_handoff(handoff_entries, &session_role, Some(&lineage))
     {
         if !context_parts.is_empty() {
             context_parts.push(String::new());
@@ -861,7 +902,7 @@ pub fn build_context_with_stores(
             // the rest are history (cas-0339).
             .filter(|e| !handoff::is_handoff(e))
             .filter(|e| e.memory_tier.is_active())
-            .filter(|e| !e.is_expired())
+            .filter(|entry| recall.is_some() || entry.is_recallable_at(now, false))
             .cloned()
             .collect();
 

@@ -804,11 +804,45 @@ fn task_context(task: &Task) -> serde_json::Value {
 
 /// A parent epic's text cites artifacts as context. Each cited ID resolves
 /// against the task that owns it, and only within this project's task scope.
-/// A mention that resolves nowhere (or to a task outside scope) is reported
-/// to the verifier as missing context, never a merge refusal (GH #2397).
+/// An unrelated mention that resolves nowhere is reported as missing context
+/// (GH #2397). Local publications require the publisher's ledger and bytes.
 enum ParentArtifact {
-    Found(cas_store::PublishedArtifact),
+    Found { record: cas_store::PublishedArtifact, local_path: Option<PathBuf> },
     Missing { id: String, reason: String },
+}
+
+fn has_local_proof_receipt(task: &Task, id: &str) -> bool {
+    let suffix = format!(" {id} (local-only)");
+    task.notes.lines().any(|line| line.ends_with(&suffix))
+}
+
+fn verified_local_parent_path(
+    root: &Path, owner: &Task, record: &cas_store::PublishedArtifact,
+) -> anyhow::Result<PathBuf> {
+    crate::artifacts::proof::validate_reference(record, &owner.id)?;
+    let config = crate::config::Config::load(root)?;
+    let base = crate::config::resolved_factory_artifacts_root(config.factory().artifacts_root.as_deref());
+    let roots = crate::artifacts::paths::PublishRoots::new(root, &base, &owner.id);
+    let dir = roots.scoped_task_artifacts_dir()
+        .ok_or_else(|| anyhow::anyhow!("missing local proof directory {}", roots.task_artifacts_dir.display()))?;
+
+    // Existing non-image publications retain the basename and digest, but
+    // no source path. Look for those bytes only in the owner's namespace.
+    for entry in walkdir::WalkDir::new(&dir).min_depth(1).sort_by_file_name() {
+        let entry = entry?;
+        if !entry.file_type().is_file() || entry.file_name() != record.name.as_str() {
+            continue;
+        }
+        let path = entry.path().canonicalize()?;
+        let metadata = path.metadata()?;
+        if path.starts_with(&dir) && metadata.is_file() && metadata.len() == record.size_bytes {
+            let (sha256, size) = crate::artifacts::digest_file(&path)?;
+            if sha256 == record.sha256 && size == record.size_bytes {
+                return Ok(path);
+            }
+        }
+    }
+    anyhow::bail!("no file matches the published name, size and SHA-256 in {}", dir.display());
 }
 
 fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArtifact>, String> {
@@ -832,19 +866,30 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
         }
     }
     ids.into_iter().map(|id| {
+        let unavailable = |error: anyhow::Error| format!("Parent plan {} artifact {id} unavailable: {error:#}", parent.id);
         // Which task owns the ID, if any in scope: an unresolvable mention is context, not a defect.
         let owned = crate::artifacts::proof::lookup_metadata(root, None, &id)
             .map_err(|error| format!("{error:#}"))
             .and_then(|artifact| match tasks.get(&artifact.task_id) {
-                Ok(owner) if scope.shows(&owner) => Ok(artifact),
+                Ok(owner) if scope.shows(&owner) => Ok((artifact, owner)),
                 Ok(_) => Err(format!("owner {} is outside this project's task scope", artifact.task_id)),
                 Err(_) => Err(format!("owner {} is not a known task", artifact.task_id)),
             });
         match owned {
-            // A resolved artifact must still be its owner's, available and unrevoked.
-            Ok(artifact) => crate::artifacts::proof::validate(&artifact, &artifact.task_id)
-                .map(|()| ParentArtifact::Found(artifact))
-                .map_err(|error| format!("Parent plan {} artifact {id} unavailable: {error:#}", parent.id)),
+            // Only the local ledger can resolve a local-only publication. The
+            // synced-note lookup accepts committed references exclusively.
+            Ok((record, owner)) => {
+                let local_path = if record.status == "local" {
+                    Some(verified_local_parent_path(root, &owner, &record).map_err(unavailable)?)
+                } else {
+                    crate::artifacts::proof::validate(&record, &owner.id).map_err(unavailable)?;
+                    None
+                };
+                Ok(ParentArtifact::Found { record, local_path })
+            }
+            Err(reason) if has_local_proof_receipt(&parent, &id) => Err(unavailable(anyhow::anyhow!(
+                "local-only proof requires its publishing machine's artifact record: {reason}"
+            ))),
             Err(reason) => Ok(ParentArtifact::Missing { id, reason }),
         }
     }).collect()
@@ -853,9 +898,12 @@ fn referenced_parent_artifacts(root: &Path, task: &Task) -> Result<Vec<ParentArt
 fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<serde_json::Value>, String> {
     referenced_parent_artifacts(root, task)?.into_iter().map(|artifact| match artifact {
         // A resolved artifact still proves its bytes before the verifier reads them.
-        ParentArtifact::Found(artifact) => {
-            let (record, path) = crate::artifacts::proof::fetch_task(root, &artifact.task_id, &artifact.id)
-                .map_err(|error| format!("Parent plan artifact {} ({}) unavailable: {error:#}", artifact.id, artifact.task_id))?;
+        ParentArtifact::Found { record, local_path } => {
+            let (record, path) = match local_path {
+                Some(path) => (record, path),
+                None => crate::artifacts::proof::fetch_task(root, &record.task_id, &record.id)
+                    .map_err(|error| format!("Parent plan artifact {} ({}) unavailable: {error:#}", record.id, record.task_id))?,
+            };
             Ok(serde_json::json!({
                 "task_id":record.task_id, "artifact_id":record.id, "path":path, "sha256":record.sha256,
             }))
@@ -868,7 +916,7 @@ fn materialize_parent_plan_artifacts(root: &Path, task: &Task) -> Result<Vec<ser
 /// newly resolvable mention invalidates the candidate.
 fn parent_artifact_digest(root: &Path, task: &Task) -> Result<Vec<u8>, String> {
     let resolved: Vec<serde_json::Value> = referenced_parent_artifacts(root, task)?.into_iter().map(|artifact| match artifact {
-        ParentArtifact::Found(artifact) => serde_json::to_value(artifact).unwrap_or_default(),
+        ParentArtifact::Found { record, .. } => serde_json::to_value(record).unwrap_or_default(),
         ParentArtifact::Missing { id, .. } => serde_json::json!({ "missing": id }),
     }).collect();
     serde_json::to_vec(&resolved).map_err(|error| error.to_string())

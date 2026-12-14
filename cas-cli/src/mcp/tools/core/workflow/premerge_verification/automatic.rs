@@ -1690,6 +1690,155 @@ mod tests {
         }
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn local_parent_proof_reaches_sibling_verifiers_gh_2901() {
+        let mut env = crate::test_support::TestEnvGuard::temp_home();
+        for separate_owner in [true, false] {
+            local_parent_proof_fixture(&mut env, separate_owner).await;
+        }
+    }
+
+    async fn local_parent_proof_fixture(env: &mut crate::test_support::TestEnvGuard, separate_owner: bool) {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::{method, path}};
+        let server = MockServer::start().await;
+        let (_dir, core, _owner, siblings) = contention_fixture(&["cas-2901-a", "cas-2901-b"]);
+        env.set("CAS_ROOT", &core.cas_root);
+        std::fs::write(core.cas_root.join("cloud.json"), serde_json::json!({
+            "endpoint": server.uri(), "token": "fixture-token",
+        }).to_string()).unwrap();
+        let (status, error) = if separate_owner { (409_u16, "ambiguous_task") } else { (422, "task_not_found") };
+        Mock::given(method("POST")).and(path("/api/artifacts/begin"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(serde_json::json!({"error": error})))
+            .expect(1).mount(&server).await;
+
+        let tasks = core.open_task_store().unwrap();
+        let mut parent = Task::new("cas-2901-epic".into(), "Personal epic".into());
+        parent.task_type = cas_types::TaskType::Epic;
+        tasks.add(&parent).unwrap();
+        for (task, _) in &siblings {
+            tasks.add_dependency(&cas_types::Dependency::new(
+                task.id.clone(), parent.id.clone(), cas_types::DependencyType::ParentChild,
+            )).unwrap();
+        }
+        let before = context_digest(&core.cas_root, &siblings[0].0).unwrap();
+        let owner = if separate_owner {
+            let owner = Task::new("cas-2901-owner".into(), "Proof owner".into());
+            tasks.add(&owner).unwrap();
+            // Keep the origin the store assigned so the scope probe can restore it.
+            tasks.get(&owner.id).unwrap()
+        } else {
+            parent.clone()
+        };
+        let owner_dir = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(
+            &core.cas_root, &owner,
+        ).unwrap();
+        let source = owner_dir.join("checks/decision.md");
+        let bytes = b"personal epic proof\n";
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, bytes).unwrap();
+        let mut request = serde_json::json!({ "action": "publish", "task_id": owner.id, "path": source });
+        if !separate_owner {
+            request["notes"] = "Plan verified".into();
+            request["note_type"] = "platform_proof".into();
+        }
+        let request = serde_json::from_value(request).unwrap();
+        core.artifact_publish(rmcp::handler::server::wrapper::Parameters(request)).await.unwrap();
+        let store = cas_store::SqliteArtifactStore::open(&core.cas_root).unwrap();
+        let record = store.list_for_task(&owner.id).unwrap().pop().unwrap();
+        assert_eq!(record.status, "local");
+        if separate_owner {
+            assert!(tasks.get(&owner.id).unwrap().notes.is_empty());
+            tasks.append_note(&parent.id, &format!("See {} for the plan proof.", record.id)).unwrap();
+        }
+        let parent = tasks.get(&parent.id).unwrap();
+        assert!(parent.notes.contains(&record.id));
+        assert_eq!(parent.notes.contains("(local-only)"), !separate_owner);
+        assert!(!parent.notes.contains("ARTIFACT_PROOF:"));
+
+        for (task, dispatch) in &siblings {
+            let (prepared, received) = std::sync::mpsc::channel();
+            let output = core.cas_root.join("review.json");
+            let input = output.with_file_name("prompt.txt");
+            let id = record.id.clone();
+            launch_with_preparation(&core, task, dispatch, output, move |_| {
+                let proof = std::fs::read_to_string(input).unwrap().lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .find_map(|value| value["artifacts"].as_array()?.iter()
+                        .find(|reference| reference["artifact_id"] == id).cloned()).unwrap();
+                let bytes = std::fs::read(proof["path"].as_str().unwrap()).unwrap();
+                prepared.send((proof, bytes)).unwrap();
+                Err("stop before launching the fixture verifier".into())
+            }).unwrap().unwrap().join().unwrap();
+            let (proof, reviewed) = received.try_recv().unwrap_or_else(|error| panic!(
+                "{} never reached verifier preparation: {error}; notices={:?}", task.id,
+                crate::store::open_prompt_queue_store(&core.cas_root).unwrap().peek_all(10).unwrap(),
+            ));
+            assert_eq!(reviewed, bytes);
+            assert_eq!(proof["task_id"], owner.id);
+            assert_eq!(proof["sha256"], record.sha256);
+            assert_eq!(Path::new(proof["path"].as_str().unwrap()), source.canonicalize().unwrap());
+        }
+        let child = &siblings[0].0;
+        assert_ne!(context_digest(&core.cas_root, child).unwrap(), before);
+
+        if separate_owner {
+            let mut foreign = owner.clone();
+            foreign.origin_project = Some("foreign-project".into());
+            tasks.update(&foreign).unwrap();
+            let context = materialize_parent_plan_artifacts(&core.cas_root, child).unwrap();
+            assert_eq!(context[0]["artifact_id"], record.id);
+            assert!(context[0]["missing_context"].is_string());
+            assert!(context[0].get("path").is_none());
+            tasks.update(&owner).unwrap();
+        }
+
+        std::fs::write(&source, vec![b'x'; bytes.len()]).unwrap();
+        assert!(prompt(&core, child, &siblings[0].1).is_err());
+        assert!(context_digest(&core.cas_root, child).is_err());
+        std::fs::remove_file(&source).unwrap();
+        let sibling_dir = owner_dir.with_file_name(&child.id);
+        let wrong_scope = sibling_dir.join(&record.name);
+        std::fs::create_dir_all(&sibling_dir).unwrap();
+        std::fs::write(&wrong_scope, bytes).unwrap();
+        assert!(materialize_parent_plan_artifacts(&core.cas_root, child).is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&wrong_scope, &source).unwrap();
+            assert!(materialize_parent_plan_artifacts(&core.cas_root, child).is_err());
+            std::fs::remove_file(&source).unwrap();
+        }
+        std::fs::write(&source, bytes).unwrap();
+        store.revoke(&record.id, "fixture", "withdrawn").unwrap();
+        assert!(materialize_parent_plan_artifacts(&core.cas_root, child).is_err());
+
+        let remote_dir = tempfile::tempdir().unwrap();
+        let remote = crate::store::init_cas_dir(remote_dir.path()).unwrap();
+        let project = parent.origin_project.as_deref().unwrap();
+        std::fs::write(remote.join("config.toml"), format!("[project]\ncanonical_id = {project:?}\n")).unwrap();
+        env.set("CAS_ROOT", &remote);
+        let tasks = crate::store::open_task_store(&remote).unwrap();
+        tasks.add(&parent).unwrap();
+        if separate_owner {
+            tasks.add(&owner).unwrap();
+        }
+        tasks.add(child).unwrap();
+        tasks.add_dependency(&cas_types::Dependency::new(
+            child.id.clone(), parent.id.clone(), cas_types::DependencyType::ParentChild,
+        )).unwrap();
+        let remote_evidence = crate::mcp::tools::core::task::lifecycle::qa_evidence_gate::task_evidence_dir(&remote, &owner).unwrap();
+        std::fs::create_dir_all(&remote_evidence).unwrap();
+        std::fs::write(remote_evidence.join(&record.name), bytes).unwrap();
+        if separate_owner {
+            let context = materialize_parent_plan_artifacts(&remote, child).unwrap();
+            assert_eq!(context[0]["artifact_id"], record.id);
+            assert!(context[0]["missing_context"].is_string());
+            assert!(context[0].get("path").is_none());
+            tasks.append_note(&parent.id, &format!("Plan verified {} (local-only)", record.id)).unwrap();
+        }
+        assert!(materialize_parent_plan_artifacts(&remote, child).is_err());
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
     /// GH #2023: Codex `exec` runs with approval: never, so the verifier's
     /// Cassy server must be pre-approved and launchable from its own overrides.
     #[test]
@@ -2648,7 +2797,7 @@ if [ "$1" = -p ] && [ -n "$CAS_TEST_VERIFIER_ACCOUNTS" ]; then
     [ "$account" = .claude-spare ] && { cat "$CAS_TEST_VERIFIER_RESPONSE"; exit 0; }
     if [ -n "$CAS_TEST_CLAUDE_RECORD" ]; then
         while [ "$#" -gt 1 ] && [ "$1" != --session-id ]; do shift; done
-        transcripts="$CLAUDE_CONFIG_DIR/projects/$(pwd -P | tr '/.' '--')"
+        transcripts="$CLAUDE_CONFIG_DIR/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
         mkdir -p "$transcripts" && printf '%s\n' "$CAS_TEST_CLAUDE_RECORD" > "$transcripts/$2.jsonl"
     fi
     echo "${CAS_TEST_CLAUDE_STDOUT-You've hit your limit}"

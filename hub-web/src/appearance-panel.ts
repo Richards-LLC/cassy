@@ -1,4 +1,5 @@
 import { accountTime } from "./accounts-model";
+import { HubRequestError } from "./connection";
 import { fieldMarkup } from "./field";
 import { colourway as BUILT_IN } from "../design-tokens.json";
 import "./appearance-panel.css";
@@ -6,11 +7,11 @@ import { html, setHtml, type SafeHtml } from "./html";
 import { dismissModal, openModal } from "./modal";
 import { calmPreference, colourwayPreference, COLOURWAYS, setCalm, setScheme, schemePreference, type Colourway, type SchemePreference } from "./scheme";
 import { customActive } from "./theme-paint";
-import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEntry, type LibraryPreview, type ThemeController } from "./theme";
+import { authorLabel, choiceName, instant, themeVerdict, type AppliedTheme, type Choice, type LibraryCatalog, type LibraryEdit, type LibraryEntry, type LibraryPreview, type LibrarySave, type ThemeController } from "./theme";
 import { PHONE_MEDIA_QUERY } from "./viewport";
 
 /** Everything the sheet needs from the theme controller; fixtures pass a still one. */
-export type AppearanceSource = Pick<ThemeController, "snapshot" | "onChange" | "chooseColourway" | "restoreDefault" | "applyHistory" | "revertPrevious" | "setMoodThemes" | "handBack" | "library" | "previewLibrary" | "applyLibrary">;
+export type AppearanceSource = Pick<ThemeController, "snapshot" | "onChange" | "chooseColourway" | "restoreDefault" | "applyHistory" | "revertPrevious" | "setMoodThemes" | "handBack" | "library" | "previewLibrary" | "applyLibrary" | "editLibrary">;
 
 const SCHEMES: ReadonlyArray<readonly [SchemePreference, string]> = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 const CHIP_ROLES = ["canvas", "surface", "ink", "action", "link"] as const;
@@ -29,30 +30,51 @@ interface Selection {
   result?: LibraryPreview;
   error?: string;
   applying?: boolean;
+  edit?: { action: LibraryEdit["action"]; draft: string; busy?: boolean; error?: string };
 }
 
 /** What identifies a control across a rebuild: its marked name, or for a field's choice its group and value. */
 const focusKey = (control: Element | null): string | undefined =>
-  control instanceof HTMLInputElement && control.name ? `${control.name}=${control.value}` : (control as HTMLElement | null)?.dataset?.focus;
+  (control as HTMLElement | null)?.dataset?.focus ??
+  (control instanceof HTMLInputElement && control.name ? `${control.name}=${control.value}` : undefined);
+
+const savedThemes = (history: readonly AppliedTheme[]): string[] =>
+  history.flatMap(item => item.library_save?.status === "saved" ? [item.library_save.name] : []);
 
 /** The Appearance sheet: the one place a theme is both named and shown. Lazy, body-mounted, renders from the controller. */
 export class AppearanceSheet {
   private dialog?: HTMLDialogElement;
   private release?: () => void;
   private catalog?: LibraryCatalog | null;
+  private catalogStale = false;
   private loading?: AbortController;
   private selection?: Selection;
+  private libraryNotice?: string;
+  private readonly deletedWithWarning = new Set<string>();
   constructor(private readonly source: AppearanceSource, private readonly doc: Document = document) {}
 
   open(): void {
     const dialog = this.ensureDialog();
     this.catalog = undefined;
+    this.catalogStale = false;
+    this.libraryNotice = undefined;
+    this.deletedWithWarning.clear();
     this.render();
     // A repaint from another browser, or another machine, updates the open sheet in place.
+    let { history } = this.source.snapshot();
     this.release?.();
     this.release = this.source.onChange(() => {
       if (!dialog.open) return;
-      if (this.catalog === undefined && !this.loading && this.source.snapshot().hubs) void this.loadLibrary();
+      const snapshot = this.source.snapshot();
+      const previous = history;
+      history = snapshot.history;
+      const saves = savedThemes(previous), current = savedThemes(history);
+      // A directly applied theme has a library link without an autosave label.
+      const unlinked = history.some(item => !item.library_id && previous.some(old =>
+        old.library_id && old.id === item.id && old.set_at === item.set_at));
+      this.catalogStale ||= unlinked || current.some(entry => !saves.includes(entry)) || saves.some(entry => !current.includes(entry));
+      if (this.selection?.edit) return;
+      if (snapshot.hubs && (this.catalogStale || (this.catalog === undefined && !this.loading))) void this.loadLibrary();
       else this.render();
     });
     openModal(dialog, { fallbackOpener: "#command-palette-toggle" });
@@ -66,6 +88,10 @@ export class AppearanceSheet {
     dialog.setAttribute("aria-labelledby", "appearance-title");
     dialog.addEventListener("click", event => this.click(event));
     dialog.addEventListener("change", event => this.change(event));
+    dialog.addEventListener("submit", event => {
+      event.preventDefault();
+      if (this.selection?.edit) void this.editLibrary(this.selection);
+    });
     dialog.addEventListener("close", () => {
       this.release?.();
       this.release = undefined;
@@ -93,6 +119,17 @@ export class AppearanceSheet {
     else if (act === "preview-retry" && this.selection) void this.previewLibrary(this.selection.entry.name);
     else if (act === "preview-back" && this.selection) this.backToLibrary(this.selection);
     else if (act === "library-apply" && this.selection) void this.applyLibrary(this.selection);
+    else if ((act === "rename" || act === "delete") && this.selection) {
+      this.selection.edit = { action: act, draft: this.selection.entry.name };
+      this.render();
+      this.focus(act === "rename" ? "theme-name" : "edit-cancel");
+      this.dialog!.querySelector<HTMLInputElement>("#appearance-theme-name")?.select();
+    } else if (act === "edit-cancel" && this.selection?.edit) {
+      const { action } = this.selection.edit;
+      this.selection.edit = undefined;
+      this.render();
+      this.focus(action);
+    }
   }
 
   private change(event: Event): void {
@@ -104,6 +141,7 @@ export class AppearanceSheet {
   }
 
   private async loadLibrary(): Promise<void> {
+    this.catalogStale = false;
     this.loading?.abort();
     const request = this.loading = new AbortController();
     this.render();
@@ -111,7 +149,7 @@ export class AppearanceSheet {
     if (this.loading !== request) return;
     this.catalog = catalog;
     this.loading = undefined;
-    if (this.dialog?.open) this.render();
+    if (this.dialog?.open && !this.selection?.edit) this.render();
   }
 
   private async previewLibrary(name: string): Promise<void> {
@@ -131,14 +169,57 @@ export class AppearanceSheet {
     } catch {
       selection.error = "Couldn’t prepare this theme’s preview.";
     }
-    if (this.selection === selection && dialog.open) this.render();
+    if (this.selection === selection && dialog.open && !selection.edit) this.render();
   }
 
   private backToLibrary(selection: Selection): void {
     selection.request.abort();
     this.selection = undefined;
+    if (this.catalogStale && this.source.snapshot().hubs) void this.loadLibrary();
+    else this.render();
+    this.focus(`swatch-${selection.entry.name}`);
+  }
+
+  private focus(key: string): boolean {
+    const control = [...this.dialog!.querySelectorAll<HTMLElement>("[data-focus], input")].find(control => focusKey(control) === key);
+    control?.focus();
+    return !!control;
+  }
+
+  private async editLibrary(selection: Selection): Promise<void> {
+    const edit = selection.edit!;
+    if (edit.busy) return;
+    const name = selection.entry.name;
+    const input = this.dialog!.querySelector<HTMLInputElement>("#appearance-theme-name");
+    if (input) edit.draft = input.value;
+    const request: LibraryEdit = edit.action === "rename" ? { action: "rename", name, new_name: edit.draft } : { action: "delete", name };
+    edit.busy = true;
+    edit.error = undefined;
     this.render();
-    [...this.dialog!.querySelectorAll<HTMLButtonElement>('button[data-act="preview"]')].find(button => button.dataset.id === selection.entry.name)?.focus();
+    this.focus("edit-status");
+    try {
+      const updated = await this.source.editLibrary(selection.hub, request);
+      if (this.selection !== selection || !this.dialog?.open) return;
+      const catalog = this.catalog!;
+      const themes = catalog.themes.flatMap(entry =>
+        entry.name !== name ? [entry] : updated.name ? [{ ...entry, name: updated.name }] : []);
+      this.catalog = { ...catalog, themes };
+      if (request.action === "delete" && updated.warning) this.deletedWithWarning.add(name);
+      this.libraryNotice = updated.warning ?? (updated.name ? `Renamed to ${updated.name}.` : `Deleted ${name} from the team library.`);
+      this.backToLibrary(selection);
+      if (!updated.name || !this.focus(`swatch-${updated.name}`)) this.focus("library-notice");
+    } catch (error) {
+      edit.busy = false;
+      const code = error instanceof HubRequestError ? error.body?.code : undefined;
+      edit.error = code === "library_name_taken" ? "A saved theme already uses that name."
+        : code === "library_not_found" ? "This theme is no longer in the team library."
+        : code === "out_of_bounds" ? "Enter a name of 1 to 40 characters on one line, other than . or .."
+        : "Couldn’t confirm the change. Reopen Appearance to check the team library.";
+      if (this.selection === selection && this.dialog?.open) {
+        this.render();
+        this.focus(input ? "theme-name" : "edit-cancel");
+      }
+    }
   }
 
   private async applyLibrary(selection: Selection): Promise<void> {
@@ -161,6 +242,7 @@ export class AppearanceSheet {
     const entries = this.catalog?.themes;
     const status = this.loading ? "Loading team themes…" : !reachable ? "Connect to a paired machine to see team themes." : !entries ? "Team themes are unavailable." : "No themes saved to the team library yet.";
     return html`<section aria-labelledby="appearance-library"><h3 id="appearance-library">Team theme library</h3>
+      ${this.libraryNotice ? html`<p class="appearance-reason" role="status" tabindex="-1" data-focus="library-notice">${this.libraryNotice}</p>` : ""}
       ${entries?.length ? html`<ul class="appearance-library" role="list">${entries.map((entry, index) => html`<li>
         <button class="appearance-swatch" type="button" data-act="preview" data-id="${entry.name}" data-focus="swatch-${entry.name}" aria-label="${entry.name}" ${entry.description ? html`aria-describedby="appearance-description-${index}"` : ""}>
           ${entry.palette ? chips(entry.palette[scheme]) : ""}
@@ -183,7 +265,33 @@ export class AppearanceSheet {
       <div class="appearance-actions">
         ${result?.can_apply ? html`<button class="primary" type="button" data-act="library-apply" data-focus="library-apply" ${applying ? "disabled" : ""}>Apply theme</button>` :
           result || error ? html`<button type="button" data-act="preview-retry" data-focus="preview-retry">Retry preview</button>` : ""}
+        ${applying ? "" : html`<button type="button" data-act="rename" data-focus="rename">Rename</button>
+          <button type="button" data-act="delete" data-focus="delete">Delete</button>`}
       </div>`;
+  }
+
+  private editMarkup(selection: Selection): SafeHtml {
+    const { action, draft, busy, error } = selection.edit!;
+    const rename = action === "rename";
+    return html`<header class="appearance-heading"><h2 id="appearance-title">${rename ? "Rename" : "Delete"} ${selection.entry.name}</h2></header>
+      <form class="appearance-edit">
+        ${rename ? fieldMarkup({ kind: "identifier", enter: "done", id: "appearance-theme-name", name: "theme-name", label: "New name", hint: "1 to 40 characters on one line.", value: draft, required: true, attrs: { "data-focus": "theme-name", disabled: busy }, describedBy: error ? "appearance-edit-error" : undefined })
+          : html`<p>Remove this theme from the team library? Any applied copy stays in use.</p>`}
+        ${error ? html`<p class="appearance-reason" id="appearance-edit-error" role="alert">${error}</p>` : ""}
+        ${busy ? html`<p class="appearance-reason" role="status" tabindex="-1" data-focus="edit-status">${rename ? "Renaming theme…" : "Deleting theme…"}</p>` : ""}
+        <div class="appearance-actions">
+          <button type="button" data-act="edit-cancel" data-focus="edit-cancel" ${busy ? "disabled" : ""}>Cancel</button>
+          <button type="submit" ${busy ? "disabled" : ""}>${rename ? "Save name" : "Delete theme"}</button>
+        </div>
+      </form>`;
+  }
+
+  private librarySaveText(save?: LibrarySave): string | undefined {
+    switch (save?.status) {
+      case "pending": return "Team library save queued.";
+      case "saved": return this.deletedWithWarning.has(save.name) ? undefined : `Saved to the team library as ${save.name}.`;
+      case "refused": return `Couldn’t save to the team library. ${save.message}`;
+    }
   }
 
   /** Rebuild in place and put focus back on the same control. */
@@ -195,20 +303,23 @@ export class AppearanceSheet {
     const schemeChoice = schemePreference(), colour = customActive() ? undefined : colourwayPreference();
     const reachable = snapshot.hubs > 0;
     const reason = !reachable ? "No machine is reachable." : !snapshot.canRevert ? "Nothing to go back to." : "";
+    const saved = this.librarySaveText(snapshot.look?.library_save);
     const entry = (item: AppliedTheme): SafeHtml => {
       const now = snapshot.look?.id === item.id;
+      const saved = this.librarySaveText(item.library_save);
       return html`<li class="appearance-entry" data-testid="appearance-entry"${now ? html` aria-current="true"` : ""}>
         ${chips(chipColours(item.choice, scheme))}
-        <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span></span>
+        <span class="appearance-entry-text"><strong>${choiceName(item.choice)}</strong><span>${authorLabel(item)} · ${item.intent} · ${accountTime(new Date(instant(item.set_at)).toISOString())}</span>${!now && saved ? html`<span class="appearance-reason">${saved}</span>` : ""}</span>
         ${now ? html`<span class="appearance-now">Now</span>` : html`<button type="button" data-act="apply" data-id="${item.id}" data-focus="apply-${item.id}" aria-label="Apply ${choiceName(item.choice)}">Apply</button>`}
       </li>`;
     };
-    setHtml(dialog, this.selection ? this.previewMarkup(this.selection) : html`
+    setHtml(dialog, this.selection ? (this.selection.edit ? this.editMarkup(this.selection) : this.previewMarkup(this.selection)) : html`
       <header class="appearance-heading"><h2 id="appearance-title">Appearance</h2><button type="button" data-act="close" data-focus="close" autofocus aria-label="Close appearance">Close</button></header>
       <div class="appearance-verdict" role="status" aria-label="Current theme">
         <p data-testid="appearance-verdict">Theme: ${themeVerdict(snapshot.look)}</p>
         <button type="button" data-act="revert" data-focus="revert" ${reason ? html`disabled aria-describedby="appearance-revert-reason"` : ""}>Revert</button>
         ${reason ? html`<span id="appearance-revert-reason" class="appearance-reason">${reason}</span>` : ""}
+        ${saved ? html`<p class="appearance-reason">${saved}</p>` : ""}
       </div>
       ${reachable ? "" : html`<p class="appearance-local" role="status">Choices apply on this device only.</p>`}
       ${this.libraryMarkup(scheme, reachable)}
@@ -230,6 +341,6 @@ export class AppearanceSheet {
       </div>`);
     // Chip colours are set through the CSSOM: an inline style attribute would not pass the hosted CSP.
     for (const chip of dialog.querySelectorAll<HTMLElement>("[data-chip]")) chip.style.setProperty("--chip", chip.dataset.chip!);
-    if (focused) [...dialog.querySelectorAll<HTMLElement>("[data-focus], input")].find(control => focusKey(control) === focused)?.focus();
+    if (focused) this.focus(focused);
   }
 }

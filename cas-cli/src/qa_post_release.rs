@@ -639,31 +639,8 @@ mod tests {
     }
 }
 
-/// Opt-in project-owned read-only probe. Environment values never enter receipts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PostReleaseConfig {
-    pub command: String,
-    pub window_mins: u32,
-    pub interval_mins: u32,
-    pub timeout_secs: u32,
-    pub release_branches: Vec<String>,
-    pub env: Vec<String>,
-}
-impl Default for PostReleaseConfig {
-    fn default() -> Self {
-        Self {
-            command: String::new(),
-            window_mins: 30,
-            interval_mins: 15,
-            timeout_secs: 120,
-            release_branches: Vec::new(),
-            env: Vec::new(),
-        }
-    }
-}
-
 use crate::config::Config;
+pub use crate::config::PostReleaseConfig;
 use anyhow::{Context, Result, ensure};
 use cas_types::{Task, TaskType};
 use std::fs::{self, File, OpenOptions};

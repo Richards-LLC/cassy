@@ -11,7 +11,147 @@ pub(crate) mod measurement;
 use measurement::CommandExt as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Read the configured `origin` URL, whether or not it is one of the
+/// host/owner/repository forms Cassy can use as a cloud identity. A hook
+/// process asks this once per project; long-lived services refresh it
+/// periodically ([`crate::git_memo`]).
+pub fn git_origin_url(cas_root: &Path) -> Option<String> {
+    use crate::git_memo::{self, Probe};
+
+    // Git searches parent directories. A nested folder must not borrow its
+    // parent's origin when it has no repository of its own.
+    let project = if cas_root.file_name().is_some_and(|name| name == ".cas") {
+        cas_root.parent()?
+    } else {
+        cas_root
+    };
+    if let Some(known) = git_memo::get(Probe::OriginUrl, project) {
+        return known;
+    }
+    let found = read_git_origin_url(cas_root, project);
+    git_memo::put(Probe::OriginUrl, project, found.clone());
+    found
+}
+
+fn read_git_origin_url(cas_root: &Path, project: &Path) -> Option<String> {
+    use crate::bounded_process::Command;
+
+    let top = crate::worktree::GitOperations::detect_repo_root(project).ok()?;
+    if top.canonicalize().ok()? != project.canonicalize().ok()? {
+        return None;
+    }
+
+    let output = Command::new("git")
+        .args(["-C"])
+        .arg(cas_root)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let raw = String::from_utf8(output.stdout).ok()?;
+    (!raw.trim().is_empty()).then(|| raw.trim().to_string())
+}
+
+const GITHUB_SCP_PREFIX: &str = "git@github.com:";
+const GITHUB_SSH_URL_PREFIX: &str = "ssh://git@github.com/";
+const GITHUB_HTTPS_PREFIXES: &[&str] = &["https://github.com/", "http://github.com/"];
+
+/// `OWNER/REPO` pair for a GitHub repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoRef {
+    pub owner: String,
+    pub repo: String,
+}
+
+impl RepoRef {
+    pub fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+
+    /// Parse from an `OWNER/REPO` string (used by the `--repo` flag).
+    pub fn from_owner_slash_repo(s: &str) -> Option<Self> {
+        let s = s.trim();
+        let (owner, repo) = s.split_once('/')?;
+        if owner.is_empty() || repo.is_empty() || repo.contains('/') {
+            return None;
+        }
+        Some(RepoRef {
+            owner: owner.to_string(),
+            repo: repo.trim_end_matches(".git").to_string(),
+        })
+    }
+}
+
+/// Parse a single remote URL into a `RepoRef` if it points at GitHub.
+///
+/// Accepts:
+/// - `https://github.com/<owner>/<repo>` (with or without trailing `.git`)
+/// - `http://github.com/<owner>/<repo>` (rare but tolerated)
+/// - `git@github.com:<owner>/<repo>` (with or without trailing `.git`)
+/// - `ssh://git@github.com/<owner>/<repo>` (uncommon but valid)
+///
+/// Returns `None` for non-GitHub hosts (gitlab.com, bitbucket.org, self-hosted
+/// gitea, ...) and for malformed URLs.
+pub fn parse_origin_url(url: &str) -> Option<RepoRef> {
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+
+    // SCP-like SSH form: git@github.com:owner/repo[.git]
+    if let Some(rest) = url.strip_prefix(GITHUB_SCP_PREFIX) {
+        return split_owner_repo(rest);
+    }
+
+    // ssh://git@github.com/owner/repo[.git]
+    if let Some(rest) = url.strip_prefix(GITHUB_SSH_URL_PREFIX) {
+        return split_owner_repo(rest);
+    }
+
+    // https://github.com/... or http://github.com/...
+    for prefix in GITHUB_HTTPS_PREFIXES {
+        if let Some(rest) = url.strip_prefix(*prefix) {
+            return split_owner_repo(rest);
+        }
+    }
+
+    None
+}
+
+fn split_owner_repo(rest: &str) -> Option<RepoRef> {
+    // Strip any query/fragment first ("?...", "#...").
+    let rest = rest
+        .split_once(['?', '#'])
+        .map(|(p, _)| p)
+        .unwrap_or(rest);
+    // Trim trailing slash to tolerate `.../owner/repo/`.
+    let rest = rest.trim_end_matches('/');
+    let mut parts = rest.splitn(3, '/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    // Anything after the second segment is unexpected — only allow it if it's
+    // empty (e.g. trailing slash already stripped above).
+    if let Some(extra) = parts.next() {
+        if !extra.is_empty() {
+            return None;
+        }
+    }
+    if owner.is_empty() || repo.is_empty() {
+        return None;
+    }
+    let repo = repo.trim_end_matches(".git");
+    if repo.is_empty() {
+        return None;
+    }
+    Some(RepoRef {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+    })
+}
 
 /// A `git` command, reported to the daemon's blocking-call guard when it is
 /// built on an io or control lane (factory loop v2 §6.6, cas-6931).

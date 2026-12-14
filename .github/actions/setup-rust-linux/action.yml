@@ -68,9 +68,30 @@ runs:
     - name: Install dependencies
       uses: ./.github/actions/setup-linux-linker
 
+    # bootstrap-zig.sh checks the archive against its pinned SHA-256 on every
+    # use, so a cached copy only saves the origin download. Self-hosted slots
+    # keep the archive in the runner home; hosted jobs read the copy main saved.
+    - name: Restore Zig archive
+      id: zig-archive
+      if: runner.environment != 'self-hosted'
+      uses: actions/cache/restore@v5
+      with:
+        path: ~/.cache/cassy/zig
+        key: ci-zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap-zig.sh') }}
+
     - name: Install Zig
       shell: bash
       run: ./scripts/bootstrap-zig.sh
+
+    - name: Save Zig archive
+      if: >-
+        runner.environment != 'self-hosted'
+        && steps.zig-archive.outputs.cache-hit != 'true'
+        && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch'
+      uses: actions/cache/save@v5
+      with:
+        path: ~/.cache/cassy/zig
+        key: ci-zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap-zig.sh') }}
 
     - name: Setup sccache
       if: runner.environment != 'self-hosted' && env.RUSTC_WRAPPER != ''

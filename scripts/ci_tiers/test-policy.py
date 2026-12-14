@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -46,7 +47,7 @@ class PolicyTests(unittest.TestCase):
         heavy job holds the slot."""
         bin_dir = self.root / 'route-bin'; bin_dir.mkdir(exist_ok=True)
         gh = bin_dir / 'gh'
-        runs = '{"id":5,"event":"push","head_branch":"main"}' if busy else ''
+        runs = '{"id":5,"name":"CI","event":"push","head_branch":"main"}' if busy else ''
         gh.write_text('#!/usr/bin/env bash\ncase "$*" in\n'
                       '  *"/jobs?"*) echo \'{"jobs":[{"name":"Fast Validation — suite archive build (heavy slot)","status":"in_progress"}]}\' ;;\n'
                       '  *) echo \'{"workflow_runs":[' + runs + ']}\' ;;\n'
@@ -57,6 +58,111 @@ class PolicyTests(unittest.TestCase):
 
     def ci(self):
         return copy.deepcopy(policy.load(self.root / '.github/workflows/ci.yml'))
+
+    def test_soak_priority_is_available_to_every_nextest_profile(self):
+        config = tomllib.loads((policy.ROOT / '.config/nextest.toml').read_text())
+        soak, = [override for override in config['profile']['default']['overrides']
+                 if override.get('filter') == 'test(quiet_factory_soak_test::)']
+        self.assertGreater(soak['priority'], 0)
+        self.assertEqual(soak['success-output'], 'immediate')
+
+    def test_weekly_panic_bounds_compile_for_the_shipped_profile(self):
+        jobs = self.ci()['jobs']
+        self.assertNotIn('panic-isolation-release', jobs)
+        job = jobs['panic-isolation-release-fast']
+        self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertEqual(job['env']['CARGO_BUILD_JOBS'], '1')
+        self.assertEqual(job['env']['SCCACHE_IDLE_TIMEOUT'], '0')
+        self.assertEqual(job['timeout-minutes'], 120)
+        steps = job['steps']
+        swap, = [i for i, step in enumerate(steps) if step.get('name') == 'Add swap for the cas compile']
+        panic, = [i for i, step in enumerate(steps) if step.get('name', '').startswith('Panic-isolation tests')]
+        self.assertLess(swap, panic)
+        self.assertNotIn('if', steps[swap])
+        self.assertEqual([shlex.split(line) for line in steps[swap]['run'].splitlines()], [
+            ['sudo', 'fallocate', '-l', '16G', '/swapfile-cas'],
+            ['sudo', 'chmod', '600', '/swapfile-cas'],
+            ['sudo', 'mkswap', '/swapfile-cas'],
+            ['sudo', 'swapon', '--priority', '-2', '/swapfile-cas'],
+            ['free', '-m'],
+        ])
+        make_args = shlex.split(steps[panic]['run'])
+        self.assertEqual(make_args, ['make', '-C', 'cas-cli', 'test-release-panic-release-fast'])
+        self.assertNotIn('continue-on-error', job)
+        for event in ('schedule', 'workflow_dispatch', 'push'):
+            self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event,
+                                                    'github.ref': 'refs/heads/factory/probe',
+                                                    'inputs.full-set': False}), event != 'push')
+        dry_run = subprocess.run(['make', '-n', '-C', str(policy.ROOT / 'cas-cli'),
+                                  make_args[-1]], capture_output=True, text=True)
+        self.assertEqual(dry_run.returncode, 0, dry_run.stderr)
+        invocations = [shlex.split(line) for line in dry_run.stdout.splitlines() if 'nextest run' in line]
+        self.assertEqual([args[args.index('nextest'):] for args in invocations], [
+            ['nextest', 'run', '-p', 'cas', '--cargo-profile', 'release-fast', '--lib', 'panic_regression'],
+            ['nextest', 'run', '-p', 'cas', '--cargo-profile', 'release-fast', '--test',
+             'integration_cloud', 'search_utf8_regression_test::']])
+        release_prebuild = policy.load(self.root / '.github/workflows/release-prebuild.yml')
+        self.assertEqual(release_prebuild['env']['RELEASE_PROFILE'], 'release-fast')
+        profile = (policy.ROOT / 'Cargo.toml').read_text().split('[profile.release-fast]')[1].split('[')[0]
+        self.assertRegex(profile, r'(?m)^lto\s*=\s*"thin"$')
+        self.assertRegex(profile, r'(?m)^panic\s*=\s*"unwind"$')
+
+    def test_weekly_results_keep_failed_cancelled_and_missing_siblings_visible(self):
+        jobs = self.ci()['jobs']
+        job = jobs['weekly-lane-results']
+        self.assertTrue(job['continue-on-error'])
+        self.assertTrue(jobs['fast-validation-preflight']['continue-on-error'])
+        self.assertNotIn('weekly-lane-results', jobs['fast-validation']['needs'])
+        self.assertEqual(set(job['needs']), {'fast-validation-suite-build', 'fast-validation-suite-shards',
+                                           'fast-validation-journeys',
+                                           'panic-isolation-release-fast', 'fast-validation-preflight'})
+        for event, full_set, cancelled, expected in [('schedule', False, False, True),
+                ('workflow_dispatch', False, True, True), ('workflow_dispatch', True, False, False),
+                ('push', False, False, False)]:
+            self.assertEqual(self.gh_expr(job['if'], {'github.event_name': event, 'inputs.full-set': full_set,
+                                                    'github.ref': 'refs/heads/factory/probe',
+                                                    'cancelled()': cancelled}), expected)
+        names = [('Fast Validation — suite archive build', 'success', 'passed'),
+                 ('Fast Validation — suite shard 1/3', 'success', 'passed'),
+                 ('Fast Validation — suite shard 2/3', 'failure', 'failed'),
+                 ('Fast Validation — suite shard 3/3', 'cancelled', 'cancelled'),
+                 ('Fast Validation — Commander journeys 1/2', 'timed_out', 'timed out'),
+                 ('Panic Isolation — release-fast profile (named subset, not the suite)', 'skipped', 'incomplete (skipped)'),
+                 ('Fast Validation — preflight (no test suite)', 'success', 'failed (advisory step)')]
+        rows = [{'name': name, 'status': 'completed', 'conclusion': conclusion,
+                 'html_url': f'https://example.test/jobs/{i}',
+                 'steps': [{'conclusion': 'failure'}] if 'preflight' in name else []}
+                for i, (name, conclusion, _) in enumerate(names)]
+        # Real gh --paginate --slurp shape, split across pages; no journey sibling 2.
+        payload = self.root / 'jobs.json'
+        payload.write_text(json.dumps([{'jobs': rows[:3]}, {'jobs': rows[3:]}]))
+        bin_dir = self.root / 'bin'; bin_dir.mkdir()
+        gh = bin_dir / 'gh'
+        gh.write_text('#!/bin/bash\nprintf "%s" "$*" > "$CALLS"\n'
+                      '[[ "${API_FAIL:-}" != true ]] || exit 1\ncat "$PAYLOAD"\n')
+        gh.chmod(0o755)
+        summary = self.root / 'summary'
+        env = {'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'PAYLOAD': str(payload),
+               'CALLS': str(self.root / 'calls'), 'GITHUB_STEP_SUMMARY': str(summary),
+               'GITHUB_REPOSITORY': 'Richards-LLC/cassy', 'GITHUB_RUN_ID': '77',
+               'GITHUB_RUN_ATTEMPT': '2', 'RUST_SHARDS': '[1,2,3]'}
+        body = job['steps'][0]['run']
+        result = self.run_body(body, env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = summary.read_text()
+        for i, (_, _, expected) in enumerate(names):
+            self.assertIn(f'[{expected}](https://example.test/jobs/{i})', text)
+        self.assertIn('2 incomplete (missing)', text)
+        self.assertIn('Non-gating', text)
+        self.assertIn('| Panic isolation (release-fast) | Scheduled or manual, named subset |', text)
+        self.assertNotIn('| Panic isolation (release) |', text)
+        self.assertIn('--paginate --slurp repos/Richards-LLC/cassy/actions/runs/77/attempts/2/jobs?per_page=100',
+                      (self.root / 'calls').read_text())
+        # An API outage must produce an explicit incomplete report, never green coverage.
+        summary.unlink()
+        self.assertEqual(self.run_body(body, {**env, 'API_FAIL': 'true'}).returncode, 0)
+        self.assertIn('incomplete', summary.read_text())
+        self.assertNotIn('passed', summary.read_text())
 
     def test_compiler_cache_writes_seed_main_without_branch_quota_churn(self):
         writers = []
@@ -624,7 +730,7 @@ shutil.copyfile(os.environ['PRODUCER_CLI'], out/'cas')
     def gh_value(expression, context):
         """Evaluate a GitHub expression over a flat context mapping."""
         import re
-        if isinstance(expression, bool):
+        if isinstance(expression, (bool, int)):
             return expression
         body = expression.strip()
         if body in ('true', 'false'):
@@ -1092,7 +1198,8 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
                 self.assertFalse((fixture / 'github-env').exists())
 
     def test_real_required_rollup_rejects_every_failed_or_cancelled_dependency(self):
-        job = self.ci()['jobs']['fast-validation']
+        jobs = self.ci()['jobs']
+        job = jobs['fast-validation']
         pr = next(s for s in job['steps'] if 'SCOPED' in s.get('env', {}))
         self.assertIn('scoped-validation-fast', job['needs'])
         for state in ['success', 'skipped', 'failure', 'cancelled', '']:
@@ -1105,7 +1212,28 @@ shutil.copyfile(os.environ['FIXTURE_INSTALLER'],sys.argv[sys.argv.index('-o')+1]
         step = next(s for s in job['steps'] if 'SELECTED_SUITE_EVENT' in s.get('env', {}))
         results = {key: match[1] for key, value in step['env'].items()
                    if (match := re.fullmatch(r'\$\{\{ needs\.([\w-]+)\.result \}\}', value))}
-        self.assertEqual(set(results.values()) | {'ci-diff', 'scoped-validation-fast'}, set(job['needs']))
+        self.assertEqual(set(results.values()) | {'ci-diff', 'docs-lint', 'scoped-validation-fast'}, set(job['needs']))
+        # Docs Lint has its own check because the native lanes only gate non-docs changes.
+        reject = next(s for s in job['steps'] if s.get('name') == 'Reject failed docs-only dependencies')
+        for event, ref, classification, lint_runs, gate_runs in [
+                ('pull_request', 'refs/pull/1/merge', 'docs-only', True, True),
+                ('merge_group', 'refs/heads/gh-readonly-queue/main/pr-1', 'docs-only', True, True),
+                ('push', 'refs/heads/factory/w', 'docs-only', True, False),
+                ('workflow_dispatch', 'refs/heads/main', 'docs-only', False, False),
+                ('pull_request', 'refs/pull/1/merge', 'rust-touched', False, True),
+                ('pull_request', 'refs/pull/2/merge', '', False, True)]:  # Release PR with classifier skipped.
+            context = {'github.event_name': event, 'github.ref': ref, 'github.base_ref': 'main',
+                       'github.event.repository.default_branch': 'main',
+                       'needs.ci-diff.outputs.class': classification,
+                       'needs.ci-diff.result': 'success' if classification else 'skipped'}
+            with self.subTest(event=event, classification=classification):
+                self.assertEqual(self.gh_expr(jobs['docs-lint']['if'], context), lint_runs)
+                self.assertEqual(self.gh_expr(job['if'], context), gate_runs)
+                for result in ('success', 'failure', 'cancelled', 'skipped') if lint_runs else ('skipped',):
+                    with self.subTest(lint_result=result):
+                        rejects = self.gh_expr(reject['if'], {**context, 'needs.docs-lint.result': result})
+                        exit_code = self.run_body(reject['run'], {}).returncode if rejects else 0
+                        self.assertEqual(exit_code, int(lint_runs and result != 'success'))
         healthy = {**dict.fromkeys(results, 'success'), 'SUITE_SHARDS': '[1, 2, 3]', 'FULL_SUITE_EVENT': 'false',
                    'SELECTED_SUITE_EVENT': 'true'}
         self.assertEqual(self.run_body(step['run'], healthy).returncode, 0)
@@ -1581,8 +1709,18 @@ done
         missing = [name for name in sorted(selected) if 'timeout-minutes' not in jobs[name]]
         missing += [name for name, job in caller.items() if 'uses' not in job and 'timeout-minutes' not in job]
         self.assertEqual(missing, [])
+        # cas-3daae: the hosted takeover of run 48868759225 (job 150279693656)
+        # took 1313 s after its adopt step. Every pickup grace the route can
+        # grant, plus one adopt poll, leaves the job at least that long.
+        script = (self.root / 'scripts/heavy-suite-archive.sh').read_text()
+        default, poll, *graces = map(int, re.findall(r'^(?:pickup_seconds="\$\{HEAVY_PICKUP_SECONDS:-|poll_seconds="\$\{HEAVY_POLL_SECONDS:-|(?:yield|shard)_pickup_seconds=)(\d+)', script, re.M))
+        self.assertEqual(len(graces), 2)
         archive = jobs['fast-validation-suite-build']['timeout-minutes']
-        self.assertEqual(archive, 25)
+        self.assertEqual(self.gh_value(archive, {}), 25)
+        for grace in (default, *graces):
+            minutes = self.gh_value(archive, {'needs.ci-diff.outputs.heavy-pickup-seconds': str(grace)})
+            self.assertGreaterEqual(minutes * 60 - grace - poll, 1313, grace)
+            self.assertLessEqual(minutes, 30, 'the merge queue check window')
 
     def mac_route(self, values):
         # Fake gh: the dispatch prints a run id (or fails), the jobs query

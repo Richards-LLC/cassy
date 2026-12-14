@@ -164,7 +164,9 @@ jobs:
         # canonical main push routes there, a queue entry opts in, and either
         # goes hosted at once while another run holds the slot. cas-ceca: a
         # factory push routes there only while no run holds it, and a main
-        # push waits out a factory build, which yields to it.
+        # push waits out a factory build, which yields to it. cas-3daae: a
+        # main push or queue entry also waits up to four minutes for a slot
+        # that suite shards hold.
         run: |
           if [[ ( "$EVENT_NAME:$REF" == push:refs/heads/main || "$EVENT_NAME:$REF" == push:refs/heads/factory/* ) \
                 && "$REPOSITORY" == Richards-LLC/cassy ]] \
@@ -1094,7 +1096,9 @@ jobs:
     # builds hit the old 15 min limit. The heavy-slot route can spend up to
     # 10 min on its own slot build before takeover. The daemon requeues builds
     # stopped by GitHub's "exceeded the maximum execution time" annotation.
-    timeout-minutes: 25
+    # cas-3daae: a run that waits four minutes for a slot suite shards hold
+    # gets those four minutes on top, so the hosted takeover keeps its budget.
+    timeout-minutes: ${{ needs.ci-diff.outputs.heavy-pickup-seconds == '240' && 29 || 25 }}
     # Profile inputs must be visible when rust-cache computes its key, not
     # only at compile time. suite-archive-heavy repeats this mapping.
     env:
@@ -1149,8 +1153,9 @@ jobs:
 
       # cas-dab7 / cas-4d76 / cas-ceca: a main, factory or merge-queue run
       # routed to the heavy slot adopts its upload. A slot not picked up within 15 seconds
-      # (busy or offline), not done within 10 minutes, or ending without the
-      # archive is taken over here.
+      # (busy or offline; cas-3daae: four minutes while suite shards hold the
+      # slots), not done within 10 minutes, or ending without the archive is
+      # taken over here.
       - name: Adopt the heavy-slot archive
         id: heavy
         if: >-
@@ -1308,6 +1313,9 @@ jobs:
             echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
           fi
 
+      # cas-3daae: the shards use the slots only while no other main, factory
+      # or opted-in queue run is active; otherwise the slots stay free for
+      # archive builds.
       - name: Probe the heavy slots for the suite shards
         id: slots
         if: >-
@@ -1318,6 +1326,7 @@ jobs:
           || (github.event_name == 'merge_group' && vars.CI_RUNNER_ROUTE == 'local')) }}
         env:
           GH_TOKEN: ${{ github.token }}
+          SELF_HOSTED_ENABLED: ${{ vars.CI_RUNNER_ROUTE }}
           SHARDS: ${{ steps.suite-select.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
         run: ./scripts/heavy-suite-archive.sh slots
 
@@ -1718,6 +1727,7 @@ jobs:
       || startsWith(github.ref, 'refs/tags/'))))
     needs:
       - ci-diff
+      - docs-lint
       - scoped-validation-fast
       - fast-validation-light
       - fast-validation-journeys
@@ -1801,8 +1811,7 @@ jobs:
           path: target/queue-flake-receipts/publication.json
           if-no-files-found: ignore
 
-      # cas-614f: a pull request runs no other lane, so a red journeys lane is
-      # the only thing that can fail its Fast Validation.
+      # cas-614f: a selected journeys lane gates a pull request.
       - name: Require the Commander journeys on a pull request
         if: always() && github.event_name == 'pull_request'
         env:
@@ -1842,7 +1851,7 @@ jobs:
           CI_DIFF: ${{ needs.ci-diff.result }}
         run: |
           test "$CI_DIFF" = success
-          echo "Not a release PR: Fast Validation validates only the Commander journeys here; main's run validates the merged tree."
+          echo "Fast Validation checks the selected lanes. Main's run validates the merged tree."
 
       # cas-3169: a release PR changes only release files, so its code is the
       # main commit it was cut from. It passes only when that commit's own main
@@ -1868,7 +1877,11 @@ jobs:
       - name: Reject failed docs-only dependencies
         if: >-
           needs.ci-diff.outputs.class == 'docs-only'
-          && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+          && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+          || (needs.docs-lint.result != 'success'
+          && (github.event_name == 'pull_request'
+          || github.event_name == 'merge_group'
+          || github.event_name == 'push')))
         run: exit 1
 
       - name: Require durable test repair publication
@@ -2162,58 +2175,9 @@ jobs:
             echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
           fi
 
-  # EPIC cas-c351 / cas-9e02: run the A2/A3/B3 panic-isolation tests under the
-  # release profiles to catch any future profile change that silently
-  # re-introduces panic=abort, or any release-mode codegen that breaks the
-  # tokio::spawn panic catcher.
-  #
-  # `--release` and `--profile release-fast` are two independent full LTO
-  # builds. They ran back-to-back inside one job (~30m in series); as two jobs
-  # they run concurrently and each keeps its own warm cargo cache. Between them
-  # they execute exactly the four invocations `make test-release-panic` always
-  # ran, and that Makefile target still runs both for local use.
-  #
-  # These execute a NAMED SUBSET (panic_regression + search_utf8_regression_test),
-  # not the suite. Green here is not suite coverage.
-  panic-isolation-release:
-    name: Panic Isolation — release profile (named subset, not the suite)
-    if: >-
-      !startsWith(github.ref, 'refs/heads/precheck/') && !inputs.full-set && (
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-      )
-    concurrency:
-      group: heavy-tier-panic-isolation-release-${{ github.event_name }}-${{ github.ref }}
-      cancel-in-progress: true
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          submodules: recursive
-
-      - uses: ./.github/actions/setup-rust-linux
-        with:
-          cache-key: panic-isolation-release
-
-      - name: Install nextest
-        uses: taiki-e/install-action@nextest
-
-      - name: Panic-isolation tests (--release)
-        env:
-          ZIG: ${{ github.workspace }}/.context/zig/zig
-        run: make -C cas-cli test-release-panic-release
-
-      - name: Report sccache stats
-        if: always()
-        run: |
-          # Version skew (cas-3e14): the workflow can come from a newer main
-          # while the checkout is an older head that predates this script.
-          # Observability must never fail a lane that compiled and tested fine.
-          if [[ -x ./scripts/ci-sccache-summary.sh ]]; then
-            ./scripts/ci-sccache-summary.sh "Panic Isolation — release profile"
-          else
-            echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
-          fi
-
+  # Weekly CI exercises the panic-isolation subset under release-fast, the
+  # profile used to build shipped binaries in release-prebuild.yml. The local
+  # `make test-release-panic` target still runs both profiles.
   panic-isolation-release-fast:
     name: Panic Isolation — release-fast profile (named subset, not the suite)
     if: >-
@@ -2224,6 +2188,11 @@ jobs:
       group: heavy-tier-panic-isolation-release-fast-${{ github.event_name }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: "1"
+      # Keep sccache alive during long compiles, as in release-prebuild.yml.
+      SCCACHE_IDLE_TIMEOUT: "0"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -2235,6 +2204,14 @@ jobs:
 
       - name: Install nextest
         uses: taiki-e/install-action@nextest
+
+      - name: Add swap for the cas compile
+        run: |
+          sudo fallocate -l 16G /swapfile-cas
+          sudo chmod 600 /swapfile-cas
+          sudo mkswap /swapfile-cas
+          sudo swapon --priority -2 /swapfile-cas
+          free -m
 
       - name: Panic-isolation tests (--profile release-fast)
         env:
@@ -2252,6 +2229,58 @@ jobs:
           else
             echo "::notice title=sccache stats::scripts/ci-sccache-summary.sh is absent at this checkout; skipping cache reporting."
           fi
+
+  weekly-lane-results:
+    name: Weekly validation results
+    if: >-
+      always() && !startsWith(github.ref, 'refs/heads/precheck/') && !inputs.full-set
+      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs:
+      - fast-validation-suite-build
+      - fast-validation-suite-shards
+      - fast-validation-journeys
+      - panic-isolation-release-fast
+      - fast-validation-preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: read
+    steps:
+      - name: Summarize validation lanes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUST_SHARDS: ${{ needs.fast-validation-suite-build.outputs.shards || '[1, 2, 3, 4, 5, 6]' }}
+        run: |
+          # Job conclusions keep matrix siblings and advisory preflight visible.
+          # Bind the read to this attempt so a prior pass cannot fill a missing job.
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          if ! rows="$(gh api --paginate --slurp "$endpoint" | jq -er --argjson shards "$RUST_SHARDS" '
+            [.[].jobs[]] | INDEX(.name) as $jobs
+            | def outcome($name):
+                $jobs[$name] as $job
+                | (if $job.status != "completed" then "incomplete (\($job.status // "missing"))"
+                   elif $job.conclusion == "success" and any($job.steps[]?; .conclusion == "failure") then "failed (advisory step)"
+                   elif $job.conclusion == "success" then "passed"
+                   elif $job.conclusion == "failure" then "failed"
+                   elif $job.conclusion == "cancelled" then "cancelled"
+                   elif $job.conclusion == "timed_out" then "timed out"
+                   else "incomplete (\($job.conclusion // "unknown"))" end) as $status
+                | if $job.html_url then "[\($status)](\($job.html_url))" else $status end;
+              ($shards | length) as $total
+            | "| Rust archive | Weekly suite evidence | \(outcome("Fast Validation — suite archive build")) |",
+              "| Rust suite shards | Weekly suite evidence | \(if $total == 0 then "incomplete (no shards scheduled)" else
+                  [$shards[] | "\(.) \(outcome("Fast Validation — suite shard \(.)/\($total)"))"] | join(", ") end) |",
+              "| Commander journeys | Fast Validation when selected | 1 \(outcome("Fast Validation — Commander journeys 1/2")), 2 \(outcome("Fast Validation — Commander journeys 2/2")) |",
+              "| Panic isolation (release-fast) | Scheduled or manual, named subset | \(outcome("Panic Isolation — release-fast profile (named subset, not the suite)")) |",
+              "| Advisory preflight | Non-gating, no test suite | \(outcome("Fast Validation — preflight (no test suite)")) |"
+          ')"; then
+            echo '## Weekly validation' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Lane results incomplete. GitHub job results were unavailable for this attempt.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          printf '%s\n' '## Weekly validation' '' '| Lane | Policy | Outcome |' '| --- | --- | --- |' "$rows" >> "$GITHUB_STEP_SUMMARY"
 
   # Build-time measurement only. This job executes no tests.
   #

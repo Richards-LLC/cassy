@@ -21,7 +21,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           CASSY_WATCHDOG_DRY_RUN: 'false'
-          # cas-dab7/cas-e722: above the archive job's 25-min timeout, whose
+          # cas-dab7/cas-e722: above the archive job's 25-min timeout (29 after
+          # a wait for a slot suite shards hold, cas-3daae), whose
           # exit the daemon requeues; this cancel catches a runner that vanished.
           CASSY_WATCHDOG_STALE_SECONDS: '2400'
         run: ./scripts/cancel-stale-merge-group-runs.sh

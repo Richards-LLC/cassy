@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the scorecard CLI with GNU time, BSD time, Cargo and rustc fixtures."""
+"""Exercise the scorecard CLI with GNU, BSD and CI archive timing fixtures."""
 
 import json
 import subprocess
@@ -30,10 +30,13 @@ class ScorecardTests(unittest.TestCase):
         return path
 
     def run_card(self, name, commit, seconds=10, gib=2, *, os="linux", arch="aarch64",
-                 runner="reference", profile="test", target="workspace-archive", population="cold", extra=()):
-        minutes, second = divmod(seconds, 60)
-        hours, minute = divmod(minutes, 60)
-        if os == "linux":
+                 runner="reference", profile="test", target="workspace-archive", population="cold", extra=(),
+                 archive=False):
+        if archive:
+            log = f"Wall seconds: {seconds:.6f}\nPeak RSS (GiB): {gib}\nExit status: 0\n"
+        elif os == "linux":
+            minutes, second = divmod(seconds, 60)
+            hours, minute = divmod(minutes, 60)
             clock = f"{int(hours)}:{int(minute):02}:{second:05.2f}" if hours else f"{int(minute)}:{second:05.2f}"
             log = (
                 '\tCommand being timed: "cargo nextest archive"\n'
@@ -86,7 +89,7 @@ class ScorecardTests(unittest.TestCase):
         deltas = [group["median_wall_delta_seconds"] for group in score["groups"] if group["baseline"]]
         self.assertEqual(deltas, [-1])
 
-    def test_three_runs_aggregate_and_keep_rustc_and_cargo_target_identities(self):
+    def test_ci_archive_runs_aggregate_and_keep_rustc_and_cargo_target_identities(self):
         sample = {"package": "cas", "target_kind": "lib", "crate_name": "cas", "test": True,
                   "wall_seconds": 182.41, "peak_rss_gib": 12.37, "cache_hit": False, "exit_status": 0}
         invocations = self.file("old.jsonl", json.dumps(sample) + "\n")
@@ -103,20 +106,22 @@ class ScorecardTests(unittest.TestCase):
                                                 ("test:integration_cli", "test", 8)]]
         html = self.file("cargo-timing.html", f"<script>\nconst UNIT_DATA = {json.dumps(units)};\n</script>")
         baseline = self.run_card("old", "base", extra=("--invocations", invocations, "--cargo-timings", html))
-        candidate = [self.run_card(f"new-{i}", "wave", seconds, gib,
+        candidate = [self.run_card(f"new-{i}", "wave", seconds, gib, archive=True,
                                    extra=("--invocations", new_invocations, "--cargo-timings", html))
-                     for i, (seconds, gib) in enumerate([(9, 2), (10, 3), (60, 7)])]
+                     for i, (seconds, gib) in enumerate([(9.25, 2.125), (10.5, 3.25), (60.75, 7.125)])]
         markdown = self.root / "score.md"
         score, _ = self.compare([baseline], candidate, "--max-rss-gib", 16, "--markdown-out", markdown)
         group, = score["groups"]
         measured = group["candidate"]
         self.assertEqual((measured["runs"], measured["median_wall_seconds"], measured["median_peak_rss_gib"],
-                          measured["max_peak_rss_gib"], group["largest_candidate_rss_gib"]), (3, 10, 3, 7, 10.37))
+                          measured["max_peak_rss_gib"], group["largest_candidate_rss_gib"]),
+                         (3, 10.5, 3.25, 7.125, 10.37))
         self.assertEqual(measured["outliers"], [{"run": 3, "source": str(self.root / "new-2.time"),
                                                  "metrics": ["wall_seconds", "peak_rss_gib"]}])
         rustc = {(row["target"]["test"], row["target"]["cache_hit"]): row
                  for row in group["targets"] if row["target"]["source"] == "rustc"}
         self.assertAlmostEqual(rustc[(True, False)]["max_rss_delta_gib"], -2.0)
+        self.assertEqual(rustc[(True, False)]["candidate"]["median_wall_seconds"], 182.41)
         self.assertIsNone(rustc[(True, True)]["candidate"]["max_peak_rss_gib"])
         self.assertIsNone(rustc[(True, None)]["candidate"]["max_peak_rss_gib"])
         self.assertEqual(rustc[(False, False)]["candidate"]["max_peak_rss_gib"], 1.0)
@@ -129,6 +134,22 @@ class ScorecardTests(unittest.TestCase):
         self.assertIn("cas/cas (lib --test, cache hit)", rendered)
         score, _ = self.compare([baseline], candidate, "--max-rss-gib", 10, "--fail-on-regression", status=1)
         self.assertTrue(score["groups"][0]["rss_limit_exceeded"])
+
+    def test_ci_archive_log_rejects_invalid_status_and_measurements(self):
+        valid = "Wall seconds: 9.250000\nPeak RSS (GiB): 2.125\nExit status: 0\n"
+        for field, value, invalid_values in (
+            ("Exit status", "0", ("1", "-9", "unknown", None)),
+            ("Peak RSS (GiB)", "2.125", ("unavailable", "NaN", "-1", None)),
+            ("Wall seconds", "9.250000", ("unknown", "inf", "-1", None)),
+        ):
+            for invalid in invalid_values:
+                with self.subTest(field=field, invalid=invalid):
+                    replacement = "" if invalid is None else f"{field}: {invalid}\n"
+                    log = self.file("run1.time", valid.replace(f"{field}: {value}\n", replacement))
+                    result = self.cli("parse", log, "--commit", "wave", "--os", "linux", "--arch", "x86_64",
+                                      "--profile", "test", "--target", "workspace-archive", "--population", "cold",
+                                      status=2)
+                    self.assertIn(field.lower(), result.stderr.lower())
 
     def test_regression_thresholds_and_whole_job_headroom(self):
         base, warm = [self.run_card(f"base-{population}", "base", population=population)

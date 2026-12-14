@@ -588,7 +588,7 @@ test("HUB-J10 an agent theme's own CSS moves the backdrop inside the rails (cas-
     const card = page.getByRole("log").locator(".obj.t-a .obj-body");
     await expect(card).toBeVisible();
     await expect.poll(() => drifting(page), { message: "the theme's backdrop animates" }).toBe(1);
-    expect(await card.evaluate((element) => getComputedStyle(element).backgroundColor), "the open needs-you card keeps its amber fill").toBe("rgb(244, 183, 64)");
+    await expect(card, "the open needs-you card keeps its amber fill").toHaveCSS("background-color", "rgb(244, 183, 64)");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect.poll(() => drifting(page), { message: "reduced motion holds the backdrop" }).toBe(0);
     await page.emulateMedia({ reducedMotion: "no-preference" });

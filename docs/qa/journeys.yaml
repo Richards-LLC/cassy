@@ -3728,6 +3728,43 @@ bug_families:
     title: A published delivery releases its target before closing while retries of that delivery stay serialized
     tasks: [cas-4abb]
     journeys: [FACTORY-MERGE]
+  commander-autosaved-theme-identity:
+    title: Autosaved Commander themes keep their identity across rename and lose saved status after deletion
+    tasks: [cas-fb6a]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  commander-inline-report-theme-navigation:
+    title: Both ticketed inline reports finish navigating when the phone journey switches to dark mode
+    tasks: [cas-d673]
+    invariants: [HUB-J4-VISUAL-SANDBOX]
+    journeys: [HUB-J4]
+  commander-open-theme-library-deletion:
+    title: Open Commander Appearance removes a theme deleted on another device
+    tasks: [cas-e8a9, cas-3526]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  commander-pairing-after-conversation-click:
+    title: Commands offers pairing after a compact conversation click before the thread paints
+    tasks: [cas-d243]
+    invariants: [HUB-J29-GOAL]
+    journeys: [HUB-J29]
+  commander-partial-theme-deletion:
+    title: Commander shows the warning when theme deletion leaves local history unchanged
+    tasks: [cas-3526]
+    invariants: [HUB-J10-GOAL]
+    journeys: [HUB-J10]
+  epic-identical-tree-squash:
+    title: Epic close and status recognize a published squash of the full reviewed epic tree
+    tasks: [cas-6fd8]
+    journeys: [FACTORY-CLOSE]
+  removed-epic-worktree-target:
+    title: Removing a temporary epic worktree leaves its recorded delivery branch available to task start, epic status, QA and close
+    tasks: [cas-dc5da]
+    journeys: [FACTORY-SPAWN, FACTORY-CLOSE, FACTORY-QA-RECEIPT]
+  scorecard-supervisor-notice-replay:
+    title: Scorecard replay recovers a retained notice delivered to a replacement supervisor in the same factory session
+    tasks: [cas-0be6]
+    journeys: [FACTORY-SUPERVISE]
 ignore:
 - hub-web/dist/**
 - hub-web/src/**/*.test.ts

@@ -157,3 +157,55 @@ impl MemoryRecall {
         Ok(entries)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_fixtures {
+    use super::*;
+    use cas_store::{MemoryPageRecord, MemoryRevision, MemorySyncScope, MemorySyncState};
+
+    pub(crate) fn authorize_team_memory(
+        root: &Path,
+        store: &SqliteStore,
+        entry: &Entry,
+    ) -> (MemorySyncScope, MemorySyncState) {
+        let conn = rusqlite::Connection::open(root.join("cas.db")).unwrap();
+        for sql in [
+            cas_store::MEMORY_REVISION_SCHEMA,
+            cas_store::MEMORY_SYNC_SCHEMA,
+            cas_store::MEMORY_RECALL_SCHEMA,
+        ].into_iter().flatten() {
+            conn.execute_batch(sql).unwrap();
+        }
+        let team = entry.team_id.as_deref().unwrap();
+        let mut cloud = CloudConfig {
+            endpoint: "http://127.0.0.1:0".into(),
+            token: Some("fixture-access".into()),
+            ..Default::default()
+        };
+        cloud.set_team(team, team);
+        cloud.save_to_cas_dir(root).unwrap();
+        let scope = MemorySyncScope {
+            viewer_id: "viewer".into(),
+            auth_fingerprint: cloud.memory_auth_fingerprint().unwrap(),
+            endpoint_fingerprint: "fixture-endpoint".into(),
+            project_canonical_id: crate::cloud::resolve_canonical_id(root).unwrap(),
+            team_id: entry.team_id.clone(),
+        };
+        let state = store.record_memory_scope_access(&scope, None, true).unwrap();
+        let now = Utc::now();
+        let revision = MemoryRevision {
+            revision: "1".into(),
+            supersedes_revision: None,
+            author_id: "teammate".into(),
+            recorded_at: now,
+            valid_from: now,
+            valid_until: None,
+            change_reason: None,
+            source_ids: Vec::new(),
+            data: serde_json::from_value(serde_json::to_value(entry).unwrap()).unwrap(),
+        };
+        let record = MemoryPageRecord::Snapshot { id: entry.id.clone(), revision };
+        let state = store.apply_memory_sync_page(&scope, &state, &[record], "fixture").unwrap();
+        (scope, state)
+    }
+}

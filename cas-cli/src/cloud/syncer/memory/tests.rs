@@ -764,6 +764,18 @@ async fn cas_5206_mcp_account_denial_revokes_cached_memory() {
 
     let _env = TestEnvGuard::temp_home();
     let server = MockServer::start().await;
+    let auth = format!("Bearer {TOKEN}");
+    let account_failures = [503, 401];
+    for status in account_failures {
+        Mock::given(method("GET"))
+            .and(path("/api/me"))
+            .and(header("Authorization", auth.as_str()))
+            .respond_with(ResponseTemplate::new(status))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
     Mock::given(method("GET"))
         .and(path("/api/me"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"user_id": VIEWER})))
@@ -834,21 +846,15 @@ async fn cas_5206_mcp_account_denial_revokes_cached_memory() {
     let visible = denied.memory(req("list")).await.unwrap();
     assert!(visible.content[0].as_text().unwrap().text.contains("blue"));
 
-    for status in [503, 401] {
-        let account_failure = Mock::given(method("GET"))
-            .and(path("/api/me"))
-            .and(header("Authorization", format!("Bearer {TOKEN}").as_str()))
-            .respond_with(ResponseTemplate::new(status))
-            .with_priority(1)
-            .expect(1)
-            .mount_as_scoped(&server)
-            .await;
+    for status in account_failures {
         let before = server.received_requests().await.unwrap().len();
-        assert!(denied.memory(req("history")).await.is_err());
+        denied
+            .memory(req("history"))
+            .await
+            .expect_err("account check must fail");
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), before + 1);
         assert_eq!(requests[before].url.path(), "/api/me");
-        drop(account_failure);
         if status == 503 {
             assert!(denied.memory(req("get")).await.is_ok());
             assert_eq!(client.cursor().as_deref(), Some("c2"));
@@ -858,11 +864,27 @@ async fn cas_5206_mcp_account_denial_revokes_cached_memory() {
 
     drop(denied);
     let reopened = service(&client);
-    assert!(reopened.memory(req("get")).await.is_err());
+    let get_error = reopened
+        .memory(req("get"))
+        .await
+        .expect_err("revoked revision is visible");
+    assert_eq!(get_error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     let listed = reopened.memory(req("list")).await.unwrap();
     let recall = listed.content[0].as_text().unwrap().text.as_str();
     assert!(!recall.contains("green") && !recall.contains("blue"));
-    assert!(client.cursor().is_none());
+    let cache: (bool, Option<String>, i64, i64) =
+        rusqlite::Connection::open(client.root.join("cas.db"))
+            .unwrap()
+            .query_row(
+                "SELECT authorized, cursor, (SELECT count(*) FROM memory_revisions),
+                    (SELECT count(*) FROM memory_sync_drafts)
+             FROM memory_sync_scopes
+             WHERE owner_id = '' AND project_canonical_id = ?1 AND team_id = ?2",
+                [PROJECT, TEAM],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+    assert_eq!(cache, (false, None, 0, 0));
 
     transcript.negotiate();
     transcript.page(None, "empty", vec![], false);
@@ -871,7 +893,6 @@ async fn cas_5206_mcp_account_denial_revokes_cached_memory() {
         reopened_history.structured_content.unwrap()["revisions"],
         json!([])
     );
-    assert!(client.memory().drafts().unwrap().is_empty());
 
     transcript.negotiate();
     transcript.page(Some("c2"), "c2", vec![], false);

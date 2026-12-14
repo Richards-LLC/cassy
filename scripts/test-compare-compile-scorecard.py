@@ -138,7 +138,7 @@ class ScorecardTests(unittest.TestCase):
     def test_ci_archive_log_rejects_invalid_status_and_measurements(self):
         valid = "Wall seconds: 9.250000\nPeak RSS (GiB): 2.125\nExit status: 0\n"
         for field, value, invalid_values in (
-            ("Exit status", "0", ("1", "-9", "unknown", None)),
+            ("Exit status", "0", ("+1", "-9", "unknown", None)),
             ("Peak RSS (GiB)", "2.125", ("unavailable", "NaN", "-1", None)),
             ("Wall seconds", "9.250000", ("unknown", "inf", "-1", None)),
         ):
@@ -150,6 +150,12 @@ class ScorecardTests(unittest.TestCase):
                                       "--profile", "test", "--target", "workspace-archive", "--population", "cold",
                                       status=2)
                     self.assertIn(field.lower(), result.stderr.lower())
+
+    def test_ci_archive_log_with_success_fields_and_signal_is_rejected(self):
+        log = self.file("run1.time", "Command terminated by signal 9\n"
+                        "Wall seconds: 9.25\nPeak RSS (GiB): 2.125\nExit status: 0\n")
+        self.cli("parse", log, "--commit", "wave", "--os", "linux", "--arch", "x86_64",
+                 "--profile", "test", "--target", "workspace-archive", "--population", "cold", status=2)
 
     def test_regression_thresholds_and_whole_job_headroom(self):
         base, warm = [self.run_card(f"base-{population}", "base", population=population)

@@ -88,17 +88,6 @@ echo "Platform: $OS-$ARCH"
 echo "Install directory: $INSTALL_DIR"
 echo ""
 
-# Check if already installed
-if [ -x "$INSTALL_DIR/zig" ]; then
-    INSTALLED_VERSION=$("$INSTALL_DIR/zig" version 2>/dev/null || echo "unknown")
-    if [ "$INSTALLED_VERSION" = "$ZIG_VERSION" ]; then
-        echo "Zig $ZIG_VERSION already installed at $INSTALL_DIR/zig"
-        exit 0
-    else
-        echo "Upgrading from $INSTALLED_VERSION to $ZIG_VERSION"
-    fi
-fi
-
 # Create install directory
 mkdir -p "$INSTALL_DIR"
 

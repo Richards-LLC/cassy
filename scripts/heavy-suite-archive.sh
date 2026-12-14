@@ -107,7 +107,7 @@ case "$mode" in
         if ! holders="$(slot_holders)"; then
             busy='active runs unreadable'
         elif "$factory"; then
-            busy="$(grep -m 1 -E '^(main|factory) ' <<<"$holders" || true)"
+            busy="$(grep -m 1 -E '^(main|factory|shard) ' <<<"$holders" || true)"
         else
             busy="$(grep -m 1 '^main ' <<<"$holders" || true)"
         fi

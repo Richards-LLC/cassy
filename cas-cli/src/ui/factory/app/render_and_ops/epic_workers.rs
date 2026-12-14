@@ -88,16 +88,6 @@ fn bool_prop(value: bool) -> &'static str {
     if value { "true" } else { "false" }
 }
 
-#[cfg(test)]
-#[path = "epic_spawn_readiness_tests.rs"]
-mod spawn_readiness_tests;
-
-#[cfg(test)]
-mod spawn_base_tests;
-
-#[cfg(test)]
-mod tests;
-
 impl FactoryApp {
     /// Get the current epic state
     pub fn epic_state(&self) -> &EpicState {
@@ -169,3 +159,13 @@ impl FactoryApp {
         self.clear_persisted_current_epic_id();
     }
 }
+
+#[cfg(test)]
+#[path = "epic_spawn_readiness_tests.rs"]
+mod spawn_readiness_tests;
+
+#[cfg(test)]
+mod spawn_base_tests;
+
+#[cfg(test)]
+mod tests;

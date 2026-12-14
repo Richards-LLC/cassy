@@ -516,22 +516,6 @@ fn file_mtime(path: &std::path::Path) -> Option<SystemTime> {
 
 pub(crate) use crate::mcp::tools::epic_branch_name;
 
-#[cfg(test)]
-mod tests;
-
-/// Spawn-path isolation tests for EPIC cas-073f / task cas-5232.
-///
-/// These tests follow the test-first mandate from the task execution_note.
-/// Two tests were written first (before the implementation):
-///   - `reuse_branch_rejects_stale_non_worktree_directory`
-///   - `post_spawn_assertion_fails_for_main_checkout`
-/// Both failed until the corresponding implementation was added.
-#[cfg(test)]
-mod pane_geometry_tests;
-
-#[cfg(test)]
-mod spawn_isolation_tests;
-
 impl FactoryApp {
     /// Set the watchdog badge; true when it changed and the frame is dirty.
     pub(crate) fn set_loop_health(&mut self, badge: Option<String>) -> bool {
@@ -1224,5 +1208,389 @@ impl FactoryApp {
             self.terminal_rows
         );
         self.handle_resize(cols, rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use crate::test_env_guard::TestEnvGuard;
+    use cas_factory::{EpicState, FileChangeInfo, GitFileStatus, SourceChangesInfo, TaskSummary};
+    use cas_types::{Entry, Priority, Task, TaskStatus, TaskType};
+
+    use super::{
+        DirectorData, DirectorEvent, merge_director_data_preserving_git, non_closed_task_ids,
+        queue_codex_worker_intro_prompt, queue_supervisor_intro_prompt,
+        stamp_trusted_factory_supervisor,
+    };
+
+    #[test]
+    fn trusted_factory_spawn_stamps_existing_standard_session_as_supervisor() {
+        use crate::store::open_agent_store;
+        use crate::types::{Agent, AgentRole};
+
+        let temp = tempfile::tempdir().unwrap();
+        let cas_root = crate::store::init_cas_dir(temp.path()).unwrap();
+        let store = open_agent_store(&cas_root).unwrap();
+        let standard = Agent::new("spawned-session".to_string(), "wise-viper-85".to_string());
+        store.register(&standard).unwrap();
+
+        stamp_trusted_factory_supervisor(
+            store.as_ref(),
+            "spawned-session",
+            "wise-viper-85",
+            "factory-live",
+        )
+        .unwrap();
+
+        let stamped = store.get("spawned-session").unwrap();
+        assert_eq!(stamped.role, AgentRole::Supervisor);
+        assert_eq!(stamped.factory_session.as_deref(), Some("factory-live"));
+
+        // MCP eager auto-registration later uses register() for the same id;
+        // the store must retain the trusted role instead of reverting it to
+        // AgentRole::Standard.
+        let reregistered = Agent::new("spawned-session".to_string(), "wise-viper-85".to_string());
+        store.register(&reregistered).unwrap();
+        assert_eq!(
+            store.get("spawned-session").unwrap().role,
+            AgentRole::Supervisor
+        );
+    }
+
+    /// cas-0263: the Claude launch surface is the queued intro prompt (Claude has
+    /// no --rules/developer_instructions flag). This drives the ACTUAL enqueue
+    /// path and proves the queued prompt carries the full canonical role
+    /// contract — the Claude supervisor previously got nothing here, the worker
+    /// only a skill pointer.
+    #[test]
+    fn test_claude_intro_prompts_carry_full_role_contract() {
+        use crate::store::detect::open_prompt_queue_store;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let cas_dir = tmp.path();
+
+        queue_supervisor_intro_prompt(
+            cas_dir,
+            "sup",
+            cas_mux::SupervisorCli::Claude,
+            &["worker-a".to_string()],
+            None,
+            None,
+        );
+        queue_codex_worker_intro_prompt(cas_dir, "worker-a", cas_mux::SupervisorCli::Claude);
+
+        let queue = open_prompt_queue_store(cas_dir).unwrap();
+
+        let sup = queue.peek_for_targets(&["sup"], None, 10).unwrap();
+        assert_eq!(
+            sup.len(),
+            1,
+            "Claude supervisor must receive a launch intro"
+        );
+        assert!(sup[0].prompt.starts_with(&cas_mux::claude_supervisor_contract("worker-a")));
+
+        let wrk = queue.peek_for_targets(&["worker-a"], None, 10).unwrap();
+        assert_eq!(wrk.len(), 1, "Claude worker must receive a launch intro");
+        assert_eq!(wrk[0].prompt, cas_mux::claude_worker_contract("worker-a"));
+    }
+
+    #[test]
+    fn supervisor_intro_is_idempotent_for_a_factory_session() {
+        use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_dir = init_cas_dir(project.path()).unwrap();
+        for _ in 0..2 {
+            queue_supervisor_intro_prompt(
+                &cas_dir,
+                "sup",
+                cas_mux::SupervisorCli::Codex,
+                &[],
+                Some("session-9568"),
+                Some("factory-9568"),
+            );
+        }
+
+        let queue = open_prompt_queue_store(&cas_dir).unwrap();
+        let rows = queue
+            .peek_for_targets(&["sup"], Some("factory-9568"), 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1, "same startup session must enqueue once");
+    }
+
+    /// cas-2085 / GH #290: Claude 2.1.231 did not dispatch SessionStart for a
+    /// live factory supervisor even though its custom config dir and per-team
+    /// `--settings` file both contained the hook. The guaranteed launch-time
+    /// intro prompt must therefore carry the context bundle as a fallback.
+    #[test]
+    fn claude_custom_config_supervisor_intro_carries_context_fallback() {
+        use crate::store::{detect::open_prompt_queue_store, init_cas_dir, open_store};
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_dir = init_cas_dir(project.path()).unwrap();
+        let custom_config = project.path().join(".claude-support@example.test");
+        let _guard = TestEnvGuard::with_vars(&[(
+            "CLAUDE_CONFIG_DIR",
+            custom_config.to_str().expect("UTF-8 config dir"),
+        )]);
+
+        let ranked_memory = "custom profile ambient memory sentinel";
+        open_store(&cas_dir)
+            .unwrap()
+            .add(&Entry::new(
+                "ambient-launch-shape".to_string(),
+                ranked_memory.to_string(),
+            ))
+            .unwrap();
+
+        queue_supervisor_intro_prompt(
+            &cas_dir,
+            "sup",
+            cas_mux::SupervisorCli::Claude,
+            &[],
+            Some("custom-config-factory"),
+            Some("custom-config-factory"),
+        );
+        queue_supervisor_intro_prompt(
+            &cas_dir,
+            "sup",
+            cas_mux::SupervisorCli::Claude,
+            &[],
+            Some("custom-config-factory"),
+            Some("custom-config-factory"),
+        );
+
+        let queue = open_prompt_queue_store(&cas_dir).unwrap();
+        let rows = queue
+            .peek_for_targets(&["sup"], Some("custom-config-factory"), 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].prompt.matches("<cas-session-start-fallback>").count(),
+            1,
+            "startup fallback must appear once in the deduplicated envelope"
+        );
+        // The fallback is the SessionStart bundle for a launch whose hook did
+        // not fire, so it carries what SessionStart carries. Since cas-71b2
+        // that is the pull pointer, not a preloaded ranked memory list: the
+        // list was measured unopened, and `search action=context` returns it.
+        let prompt = &rows[0].prompt;
+        assert!(
+            cas_core::hooks::context::MEMORY_PULL_POINTER
+                .lines()
+                .next()
+                .is_some_and(|heading| prompt.contains(heading)),
+            "custom-config supervisor launch must receive the session-start context even when Claude skips SessionStart: {prompt}"
+        );
+        assert!(
+            !prompt.contains(ranked_memory),
+            "the fallback must match SessionStart and not preload ranked memories: {prompt}"
+        );
+    }
+
+    /// Native Codex hooks own context; the queued intro is a readable trigger.
+    #[test]
+    fn codex_supervisor_intro_uses_native_context_and_compact_trigger() {
+        use crate::store::{
+            detect::open_prompt_queue_store, init_cas_dir, open_store, open_task_store_local,
+        };
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_dir = init_cas_dir(project.path()).unwrap();
+        let _env =
+            TestEnvGuard::with_optional_vars(&[(crate::internal_llm::INTERNAL_LLM_ENV, None)]);
+        let mut task = Task::new(
+            "cas-codex-launch".to_string(),
+            "Coordinate Codex release recovery audit".to_string(),
+        );
+        task.status = TaskStatus::InProgress;
+        open_task_store_local(&cas_dir).unwrap().add(&task).unwrap();
+        let mut entry = Entry::new(
+            "codex-supervisor-ambient".to_string(),
+            "Operator prefers Codex release recovery audit receipts that preserve intent".to_string(),
+        );
+        entry.title = Some("Current Codex release recovery guidance".to_string());
+        // Exercise launch delivery with evidence the supervisor policy admits.
+        entry.entry_type = crate::types::EntryType::Learning;
+        entry.tags = vec!["handoff".to_string(), "role:supervisor".to_string()];
+        let author = crate::types::Agent::new_with_role("codex-sup-session".into(), "codex-sup".into(), crate::types::AgentRole::Supervisor);
+        cas_core::memory::handoff::HandoffLineage::for_agent(&author).stamp(&mut entry);
+        entry.importance = 0.95;
+        open_store(&cas_dir).unwrap().add(&entry).unwrap();
+
+        queue_supervisor_intro_prompt(
+            &cas_dir,
+            "codex-sup",
+            cas_mux::SupervisorCli::Codex,
+            &[],
+            Some("codex-session-start"),
+            Some("codex-factory-session"),
+        );
+
+        let queue = open_prompt_queue_store(&cas_dir).unwrap();
+        let rows = queue
+            .peek_for_targets(&["codex-sup"], Some("codex-factory-session"), 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let prompt = &rows[0].prompt;
+        assert!(
+            // pin: the old fallback marker must never enter the native launch prompt.
+            !prompt.contains("<cas-queued-session-start>"),
+            "Native Codex startup must not echo hook context into the pane: {prompt}"
+        );
+        assert!(
+            !prompt.contains("codex-supervisor-ambient") && !prompt.contains("No hooks"),
+            "Native hook context must remain off the queued operator surface: {prompt}"
+        );
+        // pin: startup names the context owner and the first identity call.
+        for required in ["native SessionStart", "mcp__cs__coordination action=whoami"] {
+            assert!(
+                prompt.contains(required),
+                "Codex startup missing {required}"
+            );
+        }
+        assert!(!prompt.contains("/cas-supervisor-checklist"));
+        // cas-ef39: startup triage comes from the resident core, not a full
+        // skill load that compaction would make the supervisor repeat.
+        // pin: this sentence is the routing instruction under test.
+        let routes_to_core = prompt.contains("triage from the supervisor core in your developer instructions");
+        assert!(routes_to_core, "Codex startup must point triage at the resident core: {prompt}");
+        for skill in ["cas-supervisor", "cas-codex-supervisor-checklist"] {
+            assert!(
+                prompt.contains(skill),
+                "Codex's queued startup payload must load {skill}: {prompt}"
+            );
+        }
+        assert!(
+            prompt.len() <= 700,
+            "Codex's measured queued supervisor payload is {} bytes, over the 700B readable startup ceiling",
+            prompt.len()
+        );
+    }
+
+    /// Grok discards SessionStart hook stdout. Its queued startup intro is the
+    /// harness-specific delivery path, so it must carry both the explicit
+    /// supervisor skills and the saved session handoff.
+    #[test]
+    fn grok_supervisor_intro_carries_handoff_and_supervisor_skills() {
+        use crate::store::{
+            detect::open_prompt_queue_store, init_cas_dir, open_store, open_task_store_local,
+        };
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_dir = init_cas_dir(project.path()).unwrap();
+        let _env =
+            TestEnvGuard::with_optional_vars(&[(crate::internal_llm::INTERNAL_LLM_ENV, None)]);
+        let mut task = Task::new(
+            "cas-grok-launch".to_string(),
+            "Coordinate Grok release recovery audit".to_string(),
+        );
+        task.status = TaskStatus::InProgress;
+        open_task_store_local(&cas_dir).unwrap().add(&task).unwrap();
+        let mut entry = Entry::new(
+            "grok-supervisor-handoff".to_string(),
+            "Operator prefers Grok release recovery audit receipts that preserve intent".to_string(),
+        );
+        entry.title = Some("Current Grok release recovery guidance".to_string());
+        entry.entry_type = crate::types::EntryType::Learning;
+        entry.tags = vec!["handoff".to_string(), "role:supervisor".to_string()];
+        let author = crate::types::Agent::new_with_role("grok-sup-session".into(), "grok-sup".into(), crate::types::AgentRole::Supervisor);
+        cas_core::memory::handoff::HandoffLineage::for_agent(&author).stamp(&mut entry);
+        entry.importance = 0.95;
+        open_store(&cas_dir).unwrap().add(&entry).unwrap();
+
+        queue_supervisor_intro_prompt(
+            &cas_dir,
+            "grok-sup",
+            cas_mux::SupervisorCli::Grok,
+            &[],
+            Some("grok-session-start"),
+            Some("grok-factory-session"),
+        );
+
+        let queue = open_prompt_queue_store(&cas_dir).unwrap();
+        let rows = queue
+            .peek_for_targets(&["grok-sup"], Some("grok-factory-session"), 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let prompt = &rows[0].prompt;
+        assert!(
+            prompt.contains("grok-supervisor-handoff"),
+            "Grok startup must retain the saved handoff: {prompt}"
+        );
+        for skill in ["cas-supervisor", "cas-supervisor-checklist"] {
+            assert!(
+                prompt.contains(skill),
+                "Grok's SessionStart payload must load {skill}: {prompt}"
+            );
+        }
+    }
+
+    #[test]
+    fn agy_supervisor_queued_context_names_the_agy_tool_prefix() {
+        use crate::store::{detect::open_prompt_queue_store, init_cas_dir};
+
+        let project = tempfile::tempdir().unwrap();
+        let cas_dir = init_cas_dir(project.path()).unwrap();
+        let _env = TestEnvGuard::with_optional_vars(&[
+            (crate::internal_llm::INTERNAL_LLM_ENV, None),
+            ("CAS_AGENT_ROLE", None),
+            ("CAS_FACTORY_WORKER_CLI", None),
+        ]);
+
+        queue_supervisor_intro_prompt(
+            &cas_dir,
+            "agy-sup",
+            cas_mux::SupervisorCli::Agy,
+            &[],
+            Some("agy-session-start"),
+            Some("agy-factory-session"),
+        );
+
+        let rows = open_prompt_queue_store(&cas_dir)
+            .unwrap()
+            .peek_for_targets(&["agy-sup"], Some("agy-factory-session"), 10)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let (_, context) = rows[0].prompt.split_once("<cas-queued-session-start>").unwrap();
+        assert!(context.contains("`mcp_cas_task`"), "{context}");
+        assert!(!context.contains("mcp__cas__"), "{context}");
+    }
+
+    include!("tests/director_refresh.rs");
+    include!("tests/epic_focus.rs");
+}
+
+/// Spawn-path isolation tests for EPIC cas-073f / task cas-5232.
+///
+/// These tests follow the test-first mandate from the task execution_note.
+/// Two tests were written first (before the implementation):
+///   - `reuse_branch_rejects_stale_non_worktree_directory`
+///   - `post_spawn_assertion_fails_for_main_checkout`
+/// Both failed until the corresponding implementation was added.
+#[cfg(test)]
+mod pane_geometry_tests;
+
+#[cfg(test)]
+mod spawn_isolation_tests {
+    include!("spawn_isolation_tests.rs");
+
+    #[test]
+    fn target_seed_staleness_warning_names_refresh_command() {
+        let stats = TargetSeedStats {
+            snapshot: "target-old".to_string(),
+            source_commit: "abc123".to_string(),
+            age_secs: DEFAULT_TARGET_SEED_MAX_AGE_SECS as u64 + 1,
+            ..TargetSeedStats::default()
+        };
+        let warning = target_seed_staleness_warning(&stats).expect("old snapshot warning");
+        assert!(warning.contains("target-old"), "{warning}");
+        assert!(warning.contains("abc123"), "{warning}");
+        assert!(
+            warning.contains("scripts/refresh-worker-build-cache.sh"),
+            "{warning}"
+        );
     }
 }

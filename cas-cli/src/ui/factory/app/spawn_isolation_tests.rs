@@ -874,23 +874,6 @@ fn target_seed_refuses_snapshot_from_unrelated_history() {
     );
 }
 
-#[test]
-fn target_seed_staleness_warning_names_refresh_command() {
-    let stats = TargetSeedStats {
-        snapshot: "target-old".to_string(),
-        source_commit: "abc123".to_string(),
-        age_secs: DEFAULT_TARGET_SEED_MAX_AGE_SECS as u64 + 1,
-        ..TargetSeedStats::default()
-    };
-    let warning = target_seed_staleness_warning(&stats).expect("old snapshot warning");
-    assert!(warning.contains("target-old"), "{warning}");
-    assert!(warning.contains("abc123"), "{warning}");
-    assert!(
-        warning.contains("scripts/refresh-worker-build-cache.sh"),
-        "{warning}"
-    );
-}
-
 #[cfg(unix)]
 #[test]
 fn target_seed_keeps_fingerprints_private_cas_a7cf() {

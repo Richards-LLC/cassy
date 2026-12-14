@@ -1180,8 +1180,7 @@ fn origin_only_spawn_base_is_fetched_and_materialized_gh_1034() {
     crate::worktree::GitOperations::new(repo.clone())
         .create_worktree(&worker_path, "factory/magic-worker", base_ref.as_deref().or(Some(branch)))
         .expect("worker worktree should use the fetched commit");
-    // pin: fixture file content proves the worktree checked out the fetched epic commit.
-    assert_eq!(std::fs::read_to_string(worker_path.join("epic-only.txt")).unwrap(), "remote epic tip");
+    assert_eq!(head_sha(&worker_path, "HEAD"), head_sha(&origin, branch));
 }
 
 #[test]
@@ -1214,9 +1213,11 @@ fn absent_spawn_base_still_refuses_without_writing_local_branch_gh_1034() {
     let repo = tmp.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
     init_repo(&repo);
-    let error = ensure_local_spawn_parent(&repo, "epic/missing").unwrap_err();
-    assert!(error.contains("git fetch origin epic/missing"), "{error}");
-    assert!(full_sha(&repo, "epic/missing").is_none());
+    let missing_ref = "epic/missing";
+    let error = ensure_local_spawn_parent(&repo, missing_ref).unwrap_err();
+    let remedy: Vec<_> = error.lines().last().unwrap().split_whitespace().collect();
+    assert_eq!(remedy, ["git", "fetch", "origin", missing_ref]);
+    assert!(full_sha(&repo, missing_ref).is_none());
     let mut failures = Vec::new();
     for branch in ["epic/{a,b}", "epic/a!e", "epic/$(touch${IFS}SUBSTITUTED)", "epic/a b", "epic/a'quote", "epic/control\u{85}label"] {
         let error = ensure_local_spawn_parent(&repo, branch).unwrap_err();
@@ -2447,6 +2448,18 @@ fn cas_b6f5_work_target_base_refreshes_outer_epic_and_pushes_before_cut() {
     );
 }
 
+fn assert_conflicting_spawn_refs(refusal: &str, epic: &str) {
+    let refs: Vec<_> = refusal.split('\'').skip(1).step_by(2).collect();
+    assert!(refs.contains(&epic), "{refusal}");
+    assert!(
+        refs.iter().any(|reference| matches!(
+            *reference,
+            "main" | "origin/main" | "refs/remotes/origin/main"
+        )),
+        "{refusal}"
+    );
+}
+
 #[test]
 fn diverged_epic_base_refuses_refresh_without_moving_the_epic_ref() {
     let tmp = TempDir::new().unwrap();
@@ -2474,8 +2487,7 @@ fn diverged_epic_base_refuses_refresh_without_moving_the_epic_ref() {
 
     let refusal = epic_base_refresh_refusal(&error);
 
-    assert!(refusal.contains("epic/diverged"), "{refusal}");
-    assert!(refusal.contains("main"), "{refusal}");
+    assert_conflicting_spawn_refs(&refusal, "epic/diverged");
 
     assert_eq!(
         head_sha(&repo, "epic/diverged"),
@@ -2560,10 +2572,7 @@ fn no_code_spawn_refuses_diverged_epic_before_worktree_cut_cas_a075() {
                 .expect("diverged no-code epic must refuse")
                 .to_string();
 
-            assert!(
-                error.contains("epic/diverged-support") && error.contains("main"),
-                "{error}"
-            );
+            assert_conflicting_spawn_refs(&error, "epic/diverged-support");
             assert_eq!(
                 super::spawn_readiness_tests::git(
                     &fixture.repo,

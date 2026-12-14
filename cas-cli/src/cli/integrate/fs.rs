@@ -145,6 +145,8 @@ pub fn locate_repo_root() -> anyhow::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
     use tempfile::TempDir;
 

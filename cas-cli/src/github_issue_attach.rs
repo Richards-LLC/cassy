@@ -23,8 +23,8 @@ use regex::Regex;
 
 use crate::bounded_process::{Deadline, run_command};
 
-/// Test and operator override for the `gh` binary.
-pub const GH_BIN_ENV: &str = "CAS_GH_BIN";
+pub use crate::github_repo::GH_BIN_ENV;
+
 /// At most this many cited issues are attached per task.
 pub const MAX_ATTACHED_ISSUES: usize = 5;
 /// An attachment is capped so one runaway thread cannot flood a brief.
@@ -217,11 +217,9 @@ pub struct GhIssueSource {
 
 impl Default for GhIssueSource {
     fn default() -> Self {
-        let binary = std::env::var_os(GH_BIN_ENV)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("gh"));
-        Self { binary }
+        Self {
+            binary: crate::github_repo::gh_binary(),
+        }
     }
 }
 

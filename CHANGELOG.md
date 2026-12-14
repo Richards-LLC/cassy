@@ -7,6 +7,69 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.96.0] - 2026-12-14
+
+### Added — Memory
+
+- **Scoped memory revision storage** — Retain accepted decision history by
+  owner, project, and team, resolve the revision effective at a given time,
+  and keep a deletion fence after purging the history.
+- **Versioned decisions in MCP** — Record or conditionally replace decisions
+  in a protected Cloud scope. Read bounded revision history and see what
+  applied at a specific time, with change reasons and available evidence.
+- **Protected memory sync** — An opt-in client synchronizes accepted memory
+  revisions through Cloud and reports stale replacements for explicit
+  resolution. It keeps offline drafts separate and commits each accepted page
+  with its cursor.
+
+### Fixed — Cloud sync
+
+- **Manual sync counts protected memory transfers** — Full and incremental
+  sync include applied revisions and accepted writes in the personal or team
+  entry totals.
+- **Manual protected memory sync** — `cas cloud sync` and `cas cloud sync --full`
+  refresh protected decisions and clear their cached history when Cloud
+  revokes access.
+
+### Fixed — Memory
+
+- **Revoked lessons stay out of work context** — Operation checklists and task
+  create and start context show matching personal and authorized lessons after
+  team access changes.
+- **Time-aware memory recall** — Search and session context apply memory
+  validity and visibility before choosing what fits. Use `search action=search`
+  with an RFC3339 `as_of` timestamp to retrieve evidence for a past decision.
+- **Protected decisions are cleared after Cloud denies account access** — A
+  denial during history, as-of lookup, or replacement clears the matching
+  client's cached revisions, pending drafts, and sync cursor.
+- **Handoff saves protect inaccessible history** — Saving a new handoff only
+  supersedes visible handoffs in the same scope, role, and lineage.
+- **Protected decisions converge during ordinary sync** — Clients retry offline
+  replacements and read the latest effective decision through memory get and
+  list. Revocation hides cached legacy projections from memory reads and recall.
+- **Duplicate detection respects memory access** — Saving a memory checks only
+  recallable entries in the requested scope. Revoked team memories can no longer
+  block a save, appear as related memories, trigger a refresh hint, or be changed
+  by overlap handling.
+
+### Fixed — Memory scope
+
+- **Remember honors explicit scope** — Cassy saves memories in the requested
+  global or project scope, defaults to project, and checks for overlapping
+  memories only within the chosen scope.
+
+### Fixed — Commander
+
+- **Reload Cassy follows the verified supervisor build** — A stale reload
+  flag could leave Reload Cassy visible on a current supervisor card. The card
+  now hides the shortcut and dismisses any open restart confirmation when the
+  build is verified current.
+- **Antigravity Usage stays open** — Was: a background refresh could dismiss Usage just after it opened from the phone Commands menu. Now: the card keeps focus and shows all four usage windows through the refresh.
+
+### Fixed — Factory review
+
+- **Local proof reaches sibling reviews** — On the publishing machine, sibling reviewers can read an epic's cited artifact from its owning task after Cassy verifies the local publication and file.
+
 ## [4.95.1] - 2026-12-14
 
 ### Fixed — Factory review

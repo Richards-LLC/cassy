@@ -1303,7 +1303,7 @@ impl CloudSyncer {
     pub(crate) fn insert_client_version(payload: &mut serde_json::Map<String, serde_json::Value>) {
         payload.insert(
             "client_version".to_string(),
-            serde_json::json!(env!("CARGO_PKG_VERSION")),
+            serde_json::json!(cas_types::CAS_VERSION),
         );
         payload.insert(
             "client_build".to_string(),

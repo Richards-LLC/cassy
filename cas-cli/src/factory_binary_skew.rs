@@ -399,7 +399,7 @@ pub struct BuildIdentity {
 
 impl BuildIdentity {
     pub(crate) fn compiled() -> Self {
-        Self::from((env!("CARGO_PKG_VERSION").into(), option_env!("CAS_GIT_HASH").map(str::to_owned)))
+        Self::from((cas_types::CAS_VERSION.into(), option_env!("CAS_GIT_HASH").map(str::to_owned)))
     }
 }
 

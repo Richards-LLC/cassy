@@ -119,7 +119,7 @@ impl Mark {
             k: kind.as_str().into(),
             r: run.into(),
             m: name.into(),
-            v: Some(env!("CARGO_PKG_VERSION").into()),
+            v: Some(cas_types::CAS_VERSION.into()),
         }
     }
 }
@@ -171,7 +171,7 @@ pub fn read(path: &Path) -> Vec<Mark> {
 
 /// Record a mark on this machine. Best effort: timing never breaks the work it times.
 pub fn mark(kind: Kind, run: &str, name: &str) {
-    mark_as(kind, run, name, env!("CARGO_PKG_VERSION"));
+    mark_as(kind, run, name, cas_types::CAS_VERSION);
 }
 
 /// A mark stamped with the version of the build the run is about, not the writer's.
@@ -399,7 +399,7 @@ impl Drop for UpdateWait {
 /// Reload Cassy brought a supervisor's MCP server up on the new build. The
 /// request time is the daemon's own record of when the command arrived.
 pub fn reload_observed(session: &str, requested_ms: i64) {
-    reload_served(&format!("{session}-{requested_ms}"), requested_ms, env!("CARGO_PKG_VERSION"));
+    reload_served(&format!("{session}-{requested_ms}"), requested_ms, cas_types::CAS_VERSION);
 }
 
 fn reload_served(run: &str, requested_ms: i64, version: &str) {

@@ -64,7 +64,7 @@ fn minimum_version_from_gate_error(error: &str) -> Option<(u64, u64, u64)> {
 
 /// The build that is recording a queue verdict right now.
 pub(crate) fn recording_client_version() -> &'static str {
-    env!("CARGO_PKG_VERSION")
+    cas_types::CAS_VERSION
 }
 
 impl SyncQueue {

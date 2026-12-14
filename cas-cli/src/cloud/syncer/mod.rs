@@ -650,7 +650,7 @@ impl CloudSyncer {
     pub(crate) fn requeue_version_gated_items(&self) -> Result<usize, CasError> {
         let requeued = self
             .queue
-            .requeue_version_gated_failures(env!("CARGO_PKG_VERSION"), self.config.max_retries)?;
+            .requeue_version_gated_failures(cas_types::CAS_VERSION, self.config.max_retries)?;
         if requeued > 0 {
             tracing::debug!("requeued {requeued} version-gated item(s)");
         }

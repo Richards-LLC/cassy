@@ -1350,7 +1350,7 @@ fn collect_binary_facts(
                 root,
                 source,
                 &running_sha,
-                env!("CARGO_PKG_VERSION"),
+                cas_types::CAS_VERSION,
                 probe,
                 deadline,
             )
@@ -2446,7 +2446,7 @@ mod tests {
             repo.path(),
             "1234567",
             "abcdef0",
-            env!("CARGO_PKG_VERSION"),
+            cas_types::CAS_VERSION,
             &probe,
             deadline,
         );

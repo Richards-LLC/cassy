@@ -85,7 +85,7 @@ pub(crate) enum ParentOutcome {
 trait ReleaseEffects {
     fn final_tree(&self, scope: &ReleaseScope) -> Result<String>;
     fn reconciler_version(&self) -> &str {
-        env!("CARGO_PKG_VERSION")
+        cas_types::CAS_VERSION
     }
     fn sync_pending(&self, _ids: &[String]) -> Result<Vec<String>> {
         Ok(vec![])
@@ -775,7 +775,7 @@ mod tests {
 
     #[tokio::test]
     async fn newer_reconciler_replays_stale_operation_once_cas_cf7c() {
-        let current = env!("CARGO_PKG_VERSION");
+        let current = cas_types::CAS_VERSION;
         // Missing stamps model receipts written before version tracking existed.
         for recorded in [None, Some("0.0.0"), Some(current), Some("999.0.0")] {
             let temp = tempfile::tempdir().unwrap();

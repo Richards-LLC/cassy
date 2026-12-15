@@ -19,6 +19,8 @@ pub struct SessionEnd {
     pub registered_at: String,
     pub factory_session: Option<String>,
     #[serde(default)]
+    pub cc_session_id: Option<String>,
+    #[serde(default)]
     pub pid: Option<u32>,
     #[serde(default)]
     pub ppid: Option<u32>,
@@ -112,16 +114,7 @@ fn capture_end(conn: &Connection, id: &str, reason: Option<&str>, direct_unregis
         )
         .optional()?;
     if let Some(previous) = existing {
-        // The front can close before SessionEnd arrives. Keep the first
-        // snapshot, but an explicit end rules out a transport reconnect.
-        let terminal = |cause: &str| cause != "unknown" && !SessionEnd::is_transport_reason(cause);
-        if !terminal(&previous) && terminal(reason) {
-            conn.execute(
-                "UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=?",
-                params![reason, id, epoch],
-            )?;
-        }
-        return Ok(());
+        return promote_end(conn, id, &epoch, &previous, reason);
     }
     let Some((mut handoff, role, machine)) = snapshot(conn, id, reason)? else {
         return Ok(());
@@ -129,6 +122,19 @@ fn capture_end(conn: &Connection, id: &str, reason: Option<&str>, direct_unregis
     handoff.direct_unregister = direct_unregister;
     let encoded = serde_json::to_string(&handoff).map_err(|e| StoreError::Other(e.to_string()))?;
     conn.execute("INSERT INTO agent_session_ends (id,agent_id,registered_at,machine_id,role,reason,payload,ended_at) VALUES (?,?,?,?,?,?,?,?)", params![handoff.id,id,epoch,machine,role,reason,encoded,Utc::now().to_rfc3339()])?;
+    Ok(())
+}
+
+// Transport and SessionEnd can arrive in either order. The original snapshot
+// and any handoff claims belong to this exact registration.
+fn promote_end(conn: &Connection, id: &str, epoch: &str, previous: &str, reason: &str) -> Result<()> {
+    let terminal = |cause: &str| cause != "unknown" && !SessionEnd::is_transport_reason(cause);
+    if !terminal(previous) && terminal(reason) {
+        conn.execute(
+            "UPDATE agent_session_ends SET reason=? WHERE agent_id=? AND registered_at=?",
+            params![reason, id, epoch],
+        )?;
+    }
     Ok(())
 }
 
@@ -157,12 +163,12 @@ fn snapshot(
     let Some((name, role, epoch, machine, session)) = identity else {
         return Ok(None);
     };
-    let (pid, ppid, pid_starttime, metadata, was_live): (Option<u32>, Option<u32>, Option<i64>, String, bool) =
-        conn.query_row(
-            "SELECT pid,ppid,pid_starttime,metadata,status IN ('active','idle') FROM agents WHERE id=?",
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
-        )?;
+    let (pid, ppid, pid_starttime, metadata, was_live, cc_session_id) = conn.query_row(
+        "SELECT pid,ppid,pid_starttime,metadata,status IN ('active','idle'),cc_session_id FROM agents WHERE id=?",
+        [id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, Option<i64>>(2)?,
+            row.get::<_, String>(3)?, row.get(4)?, row.get(5)?)),
+    )?;
     let parent_starttime = serde_json::from_str::<Value>(&metadata)
         .ok()
         .and_then(|value| {
@@ -177,6 +183,7 @@ fn snapshot(
         reason: reason.into(),
         registered_at: epoch.clone(),
         factory_session: session.clone(),
+        cc_session_id,
         pid,
         ppid,
         pid_starttime: pid_starttime.and_then(|value| u64::try_from(value).ok()),
@@ -334,6 +341,56 @@ impl SqliteAgentStore {
             capture(&tx, id, reason)?;
             tx.commit()?;
             Ok(())
+        })
+    }
+
+    /// Return true only if the hook may continue cleanup of the observed row.
+    /// The front may have unregistered it before or after the hook's lookup.
+    pub fn record_harness_end(
+        &self,
+        session: &str,
+        observed: Option<&Agent>,
+        reason: &str,
+        owns_retired: impl Fn(&SessionEnd) -> bool,
+    ) -> Result<bool> {
+        crate::shared_db::with_write_retry(|| {
+            let conn = self.lock_conn()?;
+            let tx = crate::shared_db::ImmediateTx::new(&conn)?;
+            if let Some(agent) = observed
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM agents WHERE role='supervisor' AND id=? AND registered_at=?
+                     AND COALESCE(cc_session_id,id)=?)",
+                    params![agent.id, agent.registered_at.to_rfc3339(), session],
+                    |row| row.get::<_, bool>(0),
+                )?
+            {
+                capture(&tx, &agent.id, Some(reason))?;
+                tx.commit()?;
+                return Ok(true);
+            }
+
+            let retired = tx.query_row(
+                "SELECT payload,reason FROM agent_session_ends e WHERE role='supervisor'
+                 AND (agent_id=?1 OR json_extract(payload,'$.cc_session_id')=?1)
+                 AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.id=e.agent_id OR a.cc_session_id=?1)
+                 ORDER BY ended_at DESC LIMIT 1",
+                [session],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if let Some((payload, previous)) = retired {
+                let end = decode(payload, previous)?;
+                if end.cc_session_id.as_deref().unwrap_or(&end.agent_id) == session
+                    && (SessionEnd::is_transport_reason(&end.reason) || end.direct_unregister)
+                    && observed.map_or_else(
+                        || owns_retired(&end),
+                        |agent| agent.id == end.agent_id && agent.registered_at.to_rfc3339() == end.registered_at,
+                    )
+                {
+                    promote_end(&tx, &end.agent_id, &end.registered_at, &end.reason, reason)?;
+                }
+            }
+            tx.commit()?;
+            Ok(false)
         })
     }
 

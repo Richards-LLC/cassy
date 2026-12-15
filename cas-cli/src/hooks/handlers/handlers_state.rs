@@ -210,7 +210,15 @@ pub(crate) fn cleanup_agent_leases_for_end(
         .get(session_id)
         .ok()
         .or_else(|| agent_store.get_by_cc_session_id(session_id).ok().flatten());
+    let record_end = |observed| {
+        crate::supervisor_continuity::record_harness_end(cas_root, session_id, observed, end_reason)
+            .map_err(|error| tracing::error!(%session_id, %error, "SessionEnd handoff failed; preserving identity"))
+            .ok()
+    };
     let Some(agent) = agent else {
+        if !conversation_reset(end_reason) {
+            record_end(None)?;
+        }
         return Some(Vec::new());
     };
     if agent
@@ -248,15 +256,8 @@ pub(crate) fn cleanup_agent_leases_for_end(
         return Some(Vec::new());
     }
 
-    let end_reason = match end_reason.map(str::trim) {
-        None | Some("" | "unknown") if agent.role == crate::types::AgentRole::Supervisor => {
-            Some("session_end")
-        }
-        reason => reason,
-    };
-    if let Err(error) = crate::supervisor_continuity::record_end(cas_root, &agent.id, end_reason) {
-        tracing::error!(agent_id = %agent.id, %error, "SessionEnd handoff failed; preserving identity");
-        return None;
+    if !record_end(Some(&agent))? {
+        return Some(Vec::new());
     }
 
     if let Err(error) = crate::supervisor_notices::orphan_epics(cas_root, &agent) {

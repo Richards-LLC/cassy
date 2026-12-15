@@ -682,13 +682,7 @@ impl CasCore {
             }
         }
         let harness = crate::agent_id::get_cc_pid_for_mcp();
-        let (owner, stamp) = match end.ppid {
-            Some(parent) => (Some(parent), end.parent_starttime),
-            None => (end.pid, end.pid_starttime),
-        };
-        if harness > 1 && owner == Some(harness)
-            && stamp.is_some_and(|start| crate::mcp::daemon::pid_matches_fingerprint(harness, start))
-        {
+        if crate::supervisor_continuity::owns_retired_session(&end, harness) {
             Ok(None)
         } else {
             Err(Self::ended_supervisor_error())

@@ -376,16 +376,26 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
 
     #[cfg(unix)]
     {
+        use crate::hooks::handlers::cleanup_agent_leases_for_end;
+        use crate::mcp::server::release_front_session;
+        use crate::supervisor_continuity::record_harness_end;
+
+        let exit_reason = "exit";
+        let exit = Some(exit_reason);
         crate::store::open_event_store(&fx.cas_root).unwrap();
         agent.machine_id = Some("previous-hostname".into());
         store.update(&agent).unwrap();
-        crate::mcp::server::release_front_session(&fx.cas_root, me).unwrap();
+        let original = store.get(me).unwrap();
+        release_front_session(&fx.cas_root, me).unwrap();
+        cleanup_agent_leases_for_end(&fx.cas_root, me, exit).unwrap();
+        cleanup_agent_leases_for_end(&fx.cas_root, "after-clear", Some("clear")).unwrap();
         assert!(store.get(me).is_err());
         let core = crate::mcp::server::CasCore::with_daemon(fx.cas_root.clone(), None, None);
         fx._env.set("CAS_FACTORY_SESSION", "other-pane");
         assert!(core.register_agent(me.into(), agent.name.clone(), None).is_err());
         fx._env.set("CAS_FACTORY_SESSION", SESSION);
         core.register_agent(me.into(), agent.name, None).unwrap();
+        assert!(!record_harness_end(&fx.cas_root, "after-clear", Some(&original), exit).unwrap());
         let resumed = store.get(me).unwrap();
         assert_eq!(resumed.cc_session_id.as_deref(), Some("after-clear"));
         assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
@@ -393,7 +403,6 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
 
         let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
         let start = read_pid_starttime(our_cc_pid()).unwrap();
-        let exit_reason = "exit";
         for (id, status, stamp) in [
             ("stale", AgentStatus::Stale, Some(start)),
             ("unstamped", AgentStatus::Active, None),
@@ -401,33 +410,56 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
             ("already-ended", AgentStatus::Active, Some(start)),
             ("transport-first", AgentStatus::Active, Some(start)),
             ("exit-first", AgentStatus::Active, Some(start)),
+            ("deleted-before-lookup", AgentStatus::Active, Some(start)),
+            ("deleted-after-lookup", AgentStatus::Active, Some(start)),
+            ("plain-unregister", AgentStatus::Active, Some(start)),
         ] {
             let mut prior = resumed.clone();
             prior.id = id.into();
             prior.name = id.into();
-            prior.cc_session_id = Some(id.into());
+            let session = if id == "deleted-before-lookup" { "rebound" } else { id };
+            prior.cc_session_id = Some(session.into());
             prior.status = status;
             prior.metadata.remove(PPID_STARTTIME_KEY);
             if let Some(stamp) = stamp {
                 prior.metadata.insert(PPID_STARTTIME_KEY.into(), stamp.to_string());
             }
             store.register(&prior).unwrap();
-            // Interleave the two cleanups after the first receipt, before deletion.
-            if id == "transport-first" {
-                registry.record_session_end(id, Some("front_transport_closed")).unwrap();
-                prior.name = "renamed-after-close".into();
-                store.update(&prior).unwrap();
-                crate::hooks::handlers::cleanup_agent_leases_for_end(&fx.cas_root, id, Some(exit_reason)).unwrap();
-            } else {
-                match id {
-                    "already-ended" => registry.record_session_end(id, None).unwrap(),
-                    "exit-first" => registry.record_session_end(id, Some(exit_reason)).unwrap(),
-                    _ => {}
+            match id {
+                "transport-first" => {
+                    registry.record_session_end(id, Some("front_transport_closed")).unwrap();
+                    prior.name = "renamed-after-close".into();
+                    store.update(&prior).unwrap();
+                    cleanup_agent_leases_for_end(&fx.cas_root, id, exit).unwrap();
                 }
-                crate::mcp::server::release_front_session(&fx.cas_root, id).unwrap();
+                "deleted-after-lookup" => {
+                    let observed = store.get(id).unwrap();
+                    release_front_session(&fx.cas_root, id).unwrap();
+                    assert!(!record_harness_end(&fx.cas_root, id, Some(&observed), exit).unwrap());
+                }
+                "plain-unregister" => {
+                    store.unregister(id).unwrap();
+                    cleanup_agent_leases_for_end(&fx.cas_root, id, exit).unwrap();
+                }
+                "deleted-before-lookup" | "recycled" => {
+                    release_front_session(&fx.cas_root, id).unwrap();
+                    cleanup_agent_leases_for_end(&fx.cas_root, session, exit).unwrap();
+                }
+                _ => {
+                    match id {
+                        "already-ended" => registry.record_session_end(id, None).unwrap(),
+                        "exit-first" => registry.record_session_end(id, exit).unwrap(),
+                        _ => {}
+                    }
+                    release_front_session(&fx.cas_root, id).unwrap();
+                }
             }
-            if matches!(id, "transport-first" | "exit-first") {
-                let (_, end) = registry.last_supervisor_end(id).unwrap().unwrap();
+            let (_, end) = registry.last_supervisor_end(id).unwrap().unwrap();
+            if id == "recycled" {
+                assert!(cas_store::SupervisorLaneSnapshot::is_transport_reason(&end.reason));
+            } else if matches!(id, "transport-first" | "exit-first" | "deleted-before-lookup"
+                | "deleted-after-lookup" | "plain-unregister")
+            {
                 assert_eq!(end.reason, exit_reason, "{id}");
                 assert_eq!(end.name, id, "preserve the first snapshot");
             }

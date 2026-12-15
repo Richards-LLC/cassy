@@ -255,8 +255,10 @@ mod tests {
 
     #[test]
     fn file_cards_gate_real_targets_by_write_root_type_and_registered_checkout() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().canonicalize().unwrap();
+        // A host write grant can cover the worker's entire temporary directory.
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
+        // Keep the configured Downloads grant distinct from ~/Downloads.
+        let base = env.home().join("fixture");
         let project = base.join("project");
         let root = project.join(".cas");
         let downloads = base.join("Downloads");

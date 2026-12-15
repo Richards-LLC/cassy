@@ -1,6 +1,6 @@
 #[test]
 fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
-    use crate::ui::factory::daemon::mcp_hooks::{MCP, UsageLimitEvidence};
+    use crate::ui::factory::daemon::mcp_hooks::{mcp, UsageLimitEvidence};
     let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     env.set("CAS_FACTORY_SESSION", "provision-test");
     let temp = tempfile::TempDir::new().unwrap();
@@ -69,16 +69,16 @@ fn limit_notice_reports_reset_once_without_switch_even_after_daemon_restart() {
         assert_eq!(agents.get(cli).unwrap().metadata["worker_account_dir"],
             env.home().join(format!(".{cli}-limited")).to_string_lossy());
         for stamp in ["first", "next"] {
-            let episode = (MCP.usage_limit_episode_key)("provision-test", cli, stamp);
+            let episode = mcp().usage_limit_episode_key("provision-test", cli, stamp);
             assert!(queue.limit_episode(&episode).unwrap().unwrap().0.is_none());
         }
     }
     // A repeated report replays the stored notice; only a legacy switch row
     // (one with a request id) is re-described under the report-only policy.
-    let episode = (MCP.usage_limit_episode_key)("provision-test", "codex", "first");
+    let episode = mcp().usage_limit_episode_key("provision-test", "codex", "first");
     let db = rusqlite::Connection::open(root.join("cas.db")).unwrap();
     db.execute("UPDATE usage_limit_episodes SET detail='stored notice' WHERE episode=?", [&episode]).unwrap();
-    let repeat = || (MCP.record_usage_limit)(&root, "codex", &episode).unwrap();
+    let repeat = || mcp().record_usage_limit(&root, "codex", &episode).unwrap();
     assert_eq!(repeat(), "stored notice");
     db.execute("UPDATE usage_limit_episodes SET detail='old switch', request_id=73 WHERE episode=?", [&episode]).unwrap();
     assert!(repeat().contains("No restart queued"), "a legacy switch notice must not be replayed");

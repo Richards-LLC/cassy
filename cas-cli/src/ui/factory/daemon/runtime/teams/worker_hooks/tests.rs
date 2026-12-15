@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::TEST;
+use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 
 // ── Worker pre-commit hook tests (cas-bea2, LAYER 2) ─────────────────
@@ -770,7 +770,7 @@ fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
     use cas_types::{Agent, AgentRole, EventType};
 
     if std::env::var_os("CAS_TEST_PUSH_REFUSAL_HOOK_CHILD").is_some() {
-        (TEST.execute_worker_hook)("WorkerPushRejected").unwrap();
+        subdir_hooks().execute_worker_hook("WorkerPushRejected").unwrap();
         std::process::exit(0);
     }
     let _home = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -849,7 +849,7 @@ fn worker_pre_push_hook_routes_registered_supervisor_to_worker_publication() {
 #[test]
 fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
     if std::env::var_os("CAS_TEST_CHECKPOINT_HOOK_CHILD").is_some() {
-        let result = (TEST.execute_worker_hook)("WorkerCheckpointPush");
+        let result = subdir_hooks().execute_worker_hook("WorkerCheckpointPush");
         if let Err(error) = &result { eprintln!("{error:#}"); }
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }
@@ -960,7 +960,7 @@ fn worker_pre_push_hook_distinguishes_checkpoint_from_parked_cas_ddde() {
 #[test]
 fn worker_hooks_admit_only_the_release_cut_workers_recorded_branch_cas_c08d() {
     if std::env::var_os("CAS_TEST_RELEASE_CUT_HOOK_CHILD").is_some() {
-        let result = (TEST.execute_worker_hook)("WorkerReleaseCut");
+        let result = subdir_hooks().execute_worker_hook("WorkerReleaseCut");
         if let Err(error) = &result { eprintln!("{error:#}"); }
         std::process::exit(if result.is_ok() { 0 } else { 1 });
     }

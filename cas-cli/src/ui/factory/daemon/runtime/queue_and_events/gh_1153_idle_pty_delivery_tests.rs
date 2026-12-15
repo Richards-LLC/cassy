@@ -1,5 +1,5 @@
 use super::{NORMAL_DELIVERY_OBSERVE_WINDOW, NormalDeliveryProbe};
-use super::subdir_test_hooks::TEST;
+use super::subdir_test_hooks::subdir_hooks;
 use crate::ui::factory::daemon::mcp_hooks::Liveness;
 use cas_mux::{InjectOutcome, Pane, PaneKind, Pty, PtyConfig, SupervisorCli};
 use cas_types::{Agent, AgentRole};
@@ -509,7 +509,7 @@ async fn idle_pty_recipient_without_a_turn_is_nudged_then_reported_not_delivered
     assert_eq!(report.wake_attempt, cas_store::WakeAttempt::Failed);
     assert_eq!(report.wake, cas_store::ObservationStatus::Unobserved);
     assert!(report.wake_attempt_detail.is_some());
-    let narrative = (TEST.wake_attempt_narrative)(report.wake_attempt, report.wake);
+    let narrative = subdir_hooks().wake_attempt_narrative(report.wake_attempt, report.wake);
     assert!(
         narrative.contains("FAILED wake")
             && narrative.contains("no message-specific turn receipt is recorded")

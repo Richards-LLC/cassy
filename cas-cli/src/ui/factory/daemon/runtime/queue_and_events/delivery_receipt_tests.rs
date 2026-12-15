@@ -1,4 +1,4 @@
-use super::subdir_test_hooks::TEST;
+use super::subdir_test_hooks::subdir_hooks;
 use crate::ui::factory::daemon::FactoryDaemon;
 
 /// cas-5255 (GH #719): transport delivery must leave an explicit poll
@@ -30,7 +30,7 @@ fn cas_27ad_stale_transport_snapshot_loses_to_hook_or_poll() {
         assert_eq!(claimed.len(), 1);
         assert!(!store.claim_recipient_transport(id, "supervisor").unwrap());
         assert!(store.poll_unseen_for_recipient("supervisor", Some("session"), 10).unwrap().is_empty());
-        let rendered = (TEST.render_surfaced)(&claimed);
+        let rendered = subdir_hooks().render_surfaced(&claimed);
     }
 }
 
@@ -196,7 +196,7 @@ fn unverified_commander_messages_are_unattributed_and_render_unverified() {
         let row = queued.iter().find(|row| row.id == id).unwrap();
         assert_eq!(row.origin, Some(cas_store::QueueOrigin::Unattributed));
         assert_eq!(row.operator.as_ref().map(|stamp| stamp.verified), Some(false));
-        let header = (TEST.queued_message_provenance)(row);
+        let header = subdir_hooks().queued_message_provenance(row);
         assert!(
             header.starts_with(&format!("[cas #{id} unverified:Pippenz@Pippenz phone ")),
             "{header}"

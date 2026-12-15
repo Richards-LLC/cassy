@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::TEST;
+use crate::ui::factory::daemon::runtime::queue_and_events::subdir_test_hooks::subdir_hooks;
 use super::*;
 
 #[test]
@@ -619,12 +619,12 @@ fn routine_supervisor_rows_become_cards_with_their_read_command() {
     assert!(started_card.contains("cas-f9b7"));
     assert!(started_card.lines().count() <= 4);
     assert!(
-        (TEST.queued_message_provenance)(&started).contains(" lifecycle-relay "),
+        subdir_hooks().queued_message_provenance(&started).contains(" lifecycle-relay "),
         "a CAS progress relay is not agent-authored"
     );
     let body = "cas-f9b7 assesses Accounting retained dependencies read-only alongside\n\
                     rocketship invalid_json_nul repair. I will not mutate Accounting stores.";
-    let copy = (TEST.peer_copy_text)(
+    let copy = subdir_hooks().peer_copy_text(
         "tender-phoenix-59",
         "swift-panther-65",
         body,
@@ -657,7 +657,7 @@ fn routine_supervisor_rows_become_cards_with_their_read_command() {
 #[test]
 fn decisions_operator_and_unproven_rows_stay_whole() {
     let worker = cas_store::QueueOrigin::RegisteredAgent { agent_id: "a-1".into() };
-    let copy = (TEST.peer_copy_text)(
+    let copy = subdir_hooks().peer_copy_text(
         "tender-phoenix-59",
         "swift-panther-65",
         "hello",
@@ -1063,7 +1063,7 @@ fn pty_wake_provenance_carries_the_real_notification_id() {
         Some(24535),
     );
 
-    let provenance = (TEST.consume_provenance)(
+    let provenance = subdir_hooks().consume_provenance(
         temp.path(),
         "rapid-leopard-25",
         &payload,

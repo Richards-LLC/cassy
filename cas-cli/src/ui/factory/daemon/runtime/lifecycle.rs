@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use crate::ui::factory::daemon::imports::*;
 use std::path::Path;
 
@@ -123,7 +123,7 @@ fn enqueue_stall_nudge_prompt(
     episode_start: Option<chrono::DateTime<chrono::Utc>>,
 ) -> anyhow::Result<Option<i64>> {
     let Some(task_id) = prompt.stall_nudge_task.as_deref() else { return Ok(None); };
-    if (MCP.route_held_no_delivery_close)(cas_dir, task_id)? {
+    if mcp().route_held_no_delivery_close(cas_dir, task_id)? {
         return Ok(None);
     }
     let start = episode_start.unwrap_or_else(|| {
@@ -1182,7 +1182,7 @@ pub(super) mod worker_attention_tests {
         assert!(limited.prompt.contains("reassign or recover"), "{}", limited.prompt);
         assert!(rows.iter().all(|row| {
             row.target == "supervisor"
-                && (MCP.is_lifecycle_wake_source)(&row.source)
+                && mcp().is_lifecycle_wake_source(&row.source)
                 && crate::prompt_revalidation::is_supervisor_wake_envelope(&row.prompt)
         }));
         assert!(
@@ -1281,7 +1281,7 @@ pub(super) mod worker_attention_tests {
                 exit_signal: None,
                 output_tail: Some(format!("{name} last line")),
             };
-            let summary = (MCP.recover_worker_deferring_relay)(
+            let summary = mcp().recover_worker_deferring_relay(
                 &cas_dir,
                 agents.as_ref(),
                 &worker,
@@ -1417,9 +1417,9 @@ pub(super) mod worker_attention_tests {
             worker.status = AgentStatus::Active;
             worker.factory_session = Some(session.to_string());
             agents.register(&worker).unwrap();
-            (MCP.recover_worker_deferring_relay)(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+            mcp().recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                 .expect("recorded");
-            (MCP.death_incident_key)(&worker)
+            mcp().death_incident_key(&worker)
         };
         let incidents = vec![record("codex-g", "provision-test"), record("codex-h", "provision-test")];
         record("other-w", "other-factory");
@@ -1700,7 +1700,7 @@ pub(super) mod worker_attention_tests {
             worker.factory_session = Some("provision-test".to_string());
             agents.register(&worker).unwrap();
             let summary =
-                (MCP.recover_worker_deferring_relay)(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
+                mcp().recover_worker_deferring_relay(&cas_dir, agents.as_ref(), &worker, &[], "exited", None)
                     .expect("recorded");
             ObservedWorkerExit {
                 at: t0 + chrono::Duration::milliseconds(offset_ms),
@@ -2115,7 +2115,7 @@ pub(super) mod worker_attention_tests {
             // Must satisfy the real wake gate's Daemon class, or the fail-safe
             // is as silent as the traffic it is reporting.
             assert_eq!(row.origin, Some(cas_store::QueueOrigin::Daemon));
-            assert!((MCP.is_lifecycle_wake_source)(&row.source));
+            assert!(mcp().is_lifecycle_wake_source(&row.source));
             assert!(crate::prompt_revalidation::is_supervisor_wake_envelope(
                 &row.prompt
             ));

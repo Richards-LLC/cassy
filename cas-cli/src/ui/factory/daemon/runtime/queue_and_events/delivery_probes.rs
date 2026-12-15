@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::{
     BUSY_RECIPIENT_RECHECK_INTERVAL,
     CLAUDE_ACTIVE_TRANSCRIPT_WINDOW,
@@ -987,11 +987,11 @@ impl FactoryDaemon {
         let Some(agent) = agents.into_iter().find(|agent| agent.name == pane_target) else {
             return false;
         };
-        let cli = (MCP.worker_cli_from_agent)(&agent);
+        let cli = mcp().worker_cli_from_agent(&agent);
         if cli != cas_mux::SupervisorCli::Claude {
             return false;
         }
-        let Some(path) = (MCP.worker_transcript_path_for_agent)(
+        let Some(path) = mcp().worker_transcript_path_for_agent(
             self.app.cas_dir(),
             &agent,
         ) else {
@@ -1000,7 +1000,7 @@ impl FactoryDaemon {
         // cas-913c: the matched user record is the message surfacing into a
         // turn; with the reaction, the only evidence that consumes a deferred
         // inbox row.
-        let observed = (MCP.observations_after_delivery)(
+        let observed = mcp().observations_after_delivery(
             &path,
             cli,
             delivered_at,

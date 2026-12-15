@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::{MCP, WORKER_DEATH_COALESCE_SCAN_LIMIT};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::commander::read_operator_replies;
 use super::delivery_attention::{
     prompt_poison_sweep_targets,
@@ -48,10 +48,10 @@ fn stall_nudge_resumed(
             .is_some_and(|event| event.created_at > row.created_at)
     } else { false };
     let transcript_activity = worker.and_then(|agent| {
-        (MCP.resolve_worker_transcript_path_for_account)(
+        mcp().resolve_worker_transcript_path_for_account(
             agent.metadata.get("clone_path").map(String::as_str),
             agent.cc_session_id.as_deref().unwrap_or(&agent.id),
-            (MCP.worker_cli_from_agent)(agent),
+            mcp().worker_cli_from_agent(agent),
             agent.metadata.get("worker_account_dir").map(String::as_str))
     }).and_then(|path| std::fs::metadata(path).ok())
         .and_then(|metadata| metadata.modified().ok())
@@ -144,7 +144,7 @@ pub(crate) fn read_row_facts(
     row: &cas_store::QueuedPrompt,
 ) -> RowFacts {
     let mut facts = RowFacts {
-        answered_blocker: (MCP.answered_blocker_alert)(cas_dir, row),
+        answered_blocker: mcp().answered_blocker_alert(cas_dir, row),
         wake_gate: queue.wake_gate_state(row.id).ok(),
         deferred_inbox: queue.deferred_inbox_state(row.id).ok().flatten(),
         assignment_stale: if match queue.is_abandonment_recovery(row.id) {
@@ -170,7 +170,7 @@ pub(crate) fn read_row_facts(
             let repo_root = prompt.merge_alert.as_ref()
                 .and_then(|evidence| tasks.and_then(|tasks| tasks.get(&evidence.task_id).ok()))
                 .and_then(|task| task.deliverables.work_target
-                    .and_then(|target| (MCP.resolve_repo_root)(cas_dir, &target)))
+                    .and_then(|target| mcp().resolve_repo_root(cas_dir, &target)))
                 .unwrap_or_else(|| cas_dir.parent().unwrap_or(cas_dir).to_path_buf());
             crate::ui::factory::director::DirectorData::load_with_stores_for_project(
                 cas_dir, None, false, None, None,
@@ -190,7 +190,7 @@ pub(crate) fn read_row_facts(
         let task = tasks.and_then(|tasks| tasks.get(&evidence.task_id).ok());
         let repo_root = task.as_ref()
             .and_then(|task| task.deliverables.work_target.as_ref())
-            .and_then(|target| (MCP.resolve_repo_root)(cas_dir, target))
+            .and_then(|target| mcp().resolve_repo_root(cas_dir, target))
             .unwrap_or_else(|| cas_dir.parent().unwrap_or(cas_dir).to_path_buf());
         facts.director_ready = Some(crate::ui::factory::director::DirectorData::load_with_stores_for_project(
             cas_dir, None, false, None, None,
@@ -236,7 +236,7 @@ pub(crate) fn read_row_facts(
         let repo_root = task
             .as_ref()
             .and_then(|task| task.deliverables.work_target.clone())
-            .and_then(|work_target| (MCP.resolve_repo_root)(cas_dir, &work_target))
+            .and_then(|work_target| mcp().resolve_repo_root(cas_dir, &work_target))
             .unwrap_or_else(|| cas_dir.parent().unwrap_or(cas_dir).to_path_buf());
         let git = crate::prompt_revalidation::queued_merge_request_decision(
             &repo_root,
@@ -352,10 +352,10 @@ pub(crate) fn run_queue_select(
     // duplicates takes the writer to collapse them.
     let coalesce_deaths = !targets.is_empty() && {
         let target_refs: Vec<&str> = targets.iter().map(String::as_str).collect();
-        (MCP.has_coalescible_worker_deaths)(&queue.peek_for_targets(
+        mcp().has_coalescible_worker_deaths(&queue.peek_for_targets(
             &target_refs,
             Some(session),
-            WORKER_DEATH_COALESCE_SCAN_LIMIT,
+            mcp().worker_death_coalesce_scan_limit(),
         )?)
     };
 
@@ -527,7 +527,7 @@ fn coalesce_worker_deaths(
     let death_candidates = queue.peek_for_targets(
         targets,
         Some(session),
-        WORKER_DEATH_COALESCE_SCAN_LIMIT,
+        mcp().worker_death_coalesce_scan_limit(),
     )?;
     let supervisor_queue = super::super::prompt_queue_jobs::job_thread_store(
         "supervisor_queue",
@@ -535,7 +535,7 @@ fn coalesce_worker_deaths(
         |dir| Ok(crate::store::open_supervisor_queue_store(dir)?),
     )
     .ok();
-    match (MCP.coalesce_pending_worker_deaths)(
+    match mcp().coalesce_pending_worker_deaths(
         queue,
         supervisor_queue.as_deref(),
         &death_candidates,
@@ -561,6 +561,6 @@ fn coalesce_worker_deaths(
 /// Shared by the inline budget preview and the admitted transport payload.
 pub(super) fn batch_member_body(member: &cas_store::QueuedPrompt) -> String {
     format!("\n\n{}\nFrom: {}\n{}",
-        (MCP.first_message_provenance)(member),
+        mcp().first_message_provenance(member),
         member.source, member.prompt)
 }

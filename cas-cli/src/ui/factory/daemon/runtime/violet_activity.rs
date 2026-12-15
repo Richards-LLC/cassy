@@ -33,7 +33,7 @@
 //! Relay".
 
 #[cfg(feature = "mcp-proxy")]
-use crate::ui::factory::daemon::mcp_hooks::{Application, DaemonMcpHooks};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -2024,7 +2024,7 @@ impl ProxyChannelReader {
     /// credentials file, so the daemon never rewrites its own environment.
     pub(crate) async fn connect(cas_dir: &Path, caller: cmcp_core::ProxyCaller) -> Result<Self, String> {
         use cmcp_core::config::{ServerConfig, VIOLET_SERVER};
-        let mut config = Application::load_proxy_config_for_process(cas_dir)
+        let mut config = mcp().load_proxy_config_for_process(cas_dir)
             .map_err(|e| format!("proxy config: {e}"))?;
         let mut server = config
             .servers
@@ -2055,7 +2055,7 @@ impl ProxyChannelReader {
         let engine = cmcp_core::ProxyEngine::from_configs(config.servers.clone())
             .await
             .map_err(|e| format!("could not connect to Violet: {e}"))?;
-        Application::install_proxy_policy(&engine, &config).await;
+        mcp().install_proxy_policy(&engine, &config).await;
         Ok(Self { engine: std::sync::Arc::new(engine), caller })
     }
 

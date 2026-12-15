@@ -1,5 +1,5 @@
 //! Message-bound watchdog evidence on the shared relay job lanes (cas-031e).
-use crate::ui::factory::daemon::mcp_hooks::{Liveness, MCP};
+use crate::ui::factory::daemon::mcp_hooks::{Liveness, mcp};
 use super::queue_and_events::message_attention::{AttentionInputs, MessageAttention};
 use super::queue_and_events::{
     IDLE_UNACKED_RELAY_AFTER, NormalDeliveryProbe, NormalDeliveryTurnEvidence, RecipientActivity,
@@ -137,7 +137,7 @@ pub(crate) fn read_normal_probe(
         if let Some(path) = super::supervisor_commands::supervisor_transcript(
             cas_dir, session, &probe.pane, cli,
         ).filter(|path| path.is_file()) {
-            let latest = (MCP.latest_turn_observations)(
+            let latest = mcp().latest_turn_observations(
                 &path, cli,
             );
             evidence = classify_normal_delivery_turn(
@@ -410,24 +410,24 @@ pub(crate) fn normal_delivery_turn_evidence_io(
     else {
         return unavailable;
     };
-    let cli = (MCP.worker_cli_from_agent)(&agent);
+    let cli = mcp().worker_cli_from_agent(&agent);
     if cli == cas_mux::SupervisorCli::OpenCode {
         return unavailable;
     }
     let Some(path) =
-        (MCP.worker_transcript_path_for_agent)(cas_dir, &agent)
+        mcp().worker_transcript_path_for_agent(cas_dir, &agent)
             .filter(|path| path.is_file())
     else {
         return unavailable;
     };
-    let message = (MCP.observations_after_delivery)(
+    let message = mcp().observations_after_delivery(
         &path,
         cli,
         delivered_at,
         prompt,
     );
     let latest =
-        (MCP.latest_turn_observations)(&path, cli);
+        mcp().latest_turn_observations(&path, cli);
     classify_normal_delivery_turn(
         delivered_at,
         message.wake.map(|observation| observation.at),
@@ -452,11 +452,11 @@ pub(crate) fn recipient_turn_completion_after_io(
     else {
         return None;
     };
-    let cli = (MCP.worker_cli_from_agent)(&agent);
+    let cli = mcp().worker_cli_from_agent(&agent);
     let Some(path) =
-        (MCP.worker_transcript_path_for_agent)(cas_dir, &agent)
+        mcp().worker_transcript_path_for_agent(cas_dir, &agent)
     else {
         return None;
     };
-    (MCP.turn_completion_after)(&path, cli, after)
+    mcp().turn_completion_after(&path, cli, after)
 }

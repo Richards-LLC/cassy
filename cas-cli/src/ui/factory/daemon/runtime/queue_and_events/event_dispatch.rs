@@ -1,5 +1,5 @@
 use crate::ui::factory::daemon::mcp_hooks::{
-    DeathRelay, MCP, OrphanRecoverySummary, UnstampedWorkerDeath,
+    DeathRelay, mcp, OrphanRecoverySummary, UnstampedWorkerDeath,
 };
 use super::append_spawn_audit;
 use super::delivery_wakes::is_exact_agent_name_match;
@@ -271,7 +271,7 @@ pub(crate) fn relay_death_group_io(
     let attempt = super::super::lifecycle::enqueue_folded_worker_deaths_relay(cas_dir, group);
     let sweep_redrives = attempt.recipient.as_deref().is_some_and(|recipient| {
         open_agent_store(cas_dir).is_ok_and(|agents| {
-            (MCP.live_session_supervisors)(
+            mcp().live_session_supervisors(
                 agents.as_ref(),
                 factory_session,
             )
@@ -307,7 +307,7 @@ fn relay_held_worker_deaths_io(cas_dir: &std::path::Path, group: &[ObservedWorke
         return;
     };
     for death in group.iter().filter_map(|exit| exit.death.as_ref()) {
-        (MCP.relay_worker_death)(
+        mcp().relay_worker_death(
             cas_dir,
             agent_store.as_ref(),
             &death.agent,
@@ -389,7 +389,7 @@ pub(crate) fn record_worker_death_io(
         .collect::<Vec<_>>();
     let _ = agent_store.mark_stale(&agent.id);
     if relay == DeathRelay::Deferred {
-        return (MCP.recover_worker_deferring_relay)(
+        return mcp().recover_worker_deferring_relay(
             cas_dir,
             agent_store.as_ref(),
             &agent,
@@ -404,7 +404,7 @@ pub(crate) fn record_worker_death_io(
             exit: exit.cloned().unwrap_or_default(),
         });
     }
-    (MCP.recover_worker)(
+    mcp().recover_worker(
         cas_dir,
         agent_store.as_ref(),
         &agent,
@@ -439,7 +439,7 @@ fn read_death_sweep(
             };
             let live_since = now - UNSTAMPED_WORKER_DEATH_MAX_AGE;
             for supervisor in
-                (MCP.live_session_supervisors)(agent_store.as_ref(), factory_session)
+                mcp().live_session_supervisors(agent_store.as_ref(), factory_session)
             {
                 if let Ok(rows) = queue.list_pending_prompt_outbox_between(
                     &supervisor,
@@ -482,7 +482,7 @@ fn read_death_sweep(
                 }
             }
         }
-        deaths = (MCP.list_unstamped_worker_deaths)(
+        deaths = mcp().list_unstamped_worker_deaths(
             cas_dir,
             agent_store.as_ref(),
             factory_session,
@@ -1134,7 +1134,7 @@ impl FactoryDaemon {
             .iter()
             .filter_map(|exit| exit.death.as_ref())
             .map(|death| {
-                (MCP.death_incident_key)(&death.agent)
+                mcp().death_incident_key(&death.agent)
             })
             .collect::<std::collections::HashSet<_>>();
         for (id, payload) in folded {
@@ -1176,7 +1176,7 @@ impl FactoryDaemon {
                 &format!("death-sweep:died:{}", death.notification_id),
                 Some(basis),
                 move || {
-                    (MCP.inject_unstamped_worker_death)(
+                    mcp().inject_unstamped_worker_death(
                         &cas_dir, &death,
                     );
                     RelayOutput::DeathSweepWritten

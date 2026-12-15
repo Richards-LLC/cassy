@@ -1,5 +1,5 @@
 //! C2d: owned spawn ingress and prompt evidence preparation off control.
-use crate::ui::factory::daemon::mcp_hooks::{HarnessObservations, Liveness, MCP};
+use crate::ui::factory::daemon::mcp_hooks::{HarnessObservations, Liveness, mcp};
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -860,19 +860,19 @@ fn read_wake_inputs(
         let cli = if is_supervisor {
             agent.metadata.get("supervisor_cli").and_then(|value| value.parse().ok()).unwrap_or(cas_mux::SupervisorCli::Claude)
         } else {
-            (MCP.worker_cli_from_agent)(agent)
+            mcp().worker_cli_from_agent(agent)
         };
         let path = if is_supervisor && cli == cas_mux::SupervisorCli::Codex {
             agent.factory_session.as_deref().and_then(|session|
                 super::supervisor_commands::supervisor_transcript(cas_dir, session, name, cli))
         } else {
-            (MCP.worker_transcript_path_for_agent)(cas_dir, agent)
+            mcp().worker_transcript_path_for_agent(cas_dir, agent)
         }
         .filter(|path| path.exists());
         let latest = path
             .as_ref()
             .map(|path| {
-                (MCP.latest_turn_observations)(path, cli)
+                mcp().latest_turn_observations(path, cli)
             })
             .unwrap_or_default();
         let tool_call = path

@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_WAKE_SOURCE_PREFIX, MCP};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::super::{delivery, queue_and_events};
 use super::{attention_episode_key, page_operator_for_idle_supervisor};
 
@@ -147,7 +147,7 @@ pub(super) fn enqueue_worker_attention_relay_for_episode(
         _ => return WorkerAttentionRelayOutcome::NotApplicable,
     };
     if let Some(task_id) = task_id {
-        match (MCP.route_held_no_delivery_close)(cas_dir, task_id) {
+        match mcp().route_held_no_delivery_close(cas_dir, task_id) {
             Ok(true) => return WorkerAttentionRelayOutcome::NotApplicable,
             Ok(false) => {}
             Err(error) => {
@@ -323,7 +323,7 @@ pub(in super::super) fn enqueue_folded_worker_deaths_relay(
     let folded_incidents = group
         .iter()
         .filter_map(|exit| exit.death.as_ref())
-        .map(|death| (MCP.death_incident_key)(&death.agent))
+        .map(|death| mcp().death_incident_key(&death.agent))
         .collect::<Vec<_>>();
     let (outcome, prompt_enqueued, recorded, recipient) = enqueue_worker_attention_relay_inner(
         cas_dir,
@@ -382,7 +382,7 @@ pub(in super::super) fn inject_fold_copy_prompt(
     );
     if prompt_queue
         .enqueue_idempotent(
-            &format!("{LIFECYCLE_WAKE_SOURCE_PREFIX}worker-attention:{notification_id}"),
+            &format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix()),
             &agent.name,
             &body,
             agent.factory_session.as_deref(),
@@ -689,7 +689,7 @@ fn enqueue_worker_attention_relay_inner(
     } else {
         std::env::var("CAS_FACTORY_SESSION").ok()
     };
-    let supervisor = (MCP.resolve_notice_recipient)(agent_store.as_ref(), factory_session.as_deref());
+    let supervisor = mcp().resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
     let Ok(supervisor_queue) = crate::store::open_supervisor_queue_store(cas_dir) else {
         tracing::warn!(worker = %worker, kind, "worker attention relay skipped: supervisor queue unavailable");
         return (WorkerAttentionRelayOutcome::Pending, false, false, Some(supervisor.id.clone()));
@@ -806,7 +806,7 @@ fn enqueue_worker_attention_relay_inner(
             Err(_) => return (WorkerAttentionRelayOutcome::Pending, false, true, Some(supervisor.id.clone())),
         };
     }
-    let source = format!("{LIFECYCLE_WAKE_SOURCE_PREFIX}worker-attention:{notification_id}");
+    let source = format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix());
     if let Err(error) = prompt_queue.enqueue_idempotent(
         &source,
         &supervisor.name,

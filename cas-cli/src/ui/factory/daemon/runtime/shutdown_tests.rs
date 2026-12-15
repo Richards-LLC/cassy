@@ -5,8 +5,8 @@
 //! "this thread's store wait budget is spent", and the shutdown bailed before
 //! it signalled the pane. These tests drive the real queue row, the real
 //! pending-spawn consumer and real PTY processes under that condition.
-use super::test_mcp_hooks::{DaemonTestMcpHooks, TEST_HOOKS, TestApp};
-use super::super::mcp_hooks::MCP;
+use super::test_mcp_hooks::test_hooks;
+use super::super::mcp_hooks::mcp;
 use super::super::imports::*;
 use super::delivery::delivery_host;
 use super::provisioning_tests::daemon;
@@ -703,7 +703,7 @@ async fn retirement_waits_for_close_outcome_and_attempts_shutdown_once_cas_bb34(
         task.assignee = Some(name.into());
         task.status = cas_types::TaskStatus::Closed;
         tasks.add(&task).unwrap();
-        let close = (TEST_HOOKS.shutdown_guards)(
+        let close = test_hooks().shutdown_guards(
             &root, [worker.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
@@ -1239,7 +1239,7 @@ async fn recycle_waits_silently_for_a_pending_close_cas_8a12() {
             ..cas_mux::WorkerSpec::builtin_default()
         };
         // The worker's close holds its lock shared until CLOSE_OUTCOME.
-        let close = (TEST_HOOKS.shutdown_guards)(
+        let close = test_hooks().shutdown_guards(
             &cas_dir, [old.id.as_str()],
         ).unwrap();
         fs2::FileExt::lock_shared(&close[0]).unwrap();
@@ -1722,9 +1722,9 @@ async fn dead_recycle_refuses_unregistered_live_replacement_cas_35f6() {
     task.assignee = Some(name.into());
     task.status = cas_types::TaskStatus::InProgress;
     tasks.add(&task).unwrap();
-    let core = (TEST_HOOKS.core)(cas.clone());
-    let service = (TEST_HOOKS.service)(core);
-    TestApp::factory_request(&service, rmcp::handler::server::wrapper::Parameters(
+    let core = test_hooks().core(cas.clone());
+    let service = core.service();
+    service.factory_request(rmcp::handler::server::wrapper::Parameters(
         serde_json::from_value(serde_json::json!({"action":"recycle_worker", "target":name})).unwrap()))
         .await.unwrap();
     let request = open_spawn_queue_store(&cas).unwrap().peek(10).unwrap().remove(0).id;
@@ -1934,11 +1934,11 @@ async fn recover_worker(recycle: bool, death: Option<cas_types::AgentStatus>, ow
         ..cas_mux::WorkerSpec::builtin_default()
     };
     if recycle {
-        let core = (TEST_HOOKS.core)(cas.clone());
-        let service = (TEST_HOOKS.service)(core);
+        let core = test_hooks().core(cas.clone());
+        let service = core.service();
         let action = if ownership == "lost-package-run" { "clear_context" } else { "recycle_worker" };
         let req = serde_json::from_value(serde_json::json!({"action":action, "target":name})).unwrap();
-        TestApp::factory_request(&service, rmcp::handler::server::wrapper::Parameters(req))
+        service.factory_request(rmcp::handler::server::wrapper::Parameters(req))
             .await.expect("supervisor can recycle a worker whose unpublished work is committed");
         daemon.enqueue_spawn_requests().unwrap();
         let request_id = match daemon.pending_spawns.front().unwrap() {
@@ -2436,7 +2436,7 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
     if register_replacement && cli == cas_mux::SupervisorCli::Codex {
         // SessionStart runs while the predecessor's lease has been released,
         // before the replacement can register or re-take it.
-        assert_eq!((TEST_HOOKS.cleanup_orphaned_tasks)(&cas_dir), 0);
+        assert_eq!(test_hooks().cleanup_orphaned_tasks(&cas_dir), 0);
         assert_eq!(tasks.get("cas-recycled-held").unwrap().status, cas_types::TaskStatus::InProgress);
     }
 
@@ -2561,15 +2561,15 @@ async fn long_transcript_recycle(register_replacement: bool, cli: cas_mux::Super
             let boundary = crate::factory_context_reset::worker_recycle_boundary(&cas_dir, &factory_session, NAME).unwrap();
             let retired_at: std::time::SystemTime = (boundary - chrono::Duration::seconds(10)).into();
             std::fs::File::open(&rollout).unwrap().set_modified(retired_at).unwrap();
-            let path = (MCP.worker_transcript_path_for_agent)(&cas_dir, &replacement).unwrap();
-            assert_eq!((TEST_HOOKS.worker_context_usage)(&cas_dir, &replacement, &path), None);
+            let path = mcp().worker_transcript_path_for_agent(&cas_dir, &replacement).unwrap();
+            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path), None);
             // Valid current-session usage can precede CAS registration.
             write_usage(427372);
             let current_at: std::time::SystemTime = (boundary + (replacement.registered_at - boundary) / 2).into();
             std::fs::File::open(&rollout).unwrap().set_modified(current_at).unwrap();
-            assert_eq!((TEST_HOOKS.worker_context_usage)(&cas_dir, &replacement, &path).unwrap().input_tokens, 427372);
+            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 427372);
             write_usage(28000);
-            assert_eq!((TEST_HOOKS.worker_context_usage)(&cas_dir, &replacement, &path).unwrap().input_tokens, 28000);
+            assert_eq!(test_hooks().worker_context_usage(&cas_dir, &replacement, &path).unwrap().input_tokens, 28000);
         }
         open_agent_store(&cas_dir)
             .unwrap()

@@ -1,4 +1,4 @@
-use super::subdir_test_hooks::{SubdirTestApp, SubdirTestMcpHooks, TEST};
+use super::subdir_test_hooks::subdir_hooks;
 use super::{
     SupervisorWakeClass, WakeSender,
     append_spawn_audit, append_spawn_audit_line, boot_hook_review_detail, boot_model_error_detail,
@@ -108,7 +108,7 @@ async fn spawn_assignment_brief_wakes_daemon_within_transport_budget() {
 /// that brief, so the worker has it before it can start the task.
 #[tokio::test]
 async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
-    use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_SOURCE_PREFIX, MCP};
+    use crate::ui::factory::daemon::mcp_hooks::mcp;
     use super::super::lifecycle::worker_attention_tests::record_bound_rejection;
 
     let _env = crate::test_env_guard::TestEnvGuard::temp_home();
@@ -184,10 +184,10 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     agents.register(&supervisor).unwrap();
     record_bound_rejection(&cas_dir, &task.id, "ver-first");
     record_bound_rejection(&cas_dir, &task.id, "ver-second");
-    let review = SubdirTestApp::publish_test_review(
+    let review = subdir_hooks().publish_test_review(
         &cas_dir, &task.id, &supervisor.id,
     ).await;
-    let inspect_queue = SubdirTestApp::queue_inspector(&cas_dir, supervisor.id);
+    let inspect_queue = subdir_hooks().queue_inspector(&cas_dir, supervisor.id);
     let queues = cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore::open(&cas_dir).unwrap();
     let mut queue = queues.get("factory-session", &worker.name).unwrap();
     queue.pending = vec![task.id.clone()];
@@ -206,7 +206,7 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     let worker_rows = rows.iter().filter(|row| row.target == worker.name).collect::<Vec<_>>();
     assert_eq!(worker_rows.len(), 1, "worker assignment must be reused: {rows:?}");
     // cas-3e412 row 1: a queued start no longer relays task_started.
-    assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(LIFECYCLE_SOURCE_PREFIX)), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.target == "supervisor" && row.source.starts_with(mcp().lifecycle_source_prefix())), "{rows:?}");
     let row = worker_rows[0];
     assert_eq!(row.id, assignment_id);
     assert!(row.prompt.contains(&review), "{}", row.prompt);
@@ -215,7 +215,7 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     ).is_none(), "an initial assignment still waiting for transport must become a continuation");
     queue.record_recipient_transport_delivered(row.id, &worker.name).unwrap();
     queue.mark_transport_delivered(row.id).unwrap();
-    let repair_brief = (MCP.mismatch_brief)(&review);
+    let repair_brief = mcp().mismatch_brief(&review);
     crate::task_assignment::enqueue_queued(&cas_dir, &task, cursor.dispatch_revision, true, &repair_brief).unwrap();
     assert!(queue.peek_all(10).unwrap().iter().all(|row| row.target != worker.name),
         "a handed-off startup must not create another worker turn");
@@ -230,12 +230,12 @@ async fn ct2_p3_spawn_message_carries_the_supervisor_brief() {
     assert!(!prompt.contains("Old brief"), "{prompt}");
     // pin: a note after the brief is not part of it.
     assert!(!prompt.contains("a later note"), "{prompt}");
-    (TEST.emit_verification_dispatch_handoff)(
+    subdir_hooks().emit_verification_dispatch_handoff(
         &cas_dir, queue.as_ref(), "vd-focus", &task.id, "supervisor",
         chrono::Utc::now() + chrono::Duration::minutes(10), &worker.name, None, None, None,
     ).unwrap();
     let handoff = queue.peek_all(10).unwrap().into_iter()
-        .find(|row| row.source == format!("{}vd-focus", TEST.verification_dispatch_source_prefix)).unwrap();
+        .find(|row| row.source == format!("{}vd-focus", subdir_hooks().verification_dispatch_source_prefix())).unwrap();
     assert_eq!(handoff.target, "supervisor");
     assert!(handoff.prompt.contains(focus), "{}", handoff.prompt);
     assert_eq!(super::latest_spawn_brief("no brief here"), None);
@@ -1400,7 +1400,7 @@ fn spawn_verification_carries_the_task_id_to_registration() {
 #[tokio::test]
 async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
     if let Ok(root) = std::env::var("CAS_4CDD_DIAG_ROOT") {
-        (TEST.execute_is_wedged)(
+        subdir_hooks().execute_is_wedged(
             Some(std::path::Path::new(&root)),
             &std::env::var("CAS_4CDD_DIAG_SELECTOR").unwrap(), true,
         ).unwrap();
@@ -1460,8 +1460,8 @@ async fn canary_failure_retains_boot_diagnostics_cas_4cdd() {
         let task = tasks.get(task_id).unwrap();
         assert_eq!(task.status, TaskStatus::Open);
         assert_eq!(task.assignee.as_deref(), if has_pane { None } else { Some(worker) });
-        assert!((TEST.execute_debug)(Some(&cas_dir), worker, 20).is_ok());
-        assert!((TEST.execute_debug)(Some(&cas_dir), &request.to_string(), 20).is_ok());
+        assert!(subdir_hooks().execute_debug(Some(&cas_dir), worker, 20).is_ok());
+        assert!(subdir_hooks().execute_debug(Some(&cas_dir), &request.to_string(), 20).is_ok());
         for selector in [worker.to_string(), request.to_string()] {
             let output = crate::bounded_process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "ui::factory::daemon::runtime::queue_and_events::tests::canary_failure_retains_boot_diagnostics_cas_4cdd", "--nocapture"])

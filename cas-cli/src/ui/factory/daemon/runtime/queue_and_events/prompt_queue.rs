@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::{
     BUSY_RECIPIENT_RECHECK_INTERVAL,
     CLAUDE_REDELIVERY_MAX_ATTEMPTS,
@@ -887,11 +887,11 @@ impl FactoryDaemon {
                 .then(|| hooks().inbox_label(&queued, &supervisor_senders, &supervisor_aliases));
             prompt_with_instructions = format!(
                 "{}\n{}{}\n{}",
-                (MCP.first_message_provenance)(
+                mcp().first_message_provenance(
                     &queued
                 ),
                 supervisor_label.unwrap_or_default(),
-                (MCP.commander_reply_framing)(
+                mcp().commander_reply_framing(
                     &queued,
                 )
                 .unwrap_or_default()

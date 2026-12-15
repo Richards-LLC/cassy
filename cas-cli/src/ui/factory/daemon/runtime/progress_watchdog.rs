@@ -9,7 +9,7 @@
 //! A current gate-refused close is reported with its code and remedy instead
 //! of starting an operator-page clock, unless the gate explicitly needs the operator.
 
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
@@ -80,7 +80,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
             dependency_held.insert(task.id.clone());
         }
         // An unreadable receipt is uncertainty, never proof of a stall.
-        match (MCP.current_close_refusal)(store.as_ref(), task) {
+        match mcp().current_close_refusal(store.as_ref(), task) {
             Ok(Some(refusal)) => { refusals.insert(task.id.clone(), refusal); }
             Ok(None) => {}
             Err(error) => {
@@ -120,8 +120,8 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
         // Inspect only the current blocker, never historical operator waits.
         if task.status == TaskStatus::Blocked {
             if is_held(&task.notes) { return false; }
-            let reason = (MCP.current_hold_reason)(store.as_ref(), &task.id, &task.notes);
-            if reason.is_some_and(|reason| (MCP.reason_is_operator_owned)(&reason)) {
+            let reason = mcp().current_hold_reason(store.as_ref(), &task.id, &task.notes);
+            if reason.is_some_and(|reason| mcp().reason_is_operator_owned(&reason)) {
                 return false;
             }
         }
@@ -182,7 +182,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
         && tasks.iter().any(|task| task.status == TaskStatus::InProgress
             && task.assignee.as_ref().is_some_and(|who| who == &agent.id || who == &agent.name)))
     {
-        if let Some(at) = (MCP.child_progress)(agent, now) {
+        if let Some(at) = mcp().child_progress(agent, now) {
             fingerprint.push(format!("child {} {}", agent.id, at.to_rfc3339()));
         }
     }
@@ -209,7 +209,7 @@ pub(crate) fn observe(cas_dir: &Path, session: &str, now: DateTime<Utc>) -> Opti
 
 fn report_close_held(cas_dir: &Path, held: CloseHeld) {
     for (id, refusal) in held {
-        let key = format!("close-gate-held:{id}:{}", (MCP.close_refusal_key)(&refusal));
+        let key = format!("close-gate-held:{id}:{}", mcp().close_refusal_key(&refusal));
         super::lifecycle::enqueue_worker_attention_relay_detail_with_key(
             cas_dir, "progress_close_refused", "supervisor", Some(&id), None,
             |prefix| format!(

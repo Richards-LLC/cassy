@@ -1,6 +1,6 @@
 //! cas-5f67: the automatic supervisor handoff and clear, through the daemon's
 //! real turn scanner.
-use super::test_mcp_hooks::TEST_HOOKS;
+use super::test_mcp_hooks::test_hooks;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -312,7 +312,7 @@ fn claude_statusline_window_starts_handoff_near_budget_before_compaction() {
     for (window, below, above) in [(200_000, 143_999, 144_000), (1_000_000, 719_999, 720_000)] {
         let mut lane = Lane::new();
         let input = json!({"session_id":"native-5f67","context_window":{"context_window_size":window}});
-        let info = (TEST_HOOKS.parse_claude_code_input)(&input.to_string()).unwrap();
+        let info = test_hooks().parse_claude_code_input(&input.to_string()).unwrap();
         crate::supervisor_auto_clear::record_harness_window(
             &lane.root, info.session_id.as_deref().unwrap(), info.context_window_size.unwrap(),
         );

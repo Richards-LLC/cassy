@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::MCP;
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::{DAEMON_REFRESH_INTERVAL, delivery_ci::persist_ci_watch_results};
 use crate::ui::factory::daemon::{hooks, imports::*, runtime};
 use std::future::poll_fn;
@@ -1397,7 +1397,7 @@ impl FactoryDaemon {
                 && agent.factory_session.as_deref() == Some(self.session_name.as_str())).collect();
             let state = rows.iter().max_by_key(|agent| agent.last_heartbeat)
                 .map(|agent| {
-                    let state = (MCP.worker_shutdown_state)(self.app.cas_dir(), agent);
+                    let state = mcp().worker_shutdown_state(self.app.cas_dir(), agent);
                     match agent.metadata.get("clone_path").and_then(|path| git_head(std::path::Path::new(path))) {
                         Some(tip) => format!("{state}; tip={tip}"),
                         None => state,
@@ -1524,7 +1524,7 @@ fn drain_lifecycle_outbox_once(cas_dir: &std::path::Path) {
     let Ok(agents) = crate::store::open_agent_store(cas_dir) else {
         return;
     };
-    match (MCP.drain_lifecycle_outbox_with_agents)(
+    match mcp().drain_lifecycle_outbox_with_agents(
         sq.as_ref(),
         pq.as_ref(),
         agents.as_ref(),

@@ -1,0 +1,3 @@
+### Fixed — Verification
+
+- **Theoretical findings stay warnings on rejected verdicts** — Was: when a review rejected a delivery for a reproduced `secondary` or `main` finding, every other finding saved as `theoretical` (no runtime repro, or `main` reach on an undeclared journey) also stayed `blocking`, so it counted toward the blocking total and returned to the worker as a required fix in the next delta review. Now: a `theoretical` finding is saved as a warning even when another finding keeps the verdict rejected, and rejected rows already stored that way no longer count it as blocking; unrated legacy findings keep their recorded severity.

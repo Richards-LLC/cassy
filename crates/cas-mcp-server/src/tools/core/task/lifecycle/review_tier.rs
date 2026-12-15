@@ -123,6 +123,9 @@ fn enforces_the_rules(path: &str) -> bool {
         || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/verification_tools/")
         || path == "cas-cli/src/mcp/tools/core/workflow_bindings.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/workflow_bindings/")
+        || path == "crates/cas-mcp-server/src/tools/core/workflow_bindings.rs"
+        || path == "cas-cli/src/mcp/host.rs"
+        || path == "crates/cas-mcp-server/src/host.rs"
         || path.ends_with("worktree_ops.rs")
         || path.starts_with("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/")
         || path.ends_with("workflow/premerge_verification.rs")
@@ -297,6 +300,9 @@ mod tests {
             "crates/cas-mcp-server/src/tools/core/workflow/premerge_verification/automatic/tests.rs",
             "cas-cli/src/mcp/tools/core/workflow_bindings.rs",
             "cas-cli/src/mcp/tools/core/workflow_bindings/verifier_socket.rs",
+            "crates/cas-mcp-server/src/tools/core/workflow_bindings.rs",
+            "cas-cli/src/mcp/host.rs",
+            "crates/cas-mcp-server/src/host.rs",
             "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs",
             "crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/merge_attempt.rs",
         ] {

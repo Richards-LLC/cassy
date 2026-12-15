@@ -4758,6 +4758,7 @@ journeys:
   - crates/cas-project/**
   - cas-cli/src/cli/cloud.rs
   - cas-cli/src/cli/cloud/**
+  - crates/cas-mcp-server/src/cloud_syncer.rs
   - cas-cli/src/cli/doctor.rs
   - cas-cli/src/cli/doctor/**
   - crates/cas-factory-runtime/src/factory/app/handoff.rs
@@ -4800,6 +4801,9 @@ journeys:
   - .gitattributes
   - cas-cli/src/mcp/tools/core/workflow_bindings.rs
   - cas-cli/src/mcp/tools/core/workflow_bindings/**
+  - crates/cas-mcp-server/src/tools/core/workflow_bindings.rs
+  - cas-cli/src/mcp/host.rs
+  - crates/cas-mcp-server/src/host.rs
   - crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs
   - crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/**
   - cas-cli/src/cli/factory/worktree_ops.rs

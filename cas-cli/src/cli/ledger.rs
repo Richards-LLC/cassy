@@ -1399,6 +1399,9 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-mcp-server/src/tools/core/task/lifecycle/merge_close/", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings.rs", "merge gate"),
     ("cas-cli/src/mcp/tools/core/workflow_bindings/", "merge gate"),
+    ("crates/cas-mcp-server/src/tools/core/workflow_bindings.rs", "merge gate"),
+    ("cas-cli/src/mcp/host.rs", "guard"),
+    ("crates/cas-mcp-server/src/host.rs", "guard"),
     ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops.rs", "merge gate"),
     ("crates/cas-mcp-server/src/tools/core/workflow/worktree_ops/", "merge gate"),
 ];

@@ -262,7 +262,7 @@ impl DaemonMcpHooks for McpHost {
         repeat_review::mismatch_brief(detail)
     }
 
-    fn repair_parked(
+    fn repair_parked_delivery(
         &self,
         root: &Path,
         task_id: &str,

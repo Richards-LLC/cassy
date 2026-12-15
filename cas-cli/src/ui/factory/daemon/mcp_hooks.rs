@@ -201,7 +201,7 @@ pub(crate) trait DaemonMcpHooks: Send + Sync {
 
     fn is_repair_hold(&self, error: &rmcp::ErrorData) -> bool;
     fn mismatch_brief(&self, detail: &str) -> String;
-    fn repair_parked(
+    fn repair_parked_delivery(
         &self,
         root: &Path,
         task_id: &str,

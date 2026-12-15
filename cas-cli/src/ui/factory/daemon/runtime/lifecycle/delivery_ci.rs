@@ -360,7 +360,7 @@ impl MergeQueueRepair {
                     "merge_queue_ejected: {detail}\nMerge-queue repair cycle 1 of 1 (rule-176(5)) {}: run every remaining queue check locally in the runner's environment and in parallel, fix all failures in one batch, then re-deliver. A second ejection pages the operator.",
                     Self::marker(*run, head),
                 );
-                match mcp().repair_parked(cas_dir, &task.id, actor, &reason) {
+                match mcp().repair_parked_delivery(cas_dir, &task.id, actor, &reason) {
                     Ok((_, brief)) => {
                         let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                         Some(MergeQueueRepairOutcome::Returned(brief))
@@ -455,7 +455,7 @@ fn return_pr_lane_failure_to_worker(
             return PrLaneReturn::Left;
         }
         let actor = mcp().resolve_notice_recipient(agents.as_ref(), Some(&session)).id;
-        match mcp().repair_parked(cas_dir, &task.id, &actor, &reason) {
+        match mcp().repair_parked_delivery(cas_dir, &task.id, &actor, &reason) {
             Ok((_, brief)) => {
                 let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                 brief

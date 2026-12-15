@@ -344,8 +344,8 @@ if os.environ.get('EXTRA_OUTPUT') == 'true':
         self.assertNotIn('scripts/worker-memory.py', found)
         self.assertIn('docs/design/design-tokens.json', found)
         self.assertIn('scripts/test-ci-journey-evidence-upload.sh', found)
-        self.assertIn('cas-cli/src/hub/server.rs', found)
-        self.assertIn('cas-cli/src/hub/visual_page_csp.txt', found)
+        self.assertIn('crates/cas-hub/src/server.rs', found)
+        self.assertIn('crates/cas-hub/src/visual_page_csp.txt', found)
         self.assertIn('crates/cas-operator-crypto/tests/fixtures/', found)
         # The CLI manifest contributes its version through the classifier's
         # separate version check and the job key's parsed-version binding.

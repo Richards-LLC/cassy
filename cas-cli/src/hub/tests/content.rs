@@ -35,9 +35,9 @@ async fn theme_scene_is_ticketed_and_served_in_a_script_only_sandbox() {
     assert_eq!(f.app.clone().oneshot(Request::get(&url).body(Body::empty()).unwrap()).await.unwrap().status(), StatusCode::NOT_FOUND, "direct wrapper loads are refused");
     let wrapper = get(url.clone()).await.unwrap();
     assert_eq!(wrapper.status(), StatusCode::OK);
-    assert_eq!(wrapper.headers()["content-security-policy"], crate::hub::visual_pages::scene_wrapper_csp("https://controller.example"));
+    assert_eq!(wrapper.headers()["content-security-policy"], crate::hub::scene_wrapper_csp("https://controller.example"));
     assert!(!wrapper.headers().contains_key("x-frame-options"));
-    assert_eq!(to_bytes(wrapper.into_body(), usize::MAX).await.unwrap(), crate::hub::visual_pages::scene_wrapper().as_bytes());
+    assert_eq!(to_bytes(wrapper.into_body(), usize::MAX).await.unwrap(), crate::hub::scene_wrapper().as_bytes());
     let scene_url = url.strip_suffix("wrapper").unwrap().to_owned() + "scene";
     let response = get(scene_url.clone()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);

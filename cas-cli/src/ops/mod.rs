@@ -14,4 +14,5 @@ mod workflow_hooks;
 
 pub use delivery_host::ensure_delivery_host_installed;
 pub use factory_ops_host::install_factory_ops_host;
+pub use hooks_adapter::ensure_hooks_host_installed;
 pub use workflow_host::install_workflow_host;

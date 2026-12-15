@@ -4805,6 +4805,8 @@ journeys:
   - crates/cas-factory-ops/src/qa_evidence_tests.rs
   - cas-cli/src/ops/factory_ops_host.rs
   - cas-cli/src/ops/hooks_adapter.rs
+  - cas-cli/src/ops/workflow_host.rs
+  - crates/cas-workflow/src/host.rs
   - cas-cli/src/mcp/tools/core/task/lifecycle/review_tier.rs
   - crates/cas-workflow/src/factory_worker_check.rs
   - crates/cas-workflow/src/factory_worker_check/**
@@ -6010,6 +6012,7 @@ journeys:
   - hub-web/src/account-meters.ts
   - cas-cli/src/hub/accounts.rs
   - cas-cli/src/hub/account_routes.rs
+  - crates/cas-workflow/src/account_selection.rs
   - hub-web/src/launch-session.ts
   - hub-web/src/launch-session.css
   - hub-web/src/session-launch-access.ts

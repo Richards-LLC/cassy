@@ -17,8 +17,8 @@
 //! 3. Pulling latest changes on MCP server startup
 //!
 //! The sync, coordination, auth and embedding core lives in the `cas-cloud`
-//! crate and is re-exported here at its old `cas::cloud` paths. The peer
-//! coordination modules below stay in `cas` until they move as one unit.
+//! crate. This module re-exports that core and implements peer coordination
+//! in `cas-workflow`. The CLI re-exports both at `cas::cloud`.
 
 use std::path::Path;
 

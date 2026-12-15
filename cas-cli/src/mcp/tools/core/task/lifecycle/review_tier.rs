@@ -103,6 +103,9 @@ fn enforces_the_rules(path: &str) -> bool {
         || path == "cas-cli/src/ops/delivery_host.rs"
         || path == "crates/cas-delivery/src/host.rs"
         || path == "crates/cas-delivery/src/peer_ask_gate.rs"
+        || path == "crates/cas-workflow/src/host.rs"
+        || path == "crates/cas-workflow/src/qa_batch/release_close.rs"
+        || path == "crates/cas-workflow/src/factory_worker_check.rs"
         || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")
@@ -231,6 +234,7 @@ mod tests {
             "cas-cli/src/cli/hub/server.rs",
             "crates/cas-factory-ops/src/worktree/git/branch_ops.rs",
             "crates/cas-delivery/src/epic_eta.rs",
+            "crates/cas-workflow/src/account_selection.rs",
             "cas-cli/src/builtins/skills/cas-worker.md",
             "AGENTS.md",
             ".claude/agents/x.md",
@@ -251,6 +255,10 @@ mod tests {
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool.rs",
             "cas-cli/src/hooks/handlers/handlers_events/pre_tool/git_scope.rs",
             "cas-cli/src/ops/hooks_adapter.rs",
+            "cas-cli/src/ops/workflow_host.rs",
+            "crates/cas-workflow/src/host.rs",
+            "crates/cas-workflow/src/qa_batch/release_close.rs",
+            "crates/cas-workflow/src/factory_worker_check.rs",
             "cas-cli/src/ops/factory_ops_host.rs",
             "cas-cli/src/ops/delivery_host.rs",
             "crates/cas-delivery/src/host.rs",

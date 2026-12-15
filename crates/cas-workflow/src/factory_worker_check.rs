@@ -23,15 +23,8 @@ mod receipts;
 
 pub use crate::host::Application;
 
-/// The application core a supervisor receipt is recorded through: MCP's
-/// request core, or the CLI's core for the project.
-pub trait SupervisorContext {
-    /// The core's project Cassy root and its live registered supervisor.
-    fn supervisor_context(&self) -> Option<(&Path, String)>;
-}
-
 pub trait WorkerCheckHooks {
-    fn cli_core(&self, cas_root: &Path) -> Box<dyn SupervisorContext>;
+    fn cli_core(&self, cas_root: &Path) -> Box<dyn std::any::Any>;
     fn resolve_agent_identity(
         &self,
         agents: &dyn cas_store::AgentStore,
@@ -649,12 +642,12 @@ pub fn record_supervisor_test_from_cli(
 /// normal receipt key. The authority, task binding and provenance are checked
 /// here so MCP and CLI use exactly the same path.
 pub fn record_supervisor_test(
-    core: &dyn SupervisorContext,
+    core: &dyn std::any::Any,
     task_id: &str,
     payload: &str,
 ) -> Result<String> {
-    let (cas_root, supervisor_id) = core
-        .supervisor_context()
+    let (cas_root, supervisor_id) = Application
+        .supervisor_context(core)
         .context("record_test_receipt requires a live registered supervisor")?;
     if payload.len() > 512 * 1024 {
         bail!("supervisor evidence payload exceeds 512 KiB");

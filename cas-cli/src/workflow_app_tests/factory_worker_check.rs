@@ -639,6 +639,21 @@ exec "$@" > target/raw.log 2>&1"#);
     record_supervisor_test_from_cli(&root, "cas-70b8", &request).unwrap();
     assert_eq!(passing_test_packages(&root, &repo, &head), vec!["cas"]);
 
+    // Neither a claimed identity nor an authenticated worker may replace
+    // a valid supervisor receipt or withdraw it with a failed retry.
+    let original = std::fs::read(&receipt_path).unwrap();
+    let claimed = (root.clone(), "supervisor-id");
+    env.set("CAS_SESSION_ID", "worker-id");
+    let worker = crate::mcp::CasCore::for_cli(root.clone());
+    for caller in [&claimed as &dyn std::any::Any, &worker] {
+        for exit_code in [0, 1] {
+            evidence["exit_code"] = exit_code.into();
+            assert!(record_supervisor_test(caller, "cas-70b8", &evidence.to_string()).is_err());
+            assert_eq!(std::fs::read(&receipt_path).unwrap(), original);
+        }
+    }
+    env.set("CAS_SESSION_ID", "supervisor-id");
+
     // Use actual registered gate identities in the admission fixture;
     // bracket syntax alone must never authorize prose assertions.
     std::fs::create_dir(repo.join("cas-cli/src")).unwrap();

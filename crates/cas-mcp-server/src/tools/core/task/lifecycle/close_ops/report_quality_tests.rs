@@ -84,8 +84,8 @@ fn report_gate_refuses_the_1627_dump_and_passes_the_exemplar_cas_5d07() {
     assert!(partial.iter().any(|finding| finding.code == "critique-floor"), "{partial:?}");
 
     let head = commit(repo.path(), &[
-        ("docs/reports/2026-11-06-factory-metrics.html", include_str!("../../../../../../builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html")),
-        ("docs/reports/2026-11-06-factory-metrics.brief.md", include_str!("../../../../../../builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md")),
+        ("docs/reports/2026-11-06-factory-metrics.html", include_str!("../../../../../../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.html")),
+        ("docs/reports/2026-11-06-factory-metrics.brief.md", include_str!("../../../../../../../../cas-cli/src/builtins/skills/cas-html-reports/references/examples/executive-variance-brief.why.md")),
     ]);
     assert_eq!(run(&mut task, &head), Ok(vec![]));
 }

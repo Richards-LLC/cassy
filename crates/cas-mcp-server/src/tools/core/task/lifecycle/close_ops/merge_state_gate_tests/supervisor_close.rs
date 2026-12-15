@@ -1774,12 +1774,12 @@ fn docs_only_park_maps_to_no_journey_while_hub_source_still_does_cas_a472() {
     std::fs::create_dir_all(repo.join("docs/qa")).unwrap();
     std::fs::write(
         repo.join("scripts/journeys-for-diff.py"),
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/journeys-for-diff.py")),
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/journeys-for-diff.py")),
     )
     .unwrap();
     std::fs::write(
         repo.join("docs/qa/journeys.md"),
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/qa/journeys.md")),
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/qa/journeys.md")),
     )
     .unwrap();
     let qa = crate::config::QaConfig::default();

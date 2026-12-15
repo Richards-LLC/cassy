@@ -1113,7 +1113,7 @@ mod tests {
         let sweep = dir.join("visual-qa");
         std::fs::create_dir_all(&sweep).unwrap();
         macro_rules! captured {
-            ($path:literal) => { include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/visual-qa-fixtures/batch-park/", $path)) };
+            ($path:literal) => { include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/visual-qa-fixtures/batch-park/", $path)) };
         }
         let install = |target: &Path, fixture: &[u8], revision: &str, shot: &[u8], update_digest: bool| {
             let mut report: serde_json::Value = serde_json::from_slice(fixture).unwrap();

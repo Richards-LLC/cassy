@@ -760,9 +760,9 @@ mod tests {
     #[test]
     fn agy_in_flight_tool_call_follows_the_recorded_calls() {
         let parallel =
-            include_str!("../../../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+            include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
         let background =
-            include_str!("../../../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+            include_str!("../../../../../../cas-cli/tests/fixtures/worker-liveness/agy-background-task.jsonl");
         let in_flight = |text: &str, lines: usize| {
             let prefix: String = text
                 .lines()

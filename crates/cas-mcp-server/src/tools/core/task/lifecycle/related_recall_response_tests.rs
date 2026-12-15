@@ -1116,7 +1116,7 @@ async fn cas_ddbb_create_inherits_only_an_eligible_active_binding() {
                     response.replace(&child.id, "cas-new").trim(),
                     include_str!(concat!(
                         env!("CARGO_MANIFEST_DIR"),
-                        "/../docs/design/cli/task-create-inheritance.capture.txt"
+                        "/../../docs/design/cli/task-create-inheritance.capture.txt"
                     ))
                     .trim(),
                     "real create receipt matches the terminal capture"
@@ -1900,7 +1900,7 @@ async fn stakeholder_source_create_names_the_slack_claim_owner_cas_12c1() {
     core.set_agent_id_for_testing(beta.id.clone());
     crate::cloud::set_canonical_id_in_config_toml(temp.path(), "github.com/richards-llc/cassy").unwrap();
     let source = "https://richards-llc.slack.com/archives/C08COORD01/p1760616000123456";
-    let contract: serde_json::Value = serde_json::from_str(include_str!("../../../../../../tests/fixtures/coordination_contract/v1/external_work--claim.json")).unwrap();
+    let contract: serde_json::Value = serde_json::from_str(include_str!("../../../../../../../cas-cli/tests/fixtures/coordination_contract/v1/external_work--claim.json")).unwrap();
     // pin: the coordination v1 fixture names its cross-machine ownership refusal case.
     let mut held = contract["cases"].as_array().unwrap().iter().find(|case| case["name"] == "held by a peer").unwrap()["response"]["payload"].clone();
     let owner = held["receipt"]["visible_owner"]["label"].as_str().unwrap().to_owned();

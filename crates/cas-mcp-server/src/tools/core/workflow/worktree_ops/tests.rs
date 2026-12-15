@@ -386,7 +386,7 @@ fn displaced_heavy_slot_job_does_not_cancel_a_green_lane_cas_7dd2d() {
     use crate::factory_ci_retry::CiStatus;
     let mut env = crate::test_env_guard::TestEnvGuard::new();
     let incident: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../../tests/fixtures/ci_displaced_job/run-47460159236-check-runs.json"
+        "../../../../../../../cas-cli/tests/fixtures/ci_displaced_job/run-47460159236-check-runs.json"
     )).unwrap();
     let mut fan_in_cancelled = incident.clone();
     for check in fan_in_cancelled["check_runs"].as_array_mut().unwrap() {

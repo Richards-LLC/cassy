@@ -160,8 +160,8 @@ pub(crate) fn prompt(core: &CasCore, task: &Task, dispatch: &VerificationDispatc
     }
     let criteria_only = config.verification().criteria_only;
     let (verifier, gate, deferral, frames) = if criteria_only {
-        (include_str!("../../../../../builtins/agents/task-verifier.body.md"),
-         include_str!("../../../../../builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
+        (include_str!("../../../../../../../cas-cli/src/builtins/agents/task-verifier.body.md"),
+         include_str!("../../../../../../../cas-cli/src/builtins/skills/cas-qa-craft/references/verifier-evidence-gate.md"),
          "Evidence only a release can produce (measurements, journeys) is deferred to the owner the task names: record the row and that owner, with no supervisor_call. Any question beyond that policy still requires supervisor_call.",
          "")
     } else {

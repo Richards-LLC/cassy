@@ -1055,7 +1055,7 @@ mod tests {
             )
         };
         let parallel =
-            include_str!("../../../../tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
+            include_str!("../../../../../cas-cli/tests/fixtures/worker-liveness/agy-parallel-calls.jsonl");
         let start = ts("2026-12-09T03:20:16Z");
         assert_eq!(observe(parallel, 1), (Some(start), None, None));
         assert_eq!(observe(parallel, 3), (Some(start), Some(start), None));
@@ -1071,7 +1071,7 @@ mod tests {
         // A background task finishing re-invokes the model: the new turn start
         // drops the previous turn's completion until its own end.
         let background =
-            include_str!("../../../../tests/fixtures/worker-liveness/agy-background-task.jsonl");
+            include_str!("../../../../../cas-cli/tests/fixtures/worker-liveness/agy-background-task.jsonl");
         let resumed = ts("2026-12-09T03:17:23Z");
         assert_eq!(observe(background, 6).2, Some(ts("2026-12-09T03:17:11Z")));
         assert_eq!(observe(background, 7), (Some(resumed), None, None));

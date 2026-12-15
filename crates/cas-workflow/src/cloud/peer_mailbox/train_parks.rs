@@ -190,13 +190,30 @@ pub fn authorize(root: &Path, task: &Task, actor: &Agent) -> Result<(), String> 
 }
 
 pub fn require_admitted(root: &Path, task: &Task) -> Result<(), String> {
-    if let Some(park) = parked(task)? {
+    if let Some(park) = parked(task)? && !redelivered_here(root, task, &park) {
         if !admitted(root, task, &park.branch, &park.tip) {
             return Err(crate::gates::tag("G-113", "Remote delivery is not a current admitted owner park"));
         }
         crate::artifacts::proof::materialize_peer_evidence(root, task)?;
     }
     Ok(())
+}
+
+/// G-113 (cas-a142): a returned remote park is superseded only by a later
+/// delivery cycle that a worker of this host parked. Only local state counts:
+/// Cloud sync writes neither agents nor claim history, while every task field
+/// and note (including `CAS_PARK`) can arrive from another machine.
+fn redelivered_here(root: &Path, task: &Task, park: &Park) -> bool {
+    if park.cycle >= task.deliverables.delivery_cycle || task.status != TaskStatus::AwaitingMerge { return false; }
+    let Ok(agents) = crate::store::open_agent_store(root) else { return false };
+    let last = agents.get_lease_history(&task.id, Some(1)).ok().and_then(|history| history.into_iter().next());
+    let worker = last.and_then(|last| agents.get(&last.agent_id).ok());
+    agents.get_lease(&task.id).is_ok_and(|lease| lease.is_none())
+        && task.assignee.as_deref().zip(worker).is_some_and(|(assignee, worker)| worker.role == AgentRole::Worker
+            && !worker.metadata.contains_key("train_owner")
+            && worker.machine_id.as_deref() == Some(Agent::get_or_generate_machine_id().as_str())
+            && (assignee == worker.id || assignee.eq_ignore_ascii_case(&worker.name))
+            && !assignee.eq_ignore_ascii_case(&park.worker) && !assignee.eq_ignore_ascii_case(&park.name))
 }
 
 pub fn publish_ready(root: &Path, task: &Task, worker: &Agent) -> Result<Option<i64>, String> {

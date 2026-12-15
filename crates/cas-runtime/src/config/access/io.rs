@@ -200,8 +200,9 @@ fn qa_value(qa: Option<&QaConfig>) -> toml::Value {
         .unwrap_or_else(empty_qa_table)
 }
 
-/// The user layer is `[qa]` plus the machine-wide `factory.max_workers`.
-fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>), MemError> {
+/// The user layer is `[qa]` plus the machine-wide `factory.max_workers` and
+/// `factory.supervisor_context_budget_percent` (GH #2922).
+fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>, Option<u8>), MemError> {
     let toml_path = dir.join("config.toml");
     let yaml_path = dir.join("config.yaml");
     let document: toml::Value = if toml_path.exists() {
@@ -210,7 +211,7 @@ fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>), MemError
     } else if yaml_path.exists() {
         serde_yaml::from_str(&fs::read_to_string(yaml_path)?)?
     } else {
-        return Ok((empty_qa_table(), None));
+        return Ok((empty_qa_table(), None, None));
     };
     let qa = document.get("qa").cloned().unwrap_or_else(empty_qa_table);
     // Fail on invalid user policy rather than silently changing its QA mode.
@@ -226,7 +227,12 @@ fn read_user_source(dir: &Path) -> Result<(toml::Value, Option<usize>), MemError
             dir.display()
         ));
     }
-    Ok((qa, max_workers))
+    let budget_percent = document.get("factory")
+        .and_then(|factory| factory.get("supervisor_context_budget_percent"))
+        .and_then(toml::Value::as_integer)
+        .and_then(|n| u8::try_from(n).ok())
+        .filter(|n| (1..=100).contains(n));
+    Ok((qa, max_workers, budget_percent))
 }
 
 fn overlay_qa(base: &mut toml::Value, overrides: &toml::Value) {
@@ -351,13 +357,14 @@ impl Config {
                     } else { host.join("config.yaml") };
                     eprintln!("Warning: unreadable or invalid user QA defaults in {}\n  User defaults ignored; project and built-in settings apply.\n  Repair this file to restore inheritance.", path.display());
                 });
-                (empty_qa_table(), None)
+                (empty_qa_table(), None, None)
             })
         } else {
-            (empty_qa_table(), None)
+            (empty_qa_table(), None, None)
         };
-        let (user, user_max_workers) = user;
+        let (user, user_max_workers, user_budget_percent) = user;
         config.user_max_workers = user_max_workers;
+        config.user_supervisor_context_budget_percent = user_budget_percent;
         if let Some(layers) = &mut config.qa_layers {
             layers.user = user;
         } else {
@@ -493,7 +500,7 @@ impl Config {
 
     /// Load project config with host-level `~/.cas/config.toml` staging defaults.
     ///
-    /// QA keys and `factory.max_workers` inherit user defaults in `load`. Project config wins when it
+    /// QA keys, `factory.max_workers` and `factory.supervisor_context_budget_percent` inherit user defaults in `load`. Project config wins when it
     /// sets `[staging]`; other sections remain project-local to avoid
     /// leaking operator-level hooks, telemetry, LLM, or factory settings into
     /// arbitrary repositories.

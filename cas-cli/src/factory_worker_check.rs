@@ -21,10 +21,19 @@ mod admission;
 mod lane_lock;
 mod receipts;
 
-mod integration {
-    pub(super) use crate::mcp::CasCore;
-    pub(super) use crate::mcp::tools::core::task::resolve_agent_identity;
-    pub(super) use crate::ui::factory::seed_worker_target_from_baseline;
+pub(crate) struct Application;
+
+pub(crate) trait WorkerCheckHooks {
+    type Core;
+
+    fn cli_core(&self, cas_root: &Path) -> Self::Core;
+    fn supervisor_context<'a>(&self, core: &'a Self::Core) -> Option<(&'a Path, String)>;
+    fn resolve_agent_identity(
+        &self,
+        agents: &dyn cas_store::AgentStore,
+        assignee: &str,
+    ) -> Option<cas_types::Agent>;
+    fn seed_worker_target_from_baseline(&self, cas_root: &Path, repo: &Path) -> Result<()>;
 }
 
 pub(crate) use admission::*;
@@ -590,7 +599,7 @@ pub(crate) fn assigned_worker_checkout(cas_root: &Path, task: &cas_types::Task) 
     let worker = task
         .assignee
         .as_deref()
-        .and_then(|assignee| integration::resolve_agent_identity(agents.as_ref(), assignee))
+        .and_then(|assignee| Application.resolve_agent_identity(agents.as_ref(), assignee))
         .filter(|agent| agent.role == cas_types::AgentRole::Worker)
         .context("task must be assigned to a registered worker")?;
     // Same metadata/convention precedence as the factory worker roster.
@@ -624,7 +633,7 @@ pub(crate) fn record_supervisor_test_from_cli(
     request: &Path,
 ) -> Result<String> {
     let payload = read_supervisor_test_request(request)?;
-    let core = integration::CasCore::for_cli(cas_root.to_path_buf());
+    let core = Application.cli_core(cas_root);
     record_supervisor_test(&core, task_id, &payload)
 }
 
@@ -632,13 +641,13 @@ pub(crate) fn record_supervisor_test_from_cli(
 /// normal receipt key. The authority, task binding and provenance are checked
 /// here so MCP and CLI use exactly the same path.
 pub(crate) fn record_supervisor_test(
-    core: &integration::CasCore,
+    core: &<Application as WorkerCheckHooks>::Core,
     task_id: &str,
     payload: &str,
 ) -> Result<String> {
-    let supervisor = core.resolve_live_supervisor_authority().map_err(|_| {
-        anyhow::anyhow!("record_test_receipt requires a live registered supervisor")
-    })?;
+    let (cas_root, supervisor_id) = Application
+        .supervisor_context(core)
+        .context("record_test_receipt requires a live registered supervisor")?;
     if payload.len() > 512 * 1024 {
         bail!("supervisor evidence payload exceeds 512 KiB");
     }
@@ -653,7 +662,7 @@ pub(crate) fn record_supervisor_test(
     let test = targeted_test(&evidence.cargo_args).context(
         "cargo_args must be nextest run -p <crate> [--lib|--test <harness>] -E 'test(name)'",
     )?;
-    let root = core.cas_root.canonicalize()?;
+    let root = cas_root.canonicalize()?;
     let tasks = crate::store::open_task_store(&root)?;
     let task = tasks.get(task_id)?;
     if task.status == cas_types::TaskStatus::Closed {
@@ -758,7 +767,7 @@ pub(crate) fn record_supervisor_test(
         bail!("task assignment or checkout changed while recording; no PASS receipt recorded");
     }
     let provenance = SupervisorRecordedProof {
-        supervisor_id: supervisor.id,
+        supervisor_id,
         task_id: task_id.to_string(),
         tested_repo,
         cargo_args: evidence.cargo_args,
@@ -1609,7 +1618,7 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     // A parked target may contain proof logs but no debug artifacts. Seed only
     // missing children from the published immutable baseline under the lane lock.
-    if let Err(error) = integration::seed_worker_target_from_baseline(&cas_root, &repo) {
+    if let Err(error) = Application.seed_worker_target_from_baseline(&cas_root, &repo) {
         tracing::warn!(%error, "worker target re-seed skipped; Cargo will rebuild privately");
     }
     if let Err(error) = crate::factory_review_scratch::seed_target_from_worker(&cas_root, &repo) {
@@ -1891,6 +1900,9 @@ fn execute_selection_at(cas_root: &Path, args: &[String], cwd: &Path, cargo: &Pa
     }
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+pub(crate) use tests::WorkerHookTest;
 
 #[cfg(test)]
 mod tests;

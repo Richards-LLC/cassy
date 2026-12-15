@@ -3,6 +3,15 @@ use super::*;
 mod capacity;
 mod receipt_reuse;
 
+#[cfg(unix)]
+pub(crate) trait WorkerHookTest {
+    fn handle_pre_tool_use(
+        &self,
+        request: &cas_core::hooks::types::HookInput,
+        root: Option<&Path>,
+    ) -> Result<cas_core::hooks::types::HookOutput, crate::error::MemError>;
+}
+
 #[test]
 fn slow_classification_keeps_emitting_progress_before_admission_gh_2121() {
     let (lines, received) = std::sync::mpsc::channel();
@@ -1525,7 +1534,7 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     // cas-b538: the worker hook refuses cargo instead of rewriting it into
     // this runner; the runner itself stays for supervisors and JS checks.
     let decision = |request: &HookInput| {
-        let output = crate::hooks::handlers::handle_pre_tool_use(request, Some(&root)).unwrap();
+        let output = Application.handle_pre_tool_use(request, Some(&root)).unwrap();
         serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()).map(str::to_string)
     };
     assert_eq!(decision(&request).as_deref(), Some("deny"));
@@ -1588,7 +1597,7 @@ fn cas_c0ec_documented_redirect_passes_clean_gate_without_compilation() {
     ] {
         let mut denied = request.clone();
         denied.tool_input = Some(serde_json::json!({"command":command}));
-        let output = crate::hooks::handlers::handle_pre_tool_use(&denied, Some(&root)).unwrap();
+        let output = Application.handle_pre_tool_use(&denied, Some(&root)).unwrap();
         assert_eq!(serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()),
             Some("deny"), "{command}");
         assert!(!allowed_args(&command.split_whitespace().skip(2).map(str::to_string).collect::<Vec<_>>()));
@@ -2096,7 +2105,7 @@ printf '     Summary [ 0.01s] 1 test run: 1 passed, 0 skipped\n'
             tool_name: Some("Bash".into()), agent_role: Some("worker".into()),
             tool_input: Some(serde_json::json!({"command": command})), ..Default::default()
         };
-        let output = crate::hooks::handlers::handle_pre_tool_use(&request, Some(&root)).unwrap();
+        let output = Application.handle_pre_tool_use(&request, Some(&root)).unwrap();
         assert_eq!(serde_json::to_value(output).unwrap().pointer("/hookSpecificOutput/permissionDecision").and_then(|value| value.as_str()), Some("deny"));
     }
 }

@@ -12,11 +12,20 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::store::{open_agent_store, open_task_store};
-use cas_types::{AgentRole, TaskStatus};
+use cas_store::AgentStore;
+use cas_types::{Agent, AgentRole, TaskStatus};
 
-mod integration {
-    pub(super) use crate::mcp::tools::core::task::lifecycle::supervisor_push::resolve_worker_supervisor;
-    pub(super) use crate::mcp::tools::core::task::task_assignee_matches_agent;
+pub(crate) struct Application;
+
+pub(crate) trait FactoryCapacityHooks {
+    fn task_assignee_matches_agent(
+        &self,
+        agents: &dyn AgentStore,
+        assignee: Option<&str>,
+        worker: &Agent,
+    ) -> bool;
+
+    fn supervisor_name(&self, agents: &dyn AgentStore, session: &str) -> Option<String>;
 }
 
 const RETRY_SECONDS: i64 = 120;
@@ -212,7 +221,7 @@ fn current(root: &Path, wait: &CapacityWait, now: DateTime<Utc>) -> Result<bool>
         return Ok(false);
     };
     if task.status != TaskStatus::InProgress
-        || !integration::task_assignee_matches_agent(
+        || !Application.task_assignee_matches_agent(
             agents.as_ref(),
             task.assignee.as_deref(),
             &worker,
@@ -266,7 +275,7 @@ fn binding(root: &Path, repo: &Path, now: DateTime<Utc>) -> Result<Option<Capaci
             };
             if task.status != TaskStatus::InProgress
                 || lease.expires_at <= now
-                || !integration::task_assignee_matches_agent(
+                || !Application.task_assignee_matches_agent(
                     agents.as_ref(),
                     task.assignee.as_deref(),
                     &worker,
@@ -516,10 +525,8 @@ pub(crate) fn assistance_queued(
                 .session
                 .as_deref()
                 .filter(|session| !session.trim().is_empty())
-                .and_then(|session| {
-                    integration::resolve_worker_supervisor(agents.as_ref(), Some(session))
-                })
-                .is_some_and(|owner| owner.name.eq_ignore_ascii_case(target));
+                .and_then(|session| Application.supervisor_name(agents.as_ref(), session))
+                .is_some_and(|name| name.eq_ignore_ascii_case(target));
         if owns_notice {
             wait.notified = true;
             write(root, &wait)?;

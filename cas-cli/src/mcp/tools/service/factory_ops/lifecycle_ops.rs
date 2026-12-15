@@ -95,8 +95,7 @@ impl CasService {
             .unwrap_or_else(|| req.task_id.as_deref().into_iter().collect());
         if staffing_tasks.is_empty() {
             if let Some(epic) = ctx.factory_session.as_deref()
-                .and_then(|session| std::fs::read_to_string(crate::ui::factory::metadata_path(session)).ok())
-                .and_then(|raw| serde_json::from_str::<crate::ui::factory::SessionMetadata>(&raw).ok())
+                .and_then(read_session_metadata)
                 .and_then(|metadata| metadata.pinned_epic_id.or(metadata.epic_id))
             {
                 crate::epic_design_review::ensure_staffing_allowed(&self.inner.cas_root, &epic)
@@ -111,7 +110,7 @@ impl CasService {
         let provisioner_build = ctx
             .factory_session
             .as_ref()
-            .and_then(|_| crate::ui::factory::installed_provisioner_build_hash().ok());
+            .and_then(|_| Application::installed_provisioner_build_hash().ok());
         self.factory_spawn_workers_in_with_provisioner_build(
             ctx,
             req,
@@ -505,7 +504,7 @@ impl CasService {
             .iter()
             .any(|worker| adopted_workers.contains(&worker.id))
         {
-            crate::ui::factory::process_groups::list(&self.inner.cas_root)
+            Application::process_groups(&self.inner.cas_root)
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
         } else {
             Vec::new()
@@ -562,24 +561,22 @@ impl CasService {
                 // ancestry before stopping the leader; revalidate every PID.
                 let (pid, starttime) = (group.pgid, group.pid_starttime);
                 let tree_stopped = tokio::task::spawn_blocking(move || {
-                    crate::ui::factory::server_registry::kill_process_tree_fingerprinted(pid, starttime)
+                    Application::kill_process_tree_fingerprinted(pid, starttime)
                 })
                 .await
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?
                 .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                if tree_stopped && crate::ui::factory::process_groups::status(group)
-                    == crate::ui::factory::process_groups::ProcessGroupStatus::Unverifiable
-                {
+                if tree_stopped && Application::group_is_unverifiable(group) {
                     // macOS may withhold the fingerprint of the just-killed
                     // zombie leader until its parent reaps it. The verified
                     // tree is stopped; preserve the ambiguous group record
                     // for GC rather than signal a numerically identified group.
                     continue;
                 }
-                let outcome = crate::ui::factory::process_groups::reap(&self.inner.cas_root, group)
+                let outcome = Application::reap_group(&self.inner.cas_root, group)
                     .await
                     .map_err(|error| Self::error(ErrorCode::INTERNAL_ERROR, error.to_string()))?;
-                if outcome == crate::ui::factory::process_groups::ReapOutcome::FingerprintMismatch {
+                if outcome == Application::FINGERPRINT_MISMATCH {
                     return Err(Self::error(
                         ErrorCode::INVALID_REQUEST,
                         "Adopted worker process identity changed; registration preserved",
@@ -779,7 +776,7 @@ impl CasService {
             })
             .max_by_key(|agent| {
                 (
-                    super::super::agent_liveness::evaluate_supervision_liveness(agent).is_live(),
+                    cas_runtime::agent_liveness::evaluate_supervision_liveness(agent).is_live(),
                     agent.registered_at,
                 )
             })
@@ -823,7 +820,7 @@ impl CasService {
         // that work. A stale heartbeat alone never grants this exception:
         // process liveness still protects a running harness's unsaved work.
         let recovering_dead_worker = factory_session.is_some()
-            && !super::super::agent_liveness::evaluate_supervision_liveness(&worker).is_live();
+            && !cas_runtime::agent_liveness::evaluate_supervision_liveness(&worker).is_live();
         // GH #2185: commits that are only local survive a recycle in the kept
         // worktree and branch; only uncommitted files need the worker's checkpoint.
         let only_commits_unpushed = snapshot
@@ -1179,7 +1176,6 @@ impl CasService {
         held: bool,
     ) -> Result<CallToolResult, McpError> {
         use crate::store::{open_agent_store, open_reminder_store};
-        use crate::ui::factory::{metadata_path, persist_session_metadata_worker_hold_at};
         use cas_types::{AgentRole, AgentStatus};
 
         let action = if held {
@@ -1256,8 +1252,8 @@ impl CasService {
                 format!("Failed to open reminder store: {error}"),
             )
         })?;
-        let path = metadata_path(&factory_session);
-        persist_session_metadata_worker_hold_at(&path, worker_name, held).map_err(|error| {
+        let path = Application::metadata_path(&factory_session);
+        Application::persist_worker_hold(&path, worker_name, held).map_err(|error| {
             Self::error(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to update worker hold state: {error}"),
@@ -1271,7 +1267,7 @@ impl CasService {
         let reminder_count = match updated {
             Ok(count) => count,
             Err(error) => {
-                let rollback = persist_session_metadata_worker_hold_at(&path, worker_name, !held)
+                let rollback = Application::persist_worker_hold(&path, worker_name, !held)
                     .err()
                     .map(|rollback| format!("; restoring the hold state also failed: {rollback}"))
                     .unwrap_or_default();

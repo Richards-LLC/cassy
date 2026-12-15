@@ -1,6 +1,7 @@
 //! Reserve generated worker identities before task/queue binding. Names keep
 //! N1 (cas-dc08): no new worker shares another's `factory/` namespace. All Git and
 //! store reads run off the MCP executor, never on the daemon's render loop.
+use super::{Application, FactoryOpsUiHooks};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,7 @@ fn reserved(root: &Path, task_id: Option<&str>) -> Result<Reserved, String> {
     use cas_store::SpawnQueueStore;
     let session_repo = crate::worktree::GitOperations::detect_repo_root(root)
         .map_err(|error| format!("spawn refused: cannot inspect factory branch names in {}: {error}. Git and a valid repository are required for isolated workers; no worker was queued.", root.display()))?;
-    let repo = crate::ui::factory::spawn_worktree_repo_root(root, &session_repo, task_id)?;
+    let repo = Application::spawn_worktree_repo_root(root, &session_repo, task_id)?;
     let mut names = crate::factory_isolation::WorkerNameRegistry::load(root, &repo)?;
     let agents = crate::store::open_agent_store(root).map_err(|error| error.to_string())?;
     let mut identities: HashSet<String> = agents

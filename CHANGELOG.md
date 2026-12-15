@@ -7,6 +7,22 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [4.98.1] - 2026-12-15
+
+### Fixed — Factory
+
+- **Rust test discovery in path-attributed modules** — Worker checks now find
+  tests in plain child modules stored beside their `#[path]` parent file.
+- **Local redelivery after a returned remote park** — Was: when the train owner requested changes on a remote worker's delivery and a worker on the owner's own machine redelivered it, merge and close still refused it with G-113 because the earlier remote park note was treated as the current delivery. Now: a later delivery cycle parked by a worker of the owner's machine, proven by that machine's own claim history, is merged as a local delivery. Remote deliveries still need a current admitted owner park.
+
+### Changed — Build
+
+- **Delivery crate** — Was: deliverable reports and captures, themes, Fixy sync, the fast lane, the peer-ask and design-review gates, pending delivery, pinned lanes, factory autostaff, candidate queue, standby, permission relay, context reset and tool readiness, QA seed, traffic and upkeep, retrieval evaluation and parity, Sentry, supervisor branch recovery, account links, DB branches, model evaluation and the other delivery modules (about 32,700 lines) compiled inside the `cas` crate. Now: they compile as the separate `cas-delivery` workspace crate, which `cas` re-exports at the same `cas::` paths. Calls back into the CLI, MCP handlers, hooks and the factory UI go through a host that `cas` installs at startup. Log events that use the default module target now report `cas_delivery::` targets.
+
+### Changed — Factory
+
+- **Supervisor context clear scales with the model window** — Was: an automatic supervisor clear fired at 80% of the model window but never above `factory.supervisor_wake_input_budget` (default 300,000), so by default the budget was 30% of a 1M window and about 58% of a 512K one; Antigravity (`agy`) supervisors reported no window. Now: `factory.supervisor_context_budget_percent` (default 80) sets the budget as a share of the window, about 410,000 tokens on 512K and 800,000 on 1M. Gemini 4 models under `agy` declare Antigravity's 512,000-token compaction ceiling as their window. An explicit `factory.supervisor_wake_input_budget`, including 300000, remains a ceiling and the budget for an unknown window; unset (shown as `(default)` in `cas config`) an unknown window uses 300,000; 0 still disables. Projects inherit the percentage from `~/.cas/config.toml` unless they set it.
+
 ## [4.98.0] - 2026-12-15
 
 ### Fixed — Commander

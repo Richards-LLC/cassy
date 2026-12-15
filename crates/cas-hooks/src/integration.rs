@@ -19,6 +19,7 @@ use chrono::{DateTime, Utc};
 use cmcp_core::{ProxyCaller, ProxyEngine, config::Config as ProxyConfig};
 #[cfg(feature = "mcp-proxy")]
 use serde_json::Value;
+use std::any::Any;
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "mcp-proxy")]
@@ -35,13 +36,15 @@ static HOST: OnceLock<&'static dyn HooksHost> = OnceLock::new();
 ///
 /// When a different host is already installed.
 pub fn install(host: &'static dyn HooksHost) {
-    install_once(&HOST, host);
+    let installed = *HOST.get_or_init(|| host);
+    refuse_a_different_host(installed, host);
 }
 
-fn install_once<T: ?Sized>(cell: &OnceLock<&'static T>, host: &'static T) {
-    let installed = *cell.get_or_init(|| host);
+/// Zero-sized hosts of different types can share an address, so the type
+/// is compared too.
+fn refuse_a_different_host(installed: &dyn Any, host: &dyn Any) {
     assert!(
-        std::ptr::addr_eq(installed, host),
+        std::ptr::addr_eq(installed, host) && installed.type_id() == host.type_id(),
         "cas-hooks host already installed; a second, different host is refused"
     );
 }
@@ -137,7 +140,7 @@ pub struct OrphanServer {
     pub disposition: &'static str,
 }
 
-pub trait HooksHost: Send + Sync {
+pub trait HooksHost: Any + Send + Sync {
     fn director_agent_name(&self) -> &'static str;
     fn supervisor_startup_source(&self) -> &'static str;
 
@@ -382,11 +385,20 @@ mod tests {
     #[test]
     #[should_panic(expected = "a second, different host is refused")]
     fn a_second_different_host_is_refused() {
-        static CELL: OnceLock<&'static u8> = OnceLock::new();
         static FIRST: u8 = 1;
         static SECOND: u8 = 2;
-        install_once(&CELL, &FIRST);
-        install_once(&CELL, &FIRST);
-        install_once(&CELL, &SECOND);
+        refuse_a_different_host(&FIRST, &FIRST);
+        refuse_a_different_host(&FIRST, &SECOND);
+    }
+
+    #[test]
+    #[should_panic(expected = "a second, different host is refused")]
+    fn a_zero_sized_host_of_another_type_at_the_same_address_is_refused() {
+        struct Host;
+        #[repr(transparent)]
+        struct OtherHost(Host);
+        static OTHER: OtherHost = OtherHost(Host);
+        refuse_a_different_host(&OTHER.0, &OTHER.0);
+        refuse_a_different_host(&OTHER.0, &OTHER);
     }
 }

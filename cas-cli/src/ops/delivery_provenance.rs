@@ -134,4 +134,27 @@ mod tests {
         assert_ne!(first.notification_id, second.notification_id);
         assert!(consume(root.path(), "worker-a", "same payload").is_none());
     }
+
+    #[test]
+    fn a_record_not_named_for_its_nonce_is_not_consumed() {
+        let root = tempfile::tempdir().unwrap();
+        for origin in [
+            MachinePromptOrigin::DirectorGenerated,
+            MachinePromptOrigin::LifecycleRelay,
+        ] {
+            register(root.path(), "worker-a", "payload", origin, None).unwrap();
+        }
+        let directory = root.path().join(ENVELOPE_DIR);
+        let mut written = fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().path());
+        let (renamed, stripped) = (written.next().unwrap(), written.next().unwrap());
+        fs::rename(&renamed, directory.join(format!("{}.json", Uuid::new_v4()))).unwrap();
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&stripped).unwrap()).unwrap();
+        record.as_object_mut().unwrap().remove("nonce");
+        fs::write(&stripped, record.to_string()).unwrap();
+
+        assert!(consume(root.path(), "worker-a", "payload").is_none());
+    }
 }

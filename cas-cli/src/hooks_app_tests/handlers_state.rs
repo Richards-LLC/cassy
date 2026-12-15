@@ -2,7 +2,7 @@
 
 use crate::hooks::{HookInput, handle_session_end, handle_session_start};
 use crate::store::open_agent_store;
-use crate::types::AgentRole;
+use crate::types::{Agent, AgentRole};
 
 /// GH #2519: an older supervisor's receipt was never claimed when the live
 /// predecessor exits. The successor's SessionStart leads with the newest exit.

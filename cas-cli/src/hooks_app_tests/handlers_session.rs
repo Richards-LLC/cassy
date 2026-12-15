@@ -1,10 +1,10 @@
 //! Hook tests from `crates/cas-hooks/src/handlers/handlers_session.rs` that need the `cas` application.
 
-use crate::hooks::{HookOutput, handle_session_end, handle_session_start};
+use crate::hooks::{HookInput, HookOutput, handle_session_end, handle_session_start};
 use crate::types::{Task, TaskStatus};
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole};
-use crate::store::{init_cas_dir, open_reminder_store};
+use crate::store::{Store, init_cas_dir, open_reminder_store};
 use cas_store::{KnowledgeStore, SqliteKnowledgeStore};
 
 /// Role environment for a SessionStart test, rooted in a temporary HOME.

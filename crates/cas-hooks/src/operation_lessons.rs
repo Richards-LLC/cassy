@@ -10,7 +10,8 @@ use std::path::Path;
 use crate::HookInput;
 use crate::types::Entry;
 
-const MAX_LESSONS: usize = 6;
+/// Most lessons one operation surfaces.
+pub const MAX_LESSONS: usize = 6;
 const MAX_LESSON_CHARS: usize = 160;
 
 /// The operation a tool call starts: `release-cut`, `spawn`, `report` or

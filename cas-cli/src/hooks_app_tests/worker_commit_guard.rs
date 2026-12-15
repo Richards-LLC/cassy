@@ -4,7 +4,7 @@ use crate::test_support::{pretool_blocked, pretool_warned};
 use crate::hooks::handle_pre_tool_use;
 use crate::hooks::handlers::handlers_events::with_test_verifier_handoff_secret;
 use crate::store::{open_agent_store, open_task_store};
-use crate::types::{Agent, Task};
+use crate::types::{Agent, AgentRole, Task};
 
 #[test]
 fn task_verifier_spawn_uses_secret_free_server_handoff() {

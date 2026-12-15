@@ -1,5 +1,5 @@
-use super::test_mcp_hooks::{LifecyclePushResult, LifecycleTransition, TEST_HOOKS};
-use super::super::mcp_hooks::MCP;
+use super::test_mcp_hooks::{LifecyclePushResult, LifecycleTransition, test_hooks};
+use super::super::mcp_hooks::mcp;
 use super::lifecycle::{WorkerAttentionRelayOutcome, enqueue_merge_queue_ejection_relay};
 use crate::store::{open_agent_store, open_prompt_queue_store, open_task_store};
 use cas_types::{Agent, AgentRole, AgentStatus, Task};
@@ -26,7 +26,7 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
     agents.register(&worker).unwrap();
     let sq = crate::store::open_supervisor_queue_store(&root).unwrap();
     let pq = open_prompt_queue_store(&root).unwrap();
-    let result = (TEST_HOOKS.emit_task_lifecycle_transition)(
+    let result = test_hooks().emit_task_lifecycle_transition(
         sq.as_ref(),
         Some(pq.as_ref()),
         agents.as_ref(),
@@ -52,7 +52,7 @@ fn cas_5c2c_round2_sessionless_owner_receives_lifecycle() {
         .unwrap();
     assert!(
         matches!(
-            (TEST_HOOKS.emit_task_lifecycle_transition)(
+            test_hooks().emit_task_lifecycle_transition(
                 sq.as_ref(),
                 Some(pq.as_ref()),
                 agents.as_ref(),
@@ -189,7 +189,7 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
         Agent::new_with_role("former-id".into(), "former".into(), AgentRole::Supervisor);
     owner.factory_session = Some("old-session".into());
     agents.register(&owner).unwrap();
-    let result = (TEST_HOOKS.emit_task_lifecycle_transition)(
+    let result = test_hooks().emit_task_lifecycle_transition(
         sq.as_ref(),
         None,
         agents.as_ref(),
@@ -211,11 +211,11 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
     peer.factory_session = Some("new-session".into());
     agents.register(&peer).unwrap();
     let report =
-        (MCP.drain_lifecycle_outbox_with_agents)(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
+        mcp().drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
     assert_eq!(report.recovered, 0);
     let rows = pq.peek_all(10).unwrap();
     assert!(rows.is_empty());
-    let result = (TEST_HOOKS.emit_task_lifecycle_transition)(
+    let result = test_hooks().emit_task_lifecycle_transition(
         sq.as_ref(),
         Some(pq.as_ref()),
         agents.as_ref(),
@@ -239,7 +239,7 @@ fn cas_5c2c_review_pending_lifecycle_does_not_follow_unrelated_peer() {
     successor.factory_session = Some("successor-session".into());
     agents.register(&successor).unwrap();
     let report =
-        (MCP.drain_lifecycle_outbox_with_agents)(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
+        mcp().drain_lifecycle_outbox_with_agents(sq.as_ref(), pq.as_ref(), agents.as_ref(), 10).unwrap();
     assert_eq!(
         report.recovered, 1,
         "the same owner's successor may receive the saved transition"

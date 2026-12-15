@@ -1,11 +1,14 @@
 //! Operations supplied by the application to the daemon and its background jobs.
-//! Associated types keep the same evidence records across the callback boundary.
+//! The daemon owns the records that cross this boundary; the application
+//! converts its own records to them where it installs the host.
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use cas_mux::SupervisorCli;
 use cas_store::{
-    AgentStore, PromptQueueStore, RequestChangesOutcome, SupervisorQueueStore, TaskStore,
+    AgentStore, PromptQueueStore, QueuedPrompt, RequestChangesOutcome, SupervisorQueueStore,
+    TaskStore,
 };
 use cas_types::{
     Agent, Task, TaskCloseRefusal, TaskType, Verification, VerificationDispatch, VerificationType,
@@ -14,206 +17,353 @@ use cas_types::{
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-pub(crate) struct Application;
+pub(super) use crate::ui::factory::director::Liveness;
 
-pub(crate) trait DaemonMcpHooks: Sized {
-    type AgyStep;
-    type ContextUsage;
-    type DeathRelay;
-    type HarnessObservations;
-    type LifecycleOutboxDrainReport;
-    type Liveness;
-    type OpenCodeObservation;
-    type OrphanRecoverySummary;
-    type OwningSupervisor;
-    type RepairError;
-    type UnstampedWorkerDeath;
-    type UsageLimitEvidence;
-    type WorkerDeathCoalesceReport;
+static HOST: OnceLock<&'static dyn DaemonMcpHooks> = OnceLock::new();
 
-    const EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS: i64;
-    const LIFECYCLE_SOURCE_PREFIX: &'static str;
-    const LIFECYCLE_WAKE_SOURCE_PREFIX: &'static str;
-    const VERIFIER_FACTORY_STORE_BUDGET: Duration;
-    const SPAWN_BOOT_VERIFICATION_WINDOW_SECS: i64;
-    const WORKER_DEATH_COALESCE_SCAN_LIMIT: usize;
-
-    const CALLBACKS: Callbacks<Self>;
-
-    #[cfg(feature = "mcp-proxy")]
-    fn load_proxy_config_for_process(root: &Path) -> anyhow::Result<cmcp_core::config::Config>;
-
-    #[cfg(feature = "mcp-proxy")]
-    async fn install_proxy_policy(
-        engine: &cmcp_core::ProxyEngine,
-        config: &cmcp_core::config::Config,
-    );
+pub(crate) fn install(host: &'static dyn DaemonMcpHooks) {
+    let _ = HOST.set(host);
 }
 
-pub(super) const MCP: Callbacks<Application> = Application::CALLBACKS;
-pub(super) type AgyStep = <Application as DaemonMcpHooks>::AgyStep;
-pub(super) type ContextUsage = <Application as DaemonMcpHooks>::ContextUsage;
-pub(super) type DeathRelay = <Application as DaemonMcpHooks>::DeathRelay;
-pub(super) type HarnessObservations = <Application as DaemonMcpHooks>::HarnessObservations;
-pub(super) type Liveness = <Application as DaemonMcpHooks>::Liveness;
-pub(super) type OrphanRecoverySummary = <Application as DaemonMcpHooks>::OrphanRecoverySummary;
-pub(super) type UnstampedWorkerDeath = <Application as DaemonMcpHooks>::UnstampedWorkerDeath;
-pub(super) type UsageLimitEvidence = <Application as DaemonMcpHooks>::UsageLimitEvidence;
+pub(crate) fn mcp() -> &'static dyn DaemonMcpHooks {
+    *HOST.get().expect("Cassy daemon MCP host is not installed")
+}
 
-pub(super) const EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS: i64 =
-    Application::EXPIRED_DISPATCH_ESCALATION_WINDOW_HOURS;
-pub(super) const LIFECYCLE_SOURCE_PREFIX: &str = Application::LIFECYCLE_SOURCE_PREFIX;
-pub(super) const LIFECYCLE_WAKE_SOURCE_PREFIX: &str = Application::LIFECYCLE_WAKE_SOURCE_PREFIX;
-pub(super) const VERIFIER_FACTORY_STORE_BUDGET: Duration =
-    Application::VERIFIER_FACTORY_STORE_BUDGET;
-pub(super) const SPAWN_BOOT_VERIFICATION_WINDOW_SECS: i64 =
-    Application::SPAWN_BOOT_VERIFICATION_WINDOW_SECS;
-pub(super) const WORKER_DEATH_COALESCE_SCAN_LIMIT: usize =
-    Application::WORKER_DEATH_COALESCE_SCAN_LIMIT;
+/// One step of an agy transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgyStep {
+    TurnStart,
+    ToolCalls(usize),
+    ToolResult,
+    TurnEnd,
+    Other,
+}
 
-pub(crate) struct Callbacks<H: DaemonMcpHooks> {
-    pub supervisor_prefix: fn() -> &'static str,
+/// Live prompt occupancy and the harness-reported context window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContextUsage {
+    pub input_tokens: u64,
+    pub model_context_window: Option<u64>,
+}
 
-    pub answered_blocker_alert: fn(&Path, &cas_store::QueuedPrompt) -> bool,
-    pub current_hold_reason: fn(&dyn TaskStore, &str, &str) -> Option<String>,
-    pub reason_is_operator_owned: fn(&str) -> bool,
+/// How a worker death reaches its supervisor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeathRelay {
+    /// An unexpected death: one blocker-class `worker_died` relay.
+    Alarm,
+    /// The supervisor asked for this stop; it hears about it in the shutdown receipt.
+    Requested,
+    /// An unexpected death whose relay waits for the death-correlation window.
+    Deferred,
+}
 
-    pub current_close_refusal:
-        fn(&dyn TaskStore, &Task) -> anyhow::Result<Option<TaskCloseRefusal>>,
-    pub close_refusal_key: fn(&TaskCloseRefusal) -> String,
+/// One concrete harness record and when it was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ArtifactObservation {
+    pub at: DateTime<Utc>,
+    pub evidence: String,
+}
 
-    pub close_cycle_verdict: fn(
-        &Path,
-        Option<&VerificationDispatch>,
-        Option<&Verification>,
-    ) -> cas_store::Result<Option<Verification>>,
-    pub required_verification_type: fn(TaskType) -> VerificationType,
+/// The wake, reaction and completion records a harness wrote for a turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HarnessObservations {
+    pub wake: Option<ArtifactObservation>,
+    pub reaction: Option<ArtifactObservation>,
+    pub completion: Option<ArtifactObservation>,
+}
 
-    pub drain_lifecycle_outbox_with_agents: fn(
-        &dyn SupervisorQueueStore,
-        &dyn PromptQueueStore,
-        &dyn AgentStore,
-        usize,
-    )
-        -> Result<H::LifecycleOutboxDrainReport, String>,
-    pub is_lifecycle_wake_source: fn(&str) -> bool,
-    pub reconcile_blocked_task_alert: fn(&Path, &str, DateTime<Utc>) -> Result<(), String>,
-    pub relaunch_dead_task_owner: fn(&Path, &Task) -> Result<bool, String>,
-    pub resolve_notice_recipient:
-        fn(&dyn AgentStore, Option<&str>) -> crate::supervisor_notices::Recipient,
-    pub resolve_owning_supervisor: fn(&dyn AgentStore, Option<&str>) -> Option<H::OwningSupervisor>,
-    pub route_held_no_delivery_close: fn(&Path, &str) -> anyhow::Result<bool>,
+/// Result of one lifecycle outbox drain.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct LifecycleOutboxDrainReport {
+    pub attempted: usize,
+    pub recovered: usize,
+    pub already_complete: usize,
+    pub failed: usize,
+    pub errors: Vec<String>,
+}
 
-    pub note_notification_ids: fn(&str) -> Vec<i64>,
+/// One worker's OpenCode session projection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OpenCodeObservation {
+    pub state: cas_mux::OpenCodeSessionState,
+    pub verdict: cas_mux::OpenCodeLivenessVerdict,
+}
 
-    pub record_failing_tests: fn(&Path, &str, &[String]),
+/// Summary of a single orphan recovery pass.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct OrphanRecoverySummary {
+    pub recovered_task_ids: Vec<String>,
+    pub held_task_ids: Vec<String>,
+}
 
-    pub is_repair_hold: fn(&H::RepairError) -> bool,
-    pub mismatch_brief: fn(&str) -> String,
-    pub repair_parked:
-        fn(&Path, &str, &str, &str) -> Result<(RequestChangesOutcome, String), H::RepairError>,
-    pub settle_repeated_rejections: fn(&Path, DateTime<Utc>) -> anyhow::Result<()>,
+/// The supervisor that owns a factory session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwningSupervisor {
+    pub agent_id: String,
+    pub name: String,
+}
 
-    pub resolve_repo_root: fn(&Path, &WorkTarget) -> Option<PathBuf>,
+/// A held `worker_died` row not yet stamped as relayed.
+#[derive(Debug, Clone)]
+pub(crate) struct UnstampedWorkerDeath {
+    pub supervisor: String,
+    pub notification_id: i64,
+    pub incident: String,
+    pub payload: Value,
+}
 
-    pub check_runs_still_running: fn(&[Value]) -> bool,
-    pub check_suite_passed: fn(&[Value]) -> bool,
+/// Usage-limit evidence read from a worker's transcript.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UsageLimitEvidence {
+    Limited { first_evidence: String },
+    Recovered,
+    Unavailable,
+}
 
-    pub direct_verdict: fn(&VerificationDispatch) -> String,
-    pub launch_factory_verifier:
-        fn(&Path, &str, &str) -> Result<Option<std::thread::JoinHandle<()>>, String>,
-    pub waiting_on_exhausted_accounts: fn(&Verification) -> bool,
+/// Worker-death rows folded by one coalescing pass.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WorkerDeathCoalesceReport {
+    pub families: usize,
+    pub duplicates: usize,
+}
 
-    pub commander_reply_framing: fn(&cas_store::QueuedPrompt) -> Option<String>,
-    pub first_message_provenance: fn(&cas_store::QueuedPrompt) -> String,
-    pub operator_clock_at: fn(DateTime<Utc>) -> String,
-    pub parse_peer_copy: fn(&str) -> Option<(&str, &str, &str)>,
+pub(crate) trait DaemonMcpHooks: Send + Sync {
+    fn expired_dispatch_escalation_window_hours(&self) -> i64;
+    fn lifecycle_source_prefix(&self) -> &'static str;
+    fn lifecycle_wake_source_prefix(&self) -> &'static str;
+    fn verifier_factory_store_budget(&self) -> Duration;
+    fn spawn_boot_verification_window_secs(&self) -> i64;
+    fn worker_death_coalesce_scan_limit(&self) -> usize;
 
-    pub build_spawn_spec_json_with_project_config:
-        fn(Option<&str>, Option<&str>, Option<&str>, Option<PathBuf>) -> Result<String, String>,
-    pub context_usage: fn(&Value, SupervisorCli) -> Option<H::ContextUsage>,
-    pub dedupe_authoritative_agents: fn(Vec<Agent>) -> (Vec<Agent>, usize),
-    pub grok_context_window: fn(&Path) -> Option<u64>,
-    pub resolve_codex_mirror_transcript:
-        fn(Option<&str>, Option<&str>, &dyn Fn(&Path) -> bool) -> Option<PathBuf>,
-    pub transcript_path_in_roots:
-        fn(&[PathBuf], Option<&str>, &str, SupervisorCli) -> Option<PathBuf>,
-    pub resolve_worker_transcript_path_for_account:
-        fn(Option<&str>, &str, SupervisorCli, Option<&str>) -> Option<PathBuf>,
+    #[cfg(feature = "mcp-proxy")]
+    fn load_proxy_config_for_process(
+        &self,
+        root: &Path,
+    ) -> anyhow::Result<cmcp_core::config::Config>;
+    #[cfg(feature = "mcp-proxy")]
+    fn install_proxy_policy<'a>(
+        &'a self,
+        engine: &'a cmcp_core::ProxyEngine,
+        config: &'a cmcp_core::config::Config,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 
-    pub usage_limit_episode_key: fn(&str, &str, &str) -> String,
-    pub record_usage_limit: fn(&Path, &str, &str) -> anyhow::Result<String>,
+    fn supervisor_prefix(&self) -> &'static str;
 
-    pub worker_account_dir: fn(&Agent) -> Option<String>,
-    pub worker_auth_failure_evidence:
-        fn(&Path, &Agent) -> crate::factory_auth_health::AuthFailureEvidence,
-    pub worker_cli_from_agent: fn(&Agent) -> SupervisorCli,
-    pub worker_shutdown_state: fn(&Path, &Agent) -> String,
-    pub worker_transcript_path_for_agent: fn(&Path, &Agent) -> Option<PathBuf>,
-    pub worker_usage_limit_evidence: fn(&Path, &Agent) -> H::UsageLimitEvidence,
+    fn answered_blocker_alert(&self, root: &Path, row: &QueuedPrompt) -> bool;
+    fn current_hold_reason(&self, store: &dyn TaskStore, id: &str, who: &str) -> Option<String>;
+    fn reason_is_operator_owned(&self, reason: &str) -> bool;
 
-    pub agy_step: fn(&Value) -> H::AgyStep,
-    pub agy_step_time: fn(&Value) -> Option<DateTime<Utc>>,
-    pub claude_is_turn_end: fn(&Value) -> bool,
-    pub claude_turn_activity_since: fn(&Path, DateTime<Utc>) -> bool,
-    pub claude_user_text: fn(&Value) -> Option<&str>,
-    pub codex_turn_end_kind: fn(&Value) -> Option<&str>,
-    pub context_limit_exceeded: fn(&Value, SupervisorCli) -> bool,
-    pub latest_turn_observations: fn(&Path, SupervisorCli) -> H::HarnessObservations,
-    pub observations_after_delivery:
-        fn(&Path, SupervisorCli, DateTime<Utc>, &str) -> H::HarnessObservations,
-    pub observations_for_queued_message:
-        fn(&Path, SupervisorCli, DateTime<Utc>, i64, &str) -> H::HarnessObservations,
-    pub turn_completion_after: fn(&Path, SupervisorCli, DateTime<Utc>) -> Option<DateTime<Utc>>,
+    fn current_close_refusal(
+        &self,
+        store: &dyn TaskStore,
+        task: &Task,
+    ) -> anyhow::Result<Option<TaskCloseRefusal>>;
+    fn close_refusal_key(&self, refusal: &TaskCloseRefusal) -> String;
 
-    pub opencode_active_tool: fn(&H::OpenCodeObservation) -> bool,
-    pub observe_opencode: fn(&Path, &str, u64, bool) -> Option<H::OpenCodeObservation>,
+    fn close_cycle_verdict(
+        &self,
+        root: &Path,
+        dispatch: Option<&VerificationDispatch>,
+        verification: Option<&Verification>,
+    ) -> cas_store::Result<Option<Verification>>;
+    fn required_verification_type(&self, task_type: TaskType) -> VerificationType;
 
-    pub coalesce_pending_worker_deaths:
-        fn(
-            &dyn PromptQueueStore,
-            Option<&dyn SupervisorQueueStore>,
-            &[cas_store::QueuedPrompt],
-        ) -> Result<H::WorkerDeathCoalesceReport, cas_store::StoreError>,
-    pub death_incident_key: fn(&Agent) -> String,
-    pub has_coalescible_worker_deaths: fn(&[cas_store::QueuedPrompt]) -> bool,
-    pub inject_unstamped_worker_death: fn(&Path, &H::UnstampedWorkerDeath) -> bool,
-    pub list_unstamped_worker_deaths: fn(
-        &Path,
-        &dyn AgentStore,
-        &str,
-        DateTime<Utc>,
-        chrono::Duration,
-    ) -> Vec<H::UnstampedWorkerDeath>,
-    pub live_session_supervisors: fn(&dyn AgentStore, &str) -> Vec<String>,
-    pub recover_worker: fn(
-        &Path,
-        &dyn AgentStore,
-        &Agent,
-        &[String],
-        &str,
-        Option<&crate::prompt_revalidation::WorkerExitCause>,
-        H::DeathRelay,
-    ) -> H::OrphanRecoverySummary,
-    pub recover_worker_deferring_relay: fn(
-        &Path,
-        &dyn AgentStore,
-        &Agent,
-        &[String],
-        &str,
-        Option<&crate::prompt_revalidation::WorkerExitCause>,
-    ) -> Option<H::OrphanRecoverySummary>,
-    pub relay_worker_death: fn(
-        &Path,
-        &dyn AgentStore,
-        &Agent,
-        &H::OrphanRecoverySummary,
-        &str,
-        Option<&crate::prompt_revalidation::WorkerExitCause>,
-    ),
+    fn drain_lifecycle_outbox_with_agents(
+        &self,
+        supervisor_queue: &dyn SupervisorQueueStore,
+        prompt_queue: &dyn PromptQueueStore,
+        agents: &dyn AgentStore,
+        limit: usize,
+    ) -> Result<LifecycleOutboxDrainReport, String>;
+    fn is_lifecycle_wake_source(&self, source: &str) -> bool;
+    fn reconcile_blocked_task_alert(
+        &self,
+        root: &Path,
+        task_id: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), String>;
+    fn relaunch_dead_task_owner(&self, root: &Path, task: &Task) -> Result<bool, String>;
+    fn resolve_notice_recipient(
+        &self,
+        agents: &dyn AgentStore,
+        session: Option<&str>,
+    ) -> crate::supervisor_notices::Recipient;
+    fn resolve_owning_supervisor(
+        &self,
+        agents: &dyn AgentStore,
+        session: Option<&str>,
+    ) -> Option<OwningSupervisor>;
+    fn route_held_no_delivery_close(&self, root: &Path, task_id: &str) -> anyhow::Result<bool>;
 
-    pub potentially_mutating_call: fn(&str, &str) -> bool,
+    fn note_notification_ids(&self, notes: &str) -> Vec<i64>;
 
-    pub child_progress: fn(&Agent, DateTime<Utc>) -> Option<DateTime<Utc>>,
-    pub read_jsonl_tail: fn(&Path, u64) -> Option<(u64, String)>,
+    fn record_failing_tests(&self, root: &Path, task_id: &str, tests: &[String]);
+
+    fn is_repair_hold(&self, error: &rmcp::ErrorData) -> bool;
+    fn mismatch_brief(&self, detail: &str) -> String;
+    fn repair_parked_delivery(
+        &self,
+        root: &Path,
+        task_id: &str,
+        actor: &str,
+        reason: &str,
+    ) -> Result<(RequestChangesOutcome, String), rmcp::ErrorData>;
+    fn settle_repeated_rejections(&self, root: &Path, now: DateTime<Utc>) -> anyhow::Result<()>;
+
+    fn resolve_repo_root(&self, root: &Path, target: &WorkTarget) -> Option<PathBuf>;
+
+    fn check_runs_still_running(&self, runs: &[Value]) -> bool;
+    fn check_suite_passed(&self, runs: &[Value]) -> bool;
+
+    fn direct_verdict(&self, dispatch: &VerificationDispatch) -> String;
+    fn launch_factory_verifier(
+        &self,
+        root: &Path,
+        task_id: &str,
+        dispatch_id: &str,
+    ) -> Result<Option<std::thread::JoinHandle<()>>, String>;
+    fn waiting_on_exhausted_accounts(&self, verification: &Verification) -> bool;
+
+    fn commander_reply_framing(&self, row: &QueuedPrompt) -> Option<String>;
+    fn first_message_provenance(&self, row: &QueuedPrompt) -> String;
+    fn operator_clock_at(&self, at: DateTime<Utc>) -> String;
+    fn parse_peer_copy<'a>(&self, text: &'a str) -> Option<(&'a str, &'a str, &'a str)>;
+
+    fn build_spawn_spec_json_with_project_config(
+        &self,
+        model: Option<&str>,
+        effort: Option<&str>,
+        harness: Option<&str>,
+        project_dir: Option<PathBuf>,
+    ) -> Result<String, String>;
+    fn context_usage(&self, value: &Value, cli: SupervisorCli) -> Option<ContextUsage>;
+    fn dedupe_authoritative_agents(&self, agents: Vec<Agent>) -> (Vec<Agent>, usize);
+    fn grok_context_window(&self, home: &Path) -> Option<u64>;
+    fn resolve_codex_mirror_transcript(
+        &self,
+        clone_path: Option<&str>,
+        session: Option<&str>,
+        exists: &dyn Fn(&Path) -> bool,
+    ) -> Option<PathBuf>;
+    fn transcript_path_in_roots(
+        &self,
+        roots: &[PathBuf],
+        clone_path: Option<&str>,
+        session: &str,
+        cli: SupervisorCli,
+    ) -> Option<PathBuf>;
+    fn resolve_worker_transcript_path_for_account(
+        &self,
+        clone_path: Option<&str>,
+        session: &str,
+        cli: SupervisorCli,
+        account_dir: Option<&str>,
+    ) -> Option<PathBuf>;
+
+    fn usage_limit_episode_key(&self, worker: &str, cli: &str, evidence: &str) -> String;
+    fn record_usage_limit(&self, root: &Path, worker: &str, evidence: &str)
+    -> anyhow::Result<String>;
+
+    fn worker_account_dir(&self, agent: &Agent) -> Option<String>;
+    fn worker_auth_failure_evidence(
+        &self,
+        root: &Path,
+        agent: &Agent,
+    ) -> crate::factory_auth_health::AuthFailureEvidence;
+    fn worker_cli_from_agent(&self, agent: &Agent) -> SupervisorCli;
+    fn worker_shutdown_state(&self, root: &Path, agent: &Agent) -> String;
+    fn worker_transcript_path_for_agent(&self, root: &Path, agent: &Agent) -> Option<PathBuf>;
+    fn worker_usage_limit_evidence(&self, root: &Path, agent: &Agent) -> UsageLimitEvidence;
+
+    fn agy_step(&self, value: &Value) -> AgyStep;
+    fn agy_step_time(&self, value: &Value) -> Option<DateTime<Utc>>;
+    fn claude_is_turn_end(&self, value: &Value) -> bool;
+    fn claude_turn_activity_since(&self, path: &Path, since: DateTime<Utc>) -> bool;
+    fn claude_user_text<'a>(&self, value: &'a Value) -> Option<&'a str>;
+    fn codex_turn_end_kind<'a>(&self, value: &'a Value) -> Option<&'a str>;
+    fn context_limit_exceeded(&self, value: &Value, cli: SupervisorCli) -> bool;
+    fn latest_turn_observations(&self, path: &Path, cli: SupervisorCli) -> HarnessObservations;
+    fn observations_after_delivery(
+        &self,
+        path: &Path,
+        cli: SupervisorCli,
+        delivered_at: DateTime<Utc>,
+        prompt: &str,
+    ) -> HarnessObservations;
+    fn observations_for_queued_message(
+        &self,
+        path: &Path,
+        cli: SupervisorCli,
+        delivered_at: DateTime<Utc>,
+        message_id: i64,
+        prompt: &str,
+    ) -> HarnessObservations;
+    fn turn_completion_after(
+        &self,
+        path: &Path,
+        cli: SupervisorCli,
+        after: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>>;
+
+    fn opencode_active_tool(&self, observation: &OpenCodeObservation) -> bool;
+    fn observe_opencode(
+        &self,
+        root: &Path,
+        session: &str,
+        now_ms: u64,
+        process_alive: bool,
+    ) -> Option<OpenCodeObservation>;
+
+    fn coalesce_pending_worker_deaths(
+        &self,
+        prompt_queue: &dyn PromptQueueStore,
+        supervisor_queue: Option<&dyn SupervisorQueueStore>,
+        rows: &[QueuedPrompt],
+    ) -> Result<WorkerDeathCoalesceReport, cas_store::StoreError>;
+    fn death_incident_key(&self, agent: &Agent) -> String;
+    fn has_coalescible_worker_deaths(&self, rows: &[QueuedPrompt]) -> bool;
+    fn inject_unstamped_worker_death(&self, root: &Path, death: &UnstampedWorkerDeath) -> bool;
+    fn list_unstamped_worker_deaths(
+        &self,
+        root: &Path,
+        agents: &dyn AgentStore,
+        session: &str,
+        now: DateTime<Utc>,
+        max_age: chrono::Duration,
+    ) -> Vec<UnstampedWorkerDeath>;
+    fn live_session_supervisors(&self, agents: &dyn AgentStore, session: &str) -> Vec<String>;
+    #[allow(clippy::too_many_arguments)]
+    fn recover_worker(
+        &self,
+        root: &Path,
+        agents: &dyn AgentStore,
+        agent: &Agent,
+        task_ids: &[String],
+        reason: &str,
+        exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
+        relay: DeathRelay,
+    ) -> OrphanRecoverySummary;
+    fn recover_worker_deferring_relay(
+        &self,
+        root: &Path,
+        agents: &dyn AgentStore,
+        agent: &Agent,
+        task_ids: &[String],
+        reason: &str,
+        exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
+    ) -> Option<OrphanRecoverySummary>;
+    fn relay_worker_death(
+        &self,
+        root: &Path,
+        agents: &dyn AgentStore,
+        agent: &Agent,
+        summary: &OrphanRecoverySummary,
+        reason: &str,
+        exit: Option<&crate::prompt_revalidation::WorkerExitCause>,
+    );
+
+    fn potentially_mutating_call(&self, tool: &str, action: &str) -> bool;
+
+    fn child_progress(&self, agent: &Agent, since: DateTime<Utc>) -> Option<DateTime<Utc>>;
+    fn read_jsonl_tail(&self, path: &Path, max_bytes: u64) -> Option<(u64, String)>;
 }

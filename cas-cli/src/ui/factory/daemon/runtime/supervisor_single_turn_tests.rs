@@ -1,6 +1,6 @@
 //! GH #1231: real queue, Teams tree and PTY input, with a private harness.
-use super::test_mcp_hooks::{DaemonTestMcpHooks, LifecycleTransition, TEST_HOOKS, TestApp};
-use super::super::mcp_hooks::MCP;
+use super::test_mcp_hooks::{LifecycleTransition, test_hooks};
+use super::super::mcp_hooks::mcp;
 use crate::test_env_guard::fake_cas_on_path;
 use crate::ui::factory::daemon::FactoryDaemon;
 use cas_store::SurfacingSource;
@@ -54,9 +54,9 @@ async fn commander_polled_after_relay_claim_does_not_start_another_turn_cas_4f19
             }
         }).await.expect("relay selection and claim complete before the inbox poll");
         if handling != "unread" {
-            let service = TestApp::service_for(&cas, "single-sup".into());
+            let service = test_hooks().service_for(&cas, "single-sup".into());
             for action in if handling == "acknowledged" { vec!["inbox_poll", "message_ack"] } else { vec!["inbox_poll"] } {
-                let result = TestApp::coordination(&service, Parameters(serde_json::from_value(serde_json::json!({
+                let result = service.coordination(Parameters(serde_json::from_value(serde_json::json!({
                     "action":action,"notification_id":id,
                 })).unwrap())).await.unwrap();
                 assert_ne!(result.is_error, Some(true), "{result:?}");
@@ -136,7 +136,7 @@ async fn cas_3cd4_real_hub_reaches_scrolled_idle_supervisor_and_receives_its_rep
     daemon.ws_listener = Some(daemon_listener);
     let origin = "https://controller.example";
     let endpoint = format!("/v1/sessions/{session}/attach");
-    let (relay_token, ticket, app) = (TEST_HOOKS.idle_hub)(
+    let (relay_token, ticket, app) = test_hooks().idle_hub(
         &session, &name, root.path(), daemon_port, now, origin, &endpoint,
     );
     daemon.relay_token = Some(relay_token);
@@ -1150,7 +1150,7 @@ async fn cas_7aca_bounded_event_has_one_wake_turn_and_no_relay_copy() {
         ..Default::default()
     };
     let context =
-        (TEST_HOOKS.handle_user_prompt_submit)(&hook, Some(daemon.app.cas_dir())).unwrap();
+        test_hooks().handle_user_prompt_submit(&hook, Some(daemon.app.cas_dir())).unwrap();
     let rendered = context.user_prompt_context().unwrap_or_default();
     assert!(!rendered.contains(BODY), "a carried wake must not render its body: {rendered}");
     assert!(rendered.contains("<cas-state>"), "the hook adds the snapshot: {rendered}");
@@ -1281,7 +1281,7 @@ async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
                 serde_json::json!({"timestamp":now,"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}),
                 serde_json::json!({"timestamp":now,"type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"still-running","arguments":"{}"}}),
             )).unwrap();
-            assert!((TEST_HOOKS.transcript_has_in_flight_tool_call)(&transcript, cas_mux::SupervisorCli::Codex));
+            assert!(test_hooks().transcript_has_in_flight_tool_call(&transcript, cas_mux::SupervisorCli::Codex));
             assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(transcript));
             daemon.app.refresh_data().unwrap();
         }
@@ -1291,12 +1291,12 @@ async fn cas_4760_replayed_close_reaches_idle_and_busy_supervisors() {
         if late { task.updated_at -= chrono::Duration::seconds(65); }
         crate::store::open_task_store_local(&cas).unwrap().add(&task).unwrap();
         let outbox = crate::store::open_supervisor_queue_store(&cas).unwrap();
-        assert!((TEST_HOOKS.emit_task_lifecycle_transition)(outbox.as_ref(), None, agents.as_ref(),
+        assert!(test_hooks().emit_task_lifecycle_transition(outbox.as_ref(), None, agents.as_ref(),
             &task.id, &task.title, old, new, &worker.id,
             None, LifecycleTransition::Closed, &task.updated_at.to_rfc3339(),
         ).is_err());
         let queue = crate::store::open_prompt_queue_store(&cas).unwrap();
-        assert_eq!((MCP.drain_lifecycle_outbox_with_agents)(outbox.as_ref(), queue.as_ref(), agents.as_ref(), 10).unwrap().recovered, 1);
+        assert_eq!(mcp().drain_lifecycle_outbox_with_agents(outbox.as_ref(), queue.as_ref(), agents.as_ref(), 10).unwrap().recovered, 1);
         let [row]: [cas_store::QueuedPrompt; 1] = queue.peek_for_targets(&["supervisor", &name], Some(&daemon.session_name), 10).unwrap().try_into().unwrap();
         if late {
             daemon.app.mux.get_mut(&name).unwrap()
@@ -1527,7 +1527,7 @@ async fn cas_aa152_codex_dispatch_enforces_sender_policy_during_tools_and_idle()
                         serde_json::json!({"timestamp":at,"type":"event_msg","payload":{"type":"task_complete","turn_id":"aa152"}})));
                 }
                 std::fs::write(&path, transcript).unwrap();
-                assert_eq!((TEST_HOOKS.transcript_has_in_flight_tool_call)(
+                assert_eq!(test_hooks().transcript_has_in_flight_tool_call(
                     &path, cas_mux::SupervisorCli::Codex), busy);
                 assert_eq!(super::supervisor_commands::supervisor_transcript(&cas, &daemon.session_name, &name, cas_mux::SupervisorCli::Codex), Some(path));
                 daemon.app.refresh_data().unwrap();
@@ -1636,7 +1636,7 @@ async fn cas_bc4d_directed_batches_preserve_budget_and_legacy_guards() {
         if !budget {
             let row = queue.queued_prompt(ids[held]).unwrap().unwrap();
             let legacy = super::delivery::claude_teams_inbox_text(
-                &format!("{}\n{}", (MCP.first_message_provenance)(&row), row.prompt),
+                &format!("{}\n{}", mcp().first_message_provenance(&row), row.prompt),
                 &row.prompt, "director", row.id,
             );
             daemon.teams.as_ref().unwrap().write_to_inbox("supervisor", "director", &legacy, None, None).unwrap();

@@ -68,7 +68,7 @@ pub(crate) fn assign_task_to_new_worker_with_review(
         return Err(error.to_string());
     }
 
-    let review = (SERVICES.require_review)(cas_dir, &task.id)?;
+    let review = services().require_review(cas_dir, &task.id)?;
     if task.assignee.as_deref() == Some(worker_name) {
         return Ok(review);
     }
@@ -160,7 +160,7 @@ fn reset_stale_preassign_holder(
     let tasks = open_task_store_cached(cas_dir)
         .map_err(|e| format!("could not open task store to inspect '{holder}' hold: {e}"))?;
     if task.status == cas_types::TaskStatus::Blocked
-        && (SERVICES.block_hold)(tasks.as_ref(), &task.id)?
+        && services().block_hold(tasks.as_ref(), &task.id)?
             .is_some_and(|hold| hold.who.starts_with(INTERRUPTED_HOLD_WHO))
     {
         return Err(format!(
@@ -191,7 +191,7 @@ fn reset_stale_preassign_holder(
     reset.status = cas_types::TaskStatus::Open;
     reset.assignee = None;
     let now = chrono::Utc::now();
-    let audit = (SERVICES.reset_note)(
+    let audit = services().reset_note(
         now, prior_status, Some(holder), lease_released, reason,
     );
     reset.notes = if reset.notes.is_empty() {
@@ -289,7 +289,7 @@ pub(crate) fn settle_retired_worker_bindings_reporting(
     let recovered = if crate::factory_standby::holds(cas_dir, &agent.name) {
         Vec::new()
     } else {
-        (SERVICES.recover_retired)(
+        services().recover_retired(
             cas_dir,
             agent_store,
             agent,

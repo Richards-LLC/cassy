@@ -1,4 +1,4 @@
-use crate::ui::factory::daemon::mcp_hooks::{LIFECYCLE_WAKE_SOURCE_PREFIX, MCP};
+use crate::ui::factory::daemon::mcp_hooks::mcp;
 use super::super::{ci_watch, delivery};
 use super::{
     WorkerAttentionRelayOutcome, delivery_relay_factory_session,
@@ -39,7 +39,7 @@ pub(in super::super) fn enqueue_merge_queue_ejection_relay(
         occurrence: occurrence.into(), failing_job: failing_job.map(str::to_string),
     }, chrono::Utc::now());
 
-    let supervisor = (MCP.resolve_notice_recipient)(agent_store.as_ref(), factory_session.as_deref());
+    let supervisor = mcp().resolve_notice_recipient(agent_store.as_ref(), factory_session.as_deref());
     let kind = if worker.is_empty() {
         "Epic PR"
     } else {
@@ -177,7 +177,7 @@ pub(in super::super) fn enqueue_merge_queue_ejection_relay(
             return WorkerAttentionRelayOutcome::Pending;
         }
     } else {
-        let source = format!("{LIFECYCLE_WAKE_SOURCE_PREFIX}worker-attention:{notification_id}");
+        let source = format!("{}worker-attention:{notification_id}", mcp().lifecycle_wake_source_prefix());
         if prompt_queue.enqueue_idempotent(
             &source,
             &supervisor.name,
@@ -228,7 +228,7 @@ pub(in super::super) fn enqueue_merge_queue_ejection_relay(
 /// retired one is relaunched under its own name, so the finding starts work
 /// without the supervisor.
 fn relaunch_returned_task_owner(cas_dir: &std::path::Path, task: &cas_types::Task) {
-    match (MCP.relaunch_dead_task_owner)(cas_dir, task) {
+    match mcp().relaunch_dead_task_owner(cas_dir, task) {
         Ok(true) => tracing::warn!(task_id = %task.id, "queued relaunch of the dead owner of a returned task"),
         Ok(false) => {}
         Err(error) => tracing::warn!(task_id = %task.id, %error, "owner relaunch for a returned task failed"),
@@ -360,12 +360,12 @@ impl MergeQueueRepair {
                     "merge_queue_ejected: {detail}\nMerge-queue repair cycle 1 of 1 (rule-176(5)) {}: run every remaining queue check locally in the runner's environment and in parallel, fix all failures in one batch, then re-deliver. A second ejection pages the operator.",
                     Self::marker(*run, head),
                 );
-                match (MCP.repair_parked)(cas_dir, &task.id, actor, &reason) {
+                match mcp().repair_parked_delivery(cas_dir, &task.id, actor, &reason) {
                     Ok((_, brief)) => {
                         let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                         Some(MergeQueueRepairOutcome::Returned(brief))
                     }
-                    Err(error) if (MCP.is_repair_hold)(&error) => Some(MergeQueueRepairOutcome::Held(format!("\n{}", error.message))),
+                    Err(error) if mcp().is_repair_hold(&error) => Some(MergeQueueRepairOutcome::Held(format!("\n{}", error.message))),
                     Err(error) => {
                         tracing::warn!(task_id = %task.id, %error, "cas-25ce: ejected delivery not returned");
                         None
@@ -454,13 +454,13 @@ fn return_pr_lane_failure_to_worker(
         if task.status != TaskStatus::AwaitingMerge || !current_tip || head_returned {
             return PrLaneReturn::Left;
         }
-        let actor = (MCP.resolve_notice_recipient)(agents.as_ref(), Some(&session)).id;
-        match (MCP.repair_parked)(cas_dir, &task.id, &actor, &reason) {
+        let actor = mcp().resolve_notice_recipient(agents.as_ref(), Some(&session)).id;
+        match mcp().repair_parked_delivery(cas_dir, &task.id, &actor, &reason) {
             Ok((_, brief)) => {
                 let _ = crate::store::publish_direct_task_write(cas_dir, &task.id);
                 brief
             }
-            Err(error) if (MCP.is_repair_hold)(&error) => return PrLaneReturn::Left,
+            Err(error) if mcp().is_repair_hold(&error) => return PrLaneReturn::Left,
             Err(error) => {
                 tracing::warn!(task_id = %task.id, %error, "cas-1909: PR-lane failure did not return the delivery");
                 return PrLaneReturn::Left;
@@ -565,10 +565,10 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
         } else {
             verifications.get_latest_for_task(task_id)
         }.map_err(|error| format!("could not read merged delivery verdict: {error}"))?;
-        let verdict = (MCP.close_cycle_verdict)(cas_dir, dispatch.as_ref(), legacy.as_ref())
+        let verdict = mcp().close_cycle_verdict(cas_dir, dispatch.as_ref(), legacy.as_ref())
             .map_err(|error| format!("could not resolve merged delivery verdict: {error}"))?;
         let approved = verdict.is_some_and(|verdict| {
-            verdict.verification_type == (MCP.required_verification_type)(task.task_type)
+            verdict.verification_type == mcp().required_verification_type(task.task_type)
                 && matches!(verdict.status,
                     cas_types::VerificationStatus::Approved | cas_types::VerificationStatus::Skipped)
         });
@@ -576,7 +576,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
             let branch = task.deliverables.parked_branch.as_deref()
                 .or_else(|| task.deliverables.factory_branch_start.as_ref().map(|start| start.branch.as_str()))
                 .unwrap_or(worker);
-            let prefix = (MCP.supervisor_prefix)();
+            let prefix = mcp().supervisor_prefix();
             let detail = format!(
                 "PR #{pr_number} for {task_id} merged at {merge_commit}, but no reusable pre-merge verdict is recorded. Supervisor recovery: {prefix}factory action=worktree_merge id={branch} task_id={task_id} to reconcile its existing candidate and promotion. If no pre-merge dispatch exists, use {prefix}task action=request_changes id={task_id} reason=\"Prepare a reviewable correction before publication\" and review that fresh delivery before merging it. Do not ask the worker to repeat close; close cannot create approval."
             );
@@ -595,7 +595,7 @@ pub(super) fn enqueue_delivery_pr_merged_wake(
     let queue = crate::store::open_prompt_queue_store(cas_dir)
         .map_err(|error| format!("could not open prompt queue: {error}"))?;
     let key = format!("delivery-pr-merged:{task_id}:{pr_number}:{merge_commit}");
-    let source = format!("{LIFECYCLE_WAKE_SOURCE_PREFIX}{key}");
+    let source = format!("{}{key}", mcp().lifecycle_wake_source_prefix());
     let prompt = crate::prompt_revalidation::delivery_pr_merged_envelope(
         task_id,
         worker,

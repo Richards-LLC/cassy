@@ -1,10 +1,10 @@
 use crate::ui::factory::daemon::mcp_hooks::{
-    DeathRelay, LIFECYCLE_WAKE_SOURCE_PREFIX, MCP, SPAWN_BOOT_VERIFICATION_WINDOW_SECS,
+    DeathRelay, mcp,
 };
 use super::CLAUDE_FIRST_PROMPT_GRACE;
 use super::event_dispatch::{bounded_tail_text, timeout_pane_tail};
 use crate::store::{open_agent_store, open_prompt_queue_store};
-use crate::ui::factory::daemon::{FactoryDaemon, HOOKS, PendingSpawn, SpawnVerification};
+use crate::ui::factory::daemon::{FactoryDaemon, hooks, PendingSpawn, SpawnVerification};
 use crate::ui::factory::session::{daemon_log_path, daemon_trace_log_path};
 use cas_store::worker_task_queue_store::SqliteWorkerTaskQueueStore;
 use std::time::{Duration, Instant};
@@ -15,9 +15,9 @@ const SPAWN_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 /// harness accepted the selected model. Keep watching the pane for this long
 /// after registration so a boot-time model rejection cannot remain a false
 /// `registered` lifecycle result.
-const SPAWN_BOOT_VERIFICATION_WINDOW: Duration = Duration::from_secs(
-    SPAWN_BOOT_VERIFICATION_WINDOW_SECS as u64,
-);
+fn spawn_boot_verification_window() -> Duration {
+    Duration::from_secs(mcp().spawn_boot_verification_window_secs() as u64)
+}
 
 /// Operator-facing detail for a worker that launched but never registered.
 ///
@@ -81,7 +81,7 @@ fn boot_output_tail(text: Option<&str>) -> Option<String> {
     let text = text?.trim();
     if text.is_empty() { return None; }
     let text = ASSIGNMENT.replace_all(text, "[REDACTED SECRET]");
-    let text = (HOOKS.redact_secrets)(text.into_owned());
+    let text = hooks().redact_secrets(text.into_owned());
     Some(bounded_tail_text(&crate::ai_enrichment::redact_string(&text)))
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn worker_spawn_prompt(
         test_policy = crate::task_assignment::WORKER_ASSIGNMENT_TEST_POLICY,
     );
     if let Some(review) = review {
-        message.push_str(&(MCP.mismatch_brief)(review));
+        message.push_str(&mcp().mismatch_brief(review));
     }
     // cas-ee68: the supervisor's spawn brief reaches the worker in this
     // message, before it can start the task.
@@ -906,7 +906,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
     let prefix = crate::store::open_agent_store(cas_dir)
         .ok()
         .and_then(|agents| {
-            let supervisor = (MCP.resolve_owning_supervisor)(agents.as_ref(), Some(factory_session))?;
+            let supervisor = mcp().resolve_owning_supervisor(agents.as_ref(), Some(factory_session))?;
             if supervisor_name != crate::harness_policy::SUPERVISOR_ALIAS
                 && supervisor_name != supervisor.name
             {
@@ -921,7 +921,7 @@ pub(super) fn enqueue_preassign_failure_lifecycle_relay(
         .map(|id| id.to_string())
         .unwrap_or_else(|| "direct".to_string());
     let source =
-        format!("{LIFECYCLE_WAKE_SOURCE_PREFIX}spawn-preassign-failed:{request}:{worker_name}");
+        format!("{}spawn-preassign-failed:{request}:{worker_name}", mcp().lifecycle_wake_source_prefix());
     let body = format!(
         "<spawn-preassign-failed task_id=\"{task_id}\" worker_name=\"{worker_name}\" notification_id=\"{request}\">\n\
          Factory spawn pre-assignment failed: {detail}\n\
@@ -1101,7 +1101,7 @@ impl FactoryDaemon {
                     let boot_window_elapsed = verification.registered_at.is_some_and(
                         |registered_at| {
                             now.saturating_duration_since(registered_at)
-                                >= SPAWN_BOOT_VERIFICATION_WINDOW
+                                >= spawn_boot_verification_window()
                         },
                     );
                     // Registration can precede Claude's first successful CAS
@@ -1143,9 +1143,9 @@ impl FactoryDaemon {
                             && !active_agents.iter().filter(|agent| agent.name == *worker
                                 && agent.factory_session.as_deref() == Some(self.session_name.as_str()))
                                 .any(|agent| {
-                                    let Some(path) = (MCP.worker_transcript_path_for_agent)(
+                                    let Some(path) = mcp().worker_transcript_path_for_agent(
                                         self.app.cas_dir(), agent) else { return false };
-                                    (MCP.claude_turn_activity_since)(
+                                    mcp().claude_turn_activity_since(
                                         &path, chrono::DateTime::<chrono::Utc>::from(verification.launched_wall))
                                 });
                         if awaiting_first_prompt {
@@ -1164,7 +1164,7 @@ impl FactoryDaemon {
                     }
                 } else if let Some(registered_at) = verification.registered_at {
                     if now.saturating_duration_since(registered_at)
-                        >= SPAWN_BOOT_VERIFICATION_WINDOW
+                        >= spawn_boot_verification_window()
                     {
                         return Some((
                             worker.clone(),

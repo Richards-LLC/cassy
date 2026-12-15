@@ -233,7 +233,7 @@ fn queue_supervisor_startup_prompt(
         if let Some(context) =
             claude_custom_config_context_fallback(cas_dir, session_id.unwrap_or(supervisor_name))
             .filter(|_| {
-                (SERVICES.claim_fallback)(
+                services().claim_fallback(
                     cas_dir,
                     session_id.unwrap_or(supervisor_name),
                 )
@@ -261,7 +261,7 @@ fn queue_supervisor_startup_prompt(
             cas_dir,
             session_id.unwrap_or(supervisor_name),
         ) {
-            prompt = (SERVICES.queued_context)(&prompt, context);
+            prompt = services().queued_context(&prompt, context);
         }
     }
 
@@ -328,7 +328,7 @@ fn queued_supervisor_session_start_context(
     let limit = crate::config::Config::load(cas_dir)
         .unwrap_or_default()
         .context_limit();
-    (SERVICES.session_context)(&input, limit, cas_dir)
+    services().session_context(&input, limit, cas_dir)
         .filter(|context| !context.trim().is_empty())
 }
 

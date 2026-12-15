@@ -87,8 +87,10 @@ pub(super) mod reexec_tests;
 /// Application fixtures shared by the daemon's integration-style unit tests.
 #[cfg(test)]
 pub(crate) mod test_mcp_hooks {
+    use std::future::Future;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::pin::Pin;
+    use std::sync::{Arc, OnceLock};
 
     use cas_core::hooks::types::{HookInput, HookOutput, MachinePromptProvenance};
     use cas_mcp::types::{
@@ -99,120 +101,196 @@ pub(crate) mod test_mcp_hooks {
     use chrono::{DateTime, Utc};
     use rmcp::handler::server::wrapper::Parameters;
 
-    use super::super::mcp_hooks::{ContextUsage, Liveness};
+    use super::super::mcp_hooks::ContextUsage;
     use super::super::reexec::ReexecReceipt;
 
-    pub(crate) struct TestApp;
     pub(crate) type ToolResult = Result<rmcp::model::CallToolResult, rmcp::ErrorData>;
+    /// One tool call in flight, borrowing the handle that made it.
+    pub(crate) type ToolFuture<'a> = Pin<Box<dyn Future<Output = ToolResult> + 'a>>;
 
-    pub(crate) trait DaemonTestMcpHooks: Sized {
-        type Core;
-        type Service;
-        type NotesRequest;
-        type LifecycleTransition;
-        type LifecyclePushResult;
-        type Observation;
-        type SessionInfo;
+    static TEST_HOST: OnceLock<&'static dyn DaemonTestMcpHooks> = OnceLock::new();
 
-        const CALLBACKS: TestCallbacks<Self>;
-
-        fn service_for(root: &Path, agent: String) -> Self::Service {
-            let core = (Self::CALLBACKS.core)(root.to_path_buf());
-            (Self::CALLBACKS.set_agent_id)(&core, agent);
-            (Self::CALLBACKS.service)(core)
-        }
-
-        async fn coordination(
-            service: &Self::Service,
-            request: Parameters<CoordinationRequest>,
-        ) -> ToolResult;
-        async fn task(service: &Self::Service, request: Parameters<TaskRequest>) -> ToolResult;
-        async fn factory_request(
-            service: &Self::Service,
-            request: Parameters<FactoryRequest>,
-        ) -> ToolResult;
-        async fn task_notes(
-            core: &Self::Core,
-            request: Parameters<Self::NotesRequest>,
-        ) -> ToolResult;
-        async fn verification_add(
-            core: &Self::Core,
-            request: Parameters<VerificationAddRequest>,
-        ) -> ToolResult;
+    pub(crate) fn install(host: &'static dyn DaemonTestMcpHooks) {
+        let _ = TEST_HOST.set(host);
     }
 
-    pub(super) const TEST_HOOKS: TestCallbacks<TestApp> = TestApp::CALLBACKS;
-    pub(super) type LifecycleTransition = <TestApp as DaemonTestMcpHooks>::LifecycleTransition;
-    pub(super) type LifecyclePushResult = <TestApp as DaemonTestMcpHooks>::LifecyclePushResult;
+    pub(crate) fn test_hooks() -> &'static dyn DaemonTestMcpHooks {
+        *TEST_HOST.get().expect("Cassy daemon test MCP host is not installed")
+    }
 
-    pub(crate) struct TestCallbacks<H: DaemonTestMcpHooks> {
-        pub core: fn(PathBuf) -> H::Core,
-        pub set_agent_id: fn(&H::Core, String),
-        pub service: fn(H::Core) -> H::Service,
-        pub open_agent_store: fn(&H::Core) -> Result<Arc<dyn AgentStore>, rmcp::ErrorData>,
-        pub open_task_store: fn(&H::Core) -> Result<Arc<dyn TaskStore>, rmcp::ErrorData>,
-        pub push_task_lifecycle: fn(
-            &H::Core,
-            &str,
-            &str,
-            TaskStatus,
-            TaskStatus,
-            &str,
-            Option<&str>,
-            H::LifecycleTransition,
-            &str,
-        ) -> Result<H::LifecyclePushResult, String>,
-        pub return_rejected_merged_delivery: fn(&H::Core, &str, &Verification) -> String,
-        pub launch_automatic_verifier: fn(
-            &H::Core,
-            &Task,
-            &VerificationDispatch,
-        )
-            -> Result<Option<std::thread::JoinHandle<()>>, String>,
-        pub record_blocker_ask: fn(&Path, &Agent, &str, &str) -> Result<(), String>,
-        pub record_supervisor_answer:
-            fn(&Path, &Agent, &Agent, Option<&str>, i64) -> Result<(), String>,
-        pub read_hold: fn(&dyn TaskStore, &str) -> Result<Option<TaskBlockedHold>, String>,
-        pub verification_wait_note: fn(&str) -> String,
-        pub emit_task_lifecycle_transition: fn(
-            &dyn SupervisorQueueStore,
-            Option<&dyn PromptQueueStore>,
-            &dyn AgentStore,
-            &str,
-            &str,
-            TaskStatus,
-            TaskStatus,
-            &str,
-            Option<&str>,
-            H::LifecycleTransition,
-            &str,
-        ) -> Result<H::LifecyclePushResult, String>,
-        pub emit_verification_dispatch_handoff: fn(
-            &Path,
-            &dyn PromptQueueStore,
-            &str,
-            &str,
-            &str,
-            DateTime<Utc>,
-            &str,
-            Option<&str>,
-            Option<&str>,
-            Option<&str>,
-        ) -> Result<(), String>,
-        pub peer_copy_text: fn(&str, &str, &str) -> String,
-        pub shutdown_guards: fn(&Path, [&str; 1]) -> Result<Vec<std::fs::File>, String>,
-        pub worker_observation: fn(Liveness, String) -> H::Observation,
-        pub worker_context_usage: fn(&Path, &Agent, &Path) -> Option<ContextUsage>,
-        pub transcript_has_in_flight_tool_call: fn(&Path, cas_mux::SupervisorCli) -> bool,
-        pub surface_factory_inbox: fn(Option<&Path>, &HookInput) -> Option<String>,
-        pub record_turn_prompt_envelopes: fn(&Path, &HookInput, &str) -> Vec<QueuedPrompt>,
-        pub handle_user_prompt_submit:
-            fn(&HookInput, Option<&Path>) -> Result<HookOutput, cas_runtime::error::MemError>,
-        pub cleanup_orphaned_tasks: fn(&Path) -> usize,
-        pub consume_provenance: fn(&Path, &str, &str) -> Option<MachinePromptProvenance>,
-        pub reexec: fn(&str, &Path) -> anyhow::Result<ReexecReceipt>,
-        pub parse_claude_code_input: fn(&str) -> Option<H::SessionInfo>,
-        pub idle_hub:
-            fn(&str, &str, &Path, u16, DateTime<Utc>, &str, &str) -> (String, String, axum::Router),
+    /// A lifecycle transition pushed to the owning supervisor.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum LifecycleTransition {
+        Blocked,
+        CloseRejected,
+        AwaitingMerge,
+        Closed,
+    }
+
+    /// The outcome of one lifecycle push.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) enum LifecyclePushResult {
+        Enqueued { notification_id: i64 },
+        Recovered { notification_id: i64 },
+        AlreadyComplete { notification_id: i64 },
+        Superseded,
+        NoSupervisor,
+    }
+
+    /// The statusline fields read from Claude Code's hook input.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub(crate) struct ClaudeCodeInput {
+        pub session_id: Option<String>,
+        pub context_window_size: Option<u64>,
+    }
+
+    pub(crate) trait DaemonTestMcpHooks: Send + Sync {
+        /// The application core over the store at `root`.
+        fn core(&self, root: PathBuf) -> Box<dyn TestCore>;
+
+        /// The tool service acting as `agent` in the store at `root`.
+        fn service_for(&self, root: &Path, agent: String) -> Box<dyn TestService> {
+            let core = self.core(root.to_path_buf());
+            core.set_agent_id(agent);
+            core.service()
+        }
+
+        fn record_blocker_ask(
+            &self,
+            root: &Path,
+            worker: &Agent,
+            task_id: &str,
+            question: &str,
+        ) -> Result<(), String>;
+        fn record_supervisor_answer(
+            &self,
+            root: &Path,
+            supervisor: &Agent,
+            worker: &Agent,
+            task_id: Option<&str>,
+            message_id: i64,
+        ) -> Result<(), String>;
+        fn read_hold(
+            &self,
+            store: &dyn TaskStore,
+            id: &str,
+        ) -> Result<Option<TaskBlockedHold>, String>;
+        fn verification_wait_note(&self, dispatch_id: &str) -> String;
+        #[allow(clippy::too_many_arguments)]
+        fn emit_task_lifecycle_transition(
+            &self,
+            outbox: &dyn SupervisorQueueStore,
+            prompts: Option<&dyn PromptQueueStore>,
+            agents: &dyn AgentStore,
+            task_id: &str,
+            title: &str,
+            old_status: TaskStatus,
+            new_status: TaskStatus,
+            actor: &str,
+            reason: Option<&str>,
+            transition: LifecycleTransition,
+            occurrence: &str,
+        ) -> Result<LifecyclePushResult, String>;
+        #[allow(clippy::too_many_arguments)]
+        fn emit_verification_dispatch_handoff(
+            &self,
+            root: &Path,
+            prompts: &dyn PromptQueueStore,
+            dispatch_id: &str,
+            task_id: &str,
+            owner_agent_id: &str,
+            deadline: DateTime<Utc>,
+            worker: &str,
+            close_reason: Option<&str>,
+            bound_head: Option<&str>,
+            approved_verdict_id: Option<&str>,
+        ) -> Result<(), String>;
+        fn peer_copy_text(&self, sender: &str, recipient: &str, text: &str) -> String;
+        fn shutdown_guards(
+            &self,
+            root: &Path,
+            workers: [&str; 1],
+        ) -> Result<Vec<std::fs::File>, String>;
+        fn worker_context_usage(
+            &self,
+            root: &Path,
+            agent: &Agent,
+            transcript: &Path,
+        ) -> Option<ContextUsage>;
+        fn transcript_has_in_flight_tool_call(
+            &self,
+            path: &Path,
+            cli: cas_mux::SupervisorCli,
+        ) -> bool;
+        fn surface_factory_inbox(&self, root: Option<&Path>, input: &HookInput) -> Option<String>;
+        fn record_turn_prompt_envelopes(
+            &self,
+            root: &Path,
+            input: &HookInput,
+            prompt: &str,
+        ) -> Vec<QueuedPrompt>;
+        fn handle_user_prompt_submit(
+            &self,
+            input: &HookInput,
+            root: Option<&Path>,
+        ) -> Result<HookOutput, cas_runtime::error::MemError>;
+        fn cleanup_orphaned_tasks(&self, root: &Path) -> usize;
+        fn consume_provenance(
+            &self,
+            root: &Path,
+            recipient: &str,
+            payload: &str,
+        ) -> Option<MachinePromptProvenance>;
+        fn reexec(&self, session: &str, binary: &Path) -> anyhow::Result<ReexecReceipt>;
+        fn parse_claude_code_input(&self, input: &str) -> Option<ClaudeCodeInput>;
+        /// A hub serving `session`: the relay token, an attach ticket and its router.
+        #[allow(clippy::too_many_arguments)]
+        fn idle_hub(
+            &self,
+            session: &str,
+            supervisor: &str,
+            root: &Path,
+            daemon_port: u16,
+            now: DateTime<Utc>,
+            origin: &str,
+            endpoint: &str,
+        ) -> (String, String, axum::Router);
+    }
+
+    /// One application core; tool calls act as its registered agent.
+    pub(crate) trait TestCore {
+        fn set_agent_id(&self, agent: String);
+        /// A tool service over a clone of this core.
+        fn service(&self) -> Box<dyn TestService>;
+        fn open_agent_store(&self) -> Result<Arc<dyn AgentStore>, rmcp::ErrorData>;
+        fn open_task_store(&self) -> Result<Arc<dyn TaskStore>, rmcp::ErrorData>;
+        #[allow(clippy::too_many_arguments)]
+        fn push_task_lifecycle(
+            &self,
+            task_id: &str,
+            title: &str,
+            old_status: TaskStatus,
+            new_status: TaskStatus,
+            actor: &str,
+            reason: Option<&str>,
+            transition: LifecycleTransition,
+            occurrence: &str,
+        ) -> Result<LifecyclePushResult, String>;
+        fn return_rejected_merged_delivery(&self, task_id: &str, verdict: &Verification) -> String;
+        fn launch_automatic_verifier(
+            &self,
+            task: &Task,
+            dispatch: &VerificationDispatch,
+        ) -> Result<Option<std::thread::JoinHandle<()>>, String>;
+        /// `request` is the task notes tool's JSON arguments.
+        fn task_notes(&self, request: serde_json::Value) -> ToolFuture<'_>;
+        fn verification_add(&self, request: Parameters<VerificationAddRequest>) -> ToolFuture<'_>;
+    }
+
+    /// One registered caller's tool service.
+    pub(crate) trait TestService {
+        fn coordination(&self, request: Parameters<CoordinationRequest>) -> ToolFuture<'_>;
+        fn task(&self, request: Parameters<TaskRequest>) -> ToolFuture<'_>;
+        fn factory_request(&self, request: Parameters<FactoryRequest>) -> ToolFuture<'_>;
     }
 }

@@ -6,8 +6,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cas_types::{Event, EventEntityType, EventType};
-
 use super::{
     AgentStore, CodeStore, CommitLinkStore, EntityStore, EventStore, FileChangeStore, LoopStore,
     MarkdownRuleStore, MarkdownStore, PromptQueueStore, PromptStore, ReminderStore, RuleStore,
@@ -346,7 +344,7 @@ pub(crate) fn guard_implicit_worktree_write(cas_dir: &Path, operation: &str) -> 
 /// nested `.cas/` directory; that directory is not the project's store when
 /// the caller is launched from below the Git toplevel.
 pub fn find_git_toplevel(start: &Path) -> Result<PathBuf> {
-    crate::worktree::GitOperations::detect_repo_root(start).map_err(|_| CasError::NotInitialized)
+    crate::git_evidence::detect_repo_root(start).map_err(|_| CasError::NotInitialized)
 }
 
 /// The root `start` resolves to when `CAS_ROOT` is not consulted at all:
@@ -735,95 +733,15 @@ pub fn open_entity_store(cas_dir: &Path) -> Result<Arc<dyn EntityStore>> {
     Ok(Arc::new(store))
 }
 
-pub(crate) const REVIEW_NOTE: &str = "whole-flow review:";
-
-fn task_events(root: &Path, task_id: &str) -> anyhow::Result<Vec<Event>> {
-    Ok(crate::store::open_event_store(root)?.list_for_entity(EventEntityType::Task, task_id, 10_000)?)
-}
-
-fn supervisor_decisions(events: &[Event]) -> impl Iterator<Item = &str> {
-    events.iter()
-        .filter(|event| event.event_type == EventType::TaskNoteAdded)
-        .filter_map(|event| event.metadata.as_ref()?.get("supervisor_decision")?.as_str())
-}
-
-pub(crate) fn verified_review_artifact(root: &Path, task_id: &str, rejected_at: chrono::DateTime<chrono::Utc>) -> anyhow::Result<Option<String>> {
-    let events = task_events(root, task_id)?;
-    for id in supervisor_decisions(&events).filter_map(|note| note.trim().strip_prefix(REVIEW_NOTE).map(str::trim)) {
-        if let Ok(artifact) = crate::artifacts::lookup_metadata(root, Some(task_id), id)
-            && chrono::DateTime::parse_from_rfc3339(&artifact.created_at).is_ok_and(|created| created >= rejected_at)
-            && let Ok(markdown) = crate::artifacts::proof::read_verified_text(root, &artifact, 256 * 1024)
-            && is_whole_flow_review(&markdown)
-        {
-            return Ok(Some(id.to_owned()));
-        }
-    }
-    Ok(None)
-}
-
-fn is_whole_flow_review(markdown: &str) -> bool {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-
-    let mut text = String::new();
-    let mut cells = Vec::new();
-    let mut table = false;
-    let mut matrix = false;
-    let mut heading = false;
-    let mut mismatches = false;
-    let mut mismatch_item = false;
-    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES) {
-        match event {
-            Event::Start(Tag::TableHead | Tag::TableRow) => cells.clear(),
-            Event::Start(Tag::TableCell | Tag::Heading { .. } | Tag::Item) => text.clear(),
-            Event::End(TagEnd::TableCell) => cells.push(text.trim().to_owned()),
-            Event::End(TagEnd::TableHead) => {
-                table = cells.iter().map(|cell| cell.to_ascii_lowercase())
-                    .eq(["actor", "operation", "design", "observed"].map(String::from));
-            }
-            Event::End(TagEnd::TableRow) if table => {
-                matrix |= cells.len() == 4 && cells.iter().all(|cell| !cell.is_empty());
-            }
-            Event::End(TagEnd::Table) => table = false,
-            Event::End(TagEnd::Heading(_)) => {
-                heading = text.trim().eq_ignore_ascii_case("mismatches");
-                mismatches = false;
-            }
-            Event::Start(Tag::List(_)) if heading => mismatches = true,
-            Event::End(TagEnd::List(_)) => mismatches = false,
-            Event::End(TagEnd::Item) if mismatches => mismatch_item |= !text.trim().is_empty(),
-            Event::Text(part) | Event::Code(part) => text.push_str(&part),
-            _ => {}
-        }
-    }
-    matrix && mismatch_item
-}
-
-#[test]
-fn whole_flow_review_predicate_gh2373() {
-    let header = "| Actor | Operation | Design | Observed |";
-    let row = "| Owner | Abort | Allowed | Unreachable |";
-    let mismatches = "## Mismatches\n\n- Abort is unreachable.";
-    for (head, body, tail, valid) in [
-        (header, row, mismatches, true),
-        ("| Actor | Design | Operation | Observed |", row, mismatches, false),
-        (header, "| Owner | Abort | | Unreachable |", mismatches, false),
-        (header, row, "## Mismatches\n\nAbort is unreachable.", false),
-        (header, row, "## Mismatches\n\n## Other\n\n- Abort is unreachable.", false),
-    ] {
-        let markdown = format!("{head}\n| --- | --- | --- | --- |\n{body}\n\n{tail}\n");
-        assert_eq!(is_whole_flow_review(&markdown), valid, "{markdown}");
-    }
-}
-
 /// Open the agent store for multi-agent coordination
 pub fn open_agent_store(cas_dir: &Path) -> Result<Arc<dyn AgentStore>> {
-    let root = cas_dir.to_path_buf();
-    let store = SqliteAgentStore::open(cas_dir)?.with_lease_review(move |task_id, rejected_at| {
-        verified_review_artifact(&root, task_id, rejected_at)
-            .map_err(|error| cas_store::StoreError::Other(format!("Could not inspect whole-flow review for {task_id}: {error}")))
-    });
+    Ok(Arc::new(open_sqlite_agent_store(cas_dir)?))
+}
+
+pub(crate) fn open_sqlite_agent_store(cas_dir: &Path) -> Result<SqliteAgentStore> {
+    let store = SqliteAgentStore::open(cas_dir)?;
     store.init()?;
-    Ok(Arc::new(store))
+    Ok(store)
 }
 
 /// Open the loop store

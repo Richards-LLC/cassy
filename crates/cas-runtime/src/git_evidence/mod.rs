@@ -17,6 +17,31 @@ use std::time::Duration;
 use crate::bounded_process::{BoundedCommandError, Command, Deadline, run_command};
 use crate::git_memo::{self, Probe};
 
+pub const MANAGED_SYNC_PREFIX: &str = "chore(cas): sync managed files to v";
+pub const MANAGED_SYNC_SUBJECT: &str = {
+    const LEN: usize = MANAGED_SYNC_PREFIX.len() + cas_types::CAS_VERSION.len();
+    const BYTES: [u8; LEN] = {
+        let mut bytes = [0; LEN];
+        let (prefix, version) = bytes.split_at_mut(MANAGED_SYNC_PREFIX.len());
+        prefix.copy_from_slice(MANAGED_SYNC_PREFIX.as_bytes());
+        version.copy_from_slice(cas_types::CAS_VERSION.as_bytes());
+        bytes
+    };
+    match std::str::from_utf8(&BYTES) {
+        Ok(subject) => subject,
+        Err(_) => panic!("managed sync subject must be valid UTF-8"),
+    }
+};
+pub const MANAGED_RECONCILE_SUBJECT: &str = "chore(cassy): reconcile managed project files";
+
+pub fn is_managed_sync_commit(author: &str, email: &str, subject: &str) -> bool {
+    author == "Cassy"
+        && email == "cassy@localhost"
+        && subject
+            .strip_prefix(MANAGED_SYNC_PREFIX)
+            .is_some_and(|version| semver::Version::parse(version).is_ok())
+}
+
 /// Detect the repository root, remembering successful and negative Git answers.
 pub fn detect_repo_root(project: &Path) -> anyhow::Result<PathBuf> {
     const TIMEOUT: Duration = Duration::from_secs(10);

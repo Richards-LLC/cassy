@@ -1531,7 +1531,7 @@ mod tests {
         assert_eq!(v.blocking_count(), 1);
         assert_eq!(v.warning_count(), 1);
 
-        // cas-a791: 4.98.1 stored rejected rows like ver-a09b544c5a16 with
+        // cas-a791: rejected rows like ver-a09b544c5a16 were stored with
         // undeclared `main -> theoretical` correctness findings still `blocking`.
         let rated = |reach| VerificationIssue {
             impact: Some(ReviewImpact::Correctness),

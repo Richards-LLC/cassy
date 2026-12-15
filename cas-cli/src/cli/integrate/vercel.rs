@@ -951,7 +951,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::MockVercelClient;
     use super::*;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
     use tempfile::TempDir;
 
     fn proj(id: &str, name: &str, team: &str) -> ProjectSummary {

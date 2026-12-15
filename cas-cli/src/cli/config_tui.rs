@@ -703,7 +703,7 @@ mod tests {
     fn config_tui_invalid_webhook_stays_inline_and_can_be_corrected() {
         use ratatui::{Terminal, backend::TestBackend};
 
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let mut app = ConfigTuiApp::new(&root).unwrap();
@@ -827,7 +827,7 @@ mod tests {
 
     #[test]
     fn config_tui_reset_removes_override_and_restores_hub_fallback() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let host_root = crate::config::host_config_dir();
         std::fs::create_dir_all(&host_root).unwrap();
         std::fs::write(
@@ -890,7 +890,7 @@ mod tests {
 
     #[test]
     fn config_tui_clear_optional_value_removes_override() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("projects/config-tui-clear");
         let root = crate::store::init_cas_dir(&project).unwrap();
         std::fs::write(
@@ -925,7 +925,7 @@ mod tests {
 
     #[test]
     fn config_tui_reports_prior_host_write_when_project_save_fails() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let host_root = crate::config::host_config_dir();
         std::fs::create_dir_all(&host_root).unwrap();
         std::fs::write(
@@ -961,7 +961,7 @@ mod tests {
 
     #[test]
     fn config_tui_reset_of_absent_default_does_not_mark_unsaved() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let dir = tempfile::tempdir().unwrap();
         let root = crate::store::init_cas_dir(dir.path()).unwrap();
         let original = "# keep this comment\n";

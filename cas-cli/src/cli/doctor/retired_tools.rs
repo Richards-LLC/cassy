@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn doctor_lists_removed_mcp_references_by_id_and_file_cas_1ad4d() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("project");
         fs::create_dir_all(&project).unwrap();
         let root = init_cas_dir(&project).unwrap();
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn doctor_honors_disabled_registrations_and_reports_incomplete_scans() {
-        let env = crate::test_support::TestEnvGuard::temp_home();
+        let env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = env.home().join("project");
         fs::create_dir_all(&project).unwrap();
         let root = init_cas_dir(&project).unwrap();

@@ -38,7 +38,7 @@ mod tests {
     /// the way back; a store from before N1 can still hold such a pair.
     #[test]
     fn doctor_reports_a_worker_name_inside_another_namespace_cas_dc08() {
-        let _env = crate::test_support::TestEnvGuard::temp_home();
+        let _env = crate::test_env_guard::TestEnvGuard::temp_home();
         let project = tempfile::tempdir().unwrap();
         let repo = project.path();
         let git = |args: &[&str]| {

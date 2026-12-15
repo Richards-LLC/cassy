@@ -160,7 +160,7 @@ fn run_cli_at(
 
 #[test]
 fn source_reaction_audit_cli_is_local() {
-    let _env = crate::test_support::TestEnvGuard::temp_home();
+    let _env = crate::test_env_guard::TestEnvGuard::temp_home();
     let temp = TempDir::new().unwrap();
     let root = crate::store::init_cas_dir(temp.path()).unwrap();
     let mut task = cas_types::Task::new("cas-audit".into(), "Source work".into());
@@ -1414,7 +1414,7 @@ fn a_managed_reply_carries_the_callers_reply_intent_cas_8239() {
 #[test]
 fn release_report_pdf_upload_uses_released_epic_before_session_focus_cas_0327() {
     use cas_types::{Task, TaskStatus, TaskType};
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = TempDir::new().unwrap();
     let root = dir.path().join(".cas");
     std::fs::create_dir_all(&root).unwrap();
@@ -1540,7 +1540,7 @@ printf '%s' '[{"number":85,"title":"Release v3.85.0","headRefName":"epic/release
 
 #[test]
 fn release_report_pdf_upload_without_session_focus_skips_github_cas_9b5b() {
-    let mut env = crate::test_support::TestEnvGuard::temp_home();
+    let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
     let dir = TempDir::new().unwrap();
     let root = dir.path().join(".cas");
     std::fs::create_dir_all(&root).unwrap();

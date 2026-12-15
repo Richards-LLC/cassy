@@ -216,7 +216,7 @@ pub(super) fn printable_output(event: &str, output: &HookOutput, sealed: bool) -
 mod tests {
     use super::*;
     use crate::hooks::HookInput;
-    use crate::test_support::TestEnvGuard;
+    use crate::test_env_guard::TestEnvGuard;
 
     #[test]
     fn an_agy_payload_is_lifted_into_the_claude_shape_the_guards_read() {

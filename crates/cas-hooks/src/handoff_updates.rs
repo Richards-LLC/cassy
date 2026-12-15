@@ -81,7 +81,7 @@ fn check_violet(
     root: &Path,
     deadline: Instant,
 ) -> Result<String, ()> {
-    use crate::hooks::integration::{
+    use crate::integration::{
         cli_caller, connect_config, decode_tool_result, install_proxy_policy,
     };
     use cmcp_core::{ProxyEngine, config::VIOLET_SERVER};

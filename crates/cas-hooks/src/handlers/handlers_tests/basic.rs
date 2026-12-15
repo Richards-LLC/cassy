@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 #[test]
 fn test_format_file_change() {

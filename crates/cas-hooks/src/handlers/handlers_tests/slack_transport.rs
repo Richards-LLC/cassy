@@ -1,5 +1,5 @@
 use crate::config::{Config, SlackConfig, SlackTransport};
-use crate::hooks::handlers::handle_pre_tool_use;
+use crate::handlers::handle_pre_tool_use;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use serde_json::{Value, json};

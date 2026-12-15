@@ -651,8 +651,8 @@ mod tests {
 
     #[test]
     fn assembled_worst_case_payload_stays_under_the_inline_cap() {
-        use crate::hooks::handlers::handlers_events::codemap::CodemapStaleness;
-        use crate::hooks::handlers::session_hygiene::{
+        use crate::handlers::handlers_events::codemap::CodemapStaleness;
+        use crate::handlers::session_hygiene::{
             PorcelainEntry, WipSummary, render_issues_target_banner, render_unfiled_reports_banner,
             render_wip_banner,
         };

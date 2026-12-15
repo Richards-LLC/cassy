@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 // =========================================================================
 // compute_session_title tests (cas-ae09)

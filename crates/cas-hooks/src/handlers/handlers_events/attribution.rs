@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 pub fn generate_file_change_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -1475,7 +1475,7 @@ mod commit_anchor_tests {
         });
         let input: HookInput = serde_json::from_value(fixture).expect("Grok hook fixture");
 
-        crate::hooks::handle_post_tool_use(&input, Some(&cas_root)).expect("Grok PostToolUse hook");
+        crate::handle_post_tool_use(&input, Some(&cas_root)).expect("Grok PostToolUse hook");
 
         let anchored = task_store.get(&task.id).expect("anchored task");
         assert_eq!(

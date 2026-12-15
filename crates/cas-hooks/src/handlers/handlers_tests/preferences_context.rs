@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 #[test]
 fn test_is_preference_prompt_edge_cases() {

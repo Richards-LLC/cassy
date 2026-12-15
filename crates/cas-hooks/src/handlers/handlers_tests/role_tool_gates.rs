@@ -2,8 +2,8 @@
 //! row is one tool call, the gate codes that must refuse it, and the canonical
 //! call that must pass.
 
-use crate::hooks::handlers::handle_pre_tool_use;
-use crate::hooks::handlers::pre_tool_test_helpers::pretool_blocked;
+use crate::handlers::handle_pre_tool_use;
+use crate::handlers::pre_tool_test_helpers::pretool_blocked;
 use crate::store::{open_agent_store, open_task_store};
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole};

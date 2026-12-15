@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{DEFAULT_TMPFS_WARNING_THRESHOLD_BYTES, StagingConfig};
-use crate::hooks::types::{HookInput, HookOutput};
+use crate::{HookInput, HookOutput};
 
 const STATE_DIR: &str = "tmpfs_guardrail";
 const STATE_LOCK_FILE: &str = "tmpfs_guardrail.lock";

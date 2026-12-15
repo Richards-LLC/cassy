@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use crate::hooks::HookInput;
+use crate::HookInput;
 use crate::types::Entry;
 
 const MAX_LESSONS: usize = 6;
@@ -166,9 +166,9 @@ mod tests {
     }
 
     fn surfaced(root: &Path, hook: &HookInput) -> String {
-        let output = crate::hooks::handle_post_tool_use(hook, Some(root)).unwrap();
+        let output = crate::handle_post_tool_use(hook, Some(root)).unwrap();
         match output.hook_specific_output {
-            Some(crate::hooks::HookSpecificOutput::PostToolUse {
+            Some(crate::HookSpecificOutput::PostToolUse {
                 additional_context: Some(context),
                 ..
             }) => context,

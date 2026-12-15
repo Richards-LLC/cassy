@@ -110,7 +110,7 @@ use crate::store::find_cas_root;
 /// Poison-tolerant: if a test panics while holding the lock, the next test
 /// recovers the guard via `into_inner()` instead of propagating the poison.
 ///
-/// Usage: `let _g = crate::hooks::test_env_lock();`
+/// Usage: `let _g = crate::test_env_lock();`
 #[cfg(test)]
 pub(crate) fn test_env_lock() -> std::sync::MutexGuard<'static, ()> {
     crate::test_env_guard::test_env_lock()
@@ -437,10 +437,10 @@ mod internal_llm_tests {
 // these vars must acquire this lock so they don't race with each other.
 //
 // Usage:
-//   let _g = crate::hooks::test_env_lock();
+//   let _g = crate::test_env_lock();
 //
 // Or via a module-local wrapper (preferred for readability):
-//   fn env_lock() -> std::sync::MutexGuard<'static, ()> { crate::hooks::test_env_lock() }
+//   fn env_lock() -> std::sync::MutexGuard<'static, ()> { crate::test_env_lock() }
 //
 // NOTE: the canonical `test_env_lock` is defined once above (before `handle_hook`).
 // A duplicate copy landed here via the cross-branch epic merge (guards A2 + surface R2

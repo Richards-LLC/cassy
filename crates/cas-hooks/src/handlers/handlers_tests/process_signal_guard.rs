@@ -1,5 +1,5 @@
 //! Hook-only fixtures: never send a real signal while testing this guard.
-use crate::hooks::handlers::handle_pre_tool_use;
+use crate::handlers::handle_pre_tool_use;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 

@@ -11,7 +11,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::hooks::integration;
+use crate::integration;
 
 const CLAIM_DIR: &str = "session-start-fallback-claims";
 

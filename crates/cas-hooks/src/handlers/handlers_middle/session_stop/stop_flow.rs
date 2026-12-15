@@ -1,12 +1,12 @@
-use crate::hooks::handlers::handlers_middle::capture_transcript_for_prompts;
-use crate::hooks::handlers::handlers_middle::session_stop::{
+use crate::handlers::handlers_middle::capture_transcript_for_prompts;
+use crate::handlers::handlers_middle::session_stop::{
     build_duplicate_detection_context, build_learning_review_context, build_rule_review_context,
     build_session_summary_context, handle_loop_iteration,
 };
-use crate::hooks::handlers::handlers_middle::utils::{
+use crate::handlers::handlers_middle::utils::{
     find_similar_entry, find_similar_rule, is_architectural_file, truncate_list, truncate_str,
 };
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 fn session_observation_source_ids(entries: &[&Entry]) -> Vec<String> {
     entries
@@ -733,7 +733,7 @@ pub fn handle_stop(input: &HookInput, cas_root: Option<&Path>) -> Result<HookOut
         } else {
             std::path::Path::new(&input.cwd)
         };
-        crate::hooks::handlers::handlers_middle::session_stop::emit_worker_final_git_state(
+        crate::handlers::handlers_middle::session_stop::emit_worker_final_git_state(
             cas_root,
             &worker_name,
             cwd_path,
@@ -855,7 +855,7 @@ fn supervisor_turn_leaves_messaged_workers_uncovered(
 #[cfg(test)]
 mod tests {
     use super::rule_from_extracted_learning;
-    use crate::hooks::handlers::ExtractedLearning;
+    use crate::handlers::ExtractedLearning;
 
     #[test]
     fn transcript_learning_promotion_carries_observation_ids() {

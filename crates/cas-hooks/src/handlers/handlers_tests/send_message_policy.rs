@@ -1,6 +1,6 @@
 //! Factory hooks warn on native `SendMessage` to a non-child and point agents to CAS coordination.
 
-use crate::hooks::handlers::handle_pre_tool_use;
+use crate::handlers::handle_pre_tool_use;
 use cas_core::hooks::types::HookInput;
 
 use crate::test_env_guard::TestEnvGuard;
@@ -51,7 +51,7 @@ fn send_message_outside_factory_falls_through() {
 
 #[test]
 fn factory_worker_native_messages_follow_child_ownership() {
-    use crate::hooks::handlers::{handle_subagent_start, handle_subagent_stop};
+    use crate::handlers::{handle_subagent_start, handle_subagent_stop};
     use cas_types::{Agent, AgentRole};
     let _env = TestEnvGuard::with_optional_vars(&[
         ("CAS_AGENT_ROLE", Some("worker")), ("CAS_FACTORY_SESSION", None),

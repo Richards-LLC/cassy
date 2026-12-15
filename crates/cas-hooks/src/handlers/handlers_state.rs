@@ -1,5 +1,5 @@
-use crate::hooks::handlers::*;
-use crate::hooks::integration;
+use crate::handlers::*;
+use crate::integration;
 
 pub(crate) fn detect_significant_activity(
     tool_name: &str,
@@ -779,7 +779,7 @@ pub fn handle_subagent_start(
     if input.agent_type.as_deref() != Some("task-verifier") {
         let path = std::env::var_os("PATH");
         return Ok(
-            crate::hooks::tool_card::subagent_card(input.agent_role.as_deref(), path.as_deref())
+            crate::tool_card::subagent_card(input.agent_role.as_deref(), path.as_deref())
                 .map_or_else(HookOutput::empty, HookOutput::with_subagent_start_context),
         );
     }

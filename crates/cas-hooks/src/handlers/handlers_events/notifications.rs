@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 use super::pre_tool::FACTORY_AUTO_APPROVE_TOOLS;
 
 pub fn handle_permission_request(
@@ -321,7 +321,7 @@ pub fn handle_pre_compact(
 
     // Native PreCompact is an execution fact, unlike submission of /compact.
     // Record it before optional context work; failures must not block compaction.
-    let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+    let _ = crate::handlers::session_hygiene::append_factory_session_event(
         cas_root,
         "pre_compact_fired",
         &[

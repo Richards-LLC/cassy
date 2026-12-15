@@ -20,7 +20,7 @@
 //! Like `factory_auto_approve.rs`, these tests mutate process env
 //! (`CAS_AGENT_ROLE`) and therefore hold the shared canonical environment guard.
 
-use crate::hooks::handlers::handle_permission_request;
+use crate::handlers::handle_permission_request;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 

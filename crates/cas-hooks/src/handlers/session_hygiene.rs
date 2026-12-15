@@ -25,7 +25,7 @@ use std::process::Stdio;
 use cas_store::{IngestBatch, KnowledgePage, KnowledgeStore, PageWrite, SqliteKnowledgeStore};
 use cas_types::{AgentStatus, TaskStatus, TaskType};
 
-use crate::hooks::integration;
+use crate::integration;
 use crate::store::{AgentStore, TaskStore, open_agent_store, open_task_store};
 
 const CURRENT_STATE_REL_PATH: &str = "current-state.md";
@@ -612,7 +612,7 @@ pub fn build_session_start_wip_banner(cas_root: &Path) -> Option<String> {
 /// A SessionStart banner in both its full and compact renderings (cas-b114).
 ///
 /// The assembled SessionStart payload has an aggregate byte budget (see
-/// [`crate::hooks::handlers::session_budget`]). Variable-length banners hand
+/// [`crate::handlers::session_budget`]). Variable-length banners hand
 /// the assembler both forms so an over-budget payload degrades to counts plus
 /// the remediation command instead of being truncated mid-line by the harness.
 #[derive(Debug, Clone)]

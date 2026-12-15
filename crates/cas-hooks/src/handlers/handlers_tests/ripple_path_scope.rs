@@ -8,7 +8,7 @@
 //! current project's root directory.  Files outside the project boundary are
 //! silently suppressed.
 
-use crate::hooks::handlers::is_file_within_project;
+use crate::handlers::is_file_within_project;
 
 // ── is_file_within_project unit tests ────────────────────────────────────────
 

@@ -67,7 +67,7 @@ struct GraphQlIssues {
 pub(crate) fn build_session_start_banner_sized(
     cas_root: &Path,
     config: &Config,
-) -> Option<crate::hooks::handlers::session_hygiene::SessionStartBanner> {
+) -> Option<crate::handlers::session_hygiene::SessionStartBanner> {
     let repo = configured_repo(config)?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
     let cache_path = cas_root.join(CACHE_FILE);
@@ -86,7 +86,7 @@ pub(crate) fn build_session_start_banner_sized(
         cache.repo, cache.total_count, cache.repo
     ) + "\n\n"
         + &render_issue_repo_registry(&registry);
-    Some(crate::hooks::handlers::session_hygiene::SessionStartBanner { full, compact })
+    Some(crate::handlers::session_hygiene::SessionStartBanner { full, compact })
 }
 
 fn configured_repo(config: &Config) -> Option<&str> {

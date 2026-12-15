@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 #[test]
 fn test_build_learning_review_context_store_error() {

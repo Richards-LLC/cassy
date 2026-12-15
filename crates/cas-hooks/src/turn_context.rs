@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn prompt_hook_receipt_recovers_silence_and_deduplicates() {
-        let _guard = crate::hooks::test_env_lock();
+        let _guard = crate::test_env_lock();
         let dir = tempfile::tempdir().unwrap();
         let mut receipt = Receipt::open(dir.path(), "s").unwrap();
         receipt.state.silent_prompts = 2;

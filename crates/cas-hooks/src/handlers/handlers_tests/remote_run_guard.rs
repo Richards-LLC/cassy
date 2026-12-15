@@ -1,8 +1,8 @@
 //! cas-1cc5c: the Dec 4 prowl runaway. A stdin python script that spawns
 //! worker processes is refused over ssh, and a long remote interpreter or job
 //! needs a remote `timeout`. The first test replays the incident's command.
-use crate::hooks::handlers::handle_pre_tool_use;
-use crate::hooks::handlers::pre_tool_test_helpers::pretool_blocked;
+use crate::handlers::handle_pre_tool_use;
+use crate::handlers::pre_tool_test_helpers::pretool_blocked;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 use serde_json::{Value, json};

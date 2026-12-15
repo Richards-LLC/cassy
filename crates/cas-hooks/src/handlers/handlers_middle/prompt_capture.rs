@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 use cas_store::PromptQueueStore;
 
 
@@ -335,14 +335,14 @@ pub fn capture_transcript_for_prompts(cas_root: &std::path::Path, input: &HookIn
     };
 
     // Parse transcript into messages
-    let messages = match crate::hooks::transcript::parse_transcript_to_messages(transcript_path) {
+    let messages = match crate::transcript::parse_transcript_to_messages(transcript_path) {
         Ok(msgs) if !msgs.is_empty() => msgs,
         _ => return, // No messages or parse error - silent failure
     };
 
     // Extract model and tool version from transcript
     let metadata =
-        crate::hooks::transcript::extract_transcript_metadata(transcript_path).unwrap_or_default();
+        crate::transcript::extract_transcript_metadata(transcript_path).unwrap_or_default();
 
     // Open prompt store
     let prompt_store = match open_prompt_store(cas_root) {

@@ -188,7 +188,7 @@ impl ContextScorer for HybridContextScorer {
 
 #[cfg(test)]
 mod tests {
-    use crate::hooks::scorer::*;
+    use crate::scorer::*;
     use cas_types::EntryType;
 
     /// Regression for cas-bc42: the daemon's pending-entry writer and every

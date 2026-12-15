@@ -344,7 +344,7 @@ fn cas_f0ea0_downloads_and_user_level_roots_apply_to_every_project() {
     }
 
     // The operator's `cas config set` from $HOME resolves the user store.
-    crate::hooks::integration::host().set_project_write_roots(
+    crate::integration::host().set_project_write_roots(
         "~/.cas/qa-rig",
         &home.join(".cas"),
         "0::/user.slice/tab.scope",

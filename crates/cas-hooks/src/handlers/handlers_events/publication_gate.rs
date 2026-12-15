@@ -15,7 +15,7 @@ use std::path::Path;
 use cas_types::{Task, TaskType};
 use serde_json::Value;
 
-use crate::hooks::integration;
+use crate::integration;
 
 /// How long a recorded `PUBLICATION OVERRIDE:` note authorizes posting.
 const OVERRIDE_WINDOW_HOURS: i64 = 6;

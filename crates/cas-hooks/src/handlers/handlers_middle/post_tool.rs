@@ -1,7 +1,7 @@
-use crate::hooks::handlers::handlers_middle::tmpfs_guardrail::maybe_tmpfs_guardrail_warning;
-use crate::hooks::handlers::*;
-use crate::hooks::integration;
-use crate::hooks::types::HookSpecificOutput;
+use crate::handlers::handlers_middle::tmpfs_guardrail::maybe_tmpfs_guardrail_warning;
+use crate::handlers::*;
+use crate::integration;
+use crate::HookSpecificOutput;
 use std::borrow::Cow;
 
 pub fn handle_post_tool_use(
@@ -16,15 +16,15 @@ pub fn handle_post_tool_use(
     // spawn, report, epic close, merge) surfaces that operation's lessons.
     // gate[N-93 notice]: Operation lessons
     let lessons =cas_root.and_then(|root| {
-        crate::hooks::operation_lessons::context_for_tool(root, &normalize_post_tool_input(input))
+        crate::operation_lessons::context_for_tool(root, &normalize_post_tool_input(input))
     });
     // cas-1f0c: the lessons and the guardrail warning share this output with
     // the mail, so they are reserved inside Claude Code's hook cap.
     let reserved = lessons.as_deref().map_or(0, |lessons| lessons.chars().count() + 1)
         + post_tool_context(&output).map_or(0, |warning| warning.chars().count() + 1);
     // agy renders no PostToolUse context, so its mail waits for the turn-start hook.
-    let fallback = cas_root.filter(|_| !crate::hooks::is_agy_hook()).and_then(|root| {
-        crate::hooks::turn_context::fallback_context_within(root, input, reserved)
+    let fallback = cas_root.filter(|_| !crate::is_agy_hook()).and_then(|root| {
+        crate::turn_context::fallback_context_within(root, input, reserved)
     });
     let context = match (lessons, fallback) {
         (Some(lessons), Some(fallback)) => format!("{lessons}\n{fallback}"),
@@ -151,15 +151,15 @@ fn handle_post_tool_use_with_guardrail(
     // Attribution must be captured for ALL file changes, not just "significant" ones.
     // This enables git blame-style attribution for every line of AI-generated code.
     if tool_name == "Write" || tool_name == "Edit" {
-        crate::hooks::handlers::handlers_events::capture_file_change_for_attribution(
+        crate::handlers::handlers_events::capture_file_change_for_attribution(
             cas_root, input, tool_name,
         );
     }
 
     // Detect git commit and link file changes (Bash tool only)
     if tool_name == "Bash" {
-        crate::hooks::handlers::handlers_events::detect_and_link_git_commit(cas_root, input);
-        crate::hooks::handlers::handlers_events::detect_codemap_structural_changes(cas_root, input);
+        crate::handlers::handlers_events::detect_and_link_git_commit(cas_root, input);
+        crate::handlers::handlers_events::detect_codemap_structural_changes(cas_root, input);
 
         // Project-overview pending-file update. Only fires on successful git commits
         // so detect_structural_changes (which always diffs HEAD~1..HEAD) sees a
@@ -174,7 +174,7 @@ fn handle_post_tool_use_with_guardrail(
         if is_successful_git_commit(input) {
             if let Some(repo_root) = cas_root.parent() {
                 with_pending_file_lock(cas_root, || {
-                    if let Err(e) = crate::hooks::handlers::handlers_events::project_overview::detect_structural_changes(
+                    if let Err(e) = crate::handlers::handlers_events::project_overview::detect_structural_changes(
                         repo_root,
                     ) {
                         eprintln!("cas: project-overview detect error: {e}");

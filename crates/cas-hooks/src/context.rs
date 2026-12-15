@@ -27,7 +27,7 @@ use cas_store::{
 };
 use cas_types::{Entry, Rule, RuleStatus, Scope, Skill, Task, TaskStatus};
 
-use crate::hooks::scorer::HybridContextScorer;
+use crate::scorer::HybridContextScorer;
 
 use std::path::Path;
 
@@ -169,7 +169,7 @@ pub(crate) fn build_context_with_scope(
     // branch and the reading agent. Without these a SessionStart's
     // ContextQuery is empty and the Helpful-Memories ranking is the same list
     // for every session (cas-3b80).
-    let session = crate::hooks::handlers::session_query::session_query_context(cas_root, input);
+    let session = crate::handlers::session_query::session_query_context(cas_root, input);
 
     // Create ContextStores with references to Arc contents
     let stores = ContextStores {
@@ -686,7 +686,7 @@ pub fn build_plan_context(
     let rule_cache = RuleMatchCache::build(&all_rules, &input.cwd);
 
     // Same session facts the SessionStart path uses (cas-3b80).
-    let session = crate::hooks::handlers::session_query::session_query_context(cas_root, input);
+    let session = crate::handlers::session_query::session_query_context(cas_root, input);
 
     let pinned_entries = crate::memory_recall::MemoryRecall::open(cas_root, None)
         .and_then(|recall| recall.current_pins(project_store.as_deref()))
@@ -1138,7 +1138,7 @@ fn fetch_team_suggestions_for_context(cas_root: &Path) -> Result<String, MemErro
 // gate[N-50 notice]: Connected MCP Tools context section
 fn build_mcp_tools_section(cas_root: &Path) -> String {
     #[cfg(feature = "mcp-proxy")]
-    let loaded = crate::hooks::integration::read_proxy_catalog_cache(cas_root);
+    let loaded = crate::integration::read_proxy_catalog_cache(cas_root);
     #[cfg(not(feature = "mcp-proxy"))]
     let loaded: std::io::Result<Vec<u8>> = Err(std::io::Error::new(
         std::io::ErrorKind::NotFound,
@@ -1223,7 +1223,7 @@ fn sanitize_proxy_catalog(
 
 #[cfg(test)]
 mod tests {
-    use crate::hooks::context::*;
+    use crate::context::*;
     use crate::test_env_guard::TestEnvGuard;
     use cas_core::hooks::HookInput;
     use cas_types::{Entry, Scope};
@@ -1339,7 +1339,7 @@ mod tests {
         config.save_to(&cas_root.join("proxy.toml")).unwrap();
         let merged =
             cmcp_core::config::Config::load_merged(Some(&cas_root.join("proxy.toml"))).unwrap();
-        crate::hooks::integration::host()
+        crate::integration::host()
             .write_proxy_snapshot_fixture(cas_root, &merged, catalog)
             .unwrap();
     }

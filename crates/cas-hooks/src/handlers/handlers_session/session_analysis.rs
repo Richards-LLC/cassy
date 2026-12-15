@@ -1,4 +1,4 @@
-use crate::hooks::handlers::{
+use crate::handlers::{
     Entry, ExtractedLearning, MemError, SessionSummary, truncate_display,
 };
 

@@ -29,8 +29,8 @@ pub(super) fn shell_read_contexts(command: &str, cwd: &std::path::Path) -> Optio
     shell_effects::read_contexts(command, cwd)
 }
 
-use crate::hooks::handlers::*;
-use crate::hooks::integration;
+use crate::handlers::*;
+use crate::integration;
 use build_commands::*;
 use git_scope::*;
 use operator_guards::*;
@@ -87,7 +87,7 @@ pub fn handle_pre_tool_use(
     // cas-8dbe: only an edit the policy above allows takes a file lease.
     let denied = matches!(
         &output.hook_specific_output,
-        Some(crate::hooks::types::HookSpecificOutput::PreToolUse { permission_decision: Some(decision), .. }) if decision == "deny"
+        Some(crate::HookSpecificOutput::PreToolUse { permission_decision: Some(decision), .. }) if decision == "deny"
     );
     if !denied && let Some(root) = cas_root {
         let codex = cas_core::env_overlay::var("CAS_HOOK_HARNESS")
@@ -1069,7 +1069,7 @@ fn handle_pre_tool_use_checked(
             root,
             std::path::Path::new(&input.cwd),
             cmd,
-            &crate::hooks::handlers::handlers_state::current_agent_id(input),
+            &crate::handlers::handlers_state::current_agent_id(input),
             &std::env::var("CAS_AGENT_NAME").unwrap_or_else(|_| "supervisor".into()),
             std::env::var("CAS_FACTORY_SESSION").ok().as_deref(),
             accepted_override_codes,
@@ -1706,7 +1706,7 @@ fn handle_pre_tool_use_checked(
     {
         // cas-90e8: every denial names the next call the spawning agent
         // can make, rendered once in close_ops::gate_text.
-        use crate::hooks::integration::{VerifierSpawnDenial, verifier_spawn_denial};
+        use crate::integration::{VerifierSpawnDenial, verifier_spawn_denial};
         let mut verifier_denial = |denial: VerifierSpawnDenial, task_id: Option<&str>| {
             let reason = crate::gates::tag("H-35", verifier_spawn_denial(denial, task_id, crate::harness_policy::own_tool_prefix()));
             refuse(input, Some(cas_root), reason, warnings).unwrap_or_else(HookOutput::empty)
@@ -2110,7 +2110,7 @@ fn owns_native_message_target(input: &HookInput, cas_root: Option<&Path>) -> boo
     {
         return false;
     }
-    crate::hooks::handlers::owns_native_subagent(root, &input.session_id, target)
+    crate::handlers::owns_native_subagent(root, &input.session_id, target)
 }
 
 /// The refusal of the host harness transport for factory workers.
@@ -2229,8 +2229,8 @@ mod worker_commit_guard_tests {
         );
     }
 
-    fn hook_git_write_input(cwd: &str, command: &str) -> crate::hooks::handlers::HookInput {
-        let mut input = crate::hooks::handlers::HookInput::default();
+    fn hook_git_write_input(cwd: &str, command: &str) -> crate::handlers::HookInput {
+        let mut input = crate::handlers::HookInput::default();
         input.hook_event_name = "PreToolUse".to_string();
         input.tool_name = Some("Bash".to_string());
         input.cwd = cwd.to_string();
@@ -2340,7 +2340,7 @@ mod worker_commit_guard_tests {
             ("CAS_CLONE_PATH", None), // no isolated worktree
         ]);
 
-        let mut input = crate::hooks::handlers::HookInput::default();
+        let mut input = crate::handlers::HookInput::default();
         input.hook_event_name = "PreToolUse".to_string();
         input.tool_name = Some("Bash".to_string());
         input.cwd = p.clone();

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::hooks::handlers::*;
-use crate::hooks::types::HookInput;
+use crate::handlers::*;
+use crate::HookInput;
 
 #[derive(Default)]
 struct FakeUsageReader {

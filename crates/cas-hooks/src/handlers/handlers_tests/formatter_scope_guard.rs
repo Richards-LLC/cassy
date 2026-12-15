@@ -1,4 +1,4 @@
-use crate::hooks::handlers::handle_pre_tool_use;
+use crate::handlers::handle_pre_tool_use;
 use cas_core::hooks::types::{HookInput, HookOutput};
 
 fn input(command: &str, role: &str) -> HookInput {

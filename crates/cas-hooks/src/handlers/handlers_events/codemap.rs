@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 /// Represents a structural file change detected from a git commit
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -926,7 +926,7 @@ mod tests {
     fn cas_2aab_freshness_uses_worktree_task_target_instead_of_stale_store() {
         // Re-enter this existing test only to capture the real CLI renderer.
         if let Ok(command) = std::env::var("CAS_DC98_CAPTURE") {
-            crate::hooks::integration::host()
+            crate::integration::host()
                 .run_cli(&["cas", "codemap", &command])
                 .unwrap();
             return;

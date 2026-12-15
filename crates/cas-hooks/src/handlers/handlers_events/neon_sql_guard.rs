@@ -19,7 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::hooks::integration;
+use crate::integration;
 
 /// The Neon SQL tools this guard covers, matched on the MCP tool-name suffix so
 /// the server prefix (`mcp__neon__`, a connector prefix, ...) does not matter.

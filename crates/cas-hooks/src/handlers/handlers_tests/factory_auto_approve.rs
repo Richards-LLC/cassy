@@ -18,8 +18,8 @@
 //! serialize on a local mutex, matching the pattern in
 //! `agent_worktree_block`'s env-fallback test.
 
-use crate::hooks::handlers::handle_pre_tool_use;
-use crate::hooks::handlers::handlers_events::is_harness_session_scratchpad;
+use crate::handlers::handle_pre_tool_use;
+use crate::handlers::handlers_events::is_harness_session_scratchpad;
 use crate::store::open_agent_store;
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Agent, AgentRole};

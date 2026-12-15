@@ -1,4 +1,4 @@
-use crate::hooks::handlers::*;
+use crate::handlers::*;
 
 // =========================================================================
 // detect_and_mark_skill_drift tests (cas-f9ad)

@@ -155,7 +155,7 @@ mod tests {
                 hook_event_name: "SubagentStart".into(),
                 ..HookInput::default()
             };
-            match crate::hooks::handlers::handle_subagent_start(&input, Some(root.path()))
+            match crate::handlers::handle_subagent_start(&input, Some(root.path()))
                 .unwrap()
                 .hook_specific_output
             {

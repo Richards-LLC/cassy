@@ -17,8 +17,8 @@ use cas_mux::SupervisorCli;
 use cas_store::{PromptQueueStore, SqlitePromptQueueStore};
 use tempfile::TempDir;
 
-use crate::hooks::handlers::handle_user_prompt_submit;
-use crate::hooks::integration;
+use crate::handlers::handle_user_prompt_submit;
+use crate::integration;
 use crate::test_env_guard::TestEnvGuard;
 use crate::types::{Task, TaskStatus};
 
@@ -78,9 +78,9 @@ fn cas_7af8_assert_hook_expiry(kind: &str) {
             let hook = input("supervisor");
             let surfaced = if tool_boundary {
                 let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
+                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
             } else {
-                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
+                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
             };
             let contains_body = surfaced.as_deref().is_some_and(|text| text.contains(&body));
             assert_eq!(contains_body, !stale, "{kind} stale={stale} tool_boundary={tool_boundary}: {surfaced:?}");
@@ -124,9 +124,9 @@ fn cas_1485_supervisor_hooks_never_render_a_closed_task_merge_relay() {
         let hook = input("supervisor");
         let surfaced = if tool_boundary {
             let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-            crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
+            crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
         } else {
-            crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
+            crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
         };
         assert!(!surfaced.as_deref().is_some_and(|text| text.contains(&body)), "stale merge action surfaced: {surfaced:?}");
         assert_eq!(store.message_delivery_report(id).unwrap().unwrap().pending_reason, Some(cas_store::PendingReason::SupersededStale));
@@ -181,9 +181,9 @@ fn cas_0660_a_withdrawn_director_merge_alert_is_not_surfaced() {
             let hook = input("supervisor");
             let surfaced = if tool_boundary {
                 let mut budget = cas_store::HOOK_SURFACE_BUDGET_CHARS;
-                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
+                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox_after_tool_result(Some(temp.path()), &hook, None, &mut budget).and_then(|outcome| outcome.text)
             } else {
-                crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
+                crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(Some(temp.path()), &hook)
             };
             // A stamped alert is an unclassified wake: the supervisor gets the
             // one-line pointer naming its handle, not the body (cas-1a8e).
@@ -467,7 +467,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
             ("director", MachinePromptOrigin::DirectorGenerated),
         ] {
             assert_eq!(
-                crate::hooks::delivery_provenance::origin_for_source(source),
+                crate::delivery_provenance::origin_for_source(source),
                 origin
             );
             let rendered = format!(
@@ -494,7 +494,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
                 "agent_role": "worker"
             }))
             .expect("factory machine delivery hook payload must deserialize");
-            crate::hooks::handle_hook("UserPromptSubmit", input).unwrap();
+            crate::handle_hook("UserPromptSubmit", input).unwrap();
         }
 
         let operator: HookInput = serde_json::from_value(serde_json::json!({
@@ -509,7 +509,7 @@ fn factory_worker_keeps_operator_and_machine_prompts_in_attribution_only() {
             operator.machine_prompt_provenance.is_none(),
             "absence is the deliberate operator signal"
         );
-        crate::hooks::handle_hook("UserPromptSubmit", operator).unwrap();
+        crate::handle_hook("UserPromptSubmit", operator).unwrap();
     }
 
     let prompt_store = crate::store::open_prompt_store(&cas_root).unwrap();
@@ -595,7 +595,7 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
     )
     .unwrap();
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(additional_context),
         ..
@@ -604,7 +604,7 @@ fn post_tool_read_recovers_mail_once_without_prompt_hook() {
         panic!("read-first PostToolUse must surface queued mail");
     };
     assert!(additional_context.contains("recover missing hook mail"));
-    let second = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let second = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     assert!(second.hook_specific_output.is_none());
     assert_receipted_for_every_alias(&store, &[WORKER.into()]);
 }
@@ -631,9 +631,9 @@ fn agy_post_tool_use_leaves_mail_queued_for_the_turn_start_hook_cas_ef31() {
     )
     .unwrap();
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
     assert!(output.hook_specific_output.is_none(), "{output:?}");
-    let at_turn_start = crate::hooks::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
+    let at_turn_start = crate::handlers::handlers_middle::factory_inbox::surface_factory_inbox(
         Some(temp.path()),
         &input("worker"),
     );
@@ -662,10 +662,10 @@ fn captured_265_prompt_payload_reaches_handler_and_records_turn() {
         input.prompt_id.as_deref(),
         Some("695ddcaa-d5b2-4d95-9bdd-4f20a4ed0923")
     );
-    let output = crate::hooks::handle_hook("UserPromptSubmit", input).unwrap();
+    let output = crate::handle_hook("UserPromptSubmit", input).unwrap();
     assert!(context_of(&output).contains("captured payload mail"));
     assert_eq!(
-        crate::hooks::turn_context::silent_prompt_count(temp.path()),
+        crate::turn_context::silent_prompt_count(temp.path()),
         0
     );
     assert_eq!(
@@ -691,11 +691,11 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
     hook.cwd = project.path().to_string_lossy().into_owned();
     hook.transcript_path = Some(transcript.to_string_lossy().into_owned());
     hook.prompt_id = Some("first".into());
-    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::turn_context::record_prompt_hook(&cas_root, &hook);
     std::fs::write(&transcript, format!("{{\"type\":\"user\",\"sessionId\":\"{}\",\"promptId\":\"second\",\"message\":{{\"content\":\"Investigate stale refs on main\"}}}}\n", hook.session_id)).unwrap();
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Read".into());
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(additional_context),
         ..
@@ -708,19 +708,19 @@ fn post_tool_second_prompt_recovers_mail_and_skips_repeated_tools() {
         "{additional_context}"
     );
     assert_eq!(
-        crate::hooks::turn_context::silent_prompt_count(&cas_root),
+        crate::turn_context::silent_prompt_count(&cas_root),
         1
     );
-    let repeated = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let repeated = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(repeated.hook_specific_output.is_none());
     assert_eq!(
-        crate::hooks::turn_context::silent_prompt_count(&cas_root),
+        crate::turn_context::silent_prompt_count(&cas_root),
         1
     );
     hook.prompt_id = Some("second".into());
-    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::turn_context::record_prompt_hook(&cas_root, &hook);
     assert_eq!(
-        crate::hooks::turn_context::silent_prompt_count(&cas_root),
+        crate::turn_context::silent_prompt_count(&cas_root),
         0
     );
 }
@@ -771,11 +771,11 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     )
     .unwrap();
     // The normal prompt hook served this turn.
-    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::turn_context::record_prompt_hook(&cas_root, &hook);
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Read".into());
 
-    let quiet = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let quiet = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(
         quiet.hook_specific_output.is_none(),
         "the turn's own injected prompt is never replayed: {:?}",
@@ -788,7 +788,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         .unwrap();
     store.mark_transport_delivered(reply).unwrap();
 
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(context),
         ..
@@ -806,7 +806,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
     );
     assert!(!context.contains(turn_prompt), "{context}");
 
-    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(
         again.hook_specific_output.is_none(),
         "a surfaced message is delivered once"
@@ -819,7 +819,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         .unwrap();
     store.mark_transport_delivered(late).unwrap();
     pin_inbox_signal_to_cursor(&cas_root, &hook);
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let rendered = serde_json::to_string(&output).unwrap();
     assert_eq!(
         rendered.matches("late: v2 columns are nullable").count(),
@@ -827,7 +827,7 @@ fn busy_worker_sees_a_mid_turn_message_at_the_next_tool_boundary_cas_b5e4() {
         "same-millisecond mail reaches the next tool boundary once: {rendered}"
     );
     pin_inbox_signal_to_cursor(&cas_root, &hook);
-    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(
         again.hook_specific_output.is_none(),
         "an equal signal never re-shows surfaced mail"
@@ -876,7 +876,7 @@ fn cas_27ad_subagent_post_tool_does_not_consume_parent_mail() {
             Some(temp.path()), &hook, None, &mut cas_store::HOOK_SURFACE_BUDGET_CHARS.clone())
             .and_then(|outcome| outcome.text);
         assert!(surfaced.is_none(), "a child consumed the parent's mail: {surfaced:?}");
-        let output = crate::hooks::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
+        let output = crate::handle_post_tool_use(&hook, Some(temp.path())).unwrap();
         let rendered = serde_json::to_string(&output).unwrap();
         assert!(!rendered.contains("parent-only mail"), "{rendered}");
     }
@@ -984,7 +984,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
         let turn = self.prompt_hook_input(prompt);
         let output = handle_user_prompt_submit(&turn, Some(self.cas_root)).unwrap();
         // What `hooks::dispatch` does after a successful prompt hook.
-        crate::hooks::turn_context::record_prompt_hook(self.cas_root, &turn);
+        crate::turn_context::record_prompt_hook(self.cas_root, &turn);
         format!("{prompt}\n{}", output.user_prompt_context().unwrap_or_default())
     }
 
@@ -992,7 +992,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
     /// failed): the turn counts as served.
     fn start_turn_with_failed_surfacing(&mut self, prompt: &str) -> String {
         let turn = self.prompt_hook_input(prompt);
-        crate::hooks::turn_context::record_prompt_hook(self.cas_root, &turn);
+        crate::turn_context::record_prompt_hook(self.cas_root, &turn);
         format!("{prompt}\n")
     }
 
@@ -1032,7 +1032,7 @@ impl<'a> ClaudeTeamsWorkerDouble<'a> {
     fn tool_call(&mut self) -> String {
         let mut hook = self.hook_input("PostToolUse");
         hook.tool_name = Some("Read".into());
-        match crate::hooks::handle_post_tool_use(&hook, Some(self.cas_root))
+        match crate::handle_post_tool_use(&hook, Some(self.cas_root))
             .unwrap()
             .hook_specific_output
         {
@@ -1516,10 +1516,10 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
         ),
     )
     .unwrap();
-    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::turn_context::record_prompt_hook(&cas_root, &hook);
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Bash".into());
-    assert!(crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
+    assert!(crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
 
     // Mid-turn: the supervisor decides, and the daemon claims the row for
     // the teams transport; its wake is then declined, so nothing else moves.
@@ -1533,7 +1533,7 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
         .unwrap();
     store.record_deferred_inbox(id, 0).unwrap();
 
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse {
         additional_context: Some(context),
         ..
@@ -1545,7 +1545,7 @@ fn a_never_silent_worker_sees_a_claimed_message_at_its_next_tool_boundary_cas_b5
     let report = store.message_delivery_report(id).unwrap().unwrap();
     assert_eq!(report.recipient_receipt, Some(cas_store::SurfacingSource::HookSurfaced));
 
-    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(again.hook_specific_output.is_none(), "a surfaced message is delivered once");
 }
 
@@ -1577,7 +1577,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         ),
     )
     .unwrap();
-    crate::hooks::turn_context::record_prompt_hook(&cas_root, &hook);
+    crate::turn_context::record_prompt_hook(&cas_root, &hook);
     hook.hook_event_name = "PostToolUse".into();
     hook.tool_name = Some("Bash".into());
 
@@ -1588,7 +1588,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
     let id = store.enqueue_with_session(WORKER, SUPERVISOR, blocker, SESSION).unwrap();
     // A tool boundary inside the daemon's claim window sees nothing.
     assert!(store.claim_recipient_transport(id, SUPERVISOR).unwrap());
-    assert!(crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
+    assert!(crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap().hook_specific_output.is_none());
     // The enqueue's signal predates that drain's cursor.
     std::fs::write(
         cas_root.join("inbox-signal").join(cas_store::inbox_signal_file_name(SUPERVISOR)),
@@ -1601,7 +1601,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         .park_for_busy_recipient(id, Some("tool call in flight"), chrono::Utc::now() + chrono::Duration::seconds(30))
         .unwrap();
 
-    let output = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let output = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     let Some(HookSpecificOutput::PostToolUse { additional_context: Some(context), .. }) = output.hook_specific_output else {
         panic!("the parked blocker must surface at the supervisor's next tool boundary");
     };
@@ -1615,7 +1615,7 @@ fn a_blocker_parked_behind_a_busy_supervisor_surfaces_at_its_next_tool_boundary_
         i64::MAX.to_string(),
     )
     .unwrap();
-    let again = crate::hooks::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
+    let again = crate::handle_post_tool_use(&hook, Some(&cas_root)).unwrap();
     assert!(!serde_json::to_string(&again).unwrap().contains(blocker), "surfaced once");
 }
 
@@ -1709,7 +1709,7 @@ fn append(path: &std::path::Path, text: &str) {
 }
 
 fn post_tool_context(hook: &HookInput, cas_root: &std::path::Path) -> Option<String> {
-    match crate::hooks::handle_post_tool_use(hook, Some(cas_root)).unwrap().hook_specific_output {
+    match crate::handle_post_tool_use(hook, Some(cas_root)).unwrap().hook_specific_output {
         Some(HookSpecificOutput::PostToolUse { additional_context, .. }) => additional_context,
         _ => None,
     }
@@ -1742,7 +1742,7 @@ impl BusyClaudeWorker {
         append(&self.transcript, &transcript_turn(&self.hook.session_id, prompt_id, at, prompt));
         self.hook.prompt_id = Some(prompt_id.to_string());
         self.hook.hook_event_name = "UserPromptSubmit".into();
-        crate::hooks::turn_context::record_prompt_hook(&self.cas_root, &self.hook);
+        crate::turn_context::record_prompt_hook(&self.cas_root, &self.hook);
         self.hook.hook_event_name = "PostToolUse".into();
         self.hook.tool_name = Some("Bash".into());
     }
@@ -2239,7 +2239,7 @@ fn cas_757f_quiet_worker_note_reaches_the_supervisors_next_turn_once() {
 /// shares, so that drain cannot push the output past the allowance.
 #[test]
 fn cas_c2d5c_a_long_agent_backlog_names_every_id_within_the_body_budget() {
-    use crate::hooks::handlers::handlers_middle::factory_inbox::{
+    use crate::handlers::handlers_middle::factory_inbox::{
         HOOK_MAIL_NOTES_RESERVE_CHARS, surface_factory_inbox_after_tool_result, surface_turn_prompt_rows,
     };
     let mut env = TestEnvGuard::temp_home();

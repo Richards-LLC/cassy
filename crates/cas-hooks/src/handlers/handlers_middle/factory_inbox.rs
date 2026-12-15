@@ -44,7 +44,7 @@ use std::path::Path;
 use cas_core::hooks::types::HookInput;
 use cas_store::{PromptQueueStore, QueuedPrompt};
 
-use crate::hooks::integration;
+use crate::integration;
 
 fn assignment_is_stale_for_recipient(
     queue: &dyn PromptQueueStore,
@@ -82,7 +82,7 @@ fn assignment_is_stale_for_recipient(
 /// is the same decision for the hook, which would otherwise render the queued
 /// text under its original heading. Anything it cannot read stays surfaced.
 fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, row: &QueuedPrompt) -> bool {
-    use crate::hooks::integration::director_merge_alert_task_id;
+    use crate::integration::director_merge_alert_task_id;
     if row.origin != Some(cas_store::QueueOrigin::Daemon)
         || row.source != integration::host().director_agent_name()
     {

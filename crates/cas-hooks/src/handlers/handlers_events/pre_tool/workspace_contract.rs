@@ -2,7 +2,7 @@
 //! whether the worker workspace and configured write roots admit them.
 
 use super::*;
-use crate::hooks::integration;
+use crate::integration;
 
 /// cas-a673: the command position a `)` returns to. A `$(…)` substitution
 /// closes back into the position its `$` word started in: inside an argument
@@ -1440,7 +1440,7 @@ pub(super) fn log_write_root_uses(cas_root: &Path, input: &HookInput, uses: &[Wr
     for used in uses {
         let path = used.path.display().to_string();
         let root = used.root.display().to_string();
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::handlers::session_hygiene::append_factory_session_event(
             cas_root,
             "workspace_write_root_used",
             &[
@@ -1713,7 +1713,7 @@ pub(super) fn log_factory_workspace_rejection(
         .map(|payload| payload.len().to_string())
         .unwrap_or_else(|| "0".to_string());
     let resolved_path = violation.resolved_path.display().to_string();
-    let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+    let _ = crate::handlers::session_hygiene::append_factory_session_event(
         cas_root,
         "workspace_contract_rejection",
         &[
@@ -1794,7 +1794,7 @@ pub(super) fn log_factory_git_scope_rejection(
         })
         .unwrap_or("unknown");
     let evaluated_path = target.path_for_scope().display().to_string();
-    let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+    let _ = crate::handlers::session_hygiene::append_factory_session_event(
         cas_root,
         "workspace_contract_git_rejection",
         &[

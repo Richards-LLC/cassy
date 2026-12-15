@@ -1,7 +1,7 @@
 //! Worker Git history-write, push and checkout-scope guards.
 
 use super::*;
-use crate::hooks::integration;
+use crate::integration;
 
 // ── Worker commit guard helpers (cas-bea2, LAYER 1) ───────────────────────
 //

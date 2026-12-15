@@ -21,10 +21,10 @@ use crate::types::{
     ObservationType, Prompt, Rule, Session, Task, TaskStatus, TaskType,
 };
 
-use crate::hooks::transcript::check_promise_in_transcript;
+use crate::transcript::check_promise_in_transcript;
 
-use crate::hooks::context::{build_context, build_context_ai, build_plan_context};
-use crate::hooks::types::{HookInput, HookOutput};
+use crate::context::{build_context, build_context_ai, build_plan_context};
+use crate::{HookInput, HookOutput};
 use crate::store::{AgentStore, SpecStore, TaskStore};
 use std::sync::Arc;
 

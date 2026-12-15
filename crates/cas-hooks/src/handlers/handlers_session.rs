@@ -1,6 +1,6 @@
-use crate::hooks::handlers::session_budget::{DegradationPriority, SessionContextAssembler};
-use crate::hooks::handlers::*;
-use crate::hooks::integration;
+use crate::handlers::session_budget::{DegradationPriority, SessionContextAssembler};
+use crate::handlers::*;
+use crate::integration;
 
 mod session_analysis;
 mod worktree_assertion;
@@ -53,7 +53,7 @@ pub fn handle_session_start(
             .ok()
             .filter(|dir| !dir.trim().is_empty())
             .is_some();
-        let _ = crate::hooks::handlers::session_hygiene::append_factory_session_event(
+        let _ = crate::handlers::session_hygiene::append_factory_session_event(
             cas_root,
             "session_start_fired",
             &[
@@ -149,7 +149,7 @@ pub fn handle_session_start(
         register_directly(&mut stores);
         crate::agent_model::record_hook(cas_root, "SessionStart", input);
         {
-            use crate::hooks::integration::{DaemonEvent, send_event};
+            use crate::integration::{DaemonEvent, send_event};
             let event = DaemonEvent::SessionStart {
                 session_id: input.session_id.clone(),
                 agent_name: agent_name.clone(),
@@ -231,9 +231,9 @@ pub fn handle_session_start(
     // claims the session; a later seam keeps its own non-context metadata but
     // omits the duplicate bundle.
     let suppress_custom_profile_context =
-        crate::hooks::session_start_fallback::is_custom_claude_supervisor()
+        crate::session_start_fallback::is_custom_claude_supervisor()
             && matches!(input.source.as_deref(), None | Some("startup"))
-            && !crate::hooks::session_start_fallback::claim(cas_root, &input.session_id);
+            && !crate::session_start_fallback::claim(cas_root, &input.session_id);
     let context_limit = config.context_limit();
 
     // Build appropriate context based on mode
@@ -284,7 +284,7 @@ pub fn handle_session_start(
     // being silently truncated by the harness at ~10KB. The base context
     // (role guidance + Cassy header + memories/tasks) is protected.
     // gate[N-56 notice]: Messages newer than this handoff
-    let context = crate::hooks::handoff_updates::inject(context, cas_root);
+    let context = crate::handoff_updates::inject(context, cas_root);
     let mut assembler = SessionContextAssembler::new(context);
     // gate[N-55 notice]: Supervisor lane handoff
     // cas-516f: a large predecessor lane used to ride protected and push the
@@ -386,13 +386,13 @@ pub fn handle_session_start(
         );
     }
 
-    let docs_measurement = crate::hooks::handlers::handlers_events::docs_freshness::Measurement::at(
+    let docs_measurement = crate::handlers::handlers_events::docs_freshness::Measurement::at(
         Path::new(&input.cwd),
         cas_root,
     );
     // gate[N-66 notice]: Codemap freshness
     if let Some(staleness) =
-        crate::hooks::handlers::handlers_events::codemap::evaluate_codemap_at(&docs_measurement)
+        crate::handlers::handlers_events::codemap::evaluate_codemap_at(&docs_measurement)
             .and_then(|evaluation| evaluation.staleness)
     {
         let full = docs_measurement.annotate(staleness.format_injection(is_supervisor));
@@ -416,7 +416,7 @@ pub fn handle_session_start(
 
     // gate[N-67 notice]: Project-overview freshness
     {
-        match crate::hooks::handlers::handlers_events::project_overview::check_freshness_at(
+        match crate::handlers::handlers_events::project_overview::check_freshness_at(
             &docs_measurement,
         ) {
             // Always append so codemap retains the preview top slot when both
@@ -443,7 +443,7 @@ pub fn handle_session_start(
     if is_supervisor {
         // gate[N-68 notice]: Prior-factory WIP
         if let Some(banner) =
-            crate::hooks::handlers::session_hygiene::build_session_start_wip_banner_sized(cas_root)
+            crate::handlers::session_hygiene::build_session_start_wip_banner_sized(cas_root)
         {
             assembler.append_degradable_with_priority(
                 "Factory worktree changes",
@@ -460,7 +460,7 @@ pub fn handle_session_start(
     // reports the skip is invisible to unattended/scripted syncs.
     // gate[N-69 notice]: Stale builtin references
     if let Some(banner) =
-        crate::hooks::handlers::session_hygiene::build_session_start_stale_reference_banner_sized(
+        crate::handlers::session_hygiene::build_session_start_stale_reference_banner_sized(
             cas_root,
         )
     {
@@ -475,7 +475,7 @@ pub fn handle_session_start(
     // cas-3199: a managed-file conflict skips the project's whole skill sync.
     // gate[N-70 notice]: Skill sync blocked
     if let Some(banner) =
-        crate::hooks::handlers::session_hygiene::build_session_start_managed_conflict_banner_sized(
+        crate::handlers::session_hygiene::build_session_start_managed_conflict_banner_sized(
             cas_root,
         )
     {
@@ -499,7 +499,7 @@ pub fn handle_session_start(
     );
     // gate[N-71 notice]: Unfiled reports
     if let Some(banner) =
-        crate::hooks::handlers::session_hygiene::build_session_start_unfiled_reports_banner_sized(
+        crate::handlers::session_hygiene::build_session_start_unfiled_reports_banner_sized(
             cas_root,
             &artifacts_root,
         )
@@ -517,7 +517,7 @@ pub fn handle_session_start(
     // consumer's own tracker (filing-cas-bugs.md).
     // gate[N-72 notice]: Issue repository target unset
     if let Some(banner) =
-        crate::hooks::handlers::session_hygiene::build_session_start_issues_target_banner_sized(
+        crate::handlers::session_hygiene::build_session_start_issues_target_banner_sized(
             cas_root, &config,
         )
     {
@@ -537,7 +537,7 @@ pub fn handle_session_start(
     if is_supervisor {
         // gate[N-73 notice]: Orphaned factory resources
         if let Some(banner) =
-            crate::hooks::handlers::session_hygiene::build_session_start_orphan_banner_sized(
+            crate::handlers::session_hygiene::build_session_start_orphan_banner_sized(
                 cas_root,
             )
         {
@@ -557,7 +557,7 @@ pub fn handle_session_start(
     // nothing and cannot fail SessionStart.
     if is_supervisor {
         // gate[N-74 notice]: GitHub issue triage
-        if let Some(banner) = crate::hooks::handlers::issue_triage::build_session_start_banner_sized(
+        if let Some(banner) = crate::handlers::issue_triage::build_session_start_banner_sized(
             cas_root, &config,
         ) {
             assembler.append_degradable_with_priority(
@@ -572,7 +572,7 @@ pub fn handle_session_start(
     // The role's tool card; it also carries the project's recorded Neon database.
     if !suppress_custom_profile_context
         && let Some(card) =
-            crate::hooks::tool_card::session_start_card(agent_role.as_deref(), cas_root)
+            crate::tool_card::session_start_card(agent_role.as_deref(), cas_root)
     {
         assembler.append_protected(card);
     }
@@ -1326,7 +1326,7 @@ mod large_artifact_staging_tests {
     /// supervisor 13,181 B, so the harness showed a ~2 KB preview instead.
     #[test]
     fn assembled_session_start_fits_the_budget_for_every_role() {
-        use crate::hooks::handlers::session_budget::SESSION_START_BUDGET_BYTES;
+        use crate::handlers::session_budget::SESSION_START_BUDGET_BYTES;
         use cas_store::{
             IngestBatch, KnowledgePage, KnowledgeStore, PageWrite, SqliteKnowledgeStore,
         };
@@ -1469,7 +1469,7 @@ mod large_artifact_staging_tests {
                  budget; Claude Code would file it to disk and show a ~2 KB preview",
                 context.len()
             );
-            let card = crate::hooks::tool_card::session_start_card(role, tmp.path());
+            let card = crate::tool_card::session_start_card(role, tmp.path());
             assert_eq!(card.is_some(), role.is_some(), "{label}: tool card presence");
             if let Some(card) = card {
                 assert!(context.contains(&card), "{label} lost its tool card: {context}");
@@ -1714,8 +1714,8 @@ pub fn handle_session_end(
     {
         let agent_name = std::env::var("CAS_AGENT_NAME").ok();
         let agent_role = std::env::var("CAS_AGENT_ROLE").ok();
-        let worker_worktree = crate::hooks::handlers::session_hygiene::worker_worktree_from_env();
-        if let Some(path) = crate::hooks::handlers::session_hygiene::write_session_end_manifest(
+        let worker_worktree = crate::handlers::session_hygiene::worker_worktree_from_env();
+        if let Some(path) = crate::handlers::session_hygiene::write_session_end_manifest(
             cas_root,
             worker_worktree.as_deref(),
             &input.session_id,
@@ -1725,7 +1725,7 @@ pub fn handle_session_end(
             eprintln!("cas: Wrote session-end manifest to {}", path.display());
         }
         if let Err(error) =
-            crate::hooks::handlers::session_hygiene::write_current_state_snapshot(cas_root)
+            crate::handlers::session_hygiene::write_current_state_snapshot(cas_root)
         {
             eprintln!("cas: Failed to write current-state snapshot: {error}");
         }
@@ -1734,7 +1734,7 @@ pub fn handle_session_end(
     // Notify daemon via socket that session ended
     {
         use crate::agent_id::get_cc_pid_for_hook;
-        use crate::hooks::integration::{DaemonEvent, send_event};
+        use crate::integration::{DaemonEvent, send_event};
         let cc_pid = get_cc_pid_for_hook();
         let event = DaemonEvent::SessionEnd {
             session_id: input.session_id.clone(),
@@ -2151,7 +2151,7 @@ fn build_session_learn_prompt(
                 let one_line = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 format!(
                     "- {id}: {}",
-                    crate::hooks::handlers::handlers_middle::utils::truncate_str(&one_line, 160)
+                    crate::handlers::handlers_middle::utils::truncate_str(&one_line, 160)
                 )
             })
             .collect::<Vec<_>>()

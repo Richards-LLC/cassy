@@ -1,5 +1,5 @@
-use crate::hooks::handlers::*;
-use crate::hooks::integration;
+use crate::handlers::*;
+use crate::integration;
 
 pub fn add_loop_completion_note(
     cas_root: &std::path::Path,
@@ -508,7 +508,7 @@ pub(crate) fn emit_worker_final_git_state(
     cwd: &std::path::Path,
     session_id: &str,
 ) {
-    use crate::hooks::integration::collect_worker_git_status;
+    use crate::integration::collect_worker_git_status;
     use cas_store::{EventStore, SqliteEventStore};
     use cas_types::{Event, EventEntityType, EventType};
 
@@ -739,7 +739,7 @@ mod tests_b3 {
     /// Compile-time assertion that the hook owns its checkpoint projection.
     #[test]
     fn worker_git_status_exposes_checkpoint_fields() {
-        use crate::hooks::integration::WorkerGitStatus;
+        use crate::integration::WorkerGitStatus;
         // Constructing it proves visibility — no runtime behavior needed.
         let _ = WorkerGitStatus {
             branch: "factory/x".to_string(),

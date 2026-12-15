@@ -50,7 +50,7 @@ pub(super) fn denial(input: &HookInput) -> Option<String> {
         // A verifier or other child is not the operator's pane. A Teams
         // supervisor carries its own `supervisor@<team>` agent_id on every hook.
         || input.agent_type.as_deref() == Some("task-verifier")
-        || crate::hooks::handlers::handlers_middle::factory_inbox::is_child_hook(input)
+        || crate::handlers::handlers_middle::factory_inbox::is_child_hook(input)
         || input.workspace_root.is_some()
         || cas_core::env_overlay::var("CAS_HOOK_HARNESS").is_ok_and(|harness| harness.eq_ignore_ascii_case("codex"))
     {

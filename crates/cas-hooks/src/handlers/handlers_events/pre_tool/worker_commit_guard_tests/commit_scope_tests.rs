@@ -388,7 +388,7 @@ fn non_isolated_foreign_factory_branch_commit_and_push_are_denied_cas_0efb() {
         "git commit -m 'credit repair (cas-0efb)'",
         "git push origin HEAD:refs/heads/factory/credit-repairs",
     ] {
-        let mut input = crate::hooks::handlers::HookInput::default();
+        let mut input = crate::handlers::HookInput::default();
         input.hook_event_name = "PreToolUse".to_string();
         input.tool_name = Some("Bash".to_string());
         input.cwd = p.clone();

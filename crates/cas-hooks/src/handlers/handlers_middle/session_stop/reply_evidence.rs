@@ -1,4 +1,4 @@
-use crate::hooks::HookInput;
+use crate::HookInput;
 use chrono::DateTime;
 use regex::Regex;
 use serde_json::Value;
@@ -188,7 +188,7 @@ fn record_injected_prompt(evidence: &mut Receipts, prompt: &str) {
             if let Some((_, stamp)) = first_line.rsplit_once(" [") {
                 record_stamp(evidence, &format!("[{stamp}"));
             }
-        } else if crate::hooks::handlers::handlers_middle::factory_inbox::wake_line_id(first_line)
+        } else if crate::handlers::handlers_middle::factory_inbox::wake_line_id(first_line)
             .is_some()
         {
             record_injected_context(evidence, body);

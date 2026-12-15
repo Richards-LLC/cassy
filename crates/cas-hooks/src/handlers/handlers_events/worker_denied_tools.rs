@@ -17,7 +17,7 @@ use cas_core::hooks::types::HookInput;
 use serde_json::Value;
 
 use crate::config::{Config, load_global_config};
-use crate::hooks::integration;
+use crate::integration;
 
 /// The two worker-denial lists of a factory configuration.
 #[derive(Debug, Clone)]

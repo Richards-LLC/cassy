@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config::operator_policy::InvocationClass;
-use crate::hooks::integration;
+use crate::integration;
 
 /// Heading of every agent-config write refusal; tests name the guard by it.
 pub(super) const CASSY_CONFIG_DENIAL: &str = "🚫 CASSY CONFIG";

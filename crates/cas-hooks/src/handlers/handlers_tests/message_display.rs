@@ -10,7 +10,7 @@
 use cas_core::hooks::types::HookInput;
 use std::fs;
 
-use crate::hooks::handlers::handlers_events::handle_message_display;
+use crate::handlers::handlers_events::handle_message_display;
 
 // ============================================================================
 // Helpers

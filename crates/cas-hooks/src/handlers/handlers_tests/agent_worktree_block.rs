@@ -16,7 +16,7 @@
 //! no env mutation, no cross-test locking needed. One dedicated fallback test
 //! still covers the env-var legacy path.
 
-use crate::hooks::handlers::handle_pre_tool_use;
+use crate::handlers::handle_pre_tool_use;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::HookInput;
 

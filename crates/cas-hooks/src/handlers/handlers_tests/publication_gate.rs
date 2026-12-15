@@ -1,8 +1,8 @@
 //! cas-f6ad (GH #1057): no deliverable share before its epic's verification
 //! passes. Flag, allow and the logged operator override through the real
 //! PreToolUse handler.
-use crate::hooks::handlers::handle_pre_tool_use;
-use crate::hooks::integration;
+use crate::handlers::handle_pre_tool_use;
+use crate::integration;
 use crate::test_env_guard::TestEnvGuard;
 use cas_core::hooks::types::{HookInput, HookOutput};
 use cas_types::{Dependency, DependencyType, Task, TaskStatus, TaskType};

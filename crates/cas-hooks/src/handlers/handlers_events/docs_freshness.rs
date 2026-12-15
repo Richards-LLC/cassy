@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use crate::bounded_process::Command;
-use crate::hooks::integration;
+use crate::integration;
 
 pub(crate) struct Measurement {
     pub root: PathBuf,
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn status_finds_documents_generated_only_in_level_worktree() {
         if let Ok(document) = std::env::var("CAS_930C_STATUS") {
-            crate::hooks::integration::host()
+            crate::integration::host()
                 .run_cli(&["cas", &document, "status"])
                 .unwrap();
             return;

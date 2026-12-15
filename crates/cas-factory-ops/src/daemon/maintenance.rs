@@ -643,48 +643,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn maintenance_retires_unpromoted_drafts_and_keeps_history() {
-        use crate::store::{RuleStore, open_rule_store};
-        use cas_types::{Rule, RuleStatus};
-        let mut env = crate::test_env_guard::TestEnvGuard::temp_home();
-        let temp = tempfile::tempdir().unwrap();
-        let root = crate::store::init_cas_dir(temp.path()).unwrap();
-        env.set("CAS_ROOT", &root);
-        let store = open_rule_store(&root).unwrap();
-        for (id, age, status) in [("expired", 31, RuleStatus::Draft), ("fresh", 29, RuleStatus::Draft), ("proven", 60, RuleStatus::Proven)] {
-            let mut rule = Rule::new(id.into(), format!("Fixture policy {id}"));
-            rule.created = Utc::now() - chrono::Duration::days(age);
-            rule.status = status;
-            rule.helpful_count = if status == RuleStatus::Proven { 2 } else { 0 };
-            store.add(&rule).unwrap();
-        }
-        let proven = serde_json::to_value(store.get("proven").unwrap()).unwrap();
-        let config = DaemonConfig { cas_root: root.clone(), process_observations: false,
-            consolidate_memories: false, auto_prune: false, apply_decay: false,
-            update_entity_summaries: false, index_code: false, index_bm25: false,
-            agent_purge_age_hours: 0, ..DaemonConfig::default() };
-        let pass = run_maintenance(&config).unwrap();
-        assert!(!pass.errors.iter().any(|e| e.starts_with("Draft rule expiry failed")), "{:?}", pass.errors);
-        assert_eq!(store.get("expired").unwrap().status, RuleStatus::Retired);
-        assert_eq!(store.get("fresh").unwrap().status, RuleStatus::Draft);
-        assert_eq!(serde_json::to_value(store.get("proven").unwrap()).unwrap(), proven);
-        let history = cas_store::SqliteRuleStore::open(&root).unwrap();
-        let versions = history.list_versions("expired").unwrap();
-        assert_eq!(versions.len(), 2);
-        assert_eq!(versions[0].change_note, "auto-retired: not promoted within 30 days");
-        assert_eq!(versions[1].status, RuleStatus::Draft);
-        // The existing pass reads the configured window anew, rather than a cached default.
-        let mut settings = crate::config::Config::load(&root).unwrap();
-        settings.set("rules.draft_ttl_days", "7").unwrap();
-        settings.save(&root).unwrap();
-        let pass = run_maintenance(&config).unwrap();
-        assert!(!pass.errors.iter().any(|e| e.starts_with("Draft rule expiry failed")), "{:?}", pass.errors);
-        assert_eq!(store.get("fresh").unwrap().status, RuleStatus::Retired);
-        assert_eq!(serde_json::to_value(store.get("proven").unwrap()).unwrap(), proven);
-        assert_eq!(history.list_versions("expired").unwrap().len(), 2);
-    }
-
-    #[test]
     fn stale_named_codex_worker_with_live_process_is_not_reaped() {
         let mut worker = crate::types::Agent::new(
             "codex-kind-owl-71-session".to_string(),
@@ -743,70 +701,5 @@ mod tests {
         worker.role = crate::types::AgentRole::Worker;
         worker.pid = Some(pid);
         assert!(heartbeat_stale_agent_should_be_reaped(&worker, |_| None));
-    }
-
-    /// Incident-shaped cas-66fd regression: a Codex worker on a named account
-    /// can go 10+ minutes without a heartbeat because Codex has no hooks, but
-    /// its live process still carries `CAS_AGENT_NAME`. Maintenance must not
-    /// revoke its lease or park its task on heartbeat staleness alone.
-    #[cfg(unix)]
-    #[test]
-    fn maintenance_keeps_named_account_codex_worker_with_live_env_identity() {
-        use crate::store::{init_cas_dir, open_agent_store};
-        use crate::bounded_process::Command;
-
-        let temp = tempfile::tempdir().expect("temp CAS root");
-        let cas_root = init_cas_dir(temp.path()).expect("initialize CAS root");
-        let worker_name = format!("cas-66fd-live-{}", std::process::id());
-        let mut child = Command::new("sleep")
-            .arg("60")
-            .env("CAS_AGENT_NAME", &worker_name)
-            .spawn()
-            .expect("spawn identifiable worker process");
-
-        let store = open_agent_store(&cas_root).expect("open agent store");
-        let mut worker = crate::types::Agent::new(
-            "cas-66fd-live-session".to_string(),
-            worker_name.clone(),
-        );
-        worker.role = crate::types::AgentRole::Worker;
-        worker.pid = Some(child.id());
-        worker.last_heartbeat = Utc::now() - chrono::Duration::seconds(601);
-        worker.metadata.insert("worker_cli".to_string(), "codex".to_string());
-        worker.metadata.insert(
-            "worker_account_dir".to_string(),
-            "/home/operator/.codex-support@example.test".to_string(),
-        );
-        store.register(&worker).expect("register stale worker");
-
-        let config = DaemonConfig {
-            cas_root: cas_root.clone(),
-            process_observations: false,
-            consolidate_memories: false,
-            auto_prune: false,
-            apply_decay: false,
-            update_entity_summaries: false,
-            index_code: false,
-            index_bm25: false,
-            agent_purge_age_hours: 0,
-            ..DaemonConfig::default()
-        };
-        let result = run_maintenance(&config).expect("maintenance succeeds");
-
-        assert_eq!(result.agents_cleaned, 0);
-        assert_eq!(
-            store.get(&worker.id).expect("read worker after maintenance").status,
-            crate::types::AgentStatus::Active,
-            "a live env-identified Codex worker must not be reaped solely for heartbeat age"
-        );
-        child.kill().expect("stop fixture worker");
-        child.wait().expect("reap fixture worker");
-        let dead_result = run_maintenance(&config).expect("maintenance handles dead worker");
-        assert_eq!(dead_result.agents_cleaned, 1);
-        assert_eq!(
-            store.get(&worker.id).expect("read worker after cleanup").status,
-            crate::types::AgentStatus::Stale,
-            "ESRCH on a tracked PID must allow cleanup"
-        );
     }
 }

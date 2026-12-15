@@ -135,7 +135,13 @@ pub use cas_runtime::footprint_budget;
 pub(crate) mod footprint_watchdog;
 pub use cas_factory_ops::fs_space;
 pub(crate) mod efficiency_facts;
-pub use cas_factory_ops::gates;
+pub mod gates {
+    pub use cas_factory_ops::gates::*;
+    // The registry tests stay in package `cas`: worker proof guards and CI
+    // impact select them as `-p cas --lib gates::registry_tests`.
+    #[cfg(test)]
+    mod registry_tests;
+}
 pub use cas_runtime::gh_graphql;
 pub mod github_issue_attach;
 pub(crate) use cas_runtime::github_repo;
@@ -206,8 +212,13 @@ pub use ops::install_factory_ops_host;
 mod factory_ops_app_tests {
     mod agent_model;
     mod artifacts_proof;
+    mod daemon_maintenance;
     mod factory_preflight;
+    mod prompt_revalidation;
     mod qa_evidence;
+    mod qa_pass;
+    mod retention_host;
+    mod worktree_manager;
 }
 
 #[cfg(test)]

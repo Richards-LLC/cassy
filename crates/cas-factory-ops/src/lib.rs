@@ -18,7 +18,7 @@ use cas_runtime::{
 use cas_types as types;
 
 #[cfg(test)]
-use cas_runtime::{builtins, server_signals, test_env_guard, test_paths};
+use cas_runtime::{builtins, test_env_guard, test_paths};
 
 /// The cloud layer at its old `crate::cloud` path.
 mod cloud {

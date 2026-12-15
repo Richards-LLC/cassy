@@ -22,9 +22,6 @@ pub mod gate_audit;
 
 use std::collections::BTreeSet;
 
-#[cfg(test)]
-mod registry_tests;
-
 /// One registered check, generated from its source declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct GateRow {
@@ -50,7 +47,7 @@ pub enum ApprovalPolicy {
 /// and carries it unchanged when that approval carries forward.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct RegistryVersion(BTreeSet<String>);
+pub struct RegistryVersion(pub BTreeSet<String>);
 
 /// Capture at approval write time, never at dispatch creation or delivery mint.
 pub fn registry_version_in_force() -> RegistryVersion {

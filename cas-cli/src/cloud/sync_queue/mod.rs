@@ -28,6 +28,7 @@ mod team_backfill;
 mod tests;
 mod types;
 mod unauthored;
+pub(super) mod wire;
 
 /// A consumed memory pull preserved in the conflict journal, not a pull error.
 pub(crate) const MEMORY_FOLD_CONFLICT: &str = "fold_conflict";

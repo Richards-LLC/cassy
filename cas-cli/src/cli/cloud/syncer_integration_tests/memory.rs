@@ -16,7 +16,18 @@ use crate::test_env_guard::TestEnvGuard;
 
 const TOKEN: &str = "memory-fixture-token";
 
-impl Replica {
+/// CLI entry points on the `cas-cloud` memory fixture replica.
+trait ReplicaCli {
+    async fn manual_sync(
+        &self,
+        flags: &[&str],
+        json: bool,
+    ) -> anyhow::Result<(Vec<crate::cli::cloud::SyncSummary>, String)>;
+
+    fn core(&self) -> crate::mcp::CasCore;
+}
+
+impl ReplicaCli for Replica {
     async fn manual_sync(
         &self,
         flags: &[&str],

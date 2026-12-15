@@ -2,6 +2,7 @@
 //! merge request names and whether its delivery may merge now.
 
 use super::*;
+use crate::cloud::CloudSyncerExt;
 
 impl CasCore {
     /// Resolve worker ownership synchronously so candidate Task values do not

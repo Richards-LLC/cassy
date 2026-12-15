@@ -5,6 +5,7 @@ use anyhow::Context;
 
 use crate::mcp::server::{CasCore, ServerHooks};
 use crate::store::open_agent_store;
+use crate::cloud::CloudSyncerExt;
 
 /// Run the MCP server with 13 meta-tools (11 Cassy + 2 proxy)
 pub(in crate::mcp) async fn run_server(hooks: ServerHooks) -> anyhow::Result<()> {

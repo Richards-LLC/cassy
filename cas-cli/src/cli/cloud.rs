@@ -19,7 +19,7 @@ use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 
 mod knowledge;
-mod pull_hooks;
+pub(crate) mod pull_hooks;
 mod purge;
 mod queue;
 mod status;
@@ -63,6 +63,7 @@ pub use team::{
 pub(crate) use team::{
     LoginTeamSelection, print_login_team_selection, select_cached_team_after_login,
 };
+use crate::cloud::CloudSyncerExt;
 
 #[cfg(test)]
 mod purge_foreign_safety_tests;

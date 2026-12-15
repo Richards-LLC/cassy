@@ -1,6 +1,6 @@
 //! cas-e477: peer supervisor discovery model.
 use super::*;
-use crate::types::AgentRole;
+use crate::types::{Agent, AgentRole};
 use chrono::Duration;
 
 const REPO: &str = "github.com/acme/widgets";

@@ -762,7 +762,7 @@ mod round5_tests {
     use super::*;
     use crate::store::init_cas_dir;
     use crate::test_env_guard::TestEnvGuard;
-    use wiremock::matchers::any;
+    use wiremock::matchers::{any, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     async fn late_fence(mode: &str) {
@@ -915,5 +915,37 @@ mod round5_tests {
     #[tokio::test]
     async fn cas_12e7_equal_mtime_late_intent_blocks_registration() {
         late_fence_case("register", true, false).await;
+    }
+
+    #[tokio::test]
+    async fn cas_4ac8_presence_names_rate_limiting() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/agents/register"))
+            .respond_with(ResponseTemplate::new(429))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let endpoint = server.uri();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let record = tokio::task::spawn_blocking(move || {
+            let coordinator = CloudCoordinator::new(CloudConfig {
+                endpoint,
+                token: Some("test-token".to_string()),
+                ..Default::default()
+            })
+            .unwrap()
+            .with_canonical_id(Some("github.com/acme/widgets".to_string()));
+            register_now(
+                &coordinator,
+                &root,
+                &Agent::new("sup-1".into(), "sup".into()),
+                chrono::Utc::now(),
+            )
+        })
+        .await
+        .unwrap();
+        assert!(render_line(Some(&record), chrono::Utc::now()).contains("rate limited"));
     }
 }

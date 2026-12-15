@@ -11,6 +11,7 @@ use crate::cloud::{
     fetch_and_cache_teams, maybe_apply_team_backfill, maybe_mark_personal_scope_notice,
     teams_cache_stale, user_level_cloud_json_path,
 };
+use crate::cloud::CloudSyncerExt;
 use crate::ui::components::Formatter;
 use crate::ui::theme::ActiveTheme;
 
@@ -783,7 +784,7 @@ fn ensure_team_project_registration_with_output(
         return Ok(());
     };
 
-    // Same resolver the team push uses (`cloud/syncer/team_push.rs`), so the
+    // Same resolver the team push uses (`crates/cas-cloud/src/syncer/team_push.rs`), so the
     // bucket we register is exactly the bucket rows are pushed into.
     let canonical_id = crate::cloud::resolve_canonical_id_for_sync(cas_root).map_err(|error| {
         anyhow::anyhow!(

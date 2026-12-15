@@ -50,6 +50,7 @@ use cas::types::{Entry, EntryType, Scope, Skill};
 use tempfile::TempDir;
 use wiremock::matchers::{body_json, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+use cas::cloud::CloudSyncerExt;
 
 const FIXTURE_PROJECT_ID: &str = "p";
 
@@ -774,7 +775,7 @@ fn execute_pull_invokes_execute_team_pull_when_team_active() {
 /// Locks in: the `--full` branch in `execute_pull` must clear the team-pull
 /// watermark (`last_team_pull_at_`) in addition to `last_pull_at`. The exact
 /// key format `last_team_pull_at_<team_id>` matches what
-/// `CloudSyncer::pull_team` writes (cas-cli/src/cloud/syncer/pull.rs:710).
+/// `CloudSyncer::pull_team` writes (crates/cas-cloud/src/syncer/pull.rs).
 #[test]
 fn execute_pull_full_clears_team_pull_watermark_in_source() {
     let src = read_cloud_rs();

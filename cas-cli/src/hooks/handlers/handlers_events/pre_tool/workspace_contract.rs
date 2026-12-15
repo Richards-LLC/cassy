@@ -2,6 +2,7 @@
 //! whether the worker workspace and configured write roots admit them.
 
 use super::*;
+use crate::hooks::integration;
 
 /// cas-a673: the command position a `)` returns to. A `$(…)` substitution
 /// closes back into the position its `$` word started in: inside an argument
@@ -549,7 +550,7 @@ pub(super) fn cas_runtime_leftover(path: &std::path::Path, home: Option<&std::pa
         lock_staleness(path)
     } else if name.ends_with(".pid") || session_record {
         match recorded_pid(path) {
-            Some(pid) if crate::mcp::daemon::pid_alive(pid) => {
+            Some(pid) if integration::pid_alive(pid) => {
                 RuntimeLeftover::Live("its recorded pid is alive")
             }
             _ => RuntimeLeftover::Stale,
@@ -605,7 +606,7 @@ pub(super) fn lock_staleness(path: &std::path::Path) -> RuntimeLeftover {
         Err(_) => return RuntimeLeftover::Live("the lock is held"),
     }
     match recorded_pid(path) {
-        Some(pid) if crate::mcp::daemon::pid_alive(pid) => {
+        Some(pid) if integration::pid_alive(pid) => {
             RuntimeLeftover::Live("the lock's recorded pid is alive")
         }
         _ => RuntimeLeftover::Stale,

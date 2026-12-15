@@ -25,6 +25,7 @@
 
 mod context;
 mod handoff_updates;
+mod integration;
 pub(crate) mod delivery_provenance;
 pub(crate) mod handlers;
 pub(crate) mod operation_lessons;
@@ -148,7 +149,7 @@ pub(crate) fn handle_hook_with_root<R: Deref<Target = Path>>(
         && !id.trim().is_empty()
         && let Some(root) = cas_root.as_deref()
         && let Ok(store) = crate::store::open_agent_store(root)
-        && let Err(error) = crate::mcp::daemon::ensure_factory_process_owner(
+        && let Err(error) = integration::ensure_factory_process_owner(
             store.as_ref(),
             &id,
             Some(crate::agent_id::get_cc_pid_for_hook()),

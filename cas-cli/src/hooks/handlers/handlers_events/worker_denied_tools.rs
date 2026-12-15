@@ -10,12 +10,14 @@
 //! `factory.worker_denied_mcp_tools` (defaults `*vercel*`, `*neon*`), including calls
 //! dispatched through `mcp_execute`. The refusal sends the worker to the
 //! supervisor with a blocker. Supervisors are never refused.
+
 use std::path::Path;
 
 use cas_core::hooks::types::HookInput;
 use serde_json::Value;
 
 use crate::config::{Config, load_global_config};
+use crate::hooks::integration;
 
 /// The two worker-denial lists of a factory configuration.
 #[derive(Debug, Clone)]
@@ -317,7 +319,7 @@ fn neon_cli_reaches_production(
     for root in std::iter::once(Path::new(&input.cwd)).chain(cas_root.and_then(Path::parent)) {
         for relative in [".claude/skills/neon-database/SKILL.md", ".cursor/skills/neon-database/SKILL.md"] {
             let Ok(text) = std::fs::read_to_string(root.join(relative)) else { continue };
-            let Some((recorded_project, branches)) = crate::cli::integrate::neon::recorded_branches(&text) else { continue };
+            let Some((recorded_project, branches)) = integration::recorded_branches(&text) else { continue };
             if project.is_some_and(|project| project != recorded_project) {
                 continue;
             }

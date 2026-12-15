@@ -1,5 +1,6 @@
 use crate::hooks::handlers::handlers_middle::tmpfs_guardrail::maybe_tmpfs_guardrail_warning;
 use crate::hooks::handlers::*;
+use crate::hooks::integration;
 use crate::hooks::types::HookSpecificOutput;
 use std::borrow::Cow;
 
@@ -56,7 +57,7 @@ fn handle_post_tool_use_with_guardrail(
     // A supervisor's PostToolUse hook is forward-motion evidence even when
     // the tool did not call Cassy MCP. Record it before the read-like hot path
     // returns so Bash/Read review activity resets actionable-idle detection.
-    crate::ui::factory::record_supervisor_mcp_call();
+    integration::record_supervisor_mcp_call();
 
     // If Agent/Task returned without a successful SubagentStart bind, remove
     // only its exact still-unbound sealed handoff. Bound/consumed audit rows
@@ -69,14 +70,14 @@ fn handle_post_tool_use_with_guardrail(
     // === WORKER ACTIVITY TRACKING (for supervisor visibility) ===
     // Send activity events for significant tools to the daemon
     if let Some((event_type, description)) = detect_significant_activity(tool_name, input) {
-        let event = crate::mcp::socket::DaemonEvent::WorkerActivity {
+        let event = integration::DaemonEvent::WorkerActivity {
             session_id: input.session_id.clone(),
             event_type,
             description,
             entity_id: extract_activity_entity_id(tool_name, input),
         };
         // Best-effort send - don't block hook on daemon availability
-        let _ = crate::mcp::socket::send_event(cas_root, &event);
+        let _ = integration::send_event(cas_root, &event);
     }
 
     let guardrail_tool = should_run_tmpfs_guardrail(tool_name);
@@ -185,7 +186,7 @@ fn handle_post_tool_use_with_guardrail(
 
     if tool_name == "Bash"
         && let Some(command) = input.tool_input.as_ref().and_then(|ti| ti.get("command")).and_then(|v| v.as_str())
-        && let Some(note) = crate::cli::release_adapters::observe_promotion_merge(
+        && let Some(note) = integration::observe_promotion_merge(
             cas_root,
             Path::new(&input.cwd),
             command,

@@ -44,6 +44,8 @@ use std::path::Path;
 use cas_core::hooks::types::HookInput;
 use cas_store::{PromptQueueStore, QueuedPrompt};
 
+use crate::hooks::integration;
+
 fn assignment_is_stale_for_recipient(
     queue: &dyn PromptQueueStore,
     task_store: &dyn crate::store::TaskStore,
@@ -80,7 +82,7 @@ fn assignment_is_stale_for_recipient(
 /// is the same decision for the hook, which would otherwise render the queued
 /// text under its original heading. Anything it cannot read stays surfaced.
 fn director_merge_alert_is_withdrawn(task_store: &dyn crate::store::TaskStore, row: &QueuedPrompt) -> bool {
-    use crate::ui::factory::daemon::runtime::{delivery::parse_director_prompt, teams::DIRECTOR_AGENT_NAME};
+    use crate::hooks::integration::{DIRECTOR_AGENT_NAME, parse_director_prompt};
     if row.origin != Some(cas_store::QueueOrigin::Daemon) || row.source != DIRECTOR_AGENT_NAME {
         return false;
     }
@@ -126,7 +128,7 @@ fn preserve_body(row: &QueuedPrompt) -> bool {
         || row.prompt.contains("<cas-assignment ")
         || matches!(
             row.source.as_str(),
-            crate::ui::factory::daemon::runtime::queue_and_events::SUPERVISOR_STARTUP_SOURCE
+            integration::SUPERVISOR_STARTUP_SOURCE
                 | crate::supervisor_auto_clear::SOURCE
         )
         || crate::state_snapshot::fired_reminder(row)
@@ -1299,14 +1301,13 @@ fn render_rows(
             }
             continue;
         }
-        let reply_hint = crate::mcp::tools::service::agent_search_system::message::commander_reply_framing(row)
-            .unwrap_or_default();
+        let reply_hint = integration::commander_reply_framing(row).unwrap_or_default();
         let mut frame = format!(
             "\n--- {label}from {} (message {}{}) ---\n{}\n{}",
             row.source,
             row.id,
             if row.urgent { ", urgent" } else { "" },
-            crate::mcp::tools::service::agent_search_system::message::first_message_provenance(row),
+            integration::first_message_provenance(row),
             reply_hint,
         );
         if !preserve && frame.chars().count() >= cas_store::HOOK_SURFACE_ROW_OVERHEAD_CHARS {

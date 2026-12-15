@@ -449,7 +449,7 @@ pub struct TeamsManager {
 /// the agents are told about a team directory that does not exist.
 ///
 /// A `~`-prefixed or relative env value is expanded against `home`, matching
-/// [`crate::cli::hook::config_gen`] semantics (cas-5b96). Empty/whitespace
+/// the CLI hook configuration generator's semantics (cas-5b96). Empty/whitespace
 /// values fall back to the default `<home>/.claude`.
 pub(crate) fn claude_config_dir_from(home: &std::path::Path, env_config_dir: Option<&str>) -> PathBuf {
     match env_config_dir.map(str::trim) {
@@ -499,7 +499,7 @@ fn daemon_pid_alive(pid: u32) -> bool {
 /// into.
 ///
 /// WHY THIS EXISTS. The `SendMessage` auto-route
-/// ([`crate::hooks::handlers::handlers_events::pre_tool`]) enqueues the message
+/// in the pre-tool hook enqueues the message
 /// onto the Cassy prompt queue and then returns `permissionDecision = "allow"`
 /// (cas-73c8, so the sender sees a success receipt instead of an `<error>`
 /// envelope). Allow means the harness's own `SendMessage` ALSO runs and appends

@@ -7,7 +7,7 @@ use crate::store::supervisor_commands as durable;
 use crate::ui::factory::{MessageAttribution, DaemonMessage};
 use crate::ui::factory::model_catalog::{ModelOption, model_list};
 use crate::ui::factory::supervisor_commands::{ModelEffort, ModelPick, ModelSpeed, ShellInput, SupervisorCommandEntry, SupervisorCommandRequest as Request};
-use crate::ui::factory::daemon::FactoryDaemon;
+use crate::ui::factory::daemon::{FactoryDaemon, HOOKS};
 use crate::ui::factory::supervisor_commands::{SupervisorCommand as Command, SupervisorCommandKey as Key, SupervisorCommandPhase as Phase, SupervisorCommandReceipt as Receipt};
 mod reload_menu;
 use reload_menu::{End, Menu, Move, Seen, Stage};
@@ -186,7 +186,7 @@ fn front_note(server: &crate::factory_binary_skew::ServerVersion) -> String {
 pub(crate) fn loaded_badge(server: &crate::factory_binary_skew::ServerVersion) -> Option<String> {
     let version = server.version.as_deref()?;
     let at = crate::factory_binary_skew::process_started_at(server.pid)?;
-    Some(format!("cassy {version}{} · loaded {}", front_note(server), crate::cli::release_report::eastern_time(at)))
+    Some(format!("cassy {version}{} · loaded {}", front_note(server), cas_runtime::fs_stamp::eastern_time(at)))
 }
 
 /// A replacement process proves a reconnect; only the installed build proves a reload.
@@ -1369,7 +1369,7 @@ impl FactoryDaemon {
                     record.receipt.output = super::work_events::redact(&current).chars().take(8 * 1024).collect();
                 }
             } else if record.receipt.command == Command::Usage && record.last_key.is_none()
-                && let Some(reading) = dirs::home_dir().and_then(|home| crate::cli::limits::record_grok_usage(&home, &current, chrono::Local::now())) {
+                && let Some(reading) = dirs::home_dir().and_then(|home| (HOOKS.record_grok_usage)(&home, &current, chrono::Local::now())) {
                 // Grok prints plan usage nowhere else: the panel is read, then closed here.
                 pane.deliver_user_input(Key::Cancel.bytes(), cas_mux::UserInputKind::KeyStream).await?;
                 record.before = current;

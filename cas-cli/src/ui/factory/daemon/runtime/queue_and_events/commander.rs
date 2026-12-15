@@ -1,5 +1,5 @@
 use super::{COMMANDER_PANE_HOLD, COMPOSER_HOLD_DETAIL};
-use crate::ui::factory::daemon::FactoryDaemon;
+use crate::ui::factory::daemon::{FactoryDaemon, HOOKS};
 use std::sync::Arc;
 
 /// An operator reply for Commander clients, read and stamped by
@@ -80,7 +80,7 @@ pub(super) fn read_operator_replies(
         // cas-948d7: an identical repeat of a secret request an earlier answer
         // settled never reaches the rail, however long the session has run.
         if payload.kind == crate::ui::factory::OperatorTurnKind::Secret && queued.acked_at.is_none() {
-            let released = crate::hub::secret_auto_delete::released_requests(cas_dir, session);
+            let released = (HOOKS.released_requests)(cas_dir, session);
             let open = queue.conversation_open_attention_released(session, "*", &released);
             if open.is_ok_and(|open| !open.iter().any(|row| row.id == queued.id)) {
                 let _ = queue.mark_suppressed(queued.id, Some("repeat of a settled secret request"));
@@ -323,7 +323,7 @@ impl FactoryDaemon {
             }
         }
         let open_attention = if before.is_none() && !device_id.trim().is_empty() {
-            let released = crate::hub::secret_auto_delete::released_requests(self.app.cas_dir(), &self.session_name);
+            let released = (HOOKS.released_requests)(self.app.cas_dir(), &self.session_name);
             let mut decisions = queue.conversation_open_attention_released(&self.session_name, device_id, &released)?;
             decisions.retain(|row| !is_operator_notice(row));
             Some(commander_history_turns(queue.as_ref(), decisions, &self.session_name, &std::collections::HashMap::new()).1)

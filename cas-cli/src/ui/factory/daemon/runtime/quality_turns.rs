@@ -17,6 +17,7 @@ use cas_types::{Agent, AgentRole};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+use crate::ui::factory::daemon::HOOKS;
 use super::commander_mirror::{RolloutOwnership, codex_rollout_owns_recipient, no_action_reply};
 use super::work_events::{
     SupervisorSource, WorkEventScope, codex_call, published_success, result_facts,
@@ -248,10 +249,9 @@ fn wake(
     queue: &dyn PromptQueueStore,
     agents: &[Agent],
 ) -> (WakeChannel, bool, Option<String>, Option<i64>) {
-    use crate::hooks::handlers::handlers_middle::factory_inbox::{envelope_ids, wake_named_ids};
-    let ids = envelope_ids(prompt)
+    let ids = (HOOKS.envelope_ids)(prompt)
         .into_iter()
-        .chain(wake_named_ids(prompt));
+        .chain((HOOKS.wake_named_ids)(prompt));
     let Some(row) = ids
         .filter_map(|id| queue.queued_prompt(id).ok().flatten())
         .find(|row| {

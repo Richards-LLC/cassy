@@ -21,9 +21,7 @@ pub fn daemonize(config: DaemonConfig) -> anyhow::Result<()> {
     let log_file = open_log_file_append(&log_path)?;
     let child = spawn_daemon_process(cmd, log_file)?;
 
-    if let Some(store) = crate::hub::DaemonExitEvidenceStore::default_for_user() {
-        let _ = crate::hub::supervise_spawned_daemon(&config.session_name, child, store);
-    }
+    (super::HOOKS.supervise_spawned_daemon)(&config.session_name, child);
 
     Ok(())
 }

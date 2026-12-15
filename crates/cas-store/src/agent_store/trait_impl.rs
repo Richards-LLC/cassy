@@ -9,6 +9,15 @@ impl AgentStore for SqliteAgentStore {
     fn register(&self, agent: &Agent) -> Result<()> {
         self.agent_register(agent)
     }
+    fn register_mcp(
+        &self,
+        agent: &Agent,
+        prior: Option<&Agent>,
+        retired: Option<&super::continuity::SessionEnd>,
+        configured_role: Option<cas_types::AgentRole>,
+    ) -> Result<()> {
+        self.agent_register_mcp(agent, prior, retired, configured_role)
+    }
     fn get(&self, id: &str) -> Result<Agent> {
         self.agent_get(id)
     }
@@ -16,7 +25,13 @@ impl AgentStore for SqliteAgentStore {
         self.agent_update(agent)
     }
     fn unregister(&self, id: &str) -> Result<()> {
-        self.agent_unregister(id)
+        self.agent_unregister(id, None)
+    }
+    fn unregister_registration(&self, agent: &Agent) -> Result<()> {
+        self.agent_unregister(&agent.id, Some(agent))
+    }
+    fn shutdown_registration(&self, agent: &Agent, reason: Option<&str>) -> Result<Option<Vec<String>>> {
+        self.coord_graceful_shutdown(&agent.id, Some(agent), reason)
     }
     fn list(&self, status: Option<AgentStatus>) -> Result<Vec<Agent>> {
         self.agent_list(status)
@@ -115,7 +130,7 @@ impl AgentStore for SqliteAgentStore {
         self.coord_get_active_children(agent_id)
     }
     fn graceful_shutdown(&self, agent_id: &str) -> Result<Vec<String>> {
-        self.coord_graceful_shutdown(agent_id)
+        self.coord_graceful_shutdown(agent_id, None, None).map(Option::unwrap_or_default)
     }
     fn add_working_epic(&self, agent_id: &str, epic_id: &str) -> Result<()> {
         self.coord_add_working_epic(agent_id, epic_id)

@@ -169,21 +169,6 @@ fn conversation_reset(end_reason: Option<&str>) -> bool {
     end_reason.is_some_and(|reason| reason.trim().eq_ignore_ascii_case("clear"))
 }
 
-/// Whether the row was pointed at a newer harness session after `ended`
-/// was read: a SessionStart or clear_context rebind won the race.
-fn rebound_since(
-    agent_store: &dyn crate::store::AgentStore,
-    agent_id: &str,
-    ended: &str,
-) -> bool {
-    agent_store.get(agent_id).ok().is_some_and(|current| {
-        current
-            .cc_session_id
-            .as_deref()
-            .is_some_and(|session| session != ended)
-    })
-}
-
 /// [`cleanup_agent_leases`] with the harness's SessionEnd reason.
 ///
 /// cas-e9fc: `/clear` ends a Claude worker's conversation but not its process.
@@ -215,11 +200,13 @@ pub(crate) fn cleanup_agent_leases_for_end(
             .map_err(|error| tracing::error!(%session_id, %error, "SessionEnd handoff failed; preserving identity"))
             .ok()
     };
-    let Some(agent) = agent else {
-        if !conversation_reset(end_reason) {
-            record_end(None)?;
-        }
-        return Some(Vec::new());
+    let (agent, recorded) = match agent {
+        Some(agent) => (agent, false),
+        None if conversation_reset(end_reason) => return Some(Vec::new()),
+        None => match record_end(None)? {
+            Some(recovered) => (recovered, true),
+            None => return Some(Vec::new()),
+        },
     };
     if agent
         .cc_session_id
@@ -256,7 +243,7 @@ pub(crate) fn cleanup_agent_leases_for_end(
         return Some(Vec::new());
     }
 
-    if !record_end(Some(&agent))? {
+    if !recorded && record_end(Some(&agent))?.is_none() {
         return Some(Vec::new());
     }
 
@@ -279,39 +266,17 @@ pub(crate) fn cleanup_agent_leases_for_end(
         return None;
     }
 
-    // A harness that reports no reason can still race a rebind: re-read the
-    // row before releasing anything, and leave a rebound worker alone.
-    if rebound_since(agent_store.as_ref(), &agent.id, session_id) {
-        tracing::info!(ended_session = %session_id, agent_id = %agent.id,
-            "Preserving agent rebound during SessionEnd; the queued cloud shutdown is superseded");
-        return Some(Vec::new());
-    }
-
-    // Gracefully shutdown the agent and get list of released task IDs
-    let interrupted_task_ids = agent_store
-        .list_agent_leases(&agent.id)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|lease| lease.task_id)
-        .collect::<Vec<_>>();
-    let released_task_ids = agent_store
-        .graceful_shutdown(&agent.id)
-        .unwrap_or_else(|error| {
+    // Both writes recheck the observed incarnation under the writer lock.
+    // A SessionStart can reuse even the same transcript between them.
+    let released_task_ids = match agent_store.shutdown_registration(&agent, None) {
+        Ok(Some(tasks)) => tasks,
+        Ok(None) => return Some(Vec::new()),
+        Err(error) => {
             tracing::error!(agent_id = %agent.id, %error, "SessionEnd graceful shutdown failed");
-            interrupted_task_ids
-        });
-
-    // Clear working epics for this agent (session is ending)
-    let _ = agent_store.clear_working_epics(&agent.id);
-
-    // Unregister the agent (delete from database), unless a rebind landed
-    // while its leases were being released.
-    if rebound_since(agent_store.as_ref(), &agent.id, session_id) {
-        tracing::warn!(ended_session = %session_id, agent_id = %agent.id,
-            "Agent rebound during SessionEnd after its leases were released; keeping the row");
-        return Some(released_task_ids);
-    }
-    let unregister = agent_store.unregister(&agent.id);
+            return None;
+        }
+    };
+    let unregister = agent_store.unregister_registration(&agent);
     if let Err(error) = &unregister {
         tracing::error!(agent_id = %agent.id, %error,
             "SessionEnd unregister failed; durable cloud cleanup retained");

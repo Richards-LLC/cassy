@@ -195,6 +195,21 @@ pub trait AgentStore: Send + Sync {
     /// Register a new agent
     fn register(&self, agent: &Agent) -> Result<()>;
 
+    /// Commit an automatic MCP registration only if the inspected row or
+    /// retirement receipt still owns the lane. SessionStart uses register.
+    fn register_mcp(
+        &self,
+        agent: &Agent,
+        prior: Option<&Agent>,
+        retired: Option<&continuity::SessionEnd>,
+        configured_role: Option<AgentRole>,
+    ) -> Result<()>;
+
+    /// Retire only the observed process and transcript. Keep the shutdown
+    /// receipt and released leases even if the subsequent delete fails.
+    fn shutdown_registration(&self, agent: &Agent, reason: Option<&str>) -> Result<Option<Vec<String>>>;
+    fn unregister_registration(&self, agent: &Agent) -> Result<()>;
+
     /// Get an agent by ID
     fn get(&self, id: &str) -> Result<Agent>;
 

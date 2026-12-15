@@ -331,6 +331,77 @@ fn decode(payload: String, reason: String) -> Result<SessionEnd> {
     Ok(handoff)
 }
 
+// A heartbeat may advance between inspection and commit. A change of
+// incarnation, transcript, process or lane invalidates the ownership proof.
+pub(super) fn same_registration(a: &Agent, b: &Agent) -> bool {
+    a.id == b.id && a.registered_at == b.registered_at && a.role == b.role
+        && a.name == b.name && a.machine_id == b.machine_id && a.factory_session == b.factory_session
+        && a.cc_session_id == b.cc_session_id && a.pid == b.pid && a.ppid == b.ppid
+        && a.pid_starttime == b.pid_starttime
+        && a.metadata.get("ppid_starttime") == b.metadata.get("ppid_starttime")
+}
+
+/// Run under the registration write lock, before the upsert can retire
+/// another supervisor, move workers or publish a registration event.
+pub(super) fn check_mcp_registration(
+    conn: &Connection,
+    agent: &Agent,
+    prior: Option<&Agent>,
+    retired: Option<&SessionEnd>,
+) -> Result<()> {
+    let changed = || StoreError::Other(format!("Registration changed for {}", agent.id));
+    let current = SqliteAgentStore::get_with_conn(conn, &agent.id)?;
+    match (prior, current.as_ref()) {
+        (Some(old), Some(row)) if same_registration(old, row) && old.status == row.status => {
+            if row.role == AgentRole::Supervisor && conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_session_ends WHERE agent_id=? AND registered_at=?)",
+                params![row.id, row.registered_at.to_rfc3339()], |r| r.get::<_, bool>(0),
+            )? {
+                return Err(changed());
+            }
+        }
+        (None, None) => {
+            // Promotion changes reason in place. The receipt id alone cannot
+            // distinguish a transport loss from a subsequent harness exit.
+            let latest = conn.query_row(
+                "SELECT id,registered_at,reason FROM agent_session_ends
+                 WHERE agent_id=? AND role='supervisor' ORDER BY ended_at DESC LIMIT 1",
+                [&agent.id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            ).optional()?;
+            if latest.as_ref().map(|(id, epoch, reason)| (id, epoch, reason))
+                != retired.map(|end| (&end.id, &end.registered_at, &end.reason))
+            {
+                return Err(changed());
+            }
+        }
+        _ => return Err(changed()),
+    }
+
+    // Cached reconnects can supply a generic name. Check the original lane
+    // as well as the one reconciliation would otherwise take over.
+    if agent.role == AgentRole::Supervisor || retired.is_some()
+        || prior.is_some_and(|row| row.role == AgentRole::Supervisor)
+    {
+        let lane = prior.map(|row| &row.name).or_else(|| retired.map(|end| &end.name));
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agents a
+             WHERE a.id<>?1 AND a.role='supervisor' AND a.status IN ('active','idle')
+               AND ((a.name IN (?2,?3) AND a.machine_id IS ?4)
+                 OR (a.name=?3 AND a.machine_id=?6)
+                 OR EXISTS(SELECT 1 FROM agent_session_ends e WHERE e.id=?5 AND
+                    ((e.claimed_by=a.id AND e.claimed_epoch=a.registered_at)
+                      OR (a.name=?3 AND a.machine_id IS e.machine_id)))))",
+            params![agent.id, agent.name, lane, agent.machine_id, retired.map(|end| &end.id),
+                prior.and_then(|row| row.machine_id.as_deref())],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(changed());
+        }
+    }
+    Ok(())
+}
+
 impl SqliteAgentStore {
     /// Record observed cause before any destructive retirement. Unknown stays
     /// unknown: heartbeat/PID absence alone cannot prove a crash or operator exit.
@@ -344,7 +415,7 @@ impl SqliteAgentStore {
         })
     }
 
-    /// Return true only if the hook may continue cleanup of the observed row.
+    /// Return the exact registration the hook may continue cleaning up.
     /// The front may have unregistered it before or after the hook's lookup.
     pub fn record_harness_end(
         &self,
@@ -352,7 +423,7 @@ impl SqliteAgentStore {
         observed: Option<&Agent>,
         reason: &str,
         owns_retired: impl Fn(&SessionEnd) -> bool,
-    ) -> Result<bool> {
+    ) -> Result<Option<Agent>> {
         crate::shared_db::with_write_retry(|| {
             let conn = self.lock_conn()?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
@@ -366,7 +437,28 @@ impl SqliteAgentStore {
             {
                 capture(&tx, &agent.id, Some(reason))?;
                 tx.commit()?;
-                return Ok(true);
+                return Ok(Some(agent.clone()));
+            }
+
+            // The hook may have found no row just before a reconnect
+            // committed. Only a recovery of this harness's exact receipt
+            // can be ended here. SessionStart never carries that marker.
+            if observed.is_none() {
+                let recovered = tx.query_row(
+                    "SELECT a.id,e.payload,e.reason FROM agents a JOIN agent_session_ends e
+                     ON e.id=json_extract(a.metadata,'$.recovered_session_end') AND e.agent_id=a.id
+                     WHERE a.role='supervisor' AND COALESCE(a.cc_session_id,a.id)=?",
+                    [session],
+                    |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
+                ).optional()?;
+                if let Some((id, payload, previous)) = recovered
+                    && owns_retired(&decode(payload, previous)?)
+                {
+                    let current = Self::get_with_conn(&tx, &id)?;
+                    capture(&tx, &id, Some(reason))?;
+                    tx.commit()?;
+                    return Ok(current);
+                }
             }
 
             let retired = tx.query_row(
@@ -390,7 +482,7 @@ impl SqliteAgentStore {
                 }
             }
             tx.commit()?;
-            Ok(false)
+            Ok(None)
         })
     }
 

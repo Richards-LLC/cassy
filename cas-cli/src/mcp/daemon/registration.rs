@@ -275,15 +275,9 @@ pub(crate) fn ensure_factory_process_owner(
     )))
 }
 
-/// Register while preserving the store's general anti-forgery contract, then
-/// explicitly reconcile a role that came from the harness environment or a
-/// typed server-internal caller. `AgentStore::register` deliberately preserves
-/// role on conflict, so this narrow second step is required to repair rows
-/// created as `standard` by an earlier registration path.
-pub(crate) fn register_with_role_reconciliation(
+pub(crate) fn prepare_registration(
     store: &dyn crate::store::AgentStore,
     agent: &Agent,
-    configured_role: Option<AgentRole>,
 ) -> crate::store::Result<Agent> {
     ensure_factory_process_owner(store, &agent.id, agent.pid, agent.ppid)?;
     let mut agent = agent.clone();
@@ -323,6 +317,20 @@ pub(crate) fn register_with_role_reconciliation(
             }
         }
     }
+    Ok(agent)
+}
+
+/// Register while preserving the store's general anti-forgery contract, then
+/// explicitly reconcile a role that came from the harness environment or a
+/// typed server-internal caller. `AgentStore::register` deliberately preserves
+/// role on conflict, so this narrow second step is required to repair rows
+/// created as `standard` by an earlier registration path.
+pub(crate) fn register_with_role_reconciliation(
+    store: &dyn crate::store::AgentStore,
+    agent: &Agent,
+    configured_role: Option<AgentRole>,
+) -> crate::store::Result<Agent> {
+    let agent = prepare_registration(store, agent)?;
     store.register(&agent)?;
     let mut persisted = store.get(&agent.id)?;
     if let Some(role) = configured_role
@@ -492,6 +500,7 @@ pub(super) fn register_session_start_identity(
         agent.registered_at = Utc::now();
     }
     agent.status = AgentStatus::Active;
+    agent.metadata.remove("recovered_session_end");
     agent.pid = Some(cc_pid);
     agent.ppid = None;
     agent.metadata.remove(PPID_STARTTIME_KEY);
@@ -531,7 +540,7 @@ pub(super) fn register_session_start_identity(
         false
     };
     let mut persisted = register_with_role_reconciliation(store, &agent, configured_role)?;
-    if ended {
+    if ended && persisted.registered_at < agent.registered_at {
         persisted.registered_at = Utc::now();
         store.update(&persisted)?;
     }

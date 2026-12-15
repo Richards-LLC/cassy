@@ -532,8 +532,10 @@ async fn watch_updates(
 pub(super) const TRANSPORT_CLOSED: &str = "front_transport_closed";
 
 #[cfg(unix)]
-pub(crate) fn release_front_session(root: &std::path::Path, id: &str) -> Result<()> {
-    super::runtime::release_agent_tasks(root, id, TRANSPORT_CLOSED)
+pub(crate) fn release_front_session(
+    root: &std::path::Path, id: &str, backend: u32, start: Option<u64>,
+) -> Result<()> {
+    super::runtime::release_backend_tasks(root, id, TRANSPORT_CLOSED, backend, start)
 }
 
 #[cfg(unix)]
@@ -605,18 +607,18 @@ pub(super) async fn run(
                 if let Err(error) = save() { eprintln!("[Cassy] MCP serving-version report failed: {error}"); }
             }
         }
-        state.is_some()
+        state
     });
     let result = tokio::select! {
         result = relay(input, tokio::io::stdout(), backend, update_rx, events) => result,
         () = watchdog.tripped() => Ok(()),
     };
     watcher.abort();
-    if reporter.await.unwrap_or(false)
+    if let Ok(Some(serving)) = reporter.await
         && !super::runtime::live_factory_worker_harness(harness_pid, harness_starttime)
         && let Ok(id) = crate::agent_id::read_session_for_mcp(&root)
     {
-        release_front_session(&root, &id)?;
+        release_front_session(&root, &id, serving.backend_pid, Some(serving.backend_starttime))?;
     }
     let _ = std::fs::remove_file(path);
     result

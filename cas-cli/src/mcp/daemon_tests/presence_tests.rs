@@ -386,7 +386,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         agent.machine_id = Some("previous-hostname".into());
         store.update(&agent).unwrap();
         let original = store.get(me).unwrap();
-        release_front_session(&fx.cas_root, me).unwrap();
+        release_front_session(&fx.cas_root, me, our_cc_pid(), original.pid_starttime).unwrap();
         cleanup_agent_leases_for_end(&fx.cas_root, me, exit).unwrap();
         cleanup_agent_leases_for_end(&fx.cas_root, "after-clear", Some("clear")).unwrap();
         assert!(store.get(me).is_err());
@@ -395,8 +395,12 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
         assert!(core.register_agent(me.into(), agent.name.clone(), None).is_err());
         fx._env.set("CAS_FACTORY_SESSION", SESSION);
         core.register_agent(me.into(), agent.name, None).unwrap();
-        assert!(!record_harness_end(&fx.cas_root, "after-clear", Some(&original), exit).unwrap());
+        assert!(record_harness_end(&fx.cas_root, "after-clear", Some(&original), exit).unwrap().is_none());
         let resumed = store.get(me).unwrap();
+        release_front_session(&fx.cas_root, me, our_cc_pid(), original.pid_starttime).unwrap();
+        assert!(store.shutdown_registration(&original, None).unwrap().is_none());
+        store.unregister_registration(&original).unwrap();
+        assert_eq!(store.get(me).unwrap().registered_at, resumed.registered_at);
         assert_eq!(resumed.cc_session_id.as_deref(), Some("after-clear"));
         assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &resumed).unwrap());
         assert_eq!(presence::push_agent(&fx.cas_root, me).unwrap().state, PresenceState::Registered);
@@ -434,15 +438,15 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                 }
                 "deleted-after-lookup" => {
                     let observed = store.get(id).unwrap();
-                    release_front_session(&fx.cas_root, id).unwrap();
-                    assert!(!record_harness_end(&fx.cas_root, id, Some(&observed), exit).unwrap());
+                    release_front_session(&fx.cas_root, id, prior.pid.unwrap(), prior.pid_starttime).unwrap();
+                    assert!(record_harness_end(&fx.cas_root, id, Some(&observed), exit).unwrap().is_none());
                 }
                 "plain-unregister" => {
                     store.unregister(id).unwrap();
                     cleanup_agent_leases_for_end(&fx.cas_root, id, exit).unwrap();
                 }
                 "deleted-before-lookup" | "recycled" => {
-                    release_front_session(&fx.cas_root, id).unwrap();
+                    release_front_session(&fx.cas_root, id, prior.pid.unwrap(), prior.pid_starttime).unwrap();
                     cleanup_agent_leases_for_end(&fx.cas_root, session, exit).unwrap();
                 }
                 _ => {
@@ -451,7 +455,7 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
                         "exit-first" => registry.record_session_end(id, exit).unwrap(),
                         _ => {}
                     }
-                    release_front_session(&fx.cas_root, id).unwrap();
+                    release_front_session(&fx.cas_root, id, prior.pid.unwrap(), prior.pid_starttime).unwrap();
                 }
             }
             let (_, end) = registry.last_supervisor_end(id).unwrap().unwrap();
@@ -468,6 +472,76 @@ async fn cas_f707_eager_registration_path_pushes_to_the_cloud() {
             assert!(reconnect.register_agent(id.into(), prior.name, None).is_err(), "{id}");
             assert!(store.get(id).is_err());
             assert!(!fx.cloud.state().agents.contains_key(id));
+        }
+        // Commit the competing writer after authentication, just before
+        // the real registration call. Both paths must lose without side effects.
+        for cached in [false, true] {
+            for race in ["exit", "successor", "same-id", "reconnect"] {
+                use crate::mcp::server::{BEFORE_MCP_WRITE, CasCore};
+
+                let id = format!("race-{race}-{cached}");
+                let mut old = resumed.clone();
+                old.id.clone_from(&id);
+                old.name.clone_from(&id);
+                old.cc_session_id = Some(format!("clear-{id}"));
+                old.metadata.insert(PPID_STARTTIME_KEY.into(), start.to_string());
+                store.register(&old).unwrap();
+                release_front_session(&fx.cas_root, &id, old.pid.unwrap(), old.pid_starttime).unwrap();
+                let root = fx.cas_root.clone();
+                let successor = if race == "same-id" { id.clone() } else { format!("new-{id}") };
+                let next = successor.clone();
+                let worker = format!("worker-{id}");
+                let child = worker.clone();
+                BEFORE_MCP_WRITE.set(Some(Box::new(move || {
+                    let store = open_agent_store(&root).unwrap();
+                    match race {
+                        "exit" => {
+                            let session = old.cc_session_id.as_deref().unwrap();
+                            record_harness_end(&root, session, Some(&old), Some("exit")).unwrap();
+                        }
+                        "same-id" | "successor" => {
+                            let mut owner = Agent::new(next, old.name);
+                            owner.role = AgentRole::Supervisor;
+                            owner.machine_id = old.machine_id;
+                            owner.factory_session = Some(child.clone());
+                            store.register(&owner).unwrap();
+                            let mut member = Agent::new(child.clone(), child.clone());
+                            member.role = AgentRole::Worker;
+                            member.factory_session = Some(child);
+                            store.register(&member).unwrap();
+                        }
+                        _ => {}
+                    }
+                })));
+                let core = CasCore::with_daemon(fx.cas_root.clone(), None, None);
+                let result = if cached {
+                    core.ensure_agent_active(&id)
+                } else {
+                    core.register_agent(id.clone(), id.clone(), None).map(|_| ())
+                };
+                assert!(BEFORE_MCP_WRITE.take().is_none(), "registration must reach the write");
+                if race == "reconnect" {
+                    result.unwrap();
+                    let current = store.get(&id).unwrap();
+                    assert_eq!(current.cc_session_id, Some(format!("clear-{id}")));
+                    assert_eq!(presence::push_agent(&fx.cas_root, &id).unwrap().state, PresenceState::Registered);
+                    assert!(record_harness_end(&fx.cas_root, &format!("clear-{id}"), None, exit).unwrap().is_some());
+                    assert!(!registry.current_supervisor_registration(&current).unwrap());
+                    continue;
+                }
+                assert!(result.is_err(), "{id}");
+                if race != "same-id" {
+                    assert!(store.get(&id).is_err());
+                }
+                if race != "exit" {
+                    let owner = store.get(&successor).unwrap();
+                    assert!(owner.is_alive());
+                    assert_eq!(owner.factory_session.as_ref(), Some(&worker));
+                    assert_eq!(store.get(&worker).unwrap().factory_session, Some(worker));
+                    assert!(!registry.session_end_recorded(&successor).unwrap());
+                }
+                assert!(!fx.cloud.state().agents.contains_key(&id));
+            }
         }
         session_start(&daemon, "stale", "stale").await;
         assert!(fx.cloud.state().agents.contains_key("stale"));
@@ -1547,10 +1621,15 @@ async fn replacement_backend_keeps_unstamped_supervisor_online_cas_7a27() {
 
     store.update(&prior).unwrap();
     let registry = cas_store::SqliteAgentStore::open(&fx.cas_root).unwrap();
-    registry.record_session_end(id, Some("exit")).unwrap();
+    let root = fx.cas_root.clone();
+    crate::mcp::server::BEFORE_MCP_WRITE.set(Some(Box::new(move || {
+        cas_store::SqliteAgentStore::open(&root).unwrap()
+            .record_session_end(id, Some("exit")).unwrap();
+    })));
     assert!(!crate::cloud::shutdown::is_ended(&fx.cas_root, &prior).unwrap());
     let replacement = CasCore::with_daemon(fx.cas_root.clone(), None, Some(daemon.clone()));
     assert!(replacement.register_agent(id.into(), prior.name.clone(), None).is_err());
+    assert!(registry.session_end_recorded(id).unwrap());
     assert_eq!(store.get(id).unwrap().pid, prior.pid);
     fx.cloud.state().agents.clear();
     heartbeat_tick(&daemon).await;

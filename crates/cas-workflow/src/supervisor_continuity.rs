@@ -233,10 +233,10 @@ pub fn record_harness_end(
     session: &str,
     observed: Option<&Agent>,
     reason: Option<&str>,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Option<Agent>> {
     if let Some(agent) = observed && agent.role != AgentRole::Supervisor {
         record_end(root, &agent.id, reason)?;
-        return Ok(true);
+        return Ok(Some(agent.clone()));
     }
     let reason = match reason.map(str::trim) {
         None | Some("" | "unknown") => "session_end",

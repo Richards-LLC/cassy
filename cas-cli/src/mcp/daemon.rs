@@ -51,11 +51,14 @@ use crate::types::{Agent, AgentRole, AgentStatus};
 
 mod registration;
 
+#[cfg(test)]
+pub(crate) use registration::register_with_role_reconciliation;
+
 pub(crate) use registration::{
     WORKER_LAUNCH_SPEC, apply_factory_worker_metadata, ensure_factory_process_owner,
     parse_agent_role_hint, queue_stale_factory_worker_shutdown, same_factory_session,
     recover_supervisor_verification_dispatches, register_session_start_agent,
-    register_with_role_reconciliation, stamp_harness_parent_fingerprint, supervisor_session_ended,
+    prepare_registration, stamp_harness_parent_fingerprint, supervisor_session_ended,
 };
 
 /// Longest the symbol index may go un-refreshed before the daemon stops waiting for an idle

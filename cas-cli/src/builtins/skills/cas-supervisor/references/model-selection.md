@@ -5,18 +5,26 @@ Pay for reasoning only where reasoning is the bottleneck. You own each worker's 
 <!-- BEGIN GENERATED ROUTE TABLE: cas-factory lane registry -->
 | Lane | Recipe | Provider | CLI | Model | Effort | Status | Fallback | Notes |
 |---|---|---|---|---|---|---|---|---|
-| `light` | `codex_sol_6_2_low` | `openai` | `codex` | `gpt-6.2-sol` | `low` | `active` | `fallback: codex_luna_6, claude_opus_5_5_low` |  |
-| `standard` | `codex_sol_6_2` | `openai` | `codex` | `gpt-6.2-sol` | `xhigh` | `active` | `fallback: codex_sol_6_2_high, claude_sonnet_5_5_high` |  |
-| `taste` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5, claude_opus` |  |
-| `heavy` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: claude_opus_5_5, codex_astra_high` |  |
-| `supervisor` | `claude_opus_5_5` | `anthropic` | `claude` | `claude-opus-5-5` | `high` | `active` | `fallback: claude_fable_high` |  |
+| `light` | `codex_sol_6_2_medium` | `openai` | `codex` | `gpt-6.2-sol` | `medium` | `active` | `fallback: claude_fable_5_2_low` |  |
+| `standard` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: codex_astra_6_3_high, codex_sol_6_2` |  |
+| `taste` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5_xhigh` |  |
+| `heavy` | `claude_fable_5_2_high` | `anthropic` | `claude` | `claude-fable-5-2` | `high` | `active` | `fallback: claude_opus_5_5_max, codex_astra_6_3_max` |  |
+| `supervisor` | `claude_opus_5_5_xhigh` | `anthropic` | `claude` | `claude-opus-5-5` | `xhigh` | `active` | `fallback: claude_fable_5_2_medium` |  |
 | `— (explicit only)` | `agy_default` | `google` | `agy` | `gemini-4-neon-xhigh` | `xhigh` | `active` | `not lane-routed` | Gemini 4 Neon, spawned on demand only (operator, 2026-12-09); explicit recipe/model only |
 | `— (explicit only)` | `claude_fable` | `anthropic` | `claude` | `claude-fable-5-1` | `medium` | `active` | `not lane-routed` |  |
+| `— (explicit only)` | `claude_fable_high` | `anthropic` | `claude` | `claude-fable-5-1` | `high` | `active` | `not lane-routed` |  |
+| `— (explicit only)` | `claude_opus` | `anthropic` | `claude` | `claude-opus-5` | `high` | `active` | `not lane-routed` |  |
+| `— (explicit only)` | `claude_opus_5_5` | `anthropic` | `claude` | `claude-opus-5-5` | `high` | `active` | `not lane-routed` |  |
+| `— (explicit only)` | `claude_opus_5_5_low` | `anthropic` | `claude` | `claude-opus-5-5` | `low` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_astra` | `openai` | `codex` | `gpt-6-astra` | `medium` | `active` | `not lane-routed` | Heavy route; excluded from supervisor and taste after the observed 2026-09-05 stall holding finished workers and stopping epic drive. |
+| `— (explicit only)` | `codex_astra_high` | `openai` | `codex` | `gpt-6-astra` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_luna` | `openai` | `codex` | `gpt-5.6-luna` | `xhigh` | `active` | `not lane-routed` |  |
+| `— (explicit only)` | `codex_luna_6` | `openai` | `codex` | `gpt-6-luna` | `xhigh` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol` | `openai` | `codex` | `gpt-5.6-sol` | `high` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol_6` | `openai` | `codex` | `gpt-6-sol` | `medium` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_sol_6_1` | `openai` | `codex` | `gpt-6.1-sol` | `high` | `active` | `not lane-routed` | Deprecated upstream; no lane routes to it. Stays active so the stock default and explicit gpt-6.1-sol spawns keep working. |
+| `— (explicit only)` | `codex_sol_6_2_high` | `openai` | `codex` | `gpt-6.2-sol` | `high` | `active` | `not lane-routed` |  |
+| `— (explicit only)` | `codex_sol_6_2_low` | `openai` | `codex` | `gpt-6.2-sol` | `low` | `active` | `not lane-routed` |  |
 | `— (explicit only)` | `codex_terra` | `openai` | `codex` | `gpt-5.6-terra` | `xhigh` | `suspended` | `not lane-routed` | Standing operator suspension (2026-08-27) |
 | `— (explicit only)` | `qwencloud_qwen` | `qwencloud` | `opencode` | `qwen3.8-max` | `medium` | `active` | `not lane-routed` | Receipt-gated by opencode-1.18.23-hosted-token-plan-2026-08-27; explicit recipe/model only |
 
@@ -37,7 +45,7 @@ Score each task while breaking down the EPIC:
 
 Why: Oct 24 to Nov 24, 183 of 563 spawns were Opus 5.5 high, and about 20% of those were QA passes, release mechanics or docs.
 
-`effort=high` is the ceiling except for the standard lane's Sol/xhigh, the heavy lane's Opus 5.5/xhigh, and an explicit operator request for `max` on a recipe that lists it, after a task already failed at `high`/`xhigh`. Claude Sonnet is a worker only as the standard lane's Codex-out fallback. If a route is unavailable, report it and choose another active registry lane deliberately; never invent a fallback.
+`effort=high` is the ceiling except for the standard and supervisor lanes' Opus 5.5/xhigh, the heavy lane's `max` fallbacks, and an explicit operator request for `max` on a recipe that lists it, after a task already failed at `high`/`xhigh`. No lane routes to Claude Sonnet. If a route is unavailable, report it and choose another active registry lane deliberately; never invent a fallback.
 
 ## Workflow
 

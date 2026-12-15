@@ -63,18 +63,18 @@ fn doctor_preflight_snapshot_includes_fable_taste_route() {
 
 #[cfg(unix)]
 #[test]
-fn standard_lane_uses_registered_codex_accounts_cas_09fe() {
+fn codex_light_lane_uses_registered_codex_accounts_cas_09fe() {
     use std::os::unix::fs::PermissionsExt;
 
     if let Some(home) = std::env::var_os("CAS_09FE_CAPABILITY_CHILD") {
         let home = PathBuf::from(home);
         let account = home.join(".codex-z-requester@example.test");
         let snapshot = collect_live_capability_snapshot();
-        let decision = cas_factory::resolve_lane("standard", &snapshot)
+        let decision = cas_factory::resolve_lane("light", &snapshot)
             .expect("a logged-out default must not hide a usable registered Codex account");
         assert_eq!(decision.spec.cli, cas_mux::SupervisorCli::Codex);
         assert_eq!(decision.spec.model.as_deref(), Some("gpt-6.2-sol"));
-        assert_eq!(decision.spec.effort, Some(cas_mux::Effort::XHigh));
+        assert_eq!(decision.spec.effort, Some(cas_mux::Effort::Medium));
         assert!(
             decision.spec.config_dir.is_none()
                 || decision.spec.config_dir.as_deref() == account.to_str(),
@@ -95,7 +95,7 @@ fn standard_lane_uses_registered_codex_accounts_cas_09fe() {
                 std::fs::remove_file(home.join(name).join("auth.json")).unwrap();
             }
             assert!(
-                cas_factory::resolve_lane("standard", &collect_live_capability_snapshot())
+                cas_factory::resolve_lane("light", &collect_live_capability_snapshot())
                     .is_err(),
                 "registered directories without usable logins cannot activate a lane"
             );
@@ -127,7 +127,7 @@ fn standard_lane_uses_registered_codex_accounts_cas_09fe() {
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.args([
             "--exact",
-            "factory_ops_app_tests::factory_preflight::standard_lane_uses_registered_codex_accounts_cas_09fe",
+            "factory_ops_app_tests::factory_preflight::codex_light_lane_uses_registered_codex_accounts_cas_09fe",
             "--nocapture",
         ])
         .env("CAS_09FE_CAPABILITY_CHILD", env.home())

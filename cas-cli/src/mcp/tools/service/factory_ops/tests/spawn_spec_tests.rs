@@ -92,7 +92,7 @@ fn codex_spawn_routes_match_launcher_receipt_and_registration() {
             ));
         }
     }
-    for lane in ["standard"] {
+    for lane in ["light"] {
         let (specs, _, _) = build_lane_spawn_specs(
             1,
             lane,
@@ -473,7 +473,7 @@ fn recommended_spawn_accounts_preserve_explicit_and_override_inherited() {
     // Lane requests retain an inherited Codex account even when the
     // shared recommender would prefer a different subscription.
     let provider = crate::accounts::Provider::Codex;
-    let mut lane_specs = build_lane_spawn_specs(2, "standard", None, None,
+    let mut lane_specs = build_lane_spawn_specs(2, "light", None, None,
         &cas_factory::CapabilitySnapshot::default()).unwrap().0;
     lane_specs[0].requester_config_dir = Some("/fixture/.codex-a-low".into());
     let receipt = recommend_spawn_accounts(&mut lane_specs, true, &Default::default(), &Default::default(), now, |p| {
@@ -570,12 +570,12 @@ fn lane_spawn_specs_use_registry_recipe_and_preserve_slot_metadata() {
     .expect("lane should resolve");
 
     assert_eq!(specs.0.len(), 2);
-    assert_eq!(specs.1, "codex_sol_6_2_low");
+    assert_eq!(specs.1, "codex_sol_6_2_medium");
     assert_eq!(specs.0[0].name.as_deref(), Some("research"));
     assert_eq!(specs.0[1].name.as_deref(), Some("review"));
     assert_eq!(specs.0[0].config_dir.as_deref(), Some("~/.claude-alt"));
     assert_eq!(specs.0[0].model.as_deref(), Some("gpt-6.2-sol"));
-    assert_eq!(specs.0[0].effort, Some(cas_mux::Effort::Low));
+    assert_eq!(specs.0[0].effort, Some(cas_mux::Effort::Medium));
     assert!(specs.2.is_empty(), "static primary should not warn");
 }
 
@@ -646,7 +646,7 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
     );
     snapshot.record(
         cas_factory::recipe_route_identity(
-            &registry.recipes["claude_opus_5_5"],
+            &registry.recipes["claude_opus_5_5_xhigh"],
             "default",
         ),
         cas_factory::CapabilityEvidence::new(
@@ -663,9 +663,9 @@ fn lane_spawn_specs_name_fallback_in_the_spawn_receipt_warning() {
         &snapshot,
     )
     .expect("taste fallback should resolve");
-    assert_eq!(recipe, "claude_opus_5_5");
+    assert_eq!(recipe, "claude_opus_5_5_xhigh");
     assert_eq!(specs[0].model.as_deref(), Some("claude-opus-5-5"));
-    assert_eq!(specs[0].effort, Some(cas_mux::Effort::High));
+    assert_eq!(specs[0].effort, Some(cas_mux::Effort::XHigh));
     assert!(!warnings.is_empty());
 }
 

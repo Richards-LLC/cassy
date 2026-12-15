@@ -3271,26 +3271,6 @@ mod workflow_bindings {
     }
 
     impl factory_standby::StandbyResumer for crate::ops::delivery_host::Host {
-        fn resume_as_operator(
-            &self,
-            _verified: &factory_standby::VerifiedResume,
-            root: &Path,
-            session: &str,
-        ) -> factory_standby::ResumeFuture<'_> {
-            let (root, session) = (root.to_path_buf(), session.to_owned());
-            Box::pin(async move {
-                let ctx = crate::ops::fleet::FleetContext::operator(&session);
-                let core = CasCore::with_daemon(root, None, None);
-                CasService::new(
-                    core,
-                    #[cfg(feature = "mcp-proxy")]
-                    None,
-                )
-                .standby_resume(&ctx, &session, None)
-                .await
-            })
-        }
-
         fn resume_from_env(&self, root: PathBuf, session: &str) -> factory_standby::ResumeFuture<'_> {
             let session = session.to_owned();
             Box::pin(async move {

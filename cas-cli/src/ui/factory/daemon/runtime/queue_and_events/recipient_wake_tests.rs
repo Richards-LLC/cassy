@@ -803,14 +803,7 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     assert!(FactoryDaemon::row_is_supervisor_wake(&worker, &name, "alice", message));
     for (client_ref, relay_trusted) in [("forged-resume", false), ("paired-resume", true)] {
         let reply = daemon.dispatch_commander_control(resume(client_ref, relay_trusted)).await.unwrap();
-        let Some(DaemonMessage::MessageQueued { stamped, notification_id, .. }) = reply else {
-            panic!("expected a queued Commander send");
-        };
-        assert_eq!(stamped, relay_trusted);
-        if !relay_trusted {
-            assert!(standby::resume_for_commander(&cas, &session, notification_id).await.is_err(),
-                "a direct caller cannot resume on an unverified send");
-        }
+        assert!(matches!(reply, Some(DaemonMessage::MessageQueued { stamped, .. }) if stamped == relay_trusted));
         assert_eq!(standby::active(&cas, &session), !relay_trusted,
             "only the verified Commander Resume should clear the selected standby marker");
         assert!(standby::active(&cas, "other-session"));
@@ -838,6 +831,9 @@ async fn standby_wakes_only_for_the_operator_and_lifecycle_cas_94a0() {
     }).unwrap();
     let queue = crate::store::open_spawn_queue_store(&cas).unwrap();
     assert!(queue.peek(10).unwrap().is_empty());
+    // Replaying the earlier verified send cannot resume this later standby.
+    daemon.dispatch_commander_control(resume("paired-resume", true)).await.unwrap();
+    assert!(standby::active(&cas, &session) && queue.peek(10).unwrap().is_empty());
     daemon.dispatch_commander_control(resume("held-resume", true)).await.unwrap();
     let partial = standby::read(&cas, &session).unwrap();
     let [held] = partial.workers.as_slice() else {

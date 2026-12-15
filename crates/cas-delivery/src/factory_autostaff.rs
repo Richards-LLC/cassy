@@ -168,8 +168,11 @@ pub enum Decision {
 }
 
 /// One autostaff pass: fill free slots with the highest-priority eligible
-/// tasks. Returns the decisions taken; empty when disabled or held.
-pub async fn staff_pass(cas_root: &Path, session: &str, now: DateTime<Utc>) -> Vec<Decision> {
+/// tasks. Returns the decisions taken; empty when disabled or held. Capacity
+/// is counted at the real clock, so no caller can age booting spawns out of
+/// the cap.
+pub async fn staff_pass(cas_root: &Path, session: &str) -> Vec<Decision> {
+    let now = Utc::now();
     let config = crate::config::Config::load(cas_root).unwrap_or_default();
     let policy = config.factory().autostaff;
     if !policy.enabled || cas_store::project_hold::is_held(cas_root) {
@@ -472,7 +475,7 @@ pub fn run_job(cas_root: &Path, session: &str, staff: bool, report: bool) {
     if staff {
         match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(runtime) => {
-                runtime.block_on(staff_pass(cas_root, session, now));
+                runtime.block_on(staff_pass(cas_root, session));
             }
             Err(error) => tracing::warn!(%error, "autostaff: runtime unavailable; pass skipped"),
         }

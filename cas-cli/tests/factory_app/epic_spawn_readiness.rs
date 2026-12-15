@@ -139,7 +139,9 @@ fn cas_5dc9_unpublished_peer_epic_reports_creator_host_and_publish_remedy() {
             if let Some(escaped) = invisible_label {
                 assert!(error.contains(escaped), "invisible ref must be visible: {error:?}");
                 assert!(!error.contains(branch), "invisible ref printed literally: {error:?}");
-                assert!(!error.lines().any(|line| line.starts_with("git ")), "invisible ref must not produce executable advice: {error:?}");
+                if error.lines().any(|line| line.starts_with("git ")) {
+                    failures.push(format!("invisible ref produced executable advice: {error:?}"));
+                }
                 if branch.contains('\u{202e}') {
                     // pin: invisible-ref refusal layout is the terminal-QA fixture.
                     assert_eq!(error, include_str!("../../../docs/design/cli/epic-invisible-ref.capture.txt").trim_end());

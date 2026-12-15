@@ -30,7 +30,7 @@ pub enum Liveness {
     Dead,
 }
 impl Liveness {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::AwaitingFirstPrompt => "awaiting_first_prompt",
             Self::Executing => "executing",
@@ -48,7 +48,7 @@ pub struct Observation {
     pub evidence: String,
 }
 impl Observation {
-    pub(crate) fn summary(&self, name: &str) -> String {
+    pub fn summary(&self, name: &str) -> String {
         format!("liveness: {} | {name}", self.state.as_str())
     }
     pub fn detail(&self) -> String {

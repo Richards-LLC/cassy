@@ -22,7 +22,7 @@ use crate::worktree::GitOperations;
 /// (`syncer.is_available()`, `syncer.sync(...)`, etc.) resolve automatically. Downstream code
 /// referencing associated function paths (such as `CloudSyncer::is_available`) should migrate
 /// to closures (`|syncer| syncer.is_available()`) or `cas_cloud::CloudSyncer::<method>`.
-pub struct CloudSyncer(cas_cloud::CloudSyncer);
+pub struct CloudSyncer(pub cas_cloud::CloudSyncer);
 
 impl std::ops::Deref for CloudSyncer {
     type Target = cas_cloud::CloudSyncer;

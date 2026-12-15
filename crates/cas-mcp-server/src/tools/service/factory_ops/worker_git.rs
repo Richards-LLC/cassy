@@ -154,7 +154,7 @@ impl WorkerGitStatus {
     /// The one place that says whether HEAD is on the remote (cas-2879).
     /// "[pushed: …]" means every HEAD commit is on that remote-tracking ref.
     /// The ref is the local copy from the last fetch or push, and says so.
-    pub(crate) fn push_state_label(&self) -> String {
+    pub fn push_state_label(&self) -> String {
         let remote = self.pushed_ref.as_str();
         match self.upstream {
             _ if remote == "none" => "[not pushed]".to_string(),

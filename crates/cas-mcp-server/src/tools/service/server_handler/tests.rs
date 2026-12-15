@@ -1609,7 +1609,7 @@ async fn slow_factory_context_preserves_result_and_retains_late_mail_cas_e4a8() 
 /// cas-7f57a: the worker sees its own prompt occupancy, not cumulative billing.
 #[tokio::test]
 async fn codex_worker_response_reports_measured_context_cas_7f57a() {
-    use crate::{mcp::{CasCore, CasService}, test_env_guard::TestEnvGuard};
+    use crate::{CasCore, CasService, test_env_guard::TestEnvGuard};
     let mut env = TestEnvGuard::temp_home();
     env.set("CAS_AGENT_NAME", "context-worker");
     env.set("CAS_AGENT_ROLE", "worker");

@@ -111,7 +111,7 @@ impl ProjectScope {
     /// Task board reads retain legacy rows that have no origin attribution.
     /// Rows with an origin are local when that origin matches the current
     /// project, or when the task is a proposal accepted into it.
-    pub(crate) fn shows(&self, task: &cas_types::Task) -> bool {
+    pub fn shows(&self, task: &cas_types::Task) -> bool {
         task.origin_project.is_none()
             || task_belongs_to_project(task, self.project_id.as_deref())
             || self.accepted.contains(&task.id)

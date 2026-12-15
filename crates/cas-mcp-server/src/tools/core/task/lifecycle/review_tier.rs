@@ -22,8 +22,8 @@ pub enum VerificationTier {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TierDecision {
-    pub(crate) tier: VerificationTier,
+pub struct TierDecision {
+    pub tier: VerificationTier,
     pub(crate) reason: String,
     pub(crate) tip: String,
 }

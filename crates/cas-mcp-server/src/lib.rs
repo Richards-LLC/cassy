@@ -119,6 +119,8 @@ mod unit_test_process {
 pub mod cloud_syncer;
 pub mod daemon;
 pub mod fleet;
+/// The application seam; `cas::mcp` shadows it, so only `cas-cli/src/mcp/host.rs` installs it.
+#[doc(hidden)]
 pub mod host;
 pub mod preflight_hooks;
 pub mod server;

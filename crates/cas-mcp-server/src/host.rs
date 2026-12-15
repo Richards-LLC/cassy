@@ -8,6 +8,7 @@
 //! A unit test here has no `cas` application. A path that reaches the host
 //! panics; test it from `cas-cli/src/mcp_app_tests` instead.
 
+use std::any::Any;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -30,7 +31,7 @@ use crate::worktree::git::PorcelainEntry;
 pub type HostFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// What the MCP server needs from the `cas` application.
-pub trait McpAppHost: Send + Sync {
+pub trait McpAppHost: Any + Send + Sync {
     /// Session-start context for the given hook input.
     fn build_context(&self, input: &HookInput, limit: usize, cas_root: &Path)
     -> Result<String, MemError>;
@@ -127,14 +128,17 @@ static HOST: OnceLock<&'static dyn McpAppHost> = OnceLock::new();
 ///
 /// When a different host is already installed.
 pub fn install(host: &'static dyn McpAppHost) {
-    install_once(&HOST, host, "cas-mcp-server");
+    let installed = *HOST.get_or_init(|| host);
+    refuse_a_different_host(installed, host, "cas-mcp-server");
 }
 
-/// Install `host` into `cell`, refusing a second, different host.
-pub(crate) fn install_once<T: ?Sized>(cell: &OnceLock<&'static T>, host: &'static T, what: &str) {
-    let installed = *cell.get_or_init(|| host);
+/// Refuse `host` unless it is the `installed` one.
+///
+/// Zero-sized hosts of different types can share an address, so the
+/// concrete type is compared too.
+pub(crate) fn refuse_a_different_host(installed: &dyn Any, host: &dyn Any, what: &str) {
     assert!(
-        std::ptr::addr_eq(installed, host),
+        std::ptr::addr_eq(installed, host) && installed.type_id() == host.type_id(),
         "{what} host already installed; a second, different host is refused"
     );
 }
@@ -173,18 +177,26 @@ impl crate::CasCore {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::OnceLock;
+    use super::refuse_a_different_host;
 
     #[test]
+    #[should_panic(expected = "a second, different host is refused")]
     fn a_second_different_host_is_refused() {
         static FIRST: u8 = 1;
         static SECOND: u8 = 2;
-        let cell: OnceLock<&'static u8> = OnceLock::new();
-        super::install_once(&cell, &FIRST, "test");
-        super::install_once(&cell, &FIRST, "test");
-        let refused = std::panic::catch_unwind(|| super::install_once(&cell, &SECOND, "test"));
-        assert!(refused.is_err());
-        assert_eq!(**cell.get().unwrap(), 1);
+        refuse_a_different_host(&FIRST, &FIRST, "test");
+        refuse_a_different_host(&FIRST, &SECOND, "test");
+    }
+
+    #[test]
+    #[should_panic(expected = "a second, different host is refused")]
+    fn a_zero_sized_host_of_another_type_at_the_same_address_is_refused() {
+        struct First;
+        #[repr(transparent)]
+        struct Second(First);
+        static SECOND: Second = Second(First);
+        refuse_a_different_host(&SECOND.0, &SECOND.0, "test");
+        refuse_a_different_host(&SECOND.0, &SECOND, "test");
     }
 }
 

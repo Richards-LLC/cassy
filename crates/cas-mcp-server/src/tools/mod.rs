@@ -49,7 +49,7 @@ impl std::fmt::Debug for HostValue {
     }
 }
 
-pub trait SupervisorBuildHooks: Send + Sync {
+pub trait SupervisorBuildHooks: std::any::Any + Send + Sync {
     fn supervisor_build(&self, root: &std::path::Path, session: &str, name: &str)
     -> Option<String>;
 }
@@ -58,7 +58,8 @@ static SUPERVISOR_BUILD_HOST: std::sync::OnceLock<&'static dyn SupervisorBuildHo
     std::sync::OnceLock::new();
 
 pub fn install_supervisor_build_hooks(host: &'static dyn SupervisorBuildHooks) {
-    crate::host::install_once(&SUPERVISOR_BUILD_HOST, host, "Cassy supervisor build");
+    let installed = *SUPERVISOR_BUILD_HOST.get_or_init(|| host);
+    crate::host::refuse_a_different_host(installed, host, "Cassy supervisor build");
 }
 
 impl Application {
@@ -75,7 +76,7 @@ impl Application {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub trait FactoryTestHooks: Send + Sync {
+pub trait FactoryTestHooks: std::any::Any + Send + Sync {
     fn worker_pre_push_hook(&self) -> &'static str;
     fn assert_blocker_wake(&self, prompt: &cas_store::QueuedPrompt, name: &str);
     fn assign_worker(&self, root: &std::path::Path, task_id: &str, worker: &str);
@@ -93,7 +94,8 @@ static FACTORY_TEST_HOST: std::sync::OnceLock<&'static dyn FactoryTestHooks> =
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn install_factory_test_hooks(host: &'static dyn FactoryTestHooks) {
-    crate::host::install_once(&FACTORY_TEST_HOST, host, "Cassy factory test");
+    let installed = *FACTORY_TEST_HOST.get_or_init(|| host);
+    crate::host::refuse_a_different_host(installed, host, "Cassy factory test");
 }
 
 #[cfg(any(test, feature = "test-support"))]

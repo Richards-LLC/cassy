@@ -87,7 +87,7 @@ pub enum StopOutcome {
 }
 
 /// The process work behind the server registry.
-pub trait ServerRegistryHooks: Send + Sync {
+pub trait ServerRegistryHooks: std::any::Any + Send + Sync {
     fn find(&self, root: &Path, handle: &str) -> io::Result<Option<RegisteredServer>>;
     fn list(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
     fn refresh(&self, root: &Path) -> io::Result<Vec<RegisteredServer>>;
@@ -110,7 +110,8 @@ static HOST: std::sync::OnceLock<&'static dyn ServerRegistryHooks> = std::sync::
 /// Install the application's server registry. Installing the same host
 /// again is a no-op; a different host is refused.
 pub fn install(host: &'static dyn ServerRegistryHooks) {
-    crate::host::install_once(&HOST, host, "Cassy server registry");
+    let installed = *HOST.get_or_init(|| host);
+    crate::host::refuse_a_different_host(installed, host, "Cassy server registry");
 }
 
 fn host() -> &'static dyn ServerRegistryHooks {

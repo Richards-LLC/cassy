@@ -35,7 +35,7 @@ mod imports;
 pub struct Application;
 
 /// The application owns the operator wire format and factory activity tracking.
-pub trait ServiceUiHooks: Send + Sync {
+pub trait ServiceUiHooks: std::any::Any + Send + Sync {
     fn messages(&self) -> &'static MessageDelivery;
     fn receipt_policy(&self) -> &'static ReceiptPolicy;
     fn record_supervisor_mcp_call(&self);
@@ -45,7 +45,8 @@ static SERVICE_UI_HOST: std::sync::OnceLock<&'static dyn ServiceUiHooks> =
     std::sync::OnceLock::new();
 
 pub fn install_service_ui_hooks(host: &'static dyn ServiceUiHooks) {
-    crate::host::install_once(&SERVICE_UI_HOST, host, "Cassy MCP service UI");
+    let installed = *SERVICE_UI_HOST.get_or_init(|| host);
+    crate::host::refuse_a_different_host(installed, host, "Cassy MCP service UI");
 }
 
 fn service_ui_host() -> &'static dyn ServiceUiHooks {

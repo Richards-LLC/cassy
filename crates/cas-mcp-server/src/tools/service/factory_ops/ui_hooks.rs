@@ -101,7 +101,7 @@ pub struct CleanupSummary {
 
 pub type ReapFuture<'a> = Pin<Box<dyn Future<Output = io::Result<ReapOutcome>> + Send + 'a>>;
 
-pub trait FactoryOpsUiHooks: Send + Sync {
+pub trait FactoryOpsUiHooks: std::any::Any + Send + Sync {
     fn metadata_path(&self, session: &str) -> PathBuf;
     /// Decode a metadata file as strictly as the host does.
     fn decode_session_metadata(&self, raw: &str) -> serde_json::Result<SessionMetadata>;
@@ -248,7 +248,8 @@ static HOST: OnceLock<&'static dyn FactoryOpsUiHooks> = OnceLock::new();
 /// Install the application's factory services. Installing the same host
 /// again is a no-op; a different host is refused.
 pub fn install(host: &'static dyn FactoryOpsUiHooks) {
-    crate::host::install_once(&HOST, host, "Cassy factory operations UI");
+    let installed = *HOST.get_or_init(|| host);
+    crate::host::refuse_a_different_host(installed, host, "Cassy factory operations UI");
 }
 
 fn host() -> &'static dyn FactoryOpsUiHooks {

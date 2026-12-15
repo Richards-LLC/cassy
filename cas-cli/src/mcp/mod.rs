@@ -7,6 +7,8 @@
 pub use cas_mcp_server::*;
 
 mod daemon_hooks;
+// Shadows `cas_mcp_server::host`, so `cas::mcp::host` does not resolve
+// outside this crate.
 pub(crate) mod host;
 #[cfg(test)]
 mod peer_mailbox;

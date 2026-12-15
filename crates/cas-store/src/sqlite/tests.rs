@@ -500,19 +500,35 @@ fn test_recent_resurfaces_an_old_entry_updated_later() {
     store.conn.lock().unwrap().execute(
         "UPDATE entries SET updated_at = created", [],
     ).unwrap();
+    let recent_ids = || {
+        store
+            .recent(2)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>()
+    };
+
+    // GH #2919: a decay/access sweep rewrites the row but is not an edit.
+    let mut swept_old = store.get(&old.id).unwrap();
+    let revision = store.recent_timestamp(&swept_old).unwrap();
+    swept_old.stability = 0.1;
+    swept_old.memory_tier = MemoryTier::Cold;
+    swept_old.access_count += 1;
+    swept_old.last_accessed = Some(Utc::now());
+    store.update(&swept_old).unwrap();
+    assert_eq!(recent_ids(), vec!["p-newer-memory", "p-old-handoff"]);
+    assert_eq!(store.recent_timestamp(&swept_old).unwrap(), revision);
+
     let mut updated_old = store.get(&old.id).unwrap();
     updated_old.content.push_str(" with latest session notes");
     store.update(&updated_old).unwrap();
 
-    let recent = store.recent(2).unwrap();
-    assert_eq!(
-        recent
-            .iter()
-            .map(|entry| entry.id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["p-old-handoff", "p-newer-memory"]
-    );
-    assert!(store.recent_timestamp(&recent[0]).unwrap() > recent[0].created);
+    assert_eq!(recent_ids(), vec!["p-old-handoff", "p-newer-memory"]);
+    assert!(store.recent_timestamp(&updated_old).unwrap() > revision);
+    // A caller holding the pre-edit revision is still refused.
+    updated_old.content = "stale overwrite".to_string();
+    assert!(!store.update_if_unmodified(&updated_old, revision).unwrap());
 }
 
 #[test]

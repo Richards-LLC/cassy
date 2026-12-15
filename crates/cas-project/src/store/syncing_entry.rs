@@ -196,6 +196,23 @@ impl Store for SyncingEntryStore {
         Ok(())
     }
 
+    fn update_if_unmodified(
+        &self,
+        entry: &Entry,
+        expected_updated_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool> {
+        if !self.inner.update_if_unmodified(entry, expected_updated_at)? {
+            return Ok(false);
+        }
+        let persisted = if entry.archived {
+            self.inner.get_archived(&entry.id)?
+        } else {
+            self.inner.get(&entry.id)?
+        };
+        self.queue_upsert(&persisted);
+        Ok(true)
+    }
+
     fn delete(&self, id: &str) -> Result<()> {
         let before = self
             .inner
@@ -231,6 +248,10 @@ impl Store for SyncingEntryStore {
 
     fn recent(&self, n: usize) -> Result<Vec<Entry>> {
         self.inner.recent(n)
+    }
+
+    fn recent_timestamp(&self, entry: &Entry) -> Result<chrono::DateTime<chrono::Utc>> {
+        self.inner.recent_timestamp(entry)
     }
 
     fn archive(&self, id: &str) -> Result<()> {
@@ -426,6 +447,20 @@ mod tests {
                 .unwrap()
                 .contains("Updated content")
         );
+
+        // GH #2919: the wrapper reports and enforces the inner revision, and a
+        // conditional merge is queued only when it lands.
+        let revision = store.recent_timestamp(&entry).unwrap();
+        assert!(revision > entry.created);
+        queue.clear().unwrap();
+        entry.content = "Stale content".to_string();
+        assert!(!store.update_if_unmodified(&entry, entry.created).unwrap());
+        assert!(queue.pending(10, 5).unwrap().is_empty());
+        entry.content = "Merged content".to_string();
+        assert!(store.update_if_unmodified(&entry, revision).unwrap());
+        let pending = queue.pending(10, 5).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].payload.as_ref().unwrap().contains("Merged content"));
     }
 
     #[test]

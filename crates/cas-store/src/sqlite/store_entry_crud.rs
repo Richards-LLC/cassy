@@ -168,7 +168,23 @@ impl SqliteStore {
         crate::shared_db::with_write_retry(|| {
             let conn = crate::shared_db::lock_connection(&self.conn)?;
             let tx = crate::shared_db::ImmediateTx::new(&conn)?;
-            let now = Utc::now().to_rfc3339();
+            // Only an edit moves the recency/revision timestamp. Maintenance
+            // (decay, access, feedback, review, sync metadata) keeps it, so a
+            // sweep cannot promote old memories in `recent` (GH #2919).
+            let edited = tx
+                .query_row(
+                    "SELECT id, type, tags, created, content, title, helpful_count,
+                     harmful_count, last_accessed, archived, session_id, source_tool,
+                     pending_extraction, observation_type, stability, access_count,
+                     raw_content, compressed, memory_tier, importance, valid_from, valid_until, review_after, last_reviewed, pending_embedding,
+                     belief_type, confidence, domain, branch, scope, team_id, share, source_ids, origin_project
+                     FROM entries WHERE id = ?",
+                    params![entry.id],
+                    Self::row_to_entry,
+                )
+                .optional()?
+                .is_none_or(|current| Self::edited_fields_differ(&current, entry));
+            let now = edited.then(|| Utc::now().to_rfc3339());
             let result = tx.execute(
             "UPDATE entries SET type = ?1, tags = ?2, content = ?3, title = ?4,
              helpful_count = ?5, harmful_count = ?6, last_accessed = ?7, archived = ?8,
@@ -176,7 +192,7 @@ impl SqliteStore {
              stability = ?13, access_count = ?14, raw_content = ?15, compressed = ?16,
              memory_tier = ?17, importance = ?18, valid_from = ?19, valid_until = ?20, review_after = ?21,
              last_reviewed = ?22, pending_embedding = ?23, belief_type = ?24, confidence = ?25, domain = ?26, branch = ?27,
-             updated_at = ?28, scope = ?29, share = ?30, source_ids = ?31,
+             updated_at = COALESCE(?28, updated_at), scope = ?29, share = ?30, source_ids = ?31,
              origin_project = COALESCE(?33, origin_project)
              WHERE id = ?32",
             params![
@@ -207,7 +223,7 @@ impl SqliteStore {
                 entry.confidence,
                 entry.domain,
                 entry.branch,
-                now, // updated_at = current time on update
+                now, // updated_at moves only on an edit
                 entry.scope.to_string(),
                 entry.share.as_ref().map(|s| s.to_string()),
                 Self::source_ids_to_string(&entry.source_ids),
@@ -242,6 +258,18 @@ impl SqliteStore {
             tx.commit()?;
             Ok(())
         }) // with_write_retry
+    }
+
+    /// The fields a caller edits: the ones a memory merge writes, which
+    /// include everything the search index reads.
+    fn edited_fields_differ(current: &Entry, next: &Entry) -> bool {
+        current.entry_type != next.entry_type
+            || current.tags != next.tags
+            || current.content != next.content
+            || current.title != next.title
+            || current.importance != next.importance
+            || current.valid_from != next.valid_from
+            || current.valid_until != next.valid_until
     }
 
     /// Atomically apply the fields used by a memory merge only while the

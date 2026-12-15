@@ -1,0 +1,3 @@
+### Fixed — Memory
+
+- **Recent memories stay recent** — Was: background maintenance (decay, access tracking, feedback, review and sync metadata) stamped every row it touched as just updated, so `memory recent` buried this week's memories under months-old ones, and a signed-in project printed each row's creation time while sorting by that newer time. Now: only an edit to a memory's type, tags, content, title, importance or validity moves it up, `memory recent` prints the exact timestamp it sorts by with ties broken by ID, and a merge holding an out-of-date revision is still refused through the signed-in store.

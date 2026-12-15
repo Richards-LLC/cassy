@@ -1115,7 +1115,8 @@ impl CasCore {
             output.push_str(&format!(
                 "- [{}] {}{} {}\n",
                 entry.id,
-                recent_at.format("%Y-%m-%d %H:%M"),
+                // The exact ranking key, so equal times visibly tie on id.
+                recent_at.to_rfc3339(),
                 branch_indicator,
                 entry.preview(50)
             ));

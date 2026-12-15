@@ -127,4 +127,3 @@ fn bounded_response_id(value: Option<&str>) -> Option<&str> {
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
     })
 }
-

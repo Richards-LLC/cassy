@@ -564,7 +564,8 @@ pub fn seed(root: &Path, qa: &QaConfig, merge: bool) -> Result<Status> {
 
 #[cfg(test)]
 mod tests {
-    use crate::qa_ledger::{Application, QaTestHooks};
+    use crate::ops::qa_workflow_hooks::test_hooks::QaTestHooks;
+    use crate::qa_ledger::Application;
     use crate::qa_registry;
     use crate::test_env_guard::TestEnvGuard;
     use crate::bounded_process::Command;

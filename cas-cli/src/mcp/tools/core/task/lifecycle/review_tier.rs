@@ -99,6 +99,7 @@ fn enforces_the_rules(path: &str) -> bool {
         || path == "crates/cas-factory-ops/build.rs"
         || path.starts_with("crates/cas-factory-ops/src/gates/")
         || path == "crates/cas-factory-ops/src/worktree/git/porcelain.rs"
+        || path == "cas-cli/src/ops/workflow_host.rs"
         || path == "cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs"
         || path.starts_with("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops/")
         || path.ends_with("lifecycle/review_tier.rs")

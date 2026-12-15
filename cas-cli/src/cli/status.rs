@@ -244,9 +244,10 @@ mod workflow_hooks {
     use cas_types::{Task, WorkTarget};
 
     use crate::mcp::tools::core::task::{
-        lifecycle::{merge_close::{self, CassyMergeClose}, review_loop, review_tier},
+        lifecycle::{merge_close, review_loop, review_tier},
         repo_context, resolve_agent_identity,
     };
+    use crate::ops::workflow_host::Host;
     use crate::ui::factory::{OperatorReplyPayload, OperatorTurnKind};
     use crate::{
         fast_lane, fast_lane_walk, finding_triage, github_issue_attach, issue_reconcile,
@@ -259,11 +260,12 @@ mod workflow_hooks {
         }
     }
 
-    impl issue_reconcile::IssueReconcileHooks for issue_reconcile::Application {
-        type DeliveryClose = CassyMergeClose;
-
-        fn blocks_issue_close(&self, close: &Self::DeliveryClose) -> bool {
-            matches!(close, CassyMergeClose::Held(_) | CassyMergeClose::NotEligible)
+    impl issue_reconcile::IssueReconcileHooks for Host {
+        fn blocks_issue_close(&self, close: &issue_reconcile::DeliveryClose) -> bool {
+            matches!(
+                close,
+                issue_reconcile::DeliveryClose::Held(_) | issue_reconcile::DeliveryClose::NotEligible
+            )
         }
     }
 
@@ -322,13 +324,13 @@ mod workflow_hooks {
         }
     }
 
-    impl github_issue_attach::IssueAttachmentHooks for github_issue_attach::Application {
+    impl github_issue_attach::IssueAttachmentHooks for Host {
         fn redact_known_credentials(&self, input: &str) -> String {
             crate::mcp::tools::service::agent_search_system::system::redact_known_credentials(input)
         }
     }
 
-    impl finding_triage::FindingTriageHooks for finding_triage::Application {
+    impl finding_triage::FindingTriageHooks for Host {
         fn task_metadata_repo(&self, root: &Path, task: &Task) -> Result<PathBuf, String> {
             repo_context::resolve_task_metadata_repo(root, task)
         }

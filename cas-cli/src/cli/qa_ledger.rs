@@ -353,16 +353,39 @@ mod batch_evidence {
         },
         workflow::{delivery_tip_ci_conclusion, premerge_verification as premerge},
     };
+    use crate::ops::workflow_host::Host;
     use crate::qa_batch::integration::{
-        Application, DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, MemberClose,
-        ReportVerdict, ReviewEvidence,
+        DeliveryApproval, DeliveryContent, DeliveryEvidence, DeliveryRange, MemberClose, ReportVerdict,
+        ReviewEvidence,
     };
     use cas_types::{Agent, Task, WorkTarget};
     use std::path::{Path, PathBuf};
 
-    impl DeliveryEvidence for Application {
-        type ReceiptWindow = close_ops::TaskCommitReceiptWindow;
+    /// A release member's close, in the application's own outcome.
+    impl From<MemberClose> for CassyMergeClose {
+        fn from(outcome: MemberClose) -> Self {
+            match outcome {
+                MemberClose::NotEligible => CassyMergeClose::NotEligible,
+                MemberClose::Closed { notice } => CassyMergeClose::Closed { notice },
+                MemberClose::AlreadyClosed => CassyMergeClose::AlreadyClosed,
+                MemberClose::Held(reason) => CassyMergeClose::Held(reason),
+            }
+        }
+    }
 
+    /// The application's merge close, as the workflow's release member outcome.
+    impl From<CassyMergeClose> for MemberClose {
+        fn from(outcome: CassyMergeClose) -> Self {
+            match outcome {
+                CassyMergeClose::NotEligible => MemberClose::NotEligible,
+                CassyMergeClose::Closed { notice } => MemberClose::Closed { notice },
+                CassyMergeClose::AlreadyClosed => MemberClose::AlreadyClosed,
+                CassyMergeClose::Held(reason) => MemberClose::Held(reason),
+            }
+        }
+    }
+
+    impl DeliveryEvidence for Host {
         fn owns_task(&self, task: &Task, root: &Path, project: Option<&str>) -> bool {
             task::task_owned_by_project(task, root, project)
         }
@@ -420,8 +443,9 @@ mod batch_evidence {
         }
 
         fn squash_qa_anchor(
-            &self, repo: &Path, target: &str, window: &Self::ReceiptWindow, task: &Task, head: &str,
+            &self, repo: &Path, target: &str, window: &dyn std::any::Any, task: &Task, head: &str,
         ) -> Option<String> {
+            let window = window.downcast_ref::<close_ops::TaskCommitReceiptWindow>()?;
             close_ops::squash_receipt_qa_anchor(repo, target, window, task, Some(head))
         }
 
@@ -450,7 +474,7 @@ mod batch_evidence {
             }
         }
 
-        fn prewalk<'a>(&self, repo: &Path, target: &str, deliveries: impl Iterator<Item = DeliveryRange<'a>>) {
+        fn prewalk(&self, repo: &Path, target: &str, deliveries: &mut dyn Iterator<Item = DeliveryRange<'_>>) {
             let deliveries: Vec<_> = deliveries.map(|delivery| TaskDeliveryRange {
                 base: delivery.base,
                 anchor: delivery.anchor,
@@ -500,8 +524,8 @@ mod batch_evidence {
             self.approval().is_some()
         }
 
-        fn retire_stale(self, root: &Path) -> Result<(), String> {
-            ReportGate::retire_stale(self, root).map(drop)
+        fn retire_stale(self: Box<Self>, root: &Path) -> Result<(), String> {
+            ReportGate::retire_stale(*self, root).map(drop)
         }
 
         fn recheck(&self, conn: &rusqlite::Connection, task: &Task) -> Result<(), &'static str> {
@@ -509,10 +533,7 @@ mod batch_evidence {
         }
     }
 
-    impl ReviewEvidence for Application {
-        type Verdict = ReportGate;
-        type CloseOutcome = CassyMergeClose;
-
+    impl ReviewEvidence for Host {
         fn resolve_agent(&self, agents: &dyn cas_store::AgentStore, token: &str) -> Option<Agent> {
             task::resolve_agent_identity(agents, token)
         }
@@ -536,98 +557,29 @@ mod batch_evidence {
 
         fn read_report(
             &self, conn: &rusqlite::Connection, verification_on: bool, task: &Task,
-        ) -> Result<Self::Verdict, String> {
+        ) -> Result<Box<dyn ReportVerdict>, String> {
             report_proof::read_report_verdict(conn, verification_on, task, task)
+                .map(|gate| Box::new(gate) as Box<dyn ReportVerdict>)
         }
 
         fn green_ci(&self, repo: &Path, anchor: &str) -> bool {
             delivery_tip_ci_conclusion(anchor, repo) == "success"
         }
-
-        fn release_outcome(&self, outcome: MemberClose) -> Self::CloseOutcome {
-            match outcome {
-                MemberClose::NotEligible => CassyMergeClose::NotEligible,
-                MemberClose::Closed { notice } => CassyMergeClose::Closed { notice },
-                MemberClose::AlreadyClosed => CassyMergeClose::AlreadyClosed,
-                MemberClose::Held(reason) => CassyMergeClose::Held(reason),
-            }
-        }
-
-        #[cfg(test)]
-        fn before_member_write(&self, task: &str) {
-            close_ops::lifecycle_race_hook::fire(task);
-        }
-
-        #[cfg(test)]
-        fn before_member_cas(&self, task: &str) {
-            close_ops::lifecycle_race_hook::fire_before_cas(task);
-        }
     }
+}
 
-    #[cfg(test)]
-    impl crate::qa_batch::integration::BatchTestEvidence for Application {
-        type Candidate = premerge::Candidate;
-        type CycleStamp = premerge::cycle::Stamp;
-        type Preview = crate::cli::release_automation::ReleasePreview;
-
-        fn ledger_check(&self, path: &Path, task: Option<&Task>) -> crate::qa_ledger::Report {
-            super::check(path, task)
-        }
-
-        fn ledger_check_task(&self, root: &Path, path: &Path, task: &Task) -> crate::qa_ledger::Report {
-            super::check_task(root, path, task)
-        }
-
-        fn raw_merge_denial(&self, root: &Path, repo: &Path, role: &str, command: &str) -> Option<String> {
-            let input = crate::hooks::HookInput {
-                session_id: "raw-production-merge".into(), cwd: repo.display().to_string(),
-                hook_event_name: "PreToolUse".into(), tool_name: Some("Bash".into()),
-                agent_role: Some(role.into()),
-                tool_input: Some(serde_json::json!({"command": command})),
-                ..Default::default()
-            };
-            let output = crate::hooks::handlers::handle_pre_tool_use(&input, Some(root)).unwrap();
-            crate::gates::facts::hook_denial(&output).map(str::to_owned)
-        }
-
-        fn candidate_prefix(&self) -> &'static str {
-            premerge::CANDIDATE_COMMIT_PREFIX
-        }
-
-        fn visual_evidence(
-            &self, root: &Path, task: &Task, dir: &Path, repo: &Path, head: &str, base: Option<&str>,
-        ) -> Result<Vec<PathBuf>, String> {
-            task::lifecycle::qa_evidence_gate::check_batch_visual_evidence(root, task, dir, repo, head, base)
-        }
-
-        fn cli_has_agent(&self, root: &Path) -> bool {
-            crate::mcp::CasCore::for_cli(root.to_path_buf()).get_agent_id().is_ok()
-        }
-
-        fn report_proof(&self, root: &Path, task: &Task) -> Result<Option<String>, String> {
-            Ok(report_proof::require_report_verdict(root, true, task, task)?.proof_to_record())
-        }
-
-        fn current_cycle(
-            &self, conn: &rusqlite::Connection, task: &Task, anchor: &str,
-        ) -> Result<Option<String>, String> {
-            premerge::cycle::current(conn, task, anchor)
-        }
-
-        fn preview(
-            &self,
-            scope: crate::qa_batch::ReleaseScope,
-            members: std::collections::BTreeMap<String, Self::CloseOutcome>,
-        ) -> Self::Preview {
-            crate::cli::release_automation::ReleasePreview::from_members(scope, members)
-        }
-
-        fn before_terminal_write(&self, task: &str, hook: impl FnOnce() + Send + 'static) {
-            close_ops::lifecycle_race_hook::before_terminal_write(task, hook);
-        }
-
-        fn before_terminal_cas(&self, task: &str, hook: impl FnOnce() + Send + 'static) {
-            close_ops::lifecycle_race_hook::before_terminal_cas(task, hook);
-        }
-    }
+/// `cas_workflow::qa_batch::ensure_deferred_close` for this crate's close
+/// path, which holds the commit-receipt window as its own type.
+pub(crate) fn ensure_deferred_close(
+    root: &std::path::Path,
+    task: &cas_types::Task,
+    receipt: Option<&str>,
+    window: Option<&crate::mcp::tools::core::task::lifecycle::close_ops::TaskCommitReceiptWindow>,
+) -> std::result::Result<(), String> {
+    cas_workflow::qa_batch::ensure_deferred_close(
+        root,
+        task,
+        receipt,
+        window.map(|window| window as &dyn std::any::Any),
+    )
 }

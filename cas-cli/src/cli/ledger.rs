@@ -1372,6 +1372,8 @@ const GATE_PATHS: &[(&str, &str)] = &[
     ("crates/cas-factory-ops/src/worktree/git/porcelain.rs", "guard"),
     // Its path before the cas-factory-ops crate, for release ranges that span the move.
     ("cas-cli/src/worktree/git/porcelain.rs", "guard"),
+    // The cas-workflow host every workflow hook goes through.
+    ("cas-cli/src/ops/workflow_host.rs", "guard"),
     (".claude/rules/", "rule"),
     // Git treats a directory pathspec and its sibling Rust file separately.
     ("cas-cli/src/mcp/tools/core/task/lifecycle/close_ops.rs", "close gate"),

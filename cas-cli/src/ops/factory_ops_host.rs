@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 
 use cas_factory::{CapabilityEvidence, RouteIdentity};
 use cas_factory_ops::factory_preflight::{BinaryObservation, RepositoryProbe};
-use cas_factory_ops::factory_scratch::TargetCacheSizes;
 use cas_factory_ops::host::{
     FactoryOpsHost, HeredocBody, JourneySelection, MergeSubject, ReviewScratchRow,
     ReviewScratchSweep,
@@ -50,14 +49,6 @@ mod load_time_install {
     }
 }
 
-impl TargetCacheSizes for crate::factory_target_cache::TargetCacheReport {
-    fn measured(&self, path: &Path) -> Option<(u64, bool)> {
-        self.caches
-            .iter()
-            .find(|record| record.path == path)
-            .map(|record| (record.bytes, self.inventory_complete))
-    }
-}
 
 impl FactoryOpsHost for CasCliFactoryOpsHost {
     fn mutation_phase(&self, name: &'static str) -> Box<dyn std::any::Any> {

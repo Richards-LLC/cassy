@@ -1137,7 +1137,7 @@ fn auto_clear(root: &Path, session: &str, queue: &dyn PromptQueueStore, agent: &
         cli: cursor.source.cli,
         factory_session: session,
         harness_session: &cursor.source.harness_session,
-        usage: cursor.context_usage,
+        usage: cursor.context_usage.map(auto::ContextOccupancy::from),
         hard_limit: cursor.context_exhausted,
         at,
         mid_turn: cursor.pending.is_some(),

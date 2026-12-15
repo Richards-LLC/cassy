@@ -2,7 +2,7 @@
 #[tokio::test(flavor = "current_thread")]
 async fn recycle_cleans_detached_capped_run_and_reports_real_lease_holder_cas_9f7b() {
     use std::time::{Duration, Instant};
-    const NAME: &str = "factory_worker_check::tests::recycle_cleans_detached_capped_run_and_reports_real_lease_holder_cas_9f7b";
+    const NAME: &str = "workflow_app_tests::factory_worker_check::recycle_cleans_detached_capped_run_and_reports_real_lease_holder_cas_9f7b";
     const CHILD: &str = "CAS_9F7B_RUNNER";
     if let Some(root) = std::env::var_os(CHILD) {
         let root = PathBuf::from(root);

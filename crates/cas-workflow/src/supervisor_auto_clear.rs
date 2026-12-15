@@ -1,0 +1,509 @@
+//! Clear a supervisor at an idle boundary under live context pressure.
+//! GH #1665: cumulative cached re-reads are billing, not prompt occupancy.
+//! The latest call's input is compared with 80% of the reported model window
+//! (Codex rollouts, Grok's `signals.json`; Claude's statusline input, see [`record_harness_window`]),
+//! capped by `factory.supervisor_wake_input_budget`. A turn at or above
+//! [`NEAR_BUDGET_PERCENT`] of that budget clears too: a supervisor that stops
+//! just short of the line would otherwise sleep there until something pushes it over.
+//!
+//! The steps run only when a turn has just ended, no newer turn has started,
+//! and nothing is in flight (see [`idle_blockers`]). It is never mid-release.
+//!
+//! Cassy saves a handoff memory from the session-end lane snapshot
+//! (cas-790e): owned epics and tasks, operator approvals from task decision
+//! notes, pending asks, and workers. It writes the full JSON receipt before restarting the pane.
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context as _;
+use cas_store::{PromptQueueStore, QueueOrigin};
+use cas_types::{Agent, Entry, EntryType};
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::worker_lifecycle::Application;
+
+pub trait AutoClearHooks {
+    fn worker_states(&self, root: &Path, store: &dyn cas_store::AgentStore, session: Option<&str>, now: DateTime<Utc>)
+        -> Result<Vec<(String, &'static str)>, String>;
+}
+
+/// A recorded supervisor turn's latest-call occupancy, as auto-clear reads it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContextOccupancy {
+    pub input_tokens: u64,
+    /// The model's context window, when the harness reports one.
+    pub model_context_window: Option<u64>,
+}
+
+pub const SOURCE: &str = "supervisor-auto-clear";
+const ROLE: &str = "supervisor";
+/// A turn read back from an old transcript is history, not a wake.
+const FRESH_MINUTES: i64 = 30;
+const SECTION_CHARS: usize = 1_400;
+const RECEIPT_ROWS: usize = 100;
+/// Idle and lifecycle notices this old are history; they collapse to one count.
+const STALE_NOTICE_MINUTES: i64 = 60;
+const STALE_NOTICE_KINDS: [&str; 2] = ["worker_idle", "task_lifecycle"];
+
+fn is_stale_notice(row: &Value) -> bool {
+    STALE_NOTICE_KINDS.contains(&row["kind"].as_str().unwrap_or_default())
+        && row["age_minutes"].as_i64().is_some_and(|age| age >= STALE_NOTICE_MINUTES)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+enum Phase {
+    /// Over budget, waiting for an idle boundary.
+    Deferred,
+    #[serde(alias = "awaiting_judgement")]
+    HandoffSaved,
+    #[serde(alias = "clear_queued")]
+    RestartQueued { queued_at: DateTime<Utc> },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct State {
+    agent_id: String,
+    harness_session: String,
+    trigger_tokens: u64,
+    /// Old cumulative-budget state must not cause a clear after upgrading.
+    #[serde(default)]
+    latest_call: bool,
+    budget: u64,
+    triggered_at: DateTime<Utc>,
+    #[serde(default)]
+    hard_limit: bool,
+    #[serde(default)]
+    blockers: Vec<String>,
+    phase: Phase,
+}
+
+/// One newly recorded supervisor turn, as the scanner saw it.
+pub struct TurnEnd<'a> {
+    pub agent: &'a Agent,
+    pub cli: cas_mux::SupervisorCli,
+    pub factory_session: &'a str,
+    pub harness_session: &'a str,
+    pub usage: Option<ContextOccupancy>,
+    pub hard_limit: bool,
+    pub at: DateTime<Utc>,
+    /// A newer turn had already started when the scan stopped reading.
+    pub mid_turn: bool,
+}
+
+fn state_path(root: &Path, agent_id: &str) -> PathBuf {
+    let safe: String = agent_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+    root.join(SOURCE).join(format!("{safe}.json"))
+}
+
+fn load(root: &Path, agent_id: &str) -> anyhow::Result<Option<State>> {
+    match std::fs::read(state_path(root, agent_id)) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn save(root: &Path, state: &State) -> anyhow::Result<()> {
+    let path = state_path(root, &state.agent_id);
+    let dir = path.parent().context("state path has no parent")?;
+    std::fs::create_dir_all(dir)?;
+    let temporary = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(temporary.as_file(), state)?;
+    temporary.persist(&path)?;
+    Ok(())
+}
+
+fn clear_state(root: &Path, agent_id: &str) {
+    let _ = std::fs::remove_file(state_path(root, agent_id));
+}
+
+/// cas-27e3: Claude transcripts carry no context window, so the per-call cap
+/// (default 1,000,000) stood in for a 1M window and Claude compacted at ~967k
+/// first. Claude's statusline input reports the window; it is kept per session.
+fn window_path(root: &Path, harness_session: &str) -> PathBuf {
+    let safe: String = harness_session
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+    root.join(SOURCE).join("windows").join(safe)
+}
+
+/// Best effort: a read-only store only loses the window, not the statusline.
+pub fn record_harness_window(root: &Path, harness_session: &str, window: u64) {
+    if harness_window(root, harness_session) == Some(window) {
+        return;
+    }
+    let path = window_path(root, harness_session);
+    if let Some(dir) = path.parent() && std::fs::create_dir_all(dir).is_ok() {
+        let _ = std::fs::write(path, window.to_string());
+    }
+}
+
+pub fn harness_window(root: &Path, harness_session: &str) -> Option<u64> {
+    std::fs::read_to_string(window_path(root, harness_session)).ok()?.trim().parse().ok()
+}
+
+pub fn context_budget(cap: u64, window: Option<u64>) -> u64 {
+    window
+        .filter(|window| *window > 0)
+        .map_or(cap, |window| cap.min(window.saturating_mul(80) / 100))
+}
+
+/// A turn at or above this share of the budget is "near" it and clears at the
+/// idle boundary like an over-budget one.
+const NEAR_BUDGET_PERCENT: u64 = 90;
+
+fn clear_floor(budget: u64) -> u64 {
+    budget.saturating_mul(NEAR_BUDGET_PERCENT) / 100
+}
+
+fn tokens(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (index, c) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Why this is not an idle boundary. Empty means the clear may proceed.
+fn idle_blockers(
+    root: &Path,
+    queue: &dyn PromptQueueStore,
+    agent: &Agent,
+    factory_session: &str,
+    hard_limit: bool,
+) -> Vec<String> {
+    let mut blockers = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root.join("locks").join("delivery-target")) {
+        for entry in entries.flatten() {
+            let Ok(file) = std::fs::File::open(entry.path()) else { continue };
+            if matches!(fs2::FileExt::try_lock_exclusive(&file), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock) {
+                blockers.push("a worktree_merge holds a delivery-target lock".to_string());
+                break;
+            }
+            let _ = fs2::FileExt::unlock(&file);
+        }
+    }
+    if hard_limit {
+        return blockers;
+    }
+    match crate::store::open_reminder_store(root).and_then(|store| Ok(store.list_pending(&agent.id)?)) {
+        Ok(reminders) => {
+            for reminder in reminders {
+                if let Some(ask) = reminder.trigger_filter.as_ref().and_then(|f| f.get("operator_ask")) {
+                    blockers.push(format!("operator ask #{ask} is unanswered"));
+                }
+            }
+        }
+        Err(error) => blockers.push(format!("reminders unreadable: {error}")),
+    }
+    match queue.peek_for_targets(&["supervisor", &agent.name], Some(factory_session), 50) {
+        Ok(rows) => {
+            if rows.iter().any(|row| matches!(row.origin, Some(QueueOrigin::PairedDevice { .. }))) {
+                blockers.push("an operator message is waiting for the supervisor".to_string());
+            }
+        }
+        Err(error) => blockers.push(format!("queue unreadable: {error}")),
+    }
+    blockers
+}
+
+fn clip(text: &str, limit: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = clean.chars().filter(|c| !c.is_control()).take(limit).collect();
+    if clean.chars().count() > limit {
+        out.push_str("...");
+    }
+    out
+}
+
+fn section(out: &mut String, label: &str, lines: &[String]) {
+    out.push_str(&format!("{label} ({}):\n", lines.len()));
+    let mut used = 0;
+    for (index, line) in lines.iter().enumerate() {
+        if used + line.len() > SECTION_CHARS {
+            out.push_str(&format!("- {} more in the receipt\n", lines.len() - index));
+            break;
+        }
+        used += line.len();
+        out.push_str(line);
+    }
+    if lines.is_empty() {
+        out.push_str("- none\n");
+    }
+}
+
+/// Keep auto-clear receipts bounded without changing retirement/recovery evidence.
+/// Returns how many stale idle/lifecycle notices were pending; they sort after
+/// live rows so truncation drops them first.
+fn compact_snapshot(snapshot: &mut cas_store::SupervisorLaneSnapshot, now: DateTime<Utc>) -> usize {
+    let dead_owners: BTreeSet<String> = snapshot.workers.iter()
+        .filter(|worker| !matches!(worker["status"].as_str(), Some("active" | "idle")))
+        .flat_map(|worker| ["id", "name"].into_iter().filter_map(|key| worker[key].as_str().map(str::to_owned)))
+        .collect();
+    snapshot.workers.retain(|worker| matches!(worker["status"].as_str(), Some("active" | "idle")));
+    snapshot.tasks.retain(|task| match task["status"].as_str() {
+        Some("awaiting_merge") => true, // A parked delivery survives its worker.
+        Some("in_progress") => !task["assignee"].as_str().is_some_and(|owner| dead_owners.contains(owner)),
+        _ => false,
+    });
+    for task in &mut snapshot.tasks {
+        let notes = task["notes"].as_str().unwrap_or_default().lines()
+            .filter(|line| line.contains("DECISION") && line.to_ascii_lowercase().contains("operator"))
+            .map(|line| clip(line, 320)).collect::<Vec<_>>();
+        let notes = notes.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join("\n");
+        task["notes"] = Value::String(notes);
+        for (key, limit) in [("title", 90), ("external_ref", 180)] {
+            if let Some(text) = task[key].as_str() { task[key] = Value::String(clip(text, limit)); }
+        }
+        // Long proof histories remain in the task store, not each new context.
+        let mut refs = serde_json::Map::new();
+        for key in ["parked_branch", "parked_head", "pr_url", "target_branch"] {
+            if let Some(text) = task["deliverables"][key].as_str() {
+                refs.insert(key.into(), Value::String(clip(text, 180)));
+            }
+        }
+        task["deliverables"] = Value::Object(refs);
+    }
+    for row in &mut snapshot.pending {
+        let payload: Value = row["payload"].as_str()
+            .and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
+        let filter: Value = row["trigger_filter"].as_str()
+            .and_then(|text| serde_json::from_str(text).ok()).unwrap_or(Value::Null);
+        let actor = ["actor", "agent_name", "worker_name", "source"].into_iter()
+            .find_map(|key| payload[key].as_str()).or_else(|| row["source"].as_str()).unwrap_or("supervisor");
+        let kind = row["kind"].as_str().or_else(|| row["event_type"].as_str())
+            .or_else(|| row["trigger_type"].as_str()).unwrap_or("message");
+        let task = payload["task_id"].as_str().or_else(|| row["task_id"].as_str())
+            .or_else(|| filter["task_id"].as_str()).unwrap_or("none");
+        let created = row["created_at"].as_str().and_then(|raw| {
+            DateTime::parse_from_rfc3339(raw).map(|at| at.with_timezone(&Utc)).ok()
+                .or_else(|| chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").ok().map(|at| at.and_utc()))
+        });
+        let age_minutes = created.map(|at| (now - at).num_minutes().max(0));
+        let summary = [payload.get("message"), row.get("prompt"), row.get("message")].into_iter()
+            .flatten().find_map(Value::as_str).filter(|text| !text.trim_start().starts_with(['{', '[']))
+            .map(|text| clip(text, 100)).unwrap_or_default();
+        *row = serde_json::json!({"id":row["id"], "actor":clip(actor, 60), "kind":clip(kind, 60),
+            "task_id":clip(task, 80), "age_minutes":age_minutes, "summary":summary});
+    }
+    let stale_notices = snapshot.pending.iter().filter(|row| is_stale_notice(row)).count();
+    snapshot.pending.sort_by_key(is_stale_notice);
+    let omitted = [snapshot.tasks.len().saturating_sub(RECEIPT_ROWS),
+        snapshot.workers.len().saturating_sub(RECEIPT_ROWS), snapshot.pending.len().saturating_sub(RECEIPT_ROWS)];
+    snapshot.tasks.truncate(RECEIPT_ROWS);
+    snapshot.workers.truncate(RECEIPT_ROWS);
+    snapshot.pending.truncate(RECEIPT_ROWS);
+    if omitted.iter().any(|count| *count > 0) {
+        snapshot.reason.push_str(&format!("; additional tasks/workers/pending in stores: {}/{}/{}", omitted[0], omitted[1], omitted[2]));
+    }
+    stale_notices
+}
+
+/// Report each worker's execution liveness as `worker_status` does, instead of
+/// the registry row's status.
+fn annotate_liveness(root: &Path, agent: &Agent, snapshot: &mut cas_store::SupervisorLaneSnapshot) {
+    let rows = crate::store::open_agent_store(root).map_err(|e| e.to_string()).and_then(|store| {
+        Application.worker_states(root, store.as_ref(), agent.factory_session.as_deref(), Utc::now())
+    });
+    let Ok(rows) = rows else { return };
+    for worker in &mut snapshot.workers {
+        if let Some((_, state)) = rows.iter().find(|(name, _)| worker["name"].as_str() == Some(name.as_str())) {
+            worker["liveness"] = Value::String((*state).into());
+        }
+    }
+}
+
+/// Render the lane snapshot. Approvals come first so a truncated injection
+/// keeps them.
+fn render(snapshot: &cas_store::SupervisorLaneSnapshot, state: &State, receipt: &Path, stale_notices: usize) -> String {
+    let field = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+    let mut approvals = Vec::new();
+    for task in &snapshot.tasks {
+        for line in field(task, "notes").lines() {
+            if line.contains("DECISION") && line.to_ascii_lowercase().contains("operator") {
+                approvals.push(format!("- {}: {}\n", field(task, "id"), clip(line, 320)));
+            }
+        }
+    }
+    let collapsed = (stale_notices > 0).then(|| format!(
+        "- {stale_notices} {} notices older than {STALE_NOTICE_MINUTES}m collapsed; rows in the receipt\n",
+        STALE_NOTICE_KINDS.join("/"),
+    ));
+    let pending: Vec<String> = collapsed.into_iter().chain(snapshot
+        .pending
+        .iter()
+        .filter(|row| !is_stale_notice(row))
+        .map(|row| {
+            let age = row["age_minutes"].as_i64().map(|age| format!("{age}m")).unwrap_or_else(|| "unknown".into());
+            format!("- #{} {}: {}; task {}; age {}; {}\n", row["id"],
+                field(row, "actor"), field(row, "kind"), field(row, "task_id"), age, field(row, "summary"))
+        }))
+        .collect();
+    let tasks: Vec<String> = snapshot
+        .tasks
+        .iter()
+        .map(|task| {
+            let mut line = format!("- {} [{}] {}", field(task, "id"), field(task, "status"), clip(&field(task, "title"), 90));
+            if !field(task, "assignee").is_empty() {
+                line.push_str(&format!("; assignee {}", field(task, "assignee")));
+            }
+            if let Some(branch) = task["deliverables"]["parked_branch"].as_str() {
+                line.push_str(&format!("; parked {branch}"));
+            }
+            line.push('\n');
+            line
+        })
+        .collect();
+    let workers: Vec<String> = snapshot
+        .workers
+        .iter()
+        .map(|worker| {
+            let liveness = worker["liveness"].as_str().map(str::to_string)
+                .unwrap_or_else(|| format!("registry {}", field(worker, "status")));
+            format!("- {}: {liveness}\n", field(worker, "name"))
+        })
+        .collect();
+    let mut out = format!(
+        "Lane snapshot at {}. Last observed input: {}; budget: {}.\n\
+         Snapshot: {}\nHandoff receipt: {}\n",
+        cas_runtime::fs_stamp::eastern_time(state.triggered_at),
+        tokens(state.trigger_tokens),
+        tokens(state.budget),
+        snapshot.reason,
+        receipt.display(),
+    );
+    section(&mut out, "Operator approvals (task decision notes)", &approvals);
+    section(&mut out, "Pending operator decisions, peer asks and reminders", &pending);
+    section(&mut out, "Owned epics and tasks", &tasks);
+    section(&mut out, "Workers (liveness as worker_status reports it)", &workers);
+    out
+}
+
+fn add_handoff(root: &Path, title: &str, content: String, agent: &Agent) -> anyhow::Result<()> {
+    use cas_core::memory::handoff;
+    let store = crate::store::open_store(root)?;
+    let mut entry = Entry::new(store.generate_id()?, content);
+    entry.entry_type = EntryType::Context;
+    entry.title = Some(title.to_string());
+    entry.tags = vec![handoff::HANDOFF_TAG.into(), format!("{}{ROLE}", handoff::ROLE_TAG_PREFIX), SOURCE.into()];
+    entry.session_id = Some(agent.id.clone());
+    handoff::HandoffLineage::for_agent(agent).stamp(&mut entry);
+    store.add(&entry)?;
+    let now = Utc::now();
+    for previous in handoff::handoffs_superseded_by(&store.list()?, &entry.id, ROLE) {
+        let mut previous = previous.clone();
+        handoff::mark_superseded(&mut previous, &entry.id, now);
+        store.update(&previous)?;
+    }
+    Ok(())
+}
+
+fn save_handoff(root: &Path, agent: &Agent, state: &State) -> anyhow::Result<()> {
+    let mut snapshot = cas_store::SqliteAgentStore::open(root)?
+        .supervisor_lane_snapshot(&agent.id, "automatic context clear")?
+        .context("supervisor row missing")?;
+    let stale_notices = compact_snapshot(&mut snapshot, Utc::now());
+    annotate_liveness(root, agent, &mut snapshot);
+    let dir = root.join("supervisor-handoffs");
+    std::fs::create_dir_all(&dir)?;
+    let receipt = dir.join(format!("auto-clear-{}-{}.json", agent.name, state.triggered_at.timestamp()));
+    std::fs::write(&receipt, serde_json::to_vec_pretty(&snapshot)?)?;
+    let title = format!(
+        "Supervisor handoff before automatic context clear ({}, {})",
+        agent.name,
+        cas_runtime::fs_stamp::eastern_time(state.triggered_at)
+    );
+    add_handoff(root, &title, render(&snapshot, state, &receipt, stale_notices), agent)
+}
+
+/// Advance the state machine for one newly recorded supervisor turn.
+pub fn on_turn_end(root: &Path, queue: &dyn PromptQueueStore, turn: &TurnEnd<'_>) -> anyhow::Result<bool> {
+    let mut state = load(root, &turn.agent.id)?;
+    if state.as_ref().is_some_and(|s| {
+        !s.latest_call || s.harness_session != turn.harness_session
+            || matches!(s.phase, Phase::RestartQueued { queued_at }
+                if Utc::now() - queued_at > Duration::seconds(crate::factory_daemon_health::SUPERVISOR_RESTART_REQUEST_TTL_SECS))
+    }) {
+        // A different session or a legacy cumulative trigger cannot clear this one.
+        clear_state(root, &turn.agent.id);
+        state = None;
+    }
+    let mut state = match state {
+        Some(state) => state,
+        None => {
+            if !matches!(
+                turn.cli,
+                cas_mux::SupervisorCli::Claude
+                    | cas_mux::SupervisorCli::Codex
+                    | cas_mux::SupervisorCli::Grok
+                    | cas_mux::SupervisorCli::Agy
+            ) {
+                return Ok(false);
+            }
+            let cap = crate::config::Config::load(root)?.factory().supervisor_wake_input_budget;
+            if cap == 0 || Utc::now() - turn.at > Duration::minutes(FRESH_MINUTES) {
+                return Ok(false);
+            }
+            let (trigger_tokens, window) = turn
+                .usage
+                .map(|usage| (usage.input_tokens, usage.model_context_window))
+                .unwrap_or_default();
+            let window = window.filter(|window| *window > 0)
+                .or_else(|| harness_window(root, turn.harness_session));
+            let budget = context_budget(cap, window);
+            if !turn.hard_limit && trigger_tokens < clear_floor(budget) {
+                return Ok(false);
+            }
+            State {
+                agent_id: turn.agent.id.clone(),
+                harness_session: turn.harness_session.to_string(),
+                trigger_tokens,
+                latest_call: true,
+                budget,
+                triggered_at: turn.at,
+                hard_limit: turn.hard_limit,
+                blockers: Vec::new(),
+                phase: Phase::Deferred,
+            }
+        }
+    };
+    if matches!(state.phase, Phase::RestartQueued { .. }) {
+        return Ok(false);
+    }
+    state.hard_limit |= turn.hard_limit;
+    let mut blockers = idle_blockers(root, queue, turn.agent, turn.factory_session, state.hard_limit);
+    if turn.mid_turn {
+        blockers.insert(0, "a newer supervisor turn is running".to_string());
+    }
+    if !blockers.is_empty() {
+        if state.blockers != blockers {
+            tracing::info!(target: "cas::coordination", stage = "supervisor_auto_clear_deferred",
+                agent = %turn.agent.name, blockers = %blockers.join("; "), "automatic context clear waits for an idle boundary");
+            state.blockers = blockers;
+            save(root, &state)?;
+        }
+        return Ok(true);
+    }
+    if matches!(state.phase, Phase::Deferred) {
+        save_handoff(root, turn.agent, &state)?;
+        state.phase = Phase::HandoffSaved;
+        save(root, &state)?;
+    }
+    crate::factory_daemon_health::request_supervisor_restart(root, turn.factory_session, SOURCE)?;
+    state.phase = Phase::RestartQueued { queued_at: Utc::now() };
+    save(root, &state)?;
+    tracing::info!(target: "cas::coordination", stage = "supervisor_auto_clear_queued",
+        agent = %turn.agent.name, trigger_tokens = state.trigger_tokens, "automatic supervisor restart queued");
+    Ok(false)
+}

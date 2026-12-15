@@ -107,9 +107,9 @@ def mask(text):
 
 
 def attrs_above(lines, index):
-    """The attribute and doc lines directly above line `index`."""
+    """The attribute and comment lines directly above line `index`."""
     k = index
-    while k > 0 and lines[k - 1].lstrip().startswith(("#[", "///", "// app-test")):
+    while k > 0 and lines[k - 1].lstrip().startswith(("#[", "//")):
         k -= 1
     return [line.strip() for line in lines[k:index]]
 
@@ -244,6 +244,9 @@ def walk(path, modpath, mod_rs, nodes, errors):
             errors.append(f"{where}: app test outside a module body")
             continue
         test_attrs = [MARKER.match(a).group(1) for a in block if MARKER.match(a)]
+        if not any(re.match(r"#\[(test|tokio::test)\b", a) for a in test_attrs):
+            errors.append(f"{where}: app-test marker is not attached to its fn")
+            continue
         test_attrs = cfgs(block) + test_attrs
         is_async, name, generics = sig.group(1), sig.group(2), sig.group(3)
         returns = "->" in "".join(lines[fn_line : fn_line + 4]).split("{", 1)[0]

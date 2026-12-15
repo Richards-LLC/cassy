@@ -1743,8 +1743,10 @@ check_release_notes_shell_injection() {
 }
 
 check_test_targets() {
-    python3 scripts/cas-test-targets.py cas-cli --check
-    python3 scripts/gen-factory-app-tests.py --check
+    local status=0
+    python3 scripts/cas-test-targets.py cas-cli --check || status=1
+    python3 scripts/gen-factory-app-tests.py --check || status=1
+    return "$status"
 }
 
 check_markdown_lint() {

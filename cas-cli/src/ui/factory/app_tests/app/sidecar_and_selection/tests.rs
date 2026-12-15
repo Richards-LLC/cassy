@@ -75,6 +75,7 @@ fn pgup_pgdn_fall_through_when_not_in_alt_screen() {
     real::pgup_pgdn_fall_through_when_not_in_alt_screen();
 }
 
+#[test]
 fn scroll_arrow_consts_have_exact_byte_shape_cas_72c3() {
     real::scroll_arrow_consts_have_exact_byte_shape_cas_72c3();
 }
@@ -114,6 +115,7 @@ fn sgr_left_click_bytes_shape_cas_7f6f() {
     real::sgr_left_click_bytes_shape_cas_7f6f();
 }
 
+#[test]
 fn sgr_wheel_consts_and_harness_payloads_cas_d3b5() {
     real::sgr_wheel_consts_and_harness_payloads_cas_d3b5();
 }

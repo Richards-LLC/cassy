@@ -51,6 +51,7 @@ cas-hooks = ["cas-delivery", "cas-workflow"]
 # (operator classification, process ownership, agent registration) may be a
 # dependency of the composition root only, so no other package can install it.
 [dependency-direction.sole-dependents]
+cas-factory-runtime = ["cas"]
 cas-hooks = ["cas"]
 
 [rust-source]
